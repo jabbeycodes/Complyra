@@ -5,6 +5,7 @@ import {
   EPISODIC_HEALTH_KINDS,
   MOBILE_HEALTH_KINDS,
   healthHomeStatuses,
+  healthTodaySummary,
   initialHealthDetails,
   todaysHealthEntryCount,
   trackerStatus,
@@ -30,10 +31,11 @@ function entry(
 }
 
 test("the mobile home carries exactly the seven day-to-day trackers", () => {
+  // Vital signs lead; medications sit above every log as the MAR door.
   assert.deepEqual([...MOBILE_HEALTH_KINDS], [
+    "vitals",
     "intake",
     "elimination",
-    "vitals",
     "glucose",
     "skin",
     "seizure",
@@ -147,4 +149,54 @@ test("quick-log sheets prefill the time of day only for kinds that carry one", (
   assert.equal(initialHealthDetails("glucose", now).timeOfDay, "09:05");
   assert.deepEqual(initialHealthDetails("vitals", now), {});
   assert.deepEqual(initialHealthDetails("skin", now), {});
+});
+
+test("each status splits into a short when line and a detail line", () => {
+  const today = trackerStatus(
+    [
+      entry({ kind: "intake", occurredOn: TODAY, title: "Lunch — ate all", createdAt: `${TODAY}T18:00:00.000Z` }),
+      entry({ kind: "intake", occurredOn: TODAY, title: "Breakfast — ate half" }),
+    ],
+    "intake",
+    TODAY,
+  );
+  assert.equal(today.state, "today");
+  assert.equal(today.when, "2 logged today");
+  assert.equal(today.detail, "Latest: Lunch — ate all");
+
+  const daily = trackerStatus(
+    [entry({ kind: "vitals", occurredOn: "2026-10-27", title: "Temp 98.4°F" })],
+    "vitals",
+    TODAY,
+  );
+  assert.equal(daily.state, "earlier");
+  assert.equal(daily.when, "Nothing yet today · last Tue, Oct 27");
+  assert.equal(daily.detail, "Temp 98.4°F");
+
+  const episodic = trackerStatus(
+    [entry({ kind: "seizure", occurredOn: "2026-09-14", title: "Tonic-clonic — 2 min" })],
+    "seizure",
+    TODAY,
+  );
+  assert.equal(episodic.when, "Last logged Mon, Sep 14");
+
+  const never = trackerStatus([], "menses", TODAY);
+  assert.deepEqual([never.state, never.when, never.detail], ["never", "Nothing logged yet", ""]);
+});
+
+test("the day summary counts trackers logged today, never a target", () => {
+  assert.equal(healthTodaySummary(healthHomeStatuses([], TODAY)), "Nothing logged yet today");
+  const statuses = healthHomeStatuses(
+    [
+      entry({ kind: "glucose", occurredOn: TODAY }),
+      entry({ kind: "vitals", occurredOn: TODAY }),
+      entry({ kind: "vitals", occurredOn: TODAY }),
+    ],
+    TODAY,
+  );
+  assert.equal(healthTodaySummary(statuses), "2 trackers logged today");
+  assert.equal(
+    healthTodaySummary(healthHomeStatuses([entry({ kind: "skin", occurredOn: TODAY })], TODAY)),
+    "1 tracker logged today",
+  );
 });

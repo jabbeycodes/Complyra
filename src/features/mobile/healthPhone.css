@@ -1,0 +1,175 @@
+/* Phone Health redesign — Hallmark tokens only, the same language as the
+   phone MAR, Today and Individuals: one sheet per group with hairline
+   dividers, status in words beside a marker, one emphasized door. */
+
+.msh-health-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 18px 2px 2px;
+}
+.msh-health-heading {
+  margin: 18px 2px 6px;
+  font: 800 var(--text-display-sm) / 1.2 var(--font-display);
+  letter-spacing: -0.015em;
+  color: var(--color-ink);
+}
+.msh-health-head .msh-health-heading {
+  margin: 0;
+}
+.msh-health-date {
+  font: 700 0.84rem var(--font-display);
+  color: var(--color-muted);
+}
+.msh-health-summary {
+  margin: 2px 2px 12px;
+  font-size: 0.86rem;
+  color: var(--color-muted);
+}
+
+
+/* ---- Trackers: one sheet ---- */
+.msh-track-sheet,
+.msh-door-sheet {
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card-lg);
+  overflow: hidden;
+}
+.msh-track-sheet > li + li .msh-track-row::before,
+.msh-door-sheet > .msh-door-row + .msh-door-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 44px;
+  right: 0;
+  height: 1px;
+  background: var(--color-line);
+}
+.msh-door-sheet > .msh-door-row + .msh-door-row::before {
+  left: 66px;
+}
+.msh-row.msh-track-row,
+.msh-row.msh-door-row {
+  position: relative;
+  min-height: 64px;
+  gap: 12px;
+  padding: 12px 14px 12px 18px;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  align-items: flex-start;
+}
+.msh-row.msh-door-row {
+  align-items: center;
+  padding-left: 14px;
+}
+.msh-track-row:not(.static):active,
+.msh-door-row:active {
+  background: var(--color-sheet-soft);
+}
+.msh-track-row:focus-visible,
+.msh-door-row:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: -3px;
+}
+.msh-track-row .msh-row-main strong,
+.msh-door-row .msh-row-main strong {
+  font: 700 0.98rem var(--font-display);
+  color: var(--color-ink);
+}
+.msh-track-row .msh-row-main small {
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+.msh-track-when {
+  font: 700 0.8rem var(--font-display) !important;
+  color: var(--color-muted);
+}
+.msh-track-row.is-today .msh-track-when {
+  color: var(--color-status-good);
+}
+.msh-track-detail {
+  color: var(--color-muted);
+}
+
+/* The marker repeats the "when" line: filled = logged today. */
+.msh-track-dot {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-top: 5px;
+  border-radius: 50%;
+  border: 2px solid var(--color-rule);
+  box-sizing: border-box;
+}
+.msh-track-row.is-today .msh-track-dot {
+  border-color: var(--color-status-good);
+  background: var(--color-status-good);
+}
+
+.msh-track-log {
+  flex: none;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet-soft);
+  border: 1px solid var(--color-line);
+  color: var(--color-moss-deep);
+  font: 700 0.8rem var(--font-display);
+}
+
+/* ---- Doors ---- */
+.msh-door-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: var(--color-sheet-soft);
+  color: var(--color-moss-deep);
+}
+.msh-door-row .msh-chevron,
+.msh-meds-door .msh-chevron {
+  flex: none;
+  color: var(--color-muted);
+}
+
+/* The one emphasized element on the Health home: the door to the MAR. */
+.msh-row.msh-meds-door {
+  min-height: 76px;
+  gap: 14px;
+  margin: 4px 0 6px;
+  padding: 14px 16px;
+  background: var(--band-bg);
+  color: var(--band-ink);
+  border-radius: var(--radius-card-lg);
+  box-shadow: none;
+}
+.msh-meds-door .msh-row-main strong {
+  font: 800 1.05rem var(--font-display);
+  color: var(--band-ink);
+}
+.msh-meds-door .msh-row-main small {
+  color: var(--band-muted);
+}
+.msh-meds-door .msh-door-icon {
+  background: var(--band-chip-bg);
+  color: var(--band-accent);
+}
+.msh-meds-door .msh-chevron {
+  color: var(--band-muted);
+}
+.msh-meds-door:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
