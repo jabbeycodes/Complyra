@@ -1,0 +1,219 @@
+/* Phone Today redesign — Hallmark tokens only, same language as the phone
+   MAR: one sheet, a timeline of what is due, and one emphasized item (the
+   next thing to do). The section launcher is a compact icon grid. */
+
+/* ---- Up next: a timeline on one sheet ---- */
+.msh-up-timeline {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 6px 0;
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card-lg);
+}
+.msh-up-item {
+  position: relative;
+  --up-node: var(--color-line);
+  --up-ink: var(--color-muted);
+}
+.msh-up-item:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 25px;
+  top: 34px;
+  bottom: -12px;
+  width: 2px;
+  background: var(--color-line);
+}
+.msh-up-button {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  display: grid;
+  grid-template-columns: 18px 1fr 18px;
+  gap: 12px;
+  align-items: start;
+  padding: 12px 14px 12px 17px;
+  border: 0;
+  background: transparent;
+  color: var(--color-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--radius-card);
+}
+.msh-up-button:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: -3px;
+}
+.msh-up-node {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  border-radius: 50%;
+  border: 3px solid var(--up-node);
+  background: var(--color-sheet);
+  box-sizing: border-box;
+}
+.msh-up-body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.msh-up-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.msh-up-when {
+  font: 800 0.95rem var(--font-display);
+  letter-spacing: var(--tracking-display);
+}
+.msh-up-state {
+  font: 700 0.78rem var(--font-display);
+  color: var(--up-ink);
+  white-space: nowrap;
+}
+.msh-up-title {
+  font: 700 0.98rem var(--font-display);
+  line-height: 1.25;
+}
+.msh-up-detail {
+  font-size: 0.82rem;
+  color: var(--color-muted);
+}
+.msh-up-chevron {
+  margin-top: 4px;
+  color: var(--color-muted);
+}
+.msh-up-item.is-overdue {
+  --up-node: var(--color-status-missing);
+  --up-ink: var(--color-status-missing);
+}
+.msh-up-item.is-review {
+  --up-node: var(--color-status-due);
+  --up-ink: var(--color-status-due);
+}
+.msh-up-item.is-done {
+  --up-node: var(--color-status-good);
+  --up-ink: var(--color-status-good);
+}
+.msh-up-item.is-done .msh-up-node {
+  background: var(--color-status-good);
+  box-shadow: inset 0 0 0 3px var(--color-sheet);
+}
+/* The one emphasized item: what to do next. */
+.msh-up-item.is-next .msh-up-button {
+  background: var(--color-moss-deep);
+  color: var(--band-ink);
+  margin: 4px 6px;
+  width: calc(100% - 12px);
+  padding-left: 11px;
+}
+.msh-up-item.is-next .msh-up-node {
+  border-color: var(--band-accent);
+  background: var(--color-moss-deep);
+  box-shadow: 0 0 0 4px rgba(231, 201, 160, 0.28);
+}
+.msh-up-item.is-next .msh-up-state {
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--band-accent);
+  color: var(--color-moss-deeper);
+}
+.msh-up-item.is-next .msh-up-detail,
+.msh-up-item.is-next .msh-up-chevron {
+  color: var(--band-muted);
+}
+.msh-up-item.is-next .msh-up-title {
+  font-size: 1.08rem;
+}
+
+/* ---- Today's tracking: bars beside the donut ---- */
+.msh-donut-card .msh-legend-main {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas: "label label" "bar value";
+  align-items: center;
+  gap: 4px 8px;
+  width: 100%;
+}
+.msh-donut-card .msh-legend-label {
+  grid-area: label;
+}
+.msh-donut-card .msh-legend-value {
+  grid-area: value;
+  white-space: nowrap;
+}
+.msh-donut-card .msh-legend-value {
+  font: 700 0.82rem var(--font-display);
+  color: var(--color-ink-2);
+}
+.msh-legend-bar {
+  grid-area: bar;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet-soft);
+  overflow: hidden;
+}
+.msh-legend-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+}
+.msh-donut-card .msh-legend-row {
+  width: 100%;
+}
+
+/* ---- Section launcher: compact icon grid ---- */
+.msh-grid.msh-launcher {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 8px;
+  margin-top: 16px;
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card-lg);
+}
+.msh-grid.msh-launcher .msh-tile {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 6px;
+  min-height: 92px;
+  padding: 12px 4px 10px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: transparent;
+  box-shadow: none;
+  text-align: center;
+}
+.msh-grid.msh-launcher .msh-tile:active {
+  background: var(--color-sheet-soft);
+}
+.msh-grid.msh-launcher .msh-tile:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: -3px;
+}
+.msh-grid.msh-launcher .msh-tile-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 16px;
+  margin: 0;
+}
+.msh-grid.msh-launcher .msh-tile strong {
+  font: 700 0.82rem var(--font-display);
+  line-height: 1.2;
+  margin: 0;
+}
+/* The label names the section; the long hint is dropped from the grid. */
+.msh-grid.msh-launcher .msh-tile small:not(.ql-tile-status) {
+  display: none;
+}
+.msh-grid.msh-launcher .msh-badge {
+  position: absolute;
+  top: 6px;
+  right: calc(50% - 32px);
+}

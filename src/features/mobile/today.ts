@@ -287,3 +287,19 @@ export function upNextSubsetText(
   if (totalCount <= shownCount) return null;
   return `Showing ${shownCount} of ${totalCount} items in Up next.`;
 }
+
+/**
+ * Where a med pass in Up next stands right now: done when every dose is
+ * recorded, overdue once the agency's dose window (minutes after the dose
+ * time) has closed with doses unrecorded, otherwise due.
+ */
+export function upNextPassTone(input: {
+  doseTime: string;
+  done: boolean;
+  nowMinutes: number;
+  windowAfterMinutes: number;
+}): "done" | "overdue" | "due" {
+  if (input.done) return "done";
+  const [h, m] = input.doseTime.split(":").map(Number);
+  return input.nowMinutes > h * 60 + m + input.windowAfterMinutes ? "overdue" : "due";
+}
