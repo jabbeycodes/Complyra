@@ -2,6 +2,8 @@ import Consents from "./consents/Consents";
 import MedConsentWarningGate from "./consents/MedConsentWarning";
 import CareScreeningSection from "./CareScreeningSection";
 import { useCallback, useEffect, useRef, useState } from "react";
+import ChartSectionNav from "./ChartSectionNav";
+import "./chartRefresh.css";
 import { formatPillCount } from "./mobile/medcount";
 import {
   boardSupplyText,
@@ -461,6 +463,8 @@ export default function IndividualChart({
     });
   }
 
+  const chartRootRef = useRef<HTMLDivElement | null>(null);
+
   async function generatePacket(
     appointment: (typeof chartStack.appointments)[number],
     mode: "download" | "print",
@@ -484,7 +488,7 @@ export default function IndividualChart({
   }
 
   return (
-    <div className="individual-chart">
+    <div className="individual-chart" ref={chartRootRef}>
       <PageHeading
         title={person.name}
         description={`${person.site}${
@@ -504,6 +508,8 @@ export default function IndividualChart({
           and never blocks anything. Renders nothing while the
           consent register loads. */}
       <MedConsentWarningGate individualId={individualId} />
+
+      <ChartSectionNav rootRef={chartRootRef} />
 
       {showOverview && workspace && (
         <ChartOverview
