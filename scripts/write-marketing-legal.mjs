@@ -147,7 +147,7 @@ const pages = [
       <h2>Sharing and subprocessors</h2>
       <p>We share information only with processors that help us run the service, and only as needed:</p>
       <ul>
-        <li><strong>Vercel</strong> — hosts the marketing site and the web application.</li>
+        <li><strong>Cloudflare</strong> — hosts the marketing site and the web application.</li>
         <li><strong>Supabase</strong> — authentication, Postgres with row-level security, and private file storage for hosted workspaces.</li>
       </ul>
       <p>We may disclose information if required by law, to protect a person from serious harm, or to defend a legal claim. We do not sell personal information or share it for cross-context behavioral advertising.</p>
@@ -264,7 +264,7 @@ const pages = [
       </ul>
 
       <h2>Infrastructure processors</h2>
-      <p>Production hosting runs on Vercel. Hosted authentication, database, and private storage run on Supabase. We do not send workspace contents to a public generative-AI provider unless an agency enables that pipeline and the contractual terms for that provider are acceptable to the agency.</p>
+      <p>Production hosting runs on Cloudflare. Hosted authentication, database, and private storage run on Supabase. We do not send workspace contents to a public generative-AI provider unless an agency enables that pipeline and the contractual terms for that provider are acceptable to the agency.</p>
 
       <h2>Customer responsibilities</h2>
       <ul>

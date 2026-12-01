@@ -1,0 +1,13 @@
+// The app host, secure.complyrer.com. Matches the live complyrer-app Worker
+// (version c13eee1b, deployed 2026-11-23). Deploy after `npm run build`.
+{
+  "name": "complyrer-app",
+  "main": "cloudflare/app-worker.js",
+  "compatibility_date": "2025-06-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+  "routes": [{ "pattern": "secure.complyrer.com", "custom_domain": true }]
+}

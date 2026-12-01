@@ -1,7 +1,15 @@
+import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 
 const marketing = "http://127.0.0.1:4175";
 const app = "http://127.0.0.1:5174";
+
+async function fillDemoForm(page: Page) {
+  await page.getByLabel("Your name").fill("Jordan Lee");
+  await page.getByLabel("Work email").fill("jordan@agency.org");
+  await page.getByRole("textbox", { name: "Agency" }).fill("Cedar Ridge Supports");
+  await page.getByLabel("What should we look at first?").selectOption("Delegations and signatures");
+}
 
 test.describe("marketing legal pages", () => {
   test("Privacy, Terms, and Security render with working footer links", async ({
@@ -46,7 +54,7 @@ test.describe("marketing legal pages", () => {
 });
 
 test.describe("demo request path", () => {
-  test("primary Book a demo CTA is the in-page form, not mailto", async ({
+  test("primary Book a demo CTA scrolls to the in-page form", async ({
     page,
   }) => {
     await page.goto(`${marketing}/`);
@@ -61,21 +69,19 @@ test.describe("demo request path", () => {
     await expect(page.getByRole("button", { name: "Book a demo" })).toBeVisible();
   });
 
-  test("demo form posts to the API and shows a next step", async ({ page }) => {
+  test("demo form prepares an email instead of posting to a server", async ({ page }) => {
+    const posts: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST") posts.push(r.url());
+    });
     await page.goto(`${marketing}/#contact`);
-    await page.getByLabel("Your name").fill("Jordan Lee");
-    await page.getByLabel("Work email").fill("jordan@agency.org");
-    await page.getByRole("textbox", { name: "Agency" }).fill("Cedar Ridge Supports");
-    await page.getByLabel("What should we look at first?").selectOption("Delegations and signatures");
+    await fillDemoForm(page);
     await page.getByRole("button", { name: "Book a demo" }).click();
-    await expect(page.getByRole("heading", { name: "Request received" })).toBeVisible();
-    await expect(
-      page.getByText("jordan@agency.org", { exact: false }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("link", { name: "Explore the interactive demo" }),
-    ).toHaveAttribute("href", "https://secure.complyrer.com");
-    expect(page.url()).not.toMatch(/^mailto:/i);
+    await expect(page.locator("#form-status")).toHaveText(
+      "Opening your email app with the request prepared. Review it there before sending.",
+    );
+    expect(page.url()).toMatch(/^http:\/\/127\.0\.0\.1:4175\//);
+    expect(posts).toEqual([]);
   });
 });
 
@@ -108,16 +114,17 @@ test.describe("app host copies", () => {
     ).toHaveAttribute("href", "/site#contact");
   });
 
-  test("app host /site#contact submits the marketing demo form", async ({ page }) => {
+  test("app host /site#contact prepares the same demo email", async ({ page }) => {
+    const posts: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST") posts.push(r.url());
+    });
     await page.goto(`${app}/site#contact`);
     await expect(page.locator("#demo-form")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Sign in" })).toHaveCount(0);
-    await page.getByLabel("Your name").fill("Jordan Lee");
-    await page.getByLabel("Work email").fill("jordan@agency.org");
-    await page.getByRole("textbox", { name: "Agency" }).fill("Cedar Ridge Supports");
-    await page.getByLabel("What should we look at first?").selectOption("Delegations and signatures");
+    await fillDemoForm(page);
     await page.getByRole("button", { name: "Book a demo" }).click();
-    await expect(page.getByRole("heading", { name: "Request received" })).toBeVisible();
-    await expect(page.getByText("jordan@agency.org", { exact: false })).toBeVisible();
+    await expect(page.locator("#form-status")).toContainText("Opening your email app");
+    expect(posts).toEqual([]);
   });
 });
