@@ -1,5 +1,8 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { Search } from "lucide-react";
+import { ChevronRight, Search } from "lucide-react";
+import "./peoplePhone.css";
+import { centralTodayIso } from "./mar";
+import { ageOn, individualsCountText, type PersonStatus } from "./people";
 import type { WorkspaceIndividual } from "./types";
 
 /** Initials avatar in the person's own workspace color (solid, no gradient). */
@@ -34,14 +37,22 @@ export function PersonAvatar({
 }
 
 /**
- * Scoped people picker shared by the MAR and ISP flows: the Individuals of
- * the home picked in the shell, with search when the list is long.
+ * Scoped people picker shared by the phone flows (Individuals, MAR, ISP,
+ * Health, Quick log, Site notes): the Individuals of the home picked in
+ * the shell, on one sheet, with search when the list is long.
+ *
+ * The row's second line is the Individual's age (and their home only when
+ * the list spans homes — inside one home it would repeat itself). A caller
+ * that knows today's work passes `statusFor`; the status is always words
+ * beside a colored marker, never color alone.
  */
 export default function MobilePeopleList({
   people,
   onPick,
   emptyText = "No Individuals at this home.",
   trailingFor,
+  statusFor,
+  showCount = false,
 }: {
   people: WorkspaceIndividual[];
   onPick: (person: WorkspaceIndividual) => void;
@@ -52,6 +63,10 @@ export default function MobilePeopleList({
    * amounts must use a non-truncating class (see .msh-row-amount).
    */
   trailingFor?: (person: WorkspaceIndividual) => ReactNode;
+  /** Optional status line per row (today's meds on the Individuals tab). */
+  statusFor?: (person: WorkspaceIndividual) => PersonStatus | null;
+  /** Show "N Individuals · Home" above the sheet. */
+  showCount?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const filtered = useMemo(() => {
@@ -59,11 +74,20 @@ export default function MobilePeopleList({
     if (!q) return people;
     return people.filter((person) => person.name.toLowerCase().includes(q));
   }, [people, query]);
+  const todayIso = centralTodayIso();
+  const homes = new Set(people.map((person) => person.site));
+  const oneHome = homes.size <= 1;
 
   return (
     <div className="msh-people">
+      {showCount && people.length > 0 && (
+        <p className="msh-people-count">
+          {individualsCountText(people.length)}
+          {oneHome && people[0].site ? ` · ${people[0].site}` : ""}
+        </p>
+      )}
       {people.length > 6 && (
-        <label className="msh-search">
+        <label className="msh-search msh-people-search">
           <Search size={18} aria-hidden="true" />
           <input
             type="search"
@@ -75,26 +99,40 @@ export default function MobilePeopleList({
         </label>
       )}
       {filtered.length === 0 && <p className="msh-empty">{emptyText}</p>}
-      <div className="msh-list">
-        {filtered.map((person) => (
-          <button
-            key={person.id}
-            type="button"
-            className="msh-row"
-            onClick={() => onPick(person)}
-          >
-            <PersonAvatar person={person} />
-            <span className="msh-row-main">
-              <strong>{person.name}</strong>
-              <small>{person.site}</small>
-            </span>
-            {trailingFor?.(person)}
-            <span className="msh-chevron" aria-hidden="true">
-              ›
-            </span>
-          </button>
-        ))}
-      </div>
+      {filtered.length > 0 && (
+        <div className="msh-list msh-people-sheet">
+          {filtered.map((person) => {
+            const age = ageOn(person.dateOfBirth, todayIso);
+            const meta = [
+              age === null ? null : `Age ${age}`,
+              oneHome ? null : person.site,
+            ].filter(Boolean);
+            const status = statusFor?.(person) ?? null;
+            return (
+              <button
+                key={person.id}
+                type="button"
+                className="msh-row msh-person-row"
+                onClick={() => onPick(person)}
+              >
+                <PersonAvatar person={person} size={48} />
+                <span className="msh-row-main">
+                  <strong>{person.name}</strong>
+                  {meta.length > 0 && <small>{meta.join(" · ")}</small>}
+                  {status && (
+                    <small className={`msh-person-status is-${status.tone}`}>
+                      <span className="msh-person-dot" aria-hidden="true" />
+                      {status.text}
+                    </small>
+                  )}
+                </span>
+                {trailingFor?.(person)}
+                <ChevronRight className="msh-chevron" size={18} aria-hidden="true" />
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

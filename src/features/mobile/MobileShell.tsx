@@ -47,8 +47,10 @@ import {
   queueItemsForHome,
   type TrackingCategoryId,
 } from "./today";
-import { formatCentralTime } from "./mar";
+import { centralNowHhmm, formatCentralTime } from "./mar";
 import { useTodayTracking } from "./useTodayTracking";
+import { personMedStatus } from "./people";
+import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 import MobileToday from "./MobileToday";
 import MobileComplianceCard from "./MobileComplianceCard";
 import MobileComplianceBand from "./MobileComplianceBand";
@@ -288,6 +290,7 @@ export default function MobileShell({
     canChecklist: pageVisible(session, "Weekly checklist"),
     refreshKey: homeRefreshKey,
   });
+  const operatingRules = useOperatingRules(session);
 
   // The "Your shift" strip: the signed-in person's own shift today at
   // the picked home, with the accountability engine's counts for its
@@ -980,6 +983,16 @@ export default function MobileShell({
             people={people}
             onPick={(person) => nav.openPersonChart(person.name)}
             emptyText="No Individuals at this home."
+            showCount
+            statusFor={(person) => {
+              const [h, m] = centralNowHhmm().split(":").map(Number);
+              return personMedStatus({
+                passes: tracking.passes,
+                personId: person.id,
+                nowMinutes: h * 60 + m,
+                windowAfterMinutes: operatingRules.medWindowAfterMinutes,
+              });
+            }}
           />
         )}
 
