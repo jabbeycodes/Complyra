@@ -70,7 +70,7 @@ test("no Med Count tile; a refill count becomes the baseline and Given doses bur
   // Move to the next Central day: the countdown still reads the full
   // baseline (nothing recorded since the count).
   await page.clock.setFixedTime(new Date("2026-09-13T13:30:00.000Z"));
-  await page.getByRole("button", { name: "Next day" }).click();
+  await page.getByRole("button", { name: /^Tomorrow \u00b7/ }).click();
   await page.getByRole("button", { name: /8:00 AM/ }).click();
   await expect(
     page.getByRole("button", { name: /28 pills left/ }),
@@ -219,8 +219,8 @@ test("a failed dose-range read shows the count unavailable; Retry restores it", 
 
   // Force the dose-range read to fail, then reload via the day nav.
   expect(await stubRangeRead(page, true)).toBe(true);
-  await page.getByRole("button", { name: "Next day" }).click();
-  await page.getByRole("button", { name: "Previous day" }).click();
+  await page.getByRole("button", { name: /^Tomorrow \u00b7/ }).click();
+  await page.getByRole("button", { name: /^Today \u00b7/ }).click();
   await page.getByRole("button", { name: /8:00 AM/ }).click();
 
   // No pills-left figure anywhere; the unavailable state shows instead.
@@ -256,7 +256,7 @@ test("a DSP reads the countdown as text (no refill tap) and PRN shows no day pro
   await expect(page.getByRole("button", { name: /pills left/ })).toHaveCount(0);
 
   // PRN: pills left, "as needed — no daily rate", no day projection.
-  await page.getByRole("button", { name: "PRN", exact: true }).click();
+  await page.getByRole("radio", { name: "PRN", exact: true }).click();
   await expect(
     page.getByText("12 pills left · as needed — no daily rate"),
   ).toBeVisible();

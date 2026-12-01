@@ -1,0 +1,117 @@
+/**
+ * Sticky section bar ("Chart sections") for the desktop Individual chart. The chart
+ * runs long (care, health, meds, behavior, consents, money, notes…), so
+ * this bar lists the sections this reader can see and jumps to them. The
+ * current section is marked with aria-current and a filled chip.
+ */
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { activeSectionKey, CHART_SECTIONS, type ChartSectionDef } from "./chartSectionList";
+
+const READING_LINE = 120;
+
+function prefersReducedMotion() {
+  return typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+}
+
+export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLElement | null> }) {
+  const [present, setPresent] = useState<ChartSectionDef[]>([]);
+  const [active, setActive] = useState<string | null>(null);
+  const frame = useRef(0);
+  // The section last picked from the bar. Two sections side by side share
+  // a top, so the picked one stays marked until the reader scrolls on
+  // (wheel, touch or keys) — not by the jump's own smooth scroll.
+  const picked = useRef<string | null>(null);
+
+  // Sections load on their own schedule; re-read the list as they appear.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const read = () => {
+      const found = CHART_SECTIONS.filter((def) => root.querySelector(def.selector));
+      setPresent((prev) =>
+        prev.length === found.length && prev.every((row, i) => row.key === found[i].key)
+          ? prev
+          : found,
+      );
+    };
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(root, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [rootRef]);
+
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || present.length === 0) return;
+    const update = () => {
+      frame.current = 0;
+      const tops = present.flatMap((def) => {
+        const el = root.querySelector(def.selector);
+        return el ? [{ key: def.key, top: el.getBoundingClientRect().top }] : [];
+      });
+      // While a jump from the bar is in flight (or has landed beside a
+      // neighbour with the same top), the picked section stays marked.
+      const next = picked.current ?? activeSectionKey(tops, READING_LINE);
+      setActive(next);
+    };
+    const onScroll = () => {
+      if (!frame.current) frame.current = requestAnimationFrame(update);
+    };
+    // The reader scrolling on their own ends the pick.
+    const release = () => {
+      if (picked.current) {
+        picked.current = null;
+        onScroll();
+      }
+    };
+    update();
+    window.addEventListener("wheel", release, { passive: true });
+    window.addEventListener("touchmove", release, { passive: true });
+    window.addEventListener("keydown", release);
+    window.addEventListener("scroll", onScroll, { passive: true, capture: true });
+    window.addEventListener("resize", onScroll);
+    return () => {
+      window.removeEventListener("scroll", onScroll, { capture: true });
+      window.removeEventListener("resize", onScroll);
+      window.removeEventListener("wheel", release);
+      window.removeEventListener("touchmove", release);
+      window.removeEventListener("keydown", release);
+      if (frame.current) cancelAnimationFrame(frame.current);
+    };
+  }, [present, rootRef]);
+
+  if (present.length < 3) return null;
+
+  function jump(def: ChartSectionDef) {
+    const el = rootRef.current?.querySelector<HTMLElement>(def.selector);
+    if (!el) return;
+    el.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
+    // Move focus with the view so keyboard and screen-reader users land
+    // in the section too, without a second scroll jump.
+    const heading = el.querySelector<HTMLElement>("h2") ?? el;
+    if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+    heading.focus({ preventScroll: true });
+    picked.current = def.key;
+    setActive(def.key);
+  }
+
+  return (
+    <nav className="chart-section-nav" aria-label="Chart sections">
+      <ul>
+        {present.map((def) => (
+          <li key={def.key}>
+            <button
+              type="button"
+              className={def.key === active ? "chart-section-chip is-active" : "chart-section-chip"}
+              aria-current={def.key === active ? "location" : undefined}
+              onClick={() => jump(def)}
+            >
+              {def.label}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}

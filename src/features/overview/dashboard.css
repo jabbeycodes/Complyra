@@ -1,0 +1,332 @@
+/* Desktop Overview refresh — Hallmark tokens only, the same language as
+   the phone pages: paper sheets with hairline rules, one emphasized
+   element (Your work, under a moss band), and status said in words.
+
+   Order on the page:
+     house donuts → attention banner → score cards        (full width)
+     Your work · Needs attention · Agency compliance       (main column)
+     By category · Status mix · Activity · Lookup · Scope  (rail)
+     Consents · Care · Monthly · Events · Coverage         (follow-up grid)
+   Under 1100px the columns stack in that same order. */
+
+.dash {
+  --dash-gap: 20px;
+}
+
+/* ---- Sheets: every panel on the page shares one surface ---- */
+.dash .panel:not(.agency-hero),
+.dash-followup > .consents {
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card-lg);
+  box-shadow: none;
+}
+.dash .panel:not(.agency-hero) h2,
+.dash-followup > .consents h2 {
+  font: 800 var(--text-display-sm) / 1.25 var(--font-display);
+  letter-spacing: -0.015em;
+  color: var(--color-ink);
+}
+
+/* ---- Attention banner: an alert, so it reads as one ---- */
+.dash .readiness-banner {
+  background: var(--color-status-missing-bg);
+  border: 0;
+  border-radius: var(--radius-card-lg);
+  padding: 10px 12px 10px 14px;
+  margin-bottom: 16px;
+}
+.dash .readiness-symbol {
+  background: var(--color-sheet);
+  color: var(--color-status-missing);
+}
+.dash .readiness-banner strong {
+  font: 800 0.98rem var(--font-display);
+  color: var(--color-status-missing);
+}
+.dash .readiness-banner button {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet);
+  color: var(--color-status-missing);
+  font: 700 0.86rem var(--font-display);
+}
+.dash .readiness-banner button:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* ---- Score cards: quiet figures, no lift on hover ---- */
+.dash .stat-grid {
+  gap: 12px;
+  margin-bottom: var(--dash-gap);
+}
+.dash .stat-card {
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card-lg);
+  box-shadow: none;
+  padding: 16px 18px 14px;
+  transition: border-color var(--dur-quick, 120ms) ease-out;
+}
+.dash .stat-card:hover {
+  transform: none;
+  box-shadow: none;
+  border-color: var(--color-rule);
+}
+.dash .stat-card:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.dash .stat-label {
+  font: 700 0.8rem var(--font-display);
+  color: var(--color-muted);
+}
+.dash .stat-value {
+  font-family: var(--font-display);
+  font-weight: 800;
+  letter-spacing: var(--tracking-display-tight);
+  color: var(--color-ink);
+  margin: 8px 0 10px;
+}
+.dash .stat-foot {
+  font-size: 0.74rem;
+  color: var(--color-muted);
+}
+
+/* ---- Two columns ---- */
+.dash-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(320px, 1fr);
+  gap: var(--dash-gap);
+  align-items: start;
+}
+.dash-main,
+.dash-rail {
+  display: grid;
+  gap: var(--dash-gap);
+  min-width: 0;
+}
+.dash-main > *,
+.dash-rail > * {
+  margin: 0;
+}
+
+/* ---- Your work: the one emphasized element ---- */
+.dash .personal-queue {
+  padding-top: 0;
+  padding-bottom: 6px;
+  border-color: var(--color-moss-deep);
+}
+.dash .personal-queue > .panel-heading {
+  margin: 0 calc(-1 * var(--panel-inline)) 0;
+  padding: 18px var(--panel-inline) 16px;
+  background: var(--band-bg);
+  color: var(--band-ink);
+}
+.dash .personal-queue > .panel-heading h2 {
+  color: var(--band-ink);
+  font-size: var(--text-display-md);
+}
+.dash .personal-queue > .panel-heading p {
+  color: var(--band-muted);
+}
+.dash .personal-queue .count-pill {
+  background: var(--band-accent);
+  color: var(--color-moss-deeper);
+}
+.dash .personal-queue-list {
+  margin: 0 calc(-1 * var(--panel-inline));
+}
+.dash .personal-queue-row {
+  padding: 13px var(--panel-inline);
+  border-top: 1px solid var(--color-line);
+}
+.dash .personal-queue-row:first-child {
+  border-top: 0;
+}
+.dash .personal-queue-row:hover {
+  background: var(--color-sheet-soft);
+}
+.dash .personal-queue-row:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: -3px;
+}
+.dash .personal-queue-row strong {
+  font: 700 0.95rem var(--font-display);
+  color: var(--color-ink);
+}
+.dash .personal-queue-row em {
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  font: 700 0.74rem var(--font-display);
+  background: var(--color-status-due-bg);
+  color: var(--color-status-due);
+}
+.dash .personal-queue-row.overdue em {
+  background: var(--color-status-missing-bg);
+  color: var(--color-status-missing);
+}
+.dash .personal-queue-row.review em {
+  background: var(--color-status-good-bg);
+  color: var(--color-status-good);
+}
+
+/* ---- Rail ---- */
+.dash-rail .status-mix {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+  padding-bottom: 8px;
+}
+.dash-rail .status-mix-chart {
+  max-width: 150px;
+  margin: 0 auto;
+}
+.dash-rail .status-mix-legend li {
+  text-align: left;
+}
+
+/* ---- Needs attention rows ---- */
+.dash .risk-copy strong {
+  font: 700 0.92rem var(--font-display);
+  color: var(--color-ink);
+}
+.dash-rail .copilot-banner {
+  width: 100%;
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card-lg);
+  box-shadow: none;
+}
+.dash-scope-note {
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--color-muted);
+  background: transparent !important;
+  border-style: dashed !important;
+}
+.dash-scope-note p + p {
+  margin-top: 6px;
+}
+
+/* ---- Follow-up: lists that need someone, as divided rows ---- */
+.dash-followup {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: var(--dash-gap);
+  align-items: start;
+  margin-top: var(--dash-gap);
+}
+.dash-followup > * {
+  margin: 0;
+  min-width: 0;
+}
+.dash-followup > .consents {
+  padding: 21px var(--panel-inline) 14px;
+}
+/* Rights and consent packets render as their own section inside it. */
+.dash-followup .consents .consents {
+  margin: 0 0 18px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.dash-followup .consents ul,
+.dash-followup .care-records ul,
+.dash-followup .record-list {
+  list-style: none;
+  margin: 10px calc(-1 * var(--panel-inline)) 0;
+  padding: 0;
+}
+.dash-followup .consents ul {
+  /* A long register stays on its sheet; every row is a link, so the
+     list scrolls by keyboard as well. */
+  max-height: 22rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-bottom: 1px solid var(--color-line);
+}
+.dash-followup .consents li,
+.dash-followup .care-records li,
+.dash-followup .record-list .record-row {
+  margin: 0;
+  border-top: 1px solid var(--color-line);
+}
+.dash-followup .consents li a,
+.dash-followup .care-records li .button {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 11px var(--panel-inline);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-ink);
+  font: 500 0.88rem / 1.4 var(--font-body);
+  text-align: left;
+  text-decoration: none;
+}
+.dash-followup .consents li a:hover,
+.dash-followup .care-records li .button:hover:not(:disabled) {
+  background: var(--color-sheet-soft);
+}
+.dash-followup .consents li a:focus-visible,
+.dash-followup .care-records li .button:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: -3px;
+}
+.dash-followup .record-list .record-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px var(--panel-inline);
+}
+.dash-followup .record-list .record-row > span {
+  flex: none;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--color-status-due-bg);
+  color: var(--color-status-due);
+  font: 700 0.74rem var(--font-display);
+}
+.dash-followup > p,
+.dash-followup .panel > p,
+.dash-followup .consents > p {
+  font-size: 0.86rem;
+  color: var(--color-muted);
+}
+/* The coverage board is a week grid: it keeps the full width. */
+.dash-followup > .coverage-board {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 1100px) {
+  .dash-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 720px) {
+  .dash-followup {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dash .stat-card {
+    transition: none;
+  }
+}
+
+/* House donuts: when a house card is narrow (two houses side by side on
+   a laptop or tablet), the legend wraps under the donut instead of
+   sliding over it. */
+.dash .house-compliance .status-mix {
+  flex-wrap: wrap;
+  row-gap: 12px;
+}
+.dash .house-compliance .status-mix-legend {
+  flex: 1 1 190px;
+}

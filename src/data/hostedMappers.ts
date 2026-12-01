@@ -262,6 +262,38 @@ export function mapAppointment(row: Row): Appointment {
   };
 }
 
+export function mapConsultationForm(
+  row: Row,
+): import("./consultationForms").ConsultationForm {
+  const followUp = row.follow_up_required;
+  return {
+    id: str(row.id),
+    agencyId: str(row.agency_id),
+    individualId: str(row.individual_id),
+    appointmentId: str(row.appointment_id),
+    reasonForVisit: str(row.reason_for_visit),
+    findings: str(row.findings),
+    ordersAndChanges: str(row.orders_and_changes),
+    medicationChanges: str(row.medication_changes),
+    comments: str(row.comments),
+    followUpRequired: typeof followUp === "boolean" ? followUp : null,
+    followUpDate: isoDate(row.follow_up_date),
+    followUpDetails: str(row.follow_up_details),
+    providerName: str(row.provider_name),
+    providerSignature: strOrNull(row.provider_signature),
+    signedOn: isoDate(row.signed_on),
+    status: str(row.status) === "signed" ? "signed" : "draft",
+    filledBy: str(row.filled_by),
+    filledByName: str(row.filled_by_name),
+    signedBy: str(row.signed_by),
+    signedByName: str(row.signed_by_name),
+    signedAt: isoDateTime(row.signed_at),
+    createdAt: isoDateTime(row.created_at) ?? "",
+    updatedByName: str(row.updated_by_name),
+    updatedAt: isoDateTime(row.updated_at) ?? "",
+  };
+}
+
 export function mapMedication(row: Row): Medication {
   return {
     id: str(row.id),
