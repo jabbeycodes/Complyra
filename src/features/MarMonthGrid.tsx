@@ -14,7 +14,7 @@
  * Read-only: recording still happens on the daily MAR, which owns the
  * dose-window and late-entry rules.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Printer } from "lucide-react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { Empty } from "../components";
@@ -137,7 +137,19 @@ export default function MarMonthGrid({
   const selectedRow = selected ? grid?.rows.find((row) => row.key === selected.rowKey) : undefined;
   const selectedCell = selectedRow?.cells.find((cell) => cell.date === selected?.date);
 
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  /**
+   * Print a copy of the month attached straight to <body>, outside the app
+   * shells: a landscape page is wide enough that the phone shell's own
+   * media queries would hide the original (and the page may be scrolled).
+   */
   function print() {
+    const root = rootRef.current;
+    if (!root) return;
+    const copy = root.cloneNode(true) as HTMLElement;
+    copy.classList.add("mar-month-print-copy");
+    document.body.appendChild(copy);
     const pageStyle = document.createElement("style");
     pageStyle.textContent = "@page { size: landscape; margin: 0.35in; }";
     document.head.appendChild(pageStyle);
@@ -145,6 +157,7 @@ export default function MarMonthGrid({
     const clear = () => {
       delete document.body.dataset.marMonthPrint;
       pageStyle.remove();
+      copy.remove();
       window.removeEventListener("afterprint", clear);
     };
     window.addEventListener("afterprint", clear);
@@ -157,7 +170,7 @@ export default function MarMonthGrid({
   const isCurrentMonth = month === todayIso.slice(0, 7);
 
   return (
-    <div className={`mar-month mar-month-${variant}`}>
+    <div ref={rootRef} className={`mar-month mar-month-${variant}`}>
       <div className="mar-month-print-head">
         <PrintBrandHeader agencyName={session?.agencyName ?? ""} logoDataUrl={logoDataUrl} />
         <h2>Medication administration record — {monthLabel(month)}</h2>
@@ -271,9 +284,17 @@ export default function MarMonthGrid({
         </p>
       )}
 
+      {grid && rows.length > 0 && variant === "phone" && (
+        <MarMonthList rows={rows} todayIso={todayIso} />
+      )}
+
       {grid && rows.length > 0 && (
         <div
-          className="mar-month-scroll"
+          className={
+            variant === "phone"
+              ? "mar-month-scroll mar-month-print-only"
+              : "mar-month-scroll"
+          }
           role="region"
           aria-label={`Medication grid, ${monthLabel(month)}`}
           tabIndex={0}
@@ -347,7 +368,10 @@ export default function MarMonthGrid({
         </div>
       )}
 
-      <div className="mar-month-detail" aria-live="polite">
+      <div
+        className={variant === "phone" ? "mar-month-detail mar-month-print-only" : "mar-month-detail"}
+        aria-live="polite"
+      >
         {selectedRow && selectedCell && (
           <p>
             <strong>
@@ -362,7 +386,7 @@ export default function MarMonthGrid({
       </div>
 
       {grid && grid.rows.length > 0 && (
-        <div className="mar-month-keys">
+        <div className={variant === "phone" ? "mar-month-keys is-phone" : "mar-month-keys"}>
           <ul className="mar-month-legend" aria-label="Legend">
             {MAR_LEGEND.map((status) => (
               <li key={status}>
@@ -438,5 +462,110 @@ function GridCell({
         <span className="sr-only">{label}</span>
       )}
     </td>
+  );
+}
+
+/** Statuses a phone card lists day by day: anything other than a plain given dose. */
+const ATTENTION: MarCell["status"][] = [
+  "no_record",
+  "missed",
+  "refused",
+  "held",
+  "loa",
+  "on_hold",
+];
+
+/**
+ * Phone month view: one card per medication and dose time. A 31-column grid
+ * does not read on a phone, so each card leads with how many doses were
+ * given and then lists only the days that need a look, with the reason.
+ * The full grid still prints from the phone.
+ */
+function MarMonthList({ rows, todayIso }: { rows: MarMonthRow[]; todayIso: string }) {
+  return (
+    <ul className="mar-month-list" aria-label="Medications this month">
+      {rows.map((row) => {
+        const flagged = row.cells.filter(
+          (cell) => ATTENTION.includes(cell.status) || cell.late,
+        );
+        const prnDays = row.cells.filter((cell) => cell.status === "prn");
+        const percent = row.dueCount > 0 ? Math.round((row.givenCount / row.dueCount) * 100) : null;
+        return (
+          <li key={row.key} className={`mar-month-item${row.noRecordCount ? " has-gap" : ""}`}>
+            <div className="mar-month-item-head">
+              <div>
+                <strong className="mar-month-item-name">{rowLabel(row)}</strong>
+                <span className="mar-month-item-time">
+                  {row.doseTime ? formatDoseTime(row.doseTime) : "As needed (PRN)"}
+                  {row.offMar ? " · Discontinued" : ""}
+                </span>
+              </div>
+              {row.kind === "scheduled" ? (
+                <span className="mar-month-item-count">
+                  <strong>
+                    {row.givenCount}/{row.dueCount}
+                  </strong>
+                  <small>given</small>
+                </span>
+              ) : (
+                <span className="mar-month-item-count">
+                  <strong>{row.givenCount}</strong>
+                  <small>{row.givenCount === 1 ? "dose" : "doses"}</small>
+                </span>
+              )}
+            </div>
+            {row.kind === "scheduled" && percent !== null && (
+              <div
+                className="mar-month-meter"
+                role="img"
+                aria-label={`${percent}% of due doses given`}
+              >
+                <span style={{ width: `${percent}%` }} />
+              </div>
+            )}
+            {row.kind === "scheduled" &&
+              (flagged.length === 0 ? (
+                <p className="mar-month-item-ok">
+                  {row.dueCount > 0 ? "Every due dose given on time." : "No doses due yet this month."}
+                </p>
+              ) : (
+                <ul className="mar-month-days">
+                  {flagged.map((cell) => (
+                    <li key={cell.date} className={`is-${cell.status}`}>
+                      <span className="mar-month-day">
+                        {cell.date === todayIso ? "Today" : formatIsoDay(cell.date)}
+                      </span>
+                      <span className="mar-month-day-what">
+                        <strong>
+                          {cell.status === "given" ? "Given late" : MAR_CELL_LABEL[cell.status]}
+                        </strong>
+                        <small>{cell.detail}</small>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ))}
+            {row.kind === "prn" &&
+              (prnDays.length === 0 ? (
+                <p className="mar-month-item-ok">Not given this month.</p>
+              ) : (
+                <ul className="mar-month-days">
+                  {prnDays.map((cell) => (
+                    <li key={cell.date} className="is-prn">
+                      <span className="mar-month-day">{formatIsoDay(cell.date)}</span>
+                      <span className="mar-month-day-what">
+                        <strong>
+                          {cell.prnCount > 1 ? `Given ${cell.prnCount} times` : "Given"}
+                        </strong>
+                        <small>{cell.detail}</small>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ))}
+          </li>
+        );
+      })}
+    </ul>
   );
 }

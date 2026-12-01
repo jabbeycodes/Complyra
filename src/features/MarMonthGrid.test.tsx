@@ -135,7 +135,7 @@ describe("MAR month grid (rendered)", () => {
     return { api, rangeCalls };
   }
 
-  async function mount(api: unknown) {
+  async function mount(api: unknown, variant: "desktop" | "phone" = "desktop") {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -148,6 +148,7 @@ describe("MAR month grid (rendered)", () => {
             individualId: "ind-1",
             individualName: "Fixture Person",
             initialMonth: MONTH,
+            variant,
           }),
         ),
       );
@@ -195,6 +196,26 @@ describe("MAR month grid (rendered)", () => {
     const rows = container.querySelectorAll("tbody tr");
     assert.equal(rows.length, 1);
     assert.ok(rows[0].textContent?.includes("Acetaminophen"));
+    root.unmount();
+  });
+
+  it("shows phones one card per medication time with only the days to look at", async () => {
+    const { api } = stubApi();
+    const { container, root } = await mount(api, "phone");
+    const cards = container.querySelectorAll(".mar-month-list > li");
+    assert.equal(cards.length, 3);
+    const am = cards[0];
+    assert.match(am.textContent ?? "", /Simulamine 10 mg/);
+    assert.match(am.textContent ?? "", /1\/31given/);
+    // Day 1 was given late (listed with its reason); days 2-31 have no record.
+    const days = am.querySelectorAll(".mar-month-days li");
+    assert.equal(days.length, 31);
+    assert.match(days[0].textContent ?? "", /Given late.*Fire drill/);
+    assert.match(days[1].textContent ?? "", /No record/);
+    // The PRN card lists the day it was given.
+    assert.match(cards[2].textContent ?? "", /Given.*Headache/);
+    // The grid is still in the page for printing, but marked print-only.
+    assert.ok(container.querySelector(".mar-month-scroll.mar-month-print-only"));
     root.unmount();
   });
 });

@@ -341,101 +341,238 @@ tr.is-prn .mar-month-medcol {
 }
 .mar-month-phone .mar-month-summary > div {
   min-width: 0;
-  flex: 1 1 28%;
+  flex: 1 1 40%;
   padding: 6px 10px;
+}
+.mar-month-phone .mar-month-summary > div:first-child {
+  flex-basis: 100%;
 }
 .mar-month-phone .mar-month-summary dd {
   font-size: 0.95rem;
 }
 
-/* ---- Print: only the grid, landscape, black on white ---- */
+/* ---- Phone: cards instead of the grid (the grid still prints) ---- */
+.mar-month-print-only {
+  display: none;
+}
+.mar-month-keys.is-phone .mar-month-legend,
+.mar-month-keys.is-phone .mar-month-staff {
+  display: none;
+}
+.mar-month-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.mar-month-item {
+  padding: 14px;
+  border-radius: var(--radius-card);
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  display: grid;
+  gap: 10px;
+}
+.mar-month-item.has-gap {
+  border-color: var(--color-status-missing-bg);
+  box-shadow: inset 4px 0 0 var(--color-status-missing);
+}
+.mar-month-item-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.mar-month-item-name {
+  display: block;
+  font: 800 1rem var(--font-display);
+  letter-spacing: var(--tracking-display);
+  line-height: 1.25;
+}
+.mar-month-item-time {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.85rem;
+  color: var(--color-muted);
+}
+.mar-month-item-count {
+  display: grid;
+  justify-items: end;
+  line-height: 1.1;
+  flex: none;
+}
+.mar-month-item-count strong {
+  font: 800 1.2rem var(--font-display);
+  color: var(--color-moss-deep);
+}
+.mar-month-item-count small {
+  font-size: 0.75rem;
+  color: var(--color-muted);
+}
+.mar-month-meter {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-status-missing-bg);
+  overflow: hidden;
+}
+.mar-month-meter span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-moss-deep);
+}
+.mar-month-item-ok {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--color-status-good);
+}
+.mar-month-days {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.mar-month-days li {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  gap: 10px;
+  align-items: start;
+  padding: 8px 10px;
+  border-radius: var(--radius-chip);
+  background: var(--color-sheet-soft);
+}
+.mar-month-days li.is-no_record,
+.mar-month-days li.is-missed {
+  background: var(--color-status-missing-bg);
+  color: var(--color-status-missing);
+}
+.mar-month-days li.is-refused,
+.mar-month-days li.is-held,
+.mar-month-days li.is-loa,
+.mar-month-days li.is-on_hold,
+.mar-month-days li.is-given {
+  background: var(--color-status-due-bg);
+  color: var(--color-status-due);
+}
+.mar-month-day {
+  font: 700 0.85rem var(--font-display);
+}
+.mar-month-day-what {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.mar-month-day-what strong {
+  font-size: 0.9rem;
+}
+.mar-month-day-what small {
+  font-size: 0.78rem;
+  color: var(--color-ink-2);
+  overflow-wrap: anywhere;
+}
+
+/* ---- Print: only the grid, landscape, black on white ----
+   print() appends a copy of the month to <body> (.mar-month-print-copy)
+   and hides everything else, so either shell prints the same grid. */
+.mar-month-print-copy {
+  display: none;
+}
 @media print {
-  body[data-mar-month-print="1"] * {
-    visibility: hidden;
+  body[data-mar-month-print="1"] > :not(.mar-month-print-copy) {
+    display: none !important;
   }
-  body[data-mar-month-print="1"] .mar-month,
-  body[data-mar-month-print="1"] .mar-month * {
-    visibility: visible;
+  :root:has(> body[data-mar-month-print="1"]),
+  body[data-mar-month-print="1"] {
+    background: #fff !important;
+    overflow: visible !important;
   }
-  body[data-mar-month-print="1"] .mar-month {
-    position: absolute;
-    inset: 0 auto auto 0;
+  body[data-mar-month-print="1"] .mar-month-print-copy {
+    display: grid;
     width: 100%;
     color: #000;
     background: #fff;
     gap: 6px;
   }
-  body[data-mar-month-print="1"] .mar-month-bar,
-  body[data-mar-month-print="1"] .mar-month-detail {
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-bar,
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-detail,
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-list {
     display: none !important;
   }
-  body[data-mar-month-print="1"] .mar-month-print-head {
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-scroll {
     display: block;
-  }
-  body[data-mar-month-print="1"] .mar-month-print-head h2 {
-    margin: 0 0 2px;
-    font-size: 13pt;
-  }
-  body[data-mar-month-print="1"] .mar-month-print-head p {
-    margin: 0;
-    font-size: 9pt;
-  }
-  body[data-mar-month-print="1"] .mar-month-scroll {
     overflow: visible;
     border-radius: 0;
     border-color: #000;
   }
-  body[data-mar-month-print="1"] .mar-month-table {
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-legend,
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-staff {
+    display: flex !important;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-print-head {
+    display: block;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-print-head h2 {
+    margin: 0 0 2px;
+    font-size: 13pt;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-print-head p {
+    margin: 0;
+    font-size: 9pt;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-table {
     width: 100%;
     font-size: 6.5pt;
     table-layout: fixed;
   }
-  body[data-mar-month-print="1"] .mar-month-table th,
-  body[data-mar-month-print="1"] .mar-month-table td {
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-table th,
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-table td {
     border-color: #555;
     min-width: 0;
     position: static;
     box-shadow: none;
   }
-  body[data-mar-month-print="1"],
-  body[data-mar-month-print="1"] main {
-    background: #fff !important;
-  }
-  body[data-mar-month-print="1"] .mar-month-medcol {
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-medcol {
     width: 1.35in;
+    min-width: 0;
     max-width: none;
   }
-  body[data-mar-month-print="1"] .mar-month-totalcol {
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-medname {
+    font-size: 7.5pt;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-totalcol {
     width: 0.6in;
     padding: 2px !important;
     font-size: 7pt;
   }
-  body[data-mar-month-print="1"] .mar-month-cell.is-selected {
-    outline: none;
-  }
-  body[data-mar-month-print="1"] .mar-month-cellcode {
-    font-size: 7pt;
-  }
-  body[data-mar-month-print="1"] .mar-month-initials {
-    font-size: 5.5pt;
-  }
-  body[data-mar-month-print="1"] .mar-month-cell,
-  body[data-mar-month-print="1"] .mar-month-cell button {
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-cell,
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-cell button {
     height: 22px;
   }
-  body[data-mar-month-print="1"] .mar-month-table tr {
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-cell.is-selected {
+    outline: none;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-cellcode {
+    font-size: 7pt;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-initials {
+    font-size: 5.5pt;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-table tr {
     break-inside: avoid;
   }
-  body[data-mar-month-print="1"] .mar-month-summary > div {
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-summary > div {
     padding: 3px 8px;
+    flex: 0 0 auto;
   }
-  body[data-mar-month-print="1"] .mar-month-signoff {
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-signoff {
     display: flex;
     justify-content: space-between;
     margin-top: 14px;
     font-size: 9pt;
   }
-  body[data-mar-month-print="1"] .mar-month * {
+  body[data-mar-month-print="1"] .mar-month-print-copy * {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
