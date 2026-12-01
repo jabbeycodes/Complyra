@@ -55,12 +55,12 @@ select set_config('request.jwt.claims','{"role":"authenticated","sub":"d8100000-
 insert into consent_retire_values(kind,id) select 'media', public.save_consent(null, jsonb_build_object(
  'individualId','e8100000-0000-0000-0000-000000000001','typeId','media',
  'covers','Photographs for the agency newsletter.','giver','individual','giverName','Resolved Person','relationship','Self',
- 'signedOn',current_date::text,'effectiveOn',current_date::text,'reviewOn',(current_date+365)::text,'supersedesId',null));
+ 'signedOn',(now() at time zone 'America/Chicago')::date::text,'effectiveOn',(now() at time zone 'America/Chicago')::date::text,'reviewOn',((now() at time zone 'America/Chicago')::date+365)::text,'supersedesId',null));
 select public.activate_consent(id) from consent_retire_values where kind='media';
 insert into consent_retire_values(kind,id) select 'service', public.save_consent(null, jsonb_build_object(
  'individualId','e8100000-0000-0000-0000-000000000001','typeId','service',
  'covers','Participation in agency services.','giver','individual','giverName','Resolved Person','relationship','Self',
- 'signedOn',current_date::text,'effectiveOn',current_date::text,'reviewOn',(current_date+10)::text,'supersedesId',null));
+ 'signedOn',(now() at time zone 'America/Chicago')::date::text,'effectiveOn',(now() at time zone 'America/Chicago')::date::text,'reviewOn',((now() at time zone 'America/Chicago')::date+10)::text,'supersedesId',null));
 select public.activate_consent(id) from consent_retire_values where kind='service';
 reset role;
 

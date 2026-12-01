@@ -1,7 +1,7 @@
 /**
  * Settings discovery section (agency-admin slice 4): signposts from the
  * Settings page to the agency-level editors that live elsewhere (see
- * settingsDiscovery.ts for the gates). Renders nothing when the session
+ * settingsDiscoveryLinks.ts for the gates). Renders nothing when the session
  * qualifies for no link. Rows follow the Settings page's settings-row
  * pattern; the buttons only navigate — each target re-checks its own
  * gate when it renders.
@@ -11,7 +11,7 @@ import type { SessionUser } from "../data/types";
 import {
   settingsDiscoveryLinks,
   type SettingsDiscoveryTarget,
-} from "./settingsDiscovery";
+} from "./settingsDiscoveryLinks";
 
 export function SettingsDiscoverySection({
   session,
