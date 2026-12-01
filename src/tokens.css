@@ -14,8 +14,56 @@
   --color-accent-ink: #fbf7ec;
   --color-focus: #b7c4a8;
   --display-weight: 700;
-  --radius-card: 8px;
-  --tracking-display: -0.02em;
+  --radius-card: 14px;
+  --tracking-display: -0.03em;
+
+  /* Refresh (2026-11): carried over from the marketing homepage. Calm, not
+   * dramatic: no 3D or scroll effects. Motion only answers a user action
+   * (open, expand, confirm) and goes to zero under reduced motion. */
+  --color-moss-deep: #2f4630;
+  --color-moss-deeper: #243628;
+  --color-sheet: #fffdf8;
+  --color-sheet-soft: #f6efe3;
+  --color-line: #dccdb4;
+  --color-clay: #8b5e3c;
+  --color-status-good: #2f5a2c;
+  --color-status-good-bg: #e2ead8;
+  --color-status-due: #76520f;
+  --color-status-due-bg: #f5eacb;
+  --color-status-missing: #8b302b;
+  --color-status-missing-bg: #f6ddd6;
+
+  /* Display scale: Manrope, tight tracking, short line height. Sizes stay
+   * phone-first; clamp only lifts them on wide screens. */
+  --display-weight-strong: 800;
+  --tracking-display-tight: -0.045em;
+  --leading-display: 1.12;
+  --text-display-xl: clamp(1.75rem, 1.35rem + 1.6vw, 2.4rem);
+  --text-display-lg: clamp(1.5rem, 1.25rem + 1vw, 1.9rem);
+  --text-display-md: 1.25rem;
+  --text-display-sm: 1.05rem;
+  --text-figure: clamp(1.6rem, 1.3rem + 1.2vw, 2.1rem);
+
+  /* Shape */
+  --radius-pill: 999px;
+  --radius-chip: 10px;
+  --radius-card-lg: 20px;
+  --tap-min: 48px;
+
+  /* Header band: deep moss with paper ink, used for screen and card heads. */
+  --band-bg: var(--color-moss-deep);
+  --band-bg-strong: var(--color-moss-deeper);
+  --band-ink: #fbf7ec;
+  --band-muted: #d9dfcf;
+  --band-chip-bg: rgba(255, 253, 248, 0.14);
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.2, 0.7, 0.1, 1);
+  --dur-press: 120ms;
+  --dur-quick: 160ms;
+  --dur-open: 220ms;
+  --dur-confirm: 420ms;
+  --rise-open: 6px;
   --color-h-000: #000;
   --color-h-0969da: #0969da;
   --color-h-110: #110;
@@ -407,4 +455,45 @@
   --color-paper-ghost: rgba(255, 255, 255, 0.06);
   --color-shadow-tour: rgba(20, 28, 24, 0.28);
   --color-scrim: rgba(24, 20, 16, 0.55);
+}
+
+/* Reduced motion: durations go to zero, so anything built on these tokens
+ * changes state instantly. The global guard in styles.css also stops
+ * transitions and animations outright. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-press: 0ms;
+    --dur-quick: 0ms;
+    --dur-open: 0ms;
+    --dur-confirm: 0ms;
+    --rise-open: 0px;
+  }
+}
+
+/* Shared motion. Opening: a short fade and lift. Confirming: one soft moss
+ * ring that fades, so a recorded dose or saved note reads as done without
+ * holding the screen. */
+@keyframes cr-open {
+  from {
+    opacity: 0;
+    transform: translateY(var(--rise-open));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes cr-confirm {
+  0% {
+    box-shadow: 0 0 0 0 rgba(63, 92, 59, 0.38);
+  }
+  100% {
+    box-shadow: 0 0 0 10px rgba(63, 92, 59, 0);
+  }
+}
+.cr-open {
+  animation: cr-open var(--dur-open) var(--ease-out) both;
+}
+.cr-confirmed {
+  animation: cr-confirm var(--dur-confirm) var(--ease-out);
 }
