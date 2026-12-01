@@ -1566,13 +1566,16 @@ export function TimeClockTab({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  // The punch just saved: its row shows one soft confirm ring, then clears.
-  const [justPunched, setJustPunched] = useState(false);
+  // The punch just saved: once the reloaded list shows it, its row gets
+  // one soft confirm ring, then the mark clears. Keyed on the punch id so
+  // a slow reload never rings the previous punch.
+  const [ringPunchId, setRingPunchId] = useState<string | null>(null);
+  const ringShown = ringPunchId != null && punches.some((p) => p.id === ringPunchId);
   useEffect(() => {
-    if (!justPunched) return;
-    const timer = window.setTimeout(() => setJustPunched(false), 1200);
+    if (!ringShown) return;
+    const timer = window.setTimeout(() => setRingPunchId(null), 1200);
     return () => window.clearTimeout(timer);
-  }, [justPunched]);
+  }, [ringShown]);
   /**
    * Remote-punch grant state for this staff member. "unknown" while the
    * grant is being checked; "allowed" when they hold a hub.remote_punch
@@ -1631,6 +1634,7 @@ export function TimeClockTab({
     try {
       if (kind === "in") {
         const punch = await store.clockIn();
+        setRingPunchId(punch.id);
         if (onLateClockIn) {
           try {
             const shifts = await store.listShifts(`${stamp}T00:00:00`, `${stamp}T23:59:59`);
@@ -1653,8 +1657,7 @@ export function TimeClockTab({
             // The punch is already saved. A missing schedule must not undo it.
           }
         }
-      } else await store.clockOut();
-      setJustPunched(true);
+      } else setRingPunchId((await store.clockOut()).id);
       onChanged();
       load();
     } catch (err) {
@@ -1701,9 +1704,9 @@ export function TimeClockTab({
         <Empty title="No punches today" text="Clock in to start your shift." mark="quiet" />
       ) : (
         <ul className="hub-list">
-          {[...punches].reverse().map((p, index) => (
+          {[...punches].reverse().map((p) => (
             <li
-              className={justPunched && index === 0 ? "hub-list-item cr-confirmed" : "hub-list-item"}
+              className={p.id === ringPunchId ? "hub-list-item cr-confirmed" : "hub-list-item"}
               key={p.id}
             >
               <div className="hub-item-main">
