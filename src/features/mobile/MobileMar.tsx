@@ -660,6 +660,14 @@ export default function MobileMar({
   const [tab, setTab] = useState<MarTab>("scheduled");
   const [passTime, setPassTime] = useState<string | null>(null);
   const [administer, setAdminister] = useState<MarPassMed | null>(null);
+  // The medication whose dose was just saved: its row shows one soft
+  // confirm ring when the pass list comes back, then the mark clears.
+  const [justRecorded, setJustRecorded] = useState<string | null>(null);
+  useEffect(() => {
+    if (!justRecorded) return;
+    const timer = window.setTimeout(() => setJustRecorded(null), 1200);
+    return () => window.clearTimeout(timer);
+  }, [justRecorded]);
   const [refillMed, setRefillMed] = useState<MedInventoryView | null>(null);
   const [prnMed, setPrnMed] = useState<MedInventoryView | null>(null);
   const [prnLogs, setPrnLogs] = useState<PrnDoseLog[]>([]);
@@ -933,7 +941,11 @@ export default function MobileMar({
               return (
                 <div
                   key={`${med.inventory.medicationId}-${activePass.doseTime}`}
-                  className="msh-row msh-med-row"
+                  className={
+                    justRecorded === med.inventory.medicationId
+                      ? "msh-row msh-med-row cr-confirmed"
+                      : "msh-row msh-med-row"
+                  }
                 >
                   <button
                     type="button"
@@ -998,6 +1010,7 @@ export default function MobileMar({
           doseDate={dateIso}
           onCancel={() => setAdminister(null)}
           onDone={() => {
+            setJustRecorded(administer.inventory.medicationId);
             setAdminister(null);
             void reload();
           }}
