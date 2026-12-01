@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { test } from "node:test";
+import assert from "node:assert/strict";
 import { MARKETING_CSP, appCsp, renderHeadersFile } from "../cloudflare/securityHeaders.js";
 
 /** The CSP each path in dist/_headers ends up with: later rules detach (!) and replace. */
@@ -18,20 +19,17 @@ function cspFor(file: string, path: string): string | undefined {
   return csp;
 }
 
-describe("dist/_headers", () => {
-  const file = renderHeadersFile("https://example.supabase.co");
+const file = renderHeadersFile("https://example.supabase.co");
 
-  it("gives the app its strict CSP", () => {
-    expect(cspFor(file, "/")).toBe(appCsp("https://example.supabase.co"));
-    expect(cspFor(file, "/assets/index.js")).toBe(appCsp("https://example.supabase.co"));
-  });
-
-  // Cloudflare serves /site straight from site.html and matches rules on the
-  // request path, so the pretty paths need the marketing CSP too.
-  it.each(["/site", "/site.html", "/privacy", "/privacy.html", "/terms", "/terms.html", "/security", "/security.html"])(
-    "gives %s the marketing CSP",
-    (path) => {
-      expect(cspFor(file, path)).toBe(MARKETING_CSP);
-    },
-  );
+test("dist/_headers gives the app its strict CSP", () => {
+  assert.equal(cspFor(file, "/"), appCsp("https://example.supabase.co"));
+  assert.equal(cspFor(file, "/assets/index.js"), appCsp("https://example.supabase.co"));
 });
+
+// Cloudflare serves /site straight from site.html and matches rules on the
+// request path, so the pretty paths need the marketing CSP too.
+for (const path of ["/site", "/site.html", "/privacy", "/privacy.html", "/terms", "/terms.html", "/security", "/security.html"]) {
+  test(`dist/_headers gives ${path} the marketing CSP`, () => {
+    assert.equal(cspFor(file, path), MARKETING_CSP);
+  });
+}
