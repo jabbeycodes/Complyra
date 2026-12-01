@@ -257,9 +257,6 @@
     .platform-col ul{list-style:none;margin:0;padding:0;display:grid;gap:10px}
     .platform-col li{font-size:.92rem;line-height:1.4;padding-left:16px;position:relative;color:var(--ink-2)}
     .platform-col li::before{content:"";position:absolute;left:0;top:.55em;width:6px;height:6px;border-radius:50%;background:var(--moss-2)}
-    .building{margin-top:56px;padding:22px 24px;border-radius:14px;border:1.5px dashed var(--rule);display:grid;grid-template-columns:auto 1fr;gap:8px 24px;align-items:start}
-    .building strong{font:800 1rem "Manrope",sans-serif}
-    .building ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px 20px;color:var(--muted);font-size:.92rem}
 
     /* Contact */
     .cta{background:var(--paper)}
@@ -309,7 +306,6 @@
       .proof-list div{grid-template-columns:1fr;gap:6px}
       .selfcheck{padding:22px 18px}.selfcheck-head{flex-direction:column;align-items:flex-start}.selfcheck-score{text-align:left}.selfcheck-grid{grid-template-columns:1fr}
       .platform-grid{grid-template-columns:1fr}.platform-col,.platform-col+.platform-col{padding:24px 0;border-left:0}.platform-col+.platform-col{border-top:1px solid var(--line)}
-      .building{grid-template-columns:1fr}
       .field-grid{grid-template-columns:1fr;gap:0}.contact-form{padding:24px 18px}
       .footer-grid,.footer-bottom{flex-direction:column}.footer-links{justify-content:flex-start}
     }
@@ -606,13 +602,15 @@
             <ul>
               <li>Individual charts &amp; printable profiles</li>
               <li>Shift notes / ISP Data with missing-note detection</li>
+              <li>Monthly shift-notes report for case managers</li>
               <li>QA Review: scored audits, disputes, site ranking</li>
               <li>House Manager weekly checklist &amp; service logs</li>
               <li>RN delegations, renewals &amp; physician orders</li>
               <li>Medications: inventory countdown, MAR check-off, orders &amp; reconciliation</li>
+              <li>Full MAR monthly grid</li>
               <li>Health trackers, care plans &amp; screenings</li>
               <li>GER event reports &amp; behavior supports</li>
-              <li>Appointments &amp; consultation packets</li>
+              <li>Appointments &amp; fillable consultation packets</li>
               <li>Drills &amp; monthly home checks</li>
               <li>Mileage, menus &amp; Life Events</li>
               <li>Consents &amp; intake packet signing</li>
@@ -632,6 +630,7 @@
               <li>PTO, overtime, shift swaps &amp; open shifts</li>
               <li>Time-off requests, start to finish</li>
               <li>Staff recognition</li>
+              <li>Performance records</li>
               <li>Personal compliance on every dashboard</li>
             </ul>
           </div>
@@ -640,6 +639,7 @@
             <p>Oversight across every house</p>
             <ul>
               <li>Per-house compliance donuts &amp; Manager Right Now strip</li>
+              <li>Site drill-through dashboards &amp; investigations</li>
               <li>Audit Me gap scan &amp; corrective actions</li>
               <li>Audit register, exports &amp; Report Library</li>
               <li>E-signatures with password re-auth</li>
@@ -661,16 +661,6 @@
               <li>Bottom navigation on every screen</li>
             </ul>
           </div>
-        </div>
-        <div class="building">
-          <strong>Building now, not yet live</strong>
-          <ul>
-            <li>Monthly shift-notes report for case managers</li>
-            <li>Site drill-through dashboards &amp; investigations</li>
-            <li>Full MAR monthly grid</li>
-            <li>Fillable consultation packets</li>
-            <li>Performance records</li>
-          </ul>
         </div>
       </div>
     </section>
