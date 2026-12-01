@@ -1,0 +1,118 @@
+/* Desktop Individual chart refresh — Hallmark tokens only, the same
+   language as the redesigned Overview and phone pages: paper sheets with
+   hairline borders, a sticky section bar, and cards that keep their own
+   height instead of stretching to match a neighbour. */
+
+/* ---- Sticky section bar ---- */
+.chart-section-nav {
+  min-width: 0;
+  max-width: 100%;
+  position: sticky;
+  top: 8px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 14px;
+  padding: 6px;
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card-lg);
+  box-shadow: 0 6px 18px rgba(36, 30, 24, 0.06);
+}
+.chart-section-nav ul {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chart-section-chip {
+  min-height: 34px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-ink-2);
+  font: 700 0.82rem var(--font-display);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-quick, 120ms) ease-out,
+    color var(--dur-quick, 120ms) ease-out;
+}
+.chart-section-chip:hover {
+  background: var(--color-sheet-soft);
+}
+.chart-section-chip.is-active {
+  background: var(--color-moss-deep);
+  color: var(--band-ink);
+}
+.chart-section-chip:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+/* The shells crop sideways overflow with overflow-x: hidden, which also
+   makes them scroll containers and pins the bar to a box that never
+   scrolls. clip crops the same way without that, so on the chart the bar
+   sticks to the window. */
+body:has(.individual-chart),
+.app-shell:has(.individual-chart),
+.page-shell:has(.individual-chart) {
+  overflow-x: clip;
+}
+.individual-chart {
+  min-width: 0;
+}
+
+/* Jumped-to sections land under the bar, not behind it. */
+.individual-chart .chart-widget,
+.individual-chart .chart-anchor,
+.individual-chart .consents,
+.individual-chart .plan-stack,
+.individual-chart #chart-meds,
+.individual-chart #chart-shift-notes,
+.individual-chart #chart-appointments {
+  /* Room for the bar, even when it wraps to two rows. */
+  scroll-margin-top: 112px;
+}
+.individual-chart h2[tabindex="-1"]:focus {
+  outline: none;
+}
+
+/* ---- Grid: cards keep their own height ---- */
+.individual-chart .chart-grid {
+  align-items: start;
+  gap: 16px;
+}
+
+/* ---- Sheets ---- */
+.individual-chart .chart-widget,
+.individual-chart .chart-grid > .consents {
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card-lg);
+  box-shadow: none;
+}
+.individual-chart .chart-widget > h2,
+.individual-chart .chart-grid > .consents > h2,
+.individual-chart .chart-widget > header h2 {
+  font: 800 var(--text-display-sm) / 1.25 var(--font-display);
+  letter-spacing: -0.015em;
+  color: var(--color-ink);
+}
+
+/* ---- Shift notes: newest few, then the rest on request ---- */
+.isp-notes-more {
+  justify-self: start;
+  margin-top: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chart-section-chip {
+    transition: none;
+  }
+}
