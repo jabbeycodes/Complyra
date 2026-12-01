@@ -183,8 +183,10 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       // MESSAGING: staff-to-staff internal messaging.
       "messages.use",
       // THERAP-CORE-GAPS-1: event reports, behavior supports, health tracking.
+      // GER APPROVAL (founder rule 2026-09-25; audit C5): a house manager
+      // writes and follows up on event reports, but a program manager or
+      // higher reviews and approves them. No ger.review here.
       "ger.create",
-      "ger.review",
       "ger.resolve",
       "behavior.record",
       "behavior.plan",

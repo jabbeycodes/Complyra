@@ -6,7 +6,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(83);
+select plan(84);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -21,14 +21,16 @@ insert into auth.users(id,email) values
  ('d2700000-0000-0000-0000-000000000002','gaps-dsp2@example.invalid'),
  ('d2700000-0000-0000-0000-000000000003','gaps-hm@example.invalid'),
  ('d2700000-0000-0000-0000-000000000004','gaps-nurse@example.invalid'),
- ('d2700000-0000-0000-0000-000000000005','gaps-auditor@example.invalid');
+ ('d2700000-0000-0000-0000-000000000005','gaps-auditor@example.invalid'),
+ ('d2700000-0000-0000-0000-000000000006','gaps-pm@example.invalid');
 update profiles set must_change_password=false where id::text like 'd2700000-%';
 insert into memberships(agency_id,user_id,role,role_key,site_id) values
  ('a2700000-0000-0000-0000-000000000001','d2700000-0000-0000-0000-000000000001','dsp','dsp','c2700000-0000-0000-0000-000000000001'),
  ('a2700000-0000-0000-0000-000000000001','d2700000-0000-0000-0000-000000000002','dsp','dsp','c2700000-0000-0000-0000-000000000001'),
  ('a2700000-0000-0000-0000-000000000001','d2700000-0000-0000-0000-000000000003','manager','house_manager','c2700000-0000-0000-0000-000000000001'),
  ('a2700000-0000-0000-0000-000000000001','d2700000-0000-0000-0000-000000000004','nurse','nurse',null),
- ('a2700000-0000-0000-0000-000000000001','d2700000-0000-0000-0000-000000000005','auditor','auditor',null);
+ ('a2700000-0000-0000-0000-000000000001','d2700000-0000-0000-0000-000000000005','auditor','auditor',null),
+ ('a2700000-0000-0000-0000-000000000001','d2700000-0000-0000-0000-000000000006','manager','program_manager',null);
 insert into individuals(id,agency_id,site_id,full_name,date_of_birth) values
  ('e2700000-0000-0000-0000-000000000001','a2700000-0000-0000-0000-000000000001','c2700000-0000-0000-0000-000000000001','Person A','1980-01-01'),
  ('e2700000-0000-0000-0000-000000000002','a2700000-0000-0000-0000-000000000001','c2700000-0000-0000-0000-000000000002','Person B','1980-01-01');
@@ -77,8 +79,14 @@ select throws_ok($$update ger_reports set description='Rewritten by a manager' w
   '23514', null, 'A submitted report''s body cannot be edited, even by a manager');
 select throws_ok($$update ger_reports set status='approved', reviewed_by_user_id='d2700000-0000-0000-0000-000000000001', reviewed_at=now() where id='f2700000-0000-0000-0000-000000000001'$$,
   '23514', null, 'A review cannot forge a different reviewer');
-select lives_ok($$update ger_reports set status='approved', review_note='Reviewed.', reviewed_by_user_id='d2700000-0000-0000-0000-000000000003', reviewed_at=now() where id='f2700000-0000-0000-0000-000000000001'$$,
-  'The house manager approves as themselves');
+-- Audit C5 (20261201120000): a house manager no longer approves; a
+-- program manager or higher does (founder rule 2026-09-25).
+select throws_ok($$update ger_reports set status='approved', review_note='Reviewed.', reviewed_by_user_id='d2700000-0000-0000-0000-000000000003', reviewed_at=now() where id='f2700000-0000-0000-0000-000000000001'$$,
+  '23514', null, 'A house manager cannot approve an event report');
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d2700000-0000-0000-0000-000000000006"}',true);
+select lives_ok($$update ger_reports set status='approved', review_note='Reviewed.', reviewed_by_user_id='d2700000-0000-0000-0000-000000000006', reviewed_at=now() where id='f2700000-0000-0000-0000-000000000001'$$,
+  'A program manager approves as themselves');
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d2700000-0000-0000-0000-000000000003"}',true);
 select throws_ok($$update ger_reports set description='Changed after approval' where id='f2700000-0000-0000-0000-000000000001'$$,
   '23514', null, 'An approved report''s body is immutable at the database layer');
 select throws_ok($$update ger_reports set review_note='Changed after approval' where id='f2700000-0000-0000-0000-000000000001'$$,
@@ -244,11 +252,11 @@ select is((select permissions->'behavior.plan' from public.role_permission_matri
 select is((select permissions->'health.record' from public.role_permission_matrix where role_key='program_manager'),'true'::jsonb,
   'Program Manager permission matrix carries health.record after the full chain');
 
-select is((select (permissions->>'ger.create')::boolean and (permissions->>'ger.review')::boolean
+select is((select (permissions->>'ger.create')::boolean and not (permissions->>'ger.review')::boolean
     and (permissions->>'ger.resolve')::boolean and (permissions->>'behavior.record')::boolean
     and (permissions->>'behavior.plan')::boolean and (permissions->>'health.record')::boolean
     from public.role_templates where key='house_manager'), true,
-  'House Manager template keeps all six batch-1 keys enabled');
+  'House Manager template keeps its five batch-1 keys; ger.review is program manager and up (audit C5)');
 
 -- Provisioning: a fresh agency copies the cured templates.
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -268,11 +276,11 @@ select is((select permissions->'behavior.plan' from public.agency_roles where ag
 select is((select permissions->'health.record' from public.agency_roles where agency_id='a2700000-0000-0000-0000-000000000099' and template_key='program_manager'),'true'::jsonb,
   'A newly provisioned agency''s Program Manager role carries health.record');
 
-select is((select (permissions->>'ger.create')::boolean and (permissions->>'ger.review')::boolean
+select is((select (permissions->>'ger.create')::boolean and not (permissions->>'ger.review')::boolean
     and (permissions->>'ger.resolve')::boolean and (permissions->>'behavior.record')::boolean
     and (permissions->>'behavior.plan')::boolean and (permissions->>'health.record')::boolean
     from public.agency_roles where agency_id='a2700000-0000-0000-0000-000000000099' and template_key='house_manager'), true,
-  'A newly provisioned agency''s House Manager role keeps all six keys enabled');
+  'A newly provisioned agency''s House Manager role keeps its five keys; no ger.review (audit C5)');
 select is((select (permissions->>'ger.create')::boolean and not (permissions->>'ger.review')::boolean
     and not (permissions->>'ger.resolve')::boolean and (permissions->>'behavior.record')::boolean
     and not (permissions->>'behavior.plan')::boolean and (permissions->>'health.record')::boolean

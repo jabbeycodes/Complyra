@@ -28,10 +28,21 @@
   white-space: nowrap;
 }
 
+.hub-tab {
+  transition:
+    background-color var(--dur-quick) var(--ease-out),
+    border-color var(--dur-quick) var(--ease-out),
+    color var(--dur-quick) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+.hub-tab:active {
+  transform: scale(0.98);
+}
+
 .hub-tab.selected {
-  background: var(--purple, var(--color-h-3f5c3b));
-  border-color: var(--purple, var(--color-h-3f5c3b));
-  color: var(--color-h-fbf7ec);
+  background: var(--band-bg);
+  border-color: var(--band-bg);
+  color: var(--band-ink);
 }
 
 .hub-tab .hub-badge {
@@ -50,7 +61,7 @@
 
 .hub-tab.selected .hub-badge {
   background: var(--color-h-fbf7ec);
-  color: var(--purple, var(--color-h-3f5c3b));
+  color: var(--band-bg);
 }
 
 .hub-panel {
@@ -61,7 +72,7 @@
 .hub-card {
   background: var(--color-h-fbf7ec);
   border: 1px solid var(--border, var(--color-h-b59a74));
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   padding: 20px;
   /* Cards are grid items of .hub-panel: without min-width: 0 a card
      sizes itself to a wide table inside it and the table's own
@@ -74,6 +85,8 @@
 .hub-card > h2 {
   margin: 0 0 4px;
   font-size: 1.15rem;
+  font-weight: var(--display-weight-strong);
+  letter-spacing: -0.02em;
 }
 
 .hub-card > p.hub-sub {
@@ -112,7 +125,7 @@
   gap: 12px;
   padding: 12px 14px;
   border: 1px solid var(--border, var(--color-h-b59a74));
-  border-radius: 10px;
+  border-radius: var(--radius-chip);
   background: var(--color-h-fff);
 }
 
@@ -134,7 +147,7 @@
 .hub-clock-btn {
   width: 100%;
   min-height: 72px;
-  border-radius: 14px;
+  border-radius: var(--radius-card-lg);
   border: none;
   background: var(--purple, var(--color-h-3f5c3b));
   color: var(--color-h-fbf7ec);
@@ -160,7 +173,7 @@
 .hub-btn {
   min-height: 44px;
   padding: 10px 18px;
-  border-radius: 10px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border, var(--color-h-b59a74));
   background: var(--color-h-f6f1e6);
   color: var(--text, var(--color-h-241e18));
@@ -188,6 +201,48 @@
   background: var(--color-h-e6ddd0);
   color: var(--color-h-4a4036);
   cursor: not-allowed;
+}
+
+/* Refresh slice 5: press give on the hub's buttons and the clock button. */
+.hub-btn,
+.hub-clock-btn {
+  transition:
+    transform var(--dur-press) var(--ease-out),
+    background-color var(--dur-quick) var(--ease-out);
+}
+.hub-btn:not(:disabled):active,
+.hub-clock-btn:not(:disabled):active {
+  transform: scale(0.98);
+}
+
+/* The hub heading sits in the deep-moss header band (same as Today and
+ * the Individual chart). */
+.hub-page > .page-heading {
+  background: var(--band-bg);
+  color: var(--band-ink);
+  border-radius: var(--radius-card-lg);
+  padding: 20px 22px;
+}
+.hub-page > .page-heading .eyebrow {
+  color: var(--band-accent);
+}
+.hub-page > .page-heading h1 {
+  color: var(--band-ink);
+  font-weight: var(--display-weight-strong);
+  letter-spacing: var(--tracking-display);
+}
+.hub-page > .page-heading p {
+  color: var(--band-muted);
+}
+
+/* Switching sections fades the new one in; nothing moves on first paint
+ * (.is-switching is set only after a tab tap). */
+.hub-panel.is-switching > [data-slot="tabs-panel"]:not([hidden]) {
+  animation: cr-open var(--dur-open) var(--ease-out) both;
+}
+/* A punch just saved: its row shows one soft moss ring. */
+.hub-list-item.cr-confirmed {
+  animation: cr-confirm var(--dur-confirm) var(--ease-out);
 }
 
 .hub-form {

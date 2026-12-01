@@ -16,6 +16,8 @@ import {
   type KioskPunchInput,
 } from "./hrStore";
 import { DEFAULT_PUNCH_RULES } from "./hr";
+import { todayIso } from "./chart";
+import { zonedWallTimeMs } from "./dueItems";
 
 const AGENCY = "agency-kiosk-test";
 const MANAGER = "mgr-kiosk-test";
@@ -34,16 +36,13 @@ function makeStore(): HrStore {
 }
 
 /** Today at a given hour, as ISO — keeps day-range queries on the same day. */
+// The store keeps the agency (Central) day, so the fixtures must too:
+// the runner's own zone (UTC on CI) is a day ahead every evening.
 function todayAt(hour: number, minute = 0): string {
-  const d = new Date();
-  d.setHours(hour, minute, 0, 0);
-  return d.toISOString();
+  return new Date(zonedWallTimeMs(todayIso(), hour * 60 + minute, "America/Chicago")).toISOString();
 }
 function todayStamp(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
-    d.getDate(),
-  ).padStart(2, "0")}`;
+  return todayIso();
 }
 
 function basePunchInput(over: Partial<KioskPunchInput> = {}): KioskPunchInput {

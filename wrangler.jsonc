@@ -9,5 +9,8 @@
     "binding": "ASSETS",
     "not_found_handling": "single-page-application"
   },
-  "routes": [{ "pattern": "secure.complyrer.com", "custom_domain": true }]
+  "routes": [{ "pattern": "secure.complyrer.com", "custom_domain": true }],
+  // Used only to build the app's Content-Security-Policy for responses the
+  // Worker returns itself (audit S4). Must match VITE_SUPABASE_URL.
+  "vars": { "SUPABASE_URL": "https://ynjthbdfuzkqrbvjuvwd.supabase.co" }
 }

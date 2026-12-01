@@ -660,6 +660,10 @@ export default function MobileMar({
   const [tab, setTab] = useState<MarTab>("scheduled");
   const [passTime, setPassTime] = useState<string | null>(null);
   const [administer, setAdminister] = useState<MarPassMed | null>(null);
+  // The medication whose dose was just saved: once the reloaded pass shows
+  // its mark, the row gets one soft confirm ring, then the mark clears.
+  // The ring waits for the reload so it never lands on a "not yet given" row.
+  const [justRecorded, setJustRecorded] = useState<string | null>(null);
   const [refillMed, setRefillMed] = useState<MedInventoryView | null>(null);
   const [prnMed, setPrnMed] = useState<MedInventoryView | null>(null);
   const [prnLogs, setPrnLogs] = useState<PrnDoseLog[]>([]);
@@ -765,6 +769,17 @@ export default function MobileMar({
     [inventory, marks],
   );
   const activePass = passes.find((pass) => pass.doseTime === passTime) ?? null;
+  const ringReady =
+    justRecorded != null &&
+    (activePass?.meds.some(
+      (med) => med.inventory.medicationId === justRecorded && Boolean(med.mark),
+    ) ??
+      false);
+  useEffect(() => {
+    if (!ringReady) return;
+    const timer = window.setTimeout(() => setJustRecorded(null), 1200);
+    return () => window.clearTimeout(timer);
+  }, [ringReady]);
   const prnMeds = inventory.filter((item) => item.kind === "prn");
   const medName = useCallback(
     (medicationId: string) =>
@@ -929,11 +944,17 @@ export default function MobileMar({
           <div className="msh-list">
             {activePass.meds.map((med) => {
               const tappable = !med.mark && canMark;
+              const ringing =
+                ringReady && justRecorded === med.inventory.medicationId;
               const countdown = countdowns.get(med.inventory.medicationId);
               return (
                 <div
                   key={`${med.inventory.medicationId}-${activePass.doseTime}`}
-                  className="msh-row msh-med-row"
+                  className={
+                    ringing
+                      ? "msh-row msh-med-row cr-confirmed"
+                      : "msh-row msh-med-row"
+                  }
                 >
                   <button
                     type="button"
@@ -998,6 +1019,7 @@ export default function MobileMar({
           doseDate={dateIso}
           onCancel={() => setAdminister(null)}
           onDone={() => {
+            setJustRecorded(administer.inventory.medicationId);
             setAdminister(null);
             void reload();
           }}

@@ -636,9 +636,9 @@ main {
 }
 h1 {
   font-size: 29px;
-  font-weight: 650;
-  letter-spacing: -1.05px;
-  line-height: 1.35;
+  font-weight: var(--display-weight);
+  letter-spacing: var(--tracking-display);
+  line-height: var(--leading-display);
   color: var(--color-h-241e18);
 }
 .purple-dot {
@@ -663,15 +663,23 @@ h1 {
   justify-content: center;
   gap: 8px;
   border: 1px solid var(--color-h-e9e6e1);
-  border-radius: 8px;
-  padding: 10px 13px;
+  border-radius: var(--radius-pill);
+  padding: 10px 18px;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
   background: var(--color-h-ffffff);
   white-space: nowrap;
   line-height: 1.4;
   box-shadow: 0 1px 2px var(--color-h-60514305);
-  min-height: 44px;
+  min-height: var(--tap-min);
+  transition:
+    background-color var(--dur-quick) var(--ease-out),
+    box-shadow var(--dur-quick) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+/* Press feedback: a slight give under the finger, no bounce. */
+.button:active:not(:disabled) {
+  transform: scale(0.98);
 }
 .button:hover {
   background: var(--color-h-fbfbfa);
@@ -813,7 +821,7 @@ h1 {
 .stat-card {
   background: var(--color-h-faf6ef);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-card);
   padding: 17px 17px 14px;
   text-align: left;
   box-shadow: 0 2px 3px var(--color-h-5f514502);
@@ -970,7 +978,7 @@ h1 {
 .panel {
   background: var(--color-h-faf6ef);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-card);
   box-shadow: 0 2px 3px var(--color-h-5f514502);
   overflow: hidden;
   min-width: 0;
@@ -2766,7 +2774,7 @@ td > svg {
 }
 .modal {
   border: 1px solid var(--color-h-e6e3df);
-  border-radius: 12px;
+  border-radius: var(--radius-card-lg);
   padding: 0;
   width: 560px;
   max-width: calc(100% - 30px);
@@ -2807,6 +2815,27 @@ td > svg {
   margin: auto;
   overflow: auto;
   height: fit-content;
+}
+/* Opening and closing: ui-sdk marks the first frame with
+ * data-starting-style and the exit with data-ending-style, and keeps the
+ * content mounted until the transition ends. */
+.modal[data-slot="dialog-content"],
+.modal[data-slot="alert-dialog-content"] {
+  transition:
+    opacity var(--dur-open) var(--ease-out),
+    transform var(--dur-open) var(--ease-out);
+}
+.modal[data-starting-style],
+.modal[data-ending-style] {
+  opacity: 0;
+  transform: translateY(var(--rise-open)) scale(0.985);
+}
+.modal-backdrop {
+  transition: opacity var(--dur-open) var(--ease-out);
+}
+.modal-backdrop[data-starting-style],
+.modal-backdrop[data-ending-style] {
+  opacity: 0;
 }
 .modal-head {
   display: flex;
@@ -4524,7 +4553,7 @@ td {
   }
   .modal {
     max-height: calc(100dvh - 30px);
-    border-radius: 12px;
+    border-radius: var(--radius-card);
   }
   .modal-head {
     padding: 18px 20px;
@@ -5504,7 +5533,7 @@ th {
 .chart-widget {
   background: var(--color-h-faf6ef);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   padding: 16px var(--panel-inline);
   display: grid;
   gap: 10px;
@@ -5547,7 +5576,58 @@ th {
 }
 .chart-widget h2 {
   font-size: 18px;
+  font-weight: var(--display-weight-strong);
+  letter-spacing: -0.02em;
   color: var(--color-h-2f4630);
+}
+
+/* Refresh slice 4: the Individual's name sits in a deep-moss header band,
+ * the same band Today uses. The back button stays a paper pill on it. */
+.individual-chart > .page-heading {
+  background: var(--band-bg);
+  color: var(--band-ink);
+  border-radius: var(--radius-card-lg);
+  padding: 20px 22px;
+  margin: 0;
+}
+.individual-chart > .page-heading h1 {
+  color: var(--band-ink);
+  font-weight: var(--display-weight-strong);
+  letter-spacing: var(--tracking-display);
+}
+.individual-chart > .page-heading p,
+.individual-chart > .page-heading .ps-glance {
+  color: var(--band-muted);
+}
+.individual-chart > .page-heading .ps-glance strong {
+  color: var(--band-ink);
+}
+.individual-chart > .page-heading .button {
+  border-color: transparent;
+  color: var(--color-ink);
+}
+
+/* Expanding a chart section: native <details> and ui-sdk collapsibles
+ * open with the same short fade. Both only open on a tap. */
+.individual-chart details > summary {
+  /* Stays display: list-item so the native disclosure arrow remains. */
+  padding-block: 10px;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--color-h-2f4630);
+}
+.individual-chart details[open] > :not(summary) {
+  animation: cr-open var(--dur-open) var(--ease-out) both;
+}
+.individual-chart [data-slot="collapsible-panel"] {
+  transition:
+    opacity var(--dur-open) var(--ease-out),
+    transform var(--dur-open) var(--ease-out);
+}
+.individual-chart [data-slot="collapsible-panel"][data-starting-style],
+.individual-chart [data-slot="collapsible-panel"][data-ending-style] {
+  opacity: 0;
+  transform: translateY(calc(var(--rise-open) * -1));
 }
 .chart-actions {
   display: flex;
@@ -6679,7 +6759,7 @@ body.nav-open {
     width: calc(100% - 16px);
     max-width: calc(100% - 16px);
     max-height: calc(100dvh - 16px);
-    border-radius: 12px;
+    border-radius: var(--radius-card);
   }
   .filter-bar {
     flex-direction: column;
@@ -8205,7 +8285,7 @@ button.qa-row:hover {
 .disclosure-caret {
   flex: none;
   color: var(--color-h-b0a494);
-  transition: transform 0.18s ease;
+  transition: transform var(--dur-open) var(--ease-out);
 }
 .disclosure.is-open .disclosure-caret {
   transform: rotate(180deg);
@@ -8218,6 +8298,14 @@ button.qa-row:hover {
 }
 .disclosure-panel {
   padding-bottom: 6px;
+  transition:
+    opacity var(--dur-open) var(--ease-out),
+    transform var(--dur-open) var(--ease-out);
+}
+.disclosure-panel[data-starting-style],
+.disclosure-panel[data-ending-style] {
+  opacity: 0;
+  transform: translateY(calc(var(--rise-open) * -1));
 }
 .disclosure-panel[hidden] {
   display: none;

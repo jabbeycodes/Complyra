@@ -86,8 +86,8 @@ import type {
 } from "./types";
 import { blankDelegationForm, DELEGATION_ROSTER_ROWS } from "./types";
 import {
-  LOGIN_BAD_PASSWORD_MESSAGE,
   LOGIN_FAILED_MESSAGE,
+  LOGIN_RETRY_MESSAGE,
   LOGIN_NO_MEMBERSHIP_MESSAGE,
   USERNAME_PATTERN,
   normalizeAgencyCode,
@@ -2750,22 +2750,27 @@ export class HostedApi implements ComplyraApi {
   }
 
   async signIn(input: LoginInput) {
-    const { data, error } = await this.client.rpc("resolve_login", {
-      p_agency_code: normalizeAgencyCode(input.agencyCode),
-      p_username: normalizeUsername(input.username),
+    // Audit S1: the server resolves the account and checks the password, so
+    // the account email never reaches the browser and an unknown username
+    // looks exactly like a wrong password.
+    const { data, error } = await this.client.functions.invoke("sign-in", {
+      body: {
+        agencyCode: normalizeAgencyCode(input.agencyCode),
+        username: normalizeUsername(input.username),
+        password: input.password,
+      },
     });
-    const email = Array.isArray(data) ? data[0]?.email : data?.email;
-    if (error || !email) {
-      throw new Error(LOGIN_FAILED_MESSAGE);
-    }
-    const { error: authError, data: auth } = await this.client.auth.signInWithPassword({
-      email,
-      password: input.password,
+    if (error) throw new Error(await signInErrorMessage(error));
+    const tokens = data as { access_token?: string; refresh_token?: string } | null;
+    if (!tokens?.access_token || !tokens.refresh_token) throw new Error(LOGIN_FAILED_MESSAGE);
+    const { error: authError, data: auth } = await this.client.auth.setSession({
+      access_token: tokens.access_token,
+      refresh_token: tokens.refresh_token,
     });
     if (authError || !auth.user) {
-      throw new Error(LOGIN_BAD_PASSWORD_MESSAGE);
+      throw new Error(LOGIN_FAILED_MESSAGE);
     }
-    const session = await this.sessionFromUser(auth.user.id, auth.user.email ?? email);
+    const session = await this.sessionFromUser(auth.user.id, auth.user.email ?? "");
     if (!session) {
       throw new Error(LOGIN_NO_MEMBERSHIP_MESSAGE);
     }
@@ -16601,4 +16606,19 @@ function mapAckRow(row: Record<string, unknown>): AcknowledgmentRow {
     signatureName: (row.signature_name as string) ?? null,
     signatureMark: (row.signature_mark as string) ?? null,
   };
+}
+
+/** The sign-in function's message for a failed attempt, safe to show. */
+async function signInErrorMessage(error: unknown): Promise<string> {
+  if (error instanceof FunctionsHttpError) {
+    try {
+      const body = JSON.parse(await (error.context as Response).text()) as { code?: string; error?: string };
+      if (body.code === "throttled" && body.error) return body.error;
+      if (body.code === "server_error") return LOGIN_RETRY_MESSAGE;
+    } catch {
+      /* fall through to the generic message */
+    }
+    return LOGIN_FAILED_MESSAGE;
+  }
+  return LOGIN_RETRY_MESSAGE;
 }
