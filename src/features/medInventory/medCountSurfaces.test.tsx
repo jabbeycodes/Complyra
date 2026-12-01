@@ -361,6 +361,8 @@ describe("one med-count figure on every surface (rendered)", () => {
     setGlobal("document", dom.window.document);
     setGlobal("navigator", dom.window.navigator);
     setGlobal("HTMLElement", dom.window.HTMLElement);
+    // ui-sdk Toggle (the MAR Day/Month switch) watches fieldsets.
+    setGlobal("HTMLFieldSetElement", dom.window.HTMLFieldSetElement);
     setGlobal("HTMLCanvasElement", dom.window.HTMLCanvasElement);
     setGlobal("Element", dom.window.Element);
     setGlobal("Node", dom.window.Node);

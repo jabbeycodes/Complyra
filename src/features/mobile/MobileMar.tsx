@@ -44,8 +44,10 @@ import {
   shiftIsoDate,
   type MarPassMed,
 } from "./mar";
+import MarMonthGrid from "../MarMonthGrid";
+import "../marMonth.css";
 
-type MarTab = "scheduled" | "prn" | "other";
+type MarTab = "scheduled" | "prn" | "other" | "month";
 type RecordChoice = MedDoseMarkStatus | DoseExceptionKind;
 
 const RECORD_GROUPS: {
@@ -847,6 +849,7 @@ export default function MobileMar({
         </span>
       </button>
 
+      {tab !== "month" && (
       <div className="msh-daynav">
         <button
           type="button"
@@ -893,6 +896,7 @@ export default function MobileMar({
           </button>
         )}
       </div>
+      )}
 
       {error && (
         <p className="msh-alert" role="alert">
@@ -1132,6 +1136,16 @@ export default function MobileMar({
         </div>
       )}
 
+      {!administer && !refillMed && !prnMed && tab === "month" && (
+        <MarMonthGrid
+          variant="phone"
+          individualId={person.id}
+          individualName={person.name}
+          siteName={person.site}
+          initialMonth={dateIso.slice(0, 7)}
+        />
+      )}
+
       {!administer && !refillMed && tab === "other" && (
         <div className="msh-list">
           {otherMarks.length === 0 && otherExceptions.length === 0 && (
@@ -1189,6 +1203,7 @@ export default function MobileMar({
               ["scheduled", "Scheduled"],
               ["prn", "PRN"],
               ["other", "Other"],
+              ["month", "Month"],
             ] as [MarTab, string][]
           ).map(([value, label]) => (
             <Toggle
