@@ -3,10 +3,12 @@ import type { Medication } from "../../data/chart";
 import type { WorkspaceView } from "../../data/localApi";
 import { openPrintable } from "../../data/openFile";
 import type { IndividualProfile } from "../../data/planStack";
+import type { ConsultationForm } from "../../data/consultationForms";
 import type { SessionUser } from "../../data/types";
 import {
   buildConsultationPacketPdf,
   consultationPacketFileName,
+  filledConsultationFileName,
 } from "../../pdf/consultationPacketPdf";
 
 export async function generateConsultationPacket(input: {
@@ -17,8 +19,11 @@ export async function generateConsultationPacket(input: {
   profile: IndividualProfile;
   appointment: Appointment;
   medications: Medication[];
-  mode: "download" | "print";
-}) {
+  /** "file" builds the PDF and returns it without opening it. */
+  mode: "download" | "print" | "file";
+  /** A form filled in the app: the packet prints its answers. */
+  visit?: ConsultationForm | null;
+}): Promise<File | void> {
   const generatedAt = new Date().toISOString();
   await input.recordGenerated(input.appointment.id);
   const site = input.workspace.sites.find((row) => row.id === input.person.siteId);
@@ -34,10 +39,12 @@ export async function generateConsultationPacket(input: {
     generatedByName: input.session.fullName,
     generatedAt,
     logoDataUrl: input.workspace.branding.logoUrl ?? null,
+    visit: input.visit ?? null,
   });
-  await openPrintable(
-    consultationPacketFileName(input.person.name, input.appointment.startsOn),
-    doc.output("blob") as Blob,
-    input.mode,
-  );
+  const name = input.visit
+    ? filledConsultationFileName(input.person.name, input.appointment.startsOn)
+    : consultationPacketFileName(input.person.name, input.appointment.startsOn);
+  const blob = doc.output("blob") as Blob;
+  if (input.mode === "file") return new File([blob], name, { type: "application/pdf" });
+  await openPrintable(name, blob, input.mode);
 }

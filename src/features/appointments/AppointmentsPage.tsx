@@ -34,6 +34,7 @@ import {
   AppointmentStatusPill,
 } from "./appointmentUi";
 import { generateConsultationPacket } from "./generateConsultationPacket";
+import type { ConsultationForm } from "../../data/consultationForms";
 import "./appointments.css";
 
 export default function AppointmentsPage({
@@ -143,6 +144,26 @@ export default function AppointmentsPage({
     } catch (err) {
       setError((err as Error).message);
     }
+  }
+
+  async function buildPacketFile(appointment: Appointment, visit: ConsultationForm | null) {
+    const person = activeWorkspace.individuals.find((row) => row.id === appointment.individualId);
+    const stack = activeWorkspace.planStacks.find((row) => row.individualId === appointment.individualId);
+    const profile = stack?.profile ?? person?.profile;
+    if (!person || !profile) throw new Error("Individual not found.");
+    const file = await generateConsultationPacket({
+      recordGenerated: (id) => api.recordConsultationPacketGenerated(id),
+      session: activeSession,
+      workspace: activeWorkspace,
+      person,
+      profile,
+      appointment,
+      medications: stack?.medications ?? [],
+      mode: "file",
+      visit,
+    });
+    if (!file) throw new Error("Could not build the packet.");
+    return file;
   }
 
   async function generate(appointment: Appointment, mode: "download" | "print") {
@@ -383,6 +404,7 @@ export default function AppointmentsPage({
               canComplete={canComplete}
               onOpenPerson={onOpenPerson}
               onGenerate={(appointment, mode) => generate(appointment, mode)}
+              buildPacketFile={buildPacketFile}
               onComplete={(appointment, file, comments) =>
                 run(() =>
                   api.completeAppointment({
@@ -415,8 +437,10 @@ function DayAppointmentCard({
   onGenerate,
   onComplete,
   onOpenFile,
+  buildPacketFile,
 }: {
   row: CaseloadAppointment;
+  buildPacketFile: (appointment: Appointment, visit: ConsultationForm | null) => Promise<File>;
   canComplete: boolean;
   onOpenPerson: (name: string) => void;
   onGenerate: (appointment: Appointment, mode: "download" | "print") => Promise<void>;
@@ -445,6 +469,8 @@ function DayAppointmentCard({
         onGenerate={onGenerate}
         onComplete={onComplete}
         onOpenFile={onOpenFile}
+        individualName={row.individualName}
+        buildPacketFile={buildPacketFile}
       />
     </article>
   );
