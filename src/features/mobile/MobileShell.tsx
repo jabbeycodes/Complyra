@@ -50,7 +50,6 @@ import {
 import { centralNowHhmm, formatCentralTime } from "./mar";
 import { useTodayTracking } from "./useTodayTracking";
 import { personMedStatus } from "./people";
-import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 import MobileToday from "./MobileToday";
 import MobileComplianceCard from "./MobileComplianceCard";
 import MobileComplianceBand from "./MobileComplianceBand";
@@ -293,7 +292,6 @@ export default function MobileShell({
     canChecklist: pageVisible(session, "Weekly checklist"),
     refreshKey: homeRefreshKey,
   });
-  const operatingRules = useOperatingRules(session);
 
   // The "Your shift" strip: the signed-in person's own shift today at
   // the picked home, with the accountability engine's counts for its
