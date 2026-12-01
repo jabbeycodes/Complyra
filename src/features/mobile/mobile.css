@@ -217,33 +217,44 @@
   padding-bottom: calc(124px + env(safe-area-inset-bottom, 0px));
 }
 
-/* Greeting block — sits on the paper, like the reference's home header. */
+/* Greeting block — a deep-moss header band (refresh slice 2): the day's
+ * headline reads first, in paper ink on moss, like the marketing record
+ * header. Contrast: band ink 11:1, band muted 7:1, eyebrow sand 6:1. */
+.msh-greeting {
+  background: var(--band-bg);
+  color: var(--band-ink);
+  border-radius: var(--radius-card-lg);
+  padding: 18px 20px 20px;
+}
+
 .msh-greeting-eyebrow {
-  margin: 4px 0 2px;
+  margin: 0 0 4px;
   font-size: 15.5px;
   font-weight: 600;
-  color: var(--clay);
+  color: var(--band-accent);
 }
 
 .msh-greeting-title {
   margin: 0;
-  font-size: 31px;
-  line-height: 1.12;
-  font-weight: 800;
-  letter-spacing: -0.01em;
+  font-family: var(--font-display);
+  font-size: 30px;
+  line-height: var(--leading-display);
+  font-weight: var(--display-weight-strong);
+  letter-spacing: var(--tracking-display);
+  color: var(--band-ink);
 }
 
 .msh-greeting-summary {
-  margin: 8px 0 0;
+  margin: 10px 0 0;
   font-size: 16px;
   line-height: 1.45;
-  color: var(--text);
+  color: var(--band-ink);
 }
 
 .msh-greeting-identity {
   margin: 4px 0 0;
   font-size: 13.5px;
-  color: var(--muted);
+  color: var(--band-muted);
 }
 
 .msh-site-chip {
@@ -254,17 +265,20 @@
   text-align: left;
   background: var(--white);
   border: 0;
-  border-radius: 20px;
+  border-radius: var(--radius-card-lg);
   box-shadow: 0 6px 22px rgba(36, 30, 24, 0.07);
   padding: 14px 16px;
+  min-height: var(--tap-min);
   font: inherit;
   cursor: pointer;
 }
 
 .msh-card-title {
   margin: 0 0 12px;
-  font-size: 18px;
-  font-weight: 700;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: var(--display-weight-strong);
+  letter-spacing: -0.02em;
 }
 
 /* Personal compliance card (below Today's tracking — a separate clock) */
@@ -485,7 +499,7 @@
 /* Donut card */
 .msh-donut-card {
   background: var(--white);
-  border-radius: 20px;
+  border-radius: var(--radius-card-lg);
   box-shadow: 0 6px 22px rgba(36, 30, 24, 0.07);
   padding: 18px;
 }
@@ -605,9 +619,9 @@
 }
 
 .msh-chip {
-  min-height: 40px;
-  padding: 8px 16px;
-  border-radius: 999px;
+  min-height: 44px;
+  padding: 8px 18px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   background: var(--white);
   color: var(--text);
@@ -618,18 +632,21 @@
 }
 
 .msh-chip.active {
-  background: var(--moss);
-  border-color: var(--moss);
-  color: var(--white);
+  background: var(--band-bg);
+  border-color: var(--band-bg);
+  color: var(--band-ink);
 }
 
 .msh-upnext-time {
   flex: none;
   width: 78px;
-  font-size: 14.5px;
-  font-weight: 800;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: var(--display-weight-strong);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
   line-height: 1.3;
-  color: var(--purple-dark);
+  color: var(--band-bg);
 }
 
 /* Tiles */
@@ -654,7 +671,7 @@
   padding: 16px;
   background: var(--white);
   border: 0;
-  border-radius: 20px;
+  border-radius: var(--radius-card-lg);
   box-shadow: 0 6px 22px rgba(36, 30, 24, 0.07);
   color: var(--text);
   font: inherit;
@@ -683,7 +700,10 @@
 }
 
 .msh-tile strong {
+  font-family: var(--font-display);
   font-size: 17px;
+  font-weight: var(--display-weight-strong);
+  letter-spacing: -0.015em;
 }
 
 .msh-tile small {
@@ -765,6 +785,24 @@
 
 .msh-row.static {
   cursor: default;
+}
+
+/* Press feedback for the shell's tappable cards: a slight give under the
+ * finger, no bounce, nothing on load. Zero under reduced motion. */
+.msh-tile,
+.msh-row,
+.msh-site-chip,
+.msh-chip {
+  transition-property: transform, background-color, border-color, color;
+  transition-duration: var(--dur-press), var(--dur-quick), var(--dur-quick),
+    var(--dur-quick);
+  transition-timing-function: var(--ease-out);
+}
+.msh-tile:active,
+.msh-row:not(.static):not(:disabled):active,
+button.msh-site-chip:active,
+.msh-chip:active {
+  transform: scale(0.98);
 }
 
 .msh-row:disabled {
