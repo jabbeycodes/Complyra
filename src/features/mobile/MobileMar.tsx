@@ -1277,7 +1277,7 @@ export default function MobileMar({
       >
         <Pill size={18} aria-hidden="true" />
         <span>
-          <strong>Med count and supply</strong>
+          <strong>Med count &amp; supply</strong>
           <small>Counts, deliveries and reorders in the chart</small>
         </span>
         <ChevronRight size={18} aria-hidden="true" />
