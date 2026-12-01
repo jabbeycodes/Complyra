@@ -31,7 +31,7 @@ create temp table packet_values(existing_id uuid,first_id uuid,second_id uuid,to
 grant all on packet_values to authenticated,service_role;
 insert into packet_values(choices,signer,evidence) values(
  '{"rights":"yes","information":"yes","participation":"yes","photograph":"no","medications":"yes","emergency":"yes","outings":"yes","law_enforcement":"yes","media":"group"}',
- jsonb_build_object('printedName','Jordan Lee','authority','Guardian','authorityOther','','signature','Jordan Lee','witness','Taylor Witness','signedOn',current_date::text,'accepted',true),
+ jsonb_build_object('printedName','Jordan Lee','authority','Guardian','authorityOther','','signature','Jordan Lee','witness','Taylor Witness','signedOn',(now() at time zone 'America/Chicago')::date::text,'accepted',true),
  jsonb_build_object('name','Signed packet.pdf','mime','application/pdf','base64',encode(convert_to('%PDF-1.7 test','UTF8'),'base64')));
 select ok((select relrowsecurity and relforcerowsecurity from pg_class where oid='public.consent_packets'::regclass),'Packet RLS enabled and forced');
 select ok((select relrowsecurity and relforcerowsecurity from pg_class where oid='private.consent_packet_tokens'::regclass),'Token RLS enabled and forced');
@@ -40,8 +40,8 @@ select ok(not has_function_privilege('authenticated','public.complete_consent_pa
 select ok(not has_table_privilege('anon','private.consent_packet_tokens','SELECT'),'No public token enumeration');
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7000000-0000-0000-0000-000000000001"}',true);
-update packet_values set first_id=create_consent_packet(jsonb_build_object('individualId','e7000000-0000-0000-0000-000000000001','signerName','Jordan Lee','effectiveOn',current_date::text,'reviewOn',(current_date+365)::text,'outstandingAfterDays',7));
-update packet_values set second_id=create_consent_packet(jsonb_build_object('individualId','e7000000-0000-0000-0000-000000000001','signerName','Another signer','effectiveOn',current_date::text,'reviewOn',(current_date+365)::text,'outstandingAfterDays',7));
+update packet_values set first_id=create_consent_packet(jsonb_build_object('individualId','e7000000-0000-0000-0000-000000000001','signerName','Jordan Lee','effectiveOn',(now() at time zone 'America/Chicago')::date::text,'reviewOn',((now() at time zone 'America/Chicago')::date+365)::text,'outstandingAfterDays',7));
+update packet_values set second_id=create_consent_packet(jsonb_build_object('individualId','e7000000-0000-0000-0000-000000000001','signerName','Another signer','effectiveOn',(now() at time zone 'America/Chicago')::date::text,'reviewOn',((now() at time zone 'America/Chicago')::date+365)::text,'outstandingAfterDays',7));
 select generate_consent_packet(first_id) from packet_values;
 select generate_consent_packet(second_id) from packet_values;
 update packet_values set token=send_consent_packet(first_id,14),second_token=send_consent_packet(second_id,14);
@@ -52,7 +52,7 @@ select throws_ok($$update consent_packets set status='filed'$$,'42501',null,'Dir
 update packet_values set existing_id=save_consent(null,jsonb_build_object(
  'individualId','e7000000-0000-0000-0000-000000000001','typeId','media','covers','No public media permission.',
  'giver','individual','giverName','Individual One','relationship','Self','outcome','none',
- 'signedOn',current_date::text,'effectiveOn',current_date::text,'reviewOn',(current_date+365)::text,'supersedesId',null));
+ 'signedOn',(now() at time zone 'America/Chicago')::date::text,'effectiveOn',(now() at time zone 'America/Chicago')::date::text,'reviewOn',((now() at time zone 'America/Chicago')::date+365)::text,'supersedesId',null));
 select activate_consent(existing_id) from packet_values;
 
 reset role;

@@ -32,7 +32,7 @@ grant all on version_values to authenticated;
 insert into version_values(draft) values(jsonb_build_object(
  'individualId','e7000000-0000-0000-0000-000000000001','typeId','media','covers','Public media choices.',
  'giver','individual','giverName','Individual One','relationship','Self','outcome','none',
- 'signedOn',current_date::text,'effectiveOn',current_date::text,'reviewOn',(current_date+365)::text,'supersedesId',null));
+ 'signedOn',(now() at time zone 'America/Chicago')::date::text,'effectiveOn',(now() at time zone 'America/Chicago')::date::text,'reviewOn',((now() at time zone 'America/Chicago')::date+365)::text,'supersedesId',null));
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7000000-0000-0000-0000-000000000001"}',true);
 update version_values set original=save_consent(null,draft);
@@ -50,18 +50,18 @@ select is((select id from individual_consents where type_id='media'),(select ren
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7000000-0000-0000-0000-000000000001"}',true);
 update version_values set scheduled_original=save_consent(null,draft||'{"typeId":"service"}');
 select activate_consent(scheduled_original) from version_values;
-update version_values set scheduled=save_consent(null,draft||jsonb_build_object('typeId','service','supersedesId',scheduled_original,'effectiveOn',(current_date+10)::text));
+update version_values set scheduled=save_consent(null,draft||jsonb_build_object('typeId','service','supersedesId',scheduled_original,'effectiveOn',((now() at time zone 'America/Chicago')::date+10)::text));
 select lives_ok($$select activate_consent(scheduled) from version_values$$,'Future linked renewal can be signed now');
 select is((select id from individual_consents where type_id='service' and private.consent_current(id)),(select scheduled_original from version_values),'Predecessor remains current before the scheduled effective date');
-select throws_ok($$select activate_consent(save_consent(null,draft||jsonb_build_object('typeId','service','effectiveOn',(current_date+20)::text))) from version_values$$,'23514',null,'A standalone future overlap is rejected before it can become current');
+select throws_ok($$select activate_consent(save_consent(null,draft||jsonb_build_object('typeId','service','effectiveOn',((now() at time zone 'America/Chicago')::date+20)::text))) from version_values$$,'23514',null,'A standalone future overlap is rejected before it can become current');
 reset role;
-select is((select count(*)::int from individual_consents where type_id='service' and private.consent_current_at(id,current_date+10)),1,'Exactly one version is current on the scheduled handoff day');
-select is((select id from individual_consents where type_id='service' and private.consent_current_at(id,current_date+10)),(select scheduled from version_values),'Scheduled successor becomes the sole current version on its effective date');
+select is((select count(*)::int from individual_consents where type_id='service' and private.consent_current_at(id,(now() at time zone 'America/Chicago')::date+10)),1,'Exactly one version is current on the scheduled handoff day');
+select is((select id from individual_consents where type_id='service' and private.consent_current_at(id,(now() at time zone 'America/Chicago')::date+10)),(select scheduled from version_values),'Scheduled successor becomes the sole current version on its effective date');
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7000000-0000-0000-0000-000000000001"}',true);
-select revoke_consent(renewal,current_date,'Permission withdrawn') from version_values;
+select revoke_consent(renewal,(now() at time zone 'America/Chicago')::date,'Permission withdrawn') from version_values;
 select lives_ok($$select activate_consent(duplicate) from version_values$$,'Explicit revocation permits a standalone replacement from that date');
 select is((select count(*)::int from individual_consents where type_id='media' and private.consent_current(id)),1,'Revocation followed by replacement still leaves one current version');
-select throws_ok($$select activate_consent(save_consent(null,draft||jsonb_build_object('typeId','service','supersedesId',scheduled,'effectiveOn',(current_date+9)::text))) from version_values$$,'23514',null,'Renewals cannot backdate before their predecessor and re-expose earlier decisions');
+select throws_ok($$select activate_consent(save_consent(null,draft||jsonb_build_object('typeId','service','supersedesId',scheduled,'effectiveOn',((now() at time zone 'America/Chicago')::date+9)::text))) from version_values$$,'23514',null,'Renewals cannot backdate before their predecessor and re-expose earlier decisions');
 select * from finish();
 rollback;
