@@ -47,8 +47,9 @@ import {
   queueItemsForHome,
   type TrackingCategoryId,
 } from "./today";
-import { formatCentralTime } from "./mar";
+import { centralNowHhmm, formatCentralTime } from "./mar";
 import { useTodayTracking } from "./useTodayTracking";
+import { personMedStatus } from "./people";
 import MobileToday from "./MobileToday";
 import MobileComplianceCard from "./MobileComplianceCard";
 import MobileComplianceBand from "./MobileComplianceBand";
@@ -984,6 +985,16 @@ export default function MobileShell({
             people={people}
             onPick={(person) => nav.openPersonChart(person.name)}
             emptyText="No Individuals at this home."
+            showCount
+            statusFor={(person) => {
+              const [h, m] = centralNowHhmm().split(":").map(Number);
+              return personMedStatus({
+                passes: tracking.passes,
+                personId: person.id,
+                nowMinutes: h * 60 + m,
+                windowAfterMinutes: operatingRules.medWindowAfterMinutes,
+              });
+            }}
           />
         )}
 
