@@ -735,6 +735,22 @@ export default function IndividualChart({
             onUpdate={(id, draft) => run(() => api.updateAppointment(id, draft)).then(() => undefined)}
             onDelete={(id) => run(() => api.deleteAppointment(id)).then(() => undefined)}
             onGenerate={generatePacket}
+            buildPacketFile={async (appointment, visit) => {
+              if (!workspace) throw new Error("The chart is still loading.");
+              const file = await generateConsultationPacket({
+                recordGenerated: (id) => api.recordConsultationPacketGenerated(id),
+                session: chartSession,
+                workspace,
+                person: chartPerson,
+                profile,
+                appointment,
+                medications: chartStack.medications,
+                mode: "file",
+                visit,
+              });
+              if (!file) throw new Error("Could not build the packet.");
+              return file;
+            }}
             onComplete={(appointment, file, comments) =>
               run(() =>
                 api.completeAppointment({

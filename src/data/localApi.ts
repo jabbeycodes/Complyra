@@ -52,6 +52,12 @@ import {
   type AppointmentDraft,
 } from "./appointments";
 import {
+  consultationAuditDetail,
+  validateConsultationForm,
+  type ConsultationForm,
+  type SaveConsultationFormInput,
+} from "./consultationForms";
+import {
   assembleMessageViews,
   assembleThreadView,
   firstUnreadMessageId,
@@ -1226,6 +1232,10 @@ export interface ComplyraApi {
   }): Promise<void>;
   updateIndividualAllergies(individualId: string, allergies: Allergy[]): Promise<void>;
   recordConsultationPacketGenerated(appointmentId: string): Promise<void>;
+  /** The filled consultation packet for an appointment; null when not started. */
+  getConsultationForm(appointmentId: string): Promise<ConsultationForm | null>;
+  /** Save a draft, or sign (final). Signing checks the agency's consultation rules. */
+  saveConsultationForm(input: SaveConsultationFormInput): Promise<ConsultationForm>;
   // ===== LIFEPATH-P2 API (training engine) =====
   /** All training topics (checklist verbatim + A1–A6 supplemental sets). */
   listTrainingTopics(scope?: "agency" | "site"): Promise<TrainingTopic[]>;
@@ -9163,6 +9173,76 @@ export class LocalApi implements ComplyraApi {
     );
     await persistMeta(this.store);
   }
+  async getConsultationForm(appointmentId: string): Promise<ConsultationForm | null> {
+    const session = assertSession(this.store);
+    if (!canSeeAppointments(session.roleKey)) {
+      throw new Error("You cannot view Health records.");
+    }
+    ensurePlanCollections(this.store);
+    const row = this.store.db.appointments.find(
+      (item) => item.id === appointmentId && item.agencyId === session.agencyId,
+    );
+    if (!row) throw new Error("Appointment not found.");
+    accessibleIndividual(this.store, session, row.individualId);
+    return (
+      (this.store.db.consultationForms ?? []).find(
+        (form) => form.appointmentId === appointmentId && form.agencyId === session.agencyId,
+      ) ?? null
+    );
+  }
+
+  async saveConsultationForm(input: SaveConsultationFormInput): Promise<ConsultationForm> {
+    const session = assertSession(this.store);
+    if (!canCompleteAppointments(session.roleKey)) {
+      throw new Error("You cannot fill in this consultation form.");
+    }
+    ensurePlanCollections(this.store);
+    const row = this.store.db.appointments.find(
+      (item) => item.id === input.appointmentId && item.agencyId === session.agencyId,
+    );
+    if (!row) throw new Error("Appointment not found.");
+    if (isAppointmentRemoved(row)) throw new Error("That appointment was removed.");
+    const person = accessibleIndividual(this.store, session, row.individualId);
+    const clean = validateConsultationForm(input, this.agencyOperatingRules());
+    this.store.db.consultationForms = this.store.db.consultationForms ?? [];
+    const forms = this.store.db.consultationForms;
+    const existing = forms.find((form) => form.appointmentId === row.id);
+    if (existing?.status === "signed") {
+      throw new Error("This consultation form is signed and can no longer be changed.");
+    }
+    const now = new Date().toISOString();
+    const signed = clean.status === "signed";
+    const { appointmentId: _appointmentId, status: _status, ...fields } = clean;
+    const next: ConsultationForm = {
+      id: existing?.id ?? crypto.randomUUID(),
+      agencyId: session.agencyId,
+      individualId: row.individualId,
+      appointmentId: row.id,
+      ...fields,
+      status: clean.status,
+      filledBy: existing?.filledBy ?? session.userId,
+      filledByName: existing?.filledByName ?? session.fullName,
+      signedBy: signed ? session.userId : "",
+      signedByName: signed ? session.fullName : "",
+      signedAt: signed ? now : null,
+      createdAt: existing?.createdAt ?? now,
+      updatedByName: session.fullName,
+      updatedAt: now,
+    };
+    if (existing) forms.splice(forms.indexOf(existing), 1, next);
+    else forms.push(next);
+    log(
+      this.store,
+      session,
+      signed ? "consultation_form.signed" : "consultation_form.saved",
+      consultationAuditDetail(row.consultant, person.fullName, clean.status),
+      "appointment",
+      row.id,
+    );
+    await persistMeta(this.store);
+    return next;
+  }
+
   async recordConsultationPacketGenerated(appointmentId: string) {
     const session = assertSession(this.store);
     if (!canSeeAppointments(session.roleKey)) {
