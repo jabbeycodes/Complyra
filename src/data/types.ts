@@ -283,7 +283,8 @@ export const LOGIN_FAILED_MESSAGE =
 export const LOGIN_NO_MEMBERSHIP_MESSAGE =
   "This account is not a member of an agency.";
 
-export const LOGIN_BAD_PASSWORD_MESSAGE = "That password is not correct.";
+export const LOGIN_RETRY_MESSAGE =
+  "We couldn’t sign you in because of a problem on our side. Please try again.";
 
 export function normalizeUsername(value: string) {
   return value.trim().toLowerCase();

@@ -362,6 +362,10 @@ verify_jwt = true
 [functions.create-agency]
 verify_jwt = false
 
+# Called before sign-in, so no user token exists yet (audit S1).
+[functions.sign-in]
+verify_jwt = false
+
 [functions.reset-member-password]
 verify_jwt = true
 

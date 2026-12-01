@@ -493,6 +493,21 @@ export default function App() {
       setPage(defaultLandingPage(session));
     }
   }, [session, page]);
+  // Audit S7: on sign-out, forget the page. Otherwise the next person to sign
+  // in on a shared device opens on whatever the previous user had open.
+  // A link followed while signed out (e.g. from a notice) still works, because
+  // only a signed-in -> signed-out change clears it.
+  const signedInUserId = useRef<string | null>(null);
+  useEffect(() => {
+    const current = session?.userId ?? null;
+    if (signedInUserId.current && !current) {
+      setPage("Overview");
+      if (window.location.hash && !window.location.hash.startsWith(KIOSK_HASH_PREFIX)) {
+        window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      }
+    }
+    signedInUserId.current = current;
+  }, [session?.userId]);
   useEffect(() => {
     const applyHash = () => {
       try {

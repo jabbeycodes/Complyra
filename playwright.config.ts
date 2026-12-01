@@ -31,6 +31,9 @@ export default defineConfig({
         ...process.env,
         VITE_SUPABASE_URL: "",
         VITE_SUPABASE_ANON_KEY: "",
+        // The build refuses a blank Supabase config unless the demo store
+        // is chosen on purpose (audit S5).
+        VITE_DEMO_MODE: "1",
       },
     },
     {
