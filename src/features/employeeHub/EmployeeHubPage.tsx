@@ -655,6 +655,8 @@ export function EmployeeHubShell({
     [session],
   );
   const [tab, setTab] = useState(initialTab && tabs.some((t) => t.id === initialTab) ? initialTab : tabs[0]?.id ?? "schedule");
+  // Sections fade in only after someone taps a tab, never on first paint.
+  const [tabTouched, setTabTouched] = useState(false);
   /** The board's "Open binder" jump: which staff member's binder to open. */
   const [binderFocusId, setBinderFocusId] = useState<string | null>(null);
   /** The binder's Performance-section jump: whose file to open. */
@@ -748,7 +750,7 @@ export function EmployeeHubShell({
         title="Employee Hub"
         description="Schedules, time clock, timecards, compliance, and HR documents — one place."
       />
-      <Tabs value={tab} onValueChange={(value) => { if (value !== null) setTab(value); }}>
+      <Tabs value={tab} onValueChange={(value) => { if (value !== null) { setTab(value); setTabTouched(true); } }}>
       <TabsList className="hub-tabs-wrap" aria-label="Employee Hub sections">
         {tabs.map((t) => {
           const Icon = t.icon;
@@ -771,7 +773,7 @@ export function EmployeeHubShell({
         })}
       </TabsList>
 
-      <div className="hub-panel">
+      <div className={tabTouched ? "hub-panel is-switching" : "hub-panel"}>
         <TabsPanel value="schedule"><MyScheduleTab session={session} store={store} sites={sites} staffList={staffList} swapPickerStaffList={swapPickerStaffList} /></TabsPanel>
         <TabsPanel value="staffing">
           <StaffingTab session={session} store={store} staffList={staffList} sites={sites} formStaffList={formStaffList} formSites={formSites} api={api} rowActionScope={rowActionScope} />
@@ -1564,6 +1566,13 @@ export function TimeClockTab({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // The punch just saved: its row shows one soft confirm ring, then clears.
+  const [justPunched, setJustPunched] = useState(false);
+  useEffect(() => {
+    if (!justPunched) return;
+    const timer = window.setTimeout(() => setJustPunched(false), 1200);
+    return () => window.clearTimeout(timer);
+  }, [justPunched]);
   /**
    * Remote-punch grant state for this staff member. "unknown" while the
    * grant is being checked; "allowed" when they hold a hub.remote_punch
@@ -1645,6 +1654,7 @@ export function TimeClockTab({
           }
         }
       } else await store.clockOut();
+      setJustPunched(true);
       onChanged();
       load();
     } catch (err) {
@@ -1691,8 +1701,11 @@ export function TimeClockTab({
         <Empty title="No punches today" text="Clock in to start your shift." mark="quiet" />
       ) : (
         <ul className="hub-list">
-          {[...punches].reverse().map((p) => (
-            <li className="hub-list-item" key={p.id}>
+          {[...punches].reverse().map((p, index) => (
+            <li
+              className={justPunched && index === 0 ? "hub-list-item cr-confirmed" : "hub-list-item"}
+              key={p.id}
+            >
               <div className="hub-item-main">
                 <span className="hub-item-title">
                   {p.kind === "in" ? "Clock in" : "Clock out"} · {fmtTime(p.punchedAt)}

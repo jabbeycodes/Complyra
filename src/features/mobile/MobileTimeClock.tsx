@@ -31,6 +31,13 @@ export default function MobileTimeClock({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // The punch just saved: its row shows one soft confirm ring, then clears.
+  const [justPunched, setJustPunched] = useState(false);
+  useEffect(() => {
+    if (!justPunched) return;
+    const timer = window.setTimeout(() => setJustPunched(false), 1200);
+    return () => window.clearTimeout(timer);
+  }, [justPunched]);
   const [grant, setGrant] = useState<"unknown" | "allowed" | "denied">(() =>
     isRemotePunchAvailable(store) ? "unknown" : "allowed",
   );
@@ -83,6 +90,7 @@ export default function MobileTimeClock({
     try {
       if (clockedIn) await store.clockOut();
       else await store.clockIn();
+      setJustPunched(true);
       load();
     } catch (err) {
       setError(
@@ -139,8 +147,15 @@ export default function MobileTimeClock({
         <p className="msh-empty">No punches today. Clock in to start your shift.</p>
       ) : (
         <div className="msh-list">
-          {punches.map((punch) => (
-            <div key={punch.id} className="msh-row static">
+          {punches.map((punch, index) => (
+            <div
+              key={punch.id}
+              className={
+                justPunched && index === punches.length - 1
+                  ? "msh-row static cr-confirmed"
+                  : "msh-row static"
+              }
+            >
               <span className="msh-row-main">
                 <strong>
                   {punch.kind === "in"
