@@ -135,6 +135,9 @@ export default function MobileToday({
   yourShift?: React.ReactNode;
 }) {
   const [filter, setFilter] = useState<UpFilter>("all");
+  // The list only animates once someone has tapped a filter: motion answers
+  // that tap, never the first paint.
+  const [filterTouched, setFilterTouched] = useState(false);
   const { summary } = tracking;
 
   const items = useMemo<UpItem[]>(() => {
@@ -243,7 +246,10 @@ export default function MobileToday({
             value={[filter]}
             onValueChange={(next) => {
               const v = next[0];
-              if (v) setFilter(v as UpFilter);
+              if (v) {
+                setFilter(v as UpFilter);
+                setFilterTouched(true);
+              }
             }}
           >
             {(
@@ -275,7 +281,10 @@ export default function MobileToday({
               : "Nothing still due."}
           </p>
         )}
-        <div className="msh-list">
+        <div
+          key={filter}
+          className={filterTouched ? "msh-list cr-open" : "msh-list"}
+        >
           {visibleItems.map((item) => (
             <button
               key={item.id}
