@@ -9,8 +9,22 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet" />
-  <title>ComplyRer — Know Before the Auditor Arrives</title>
-  <meta name="description" content="Compliance software for care providers and Missouri developmental disabilities providers—bringing audit readiness, ISL workflows, training, delegations, certificates, med counts, and mileage into one paperless system." />
+  <title>ComplyRer: Know Before the Auditor Arrives</title>
+  <meta name="description" content="ComplyRer: compliance software for care providers: audit readiness, training, delegations, certificates and med counts in one paperless system." />
+  <link rel="canonical" href="https://complyrer.com/" />
+  <meta name="robots" content="index, follow" />
+  <meta property="og:title" content="ComplyRer: Know Before the Auditor Arrives" />
+  <meta property="og:description" content="ComplyRer: compliance software for care providers: audit readiness, training, delegations, certificates and med counts in one paperless system." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://complyrer.com/" />
+  <meta property="og:image" content="https://complyrer.com/og-image.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="ComplyRer: Know Before the Auditor Arrives" />
+  <meta name="twitter:description" content="ComplyRer: compliance software for care providers: audit readiness, training, delegations, certificates and med counts in one paperless system." />
+  <meta name="twitter:image" content="https://complyrer.com/og-image.png" />
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"Organization","name":"ComplyRer","url":"https://complyrer.com","slogan":"Go paperless. Stay audit-ready.","sameAs":[]}
+  </script>
   <style>
     :root{
       /* Hallmark, evolved for the public site */
@@ -35,15 +49,15 @@
       --red-soft:#f6ddd6;
       --blue:#315f79;
       --blue-soft:#e0edf3;
-      /* names the dashboard mock already uses */
-      --forest:var(--moss);--forest-2:var(--moss-2);--forest-3:var(--moss-3);--soft:#f6efe3;--white:var(--sheet);
+      --soft:#f6efe3;
       --max:1220px;
       --nav-h:72px;
       --ease:cubic-bezier(.2,.7,.1,1);
     }
     *{box-sizing:border-box}
     html{scroll-behavior:smooth;scroll-padding-top:var(--nav-h)}
-    body{margin:0;background:var(--paper-2);color:var(--ink);font-family:"DM Sans",sans-serif;font-size:1.0625rem;line-height:1.6;-webkit-font-smoothing:antialiased}
+    body{margin:0;background:var(--paper-2);color:var(--ink);font-family:"DM Sans",sans-serif;font-size:1.0625rem;line-height:1.6;-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent}
+    ::selection{background:var(--moss-3);color:var(--deep)}
     a{color:inherit}
     button,input,select,textarea{font:inherit}
     button{cursor:pointer}
@@ -52,7 +66,9 @@
     .skip{position:fixed;top:8px;left:8px;z-index:1000;background:var(--ink);color:var(--sheet);padding:10px 14px;text-decoration:none;transform:translateY(-140%)}
     .skip:focus{transform:none}
     .wrap{width:min(var(--max),calc(100% - 48px));margin-inline:auto}
-    h1,h2,h3{font-family:"Manrope",sans-serif;line-height:1.04;margin-top:0;font-weight:800}
+    h1,h2,h3{font-family:"Manrope",sans-serif;line-height:1.04;margin-top:0;font-weight:800;text-wrap:balance}
+    p{text-wrap:pretty}
+    .num{font-variant-numeric:tabular-nums}
 
     /* Nav */
     .nav{position:sticky;top:0;z-index:50;background:rgba(239,228,212,.9);backdrop-filter:saturate(1.2) blur(10px);-webkit-backdrop-filter:saturate(1.2) blur(10px);border-bottom:1px solid transparent;transition:border-color .3s}
@@ -80,6 +96,9 @@
     .hero{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:40px;align-items:start}
     .hero-copy-col{position:sticky;top:var(--nav-h);height:calc(100vh - var(--nav-h));min-height:560px;display:flex;flex-direction:column;justify-content:center;padding-bottom:24px}
     h1{font-size:clamp(3.1rem,6.4vw,6.4rem);letter-spacing:-.055em;line-height:.95;margin-bottom:28px;max-width:11ch}
+    h1 .w{display:inline-block;overflow:hidden;vertical-align:top;padding-bottom:.08em;margin-bottom:-.08em}
+    h1 .w>span{display:inline-block;transform:translateY(105%);animation:wordUp .9s var(--ease) forwards}
+    @keyframes wordUp{to{transform:none}}
     .hero-lede{font-size:1.22rem;color:var(--ink-2);max-width:34ch;margin:0 0 32px;line-height:1.5}
     .hero-actions{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:28px}
     .assurance{display:flex;align-items:flex-start;gap:10px;color:var(--muted);font-size:.92rem;margin:0;max-width:44ch}
@@ -90,8 +109,18 @@
     @keyframes cue{to{top:100%}}
     .scene{height:270vh;position:relative}
     .stage{position:sticky;top:var(--nav-h);height:calc(100vh - var(--nav-h));min-height:560px;perspective:1500px;perspective-origin:50% 35%}
+
+    /* Evidence wires: thin traces carry pulses toward the record */
+    .wires{position:absolute;inset:0;width:100%;height:100%;z-index:0;overflow:visible}
+    .wires path{fill:none;stroke:var(--line);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+    .wires .pulse{stroke:var(--clay);stroke-width:2.5;stroke-dasharray:5 95;stroke-dashoffset:100;opacity:0;animation:pulse 6s linear infinite}
+    .motion .wires .pulse{opacity:.8}
+    .wires .pulse:nth-of-type(2n){animation-duration:7.5s;animation-delay:-2s}
+    .wires .pulse:nth-of-type(3n){animation-duration:9s;animation-delay:-4s}
+    @keyframes pulse{to{stroke-dashoffset:0}}
+
     .desk{position:absolute;inset:0;transform-style:preserve-3d;z-index:3;pointer-events:none}
-    .sheet{position:absolute;left:50%;top:50%;width:min(230px,42%);aspect-ratio:8.5/11;background:var(--sheet);border-radius:3px;padding:18px 18px 16px;box-shadow:0 1px 0 rgba(36,30,24,.08),0 18px 40px -12px rgba(54,38,20,.35);transform-origin:50% 50%;will-change:transform,opacity;display:flex;flex-direction:column;gap:9px;z-index:3}
+    .sheet{position:absolute;left:50%;top:50%;width:min(230px,42%);aspect-ratio:8.5/11;background:var(--sheet);border-radius:3px;padding:18px 18px 16px;box-shadow:0 1px 0 rgba(36,30,24,.08),0 18px 40px -12px rgba(54,38,20,.35);transform-origin:50% 50%;will-change:transform,opacity;display:flex;flex-direction:column;gap:9px}
     .sheet h4{margin:0;font:800 .82rem/1.15 "Manrope",sans-serif;letter-spacing:-.01em;color:var(--ink)}
     .sheet small{font-size:.62rem;color:var(--muted);line-height:1.3}
     .sheet .lines{flex:1;background:repeating-linear-gradient(to bottom,transparent 0 9px,#e7dccb 9px 10px);opacity:.9;border-radius:1px}
@@ -116,6 +145,7 @@
     .record-rows li i{width:10px;height:10px;border-radius:50%;background:var(--line);transition:background-color .3s}
     .record-rows li strong{display:block;font-size:.88rem;line-height:1.25}
     .record-rows li small{display:block;font-size:.74rem;color:var(--muted)}
+    .record-rows li small em{font-style:normal;color:var(--clay);font-weight:600}
     .record-rows li b{font-size:.74rem;font-weight:700;white-space:nowrap}
     .record-rows li.bad b{color:var(--red)}.record-rows li.due b{color:var(--gold)}.record-rows li.ok b{color:var(--moss)}
     .record-rows li.bad i{background:var(--red)}.record-rows li.due i{background:var(--gold)}.record-rows li.ok i{background:var(--moss)}
@@ -125,11 +155,25 @@
     .motion .record-rows li:not(.in) b{visibility:hidden}
     html:not(.motion) .sheet{display:none}
 
+    /* Outcomes */
+    .outcomes{border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--paper-2)}
+    .outcome-grid{display:grid;grid-template-columns:repeat(3,1fr)}
+    .outcome{padding:30px 28px 30px 0}
+    .outcome+.outcome{padding-left:28px;border-left:1px solid var(--line)}
+    .outcome b{display:block;font:800 1.15rem "Manrope",sans-serif;letter-spacing:-.02em;margin-bottom:4px}
+    .outcome span{color:var(--muted);font-size:.95rem}
+
     /* Sections */
     .band{padding:120px 0}
     .band-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.8fr);gap:56px;align-items:end;margin-bottom:56px}
     .band-head h2,.split h2{font-size:clamp(2.4rem,4.6vw,4.4rem);letter-spacing:-.05em;margin:0}
     .band-head p,.split-copy>p{font-size:1.1rem;color:var(--muted);margin:0;max-width:46ch}
+
+    /* Film */
+    .film{background:var(--deeper);color:var(--sheet)}
+    .film .band-head p{color:#cbd4c2}
+    .film-frame{border-radius:20px;overflow:hidden;background:#151f17;box-shadow:0 40px 80px -40px rgba(0,0,0,.6);aspect-ratio:16/9}
+    .film-frame video{display:block;width:100%;height:100%;object-fit:cover;background:#151f17}
 
     .readiness{background:var(--paper)}
     .readiness-visual{background:var(--sheet);border-radius:20px;padding:0 24px 24px;box-shadow:0 30px 60px -40px rgba(54,38,20,.5);overflow:hidden}
@@ -188,6 +232,34 @@
     .proof-list strong{display:block;font-size:1.02rem;margin-bottom:4px}
     .proof-list span{display:block;color:#cbd4c2;font-size:.92rem}
     .honesty{margin-top:32px;padding:18px 20px;border-radius:12px;background:rgba(255,253,248,.08);font-size:.88rem;color:#e6ddcb}.honesty strong{display:block;margin-bottom:3px;color:var(--sheet)}
+    .selfcheck{margin-top:80px;padding:32px;border-radius:20px;background:var(--sheet);color:var(--ink)}
+    .selfcheck-head{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;margin-bottom:18px}
+    .selfcheck-head h3{font-size:1.6rem;letter-spacing:-.03em;margin:0 0 6px}
+    .selfcheck-head p{margin:0;color:var(--muted);max-width:52ch}
+    .selfcheck-score{text-align:right;flex:0 0 auto}
+    .selfcheck-score strong{display:block;font:800 2.4rem/1 "Manrope",sans-serif;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+    .selfcheck-score span{font-size:.8rem;color:var(--muted)}
+    .selfcheck-meter{height:8px;border-radius:8px;background:#ece3d3;overflow:hidden;margin-bottom:22px}
+    .selfcheck-meter i{display:block;height:100%;width:0;background:var(--moss-2);border-radius:8px;transition:width .5s var(--ease)}
+    .selfcheck-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    .selfcheck-item{display:flex;gap:12px;align-items:flex-start;padding:14px 16px;border-radius:12px;background:var(--soft);font-weight:600;font-size:.94rem;cursor:pointer;transition:background-color .2s}
+    .selfcheck-item:has(input:checked){background:var(--moss-3)}
+    .selfcheck-item input{width:20px;height:20px;margin:1px 0 0;flex:0 0 20px;accent-color:var(--moss)}
+    .source-note{margin:18px 0 0;font-size:.88rem;color:var(--muted)}
+
+    /* Platform */
+    .platform{background:var(--paper-2)}
+    .platform-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:0;border-top:1.5px solid var(--ink)}
+    .platform-col{padding:26px 26px 0 0}
+    .platform-col+.platform-col{padding-left:26px;border-left:1px solid var(--line)}
+    .platform-col h3{font-size:1.3rem;letter-spacing:-.03em;margin:0 0 4px}
+    .platform-col>p{margin:0 0 18px;color:var(--clay);font-weight:600;font-size:.9rem}
+    .platform-col ul{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+    .platform-col li{font-size:.92rem;line-height:1.4;padding-left:16px;position:relative;color:var(--ink-2)}
+    .platform-col li::before{content:"";position:absolute;left:0;top:.55em;width:6px;height:6px;border-radius:50%;background:var(--moss-2)}
+    .building{margin-top:56px;padding:22px 24px;border-radius:14px;border:1.5px dashed var(--rule);display:grid;grid-template-columns:auto 1fr;gap:8px 24px;align-items:start}
+    .building strong{font:800 1rem "Manrope",sans-serif}
+    .building ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px 20px;color:var(--muted);font-size:.92rem}
 
     /* Contact */
     .cta{background:var(--paper)}
@@ -206,6 +278,7 @@
     @media(max-width:1120px){
       .nav-toggle{display:inline-flex;margin-left:auto}.nav-links{display:none;position:absolute;top:var(--nav-h);left:0;right:0;background:var(--paper-2);padding:14px 18px 20px;border-bottom:1px solid var(--line);flex-direction:column;align-items:stretch;gap:2px}.nav-links.open{display:flex}.nav-links a{padding:12px 10px}
       .steps{grid-template-columns:1fr 1fr 1fr}.steps li:nth-child(4){padding-left:0;border-left:0}.steps li{padding-bottom:28px}
+      .platform-grid{grid-template-columns:1fr 1fr}.platform-col:nth-child(3){padding-left:0;border-left:0}.platform-col{padding-bottom:32px}
     }
     @media(max-width:900px){
       :root{--nav-h:64px}
@@ -218,6 +291,8 @@
       .band-head,.split,.tracks{grid-template-columns:1fr;gap:20px}
       .split{gap:48px}
       .tracks{margin-top:56px}
+      .outcome-grid{grid-template-columns:1fr}.outcome,.outcome+.outcome{padding:20px 0;border-left:0}.outcome+.outcome{border-top:1px solid var(--line)}
+      .selfcheck{margin-top:56px}
     }
     @media(max-width:760px){
       .wrap{width:min(var(--max),calc(100% - 32px))}
@@ -232,6 +307,9 @@
       .orders-row{grid-template-columns:1fr 1fr}.order-cell{border-top:1px solid var(--line)}.order-cell:nth-child(odd){border-left:0}.order-summary{grid-column:1/-1;border-top:0}
       .timeline{grid-template-columns:1fr 1fr}.timeline-item:nth-child(3){border-left:0;border-top:1px solid var(--line)}.timeline-item:nth-child(4){border-top:1px solid var(--line)}
       .proof-list div{grid-template-columns:1fr;gap:6px}
+      .selfcheck{padding:22px 18px}.selfcheck-head{flex-direction:column;align-items:flex-start}.selfcheck-score{text-align:left}.selfcheck-grid{grid-template-columns:1fr}
+      .platform-grid{grid-template-columns:1fr}.platform-col,.platform-col+.platform-col{padding:24px 0;border-left:0}.platform-col+.platform-col{border-top:1px solid var(--line)}
+      .building{grid-template-columns:1fr}
       .field-grid{grid-template-columns:1fr;gap:0}.contact-form{padding:24px 18px}
       .footer-grid,.footer-bottom{flex-direction:column}.footer-links{justify-content:flex-start}
     }
@@ -247,6 +325,7 @@
     @media(prefers-reduced-motion:reduce){
       html{scroll-behavior:auto}
       *,*::before,*::after{transition:none!important;animation:none!important}
+      h1 .w>span{transform:none}
       .scene{height:auto}.stage{position:relative;top:0;height:640px}
       .scroll-cue{display:none}
     }
@@ -273,6 +352,7 @@
       <nav class="nav-links" id="nav-links" aria-label="Primary navigation">
         <a href="#readiness">Audit readiness</a>
         <a href="#paperless">How it works</a>
+        <a href="#platform">Platform</a>
         <a href="#missouri">Missouri DMH</a>
         <a href="https://secure.complyrer.com">Sign in</a>
       </nav>
@@ -284,35 +364,68 @@
     <section class="wrap hero" id="top">
       <div class="hero-copy-col">
         <h1>Know before the auditor arrives.</h1>
-        <p class="hero-lede">Every binder, certificate and signature in one live record. See what's missing while there's still time to fix it.</p>
+        <p class="hero-lede">See every risk, deadline, and missing record, then act before it becomes a finding.</p>
         <div class="hero-actions">
           <a class="button primary" href="#contact">Book a demo</a>
-          <a class="button secondary" href="#readiness">See the dashboard</a>
+          <a class="button secondary" href="#film">Watch the film</a>
         </div>
         <p class="assurance"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg><span>Built for developmental disabilities providers. Works alongside your clinical record system.</span></p>
         <p class="scroll-cue" aria-hidden="true"><i></i>Scroll to file the binder</p>
       </div>
 
       <div class="scene">
-        <div class="stage" role="img" aria-label="Illustration with demo data: loose paperwork files itself into one readiness record for Cedar House, scoring 87 percent with three items to fix before the visit.">
+        <div class="stage" role="img" aria-label="Illustration with demo data: loose paperwork files itself into one readiness record for Cedar House, scoring 87 percent with three items to fix before the visit. Each item names the document it came from.">
+          <svg class="wires" aria-hidden="true" viewBox="0 0 600 600" preserveAspectRatio="none">
+            <path d="M0 140 H90 Q104 140 104 154 V250 Q104 264 118 264 H230"/>
+            <path d="M0 470 H70 Q84 470 84 456 V360 Q84 346 98 346 H230"/>
+            <path d="M600 120 H520 Q506 120 506 134 V250 Q506 264 492 264 H370"/>
+            <path d="M600 480 H530 Q516 480 516 466 V360 Q516 346 502 346 H370"/>
+            <path d="M300 0 V60 Q300 74 286 74 H200 Q186 74 186 88 V150"/>
+            <path class="pulse" pathLength="100" d="M0 140 H90 Q104 140 104 154 V250 Q104 264 118 264 H230"/>
+            <path class="pulse" pathLength="100" d="M0 470 H70 Q84 470 84 456 V360 Q84 346 98 346 H230"/>
+            <path class="pulse" pathLength="100" d="M600 120 H520 Q506 120 506 134 V250 Q506 264 492 264 H370"/>
+            <path class="pulse" pathLength="100" d="M600 480 H530 Q516 480 516 466 V360 Q516 346 502 346 H370"/>
+          </svg>
           <div class="desk" aria-hidden="true">
             <div class="sheet" data-row="0"><h4>PCSP acknowledgment</h4><small>Cedar House staff sign-off</small><div class="lines"></div><span class="stamp bad">3 unsigned</span><div class="sig">Staff<span></span></div></div>
             <div class="sheet" data-row="1"><h4>Delegation record</h4><small>Willow House, med pass</small><div class="lines"></div><span class="stamp ok">Signed</span><div class="sig">RN<span></span></div></div>
-            <div class="sheet card-doc" data-row="2"><h4>CPR certificate</h4><div class="lines"></div><span class="stamp due">Expires Dec 12</span></div>
+            <div class="sheet card-doc" data-row="2"><h4>CPR certificate</h4><div class="lines"></div><span class="stamp due">Expires in 12 days</span></div>
             <div class="sheet" data-row="3"><h4>Medication count</h4><small>Pine House, evening</small><div class="lines"></div><span class="stamp due">Count off by 1</span><div class="sig">Counted by<span></span></div></div>
             <div class="sheet" data-row="4"><h4>Annual physical</h4><small>One Individual</small><div class="lines"></div><span class="stamp ok">On file</span><div class="sig">Physician<span></span></div></div>
           </div>
           <div class="record" aria-hidden="true">
-            <div class="record-head"><div><h3>Cedar House readiness</h3><p>Updated as staff work</p></div><span class="demo-tag">Demo data</span></div>
+            <div class="record-head"><div><h3>Cedar House readiness</h3><p>Every item shows its source</p></div><span class="demo-tag">Demo data</span></div>
             <div class="record-score"><strong data-score>87%</strong><span><b>Audit-ready</b><span data-fixes>3 things to fix before the visit</span></span></div>
             <ol class="record-rows">
-              <li class="bad in"><i></i><div><strong>PCSP acknowledgments</strong><small>3 staff haven't signed</small></div><b>Missing</b></li>
-              <li class="ok in"><i></i><div><strong>Delegation, Willow House</strong><small>RN and staff signed</small></div><b>Complete</b></li>
-              <li class="due in"><i></i><div><strong>CPR certificate, Riley S.</strong><small>Renew within 12 days</small></div><b>Due soon</b></li>
-              <li class="due in"><i></i><div><strong>Medication count, Pine House</strong><small>Variance for a manager to review</small></div><b>Review</b></li>
-              <li class="ok in"><i></i><div><strong>Annual physical</strong><small>Current for this year</small></div><b>Complete</b></li>
+              <li class="bad in"><i></i><div><strong>PCSP acknowledgments</strong><small><em>Sign-off sheet</em>: 3 staff haven't signed</small></div><b>Missing</b></li>
+              <li class="ok in"><i></i><div><strong>Delegation, Willow House</strong><small><em>Delegation record</em>: RN and staff signed</small></div><b>Complete</b></li>
+              <li class="due in"><i></i><div><strong>CPR certificate, Riley S.</strong><small><em>Certificate</em>: expires in 12 days</small></div><b>Due soon</b></li>
+              <li class="due in"><i></i><div><strong>Medication count, Pine House</strong><small><em>Evening count</em>: off by 1, needs review</small></div><b>Review</b></li>
+              <li class="ok in"><i></i><div><strong>Annual physical</strong><small><em>Physician form</em>: on file this year</small></div><b>Complete</b></li>
             </ol>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="outcomes" aria-label="Outcomes">
+      <div class="wrap outcome-grid">
+        <div class="outcome"><b>See risk early</b><span>Act before it becomes a finding.</span></div>
+        <div class="outcome"><b>Replace paper</b><span>Keep records and proof together.</span></div>
+        <div class="outcome"><b>Automate follow-up</b><span>Assign, remind in-app, escalate, renew.</span></div>
+      </div>
+    </div>
+
+    <section class="band film" id="film">
+      <div class="wrap">
+        <div class="band-head">
+          <h2>Two minutes. The whole product.</h2>
+          <p>From paperwork chaos to audit-ready. See how ComplyRer turns scattered compliance work into one paperless system.</p>
+        </div>
+        <div class="film-frame">
+          <video controls preload="metadata" playsinline poster="/film-poster.jpg" src="/film.mp4" aria-label="ComplyRer product film: from paperwork chaos to audit-ready">
+            Your browser can't play embedded video. Watch it at <a href="/film.mp4">complyrer.com/film.mp4</a>.
+          </video>
         </div>
       </div>
     </section>
@@ -321,7 +434,7 @@
       <div class="wrap">
         <div class="band-head">
           <h2>One view of agency health.</h2>
-          <p>What's compliant, what's missing, what's due next, and exactly where management needs to act.</p>
+          <p>See what is compliant, what is missing, what is due next, and exactly where management needs to act.</p>
         </div>
         <div class="readiness-visual" aria-label="Interactive illustrative ComplyRer dashboard preview">
           <div class="frame-bar"><strong>Compliance workspace</strong><span class="sample-label">Illustrative demo data</span></div>
@@ -363,7 +476,7 @@
                 <div class="timeline-item"><time>Sep 16</time><strong>HM checklist review</strong><span>2 sites, Program Manager</span></div>
                 <div class="timeline-item"><time>Sep 19</time><strong>Abuse &amp; neglect training</strong><span>4 staff, HR</span></div>
                 <div class="timeline-item"><time>Sep 24</time><strong>Annual physical</strong><span>1 Individual, House Manager</span></div>
-                <div class="timeline-item"><time>Oct 2</time><strong>Physician order update</strong><span>2 Individuals, PM</span></div>
+                <div class="timeline-item"><time>Oct 2</time><strong>Physician order update</strong><span>2 Individuals, DPM</span></div>
               </div>
             </div>
           </div>
@@ -408,7 +521,7 @@
               </article>
             </div>
           </div>
-          <p class="demo-note" style="margin-top:18px">All figures are realistic illustrative data, not customer results.</p>
+          <p class="demo-note" style="margin-top:18px">All figures are illustrative sample data, not customer results.</p>
         </div>
       </div>
     </section>
@@ -417,14 +530,14 @@
       <div class="wrap">
         <div class="band-head">
           <h2>From document to proof.</h2>
-          <p>Upload what you already have. A person reviews it, then ComplyRer tracks the work it creates. Incident reporting stays in your clinical system.</p>
+          <p>Upload, review, activate, and track. GER event reports and their resolution live here too.</p>
         </div>
         <ol class="steps" aria-label="Document to evidence workflow">
           <li><span class="step-no">1</span><strong>Upload the source</strong><span>PCSP, ISP, order, protocol, certificate, or agency form.</span></li>
-          <li><span class="step-no">2</span><strong>Pull out what to track</strong><span>Dates, requirements, training, orders, risks, and missing signatures.</span></li>
-          <li><span class="step-no">3</span><strong>Review and edit</strong><span>A PM, administrator, or RN corrects the draft before anything goes live.</span></li>
-          <li><span class="step-no">4</span><strong>Start the work</strong><span>Deadlines, training, delegations, and acknowledgments go to the right people.</span></li>
-          <li><span class="step-no">5</span><strong>Keep the evidence</strong><span>Initials, signatures, timestamps, sources, and prior versions stay together.</span></li>
+          <li><span class="step-no">2</span><strong>Draft the trackable details</strong><span>Dates, requirements, training, orders, risks, and missing signatures, drafted for human review. Each agency chooses whether to enable extraction.</span></li>
+          <li><span class="step-no">3</span><strong>Review and edit</strong><span>A DPM, administrator, or RN corrects the draft before anything becomes active.</span></li>
+          <li><span class="step-no">4</span><strong>Activate the work</strong><span>Create deadlines, training material, delegations, and acknowledgments.</span></li>
+          <li><span class="step-no">5</span><strong>Preserve evidence</strong><span>Keep initials, signatures, timestamps, source references, and prior versions together.</span></li>
         </ol>
         <div class="tracks">
           <div><h3>What it tracks</h3><p>The records an auditor asks for, kept current as staff work.</p></div>
@@ -434,8 +547,10 @@
             <li>Certifications and expiry alerts</li>
             <li>CPR, CPI, and L1MA</li>
             <li>Abuse &amp; neglect training</li>
-            <li>Medication count completion</li>
-            <li>Mileage</li>
+            <li>Medication inventory countdown</li>
+            <li>MAR check-off &amp; PRN marks</li>
+            <li>Shift notes / ISP Data</li>
+            <li>Mileage tracking</li>
             <li>Audit-ready exports</li>
           </ul>
         </div>
@@ -443,26 +558,128 @@
     </section>
 
     <section class="band proof" id="missouri">
-      <div class="wrap split">
-        <div class="split-copy">
-          <h2>Walk into your DMH audit already knowing the answer.</h2>
-          <p>DMH doesn't grade your intentions. It grades your proof. ComplyRer maps your agency against a 14-point Missouri DMH readiness checklist and ties every requirement to live evidence: staff training and certificates, delegations, drill logs, med counts, signed checklists. When something is missing or expiring, you see it with time to fix it.</p>
-          <div class="honesty"><strong>Readiness, not a guarantee</strong>Agencies remain responsible for compliance decisions. ComplyRer does not claim HIPAA compliance until required agreements, safeguards, and operating procedures are validated.</div>
+      <div class="wrap">
+        <div class="split">
+          <div class="split-copy">
+            <h2>Walk into your audit already knowing the answer.</h2>
+            <p>DMH doesn't grade your intentions. It grades your proof. ComplyRer maps your agency against a 14-point Missouri DMH readiness checklist and ties requirements to live evidence: staff training and certificates, delegations, drill logs, med counts, signed checklists. When something's missing or expiring, you see it with time to fix it, not when the auditor is already in the building.</p>
+            <div class="honesty"><strong>Readiness, not a guarantee</strong>Agencies remain responsible for compliance decisions. ComplyRer does not claim HIPAA compliance until required agreements, safeguards, and operating procedures are validated.</div>
+          </div>
+          <dl class="proof-list">
+            <div><dt>14-point</dt><dd><strong>DMH readiness checklist</strong><span>Mapped to 9 CSR 45-5.060. Every requirement shows its evidence, or its gap.</span></dd></div>
+            <div><dt>Live</dt><dd><strong>Evidence, not binders</strong><span>Certificates, signatures, and logs update as work happens. Pull records in seconds.</span></dd></div>
+            <div><dt>Early</dt><dd><strong>Gaps before deficiencies</strong><span>Missing or expiring items flag while there's still time to correct them.</span></dd></div>
+            <div><dt>Closed</dt><dd><strong>Corrections to closure</strong><span>Deficiency to correction plan to proof, tracked on the DMH clock.</span></dd></div>
+          </dl>
         </div>
-        <dl class="proof-list">
-          <div><dt>14 points</dt><dd><strong>DMH readiness checklist</strong><span>Mapped to 9 CSR 45-5.060. Every requirement shows its evidence, or its gap.</span></dd></div>
-          <div><dt>Live</dt><dd><strong>Evidence, not binders</strong><span>Certificates, signatures, and logs update as work happens. Pull any record in seconds.</span></dd></div>
-          <div><dt>Early</dt><dd><strong>Gaps before deficiencies</strong><span>Missing or expiring items flag while there's still time to correct them.</span></dd></div>
-          <div><dt>Closed</dt><dd><strong>Corrections to closure</strong><span>Deficiency to correction plan to proof, tracked on the DMH clock.</span></dd></div>
-        </dl>
+        <div class="selfcheck" aria-label="Sample readiness self-check">
+          <div class="selfcheck-head">
+            <div><h3>Try a sample self-check</h3><p>Eight of the areas ComplyRer tracks against live evidence. Tick what your agency could prove today.</p></div>
+            <div class="selfcheck-score" aria-live="polite"><strong id="selfcheck-score">0 of 8</strong><span>sample areas checked</span></div>
+          </div>
+          <div class="selfcheck-meter" aria-hidden="true"><i></i></div>
+          <div class="selfcheck-grid">
+            <label class="selfcheck-item"><input type="checkbox" />Staff training &amp; certificates current: CPR, CPI, L1MA</label>
+            <label class="selfcheck-item"><input type="checkbox" />Abuse &amp; neglect training done before first contact</label>
+            <label class="selfcheck-item"><input type="checkbox" />RN delegations signed and current for every assignment</label>
+            <label class="selfcheck-item"><input type="checkbox" />Drill logs complete: 4 fire + 4 emergency a year</label>
+            <label class="selfcheck-item"><input type="checkbox" />Medication counts entered for this week</label>
+            <label class="selfcheck-item"><input type="checkbox" />House Manager checklists signed on time</label>
+            <label class="selfcheck-item"><input type="checkbox" />PCSP / ISP acknowledgments signed by assigned staff</label>
+            <label class="selfcheck-item"><input type="checkbox" />Event reports filed, guardians notified within 24 hours</label>
+          </div>
+          <p class="source-note" id="selfcheck-note">Tick the areas your agency can prove today.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="band platform" id="platform">
+      <div class="wrap">
+        <div class="band-head">
+          <h2>Everything your agency runs on, in one place.</h2>
+          <p>ComplyRer covers the whole house (programs, people, and proof), not just the audit binder. Here is the platform, group by group.</p>
+        </div>
+        <div class="platform-grid">
+          <div class="platform-col">
+            <h3>Programs</h3>
+            <p>Individual &amp; site operations</p>
+            <ul>
+              <li>Individual charts &amp; printable profiles</li>
+              <li>Shift notes / ISP Data with missing-note detection</li>
+              <li>QA Review: scored audits, disputes, site ranking</li>
+              <li>House Manager weekly checklist &amp; service logs</li>
+              <li>RN delegations, renewals &amp; physician orders</li>
+              <li>Medications: inventory countdown, MAR check-off, orders &amp; reconciliation</li>
+              <li>Health trackers, care plans &amp; screenings</li>
+              <li>GER event reports &amp; behavior supports</li>
+              <li>Appointments &amp; consultation packets</li>
+              <li>Drills &amp; monthly home checks</li>
+              <li>Mileage, menus &amp; Life Events</li>
+              <li>Consents &amp; intake packet signing</li>
+              <li>House Card: per-house money ledger with receipts</li>
+              <li>Personal Spending: per-Individual funds, monthly close &amp; sign-off</li>
+            </ul>
+          </div>
+          <div class="platform-col">
+            <h3>HR &amp; workforce</h3>
+            <p>Staff readiness, time &amp; pay</p>
+            <ul>
+              <li>Training engine &amp; staff compliance profiles</li>
+              <li>Certificates with expiry countdowns</li>
+              <li>Employee Hub: schedules &amp; timecards</li>
+              <li>Kiosk time clock (ID + PIN) &amp; exception queues</li>
+              <li>Payroll export: Paycor, ADP, Gusto</li>
+              <li>PTO, overtime, shift swaps &amp; open shifts</li>
+              <li>Time-off requests, start to finish</li>
+              <li>Staff recognition</li>
+              <li>Personal compliance on every dashboard</li>
+            </ul>
+          </div>
+          <div class="platform-col">
+            <h3>Agency &amp; reporting</h3>
+            <p>Oversight across every house</p>
+            <ul>
+              <li>Per-house compliance donuts &amp; Manager Right Now strip</li>
+              <li>Audit Me gap scan &amp; corrective actions</li>
+              <li>Audit register, exports &amp; Report Library</li>
+              <li>E-signatures with password re-auth</li>
+              <li>Roles, permissions &amp; site-scoped access</li>
+              <li>In-app notifications &amp; reminders</li>
+              <li>Internal staff messaging</li>
+              <li>Ask Complyrer record lookup</li>
+              <li>Scheduling by program site</li>
+            </ul>
+          </div>
+          <div class="platform-col">
+            <h3>Mobile</h3>
+            <p>Built for staff in the homes</p>
+            <ul>
+              <li>Tile home, built for the phone</li>
+              <li>Mobile shift notes &amp; ISP Data</li>
+              <li>Health quick-log sheets</li>
+              <li>Mobile MAR pass</li>
+              <li>Bottom navigation on every screen</li>
+            </ul>
+          </div>
+        </div>
+        <div class="building">
+          <strong>Building now, not yet live</strong>
+          <ul>
+            <li>Monthly shift-notes report for case managers</li>
+            <li>Site drill-through dashboards &amp; investigations</li>
+            <li>Full MAR monthly grid</li>
+            <li>Fillable consultation packets</li>
+            <li>Performance records</li>
+          </ul>
+        </div>
       </div>
     </section>
 
     <section class="band cta" id="contact">
       <div class="wrap split">
         <div class="split-copy">
-          <h2>Bring your hardest binder.</h2>
-          <p>Pick one workflow that eats your week. We'll show you the path from deadline to proof in ComplyRer.</p>
+          <h2>See your next action clearly.</h2>
+          <p>Bring one difficult workflow. We'll show you a simpler path from deadline to proof.</p>
         </div>
         <form class="contact-form" id="demo-form">
           <div class="field-grid"><div class="field"><label for="name">Your name</label><input id="name" name="name" autocomplete="name" required placeholder="Full name" /></div><div class="field"><label for="email">Work email</label><input id="email" name="email" type="email" autocomplete="email" required placeholder="name@agency.org" /></div></div>
@@ -493,7 +710,7 @@
           </a>
           <p>Compliance visibility, paperless workflows, and audit readiness for care providers.</p>
         </div>
-        <nav class="footer-links" aria-label="Footer navigation"><a href="#readiness">Audit readiness</a><a href="#paperless">How it works</a><a href="#missouri">Missouri DMH</a><a href="https://secure.complyrer.com">Sign in</a><a href="#contact">Book a demo</a></nav>
+        <nav class="footer-links" aria-label="Footer navigation"><a href="#readiness">Audit readiness</a><a href="#paperless">How it works</a><a href="#platform">Platform</a><a href="#missouri">Missouri DMH</a><a href="https://secure.complyrer.com">Sign in</a><a href="#contact">Book a demo</a></nav>
       </div>
       <div class="footer-bottom"><span>© 2026 ComplyRer</span><nav aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/security">Security</a></nav></div>
     </div>
@@ -546,6 +763,24 @@
       });
     });
 
+    // Sample self-check: live score
+    const checks = [...document.querySelectorAll('.selfcheck-item input[type="checkbox"]')];
+    if (checks.length) {
+      const scoreEl = document.getElementById('selfcheck-score');
+      const meterEl = document.querySelector('.selfcheck-meter i');
+      const noteEl = document.getElementById('selfcheck-note');
+      const update = () => {
+        const n = checks.filter(c => c.checked).length;
+        scoreEl.textContent = `${n} of ${checks.length}`;
+        meterEl.style.width = `${n / checks.length * 100}%`;
+        noteEl.textContent = n === checks.length
+          ? 'That is the view ComplyRer keeps current for you, evidence behind every point.'
+          : 'Tick the areas your agency can prove today.';
+      };
+      checks.forEach(c => c.addEventListener('change', update));
+      update();
+    }
+
     // Demo request form
     const form = document.getElementById('demo-form');
     const status = document.getElementById('form-status');
@@ -574,13 +809,20 @@
     window.addEventListener('scroll', onChromeScroll, { passive: true });
     onChromeScroll();
 
-    // Hero: loose paperwork files itself into one readiness record as you scroll.
+    // Hero motion.
     (() => {
       const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
       reduce.addEventListener('change', () => location.reload());
       if (reduce.matches) return;
       document.documentElement.classList.add('motion');
 
+      // Headline rises word by word on load.
+      const h1 = document.querySelector('h1');
+      const words = h1.textContent.trim().split(/\s+/);
+      h1.setAttribute('aria-label', h1.textContent.trim());
+      h1.innerHTML = words.map((w, i) => `<span class="w" aria-hidden="true"><span style="animation-delay:${120 + i * 70}ms">${w}</span></span>`).join(' ');
+
+      // Loose paperwork files itself into one readiness record as you scroll.
       const scene = document.querySelector('.scene');
       const stage = document.querySelector('.stage');
       const record = document.querySelector('.record');
@@ -598,27 +840,43 @@
         { x:  0.26, y:  0.25, z: 20,  rz: -7 },
         { x:  0.01, y:  0.00, z: 110, rz:  3 }
       ];
-      // Each row's score contribution, so the number climbs as records land.
       const scoreSteps = [0, 22, 41, 58, 73, 87];
       const fixesSteps = ['Reading the binder', '1 thing to fix so far', '1 thing to fix so far', '2 things to fix so far', '3 things to fix so far', '3 things to fix before the visit'];
 
       const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
       const ease = t => 1 - Math.pow(1 - t, 3);
       const lerp = (a, b, t) => a + (b - a) * t;
-      let ticking = false;
+
+      // Once the record is assembled it turns gently toward the pointer.
+      let tiltX = 0, tiltY = 0, aimX = 0, aimY = 0, p = 0;
+      if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+        stage.addEventListener('pointermove', e => {
+          const r = stage.getBoundingClientRect();
+          aimY = ((e.clientX - r.left) / r.width - .5) * 12;
+          aimX = -((e.clientY - r.top) / r.height - .5) * 9;
+          kick();
+        });
+        stage.addEventListener('pointerleave', () => { aimX = 0; aimY = 0; kick(); });
+      }
+
+      let frame = 0;
+      function kick() { if (!frame) frame = requestAnimationFrame(render); }
 
       function render() {
-        ticking = false;
+        frame = 0;
         const rect = scene.getBoundingClientRect();
         const top = parseFloat(getComputedStyle(stage).top) || 0;
         const travel = rect.height - stage.offsetHeight;
-        const p = clamp((top - rect.top) / (travel || 1));
+        p = clamp((top - rect.top) / (travel || 1));
         const w = stage.clientWidth, h = stage.clientHeight;
 
-        // The record rises out of the desk first.
+        const settle = clamp((p - .8) / .2);
+        tiltX += (aimX * settle - tiltX) * .12;
+        tiltY += (aimY * settle - tiltY) * .12;
+
         const r = ease(clamp(p / 0.2));
         record.style.opacity = String(lerp(0, 1, r));
-        record.style.transform = `translate(-50%,-50%) translateY(${lerp(60, 0, r)}px) rotateX(${lerp(24, 0, r)}deg) scale(${lerp(.9, 1, r)})`;
+        record.style.transform = `translate(-50%,-50%) translateY(${lerp(60, 0, r)}px) rotateX(${lerp(24, 0, r) + tiltX}deg) rotateY(${tiltY}deg) scale(${lerp(.9, 1, r)})`;
 
         let landed = 0;
         sheets.forEach((sheet, i) => {
@@ -626,12 +884,9 @@
           const start = 0.12 + i * 0.13;
           const t = clamp((p - start) / 0.24);
           const e = ease(t);
-          const tilt = lerp(30, 0, e);
           const x = lerp(pose.x * w, 0, e);
           const y = lerp(pose.y * h, -h * 0.02 + (i - 2) * 26, e);
-          const z = lerp(pose.z, 140, e);
-          const s = lerp(1, .32, e);
-          sheet.style.transform = `translate(-50%,-50%) translate3d(${x}px,${y}px,${z}px) rotateX(${tilt}deg) rotateZ(${lerp(pose.rz, 0, e)}deg) scale(${s})`;
+          sheet.style.transform = `translate(-50%,-50%) translate3d(${x}px,${y}px,${lerp(pose.z, 140, e)}px) rotateX(${lerp(30, 0, e)}deg) rotateZ(${lerp(pose.rz, 0, e)}deg) scale(${lerp(1, .32, e)})`;
           sheet.style.opacity = String(t < .7 ? 1 : lerp(1, 0, (t - .7) / .3));
           const arrived = t >= .92;
           rows[i].classList.toggle('in', arrived);
@@ -641,13 +896,13 @@
         scoreEl.textContent = `${scoreSteps[landed]}%`;
         fixesEl.textContent = fixesSteps[landed];
         cue.style.opacity = String(1 - clamp(p / .08));
+
+        // Keep easing the tilt until it settles.
+        if (Math.abs(aimX * settle - tiltX) > .05 || Math.abs(aimY * settle - tiltY) > .05) kick();
       }
 
-      function onScroll() {
-        if (!ticking) { ticking = true; requestAnimationFrame(render); }
-      }
-      window.addEventListener('scroll', onScroll, { passive: true });
-      window.addEventListener('resize', onScroll);
+      window.addEventListener('scroll', kick, { passive: true });
+      window.addEventListener('resize', kick);
       render();
     })();
   </script>
