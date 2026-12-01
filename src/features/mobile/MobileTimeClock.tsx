@@ -31,6 +31,16 @@ export default function MobileTimeClock({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // The punch just saved: once the reloaded list shows it, its row gets
+  // one soft confirm ring, then the mark clears. Keyed on the punch id so
+  // a slow reload never rings the previous punch.
+  const [ringPunchId, setRingPunchId] = useState<string | null>(null);
+  const ringShown = ringPunchId != null && punches.some((p) => p.id === ringPunchId);
+  useEffect(() => {
+    if (!ringShown) return;
+    const timer = window.setTimeout(() => setRingPunchId(null), 1200);
+    return () => window.clearTimeout(timer);
+  }, [ringShown]);
   const [grant, setGrant] = useState<"unknown" | "allowed" | "denied">(() =>
     isRemotePunchAvailable(store) ? "unknown" : "allowed",
   );
@@ -81,8 +91,8 @@ export default function MobileTimeClock({
     setBusy(true);
     setError("");
     try {
-      if (clockedIn) await store.clockOut();
-      else await store.clockIn();
+      const punch = clockedIn ? await store.clockOut() : await store.clockIn();
+      setRingPunchId(punch.id);
       load();
     } catch (err) {
       setError(
@@ -140,7 +150,14 @@ export default function MobileTimeClock({
       ) : (
         <div className="msh-list">
           {punches.map((punch) => (
-            <div key={punch.id} className="msh-row static">
+            <div
+              key={punch.id}
+              className={
+                punch.id === ringPunchId
+                  ? "msh-row static cr-confirmed"
+                  : "msh-row static"
+              }
+            >
               <span className="msh-row-main">
                 <strong>
                   {punch.kind === "in"
