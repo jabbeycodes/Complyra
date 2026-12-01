@@ -43,6 +43,8 @@ import {
   type MedInventoryRecord,
 } from "./types";
 import type { Appointment } from "./appointments";
+import type { ConsultationForm } from "./consultationForms";
+import { DEMO_PROVIDER_SIGNATURE } from "./demoSignature";
 import type { Medication, MedicationDelivery } from "./chart";
 import type { CarePlan, CareScreeningData, Screening, ScreeningType } from "./careScreening";
 import { emptyCareData } from "./careScreening";
@@ -81,7 +83,7 @@ const CHECKLIST_TEST_WEEK = "2026-09-06";
  * Bump when the walkthrough seed changes. A browser that saved an older
  * Evergreen workspace reloads this seed once so the demo is actually visible.
  */
-export const SHOWCASE_REVISION = 14;
+export const SHOWCASE_REVISION = 15;
 
 const DAY_SHIFT = "7a–3p";
 const EVENING_SHIFT = "3p–11p";
@@ -1554,6 +1556,91 @@ function addDemoSurfaces(db: LocalDatabase) {
   addHouseCardLedgers(db);
   addPersonalSpendingLedgers(db);
   addHealthTrackEntries(db);
+  addConsultationForms(db);
+}
+
+/**
+ * Fillable consultation packets in the interactive demo: one signed by the
+ * provider on Harper's visit last week (filled in, drawn signature, follow-
+ * up booked), and one draft staff started for Morgan's visit next week
+ * (reason and notes for the provider, the rest left for the office). Ellis's
+ * Dr. Shah visits stay blank — the data-layer test fills one from scratch.
+ */
+function addConsultationForms(db: LocalDatabase) {
+  db.consultationForms = db.consultationForms ?? [];
+  const forms = db.consultationForms;
+  const nurse = userId(db, "Cameron Price");
+  const has = (appointmentId: string) => forms.some((row) => row.appointmentId === appointmentId);
+
+  const harperVisit = db.appointments.find(
+    (row) => row.id === SHOWCASE_APPOINTMENT_IDS["Harper Soto"].last && !row.deletedAt,
+  );
+  if (harperVisit && !has(harperVisit.id)) {
+    const signedAt = `${harperVisit.startsOn}T16:20:00.000Z`;
+    forms.push({
+      id: "cf-showcase-harper",
+      agencyId: harperVisit.agencyId,
+      individualId: harperVisit.individualId,
+      appointmentId: harperVisit.id,
+      status: "signed",
+      reasonForVisit: "Blood pressure follow-up",
+      findings:
+        "Blood pressure 124/78, at goal. No dizziness reported. Ankles without swelling. Weight steady.",
+      ordersAndChanges:
+        "Basic metabolic panel before the next visit. Keep the shower chair. Continue the low-sodium menu.",
+      medicationChanges: "No changes. Continue lisinopril 10 mg once daily in the morning.",
+      comments: "Staff to keep logging weekly blood pressures. No sulfa products.",
+      followUpRequired: true,
+      followUpDate: addDaysIso(harperVisit.startsOn, 90),
+      followUpDetails: "Primary care, same clinic. Bring the blood pressure log and lab slip.",
+      providerName: "Dr. Grace Ibarra",
+      providerSignature: DEMO_PROVIDER_SIGNATURE,
+      signedOn: harperVisit.startsOn,
+      filledBy: nurse,
+      filledByName: "Cameron Price",
+      signedBy: nurse,
+      signedByName: "Cameron Price",
+      signedAt,
+      createdAt: `${harperVisit.startsOn}T15:05:00.000Z`,
+      updatedByName: "Cameron Price",
+      updatedAt: signedAt,
+    } satisfies ConsultationForm);
+  }
+
+  const morganVisit = db.appointments.find(
+    (row) => row.id === SHOWCASE_APPOINTMENT_IDS["Morgan Pruitt"].next && !row.deletedAt,
+  );
+  if (morganVisit && !has(morganVisit.id)) {
+    // Started yesterday, ahead of the visit — never dated in the future.
+    const at = `${addDaysIso(todayIso(), -1)}T19:00:00.000Z`;
+    forms.push({
+      id: "cf-showcase-morgan",
+      agencyId: morganVisit.agencyId,
+      individualId: morganVisit.individualId,
+      appointmentId: morganVisit.id,
+      status: "draft",
+      reasonForVisit: "Annual physical and mood follow-up",
+      findings: "",
+      ordersAndChanges: "",
+      medicationChanges: "",
+      comments:
+        "Sleeping later on weekends and waking at night. Please review the sertraline dose and the sleep routine.",
+      followUpRequired: null,
+      followUpDate: null,
+      followUpDetails: "",
+      providerName: "",
+      providerSignature: null,
+      signedOn: null,
+      filledBy: nurse,
+      filledByName: "Cameron Price",
+      signedBy: "",
+      signedByName: "",
+      signedAt: null,
+      createdAt: at,
+      updatedByName: "Cameron Price",
+      updatedAt: at,
+    } satisfies ConsultationForm);
+  }
 }
 
 /**

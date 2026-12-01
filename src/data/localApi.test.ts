@@ -1304,3 +1304,92 @@ password: DEMO_PASSWORD,
     );
   }
 });
+
+test("assigned DSP fills a consultation packet, signs it, and the signed form is final", async () => {
+  const api = new LocalApi(store());
+  const dsp = await api.signIn(dspLogin());
+  const ellis = (await api.loadWorkspace(dsp)).individuals.find((p) =>
+    p.name.includes("Ellis"),
+  )!;
+  const seedAppt = (await api.loadWorkspace(dsp)).planStacks.find(
+    (row) => row.individualId === ellis.id,
+  )!.appointments.find((row) => row.consultant === "Dr. Priya Shah")!;
+  assert.equal(await api.getConsultationForm(seedAppt.id), null);
+
+  const base = {
+    appointmentId: seedAppt.id,
+    reasonForVisit: "Seizure follow-up",
+    findings: "",
+    ordersAndChanges: "",
+    medicationChanges: "",
+    comments: "",
+    followUpRequired: null,
+    followUpDate: null,
+    followUpDetails: "",
+    providerName: "",
+    providerSignature: null,
+    signedOn: null,
+  };
+  const draft = await api.saveConsultationForm({ ...base, status: "draft", findings: "Stable." });
+  assert.equal(draft.status, "draft");
+  assert.equal(draft.filledByName, dsp.fullName);
+  await assert.rejects(
+    () => api.saveConsultationForm({ ...base, status: "signed" }),
+    /Before signing, add/,
+  );
+  const signed = await api.saveConsultationForm({
+    ...base,
+    status: "signed",
+    findings: "Stable. Continue current dose.",
+    medicationChanges: "Levetiracetam 500 mg — no change",
+    followUpRequired: true,
+    followUpDate: "2027-03-01",
+    providerName: "Dr. Priya Shah",
+    providerSignature: "data:image/png;base64,iVBORw0KGgo=",
+    signedOn: "2026-11-30",
+  });
+  assert.equal(signed.id, draft.id);
+  assert.equal(signed.status, "signed");
+  assert.equal(signed.signedByName, dsp.fullName);
+  assert.ok(signed.signedAt);
+  assert.equal((await api.getConsultationForm(seedAppt.id))?.findings, "Stable. Continue current dose.");
+  await assert.rejects(
+    () => api.saveConsultationForm({ ...base, status: "draft", findings: "Edited" }),
+    /signed and can no longer be changed/,
+  );
+});
+
+test("a removed appointment cannot take a consultation packet", async () => {
+  const api = new LocalApi(store());
+  const nurse = await api.signIn({
+    agencyCode: DEMO_AGENCY_CODE,
+    username: DEMO_NURSE_USERNAME,
+    password: DEMO_PASSWORD,
+  });
+  const ellis = (await api.loadWorkspace(nurse)).individuals.find((p) =>
+    p.name.includes("Ellis"),
+  )!;
+  const seedAppt = (await api.loadWorkspace(nurse)).planStacks.find(
+    (row) => row.individualId === ellis.id,
+  )!.appointments.find((row) => row.consultant === "Dr. Priya Shah")!;
+  await api.deleteAppointment(seedAppt.id);
+  await assert.rejects(
+    () =>
+      api.saveConsultationForm({
+        appointmentId: seedAppt.id,
+        status: "draft",
+        reasonForVisit: "",
+        findings: "x",
+        ordersAndChanges: "",
+        medicationChanges: "",
+        comments: "",
+        followUpRequired: null,
+        followUpDate: null,
+        followUpDetails: "",
+        providerName: "",
+        providerSignature: null,
+        signedOn: null,
+      }),
+    /appointment was removed/,
+  );
+});
