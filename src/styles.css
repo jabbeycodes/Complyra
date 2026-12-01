@@ -5533,7 +5533,7 @@ th {
 .chart-widget {
   background: var(--color-h-faf6ef);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   padding: 16px var(--panel-inline);
   display: grid;
   gap: 10px;
@@ -5576,7 +5576,58 @@ th {
 }
 .chart-widget h2 {
   font-size: 18px;
+  font-weight: var(--display-weight-strong);
+  letter-spacing: -0.02em;
   color: var(--color-h-2f4630);
+}
+
+/* Refresh slice 4: the Individual's name sits in a deep-moss header band,
+ * the same band Today uses. The back button stays a paper pill on it. */
+.individual-chart > .page-heading {
+  background: var(--band-bg);
+  color: var(--band-ink);
+  border-radius: var(--radius-card-lg);
+  padding: 20px 22px;
+  margin: 0;
+}
+.individual-chart > .page-heading h1 {
+  color: var(--band-ink);
+  font-weight: var(--display-weight-strong);
+  letter-spacing: var(--tracking-display);
+}
+.individual-chart > .page-heading p,
+.individual-chart > .page-heading .ps-glance {
+  color: var(--band-muted);
+}
+.individual-chart > .page-heading .ps-glance strong {
+  color: var(--band-ink);
+}
+.individual-chart > .page-heading .button {
+  border-color: transparent;
+  color: var(--color-ink);
+}
+
+/* Expanding a chart section: native <details> and ui-sdk collapsibles
+ * open with the same short fade. Both only open on a tap. */
+.individual-chart details > summary {
+  /* Stays display: list-item so the native disclosure arrow remains. */
+  padding-block: 10px;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--color-h-2f4630);
+}
+.individual-chart details[open] > :not(summary) {
+  animation: cr-open var(--dur-open) var(--ease-out) both;
+}
+.individual-chart [data-slot="collapsible-panel"] {
+  transition:
+    opacity var(--dur-open) var(--ease-out),
+    transform var(--dur-open) var(--ease-out);
+}
+.individual-chart [data-slot="collapsible-panel"][data-starting-style],
+.individual-chart [data-slot="collapsible-panel"][data-ending-style] {
+  opacity: 0;
+  transform: translateY(calc(var(--rise-open) * -1));
 }
 .chart-actions {
   display: flex;
