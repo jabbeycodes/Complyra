@@ -313,7 +313,9 @@ describe("one med-count figure on every surface (data layer)", () => {
     const view = viewFor(PARTIAL[2]);
     const detail = supplyAlertDetail(view);
     assert.match(detail, /^Recorded count: 28 pills · counted /);
-    assert.doesNotMatch(detail, /Projected|\b18\b/);
+    // Drop the count date first: "counted Wed, Nov 18" is not the projection.
+    const withoutDate = detail.replace(/counted [^·]+/, "counted <date>");
+    assert.doesNotMatch(withoutDate, /Projected|\b18\b/, detail);
     assert.equal(supplyAlertDetail({ ...view, lastCountedOn: null }), "No count recorded yet");
   });
 
