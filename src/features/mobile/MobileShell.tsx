@@ -73,6 +73,7 @@ import MobileQaReview from "./MobileQaReview";
 import MobileIsp from "./MobileIsp";
 import MobilePeopleList from "./MobilePeopleList";
 import "./mobile.css";
+import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 
 export type ShellView =
   | "home"
@@ -186,6 +187,8 @@ export default function MobileShell({
   /** Open the More sheet on arrival (the pill's More destination). */
   startSheetOpen?: boolean;
 }) {
+  // The agency's operating rules (dose window for Up next).
+  const operatingRules = useOperatingRules(session);
   // DSP-ASSIGNED-SCOPE (founder ruling, 2026-10-31): a DSP's home
   // picker and scoped home come only from their assigned homes —
   // membership home plus active assignment sites (sitesVisibleTo, the
@@ -625,6 +628,7 @@ export default function MobileShell({
                 onOpenMedications={() => setView("health")}
                 onOpenQueueItem={openQueueItem}
                 yourShift={ownShiftStrip}
+                medWindowAfterMinutes={operatingRules.medWindowAfterMinutes}
                 complianceBand={
                   <MobileComplianceBand
                     session={session}
@@ -649,7 +653,7 @@ export default function MobileShell({
               />
             )}
 
-            <div className="msh-grid">
+            <div className="msh-grid msh-launcher" aria-label="Open a section">
               {tiles.map((tile) => {
                 const Icon = TILE_ICONS[tile.id];
                 return (

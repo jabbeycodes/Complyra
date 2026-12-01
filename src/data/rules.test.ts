@@ -21,6 +21,10 @@ import { LocalRulesStore, type LocalRulesActor } from "./rulesStore";
 
 const migrationDir = join(dirname(fileURLToPath(import.meta.url)), "../../supabase/migrations");
 const migration = readFileSync(join(migrationDir, "20260926120000_rule_settings.sql"), "utf8");
+const consultationMigration = readFileSync(
+  join(migrationDir, "20261201130000_appointment_consultations.sql"),
+  "utf8",
+);
 const graceMigration = readFileSync(join(migrationDir, "20261025130000_note_grace_five_minutes.sql"), "utf8");
 
 interface SeedRow {
@@ -49,8 +53,12 @@ function parseDefault(raw: string, valueType: string): RuleValue {
 
 /** The SQL seed is the other copy of RULE_CATALOG. This keeps them from drifting. */
 function seedRows(): SeedRow[] {
-  const insertAt = migration.indexOf("insert into public.rule_definitions");
-  const values = migration.slice(insertAt).split("values\n", 2)[1]?.split("\n\n--", 1)[0] ?? "";
+  return [...seedRowsIn(migration), ...seedRowsIn(consultationMigration)];
+}
+
+function seedRowsIn(sqlText: string): SeedRow[] {
+  const insertAt = sqlText.indexOf("insert into public.rule_definitions");
+  const values = sqlText.slice(insertAt).split("values\n", 2)[1]?.split("\n\n--", 1)[0] ?? "";
   const row =
     /\('([^']+)', '([^']+)', '((?:[^']|'')*)', '((?:[^']|'')*)', '([^']+)', '((?:[^']|'')*)', '((?:[^']|'')*)', (null|-?\d+(?:\.\d+)?), (null|-?\d+(?:\.\d+)?), '\{([^}]*)\}', (true|false), '(operator|agency)', (\d+)\)/g;
   return [...values.matchAll(row)].map((m) => ({

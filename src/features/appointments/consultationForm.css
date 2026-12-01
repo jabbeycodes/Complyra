@@ -1,0 +1,153 @@
+/* Fillable consultation packet — Hallmark tokens. */
+.consult-form {
+  margin-top: 12px;
+  padding: 16px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--color-line);
+  background: var(--color-sheet);
+  display: grid;
+  gap: 12px;
+}
+.consult-form-head {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  color: var(--color-moss-deep);
+}
+.consult-form-head h4 {
+  margin: 0;
+  font: 800 var(--text-display-sm) var(--font-display);
+  letter-spacing: var(--tracking-display);
+  color: var(--color-ink);
+}
+.consult-form-head .stack-help {
+  margin: 2px 0 0;
+}
+.consult-form-body {
+  display: grid;
+  gap: 14px;
+}
+.consult-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.consult-label {
+  font: 700 0.9rem var(--font-display);
+  color: var(--color-ink);
+  padding: 0;
+}
+.consult-label em {
+  font: 500 0.8rem var(--font-body);
+  color: var(--color-status-due);
+  font-style: normal;
+}
+.consult-hint {
+  font-size: 0.8rem;
+  color: var(--color-muted);
+}
+.consult-field textarea,
+.consult-field input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: var(--tap-min);
+  padding: 10px 12px;
+  border-radius: var(--radius-chip);
+  border: 1px solid var(--color-line);
+  background: var(--color-paper-3);
+  font: inherit;
+  color: var(--color-ink);
+}
+.consult-field textarea {
+  resize: vertical;
+}
+.consult-field textarea[readonly],
+.consult-field input[readonly] {
+  background: var(--color-sheet-soft);
+}
+.consult-followup,
+.consult-signoff {
+  padding: 12px;
+  border-radius: var(--radius-chip);
+  background: var(--color-sheet-soft);
+  border: 1px solid var(--color-line);
+}
+.consult-followup .answer-segment {
+  display: inline-flex;
+  gap: 6px;
+}
+.consult-followup .answer-option {
+  min-height: 44px;
+  min-width: 72px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-line);
+  background: var(--color-sheet);
+  font: 700 0.9rem var(--font-display);
+  cursor: pointer;
+}
+.consult-followup .answer-option.selected {
+  background: var(--color-moss-deep);
+  border-color: var(--color-moss-deep);
+  color: var(--band-ink);
+}
+.consult-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+}
+.consult-row > .consult-field {
+  flex: 0 1 180px;
+}
+.consult-row > .consult-grow {
+  flex: 1 1 220px;
+}
+.consult-pad {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+.consult-pad canvas {
+  background: var(--color-paper-3);
+  border-radius: var(--radius-chip);
+}
+.consult-signature-image {
+  max-width: 260px;
+  max-height: 90px;
+  margin-top: 8px;
+  background: var(--color-paper-3);
+  border-radius: var(--radius-chip);
+  border: 1px solid var(--color-line);
+}
+.consult-gaps {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-chip);
+  background: var(--color-status-due-bg);
+  color: var(--color-status-due);
+  font-size: 0.85rem;
+}
+.consult-form-notice {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-chip);
+  background: var(--color-status-good-bg);
+  color: var(--color-status-good);
+  font-size: 0.88rem;
+}
+.consult-actions {
+  flex-wrap: wrap;
+}
+@media (max-width: 520px) {
+  .consult-form {
+    padding: 12px;
+  }
+  .consult-actions .button {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+}

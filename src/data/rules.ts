@@ -36,7 +36,8 @@ export type RuleCategory =
   | "recognition"
   | "expirations"
   | "onboarding"
-  | "delegations";
+  | "delegations"
+  | "health";
 
 export const RULE_CATEGORY_LABELS: Record<RuleCategory, string> = {
   documentation: "Documentation",
@@ -48,6 +49,7 @@ export const RULE_CATEGORY_LABELS: Record<RuleCategory, string> = {
   expirations: "Expirations",
   onboarding: "Onboarding",
   delegations: "Delegations",
+  health: "Health",
 };
 
 const def = (d: Omit<RuleDefinition, "siteAdjustable"> & { siteAdjustable?: boolean }): RuleDefinition => ({
@@ -80,6 +82,8 @@ export const RULE_CATALOG: RuleDefinition[] = [
   def({ key: "expirations.order_reminder_days", category: "expirations", label: "Medication and physician order reminders", help: "Days before an order's stop or renewal date.", valueType: "number_list", unit: "days", platformDefault: [30, 14, 7], min: 1, max: 365, defaultLock: "agency", sortOrder: 10 }),
   def({ key: "expirations.certification_reminder_days", category: "expirations", label: "Certification expiry reminders", help: "Days before a certification expires (staff + HR).", valueType: "number_list", unit: "days", platformDefault: [60, 30, 7], min: 1, max: 365, defaultLock: "agency", sortOrder: 20 }),
   def({ key: "onboarding.cpi_pbs_due_days", category: "onboarding", label: "Days to finish CPI and PBS after hire", help: "", valueType: "number", unit: "days", platformDefault: 30, min: 1, max: 180, defaultLock: "agency", sortOrder: 10 }),
+  def({ key: "health.consultation_signature", category: "health", label: "How the provider signs a consultation form", help: "Drawn: the provider signs on screen. Typed: their printed name is enough.", valueType: "enum", unit: "", platformDefault: "drawn", allowedValues: ["drawn", "typed"], defaultLock: "agency", sortOrder: 10 }),
+  def({ key: "health.consultation_require_findings", category: "health", label: "Require findings before signing a consultation form", help: "Off: a form can be signed with only the provider's name and date.", valueType: "boolean", unit: "", platformDefault: true, defaultLock: "agency", sortOrder: 20 }),
   def({ key: "delegations.expire", category: "delegations", label: "Delegations expire", help: "Off: a delegation stays active until the RN rescinds it.", valueType: "boolean", unit: "", platformDefault: false, defaultLock: "operator", sortOrder: 10 }),
 ];
 
@@ -247,6 +251,10 @@ export interface OperatingRules {
   cpiPbsDueDays: number;
   /** When true, a past expiresOn ends a delegation. Default false: the nurse rescinds it. */
   delegationsExpire: boolean;
+  /** How the provider signs a filled consultation form. */
+  consultationSignature: "drawn" | "typed";
+  /** Findings must be filled before a consultation form is signed. */
+  consultationRequireFindings: boolean;
 }
 
 export const DEFAULT_OPERATING_RULES: OperatingRules = {
@@ -271,6 +279,8 @@ export const DEFAULT_OPERATING_RULES: OperatingRules = {
   certificationReminderDays: [60, 30, 7],
   cpiPbsDueDays: 30,
   delegationsExpire: false,
+  consultationSignature: "drawn",
+  consultationRequireFindings: true,
 };
 
 function ruleNumber(effective: EffectiveRule[] | null | undefined, key: string, fallback: number): number {
@@ -315,6 +325,15 @@ export function operatingRulesFrom(effective: EffectiveRule[] | null | undefined
     certificationReminderDays: ruleNumberList(effective, "expirations.certification_reminder_days", defaults.certificationReminderDays),
     cpiPbsDueDays: ruleNumber(effective, "onboarding.cpi_pbs_due_days", defaults.cpiPbsDueDays),
     delegationsExpire: ruleBoolean(effective, "delegations.expire", defaults.delegationsExpire),
+    consultationSignature:
+      effective?.find((row) => row.key === "health.consultation_signature")?.value === "typed"
+        ? "typed"
+        : defaults.consultationSignature,
+    consultationRequireFindings: ruleBoolean(
+      effective,
+      "health.consultation_require_findings",
+      defaults.consultationRequireFindings,
+    ),
   };
 }
 

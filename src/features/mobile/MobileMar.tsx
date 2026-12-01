@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from "@ui-sdk/react/segmented-control";
 import {
   Collapsible,
   CollapsiblePanel,
   CollapsibleTrigger,
 } from "@ui-sdk/react/collapsible";
-import { ChevronLeft, ChevronRight, Pill } from "lucide-react";
+import { ChevronLeft, ChevronRight, FileText, Pill, TriangleAlert } from "lucide-react";
 import type { ComplyraApi } from "../../data/localApi";
 import type {
   DoseExceptionKind,
@@ -37,15 +41,23 @@ import {
   doseStatusText,
   formatCentralTime,
   formatDoseTime,
+  formatIsoDay,
   frequencyText,
   groupPasses,
   marDayHeading,
   passSummaryText,
+  passState,
+  PASS_STATE_LABEL,
   shiftIsoDate,
+  weekOf,
   type MarPassMed,
 } from "./mar";
+import MarMonthGrid from "../MarMonthGrid";
+import { useOperatingRules } from "../employeeHub/useOvertimeLines";
+import "./marPhone.css";
+import "../marMonth.css";
 
-type MarTab = "scheduled" | "prn" | "other";
+type MarTab = "scheduled" | "prn" | "other" | "month";
 type RecordChoice = MedDoseMarkStatus | DoseExceptionKind;
 
 const RECORD_GROUPS: {
@@ -73,7 +85,11 @@ const RECORD_GROUPS: {
 
 const MARK_CHOICES: MedDoseMarkStatus[] = ["given", "missed", "loa", "on_hold"];
 
-/** Person header with the one-tap Contacts · Allergies · Diagnoses panel. */
+/**
+ * Person header band: who the medications are for, with active allergies
+ * shown up front (a safety fact, never hidden behind a tap) and contacts and
+ * diagnoses one tap away.
+ */
 export function PersonHeader({
   person,
   onOpenChart,
@@ -87,7 +103,7 @@ export function PersonHeader({
     (allergy) => allergy.status === "active",
   );
   return (
-    <section className="msh-person-card">
+    <section className="msh-person-card msh-person-band">
       <div className="msh-person-main">
         <PersonAvatar person={person} size={52} />
         <div className="msh-person-id">
@@ -96,15 +112,25 @@ export function PersonHeader({
         </div>
         <button
           type="button"
-          className="msh-chip-button"
+          className="msh-band-button"
           onClick={() => onOpenChart(person.name)}
         >
-          Open chart
+          <FileText size={16} aria-hidden="true" /> Chart
         </button>
       </div>
+      {allergies.length > 0 ? (
+        <p className="msh-allergy-line">
+          <TriangleAlert size={16} aria-hidden="true" />
+          <span>
+            Allergic to {allergies.map((allergy) => allergy.allergen).join(", ")}
+          </span>
+        </p>
+      ) : (
+        <p className="msh-allergy-line is-none">No known allergies</p>
+      )}
       <Collapsible open={open} onOpenChange={(next) => setOpen(next)}>
       <CollapsibleTrigger className="msh-facts-toggle">
-        Contacts · Allergies · Diagnoses {open ? "▴" : "▾"}
+        {open ? "Hide" : "Show"} contacts and diagnoses
       </CollapsibleTrigger>
       <CollapsiblePanel className="msh-facts">
           <div>
@@ -699,6 +725,9 @@ export default function MobileMar({
   }, [api, session.roleKey]);
 
   const person = people.find((row) => row.id === personId) ?? null;
+  // The agency's med-pass window places each pass on the timeline.
+  const rules = useOperatingRules(session);
+  const nowMinutes = hhmmToMinutes(centralNowHhmm());
   // Clearance gate: an uncleared DSP keeps the MAR view but cannot open
   // the dose/exception forms or the PRN log (the APIs refuse them too).
   const medLocked = useMedAdminLock(api, session);
@@ -833,66 +862,105 @@ export default function MobileMar({
         individualId={person.id}
         roleKey={session.roleKey}
       />
-      <button
-        type="button"
-        className="msh-row msh-medcount-row"
-        onClick={() => onOpenChart(person.name, chartSectionId("medicationBoard"))}
+      <SegmentedControl
+        className="msh-mar-segments"
+        aria-label="Medication views"
+        value={tab}
+        onValueChange={(next) => {
+          if (!next) return;
+          setTab(next as MarTab);
+          setAdminister(null);
+          setRefillMed(null);
+        }}
       >
-        <span className="msh-row-main">
-          <strong>Med count &amp; supply</strong>
-          <small>Counts, deliveries and reorder status in the chart</small>
-        </span>
-        <span className="msh-chevron" aria-hidden="true">
-          ›
-        </span>
-      </button>
+        <SegmentedControlIndicator className="msh-mar-segment-indicator" />
+        {(
+          [
+            ["scheduled", "Scheduled"],
+            ["prn", "PRN"],
+            ["other", "Other"],
+            ["month", "Month"],
+          ] as [MarTab, string][]
+        ).map(([value, label]) => (
+          <SegmentedControlItem key={value} value={value} className="msh-mar-segment">
+            {label}
+          </SegmentedControlItem>
+        ))}
+      </SegmentedControl>
 
-      <div className="msh-daynav">
-        <button
-          type="button"
-          className="msh-icon-button"
-          aria-label="Previous day"
-          onClick={() => {
-            setDateIso((value) => shiftIsoDate(value, -1));
-            setPassTime(null);
-            setAdminister(null);
-            setRefillMed(null);
-          }}
-        >
-          <ChevronLeft size={22} />
-        </button>
-        <div className="msh-daynav-label">
-          <strong>{marDayHeading(dateIso, todayIso)}</strong>
-          <small>All times Central</small>
+      {tab !== "month" && (
+        <div className="msh-week">
+          <div className="msh-week-strip" role="group" aria-label="Choose a day">
+            <button
+              type="button"
+              className="msh-week-step"
+              aria-label="Previous week"
+              onClick={() => {
+                setDateIso((value) => shiftIsoDate(value, -7));
+                setPassTime(null);
+                setAdminister(null);
+                setRefillMed(null);
+              }}
+            >
+              <ChevronLeft size={18} aria-hidden="true" />
+            </button>
+            {weekOf(dateIso).map((day) => {
+              const selected = day === dateIso;
+              return (
+                <button
+                  key={day}
+                  type="button"
+                  className={`msh-week-day${selected ? " is-selected" : ""}${
+                    day === todayIso ? " is-today" : ""
+                  }`}
+                  aria-pressed={selected}
+                  aria-label={marDayHeading(day, todayIso)}
+                  onClick={() => {
+                    setDateIso(day);
+                    setPassTime(null);
+                    setAdminister(null);
+                    setRefillMed(null);
+                  }}
+                >
+                  <span>{formatIsoDay(day).slice(0, 2)}</span>
+                  <strong>{Number(day.slice(8))}</strong>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              className="msh-week-step"
+              aria-label="Next week"
+              onClick={() => {
+                setDateIso((value) => shiftIsoDate(value, 7));
+                setPassTime(null);
+                setAdminister(null);
+                setRefillMed(null);
+              }}
+            >
+              <ChevronRight size={18} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="msh-week-caption">
+            <strong>{marDayHeading(dateIso, todayIso)}</strong>
+            <span>Times are Central</span>
+            {dateIso !== todayIso && (
+              <button
+                type="button"
+                className="msh-week-today"
+                onClick={() => {
+                  setDateIso(todayIso);
+                  setPassTime(null);
+                  setAdminister(null);
+                  setRefillMed(null);
+                }}
+              >
+                Back to today
+              </button>
+            )}
+          </div>
         </div>
-        <button
-          type="button"
-          className="msh-icon-button"
-          aria-label="Next day"
-          onClick={() => {
-            setDateIso((value) => shiftIsoDate(value, 1));
-            setPassTime(null);
-            setAdminister(null);
-            setRefillMed(null);
-          }}
-        >
-          <ChevronRight size={22} />
-        </button>
-        {dateIso !== todayIso && (
-          <button
-            type="button"
-            className="msh-chip-button"
-            onClick={() => {
-              setDateIso(todayIso);
-              setPassTime(null);
-              setAdminister(null);
-              setRefillMed(null);
-            }}
-          >
-            Today
-          </button>
-        )}
-      </div>
+      )}
 
       {error && (
         <p className="msh-alert" role="alert">
@@ -902,30 +970,52 @@ export default function MobileMar({
       {loading && <p className="msh-empty">Loading medications…</p>}
 
       {!administer && !refillMed && !activePass && tab === "scheduled" && !loading && (
-        <div className="msh-list">
-          {passes.length === 0 && (
+        <>
+          {passes.length === 0 ? (
             <p className="msh-empty">No scheduled medications this day.</p>
+          ) : (
+            <ol className="msh-timeline" aria-label="Med passes">
+              {passes.map((pass) => {
+                const state = passState(pass, {
+                  dateIso,
+                  todayIso,
+                  nowMinutes,
+                  windowBeforeMinutes: rules.medWindowBeforeMinutes,
+                  windowAfterMinutes: rules.medWindowAfterMinutes,
+                });
+                return (
+                  <li key={pass.doseTime} className={`msh-tl-item is-${state}`}>
+                    <button
+                      type="button"
+                      className="msh-tl-button"
+                      onClick={() => setPassTime(pass.doseTime)}
+                    >
+                      <span className="msh-tl-node" aria-hidden="true" />
+                      <span className="msh-tl-body">
+                        <span className="msh-tl-head">
+                          <span className="msh-tl-time">{formatDoseTime(pass.doseTime)}</span>
+                          <span className="msh-tl-state">{PASS_STATE_LABEL[state]}</span>
+                        </span>
+                        <span className="msh-tl-meds">
+                          {pass.meds.map((med) => (
+                            <span
+                              key={med.inventory.medicationId}
+                              className={med.mark ? "msh-tl-med is-recorded" : "msh-tl-med"}
+                            >
+                              {med.inventory.medicationName}
+                            </span>
+                          ))}
+                        </span>
+                        <small className="msh-tl-summary">{passSummaryText(pass)}</small>
+                      </span>
+                      <ChevronRight className="msh-tl-chevron" size={18} aria-hidden="true" />
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
           )}
-          {passes.map((pass) => (
-            <button
-              key={pass.doseTime}
-              type="button"
-              className="msh-row"
-              onClick={() => setPassTime(pass.doseTime)}
-            >
-              <span className="msh-pass-time">{formatDoseTime(pass.doseTime)}</span>
-              <span className="msh-row-main">
-                <strong>
-                  {pass.meds.map((med) => med.inventory.medicationName).join(", ")}
-                </strong>
-                <small>{passSummaryText(pass)}</small>
-              </span>
-              <span className="msh-chevron" aria-hidden="true">
-                ›
-              </span>
-            </button>
-          ))}
-        </div>
+        </>
       )}
 
       {!administer && !refillMed && activePass && tab === "scheduled" && (
@@ -937,10 +1027,8 @@ export default function MobileMar({
           >
             ‹ All passes
           </button>
-          <h3 className="msh-pass-title">
-            {formatDoseTime(activePass.doseTime)} pass ·{" "}
-            {passSummaryText(activePass)}
-          </h3>
+          <h3 className="msh-pass-title">{formatDoseTime(activePass.doseTime)} pass</h3>
+          <p className="msh-pass-summary">{passSummaryText(activePass)}</p>
           <div className="msh-list">
             {activePass.meds.map((med) => {
               const tappable = !med.mark && canMark;
@@ -1132,6 +1220,16 @@ export default function MobileMar({
         </div>
       )}
 
+      {!administer && !refillMed && !prnMed && tab === "month" && (
+        <MarMonthGrid
+          variant="phone"
+          individualId={person.id}
+          individualName={person.name}
+          siteName={person.site}
+          initialMonth={dateIso.slice(0, 7)}
+        />
+      )}
+
       {!administer && !refillMed && tab === "other" && (
         <div className="msh-list">
           {otherMarks.length === 0 && otherExceptions.length === 0 && (
@@ -1172,35 +1270,18 @@ export default function MobileMar({
         </div>
       )}
 
-      <nav className="msh-tabbar" aria-label="Medication views">
-        <ToggleGroup
-          deselectable={false}
-          value={[tab]}
-          onValueChange={(next) => {
-            const v = next[0];
-            if (!v) return;
-            setTab(v as MarTab);
-            setAdminister(null);
-            setRefillMed(null);
-          }}
-        >
-          {(
-            [
-              ["scheduled", "Scheduled"],
-              ["prn", "PRN"],
-              ["other", "Other"],
-            ] as [MarTab, string][]
-          ).map(([value, label]) => (
-            <Toggle
-              key={value}
-              value={value}
-              className={({ pressed }) => (pressed ? "active" : "")}
-            >
-              {label}
-            </Toggle>
-          ))}
-        </ToggleGroup>
-      </nav>
+      <button
+        type="button"
+        className="msh-supply-row"
+        onClick={() => onOpenChart(person.name, chartSectionId("medicationBoard"))}
+      >
+        <Pill size={18} aria-hidden="true" />
+        <span>
+          <strong>Med count &amp; supply</strong>
+          <small>Counts, deliveries and reorders in the chart</small>
+        </span>
+        <ChevronRight size={18} aria-hidden="true" />
+      </button>
     </div>
   );
 }

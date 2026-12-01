@@ -10,6 +10,7 @@ import {
   type AppointmentDraft,
 } from "../data/appointments";
 import { centralTodayIso } from "../data/menuRecords";
+import type { ConsultationForm } from "../data/consultationForms";
 import type { Allergy, AllergiesStamp, IndividualProfile } from "../data/planStack";
 import {
   AppointmentActions,
@@ -31,6 +32,7 @@ export default function HealthCard({
   onComplete,
   onOpenConsultation,
   onSaveAllergies,
+  buildPacketFile,
 }: {
   individualName: string;
   defaultVisitAddress: string;
@@ -45,6 +47,7 @@ export default function HealthCard({
   onComplete: (appointment: Appointment, file: File, comments: string) => Promise<void>;
   onOpenConsultation: (fileId: string) => Promise<void>;
   onSaveAllergies: (allergies: Allergy[]) => Promise<void>;
+  buildPacketFile?: (appointment: Appointment, visit: ConsultationForm | null) => Promise<File>;
 }) {
   const [tab, setTab] = useState<"overview" | "appointments">("overview");
   const [editingId, setEditingId] = useState<string | "new" | null>(null);
@@ -95,8 +98,9 @@ export default function HealthCard({
 
       <TabsPanel id="health-panel-appointments" value="appointments">
       <p className="stack-help">
-        Appointments for {individualName} only. Generate a consultation packet
-        before a visit. Upload the form after to complete it.
+        Appointments for {individualName} only. Fill in the consultation packet
+        at the visit and sign it to save it to the chart, or print a blank one
+        and upload the signed scan after.
       </p>
       <div className="chart-actions">
         {canManage && (
@@ -155,6 +159,8 @@ export default function HealthCard({
                 onGenerate={onGenerate}
                 onComplete={onComplete}
                 onOpenFile={onOpenConsultation}
+                individualName={individualName}
+                buildPacketFile={buildPacketFile}
                 onEdit={() => setEditingId(row.id)}
                 onDelete={() => onDelete(row.id)}
               />

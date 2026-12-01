@@ -1,5 +1,7 @@
 import { useState } from "react";
-import { CalendarDays, Download, Pencil, Printer, Trash2, Upload } from "lucide-react";
+import { CalendarDays, Download, FilePenLine, Pencil, Printer, Trash2, Upload } from "lucide-react";
+import ConsultationFormPanel from "./ConsultationFormPanel";
+import type { ConsultationForm } from "../../data/consultationForms";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import {
   appointmentStatus,
@@ -69,10 +71,15 @@ export function AppointmentActions({
   onOpenFile,
   onEdit,
   onDelete,
+  individualName = "",
+  buildPacketFile,
 }: {
   appointment: Appointment;
   canManage: boolean;
   canComplete: boolean;
+  individualName?: string;
+  /** When given, the packet can be filled in the app (fillable packet). */
+  buildPacketFile?: (appointment: Appointment, visit: ConsultationForm | null) => Promise<File>;
   onGenerate: (appointment: Appointment, mode: "download" | "print") => Promise<void>;
   onComplete: (appointment: Appointment, file: File, comments: string) => Promise<void>;
   onOpenFile: (fileId: string) => Promise<void>;
@@ -82,12 +89,22 @@ export function AppointmentActions({
   const removed = isAppointmentRemoved(appointment);
   const completed = Boolean(appointment.completedAt);
   const [completing, setCompleting] = useState(false);
+  const [filling, setFilling] = useState(false);
 
   return (
     <>
       {appointment.visitComments ? <p>{appointment.visitComments}</p> : null}
       <WhoWhen stamp={appointment} />
-      {completing && !removed && !completed ? (
+      {filling && buildPacketFile && !removed ? (
+        <ConsultationFormPanel
+          appointment={appointment}
+          individualName={individualName}
+          canFill={canComplete}
+          buildPacketFile={buildPacketFile}
+          onComplete={onComplete}
+          onClose={() => setFilling(false)}
+        />
+      ) : completing && !removed && !completed ? (
         <CompleteForm
           onCancel={() => setCompleting(false)}
           onSave={async (file, comments) => {
@@ -115,6 +132,15 @@ export function AppointmentActions({
               </button>
             </>
           )}
+          {!removed && buildPacketFile && (
+            <button
+              className={completed ? "button" : "button primary"}
+              type="button"
+              onClick={() => setFilling(true)}
+            >
+              <FilePenLine size={16} /> {completed ? "Open filled packet" : "Fill in packet"}
+            </button>
+          )}
           {!removed && completed && appointment.consultationFileId ? (
             <button
               className="button"
@@ -125,7 +151,11 @@ export function AppointmentActions({
             </button>
           ) : null}
           {!removed && !completed && canComplete && (
-            <button className="button primary" type="button" onClick={() => setCompleting(true)}>
+            <button
+              className={buildPacketFile ? "button" : "button primary"}
+              type="button"
+              onClick={() => setCompleting(true)}
+            >
               <Upload size={16} /> Upload consultation form
             </button>
           )}

@@ -8,26 +8,25 @@
  */
 import { useMemo, useState } from "react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
+import { ChevronRight } from "lucide-react";
+import "./todayPhone.css";
 import type { PersonalWorkItem } from "../../data/dashboard";
-import { formatDoseTime } from "./mar";
+import { centralNowHhmm, formatDoseTime } from "./mar";
 import {
   TRACK_COLOR,
+  upNextPassTone,
   upNextSubsetText,
   type TrackingCategoryId,
 } from "./today";
 import type { TodayTracking } from "./useTodayTracking";
-
-const TONE_LABELS: Record<PersonalWorkItem["tone"], string> = {
-  overdue: "Overdue",
-  due: "Due",
-  review: "Needs review",
-};
 
 type UpFilter = "all" | "due" | "done";
 
 interface UpItem {
   id: string;
   state: "due" | "done";
+  /** What the timeline marker says: Due, Overdue, Needs review or Done. */
+  tone: "due" | "overdue" | "review" | "done";
   timeLabel: string;
   title: string;
   detail: string;
@@ -101,7 +100,10 @@ export default function MobileToday({
   complianceCard,
   yourShift,
   complianceBand,
+  medWindowAfterMinutes = 60,
 }: {
+  /** The agency's dose window after the dose time (medication.window_after_minutes). */
+  medWindowAfterMinutes?: number;
   tracking: TodayTracking;
   queueItems: PersonalWorkItem[];
   onOpenCategory: (id: TrackingCategoryId) => void;
@@ -141,31 +143,47 @@ export default function MobileToday({
   const { summary } = tracking;
 
   const items = useMemo<UpItem[]>(() => {
+    const [nowH, nowM] = centralNowHhmm().split(":").map(Number);
+    const nowMinutes = nowH * 60 + nowM;
     const passItems: UpItem[] = tracking.passes.map((pass) => {
       const done = pass.recorded >= pass.total;
+      const tone = upNextPassTone({
+        doseTime: pass.doseTime,
+        done,
+        nowMinutes,
+        windowAfterMinutes: medWindowAfterMinutes,
+      });
       return {
         id: `pass-${pass.personId}-${pass.doseTime}`,
         state: done ? "done" : "due",
+        tone,
         timeLabel: formatDoseTime(pass.doseTime),
-        title: `${formatDoseTime(pass.doseTime)} med pass`,
+        title: `Med pass for ${pass.personName}`,
         detail: done
-          ? `${pass.personName} · all ${pass.total} dose${pass.total === 1 ? "" : "s"} recorded`
-          : `${pass.personName} · ${pass.total - pass.recorded} of ${pass.total} dose${pass.total === 1 ? "" : "s"} still to record`,
+          ? `All ${pass.total} dose${pass.total === 1 ? "" : "s"} recorded`
+          : `${pass.total - pass.recorded} of ${pass.total} dose${pass.total === 1 ? "" : "s"} to record`,
         open: onOpenMedications,
       };
     });
+    // Overdue first (passes and queue alike), then what is due, then done.
     const duePasses = passItems.filter((item) => item.state === "due");
     const donePasses = passItems.filter((item) => item.state === "done");
     const queue: UpItem[] = queueItems.map((item) => ({
       id: `queue-${item.id}`,
       state: "due",
-      timeLabel: TONE_LABELS[item.tone],
+      tone: item.tone,
+      timeLabel: "To do",
       title: item.title,
       detail: item.siteName ? `${item.detail} · ${item.siteName}` : item.detail,
       open: () => onOpenQueueItem(item),
     }));
-    return [...duePasses, ...queue, ...donePasses];
-  }, [tracking.passes, queueItems, onOpenMedications, onOpenQueueItem]);
+    const open = [...duePasses, ...queue];
+    return [
+      ...open.filter((item) => item.tone === "overdue"),
+      ...open.filter((item) => item.tone !== "overdue"),
+      ...donePasses,
+    ];
+  }, [tracking.passes, queueItems, onOpenMedications, onOpenQueueItem, medWindowAfterMinutes]);
 
   const hasBothStates =
     items.some((item) => item.state === "due") &&
@@ -185,45 +203,6 @@ export default function MobileToday({
       {complianceBand}
 
       {yourShift}
-
-      <section className="msh-donut-card" aria-label="Today's tracking">
-        <h3 className="msh-card-title">Today&rsquo;s tracking</h3>
-        {tracking.loading ? (
-          <p className="msh-section-note">Loading today&rsquo;s tracking…</p>
-        ) : (
-          <div className="msh-donut-flex">
-            <DonutChart tracking={tracking} />
-            <div className="msh-donut-legend">
-              {summary.segments.map((segment) => (
-                <button
-                  key={segment.id}
-                  type="button"
-                  className="msh-legend-row"
-                  onClick={() => onOpenCategory(segment.id)}
-                >
-                  <span
-                    className="msh-legend-dot"
-                    aria-hidden="true"
-                    style={{ background: segment.color }}
-                  />
-                  <span className="msh-legend-main">
-                    <span className="msh-legend-label">{segment.label}</span>
-                    <span className="msh-legend-value">
-                      {segment.fractionText} · {segment.percent}%
-                    </span>
-                  </span>
-                </button>
-              ))}
-              {!summary.hasData && (
-                <p className="msh-section-note">
-                  Nothing scheduled today. When meds, plan data, or checklists
-                  are due at this home, they are tracked here.
-                </p>
-              )}
-            </div>
-          </div>
-        )}
-      </section>
 
       {complianceCard}
 
@@ -281,33 +260,93 @@ export default function MobileToday({
               : "Nothing still due."}
           </p>
         )}
-        <div
-          key={filter}
-          className={filterTouched ? "msh-list cr-open" : "msh-list"}
-        >
-          {visibleItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className="msh-row"
-              onClick={item.open}
-            >
-              <span className="msh-upnext-time">{item.timeLabel}</span>
-              <span className="msh-row-main">
-                <strong>{item.title}</strong>
-                <small>{item.detail}</small>
-                <small className="msh-status-text">
-                  {item.state === "done" ? "Done" : "Still due"}
-                </small>
-              </span>
-              <span className="msh-chevron" aria-hidden="true">
-                ›
-              </span>
-            </button>
-          ))}
-        </div>
+        {visibleItems.length > 0 && (
+          <ol
+            key={filter}
+            className={filterTouched ? "msh-up-timeline cr-open" : "msh-up-timeline"}
+          >
+            {visibleItems.map((item, index) => {
+              // The first item still due is the one to do next.
+              const next =
+                item.state === "due" &&
+                visibleItems.findIndex((row) => row.state === "due") === index;
+              return (
+                <li
+                  key={item.id}
+                  className={`msh-up-item is-${item.tone}${next ? " is-next" : ""}`}
+                >
+                  <button type="button" className="msh-up-button" onClick={item.open}>
+                    <span className="msh-up-node" aria-hidden="true" />
+                    <span className="msh-up-body">
+                      <span className="msh-up-head">
+                        <span className="msh-up-when">{item.timeLabel}</span>
+                        <span className="msh-up-state">
+                          {next && item.tone === "due"
+                            ? "Next"
+                            : item.tone === "done"
+                              ? "Done"
+                              : item.tone === "overdue"
+                                ? "Overdue"
+                                : item.tone === "review"
+                                  ? "Needs review"
+                                  : "Due"}
+                        </span>
+                      </span>
+                      <strong className="msh-up-title">{item.title}</strong>
+                      <small className="msh-up-detail">{item.detail}</small>
+                    </span>
+                    <ChevronRight className="msh-up-chevron" size={18} aria-hidden="true" />
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        )}
         {subsetText && <p className="msh-section-note">{subsetText}</p>}
       </section>
+
+      <section className="msh-donut-card" aria-label="Today's tracking">
+        <h3 className="msh-card-title">Today&rsquo;s tracking</h3>
+        {tracking.loading ? (
+          <p className="msh-section-note">Loading today&rsquo;s tracking…</p>
+        ) : (
+          <div className="msh-donut-flex">
+            <DonutChart tracking={tracking} />
+            <div className="msh-donut-legend">
+              {summary.segments.map((segment) => (
+                <button
+                  key={segment.id}
+                  type="button"
+                  className="msh-legend-row"
+                  onClick={() => onOpenCategory(segment.id)}
+                >
+                  <span
+                    className="msh-legend-dot"
+                    aria-hidden="true"
+                    style={{ background: segment.color }}
+                  />
+                  <span className="msh-legend-main">
+                    <span className="msh-legend-label">{segment.label}</span>
+                    <span className="msh-legend-value">{segment.fractionText}</span>
+                    <span className="msh-legend-bar" aria-hidden="true">
+                      <span
+                        style={{ width: `${segment.percent}%`, background: segment.color }}
+                      />
+                    </span>
+                  </span>
+                </button>
+              ))}
+              {!summary.hasData && (
+                <p className="msh-section-note">
+                  Nothing scheduled today. When meds, plan data, or checklists
+                  are due at this home, they are tracked here.
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+
     </>
   );
 }
