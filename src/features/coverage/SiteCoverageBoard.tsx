@@ -6,7 +6,18 @@ import { createHrStore, type HrShiftInput } from "../../data/hrStore";
 import type { HrShift } from "../../data/hr";
 import { createOpenShiftStore } from "../../data/openShiftStore";
 import type { HrOpenShift } from "../../data/openShifts";
-import { useOperatingRules } from "../employeeHub/useOvertimeLines";
+import { useOperatingRules, useOvertimeLines } from "../employeeHub/useOvertimeLines";
+import { Modal } from "../../components";
+import {
+  checkAssignment,
+  formatHours,
+  overrideNote,
+  planBulkRows,
+  weekHoursSummary,
+  workWeekStart,
+  type ApprovedLeave,
+  type CheckShift,
+} from "./scheduleChecks";
 import { useAssigneeClearanceWarning } from "../training/clearanceWarning";
 import {
   shiftBlocksForSite,
@@ -46,7 +57,26 @@ type Draft = {
   staffId: string;
   start: string;
   end: string;
+  /** The manager's reason when a check needs one (overtime, leave, not cleared). */
+  reason: string;
 };
+
+/** Stand-in while there is no session: the hook skips its fetch. */
+const NO_SESSION = {
+  userId: "",
+  fullName: "",
+  agencyId: "",
+  roleKey: "",
+  platformAdmin: false,
+  mustChangePassword: true,
+};
+
+/** "alex would reach 48 h this week" ×2 → "alex would reach 48 h this week (2)". */
+function skippedSummary(reasons: string[]): string {
+  const counts = new Map<string, number>();
+  for (const why of reasons) counts.set(why, (counts.get(why) ?? 0) + 1);
+  return [...counts].map(([why, n]) => (n > 1 ? `${why} (${n} shifts)` : why)).join("; ");
+}
 
 const HOUR_FIELDS: Array<{ key: keyof SiteFacts; label: string }> = [
   { key: "dayShiftStart", label: "Day starts" },
@@ -115,6 +145,12 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const operating = useOperatingRules(session);
+  const overtime = useOvertimeLines(session ?? NO_SESSION);
+  // Every house's shifts around this week (for hours and double-booking)
+  // and approved leave. Null = not read: the board then checks this house
+  // only and says so.
+  const [agencyShifts, setAgencyShifts] = useState<CheckShift[] | null>(null);
+  const [approvedLeave, setApprovedLeave] = useState<ApprovedLeave[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [hours, setHours] = useState<SiteFacts | null>(null);
 
@@ -167,6 +203,35 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
     const dates = weekDates(start);
     if (ticket !== loadTicket.current) return;
     setShifts(rows.filter((row) => row.status !== "cancelled"));
+    // A week either side covers a Monday work week and overnights.
+    const wide = {
+      fromIso: coverageQueryWindow(addWeek(start, -1)).fromIso,
+      toIso: coverageQueryWindow(addWeek(start, 1)).toIso,
+    };
+    const [everyHouse, leave] = await Promise.all([
+      store.listShifts(wide.fromIso, wide.toIso).catch(() => null),
+      store.listTimeOffRequests({}).catch(() => null),
+    ]);
+    if (ticket !== loadTicket.current) return;
+    const siteNameOf = (id: string | null) => workspace?.sites.find((row) => row.id === id)?.name;
+    setAgencyShifts(
+      everyHouse
+        ? everyHouse
+            .filter((row) => row.status !== "cancelled")
+            .map((row) => ({
+              id: row.id,
+              staffId: row.staffId,
+              startsAt: row.startsAt,
+              endsAt: row.endsAt,
+              siteName: siteNameOf(row.siteId),
+            }))
+        : null,
+    );
+    setApprovedLeave(
+      (leave ?? [])
+        .filter((row) => row.status === "approved")
+        .map((row) => ({ staffId: row.staffId, dates: row.days.map((day) => day.date) })),
+    );
     // Clearance flags for the owed lines: only a DSP positively read as not
     // cleared is flagged. A failed read leaves the set empty — the board
     // never guesses a flag it could not read.
@@ -237,6 +302,33 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       })),
   ];
   const live = planShifts;
+  const checkShifts: CheckShift[] =
+    agencyShifts ??
+    shifts.map((row) => ({ id: row.id, staffId: row.staffId, startsAt: row.startsAt, endsAt: row.endsAt, siteName: site?.name }));
+  const nameOf = (id: string) => people.find((person) => person.id === id)?.name ?? "Staff";
+  const draftTimes = draft && draft.staffId && draft.staffId !== "__open__"
+    ? chicagoShiftInstants(draft.date, draft.start, draft.end)
+    : null;
+  const draftCheck = draft && draftTimes
+    ? checkAssignment({
+        shiftId: draft.shiftId,
+        staffId: draft.staffId,
+        staffName: nameOf(draft.staffId),
+        startsAt: draftTimes.startsAt,
+        endsAt: draftTimes.endsAt,
+        agencyShifts: checkShifts,
+        approvedLeave,
+        uncleared: Boolean(clearanceWarning) || unclearedIds.has(draft.staffId),
+        lines: overtime,
+      })
+    : null;
+  const hoursWeekStart = workWeekStart(weekStart, overtime.weekStartsOn);
+  const hoursRows = weekHoursSummary({
+    staff: people.map((person) => ({ id: person.id, name: person.name })),
+    agencyShifts: checkShifts,
+    weekStart: hoursWeekStart,
+    lines: overtime,
+  }).filter((row) => houseWriters.some((person) => person.id === row.id) || shifts.some((s) => s.staffId === row.id));
   const blocks = facts ? shiftBlocksForSite(facts) : null;
   const days = dates.map((date) => ({
     date,
@@ -293,6 +385,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       staffId: shift?.staffId ?? "",
       start,
       end,
+      reason: "",
     });
     setError("");
   }
@@ -301,6 +394,14 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
     if (!session || !siteId || !draft) return;
     if (!draft.staffId) {
       setError("Choose who is working, or leave it open for a PRN.");
+      return;
+    }
+    if (draftCheck && draftCheck.blockers.length > 0) {
+      setError(draftCheck.blockers[0]);
+      return;
+    }
+    if (draftCheck && draftCheck.needsReason.length > 0 && !draft.reason.trim()) {
+      setError("Add the reason before saving: it is kept with the shift.");
       return;
     }
     setBusy(true);
@@ -339,7 +440,10 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
           startsAt: times.startsAt,
           endsAt: times.endsAt,
           status: "published",
-          notes: null,
+          notes:
+            draftCheck && draftCheck.needsReason.length > 0
+              ? overrideNote(draftCheck.needsReason.map((row) => row.kind), draft.reason)
+              : null,
         };
         if (draft.shiftId) await store.updateShift(draft.shiftId, input);
         else await store.createShift(input);
@@ -409,25 +513,35 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       setError("");
       return;
     }
+    const plan = planBulkRows({
+      rows: rows.map((row) => ({ ...row, ...chicagoShiftInstants(row.date, row.start, row.end) })),
+      agencyShifts: checkShifts,
+      approvedLeave,
+      unclearedIds,
+      lines: overtime,
+      nameOf,
+    });
     setBusy(true);
     setError("");
     setNotice("");
     try {
       const store = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
-      for (const row of rows) {
-        const times = chicagoShiftInstants(row.date, row.start, row.end);
+      for (const row of plan.keep) {
         await store.createShift({
           siteId,
           staffId: row.staffId,
           title: row.title,
-          startsAt: times.startsAt,
-          endsAt: times.endsAt,
+          startsAt: row.startsAt,
+          endsAt: row.endsAt,
           status: "published",
           notes: null,
         });
       }
       await loadWeek(weekStart);
-      setNotice(`Put ${rows.length} shifts on this week from the usual house hours.`);
+      const left = plan.skipped.length
+        ? ` Left ${plan.skipped.length} open: ${skippedSummary(plan.skipped.map((row) => row.why))}. Add someone else, or open those for a PRN.`
+        : "";
+      setNotice(`Put ${plan.keep.length} shifts on this week from the usual house hours.${left}`);
     } catch (err) {
       setError((err as Error).message || "Could not fill this week.");
     } finally {
@@ -461,7 +575,15 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         setNotice("Last week has no published coverage to copy.");
         return;
       }
-      for (const row of rows) {
+      const plan = planBulkRows({
+        rows: rows.flatMap((row) => (row.staffId ? [{ ...row, staffId: row.staffId }] : [])),
+        agencyShifts: checkShifts,
+        approvedLeave,
+        unclearedIds,
+        lines: overtime,
+        nameOf,
+      });
+      for (const row of plan.keep) {
         await store.createShift({
           siteId,
           staffId: row.staffId,
@@ -473,7 +595,10 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         });
       }
       await loadWeek(weekStart);
-      setNotice(`Copied ${rows.length} shifts from last week. Change any row a PRN is covering.`);
+      const left = plan.skipped.length
+        ? ` Left ${plan.skipped.length} open: ${skippedSummary(plan.skipped.map((row) => row.why))}.`
+        : "";
+      setNotice(`Copied ${plan.keep.length} shifts from last week. Change any row a PRN is covering.${left}`);
     } catch (err) {
       setError((err as Error).message || "Could not copy last week.");
     } finally {
@@ -507,6 +632,8 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
     }
   }
 
+  const statusLabel = { ok: "", approaching: "Near the limit", overtime: "Overtime" } as const;
+
   return (
     <section className="panel coverage-board" aria-label="This week's coverage">
       <div className="panel-heading">
@@ -514,7 +641,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
           <h2>{site ? `${site.name} coverage` : "House coverage"}</h2>
           <p>
             {site
-              ? `This week starts from the schedule already published for the house. Fill the usual hours, copy last week, or leave a shift open for a PRN. The person on the shift owes the Shift note ${operating.noteGraceMinutes} minutes after their own end time.`
+              ? `Who works each shift this week. Whoever is on a shift owes its Shift note ${operating.noteGraceMinutes} minutes after their shift ends (your agency's setting).`
               : "Choose one program site. A house manager sees the home they run. A program manager or administrator picks the home on this dashboard."}
           </p>
         </div>
@@ -522,12 +649,16 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       {site && facts && (
         <>
           <div className="coverage-toolbar">
-            <button type="button" className="button" onClick={() => setWeekStart(addWeek(weekStart, -1))}>Previous week</button>
-            <button type="button" className="button" onClick={() => setWeekStart(currentWeekStart())}>This week</button>
-            <button type="button" className="button" onClick={() => setWeekStart(addWeek(weekStart, 1))}>Next week</button>
-            <button type="button" className="button" disabled={busy} onClick={() => void fillWeek()}>Fill open hours</button>
-            <button type="button" className="button" disabled={busy} onClick={() => void copyLastWeek()}>Use last week</button>
-            <span>{dayHeading(dates[0])} to {dayHeading(dates[6])}</span>
+            <div className="coverage-weeknav" role="group" aria-label="Week">
+              <button type="button" className="button" onClick={() => setWeekStart(addWeek(weekStart, -1))}>Previous week</button>
+              <button type="button" className="button" onClick={() => setWeekStart(currentWeekStart())}>This week</button>
+              <button type="button" className="button" onClick={() => setWeekStart(addWeek(weekStart, 1))}>Next week</button>
+            </div>
+            <span className="coverage-range">{dayHeading(dates[0])} to {dayHeading(dates[6])}</span>
+            <div className="coverage-bulk">
+              <button type="button" className="button" disabled={busy} onClick={() => void fillWeek()}>Fill open hours</button>
+              <button type="button" className="button" disabled={busy} onClick={() => void copyLastWeek()}>Use last week</button>
+            </div>
           </div>
           <p className="coverage-hours">{shiftScheduleSummary(shiftClockFromFacts(facts))}</p>
           {live.length === 0 && (
@@ -535,129 +666,214 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
               Nobody is published for this week. Assigned DSPs still owe the Shift notes. Fill the usual hours, or leave a shift open for a PRN to take.
             </p>
           )}
-          {error && <p className="form-error" role="alert">{error}</p>}
-          {notice && <p role="status">{notice}</p>}
+          {error && !draft && <p className="form-error" role="alert">{error}</p>}
+          {notice && <p className="coverage-notice" role="status">{notice}</p>}
+
+          <section className="coverage-hours-panel" aria-label="Hours this week">
+            <h3>
+              Hours this week
+              <span>
+                limit {formatHours(overtime.weeklyLimitHours)} · overtime past{" "}
+                {formatHours(overtime.weeklyLimitHours + overtime.toleranceHours)}
+              </span>
+            </h3>
+            {hoursRows.length === 0 ? (
+              <p className="coverage-hours-empty">No one is scheduled this week yet.</p>
+            ) : (
+              <ul>
+                {hoursRows.map((row) => (
+                  <li key={row.id} className={`is-${row.status}`}>
+                    <span className="coverage-hours-name">{row.name}</span>
+                    <span className="coverage-hours-bar" aria-hidden="true">
+                      <span
+                        style={{
+                          width: `${Math.min(100, (row.hours / (overtime.weeklyLimitHours + overtime.toleranceHours)) * 100)}%`,
+                        }}
+                      />
+                    </span>
+                    <span className="coverage-hours-value">
+                      {formatHours(row.hours)}
+                      {statusLabel[row.status] ? ` · ${statusLabel[row.status]}` : ""}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {agencyShifts === null && (
+              <p className="coverage-hours-empty">
+                Other houses' shifts could not be read, so these hours count this house only.
+              </p>
+            )}
+          </section>
+
           <div className="coverage-week">
             {days.map((day) => (
               <div key={day.date} className="coverage-day">
                 <h3>{day.heading}</h3>
-                {day.summary ? (
-                  <p className="coverage-owed">{day.summary}</p>
-                ) : (
-                  day.owed.map((line) => (
-                    <p key={line.blockId} className="coverage-owed">{line.text}</p>
-                  ))
+                <div className="coverage-owed-list">
+                  {day.summary ? (
+                    <p className="coverage-owed">{day.summary}</p>
+                  ) : (
+                    day.owed.map((line) => (
+                      <p
+                        key={line.blockId}
+                        className={`coverage-owed${
+                          /Not covered|nobody assigned|still open|Open for a PRN/.test(line.text)
+                            ? " is-gap"
+                            : / covers part /.test(line.text)
+                              ? " is-partial"
+                              : ""
+                        }`}
+                      >
+                        {line.text}
+                      </p>
+                    ))
+                  )}
+                </div>
+                {!day.summary && day.shifts.length === 0 && day.unassigned.length === 0 && day.openings.length === 0 && (
+                  <p className="coverage-open-day">Open</p>
                 )}
-                {!day.summary && day.shifts.length === 0 && day.unassigned.length === 0 && day.openings.length === 0 && <p>Open</p>}
-                {day.shifts.map((shift) => {
+                {[...day.shifts, ...day.unassigned].map((shift) => {
                   const row = shifts.find((item) => item.id === shift.id);
                   const acc = accountability.get(shift.id);
+                  const override = row?.notes && /approved|override|time off/i.test(row.notes) ? row.notes : null;
                   return (
-                    <div key={shift.id} className="coverage-shift">
-                      <strong>{shift.who}</strong>
-                      <span>{shift.when}</span>
+                    <div key={shift.id} className={`coverage-shift${row?.staffId ? "" : " is-open"}`}>
+                      <div className="coverage-shift-head">
+                        <strong>{shift.who}</strong>
+                        <span>{shift.when}</span>
+                      </div>
                       {acc && <p className="coverage-accountability">{accountabilityLine(acc)}</p>}
+                      {override && <p className="coverage-override">{override}</p>}
                       {row && (
                         <span className="coverage-shift-actions">
-                          <button type="button" className="button" onClick={() => openDraft(day.date, row)}>Change</button>
-                          <button type="button" className="button" onClick={() => void removeShift(row)}>Take off</button>
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
-                {day.unassigned.map((shift) => {
-                  const row = shifts.find((item) => item.id === shift.id);
-                  const acc = accountability.get(shift.id);
-                  return (
-                    <div key={shift.id} className="coverage-shift">
-                      <strong>{shift.who}</strong>
-                      <span>{shift.when}</span>
-                      {acc && <p className="coverage-accountability">{accountabilityLine(acc)}</p>}
-                      {row && (
-                        <span className="coverage-shift-actions">
-                          <button type="button" className="button" onClick={() => openDraft(day.date, row)}>Change</button>
-                          <button type="button" className="button" onClick={() => void removeShift(row)}>Take off</button>
+                          <button type="button" className="text-button" onClick={() => openDraft(day.date, row)}>Change</button>
+                          <button type="button" className="text-button" onClick={() => void removeShift(row)}>Take off</button>
                         </span>
                       )}
                     </div>
                   );
                 })}
                 {day.openings.map((opening) => (
-                  <div key={opening.id} className="coverage-shift">
-                    <strong>Open for a PRN</strong>
-                    <span>
-                      {opening.startsAt && opening.endsAt
-                        ? `${chicagoWallClock(opening.startsAt).hhmm} to ${chicagoWallClock(opening.endsAt).hhmm}`
-                        : opening.title}
-                    </span>
+                  <div key={opening.id} className="coverage-shift is-open">
+                    <div className="coverage-shift-head">
+                      <strong>Open for a PRN</strong>
+                      <span>
+                        {opening.startsAt && opening.endsAt
+                          ? `${chicagoWallClock(opening.startsAt).hhmm} to ${chicagoWallClock(opening.endsAt).hhmm}`
+                          : opening.title}
+                      </span>
+                    </div>
                     <span className="coverage-shift-actions">
-                      <button type="button" className="button" onClick={() => void removeOpening(opening)}>Take off</button>
+                      <button type="button" className="text-button" onClick={() => void removeOpening(opening)}>Take off</button>
                     </span>
                   </div>
                 ))}
-                <button type="button" className="button" onClick={() => openDraft(day.date)}>Add someone</button>
+                <button type="button" className="coverage-add" onClick={() => openDraft(day.date)}>Add someone</button>
               </div>
             ))}
           </div>
           {draft && (
-            <form
-              className="coverage-draft"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void saveDraft();
+            <Modal
+              title={draft.shiftId ? "Change this shift" : `Add coverage, ${dayHeading(draft.date)}`}
+              onClose={() => {
+                setDraft(null);
+                setError("");
               }}
             >
-              <h3>{draft.shiftId ? "Change this shift" : `Add coverage, ${dayHeading(draft.date)}`}</h3>
-              <label>
-                Who is working
-                <select
-                  aria-label="Who is working"
-                  value={draft.staffId}
-                  onChange={(event) => setDraft({ ...draft, staffId: event.target.value })}
-                >
-                  <option value="">Choose a person</option>
-                  {!draft.shiftId && <option value="__open__">Leave open for a PRN</option>}
-                  {people.map((person) => (
-                    <option key={person.id} value={person.id}>{choiceLabel(person, site.id)}</option>
-                  ))}
-                </select>
-              </label>
-              {clearanceWarning && (
-                <p className="coverage-clearance-warning" role="alert">
-                  {clearanceWarning}
-                </p>
-              )}
-              <div className="coverage-presets">
-                {(["day", "evening", "overnight"] as const).map((block) => (
-                  <button
-                    key={block}
-                    type="button"
-                    className="button"
-                    onClick={() => {
-                      const clock = shiftClockFromFacts(facts);
-                      const start = block === "day" ? clock.dayStart : block === "evening" ? clock.eveningStart : clock.overnightStart;
-                      const end = block === "day" ? clock.dayEnd : block === "evening" ? clock.eveningEnd : clock.overnightEnd;
-                      setDraft({ ...draft, start: start ?? draft.start, end: end ?? draft.end });
-                    }}
+              <form
+                className="coverage-draft"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void saveDraft();
+                }}
+              >
+                <label>
+                  Who is working
+                  <select
+                    aria-label="Who is working"
+                    value={draft.staffId}
+                    onChange={(event) => setDraft({ ...draft, staffId: event.target.value })}
                   >
-                    Use {block} hours
+                    <option value="">Choose a person</option>
+                    {!draft.shiftId && <option value="__open__">Leave open for a PRN</option>}
+                    {people.map((person) => (
+                      <option key={person.id} value={person.id}>{choiceLabel(person, site.id)}</option>
+                    ))}
+                  </select>
+                </label>
+                {clearanceWarning && (
+                  <p className="coverage-clearance-warning" role="alert">
+                    {clearanceWarning}
+                  </p>
+                )}
+                <div className="coverage-presets">
+                  {(["day", "evening", "overnight"] as const).map((block) => (
+                    <button
+                      key={block}
+                      type="button"
+                      className="button"
+                      onClick={() => {
+                        const clock = shiftClockFromFacts(facts);
+                        const start = block === "day" ? clock.dayStart : block === "evening" ? clock.eveningStart : clock.overnightStart;
+                        const end = block === "day" ? clock.dayEnd : block === "evening" ? clock.eveningEnd : clock.overnightEnd;
+                        setDraft({ ...draft, start: start ?? draft.start, end: end ?? draft.end });
+                      }}
+                    >
+                      Use {block} hours
+                    </button>
+                  ))}
+                </div>
+                <div className="coverage-draft-times">
+                  <label>
+                    Starts
+                    <input aria-label="Shift starts" type="time" value={draft.start} onChange={(event) => setDraft({ ...draft, start: event.target.value })} />
+                  </label>
+                  <label>
+                    Ends
+                    <input aria-label="Shift ends" type="time" value={draft.end} onChange={(event) => setDraft({ ...draft, end: event.target.value })} />
+                  </label>
+                </div>
+                {draftCheck && (
+                  <div className="coverage-checks">
+                    <p className="coverage-check-hours">
+                      {nameOf(draft.staffId)}: {formatHours(draftCheck.weekHours)} this week with this shift
+                    </p>
+                    {draftCheck.blockers.map((text) => (
+                      <p key={text} className="coverage-check is-block" role="alert">{text}</p>
+                    ))}
+                    {draftCheck.warnings.map((text) => (
+                      <p key={text} className="coverage-check is-warn">{text}</p>
+                    ))}
+                    {draftCheck.needsReason.map((row) => (
+                      <p key={row.kind} className="coverage-check is-reason">{row.text}</p>
+                    ))}
+                    {draftCheck.needsReason.length > 0 && draftCheck.blockers.length === 0 && (
+                      <label>
+                        Reason (kept with the shift)
+                        <textarea
+                          aria-label="Reason"
+                          rows={2}
+                          value={draft.reason}
+                          onChange={(event) => setDraft({ ...draft, reason: event.target.value })}
+                        />
+                      </label>
+                    )}
+                  </div>
+                )}
+                {error && <p className="form-error" role="alert">{error}</p>}
+                <div className="coverage-draft-actions">
+                  <button
+                    type="submit"
+                    className="button primary"
+                    disabled={busy || Boolean(draftCheck && draftCheck.blockers.length > 0)}
+                  >
+                    Save coverage
                   </button>
-                ))}
-              </div>
-              <label>
-                Starts
-                <input aria-label="Shift starts" type="time" value={draft.start} onChange={(event) => setDraft({ ...draft, start: event.target.value })} />
-              </label>
-              <label>
-                Ends
-                <input aria-label="Shift ends" type="time" value={draft.end} onChange={(event) => setDraft({ ...draft, end: event.target.value })} />
-              </label>
-              <div className="coverage-draft-actions">
-                <button type="submit" className="button primary" disabled={busy}>Save coverage</button>
-                <button type="button" className="button" onClick={() => setDraft(null)}>Cancel</button>
-              </div>
-            </form>
+                  <button type="button" className="button" onClick={() => { setDraft(null); setError(""); }}>Cancel</button>
+                </div>
+              </form>
+            </Modal>
           )}
           <div className="coverage-regular">
             <h3>Regular house hours</h3>
