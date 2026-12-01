@@ -81,7 +81,7 @@ test("mobile shell: home picker, role tiles, and the MAR pass flow", async ({
 
   // Allergies are one tap from the person header.
   await page
-    .getByRole("button", { name: /Contacts · Allergies · Diagnoses/ })
+    .getByRole("button", { name: /contacts and diagnoses/i })
     .click();
   await expect(page.getByRole("heading", { name: "Allergies" })).toBeVisible();
 
@@ -164,7 +164,7 @@ test("mobile MAR: a Refused record needs a reason and lands on the Other tab", a
 
   // The dose itself stays unmarked; the exception is listed on the Other tab
   // with its reason.
-  await page.getByRole("button", { name: "Other", exact: true }).click();
+  await page.getByRole("radio", { name: "Other", exact: true }).click();
   await expect(page.getByText(/Levetiracetam · Refused/)).toBeVisible({
     timeout: 10_000,
   });
@@ -550,7 +550,7 @@ test("mobile home: a Refused exception does NOT move the donut, and home refresh
     .fill("Refused the morning dose and spat out the tablet.");
   await page.getByLabel(/I confirm the administered time/).check();
   await page.getByRole("button", { name: "Save record" }).click();
-  await page.getByRole("button", { name: "Other", exact: true }).click();
+  await page.getByRole("radio", { name: "Other", exact: true }).click();
   await expect(page.getByText(/Levetiracetam · Refused/)).toBeVisible({
     timeout: 10_000,
   });

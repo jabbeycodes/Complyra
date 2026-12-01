@@ -1,0 +1,451 @@
+/* Phone MAR redesign — Hallmark tokens only.
+   One loud element: the timeline's "due now" pass. Everything else is a
+   quiet sheet on the paper background, not a stack of identical cards. */
+
+/* ---- Person band (also used by Personal Spending and ISP) ---- */
+.msh-person-card.msh-person-band {
+  background: var(--band-bg);
+  color: var(--band-ink);
+  border: 0;
+  border-radius: var(--radius-card-lg);
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+  box-shadow: none;
+}
+.msh-person-card.msh-person-band .msh-person-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.msh-person-card.msh-person-band .msh-person-id {
+  min-width: 0;
+  flex: 1;
+}
+.msh-person-card.msh-person-band .msh-person-id strong {
+  display: block;
+  font: 800 var(--text-display-md) var(--font-display);
+  letter-spacing: var(--tracking-display);
+  color: var(--band-ink);
+  overflow-wrap: anywhere;
+}
+.msh-person-card.msh-person-band .msh-person-id small {
+  color: var(--band-muted);
+  font-size: 0.9rem;
+}
+.msh-band-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(251, 247, 236, 0.35);
+  background: var(--band-chip-bg);
+  color: var(--band-ink);
+  font: 700 0.9rem var(--font-display);
+  cursor: pointer;
+  flex: none;
+}
+.msh-band-button:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.msh-allergy-line {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-chip);
+  background: var(--color-status-missing-bg);
+  color: var(--color-status-missing);
+  font-weight: 700;
+  font-size: 0.92rem;
+  line-height: 1.3;
+}
+.msh-allergy-line svg {
+  flex: none;
+  margin-top: 1px;
+}
+.msh-allergy-line.is-none {
+  background: var(--band-chip-bg);
+  color: var(--band-muted);
+  font-weight: 500;
+}
+.msh-person-card.msh-person-band .msh-facts-toggle {
+  min-height: 32px;
+  border: 0;
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--band-accent);
+  font: 600 0.88rem var(--font-body);
+  text-align: left;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.msh-person-card.msh-person-band .msh-facts {
+  background: var(--color-sheet);
+  color: var(--color-ink);
+  border-radius: var(--radius-chip);
+  padding: 12px;
+}
+
+/* ---- View switch: a segmented control at the top ---- */
+.msh-mar-segments {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  padding: 4px;
+  margin: 14px 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet-soft);
+  border: 1px solid var(--color-line);
+}
+.msh-mar-segment-indicator {
+  position: absolute;
+  z-index: -1;
+  top: var(--segmented-control-indicator-top);
+  left: var(--segmented-control-indicator-left);
+  width: var(--segmented-control-indicator-width);
+  height: var(--segmented-control-indicator-height);
+  border-radius: var(--radius-pill);
+  background: var(--color-moss-deep);
+  transition-property: top, left, width, height;
+  transition-duration: var(--dur-open);
+  transition-timing-function: var(--ease-out);
+}
+.msh-mar-segment {
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius-pill);
+  font: 700 0.92rem var(--font-display);
+  color: var(--color-ink-2);
+  cursor: pointer;
+  transition: color var(--dur-quick) var(--ease-out);
+}
+.msh-mar-segment[data-checked] {
+  color: var(--band-ink);
+}
+.msh-mar-segment:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: -3px;
+}
+
+/* ---- Week strip ---- */
+.msh-week {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 12px;
+}
+.msh-week-strip {
+  display: grid;
+  grid-template-columns: 28px repeat(7, 1fr) 28px;
+  align-items: center;
+  gap: 4px;
+}
+.msh-week-step {
+  height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--color-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  border-radius: var(--radius-chip);
+}
+.msh-week-day {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-height: 56px;
+  padding: 6px 0;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--color-ink-2);
+  cursor: pointer;
+}
+.msh-week-day span {
+  font-size: 0.72rem;
+  color: var(--color-muted);
+}
+.msh-week-day strong {
+  font: 800 1.05rem var(--font-display);
+}
+.msh-week-day.is-today {
+  border-color: var(--color-moss-deep);
+}
+.msh-week-day.is-selected {
+  background: var(--color-moss-deep);
+  border-color: var(--color-moss-deep);
+  color: var(--band-ink);
+}
+.msh-week-day.is-selected span {
+  color: var(--band-muted);
+}
+.msh-week-day:focus-visible,
+.msh-week-step:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 1px;
+}
+.msh-week-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.msh-week-caption strong {
+  font: 800 var(--text-display-sm) var(--font-display);
+  letter-spacing: var(--tracking-display);
+}
+.msh-week-caption span {
+  font-size: 0.85rem;
+  color: var(--color-muted);
+}
+.msh-week-today {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--color-moss-deep);
+  font: 700 0.88rem var(--font-display);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  min-height: 40px;
+  cursor: pointer;
+}
+
+/* ---- Timeline: passes in the order of the day ---- */
+.msh-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 6px 0;
+  background: var(--color-sheet);
+  border-radius: var(--radius-card-lg);
+  border: 1px solid var(--color-line);
+}
+.msh-tl-item {
+  position: relative;
+  --tl-node: var(--color-line);
+  --tl-ink: var(--color-muted);
+}
+/* The rail joining one pass to the next. */
+.msh-tl-item:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 27px;
+  top: 38px;
+  bottom: -14px;
+  width: 2px;
+  background: var(--color-line);
+}
+.msh-tl-button {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  display: grid;
+  grid-template-columns: 22px 1fr 18px;
+  align-items: start;
+  gap: 12px;
+  padding: 14px 14px 14px 17px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  color: var(--color-ink);
+  font: inherit;
+  cursor: pointer;
+  border-radius: var(--radius-card);
+}
+.msh-tl-button:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: -3px;
+}
+.msh-tl-node {
+  width: 22px;
+  height: 22px;
+  margin-top: 3px;
+  border-radius: 50%;
+  border: 3px solid var(--tl-node);
+  background: var(--color-sheet);
+  box-sizing: border-box;
+}
+.msh-tl-body {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.msh-tl-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.msh-tl-time {
+  font: 800 1.2rem var(--font-display);
+  letter-spacing: var(--tracking-display);
+}
+.msh-tl-state {
+  font: 700 0.8rem var(--font-display);
+  color: var(--tl-ink);
+  white-space: nowrap;
+}
+.msh-tl-meds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.msh-tl-med {
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet-soft);
+  border: 1px solid var(--color-line);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.msh-tl-med.is-recorded {
+  background: var(--color-status-good-bg);
+  border-color: transparent;
+  color: var(--color-status-good);
+}
+.msh-tl-summary {
+  color: var(--color-muted);
+  font-size: 0.82rem;
+}
+.msh-tl-chevron {
+  margin-top: 6px;
+  color: var(--color-muted);
+}
+
+/* States: the node and label carry it; text always names it. */
+.msh-tl-item.is-done {
+  --tl-node: var(--color-status-good);
+  --tl-ink: var(--color-status-good);
+}
+.msh-tl-item.is-done .msh-tl-node {
+  background: var(--color-status-good);
+  box-shadow: inset 0 0 0 3px var(--color-sheet);
+}
+.msh-tl-item.is-done .msh-tl-time {
+  color: var(--color-ink-2);
+}
+.msh-tl-item.is-overdue,
+.msh-tl-item.is-missed {
+  --tl-node: var(--color-status-missing);
+  --tl-ink: var(--color-status-missing);
+}
+.msh-tl-item.is-later .msh-tl-time {
+  color: var(--color-ink-2);
+}
+/* The one loud thing on the page: the pass due now. */
+.msh-tl-item.is-due {
+  --tl-node: var(--color-moss-deep);
+  --tl-ink: var(--band-ink);
+}
+.msh-tl-item.is-due .msh-tl-button {
+  background: var(--color-moss-deep);
+  color: var(--band-ink);
+  margin: 4px 6px;
+  width: calc(100% - 12px);
+  padding-left: 11px;
+}
+.msh-tl-item.is-due .msh-tl-node {
+  border-color: var(--band-accent);
+  background: var(--color-moss-deep);
+  box-shadow: 0 0 0 4px rgba(231, 201, 160, 0.28);
+}
+.msh-tl-item.is-due .msh-tl-state {
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--band-accent);
+  color: var(--color-moss-deeper);
+}
+.msh-tl-item.is-due .msh-tl-time {
+  font-size: 1.5rem;
+}
+.msh-tl-item.is-due .msh-tl-med {
+  background: var(--band-chip-bg);
+  border-color: transparent;
+  color: var(--band-ink);
+}
+.msh-tl-item.is-due .msh-tl-med.is-recorded {
+  background: var(--color-status-good-bg);
+  color: var(--color-status-good);
+}
+.msh-tl-item.is-due .msh-tl-summary,
+.msh-tl-item.is-due .msh-tl-chevron {
+  color: var(--band-muted);
+}
+
+/* ---- Pass detail: one sheet of medications, not separate cards ---- */
+.msh-mar .msh-pass-title {
+  font: 800 var(--text-display-md) var(--font-display);
+  letter-spacing: var(--tracking-display);
+  margin: 6px 0 2px;
+}
+.msh-mar .msh-pass-summary {
+  margin: 0 0 12px;
+  color: var(--color-muted);
+  font-size: 0.9rem;
+}
+.msh-mar .msh-med-row {
+  border-radius: 0;
+  box-shadow: none;
+  border: 0;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-sheet);
+  margin: 0;
+}
+.msh-mar .msh-list:has(> .msh-med-row) {
+  gap: 0;
+  border-radius: var(--radius-card-lg);
+  border: 1px solid var(--color-line);
+  overflow: hidden;
+}
+.msh-mar .msh-list > .msh-med-row:last-child {
+  border-bottom: 0;
+}
+.msh-mar .msh-med-thumb {
+  background: var(--color-sheet-soft);
+  color: var(--color-moss-deep);
+  border-radius: 12px;
+}
+
+/* ---- Supply link: quiet, at the end ---- */
+.msh-supply-row {
+  width: 100%;
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: 18px 1fr 18px;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px dashed var(--color-rule);
+  border-radius: var(--radius-card);
+  background: transparent;
+  color: var(--color-ink);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.msh-supply-row strong {
+  display: block;
+  font: 700 0.95rem var(--font-display);
+}
+.msh-supply-row small {
+  color: var(--color-muted);
+  font-size: 0.82rem;
+}
+.msh-supply-row svg {
+  color: var(--color-moss-deep);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msh-mar-segment-indicator {
+    transition: none;
+  }
+}
