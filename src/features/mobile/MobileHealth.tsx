@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { FileHeart, FileSignature, HeartPulse, Pill, Wallet } from "lucide-react";
+import {
+  ChevronRight,
+  FileHeart,
+  FileSignature,
+  HeartPulse,
+  Pill,
+  Plus,
+  Wallet,
+} from "lucide-react";
+import "./healthPhone.css";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import { canSeeMeds } from "../../data/chart";
@@ -25,6 +34,7 @@ import { AppSelect } from "../../components/AppSelect";
 import {
   healthHomeStatuses,
   healthKindLabel,
+  healthTodaySummary,
   initialHealthDetails,
 } from "./health";
 import MobilePeopleList from "./MobilePeopleList";
@@ -33,8 +43,9 @@ import { PersonHeader } from "./MobileMar";
 import type { WorkspaceIndividual } from "./types";
 
 /**
- * Mobile Health home — the seven day-to-day trackers (intake,
- * elimination, vitals, blood glucose, skin, seizures, menses) as a
+ * Mobile Health home — Medications first (the door to the MAR), then the
+ * seven day-to-day trackers (vitals, intake, elimination, blood glucose,
+ * skin, seizures, menses) as a
  * phone-first view over the SAME health-entry store the chart reads.
  * Rows state facts in words (logged today / last logged), never a
  * due-or-missed judgment: these are observational logs. Quick-log
@@ -56,19 +67,47 @@ import type { WorkspaceIndividual } from "./types";
  * Health home above the people picker, and in each person's view
  * alongside their tracker statuses.
  */
-function MedicationsEntry({ onOpen }: { onOpen: () => void }) {
+function MedicationsEntry({ onOpen, band = false }: { onOpen: () => void; band?: boolean }) {
   return (
-    <button type="button" className="msh-row" onClick={onOpen}>
-      <span className="msh-tile-icon" aria-hidden="true">
-        <Pill size={22} />
+    <button
+      type="button"
+      className={band ? "msh-row msh-meds-door" : "msh-row msh-door-row"}
+      onClick={onOpen}
+    >
+      <span className="msh-door-icon" aria-hidden="true">
+        <Pill size={20} />
       </span>
       <span className="msh-row-main">
         <strong>Medications</strong>
         <small>Pass meds and record doses in the MAR</small>
       </span>
-      <span className="msh-chevron" aria-hidden="true">
-        ›
+      <ChevronRight className="msh-chevron" size={18} aria-hidden="true" />
+    </button>
+  );
+}
+
+/** One door row in the "More for <name>" sheet. */
+function DoorRow({
+  icon,
+  title,
+  detail,
+  onOpen,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  detail: string;
+  onOpen: () => void;
+}) {
+  return (
+    <button type="button" className="msh-row msh-door-row" onClick={onOpen}>
+      <span className="msh-door-icon" aria-hidden="true">
+        {icon}
       </span>
+      <span className="msh-row-main">
+        <strong>{title}</strong>
+        <small>{detail}</small>
+      </span>
+      <ChevronRight className="msh-chevron" size={18} aria-hidden="true" />
     </button>
   );
 }
@@ -176,6 +215,12 @@ export default function MobileHealth({
     void load();
   }, [load]);
 
+  const hasDoors =
+    (spendingVisible && Boolean(onOpenSpending)) ||
+    (Boolean(onOpenCarePlans) && canViewCare(session.roleKey)) ||
+    (Boolean(onOpenConsents) && canSeeConsents(session.roleKey)) ||
+    Boolean(onOpenLifeEvents);
+
   const statuses = useMemo(
     () => healthHomeStatuses(entries, todayIso),
     [entries, todayIso],
@@ -193,14 +238,8 @@ export default function MobileHealth({
             ‹ {backLabel ?? "Back"}
           </button>
         )}
-        {medsVisible && (
-          <>
-            <h3 className="msh-pass-title">Medications</h3>
-            <div className="msh-list">
-              <MedicationsEntry onOpen={onOpenMedications} />
-            </div>
-          </>
-        )}
+        {medsVisible && <MedicationsEntry band onOpen={onOpenMedications} />}
+        <h3 className="msh-health-heading">Individuals</h3>
         <p className="msh-section-note">
           Pick the Individual whose health you are logging or checking.
         </p>
@@ -230,7 +269,14 @@ export default function MobileHealth({
       </button>
       <PersonHeader person={person} onOpenChart={onOpenChart} />
 
-      <h3 className="msh-pass-title">Today's health · {formatIsoDay(todayIso)}</h3>
+      {/* Medications come first on a person's Health page, ahead of every
+          log (founder direction, 2026-12-01). */}
+      {medsVisible && <MedicationsEntry band onOpen={onOpenMedications} />}
+
+      <div className="msh-health-head">
+        <h3 className="msh-health-heading">Today&rsquo;s health</h3>
+        <span className="msh-health-date">{formatIsoDay(todayIso)}</span>
+      </div>
       {error && (
         <p className="msh-alert" role="alert">
           {error}
@@ -240,124 +286,89 @@ export default function MobileHealth({
         <p className="msh-empty">Loading health records…</p>
       ) : (
         <>
-          {canRecord && (
-            <button
-              type="button"
-              className="msh-button primary block"
-              onClick={() => setLogKind("seizure")}
-            >
-              Log a seizure
-            </button>
-          )}
-          <div className="msh-list">
+          <p className="msh-health-summary">{healthTodaySummary(statuses)}</p>
+          <ul className="msh-track-sheet" aria-label="Health trackers">
             {statuses.map((status) => {
               const main = (
                 <>
+                  <span className="msh-track-dot" aria-hidden="true" />
                   <span className="msh-row-main">
                     <strong>{status.label}</strong>
-                    <small className="msh-status-text">{status.text}</small>
+                    <small className="msh-track-when">{status.when}</small>
+                    {status.detail && (
+                      <small className="msh-track-detail">{status.detail}</small>
+                    )}
                   </span>
                   {canRecord && (
-                    <span className="msh-chip-button" aria-hidden="true">
-                      Log
+                    <span className="msh-track-log" aria-hidden="true">
+                      <Plus size={15} /> Log
                     </span>
                   )}
                 </>
               );
-              return canRecord ? (
-                <button
-                  key={status.kind}
-                  type="button"
-                  className="msh-row"
-                  aria-label={`Log ${status.label} for ${person.name}. ${status.text}`}
-                  onClick={() => setLogKind(status.kind)}
-                >
-                  {main}
-                </button>
-              ) : (
-                <div key={status.kind} className="msh-row static">
-                  {main}
-                </div>
+              return (
+                <li key={status.kind}>
+                  {canRecord ? (
+                    <button
+                      type="button"
+                      className={`msh-row msh-track-row is-${status.state}`}
+                      aria-label={`Log ${status.label} for ${person.name}. ${status.text}`}
+                      onClick={() => setLogKind(status.kind)}
+                    >
+                      {main}
+                    </button>
+                  ) : (
+                    <div className={`msh-row static msh-track-row is-${status.state}`}>
+                      {main}
+                    </div>
+                  )}
+                </li>
               );
             })}
-            {medsVisible && <MedicationsEntry onOpen={onOpenMedications} />}
+          </ul>
+          {hasDoors && (
+          <>
+          <h3 className="msh-health-heading msh-health-more">More for {person.name}</h3>
+          <div className="msh-door-sheet">
             {spendingVisible && onOpenSpending && (
-              <button
-                type="button"
-                className="msh-row"
-                onClick={() => onOpenSpending(person)}
-              >
-                <span className="msh-tile-icon" aria-hidden="true">
-                  <Wallet size={22} />
-                </span>
-                <span className="msh-row-main">
-                  <strong>Personal spending</strong>
-                  <small>
-                    {spendingBalance !== null
-                      ? `Personal funds balance: ${formatCents(spendingBalance)}`
-                      : `${person.name}'s own money — spends, deposits, and balance`}
-                  </small>
-                </span>
-                <span className="msh-chevron" aria-hidden="true">
-                  ›
-                </span>
-              </button>
+              <DoorRow
+                icon={<Wallet size={20} />}
+                title="Personal spending"
+                detail={
+                  spendingBalance !== null
+                    ? `Personal funds balance: ${formatCents(spendingBalance)}`
+                    : `${person.name}'s own money — spends, deposits, and balance`
+                }
+                onOpen={() => onOpenSpending(person)}
+              />
             )}
             {onOpenCarePlans && canViewCare(session.roleKey) && (
-              <button
-                type="button"
-                className="msh-row"
-                onClick={() => onOpenCarePlans(person)}
-              >
-                <span className="msh-tile-icon" aria-hidden="true">
-                  <FileHeart size={22} />
-                </span>
-                <span className="msh-row-main">
-                  <strong>Care plans</strong>
-                  <small>Care plans and health screenings</small>
-                </span>
-                <span className="msh-chevron" aria-hidden="true">
-                  ›
-                </span>
-              </button>
+              <DoorRow
+                icon={<FileHeart size={20} />}
+                title="Care plans"
+                detail="Care plans and health screenings"
+                onOpen={() => onOpenCarePlans(person)}
+              />
             )}
             {onOpenConsents && canSeeConsents(session.roleKey) && (
-              <button
-                type="button"
-                className="msh-row"
-                onClick={() => onOpenConsents(person)}
-              >
-                <span className="msh-tile-icon" aria-hidden="true">
-                  <FileSignature size={22} />
-                </span>
-                <span className="msh-row-main">
-                  <strong>Consents</strong>
-                  <small>Consent register and packets</small>
-                </span>
-                <span className="msh-chevron" aria-hidden="true">
-                  ›
-                </span>
-              </button>
+              <DoorRow
+                icon={<FileSignature size={20} />}
+                title="Consents"
+                detail="Consent register and packets"
+                onOpen={() => onOpenConsents(person)}
+              />
             )}
             {onOpenLifeEvents && (
-              <button
-                type="button"
-                className="msh-row"
-                onClick={() => onOpenLifeEvents(person)}
-              >
-                <span className="msh-tile-icon" aria-hidden="true">
-                  <HeartPulse size={22} />
-                </span>
-                <span className="msh-row-main">
-                  <strong>Life events</strong>
-                  <small>Significant moments in this person&rsquo;s life</small>
-                </span>
-                <span className="msh-chevron" aria-hidden="true">
-                  ›
-                </span>
-              </button>
+              <DoorRow
+                icon={<HeartPulse size={20} />}
+                title="Life events"
+                detail="Significant moments in this person’s life"
+                onOpen={() => onOpenLifeEvents(person)}
+              />
             )}
           </div>
+          </>
+          )}
           {!canRecord && (
             <p className="msh-section-note">
               Read-only — your role can review health records but not record
