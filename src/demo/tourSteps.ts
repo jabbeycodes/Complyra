@@ -12,12 +12,15 @@ export interface TourStep {
   body: string;
 }
 
+// The Overview stops follow the page from top to bottom (score cards,
+// then Needs attention, then Agency compliance) so the tour walks down
+// the page instead of jumping back up.
 export const TOUR_STEPS: TourStep[] = [
   {
     page: "Overview",
-    target: "command-center",
-    title: "Your agency at a glance",
-    body: "One score for the whole agency, with every program site underneath. Anything less than current tells you exactly what to fix.",
+    target: "due-next",
+    title: "What's due next",
+    body: "Everything due in the next 7 days, counted down in one place — no more surprises the week of a visit.",
   },
   {
     page: "Overview",
@@ -27,9 +30,9 @@ export const TOUR_STEPS: TourStep[] = [
   },
   {
     page: "Overview",
-    target: "due-next",
-    title: "What's due next",
-    body: "Everything due in the next 7 days, counted down in one place — no more surprises the week of a visit.",
+    target: "command-center",
+    title: "Your agency at a glance",
+    body: "One score for the whole agency, with every program site underneath. Anything less than current tells you exactly what to fix.",
   },
   {
     page: "Training",
