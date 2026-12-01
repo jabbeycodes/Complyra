@@ -5,7 +5,7 @@ import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, rightsPacketAlerts,
 import { emptyCareData, canViewCare, canViewScreening, canManageCare, canApproveCare, canAcknowledgeCare, validateCareDraft, validateScreening, overdueCare, screeningStatus, type CareAction, type CareScreeningData } from "./careScreening";
 import { recheckQaItemForScoring } from "./qaAudit";
 import type { Activity, Plan, Requirement } from "../domain";
-import { SHOWCASE_REVISION } from "./demoShowcase";
+import { addMarMonthHistory, SHOWCASE_REVISION } from "./demoShowcase";
 import { AGENCY_ID, createEvergreenSeed, type LocalDatabase } from "./seed";
 import type {
   LocalAgencyAiSettings,
@@ -2058,6 +2058,16 @@ function cloneSeed(): LocalDatabase {
   return structuredClone(createEvergreenSeed());
 }
 
+/**
+ * The interactive demo's store: the base seed plus the history that only
+ * makes sense on screen (a month of MAR marks behind the month view).
+ */
+function demoSeed(): LocalDatabase {
+  const db = cloneSeed();
+  addMarMonthHistory(db);
+  return db;
+}
+
 export class MemoryStore {
   db: LocalDatabase;
   files = new Map<string, { mime: string; bytes: ArrayBuffer }>();
@@ -2076,7 +2086,7 @@ export class MemoryStore {
   }
 }
 
-const browserStore = new MemoryStore();
+const browserStore = new MemoryStore(demoSeed());
 let hydrated = false;
 
 async function persistMeta(store: MemoryStore) {
@@ -2246,7 +2256,7 @@ async function hydrate() {
       // An older saved demo has no walkthrough records. Reload the seed once
       // so mileage, notes, and print packets show up without a manual reset.
       if ((parsed.db.showcaseRevision ?? 0) < SHOWCASE_REVISION) {
-        browserStore.db = cloneSeed();
+        browserStore.db = demoSeed();
         const sessionUserId = parsed.sessionUserId;
         const stillThere = sessionUserId
           ? browserStore.db.profiles.some((profile) => profile.id === sessionUserId)
@@ -9198,7 +9208,7 @@ export class LocalApi implements ComplyraApi {
     if (session.roleKey !== "administrator") {
       throw new Error("Only an administrator can reset the sample workspace.");
     }
-    this.store.db = cloneSeed();
+    this.store.db = this.store === browserStore ? demoSeed() : cloneSeed();
     this.store.files.clear();
     this.store.sessionUserId = null;
     if (typeof localStorage !== "undefined") {
