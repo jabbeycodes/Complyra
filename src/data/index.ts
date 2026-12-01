@@ -38,6 +38,14 @@ export function createSupabaseBrowserClient(): SupabaseClient | null {
 export function createApi(): ComplyraApi {
   const client = createSupabaseBrowserClient();
   if (client) return new HostedApi(client);
+  // Audit S5: a production bundle without Supabase settings must not quietly
+  // become the in-browser demo store (data in localStorage, no real sign-in).
+  // The build already refuses this; this is the runtime backstop.
+  if (viteEnv().PROD && viteEnv().VITE_DEMO_MODE !== "1") {
+    throw new Error(
+      "Complyrer is not connected to its database. This build is missing its server settings.",
+    );
+  }
   return new LocalApi();
 }
 

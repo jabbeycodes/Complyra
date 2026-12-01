@@ -1,51 +1,96 @@
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
-import { cpSync, existsSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { renderHeadersFile } from "./cloudflare/securityHeaders.js";
 
-const LEGAL_PAGES = ["privacy", "terms", "security"] as const;
+/**
+ * Marketing and legal pages served on the app host too. The source of truth
+ * is marketing/; nothing is copied into public/ any more (audit O2: loading
+ * the config used to overwrite tracked public/ files on every dev start).
+ * Dev serves them straight from marketing/; a build emits them into dist/.
+ */
+const MARKETING_PAGES: Record<string, string> = {
+  "/site.html": "marketing/index.html",
+  "/privacy.html": "marketing/privacy/index.html",
+  "/terms.html": "marketing/terms/index.html",
+  "/security.html": "marketing/security/index.html",
+  "/legal.css": "marketing/legal.css",
+};
 
-/** Copy marketing pages into /public so the app host serves them too. */
-function syncMarketingPages() {
-  mkdirSync(resolve("public"), { recursive: true });
-  for (const page of LEGAL_PAGES) {
-    const from = resolve("marketing", page, "index.html");
-    if (existsSync(from)) cpSync(from, resolve("public", `${page}.html`));
-  }
-  const css = resolve("marketing", "legal.css");
-  if (existsSync(css)) cpSync(css, resolve("public", "legal.css"));
-  const homepage = resolve("marketing", "index.html");
-  if (existsSync(homepage)) cpSync(homepage, resolve("public", "site.html"));
-}
+const PRETTY: Record<string, string> = {
+  "/site": "/site.html",
+  "/privacy": "/privacy.html",
+  "/terms": "/terms.html",
+  "/security": "/security.html",
+};
 
-function marketingPrettyUrls(): Plugin {
-  const rewrite = (url = "") => {
-    const path = url.split("?")[0];
-    if (path === "/privacy" || path === "/privacy/") return "/privacy.html";
-    if (path === "/terms" || path === "/terms/") return "/terms.html";
-    if (path === "/security" || path === "/security/") return "/security.html";
-    if (path === "/site" || path === "/site/") return "/site.html";
-    return url;
-  };
-  const attach = (server: { middlewares: { use: Function } }) => {
+function marketingPages(): Plugin {
+  const serve = (server: { middlewares: { use: Function } }) => {
     server.middlewares.use(
-      (req: { url?: string }, _res: unknown, next: (err?: unknown) => void) => {
-        if (req.url) req.url = rewrite(req.url);
-        next();
+      (
+        req: { url?: string },
+        res: { setHeader(k: string, v: string): void; end(body: string): void },
+        next: (err?: unknown) => void,
+      ) => {
+        const path = (req.url ?? "").split("?")[0].replace(/\/$/, "") || "/";
+        const file = MARKETING_PAGES[PRETTY[path] ?? path];
+        if (!file || !existsSync(resolve(file))) return next();
+        res.setHeader("Content-Type", file.endsWith(".css") ? "text/css" : "text/html; charset=utf-8");
+        res.end(readFileSync(resolve(file), "utf8"));
       },
     );
   };
   return {
-    name: "marketing-pretty-urls",
-    configureServer(server) {
-      attach(server);
-    },
-    configurePreviewServer(server) {
-      attach(server);
+    name: "marketing-pages",
+    configureServer: serve,
+    configurePreviewServer: serve,
+    generateBundle() {
+      for (const [published, source] of Object.entries(MARKETING_PAGES)) {
+        if (!existsSync(resolve(source))) continue;
+        this.emitFile({ type: "asset", fileName: published.slice(1), source: readFileSync(resolve(source)) });
+      }
     },
   };
 }
 
-syncMarketingPages();
+/**
+ * Production builds must point at Supabase (audit S5). Without these the app
+ * silently fell back to the in-browser demo store, which keeps data in
+ * localStorage with no server and no sign-in. A demo or test build opts in
+ * with VITE_DEMO_MODE=1.
+ */
+function requireHostedConfig(env: Record<string, string>): Plugin {
+  return {
+    name: "require-hosted-config",
+    apply: "build",
+    buildStart() {
+      const hosted = Boolean(env.VITE_SUPABASE_URL && env.VITE_SUPABASE_ANON_KEY);
+      if (!hosted && env.VITE_DEMO_MODE !== "1") {
+        this.error(
+          "VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are not set. A production build " +
+            "without them would ship the in-browser demo store. Set them, or build a demo " +
+            "on purpose with VITE_DEMO_MODE=1.",
+        );
+      }
+    },
+    generateBundle() {
+      // Cloudflare static-asset headers (audit S4). See cloudflare/securityHeaders.js.
+      this.emitFile({ type: "asset", fileName: "_headers", source: renderHeadersFile(env.VITE_SUPABASE_URL) });
+    },
+  };
+}
 
-export default defineConfig({ plugins: [react(), marketingPrettyUrls()] });
+export default defineConfig(({ mode }) => {
+  // Real environment variables win over .env files, as in Vite itself.
+  const env = { ...loadEnv(mode, process.cwd(), "VITE_"), ...pickVite(process.env) };
+  return { plugins: [react(), marketingPages(), requireHostedConfig(env)] };
+});
+
+function pickVite(source: NodeJS.ProcessEnv): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (key.startsWith("VITE_") && value !== undefined) out[key] = value;
+  }
+  return out;
+}
