@@ -1412,7 +1412,9 @@ button.msh-site-chip:active,
   position: sticky;
   bottom: 8px;
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
+  /* One column per MAR view (Scheduled, PRN, Other, Month). */
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   gap: 4px;
   background: var(--white);
   border: 0;

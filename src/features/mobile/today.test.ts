@@ -324,3 +324,12 @@ test("up next subset text states the cap in words (batch 61)", () => {
   assert.equal(upNextSubsetText(9, 9), null);
   assert.equal(upNextSubsetText(0, 0), null);
 });
+
+test("upNextPassTone marks a pass overdue once the agency's dose window closes", async () => {
+  const { upNextPassTone } = await import("./today");
+  const base = { doseTime: "08:00", done: false, windowAfterMinutes: 60 };
+  assert.equal(upNextPassTone({ ...base, nowMinutes: 9 * 60 }), "due");
+  assert.equal(upNextPassTone({ ...base, nowMinutes: 9 * 60 + 1 }), "overdue");
+  assert.equal(upNextPassTone({ ...base, windowAfterMinutes: 30, nowMinutes: 8 * 60 + 45 }), "overdue");
+  assert.equal(upNextPassTone({ ...base, done: true, nowMinutes: 23 * 60 }), "done");
+});
