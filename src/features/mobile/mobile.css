@@ -951,8 +951,8 @@ button.msh-site-chip:active,
 
 .msh-button {
   min-height: 52px;
-  padding: 10px 20px;
-  border-radius: 14px;
+  padding: 10px 22px;
+  border-radius: var(--radius-pill);
   font: inherit;
   font-size: 16px;
   font-weight: 700;
@@ -978,6 +978,19 @@ button.msh-site-chip:active,
 .msh-button:disabled {
   opacity: 0.55;
   cursor: default;
+}
+
+.msh-button,
+.msh-chip-button,
+.msh-count-button {
+  transition:
+    transform var(--dur-press) var(--ease-out),
+    background-color var(--dur-quick) var(--ease-out);
+}
+.msh-button:not(:disabled):active,
+.msh-chip-button:not(:disabled):active,
+.msh-count-button:active {
+  transform: scale(0.98);
 }
 
 .msh-person-card {
@@ -1076,6 +1089,10 @@ button.msh-site-chip:active,
 .msh-med-main:disabled {
   cursor: default;
   color: var(--text);
+  /* A recorded dose is not tappable, but "Given by … · time" is what staff
+   * read to check it, so it stays full strength instead of the global
+   * disabled fade. The missing chevron already says it can't be opened. */
+  opacity: 1;
 }
 
 .msh-med-line {
@@ -1165,7 +1182,10 @@ button.msh-site-chip:active,
 }
 
 .msh-daynav-label strong {
+  font-family: var(--font-display);
   font-size: 17px;
+  font-weight: var(--display-weight-strong);
+  letter-spacing: -0.015em;
 }
 
 .msh-daynav-label small {
@@ -1174,15 +1194,21 @@ button.msh-site-chip:active,
 }
 
 .msh-pass-time {
+  font-family: var(--font-display);
   font-size: 19px;
-  font-weight: 800;
-  color: var(--purple-dark);
+  font-weight: var(--display-weight-strong);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  color: var(--band-bg);
   flex: none;
 }
 
 .msh-pass-title {
   margin: 6px 0 12px;
-  font-size: 18px;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: var(--display-weight-strong);
+  letter-spacing: -0.02em;
 }
 
 .msh-med-thumb {
@@ -1215,7 +1241,10 @@ button.msh-site-chip:active,
 
 .msh-form-title {
   margin: 0;
-  font-size: 20px;
+  font-family: var(--font-display);
+  font-size: 21px;
+  font-weight: var(--display-weight-strong);
+  letter-spacing: -0.02em;
 }
 
 .msh-form-sub {
@@ -1261,6 +1290,7 @@ button.msh-site-chip:active,
   display: flex;
   gap: 10px;
   align-items: flex-start;
+  min-height: var(--tap-min);
   background: #f4edda;
   border-radius: 14px;
   padding: 12px;
@@ -1415,9 +1445,26 @@ button.msh-site-chip:active,
   bottom: calc(102px + env(safe-area-inset-bottom, 0px));
 }
 
+.msh-tabbar button {
+  transition:
+    background-color var(--dur-quick) var(--ease-out),
+    color var(--dur-quick) var(--ease-out);
+}
+
 .msh-tabbar button.active {
-  background: var(--moss);
-  color: var(--white);
+  background: var(--band-bg);
+  color: var(--band-ink);
+}
+
+/* MAR motion (refresh slice 3). Forms here only appear after a tap
+ * (a dose, a refill count, a PRN), so the open fade answers that tap.
+ * A just-saved dose row shows one soft moss ring; its status text
+ * ("Given …") carries the meaning, the ring only points at it. */
+.msh-mar .msh-form {
+  animation: cr-open var(--dur-open) var(--ease-out) both;
+}
+.msh-med-row.cr-confirmed {
+  animation: cr-confirm var(--dur-confirm) var(--ease-out);
 }
 
 .msh-day-group {
