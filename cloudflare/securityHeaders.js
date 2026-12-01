@@ -65,7 +65,20 @@ export const MARKETING_CSP = [
   "upgrade-insecure-requests",
 ].join("; ");
 
-export const MARKETING_FILES = ["/site.html", "/privacy.html", "/terms.html", "/security.html"];
+/**
+ * _headers rules match the request path, and Cloudflare serves /site straight
+ * from site.html, so each page needs its pretty path as well as its file name.
+ */
+export const MARKETING_FILES = [
+  "/site",
+  "/site.html",
+  "/privacy",
+  "/privacy.html",
+  "/terms",
+  "/terms.html",
+  "/security",
+  "/security.html",
+];
 
 /** dist/_headers in Cloudflare's format. Later rules detach (!) and replace the CSP. */
 export function renderHeadersFile(supabaseUrl) {
