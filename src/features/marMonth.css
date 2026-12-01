@@ -1,0 +1,579 @@
+/* MAR monthly grid — Hallmark tokens only. Status always reads as a code
+   letter plus initials; color only reinforces it. */
+
+.mar-view-switch {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet-soft);
+  border: 1px solid var(--color-line);
+  margin: 4px 0 12px;
+}
+.mar-view-switch button {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-ink-2);
+  font: 700 0.9rem var(--font-display);
+  cursor: pointer;
+  transition: background var(--dur-quick) var(--ease-out);
+}
+.mar-view-switch button[data-pressed] {
+  background: var(--color-moss-deep);
+  color: var(--band-ink);
+}
+
+/* The month grid takes the chart's full width (both columns). */
+.chart-grid > .mar-card.is-month {
+  grid-column: 1 / -1;
+}
+
+.mar-month {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.mar-month-print-head,
+.mar-month-signoff {
+  display: none;
+}
+.mar-month-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.mar-month-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mar-month-label {
+  font: 800 var(--text-display-sm) var(--font-display);
+  letter-spacing: var(--tracking-display);
+  min-width: 9.5em;
+  text-align: center;
+}
+.mar-month-filter {
+  display: inline-flex;
+  gap: 4px;
+}
+.mar-month-chip {
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-line);
+  background: var(--color-sheet);
+  color: var(--color-ink-2);
+  font: 600 0.85rem var(--font-body);
+  cursor: pointer;
+}
+.mar-month-chip[data-pressed] {
+  background: var(--color-moss-deep);
+  border-color: var(--color-moss-deep);
+  color: var(--band-ink);
+}
+.mar-month-print {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mar-month-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+}
+.mar-month-summary > div {
+  padding: 8px 12px;
+  border-radius: var(--radius-chip);
+  background: var(--color-sheet-soft);
+  border: 1px solid var(--color-line);
+  min-width: 92px;
+}
+.mar-month-summary > div.is-gap {
+  background: var(--color-status-missing-bg);
+  border-color: transparent;
+}
+.mar-month-summary dt {
+  font-size: 0.75rem;
+  color: var(--color-muted);
+}
+.mar-month-summary dd {
+  margin: 0;
+  font: 800 1.05rem var(--font-display);
+}
+
+.mar-month-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-sheet);
+  -webkit-overflow-scrolling: touch;
+}
+.mar-month-scroll:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.mar-month-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.78rem;
+  width: max-content;
+  min-width: 100%;
+}
+.mar-month-table th,
+.mar-month-table td {
+  border-bottom: 1px solid var(--color-line);
+  border-right: 1px solid var(--color-line);
+  padding: 0;
+  text-align: center;
+  vertical-align: middle;
+}
+.mar-month-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--color-sheet-soft);
+  font: 700 0.75rem var(--font-display);
+  padding: 6px 2px;
+  min-width: 34px;
+  line-height: 1.15;
+}
+.mar-month-table thead th.is-today {
+  background: var(--color-moss-deep);
+  color: var(--band-ink);
+}
+.mar-month-dow {
+  display: block;
+  font-weight: 500;
+  font-size: 0.66rem;
+  opacity: 0.75;
+}
+.mar-month-medcol {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--color-sheet);
+  text-align: left !important;
+  padding: 6px 10px !important;
+  min-width: 168px;
+  max-width: 200px;
+  box-shadow: 1px 0 0 var(--color-line);
+}
+thead .mar-month-medcol {
+  z-index: 3;
+  background: var(--color-sheet-soft);
+}
+.mar-month-medcol .mar-month-medname,
+.mar-month-medcol .mar-month-medtime {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mar-month-medname {
+  display: block;
+  font-weight: 700;
+  font-size: 0.8rem;
+  line-height: 1.2;
+}
+.mar-month-medtime {
+  display: block;
+  color: var(--color-muted);
+  font-weight: 500;
+  font-size: 0.72rem;
+}
+tr.is-prn .mar-month-medcol {
+  background: var(--color-sheet-soft);
+}
+.mar-month-totalcol {
+  padding: 4px 8px !important;
+  font-weight: 700;
+  white-space: nowrap;
+  background: var(--color-sheet-soft);
+}
+.mar-month-gapcount {
+  color: var(--color-status-missing);
+}
+
+.mar-month-cell {
+  height: 40px;
+}
+.mar-month-cell.is-today {
+  box-shadow: inset 2px 0 0 var(--color-moss-deep), inset -2px 0 0 var(--color-moss-deep);
+}
+.mar-month-cell button {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 40px;
+  cursor: pointer;
+  line-height: 1.05;
+}
+.mar-month-cell button:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: -3px;
+}
+.mar-month-cellcode {
+  font: 800 0.8rem var(--font-display);
+}
+.mar-month-initials {
+  font-size: 0.6rem;
+  opacity: 0.8;
+}
+.mar-month-cell.is-given,
+.mar-month-code.is-given {
+  background: var(--color-status-good-bg);
+  color: var(--color-status-good);
+}
+.mar-month-cell.is-prn,
+.mar-month-code.is-prn {
+  background: var(--color-sheet-soft);
+  color: var(--color-moss-deep);
+}
+.mar-month-cell.is-refused,
+.mar-month-cell.is-held,
+.mar-month-cell.is-loa,
+.mar-month-cell.is-on_hold,
+.mar-month-code.is-refused,
+.mar-month-code.is-held,
+.mar-month-code.is-loa,
+.mar-month-code.is-on_hold {
+  background: var(--color-status-due-bg);
+  color: var(--color-status-due);
+}
+.mar-month-cell.is-missed,
+.mar-month-cell.is-no_record,
+.mar-month-code.is-missed,
+.mar-month-code.is-no_record {
+  background: var(--color-status-missing-bg);
+  color: var(--color-status-missing);
+}
+.mar-month-cell.is-not_ordered {
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 5px,
+    var(--color-sheet-soft) 5px 7px
+  );
+}
+.mar-month-cell.is-late .mar-month-cellcode,
+.mar-month-code.is-late {
+  text-decoration: underline wavy;
+  text-underline-offset: 2px;
+}
+.mar-month-cell.is-selected {
+  outline: 2px solid var(--color-ink);
+  outline-offset: -2px;
+}
+
+.mar-month-detail p {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-chip);
+  background: var(--color-sheet-soft);
+  border: 1px solid var(--color-line);
+  font-size: 0.88rem;
+}
+.mar-month-detail:empty {
+  display: none;
+}
+
+.mar-month-keys {
+  display: grid;
+  gap: 8px;
+}
+.mar-month-legend,
+.mar-month-staff {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.78rem;
+}
+.mar-month-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.mar-month-code {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 4px;
+  border-radius: 6px;
+  font: 800 0.72rem var(--font-display);
+  border: 1px solid var(--color-line);
+}
+.mar-month-code.is-not_due {
+  background: var(--color-sheet);
+  color: var(--color-muted);
+}
+.mar-month-rule {
+  margin: 0;
+  font-size: 0.78rem;
+}
+
+/* Phone: tighter columns, the med column narrows, controls stack. */
+.mar-month-phone .mar-month-medcol {
+  width: 124px;
+  min-width: 124px;
+  max-width: 124px;
+}
+.mar-month-phone .mar-month-medname {
+  font-size: 0.74rem;
+}
+.mar-month-phone .mar-month-table thead th {
+  min-width: 32px;
+}
+.mar-month-phone .mar-month-print {
+  margin-left: 0;
+}
+.mar-month-phone .mar-month-summary > div {
+  min-width: 0;
+  flex: 1 1 40%;
+  padding: 6px 10px;
+}
+.mar-month-phone .mar-month-summary > div:first-child {
+  flex-basis: 100%;
+}
+.mar-month-phone .mar-month-summary dd {
+  font-size: 0.95rem;
+}
+
+/* ---- Phone: cards instead of the grid (the grid still prints) ---- */
+.mar-month-print-only {
+  display: none;
+}
+.mar-month-keys.is-phone .mar-month-legend,
+.mar-month-keys.is-phone .mar-month-staff {
+  display: none;
+}
+.mar-month-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.mar-month-item {
+  padding: 14px;
+  border-radius: var(--radius-card);
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  display: grid;
+  gap: 10px;
+}
+.mar-month-item.has-gap {
+  border-color: var(--color-status-missing-bg);
+  box-shadow: inset 4px 0 0 var(--color-status-missing);
+}
+.mar-month-item-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.mar-month-item-name {
+  display: block;
+  font: 800 1rem var(--font-display);
+  letter-spacing: var(--tracking-display);
+  line-height: 1.25;
+}
+.mar-month-item-time {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.85rem;
+  color: var(--color-muted);
+}
+.mar-month-item-count {
+  display: grid;
+  justify-items: end;
+  line-height: 1.1;
+  flex: none;
+}
+.mar-month-item-count strong {
+  font: 800 1.2rem var(--font-display);
+  color: var(--color-moss-deep);
+}
+.mar-month-item-count small {
+  font-size: 0.75rem;
+  color: var(--color-muted);
+}
+.mar-month-meter {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-status-missing-bg);
+  overflow: hidden;
+}
+.mar-month-meter span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-moss-deep);
+}
+.mar-month-item-ok {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--color-status-good);
+}
+.mar-month-days {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.mar-month-days li {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  gap: 10px;
+  align-items: start;
+  padding: 8px 10px;
+  border-radius: var(--radius-chip);
+  background: var(--color-sheet-soft);
+}
+.mar-month-days li.is-no_record,
+.mar-month-days li.is-missed {
+  background: var(--color-status-missing-bg);
+  color: var(--color-status-missing);
+}
+.mar-month-days li.is-refused,
+.mar-month-days li.is-held,
+.mar-month-days li.is-loa,
+.mar-month-days li.is-on_hold,
+.mar-month-days li.is-given {
+  background: var(--color-status-due-bg);
+  color: var(--color-status-due);
+}
+.mar-month-day {
+  font: 700 0.85rem var(--font-display);
+}
+.mar-month-day-what {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.mar-month-day-what strong {
+  font-size: 0.9rem;
+}
+.mar-month-day-what small {
+  font-size: 0.78rem;
+  color: var(--color-ink-2);
+  overflow-wrap: anywhere;
+}
+
+/* ---- Print: only the grid, landscape, black on white ----
+   print() appends a copy of the month to <body> (.mar-month-print-copy)
+   and hides everything else, so either shell prints the same grid. */
+.mar-month-print-copy {
+  display: none;
+}
+@media print {
+  body[data-mar-month-print="1"] > :not(.mar-month-print-copy) {
+    display: none !important;
+  }
+  :root:has(> body[data-mar-month-print="1"]),
+  body[data-mar-month-print="1"] {
+    background: #fff !important;
+    overflow: visible !important;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy {
+    display: grid;
+    width: 100%;
+    color: #000;
+    background: #fff;
+    gap: 6px;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-bar,
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-detail,
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-list {
+    display: none !important;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-scroll {
+    display: block;
+    overflow: visible;
+    border-radius: 0;
+    border-color: #000;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-legend,
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-staff {
+    display: flex !important;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-print-head {
+    display: block;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-print-head h2 {
+    margin: 0 0 2px;
+    font-size: 13pt;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-print-head p {
+    margin: 0;
+    font-size: 9pt;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-table {
+    width: 100%;
+    font-size: 6.5pt;
+    table-layout: fixed;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-table th,
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-table td {
+    border-color: #555;
+    min-width: 0;
+    position: static;
+    box-shadow: none;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-medcol {
+    width: 1.35in;
+    min-width: 0;
+    max-width: none;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-medname {
+    font-size: 7.5pt;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-totalcol {
+    width: 0.6in;
+    padding: 2px !important;
+    font-size: 7pt;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-cell,
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-cell button {
+    height: 22px;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-cell.is-selected {
+    outline: none;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-cellcode {
+    font-size: 7pt;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-initials {
+    font-size: 5.5pt;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-table tr {
+    break-inside: avoid;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-summary > div {
+    padding: 3px 8px;
+    flex: 0 0 auto;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy .mar-month-signoff {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 14px;
+    font-size: 9pt;
+  }
+  body[data-mar-month-print="1"] .mar-month-print-copy * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

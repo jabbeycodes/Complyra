@@ -1095,6 +1095,9 @@ export default function IndividualChart({
         {showMeds && (
           <MarCard
             individualId={individualId}
+            individualName={person.name}
+            siteName={person.site}
+            logoDataUrl={workspace?.branding.logoUrl ?? null}
             onMarksChanged={() => void loadMedData()}
           />
         )}
