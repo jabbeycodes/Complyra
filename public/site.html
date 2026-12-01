@@ -171,9 +171,6 @@
     .cta h2{font-size:clamp(2.3rem,4.5vw,4.4rem);letter-spacing:-.055em;margin-bottom:18px}.cta-copy>p{color:#d8e5df;font-size:1.04rem}
     .contact-form{background:#fff;color:var(--ink);padding:28px;border-top:5px solid var(--clay)}
     .field-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.field{display:grid;gap:6px;margin-bottom:16px}.field label{font-size:.82rem;font-weight:800}.field input,.field select,.field textarea{width:100%;border:1px solid #95a49c;background:#fff;color:var(--ink);min-height:46px;padding:11px 12px;border-radius:5px}.field textarea{min-height:100px;resize:vertical}.form-note{font-size:.75rem;color:var(--muted);margin:0 0 16px}.form-status{min-height:23px;color:var(--forest);font-size:.8rem;font-weight:800;margin-top:10px}
-    .form-success{display:none;padding:8px 0 4px}.form-success h3{margin:0 0 8px;font-size:1.35rem}.form-success p{color:var(--muted);font-size:.9rem;margin:0 0 16px}.hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
-    .contact-form.is-sent .form-fields,.contact-form.is-sent .form-note,.contact-form.is-sent > .button.primary{display:none}
-    .contact-form.is-sent .form-success{display:block}
 
     .faq{background:#fff}.faq-grid{display:grid;grid-template-columns:.65fr 1.35fr;gap:70px}.faq h2{font-size:clamp(2.1rem,4vw,3.6rem);letter-spacing:-.05em}.faq-list{border-top:1px solid var(--line)}.faq-item{border-bottom:1px solid var(--line)}.faq-button{width:100%;padding:20px 0;border:0;background:transparent;display:flex;align-items:center;justify-content:space-between;gap:20px;text-align:left;color:var(--ink);font-weight:800}.faq-button svg{width:19px;min-width:19px;color:var(--forest);transition:transform .2s}.faq-button[aria-expanded="true"] svg{transform:rotate(45deg)}.faq-answer{padding:0 34px 20px 0;color:var(--muted);font-size:.9rem}.faq-answer[hidden]{display:none}
 
@@ -469,23 +466,12 @@
           <h2>See your next action clearly.</h2>
           <p>Bring one difficult workflow. We’ll show you a simpler path from deadline to proof.</p>
         </div>
-        <form class="contact-form" id="demo-form" action="/api/demo-request" method="post" novalidate>
-          <div class="form-fields">
-            <div class="hp" aria-hidden="true">
-              <label for="company_website">Company website</label>
-              <input id="company_website" name="company_website" tabindex="-1" autocomplete="off" />
-            </div>
-            <div class="field-grid"><div class="field"><label for="name">Your name</label><input id="name" name="name" autocomplete="name" required placeholder="Full name" /></div><div class="field"><label for="email">Work email</label><input id="email" name="email" type="email" autocomplete="email" required placeholder="name@agency.org" /></div></div>
-            <div class="field"><label for="agency">Agency</label><input id="agency" name="agency" autocomplete="organization" required placeholder="Agency name" /></div>
-            <div class="field"><label for="interest">What should we look at first?</label><select id="interest" name="interest"><option>Audit readiness</option><option>Staff compliance and training</option><option>Delegations and signatures</option><option>House Manager workflows</option><option>Paperless operations</option></select></div>
-            <p class="form-note">We’ll reply to your work email within one business day. No account is created until you ask for one.</p>
-            <button class="button primary" type="submit">Book a demo <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
-          </div>
-          <div class="form-success" id="form-success">
-            <h3>Request received</h3>
-            <p id="form-success-copy">We’ll follow up at your work email within one business day with a time to walk through one workflow.</p>
-            <a class="button primary" href="https://secure.complyrer.com">Explore the interactive demo</a>
-          </div>
+        <form class="contact-form" id="demo-form">
+          <div class="field-grid"><div class="field"><label for="name">Your name</label><input id="name" name="name" autocomplete="name" required placeholder="Full name" /></div><div class="field"><label for="email">Work email</label><input id="email" name="email" type="email" autocomplete="email" required placeholder="name@agency.org" /></div></div>
+          <div class="field"><label for="agency">Agency</label><input id="agency" name="agency" autocomplete="organization" required placeholder="Agency name" /></div>
+          <div class="field"><label for="interest">What should we look at first?</label><select id="interest" name="interest"><option>Audit readiness</option><option>Staff compliance and training</option><option>Delegations and signatures</option><option>House Manager workflows</option><option>Paperless operations</option></select></div>
+          <p class="form-note">Opens a prepared email for you to review and send.</p>
+          <button class="button primary" type="submit">Book a demo <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v16H4z"/><path d="m4 6 8 7 8-7"/></svg></button>
           <div class="form-status" id="form-status" role="status" aria-live="polite"></div>
         </form>
       </div>
@@ -549,29 +535,19 @@
     });
     const form = document.getElementById('demo-form');
     const status = document.getElementById('form-status');
-    const successCopy = document.getElementById('form-success-copy');
-    form.addEventListener('submit', async event => {
+    form.addEventListener('submit', event => {
       event.preventDefault();
       if (!form.reportValidity()) return;
-      const submit = form.querySelector('button[type="submit"]');
-      submit.disabled = true;
-      status.textContent = 'Sending your request…';
-      const payload = Object.fromEntries(new FormData(form).entries());
-      try {
-        const response = await fetch('/api/demo-request', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify(payload)
-        });
-        const result = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(result.error || 'Could not send the request.');
-        form.classList.add('is-sent');
-        successCopy.textContent = `We’ll follow up at ${payload.email} within one business day with a time to walk through ${payload.interest}.`;
-        status.textContent = 'Request received.';
-      } catch (err) {
-        status.textContent = err instanceof Error ? err.message : 'Could not send the request. Try again.';
-        submit.disabled = false;
-      }
+      const values = new FormData(form);
+      const subject = `ComplyRer demo request: ${values.get('agency')}`;
+      const body = [
+        `Name: ${values.get('name')}`,
+        `Work email: ${values.get('email')}`,
+        `Agency: ${values.get('agency')}`,
+        `Priority: ${values.get('interest')}`
+      ].join('\n');
+      status.textContent = 'Opening your email app with the request prepared. Review it there before sending.';
+      window.location.href = `mailto:info@complyrer.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
     });
   </script>
 </body>

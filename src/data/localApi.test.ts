@@ -829,16 +829,18 @@ test("managers can correct a requirement and the fix is audit-logged", async () 
     (r) => r.title === "Reveiw transport instructions",
   )!;
   await api.approveRequirement(draft.id);
+  // Far enough out to stay "Upcoming" whatever day the suite runs.
+  const correctedDue = isoPlus(120);
   await api.updateRequirement(draft.id, {
     title: "Review transport instructions",
-    dueOn: "2026-12-01",
+    dueOn: correctedDue,
     frequency: "Monthly",
   });
   const fixed = (await api.loadWorkspace(admin)).requirements.find(
     (r) => r.id === draft.id,
   )!;
   assert.equal(fixed.title, "Review transport instructions");
-  assert.equal(fixed.due, "2026-12-01");
+  assert.equal(fixed.due, correctedDue);
   assert.equal(fixed.frequency, "Monthly");
   assert.equal(fixed.status, "Upcoming");
   const entry = (await api.loadWorkspace(admin)).activity.find((a) =>

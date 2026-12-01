@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
-import { settingsDiscoveryLinks } from "./settingsDiscovery";
+import { settingsDiscoveryLinks } from "./settingsDiscoveryLinks";
 import { SettingsDiscoverySection } from "./SettingsDiscovery";
 import {
   PAYROLL_OVERTIME_OWNERSHIP,

@@ -2,11 +2,10 @@ import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { cpSync, existsSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
-import demoRequestHandler from "./api/demo-request.js";
 
 const LEGAL_PAGES = ["privacy", "terms", "security"] as const;
 
-/** Copy marketing pages into /public so they exist on the Git-linked app host. */
+/** Copy marketing pages into /public so the app host serves them too. */
 function syncMarketingPages() {
   mkdirSync(resolve("public"), { recursive: true });
   for (const page of LEGAL_PAGES) {
@@ -30,12 +29,7 @@ function marketingPrettyUrls(): Plugin {
   };
   const attach = (server: { middlewares: { use: Function } }) => {
     server.middlewares.use(
-      (req: { url?: string }, res: unknown, next: (err?: unknown) => void) => {
-        const path = req.url?.split("?")[0];
-        if (path === "/api/demo-request") {
-          Promise.resolve(demoRequestHandler(req, res)).catch(next);
-          return;
-        }
+      (req: { url?: string }, _res: unknown, next: (err?: unknown) => void) => {
         if (req.url) req.url = rewrite(req.url);
         next();
       },
