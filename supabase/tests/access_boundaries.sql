@@ -31,7 +31,7 @@ insert into staff_assignments(agency_id,user_id,individual_id,site_id) values
 insert into documents(id,agency_id,individual_id,title,kind) values
  ('f0000000-0000-0000-0000-000000000001','a0000000-0000-0000-0000-000000000001','e0000000-0000-0000-0000-000000000003','Private other-home plan','pcsp');
 insert into requirement_definitions(id,agency_id,individual_id,site_id,title,category,owner_user_id,due_on,status) values
- ('f1000000-0000-0000-0000-000000000001','a0000000-0000-0000-0000-000000000001','e0000000-0000-0000-0000-000000000001','c0000000-0000-0000-0000-000000000001','Assigned task','Required forms','d0000000-0000-0000-0000-000000000003',current_date,'due_soon');
+ ('f1000000-0000-0000-0000-000000000001','a0000000-0000-0000-0000-000000000001','e0000000-0000-0000-0000-000000000001','c0000000-0000-0000-0000-000000000001','Assigned task','Required forms','d0000000-0000-0000-0000-000000000003',(now() at time zone 'America/Chicago')::date,'due_soon');
 
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d0000000-0000-0000-0000-000000000002"}',true);
@@ -51,13 +51,13 @@ select is((select count(*)::int from audit_events where actor_id <> auth.uid()),
 
 reset role;
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
-update staff_assignments set ends_on=current_date-1 where user_id='d0000000-0000-0000-0000-000000000003';
+update staff_assignments set ends_on=(now() at time zone 'America/Chicago')::date-1 where user_id='d0000000-0000-0000-0000-000000000003';
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d0000000-0000-0000-0000-000000000003"}',true);
 select is((select count(*)::int from individuals),2,'Reassignment keeps access to the site the DSP worked at');
 reset role;
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
-update memberships set expires_on=current_date-1 where user_id='d0000000-0000-0000-0000-000000000002';
+update memberships set expires_on=(now() at time zone 'America/Chicago')::date-1 where user_id='d0000000-0000-0000-0000-000000000002';
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d0000000-0000-0000-0000-000000000002"}',true);
 select is((select count(*)::int from individuals),0,'Expired manager loses care access');

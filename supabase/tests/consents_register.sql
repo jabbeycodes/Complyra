@@ -33,7 +33,7 @@ grant all on consent_test_values to authenticated;
 insert into consent_test_values(draft) values(jsonb_build_object(
  'individualId','e7000000-0000-0000-0000-000000000001','typeId','media',
  'covers','Photographs for the agency newsletter.','giver','individual','giverName','Individual One','relationship','Self',
- 'signedOn',current_date::text,'effectiveOn',current_date::text,'reviewOn',(current_date+365)::text,'supersedesId',null,
+ 'signedOn',(now() at time zone 'America/Chicago')::date::text,'effectiveOn',(now() at time zone 'America/Chicago')::date::text,'reviewOn',((now() at time zone 'America/Chicago')::date+365)::text,'supersedesId',null,
  'createdBy','d7000000-0000-0000-0000-000000000002','activatedBy','d7000000-0000-0000-0000-000000000002'));
 select ok((select relrowsecurity and relforcerowsecurity from pg_class where oid='public.individual_consents'::regclass),'Consent RLS is enabled and forced');
 select ok((select relrowsecurity and relforcerowsecurity from pg_class where oid='public.consent_revocations'::regclass),'Revocation RLS is enabled and forced');
@@ -57,15 +57,15 @@ select throws_ok($$update individual_consents set details='{}'$$,'42501',null,'S
 select throws_ok($$delete from individual_consents$$,'42501',null,'Signed-record deletion denied');
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7000000-0000-0000-0000-000000000004"}',true);
 select is((select count(*)::int from individual_consents),1,'Supporting DSP can read active consent');
-select throws_ok($$select public.revoke_consent(id,current_date,'Forged') from consent_test_values$$,'42501',null,'DSP forged revocation denied');
+select throws_ok($$select public.revoke_consent(id,(now() at time zone 'America/Chicago')::date,'Forged') from consent_test_values$$,'42501',null,'DSP forged revocation denied');
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7000000-0000-0000-0000-000000000003"}',true);
 select is((select count(*)::int from individual_consents),1,'Auditor sees consent history');
 select throws_ok($$select public.save_consent(null,draft) from consent_test_values$$,'42501',null,'Auditor cannot create');
-select throws_ok($$select public.revoke_consent(id,current_date,'Forged') from consent_test_values$$,'42501',null,'Auditor cannot revoke');
+select throws_ok($$select public.revoke_consent(id,(now() at time zone 'America/Chicago')::date,'Forged') from consent_test_values$$,'42501',null,'Auditor cannot revoke');
 select throws_ok($$select public.sweep_consent_alerts('a7000000-0000-0000-0000-000000000001')$$,'42501',null,'Auditor cannot emit alerts');
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7000000-0000-0000-0000-000000000001"}',true);
-select throws_ok($$insert into consent_revocations(consent_id,agency_id,individual_id,revoked_on,revoked_by,revoked_by_name,reason) select id,'a7000000-0000-0000-0000-000000000001','e7000000-0000-0000-0000-000000000001',current_date,'d7000000-0000-0000-0000-000000000002','Forged nurse','Forged' from consent_test_values$$,'42501',null,'Direct forged revoker denied');
-select lives_ok($$select public.revoke_consent(id,current_date,'Individual withdrew consent') from consent_test_values$$,'HM records revocation');
+select throws_ok($$insert into consent_revocations(consent_id,agency_id,individual_id,revoked_on,revoked_by,revoked_by_name,reason) select id,'a7000000-0000-0000-0000-000000000001','e7000000-0000-0000-0000-000000000001',(now() at time zone 'America/Chicago')::date,'d7000000-0000-0000-0000-000000000002','Forged nurse','Forged' from consent_test_values$$,'42501',null,'Direct forged revoker denied');
+select lives_ok($$select public.revoke_consent(id,(now() at time zone 'America/Chicago')::date,'Individual withdrew consent') from consent_test_values$$,'HM records revocation');
 select is((select revoked_by::text from consent_revocations),auth.uid()::text,'Revoker is bound to acting user');
 select is((select count(*)::int from individual_consents),1,'Revoking preserves signed version');
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7000000-0000-0000-0000-000000000004"}',true);

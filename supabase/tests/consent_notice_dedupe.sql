@@ -33,7 +33,7 @@ select set_config('request.jwt.claims','{"role":"authenticated","sub":"d8000000-
 insert into dedupe_test_values(id) select public.save_consent(null,jsonb_build_object(
  'individualId','e8000000-0000-0000-0000-000000000001','typeId','medication',
  'covers','Medication administration.','giver','individual','giverName','Individual One','relationship','Self',
- 'signedOn',current_date::text,'effectiveOn',current_date::text,'reviewOn',(current_date+15)::text,'supersedesId',null,
+ 'signedOn',(now() at time zone 'America/Chicago')::date::text,'effectiveOn',(now() at time zone 'America/Chicago')::date::text,'reviewOn',((now() at time zone 'America/Chicago')::date+15)::text,'supersedesId',null,
  'createdBy','d8000000-0000-0000-0000-000000000001','activatedBy','d8000000-0000-0000-0000-000000000001'));
 select lives_ok($$select public.activate_consent(id) from dedupe_test_values$$,'HM activates the medication consent');
 reset role;
