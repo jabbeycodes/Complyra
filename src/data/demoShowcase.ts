@@ -1593,6 +1593,19 @@ export function addMarMonthHistory(db: LocalDatabase) {
     db.medDoseMarks.map((row) => `${row.medicationId}|${row.doseDate}|${row.doseTime}`),
   );
 
+  // A pill countdown starts at each med's newest count (or its last
+  // delivery) and burns every Given dose after it. History stops the day
+  // before that baseline, so the month view fills in without moving any
+  // demo count — the count a visitor (or a test) sees is the one seeded.
+  const baselineDay = (medicationId: string): string => {
+    const counts = (db.medicationDeliveries ?? [])
+      .filter((row) => row.medicationId === medicationId)
+      .map((row) => row.countedOn.slice(0, 10));
+    const med = db.medications.find((row) => row.id === medicationId);
+    const fallback = med?.lastDeliveryOn?.slice(0, 10) ?? today;
+    return counts.sort().at(-1) ?? fallback;
+  };
+
   // The scripted exceptions, by medication name and days ago. Everything
   // else is given.
   const script: Record<string, Record<number, Partial<Record<string, "gap" | "missed" | "late" | "loa" | "on_hold" | "refused">>>> = {
@@ -1624,8 +1637,10 @@ export function addMarMonthHistory(db: LocalDatabase) {
     const site = siteNameOf(inv.individualId);
     const staff = staffBySite[site] ?? staffBySite["Cedar House"];
     const plan = script[nameOfMed(inv.medicationId)] ?? {};
+    const stopBefore = baselineDay(inv.medicationId);
     for (let ago = days; ago >= 1; ago -= 1) {
       const date = addDaysIso(today, -ago);
+      if (date >= stopBefore) continue;
       for (const time of times) {
         const key = `${inv.medicationId}|${date}|${time}`;
         if (taken.has(key)) continue;
@@ -1692,8 +1707,11 @@ export function addMarMonthHistory(db: LocalDatabase) {
     if (!plan) continue;
     const site = siteNameOf(medication.individualId);
     const giver = (staffBySite[site] ?? staffBySite["Cedar House"])[1];
+    // PRN counts net the doses logged since the last delivery: same rule.
+    const stopBefore = baselineDay(medication.id);
     plan.forEach((dose, index) => {
       const date = addDaysIso(today, -dose.ago);
+      if (date >= stopBefore) return;
       const id = `prn-month-${medication.id}-${date}`;
       if (prnIds.has(id)) return;
       db.prnDoseLogs!.push({
