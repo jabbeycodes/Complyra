@@ -1146,7 +1146,7 @@ h1 {
   padding: 3px 6px;
   min-width: 18px;
   background: var(--color-h-f8f2ef);
-  color: var(--color-h-b89588);
+  color: var(--color-overdue-text);
   font-weight: 500;
 }
 .neutral-count {
@@ -1629,7 +1629,7 @@ h1 {
   position: absolute;
   top: 14px;
   right: 10px;
-  color: var(--color-h-b89588);
+  color: var(--color-overdue-text);
 }
 @media (max-width: 720px) {
   .right-now-grid {
@@ -1897,7 +1897,7 @@ tbody tr:hover {
 }
 td strong {
   font-weight: 500;
-  color: var(--color-h-857160);
+  color: var(--color-text-quiet);
 }
 td > svg {
   color: var(--color-h-c1bbb5);
@@ -2077,7 +2077,7 @@ td > svg {
   gap: 16px;
   margin-left: auto;
   font-size: 12px;
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
   white-space: nowrap;
 }
 .page-footer {
@@ -2166,7 +2166,7 @@ td > svg {
   border-bottom: 2px solid transparent;
 }
 .tabs > button.selected {
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
   border-bottom-color: var(--color-h-5b8650);
   font-weight: 500;
 }
@@ -2222,7 +2222,7 @@ td > svg {
   display: flex;
   align-items: center;
   gap: 10px;
-  color: var(--color-h-b8b1a9);
+  color: var(--color-text-quiet);
   font-size: 11px;
 }
 .filter-right select {
@@ -2236,7 +2236,7 @@ td > svg {
   font-weight: 500;
 }
 .table-title:hover {
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
   text-decoration: underline;
 }
 .cell-sub {
@@ -2252,11 +2252,11 @@ td > svg {
   font-size: 12px;
 }
 .overdue-text {
-  color: var(--color-h-ba9689) !important;
+  color: var(--color-overdue-text) !important;
 }
 .muted {
   font-size: 12px;
-  color: var(--color-h-b6afa6);
+  color: var(--color-text-quiet);
 }
 .list-controls {
   display: flex;
@@ -2436,7 +2436,7 @@ td > svg {
 .program-tag {
   display: inline-flex;
   font-size: 10px;
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
   padding: 2px 6px;
   border: 1px solid var(--color-h-eeebe7);
   border-radius: 4px;
@@ -2452,7 +2452,7 @@ td > svg {
   font:
     700 22px "Manrope Variable",
     sans-serif;
-  color: var(--color-h-8b745f);
+  color: var(--color-text-quiet);
   letter-spacing: -0.6px;
   line-height: 1;
 }
@@ -2513,7 +2513,7 @@ td > svg {
   align-items: center;
   justify-content: center;
   background: var(--color-h-f9f8f7);
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
   flex-shrink: 0;
 }
 .document-name strong {
@@ -2531,7 +2531,7 @@ td > svg {
   padding: 4px 7px;
   border-radius: 4px;
   font-size: 12px;
-  color: var(--color-h-b8aea3);
+  color: var(--color-text-quiet);
 }
 .audit-mode {
   font-size: 12px;
@@ -2541,7 +2541,7 @@ td > svg {
   padding: 9px 12px;
   border-radius: 8px;
   background: var(--color-h-f1f0ed);
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
 }
 .audit-intro {
   padding: 21px;
@@ -2993,7 +2993,7 @@ td > svg {
 }
 .source-card strong {
   font-size: 13px;
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
   display: block;
   font-weight: 500;
   line-height: 1.6;
@@ -3073,7 +3073,7 @@ td > svg {
 }
 .review-callout strong {
   font-size: 14px;
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
   font-weight: 500;
 }
 .review-callout p {
@@ -3126,7 +3126,7 @@ td > svg {
 }
 .profile-heading h2 {
   font-size: 22px;
-  color: var(--color-h-8b745f);
+  color: var(--color-text-quiet);
   font-weight: 600;
 }
 .profile-heading p {
@@ -3139,7 +3139,7 @@ td > svg {
   font:
     500 26px "Manrope Variable",
     sans-serif;
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
 }
 .profile-score small {
   display: block;
@@ -3165,7 +3165,7 @@ td > svg {
 .plan-list > button > span:nth-child(2) {
   flex: 1;
   font-size: 13px;
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
 }
 .plan-list small {
   font-size: 11px;
@@ -3186,7 +3186,7 @@ td > svg {
 .version-list strong {
   font-size: 14px;
   font-weight: 500;
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
 }
 .version-list small {
   font-size: 12px;
@@ -3213,7 +3213,7 @@ td > svg {
   font-size: 23px;
   font-weight: 600;
   letter-spacing: -0.5px;
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
 }
 .copilot-welcome p {
   font-size: 13px;
@@ -3337,7 +3337,7 @@ td > svg {
   font-size: 13px;
   display: block;
   font-weight: 500;
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
 }
 .notification-row small {
   font-size: 11px;
@@ -3387,7 +3387,7 @@ td > svg {
 }
 .help-steps strong {
   font-weight: 500;
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
 }
 .agency-modal {
   display: flex;
@@ -3400,7 +3400,7 @@ td > svg {
 }
 .agency-modal h2 {
   font-size: 22px;
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
 }
 .agency-modal p {
   font-size: 13px;
@@ -4665,7 +4665,7 @@ td {
 }
 .text-button {
   font-size: 12px;
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
 }
 .stat-label {
   font-size: 13px;
@@ -4733,7 +4733,7 @@ td {
 }
 .activity-link {
   font-size: 12px;
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
 }
 .copilot-banner strong {
   font-size: 14px;
@@ -4741,11 +4741,11 @@ td {
 }
 .copilot-banner small {
   font-size: 12px;
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
 }
 .copilot-banner-action {
   font-size: 13px;
-  color: var(--color-h-8b745f);
+  color: var(--color-text-quiet);
 }
 .page-footer {
   font-size: 11px;
@@ -4759,7 +4759,7 @@ td {
   color: var(--color-h-628b5e);
 }
 .snapshot-label {
-  color: var(--color-h-7d9284);
+  color: var(--color-link);
 }
 .page-heading p {
   color: var(--color-h-4a4036);
@@ -4812,7 +4812,7 @@ th {
 }
 .document-name strong {
   font-size: 14px;
-  color: var(--color-h-84705f);
+  color: var(--color-text-quiet);
 }
 .document-name small {
   font-size: 12px;
@@ -4847,7 +4847,7 @@ th {
   color: var(--color-h-897462);
 }
 .copilot-welcome h2 {
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
 }
 .copilot-answer > strong {
   color: var(--color-h-8c745e);
@@ -4856,7 +4856,7 @@ th {
   color: var(--color-h-4a4036);
 }
 .suggested-questions button {
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
 }
 .modal-body > p {
   color: var(--color-h-4a4036);
@@ -7534,7 +7534,7 @@ button.qa-row:hover {
 }
 .qa-row-main svg {
   flex-shrink: 0;
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
 }
 .qa-row-main strong {
   display: block;
@@ -7720,7 +7720,7 @@ button.qa-row:hover {
 }
 .qa-locked svg {
   flex-shrink: 0;
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
   margin-top: 2px;
 }
 .qa-locked p {

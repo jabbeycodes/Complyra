@@ -12,6 +12,10 @@
   --color-rule: #b59a74;
   --color-accent: #3f5c3b;
   --color-accent-ink: #fbf7ec;
+  /* Text on paper that must reach 4.5:1 on every paper and sand surface. */
+  --color-link: #3f5c3b;
+  --color-text-quiet: #6b5c4e;
+  --color-overdue-text: #8f4a33;
   --color-focus: #b7c4a8;
   --display-weight: 700;
   --radius-card: 14px;
