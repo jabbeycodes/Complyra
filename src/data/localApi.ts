@@ -1,5 +1,5 @@
 import { buildConsentPacketPdf } from '../pdf/consentPacketPdf';
-import { PACKET_ITEMS, PACKET_COPY_VERSION, HEALTH_SCOPE, newPacketToken, tokenHash, assertPacketDates, assertPacketTypes, validatePacketSubmission, packetSignerDate, packetFile, packetOutstanding, type ConsentPacket, type PacketCreateInput, type PacketPublicView, type PacketEvidence, type PacketChoices, type PacketSignature } from './consentPackets';
+import { PACKET_ITEMS, PACKET_SECTIONS, PACKET_COPY_VERSION, itemSignature, packetSignedOn, HEALTH_SCOPE, newPacketToken, tokenHash, assertPacketDates, assertPacketTypes, validatePacketSubmission, packetSignerDate, packetFile, packetOutstanding, type ConsentPacket, type PacketCreateInput, type PacketPublicView, type PacketEvidence, type PacketChoices, type PacketSignature } from './consentPackets';
 import { DEFAULT_CONSENT_TYPES, assertSingleConsentActivation, consentDraftFields, assertConsentRole, canManageConsents, consentAlertEntityIds, consentAlertPairs, consentAlerts, consentStatus, isStaleConsentNotification, validateConsentDraft, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, rightsPacketAlerts, rightsTrackingFor, validateRightsCompletion, validateRightsPacketStart, type RightsPacket, type RightsPacketCompletion } from "./rightsPackets";
 import { emptyCareData, canViewCare, canViewScreening, canManageCare, canApproveCare, canAcknowledgeCare, validateCareDraft, validateScreening, overdueCare, screeningStatus, type CareAction, type CareScreeningData } from "./careScreening";
@@ -3766,7 +3766,7 @@ export class LocalApi implements ComplyraApi {
         const id = crypto.randomUUID();
         this.store.db.consentPackets ??= [];
         this.store.db.consentPackets.push({ id, agencyId: session.agencyId, individualId: person.id, createdBy: session.userId, createdAt: new Date().toISOString(),
-            snapshot: { individualName: person.fullName, agencyName: session.agencyName, signerName: input.signerName, effectiveOn: input.effectiveOn, reviewOn: input.reviewOn, copyVersion: PACKET_COPY_VERSION, items: structuredClone(PACKET_ITEMS), healthScope: [...HEALTH_SCOPE] },
+            snapshot: { individualName: person.fullName, agencyName: session.agencyName, signerName: input.signerName, effectiveOn: input.effectiveOn, reviewOn: input.reviewOn, copyVersion: PACKET_COPY_VERSION, items: structuredClone(PACKET_ITEMS), healthScope: [...HEALTH_SCOPE], sections: structuredClone(PACKET_SECTIONS) },
             status: 'draft', generatedAt: null, sentAt: null, openedAt: null, signedAt: null, filedAt: null, linkExpiresAt: null, outstandingAfterDays: input.outstandingAfterDays, choices: null, signer: null, evidenceName: null });
         this.packetAudit(id, 'draft');
         await persistMeta(this.store);
@@ -3826,20 +3826,22 @@ export class LocalApi implements ComplyraApi {
     private prepareLocalPacket(packet: ConsentPacket, choices: PacketChoices, signer: PacketSignature, external: boolean) {
         if (packet.signedAt)
             throw new Error('Signed packets are immutable.');
-        validatePacketSubmission(choices, signer);
-        packetSignerDate(signer.signedOn);
-        if (signer.signedOn > packet.snapshot.reviewOn)
+        validatePacketSubmission(choices, signer, packet.snapshot, external ? 'link' : 'paper');
+        // The latest section date bounds them all.
+        packetSignerDate(packetSignedOn(signer));
+        if (packetSignedOn(signer) > packet.snapshot.reviewOn)
             throw new Error('Signing date is after the packet review date.');
         const db = this.store.db;
         const consents = db.consents ?? [];
         const actor = external ? null : assertSession(this.store).userId;
         const now = new Date().toISOString();
         const versions: import("./consents").ConsentRecord[] = [];
-        for (const item of PACKET_ITEMS) {
+        for (const item of packet.snapshot.items) {
+            const signed = itemSignature(packet.snapshot, signer, item.key);
             const previous = [...consents].reverse().find(r => r.agencyId === packet.agencyId && r.individualId === packet.individualId && r.typeId === item.typeId && r.activatedAt && !consents.some(n => n.supersedesId === r.id && n.activatedAt));
             versions.push({ id: crypto.randomUUID(), agencyId: packet.agencyId, individualId: packet.individualId, typeId: item.typeId, packetId: packet.id,
-                covers: item.text, outcome: choices[item.key], giver: signer.authority === 'Self' ? 'individual' : signer.authority === 'Guardian' ? 'guardian' : 'representative',
-                giverName: signer.printedName, relationship: signer.authority + (signer.authorityOther ? ': ' + signer.authorityOther : ''), signedOn: signer.signedOn,
+                covers: item.text, outcome: choices[item.key], giver: signed.authority === 'Self' ? 'individual' : signed.authority === 'Guardian' ? 'guardian' : 'representative',
+                giverName: signed.printedName, relationship: signed.authority + (signed.authorityOther ? ': ' + signed.authorityOther : ''), signedOn: signed.signedOn,
                 effectiveOn: packet.snapshot.effectiveOn, reviewOn: packet.snapshot.reviewOn, supersedesId: previous?.id ?? null, createdBy: packet.createdBy, createdAt: now, activatedBy: actor, activatedAt: now });
         }
         for (const version of versions) assertSingleConsentActivation(version, [...consents, ...versions.filter(v => v.id !== version.id)], db.consentRevocations ?? []);
@@ -3881,7 +3883,7 @@ export class LocalApi implements ComplyraApi {
     }
     async signConsentPacket(token: string, choices: PacketChoices, signer: PacketSignature) {
         const packet = await this.packetFromToken(token);
-        validatePacketSubmission(choices, signer);
+        validatePacketSubmission(choices, signer, packet.snapshot, 'link');
         const pdf = buildConsentPacketPdf(packet.snapshot, choices, signer, {
             logoDataUrl: await logoDataUrlFor(this.store, packet.agencyId),
         });

@@ -1869,7 +1869,9 @@ export class HostedApi implements ComplyraApi {
     }
     async filePaperConsentPacket(id: string, choices: PacketChoices, signer: PacketSignature, file: File) {
         assertConsentRole(await this.requireSession(), true);
-        validatePacketSubmission(choices, signer);
+        // The database checks every section against the packet's own frozen sections.
+        if (!signer.sections)
+            validatePacketSubmission(choices, signer);
         const evidence = await packetFile(file);
         const { error } = await this.client.rpc('file_paper_consent_packet', { p_id: id, p_choices: choices, p_signer: signer, p_evidence: evidence });
         throwIf(error, 'Could not file packet.');

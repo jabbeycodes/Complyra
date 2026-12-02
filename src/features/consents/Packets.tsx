@@ -6,6 +6,7 @@ import { buildConsentPacketPdf } from '../../pdf/consentPacketPdf';
 import { openPrintable, downloadBlob } from '../../data/openFile';
 import { todayStamp } from '../../data/status';
 import PacketForm from './PacketForm';
+import { PacketSigners, blankPaperSigner } from './PacketSections';
 export default function Packets({ individualId, attentionOnly = false, siteId, onFiled }: {
     individualId?: string;
     attentionOnly?: boolean;
@@ -57,10 +58,10 @@ export default function Packets({ individualId, attentionOnly = false, siteId, o
  {shown.length === 0 && <p>No packets in this scope.</p>}
  {shown.map(p => <article key={p.id}><h3>{p.snapshot.individualName} — {packetStatus(p)}{packetOutstanding(p) ? ' — Outstanding' : ''}</h3><p>Packet {p.id}; expected signer {p.snapshot.signerName}. Follow up after {p.outstandingAfterDays} days.</p><p>Generated {p.generatedAt ?? '—'}; sent/link issued {p.sentAt ?? '—'}; opened {p.openedAt ?? '—'}; signed {p.signedAt ?? '—'}; filed {p.filedAt ?? '—'}</p>
  {p.audit && <details><summary>Packet audit trail</summary><ul>{p.audit.map((a, i) => <li key={i}>{a.event} — {a.at}{a.signerName ? ` — ${a.signerName}; ${a.authority}` : ''}</li>)}</ul></details>}
- {p.signer && <p>Signed by {p.signer.printedName}; authority {p.signer.authority} {p.signer.authorityOther}; witness {p.signer.witness}; date {p.signer.signedOn}.</p>}
+ {p.signer && <PacketSigners snapshot={p.snapshot} signer={p.signer}/>}
  {manage && p.status === 'draft' && <button disabled={busy} onClick={() => void run(() => api.generateConsentPacket(p.id))}>Generate packet</button>}
  {p.generatedAt && <><button onClick={() => downloadBlob('Consent packet.pdf', buildConsentPacketPdf(p.snapshot, p.choices, p.signer, { logoDataUrl: workspace?.branding?.logoUrl ?? null }).output('blob'))}>Download packet</button><button onClick={() => void openPrintable('Consent packet.pdf', buildConsentPacketPdf(p.snapshot, p.choices, p.signer, { logoDataUrl: workspace?.branding?.logoUrl ?? null }).output('blob'), 'print')}>Print packet</button></>}
- {manage && p.generatedAt && !p.signedAt && <><label>Signing link expires in days<input type="number" min={1} max={30} value={expiry} onChange={e => setExpiry(Number(e.target.value))}/></label><button disabled={busy} onClick={() => void run(async () => { const token = await api.sendConsentPacket(p.id, expiry); setLink(`${window.location.origin}${window.location.pathname}#/consent-sign/${token}`); })}>Issue secure link for sharing</button><button disabled={busy} onClick={() => { setPaper(p); setChoices({}); setFile(undefined); }}>File signed paper copy</button></>}
+ {manage && p.generatedAt && !p.signedAt && <><label>Signing link expires in days<input type="number" min={1} max={30} value={expiry} onChange={e => setExpiry(Number(e.target.value))}/></label><button disabled={busy} onClick={() => void run(async () => { const token = await api.sendConsentPacket(p.id, expiry); setLink(`${window.location.origin}${window.location.pathname}#/consent-sign/${token}`); })}>Issue secure link for sharing</button><button disabled={busy} onClick={() => { setPaper(p); setChoices({}); setSigner(blankPaperSigner(p.snapshot)); setFile(undefined); }}>File signed paper copy</button></>}
  {p.signedAt && <button disabled={busy} onClick={() => void run(async () => { const evidence = await api.getConsentPacketEvidence(p.id); downloadBlob(evidence.name, evidenceBlob(evidence)); })}>Download filed signed evidence</button>}
  </article>)}
  {paper && <form onSubmit={e => { e.preventDefault(); if (file)

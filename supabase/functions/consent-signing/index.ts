@@ -25,7 +25,7 @@ Deno.serve(async (request) => {
             return json(packet);
         const raw = input.signer ?? {};
         const signer: PacketSignature = { printedName: raw.printedName, authority: raw.authority, authorityOther: raw.authorityOther ?? '', signature: raw.signature, witness: raw.witness, signedOn: raw.signedOn, accepted: raw.accepted === true };
-        validatePacketSubmission(input.choices, signer);
+        validatePacketSubmission(input.choices, signer, packet.snapshot as PacketSnapshot, 'link');
         const pdf = new jsPDF();
         drawConsentPacket(pdf, packet.snapshot as PacketSnapshot, input.choices, signer);
         const evidence = { name: 'Signed consent packet.pdf', mime: 'application/pdf', base64: pdf.output('datauristring').split(',')[1] };

@@ -82,6 +82,16 @@ export interface PacketSignatureValues {
   signedOn?: string;
 }
 
+export interface PacketReceiptValues {
+  outcome: string;
+  printedName?: string;
+  signature?: string;
+  reviewedBy?: string;
+  reason?: string;
+  witness?: string;
+  signedOn?: string;
+}
+
 const PAGE_WIDTH = 210;
 const MARGIN = 16;
 const CONTENT_RIGHT = PAGE_WIDTH - MARGIN; // 194
@@ -104,6 +114,12 @@ export class PacketLayout {
   private readonly brand: PacketBrand;
   /** Baseline y for the next block, in millimetres from the page top. */
   y = 0;
+  /**
+   * When set, every later page names the Individual and packet dates (left)
+   * and the section (right) under its header, so a loose page can always be
+   * traced back to its packet.
+   */
+  running: { left: string; right: string } | null = null;
 
   constructor(doc: PacketPdfDocument, brand: PacketBrand) {
     this.doc = doc;
@@ -205,6 +221,15 @@ export class PacketLayout {
     doc.setLineWidth(0.3);
     doc.line(MARGIN, 16.5, CONTENT_RIGHT, 16.5);
     this.y = 25;
+    if (this.running) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      const [left] = doc.splitTextToSize(this.running.left, CONTENT_WIDTH - doc.getTextWidth(this.running.right) - 6);
+      doc.text(left, MARGIN, 21.5);
+      doc.setFont('helvetica', 'normal');
+      doc.text(this.running.right, CONTENT_RIGHT, 21.5, { align: 'right' });
+      this.y = 31;
+    }
   }
 
   addPage(): void {
@@ -307,6 +332,40 @@ export class PacketLayout {
     doc.setTextColor(...INK);
     doc.text(text, MARGIN, this.y + 1.5);
     this.y += 7.5;
+  }
+
+  /** Height, in mm, that {@link body} will use for this text. */
+  bodyHeight(text: string, size = 10.5): number {
+    this.doc.setFont('helvetica', 'normal');
+    this.doc.setFontSize(size);
+    return this.doc.splitTextToSize(text, CONTENT_WIDTH).length * 5.2 + 3;
+  }
+
+  /** Cover-sheet checklist: a box, the section, and who signs it. */
+  checklist(rows: Array<{ title: string; detail: string; done: boolean }>): void {
+    const doc = this.doc;
+    for (const row of rows) {
+      const detail = doc.splitTextToSize(row.detail, CONTENT_WIDTH - 8);
+      this.ensureSpace(6 + detail.length * 4.6);
+      doc.setDrawColor(...INK);
+      doc.setLineWidth(0.35);
+      doc.rect(MARGIN, this.y - 3, 3.8, 3.8);
+      if (row.done) {
+        doc.line(MARGIN + 0.8, this.y - 1.1, MARGIN + 1.6, this.y - 0.1);
+        doc.line(MARGIN + 1.6, this.y - 0.1, MARGIN + 3.2, this.y - 2.3);
+      }
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10.5);
+      doc.setTextColor(...INK);
+      doc.text(row.title, MARGIN + 7, this.y);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9.5);
+      for (const line of detail) {
+        this.y += 4.6;
+        doc.text(line, MARGIN + 7, this.y);
+      }
+      this.y += 6.6;
+    }
   }
 
   /** Wrapped body copy at a comfortable measure, page-break safe per line. */
@@ -437,5 +496,60 @@ export class PacketLayout {
     field('Witness signature', undefined, innerX, top + 71, witnessWidth);
 
     this.y = top + boxHeight + 6;
+  }
+
+  /** The Individual's own receipt: signed by them, or unable to sign with a reason and witness. */
+  receiptBlock(values: PacketReceiptValues | null, note?: string): void {
+    const doc = this.doc;
+    const boxHeight = 92;
+    this.ensureSpace(boxHeight + 4);
+    const top = this.y;
+    const x = MARGIN + 5;
+    const right = CONTENT_RIGHT - 5;
+    const half = 102;
+    const side = x + half + 8;
+    doc.setDrawColor(...INK);
+    doc.setLineWidth(0.45);
+    doc.rect(MARGIN, top, CONTENT_WIDTH, boxHeight);
+    doc.setTextColor(...INK);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11.5);
+    doc.text("Individual's receipt", x, top + 8);
+    doc.setDrawColor(...SOFT_RULE);
+    doc.setLineWidth(0.3);
+    doc.line(x, top + 10.5, right, top + 10.5);
+    const field = (label: string, value: string | undefined, fx: number, lineY: number, width: number) => {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(...LABEL_INK);
+      doc.text(label, fx, lineY - 5.2);
+      doc.setTextColor(...INK);
+      if (value) {
+        doc.setFontSize(11);
+        doc.text(doc.splitTextToSize(value, width)[0], fx, lineY - 0.8);
+      }
+      doc.setDrawColor(...INK);
+      doc.setLineWidth(0.35);
+      doc.line(fx, lineY, fx + width, lineY);
+    };
+    const unable = values?.outcome === 'unable';
+    field('Individual printed name', values?.printedName, x, top + 21, right - x);
+    field('Individual signature', unable ? undefined : values?.signature, x, top + 36, half);
+    field('Date', values?.signedOn, side, top + 36, right - side);
+    field('My rights were reviewed with me by (printed name)', values?.reviewedBy, x, top + 49, right - x);
+    const boxY = top + 54;
+    doc.rect(x, boxY, 3.8, 3.8);
+    if (unable) {
+      doc.line(x + 0.8, boxY + 1.9, x + 1.6, boxY + 2.9);
+      doc.line(x + 1.6, boxY + 2.9, x + 3.2, boxY + 0.7);
+    }
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10.5);
+    doc.text('The Individual is unable to sign (complete the two lines below)', x + 6, boxY + 3.2);
+    field('Reason', values?.reason, x, top + 71, right - x);
+    field('Witness printed name', values?.witness, x, top + 85, half - 20);
+    field('Witness signature', undefined, x + half - 12, top + 85, right - (x + half - 12));
+    this.y = top + boxHeight + 6;
+    if (note) this.body(note);
   }
 }

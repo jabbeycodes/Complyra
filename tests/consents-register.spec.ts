@@ -23,15 +23,15 @@ async function createPacket(page: Page) {
     await expect(packets.getByRole('button', { name: 'Download packet', exact: true })).toBeVisible();
     return packets;
 }
-async function fillSignature(page: Page, paper = false) {
+async function fillSignature(page: Page) {
     const choices = page.getByRole('combobox', { name: 'Recorded choice', exact: true });
     for (let i = 0; i < await choices.count(); i++)
         await choices.nth(i).selectOption(i === 8 ? 'group' : i === 1 ? 'no' : 'yes');
     await page.getByLabel('Printed signer name', { exact: true }).fill('Jordan Lee');
     await page.getByRole('combobox', { name: 'Legal authority', exact: true }).selectOption('Guardian');
-    await page.getByLabel(paper ? 'Signature name shown on paper' : 'Type your signature', { exact: true }).fill('Jordan Lee');
+    await page.getByLabel('Type your signature', { exact: true }).fill('Jordan Lee');
     await page.getByLabel('Witness name', { exact: true }).fill('Taylor Witness');
-    await page.getByRole('checkbox', { name: paper ? /I checked that/ : /I reviewed every section/ }).check();
+    await page.getByRole('checkbox', { name: /I reviewed every section/ }).check();
 }
 test('manager packet -> account-free signing -> filed register outcomes and closed token', async ({ page }) => {
     const errors: string[] = [];
@@ -72,9 +72,25 @@ test('manager can download and file a signed paper packet as evidence', async ({
     await packets.getByRole('button', { name: 'Download packet', exact: true }).click();
     const pdf = await download;
     await packets.getByRole('button', { name: 'File signed paper copy', exact: true }).click();
-    await fillSignature(page, true);
+    const answers = page.getByRole('combobox', { name: 'Recorded choice', exact: true });
+    await expect(answers).toHaveCount(9);
+    for (const choice of await answers.all())
+        await choice.selectOption((await choice.locator('option[value="group"]').count()) ? 'group' : 'yes');
+    const section = (name: RegExp) => page.getByRole('group', { name });
+    await section(/^1\. /).getByLabel('Did the Individual sign?').selectOption('unable');
+    await section(/^1\. /).getByLabel('Reason unable to sign').fill('Physical limitation');
+    await section(/^1\. /).getByLabel('Witness name').fill('Taylor Witness');
+    await section(/^1\. /).getByLabel('Rights reviewed by').fill('James Wilson');
+    await section(/^2\. /).getByLabel('Printed signer name').fill('Jordan Lee');
+    await section(/^2\. /).getByLabel('Signature name shown on paper').fill('Jordan Lee');
+    await section(/^2\. /).getByLabel('Witness name').fill('Taylor Witness');
+    for (const n of [3, 4, 5])
+        await page.getByRole('button', { name: `Same signer as section ${n - 1}`, exact: true }).click();
+    for (const check of await page.getByLabel(/I checked this section/).all())
+        await check.check();
     await page.getByLabel('Signed copy (PDF, PNG, JPEG; up to 4 MB)', { exact: true }).setInputFiles({ name: 'signed-paper.pdf', mimeType: 'application/pdf', buffer: await readFile((await pdf.path())!) });
     await page.getByRole('button', { name: 'File signed packet', exact: true }).click();
     await expect(packets.getByRole('heading', { name: /— filed$/ })).toBeVisible();
     await expect(packets.getByRole('button', { name: 'Download filed signed evidence', exact: true })).toBeVisible();
+    await expect(packets.getByText('unable to sign (Physical limitation)', { exact: false })).toBeVisible();
 });
