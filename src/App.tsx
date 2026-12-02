@@ -1,6 +1,7 @@
 import PublicConsentSigning from "./features/consents/PublicConsentSigning";
 import { centralTodayIso } from "./data/menuRecords";
 import Consents from "./features/consents/Consents";
+import ConsentsWorkspace from "./features/consents/ConsentsWorkspace";
 import { useConsentRegister } from "./features/consents/useConsentRegister";
 import {
   consentRequirementItems,
@@ -1756,7 +1757,7 @@ export default function App() {
                   </section>
                 </>
               )}
-              {page === "Consents" && <Consents />}
+              {page === "Consents" && <ConsentsWorkspace />}
               {page === "Appointments" && (
                 <AppointmentsPage onOpenPerson={openPersonChart} />
               )}
