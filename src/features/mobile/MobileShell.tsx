@@ -51,7 +51,6 @@ import { centralNowHhmm, formatCentralTime } from "./mar";
 import { useTodayTracking } from "./useTodayTracking";
 import { personMedStatus } from "./people";
 import MobileToday from "./MobileToday";
-import MobileComplianceCard from "./MobileComplianceCard";
 import MobileComplianceBand from "./MobileComplianceBand";
 import type { MobileNav } from "./types";
 import MobileMar from "./MobileMar";
@@ -634,17 +633,6 @@ export default function MobileShell({
                 <ChevronDown size={20} aria-hidden="true" />
               </button>
             )}
-            {scopedSite && sites.length <= 1 && (
-              <div className="msh-site-chip" aria-label={`Current home ${scopedSite.name}`}>
-                <span className="msh-row-main">
-                  <strong>{scopedSite.name}</strong>
-                  <small>
-                    {scopedSite.program} · {people.length} Individual
-                    {people.length === 1 ? "" : "s"}
-                  </small>
-                </span>
-              </div>
-            )}
 
             {scopedSite && (
               <MobileToday
@@ -665,16 +653,6 @@ export default function MobileShell({
                       setView("hub");
                     }}
                     onOpenSite={pickSite}
-                  />
-                }
-                complianceCard={
-                  <MobileComplianceCard
-                    session={session}
-                    onOpen={() =>
-                      nav.openMyCompliance
-                        ? nav.openMyCompliance()
-                        : nav.openPage("Employee Hub")
-                    }
                   />
                 }
               />
