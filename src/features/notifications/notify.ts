@@ -38,6 +38,9 @@ export type NotificationType =
   | "med.prn_repeat"
   | "med.order_expiring"
   | "med.order_expired"
+  | "physician_order.due_soon"
+  | "physician_order.overdue"
+  | "physician_order.signature_pending"
   | "documentation.missing_note"
   | "accountability.warning"
   | "accountability.writeup"
@@ -93,6 +96,9 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "med.prn_repeat",
   "med.order_expiring",
   "med.order_expired",
+  "physician_order.due_soon",
+  "physician_order.overdue",
+  "physician_order.signature_pending",
   "documentation.missing_note",
   "accountability.warning",
   "accountability.writeup",
@@ -349,6 +355,9 @@ export const NOTIFICATION_META: Record<
   "screening.overdue": { status: "expired", label: "Health screening overdue" },
   "hr.open_shift_denied": { status: "expired", label: "Open shift not approved" },
   "delegation.review_ready": { status: "pending", label: "Delegation ready for review" },
+  "physician_order.due_soon": { status: "expiring", label: "Physician orders due soon" },
+  "physician_order.overdue": { status: "expired", label: "Physician orders overdue" },
+  "physician_order.signature_pending": { status: "late", label: "Signed physician orders not back" },
   "delegation.published": { status: "pending", label: "Delegation training published" },
   "delegation.ack_overdue": { status: "late", label: "Delegation acknowledgment overdue" },
 };

@@ -1,5 +1,5 @@
 import type { PacketDetail } from "../data/types";
-import { stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { stampRecordMark, startBrandedDoc, PDF_IMAGE_COMPRESSION } from "./brandHeader";
 import { siteLocationFields, type SiteAddressParts } from "../data/siteAddress";
 
 function formatLongDate(iso: string | null) {
@@ -102,7 +102,7 @@ export function buildAcknowledgmentPdf(
     if (row.signedAt && row.signatureMark && row.signatureMark.startsWith("data:image")) {
       try {
         // Render the ACTUAL adopted signature image (drawn signature mark).
-        doc.addImage(row.signatureMark, "PNG", 230, y - 16, 110, 28);
+        doc.addImage(row.signatureMark, "PNG", 230, y - 16, 110, 28, undefined, PDF_IMAGE_COMPRESSION);
       } catch {
         // Fallback: render name in italic (signature style), not plain text.
         doc.setFont("helvetica", "italic");

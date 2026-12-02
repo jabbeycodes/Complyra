@@ -173,6 +173,11 @@ export interface LocalDatabase {
   documentTrackableItems: import("./documents").TrackableItem[];
   documentAuditLog: LocalDocumentAuditEntry[];
   agencyAiSettings: LocalAgencyAiSettings[];
+  // INTAKE PHASE 1: standing physician order lines activated from documents
+  // or added by a manager. Optional so older saved workspaces still load.
+  physicianOrders?: import("./documents").PhysicianOrderLine[];
+  // INTAKE PHASE 3: annual physician order letters (draft -> signed).
+  physicianOrderRequests?: import("./physicianOrderLetter").PhysicianOrderRequest[];
   // QA-AUDIT (2026-09-14): quarterly program-site QA reviews, their scored
   // items, and per-site audit schedules.
   qaAudits: import("./qaAudit").QaAudit[];

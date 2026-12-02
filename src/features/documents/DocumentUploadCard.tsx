@@ -32,19 +32,7 @@ import {
   type DocumentType,
   type UploadStatus,
 } from "./documents";
-import {
-  bytesToBase64,
-  extractTextFromBytes,
-  readFileBytes,
-  validateUploadFile,
-} from "./extractText";
-
-const POLL_INTERVAL_MS = 2000;
-const POLL_TIMEOUT_MS = 120_000;
-
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
+import { runAiDocumentUpload } from "./aiUpload";
 
 const STEPS: { key: UploadStatus; label: string }[] = [
   { key: "uploading", label: "Uploading" },
@@ -121,22 +109,6 @@ export default function DocumentUploadCard({
 
   const aiDisabled = settings !== null && !settings.aiProcessingEnabled;
 
-  async function pollUntilReady(uploadId: string) {
-    const deadline = Date.now() + POLL_TIMEOUT_MS;
-    for (;;) {
-      await sleep(POLL_INTERVAL_MS);
-      const extraction = await docs.getExtraction(uploadId);
-      const status = extraction?.status;
-      if (status === "ready_for_review") return;
-      if (status === "approved" || status === "rejected") return;
-      if (Date.now() > deadline) {
-        throw new Error(
-          "The extraction is taking longer than expected. It is still running — check the Extraction review queue in a minute.",
-        );
-      }
-    }
-  }
-
   async function handleSubmit() {
     setError("");
     setNote("");
@@ -148,39 +120,13 @@ export default function DocumentUploadCard({
       setError("Choose a PDF or DOCX file to upload.");
       return;
     }
-    const validation = validateUploadFile({
-      name: file.name,
-      size: file.size,
-      type: file.type,
-    });
-    if (!validation.ok) {
-      setError(validation.error);
-      return;
-    }
     try {
-      setPhase("reading");
-      const bytes = await readFileBytes(file);
-      // Client-side extraction: only TEXT leaves the browser for AI.
-      const extracted = await extractTextFromBytes(bytes, validation.kind);
-      if (extracted.truncated) {
-        setNote(
-          `The document text was longer than the processing limit, so only the first ${extracted.text.length.toLocaleString()} characters were sent for AI extraction. The full file is retained in storage.`,
-        );
-      }
-      setPhase("uploading");
-      const { uploadId } = await docs.uploadDocument({
-        individualId,
-        documentType: docType,
-        fileName: file.name,
-        contentType: file.type || "application/octet-stream",
-        fileBytesBase64: bytesToBase64(bytes),
-        extractedText: extracted.text,
-        extractedCharCount: extracted.charCount,
-        textTruncated: extracted.truncated,
-      });
-      setPhase("extracting");
-      await pollUntilReady(uploadId);
-      setPhase("done");
+      const { uploadId, truncatedNote } = await runAiDocumentUpload(
+        docs,
+        { individualId, documentType: docType, file },
+        setPhase,
+      );
+      if (truncatedNote) setNote(truncatedNote);
       onUploaded(uploadId);
     } catch (err) {
       setPhase("error");

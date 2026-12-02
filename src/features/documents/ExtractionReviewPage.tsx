@@ -20,6 +20,11 @@
  * automatically and lands in the delegation review queue (confirmed
  * inline on the item card). No separate draft step is needed.
  */
+import {
+  PHYSICIAN_ORDER_CATEGORIES,
+  PHYSICIAN_ORDER_CATEGORY_LABELS,
+  type PhysicianOrderCategory,
+} from "../../data/documents";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -270,6 +275,11 @@ function TrackableItemCard({
             <CheckCircle2 size={14} color="#1a7f37" /> Training draft created — it is now in the delegation review queue.
           </span>
         )}
+        {item.status === "activated" && ACTIVATED_HANDOFF_COPY[item.kind] && (
+          <span className="doc-hint" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <CheckCircle2 size={14} color="#1a7f37" /> {ACTIVATED_HANDOFF_COPY[item.kind]}
+          </span>
+        )}
       </div>
       {!approved && item.status === "proposed" && (
         <p className="doc-hint" style={{ marginTop: 8 }}>
@@ -279,6 +289,14 @@ function TrackableItemCard({
     </div>
   );
 }
+
+/** Where an activated item landed, shown on its card. */
+const ACTIVATED_HANDOFF_COPY: Partial<Record<TrackableItemKind, string>> = {
+  physician_order:
+    "Added to the Individual's physician orders. Equipment also joins the monthly equipment checks.",
+  diet_order: "Added to the physician orders and the profile's diet field.",
+  isp_goal: "Saved as a draft ISP program. Finish and approve it in ISP setup.",
+};
 
 /* ------------------------------------------------------------------ */
 /* Page                                                                */
@@ -723,6 +741,7 @@ function AddItemForm({
   const docs = useMemo(() => getDocumentsApi(api), [api]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [category, setCategory] = useState<PhysicianOrderCategory>("supply");
 
   async function add() {
     if (!title.trim()) {
@@ -737,6 +756,7 @@ function AddItemForm({
         title: title.trim(),
         detail: detail.trim(),
         dueDate: dueDate || null,
+        category: kind === "physician_order" ? category : undefined,
       });
       onAdded(item);
     } catch (err) {
@@ -756,6 +776,19 @@ function AddItemForm({
           ))}
         </select>
       </label>
+      {kind === "physician_order" && (
+        <label>
+          Order type
+          <select
+            value={category}
+            onChange={(e) => setCategory(e.target.value as PhysicianOrderCategory)}
+          >
+            {PHYSICIAN_ORDER_CATEGORIES.map((c) => (
+              <option key={c} value={c}>{PHYSICIAN_ORDER_CATEGORY_LABELS[c]}</option>
+            ))}
+          </select>
+        </label>
+      )}
       <label>
         Title
         <input value={title} onChange={(e) => setTitle(e.target.value)} />

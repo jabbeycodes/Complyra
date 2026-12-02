@@ -41,6 +41,8 @@ export const TRACKABLE_ITEM_TYPES = [
   "physician_order",
   "missing_signature",
   "other",
+  "isp_goal",
+  "diet_order",
 ] as const;
 export type TrackableItemType = (typeof TRACKABLE_ITEM_TYPES)[number];
 
@@ -73,6 +75,10 @@ export interface PcspOutcome {
   title: string | null;
   description: string | null;
   support_strategies?: string[] | null;
+  /** How often staff track it ("each shift", "daily", "weekly"). */
+  tracking_frequency?: string | null;
+  /** How progress is measured. */
+  measurement?: string | null;
   confidence?: number | null;
 }
 
@@ -90,6 +96,9 @@ export interface PcspTrainingRequirement {
 
 export interface PcspPhysicianOrder {
   description: string | null;
+  category?: PhysicianOrderCategory | null;
+  frequency?: string | null;
+  quantity?: string | null;
   date: string | null;
   confidence?: number | null;
 }
@@ -118,7 +127,13 @@ export interface AnnualPhysicianOrderExtraction {
   individual?: PcspIndividual | null;
   order_date?: string | null;
   expiry_date?: string | null;
-  orders?: { description: string | null; frequency: string | null; confidence?: number | null }[] | null;
+  orders?: {
+    description: string | null;
+    category?: PhysicianOrderCategory | null;
+    quantity?: string | null;
+    frequency: string | null;
+    confidence?: number | null;
+  }[] | null;
   physician?: { name: string | null; signature_present: boolean | null; confidence?: number | null } | null;
 }
 
@@ -357,4 +372,61 @@ export function validateExtraction(
     return { ok: false, errors, value: null };
   }
   return { ok: true, errors: [], value };
+}
+
+// ---------------------------------------------------------------------------
+// Standing physician order list (individual_physician_orders)
+// ---------------------------------------------------------------------------
+
+export const PHYSICIAN_ORDER_CATEGORIES = [
+  "supply",
+  "equipment",
+  "diet",
+  "clinical",
+  "other",
+] as const;
+export type PhysicianOrderCategory = (typeof PHYSICIAN_ORDER_CATEGORIES)[number];
+
+export const PHYSICIAN_ORDER_CATEGORY_LABELS: Record<PhysicianOrderCategory, string> = {
+  supply: "Supplies",
+  equipment: "Equipment",
+  diet: "Diet",
+  clinical: "Clinical",
+  other: "Other",
+};
+
+/** Lenient read of a category the AI or a reviewer wrote. */
+export function normalizeOrderCategory(value: unknown): PhysicianOrderCategory {
+  const v = String(value ?? "").trim().toLowerCase();
+  if (v === "supplies") return "supply";
+  if (v === "dme") return "equipment";
+  return (PHYSICIAN_ORDER_CATEGORIES as readonly string[]).includes(v)
+    ? (v as PhysicianOrderCategory)
+    : "other";
+}
+
+export interface PhysicianOrderLine {
+  id: string;
+  agencyId: string;
+  individualId: string;
+  category: PhysicianOrderCategory;
+  description: string;
+  frequency: string | null;
+  quantity: string | null;
+  source: "pcsp" | "annual_order" | "manual";
+  sourceItemId: string | null;
+  adaptiveEquipmentId: string | null;
+  status: "active" | "discontinued";
+  lastSignedOn: string | null;
+  discontinuedOn: string | null;
+  discontinuedReason: string | null;
+  createdAt: string;
+}
+
+export interface AddPhysicianOrderInput {
+  individualId: string;
+  category: PhysicianOrderCategory;
+  description: string;
+  frequency?: string | null;
+  quantity?: string | null;
 }

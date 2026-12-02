@@ -8959,3 +8959,121 @@ button.qa-row:hover {
 .doc-key-dot.set {
   background: var(--color-h-166534);
 }
+
+/* Intake Phase 1: standing physician orders inside the renewal card. */
+.physician-order-lines {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 4px;
+}
+.physician-order-group h5 {
+  margin: 4px 0;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.physician-order-group ul,
+.physician-order-lines details ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.physician-order-group li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* Intake Phase 3: physician order renewal letter. */
+.physician-order-letter {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-line);
+}
+.letter-editor fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0 0 12px;
+  display: grid;
+  gap: 8px;
+}
+.letter-editor legend {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.letter-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.letter-item-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.6fr) minmax(0, 1fr) auto;
+  grid-template-areas:
+    "desc desc desc remove"
+    "cat qty freq .";
+  gap: 6px;
+  align-items: center;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--color-line);
+}
+.letter-item-row .letter-item-desc { grid-area: desc; }
+.letter-item-row .letter-item-cat { grid-area: cat; }
+.letter-item-row .letter-item-qty { grid-area: qty; }
+.letter-item-row .letter-item-freq { grid-area: freq; }
+.letter-item-row .letter-item-remove { grid-area: remove; }
+.letter-editor label.letter-check {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+@media (max-width: 720px) {
+  .letter-row-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Intake Phase 2: "Extract requirements with AI" option on Add an individual. */
+.form-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 4px 0;
+}
+.form-check input {
+  margin-top: 3px;
+}
+.form-check > span {
+  display: grid;
+  gap: 2px;
+}
+
+/* Intake Phase 2: intake status line on the chart Overview. */
+.intake-status {
+  list-style: none;
+  margin: 4px 0 10px;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.intake-chip {
+  font-size: 0.85rem;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--color-line);
+}
+.intake-chip.action {
+  font-weight: 600;
+}
+.intake-chip.missing {
+  color: var(--color-muted, inherit);
+  border-style: dashed;
+}

@@ -44,6 +44,8 @@ export interface PacketPdfDocument {
     y: number,
     w: number,
     h: number,
+    alias?: string,
+    compression?: 'NONE' | 'FAST' | 'MEDIUM' | 'SLOW',
   ): unknown;
   getImageProperties(data: string): { width: number; height: number };
   addPage(): unknown;
@@ -130,6 +132,8 @@ export class PacketLayout {
         const props = doc.getImageProperties(data);
         if (props.width > 0 && props.height > 0) {
           const w = height * (props.width / props.height);
+          // Image-only flate compression + one shared embed: without it
+          // jsPDF writes the lockup's raw pixels (~3.4 MB per packet).
           doc.addImage(
             data,
             imageFormatFor(data),
@@ -137,6 +141,8 @@ export class PacketLayout {
             top,
             w,
             height,
+            'complyrer-lockup',
+            'FAST',
           );
           return;
         }
@@ -167,7 +173,7 @@ export class PacketLayout {
           const maxH = 15;
           const w = Math.min(maxW, maxH * (props.width / props.height));
           const h = w * (props.height / props.width);
-          doc.addImage(logo, imageFormatFor(logo), MARGIN, 11, w, h);
+          doc.addImage(logo, imageFormatFor(logo), MARGIN, 11, w, h, undefined, 'FAST');
           nameX = MARGIN + w + 5;
         }
       } catch {

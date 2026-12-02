@@ -81,6 +81,8 @@ import {
 import { MED_ADMIN_CLEARANCE_MESSAGE } from "../data/medClearance";
 import { useMedAdminLock } from "./medAdminLock";
 import AssignedDocsPanel from "./AssignedDocsPanel";
+import PhysicianOrdersList from "./medicationOrders/PhysicianOrdersList";
+import IntakeStatus from "./documents/IntakeStatus";
 import { generateConsultationPacket } from "./appointments/generateConsultationPacket";
 import ChartOverview from "./ChartOverview";
 import HealthCard from "./HealthCard";
@@ -137,11 +139,14 @@ export default function IndividualChart({
   individualId,
   onBack,
   onOpenMessageThread,
+  onOpenExtraction,
   initialSection,
 }: {
   individualId: string;
   onBack: () => void;
   onOpenMessageThread?: (threadId: string) => void;
+  /** Intake Phase 2: open Extraction review on an upload (from the intake line). */
+  onOpenExtraction?: (uploadId: string) => void;
   /** Wave 6 item 2: deep-link to a chart section (e.g. "chart-meds" from
    * the mobile Med count row). Consumed once the chart body renders;
    * ignored when the section is not rendered for this session. */
@@ -519,6 +524,13 @@ export default function IndividualChart({
             api.updateIndividualDiagnosis(chartPerson.id, diagnosis).then(() => undefined)
           }
           onPrintProfile={printProfile}
+          intakeSlot={
+            <IntakeStatus
+              individualId={chartPerson.id}
+              providerContacts={profile.providerContacts}
+              onOpenExtraction={onOpenExtraction}
+            />
+          }
           run={run}
         />
       )}
@@ -650,6 +662,9 @@ export default function IndividualChart({
                   {countdownLabel(row.nextDueOn)} · Next due {formatDate(row.nextDueOn)}
                   {row.lastDocumentTitle ? ` · ${row.lastDocumentTitle}` : ""}
                 </p>
+                {row.kind === "physician_orders" && (
+                  <PhysicianOrdersList individualId={row.individualId} renewalId={row.id} />
+                )}
                 {row.files.map((file) => (
                   <div key={file.id} className="chart-actions">
                     <span>

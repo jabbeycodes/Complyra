@@ -41,6 +41,11 @@ export function auditSourceRecords(data: CommandCenterData): AuditSourceRecord[]
     if(!person)continue;
     add('rights-renewal',r.id,`Rights packet — ${person.name}`,person.siteId,[['Individual',person.name],['Status',r.status],['Packet date',r.packetOn],['Expected signer',r.signerName],['Signed',r.signedAt],['Filed',r.filedAt],['Evidence file',r.evidenceName]],false);
   }
+  for(const r of data.physicianOrderLetters??[]) {
+    const person=data.individuals.find(row=>row.id===r.individualId);
+    if(!person)continue;
+    add('physician-letter',r.id,`Physician order letter — ${person.name}`,person.siteId,[['Individual',person.name],['Site',person.site],['Status','Awaiting physician signature'],['Printed',r.printedOn],['Follow up by',r.followUpOn]],false);
+  }
   return result;
 }
 

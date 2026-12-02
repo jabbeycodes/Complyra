@@ -2,6 +2,17 @@ import { jsPDF } from "jspdf";
 import { imageFormatFromDataUrl } from "../data/branding";
 import { COMPLYRER_LOCKUP_PNG_DATA_URL } from "../brand/complyrerLockup";
 
+/**
+ * jsPDF decodes a PNG to raw pixels and, by default, writes them to the
+ * file uncompressed: the 1643x512 lockup alone made every branded PDF
+ * ~3.4 MB, too big to fax or email. Flate-compressing just the image
+ * stream ("FAST") brings a one-page document to ~60 KB while text streams
+ * stay uncompressed (tests read them). The alias embeds the image once no
+ * matter how many pages draw it.
+ */
+export const PDF_IMAGE_COMPRESSION = "FAST" as const;
+const LOCKUP_ALIAS = "complyrer-lockup";
+
 export type ReportBrand = {
   agencyName: string;
   logoDataUrl?: string | null;
@@ -25,7 +36,16 @@ function drawComplyrerLockup(
     if (props.width <= 0 || props.height <= 0) return false;
     const width = (height * props.width) / props.height;
     const right = doc.internal.pageSize.getWidth() - margin;
-    doc.addImage(COMPLYRER_LOCKUP_PNG_DATA_URL, "PNG", right - width, top, width, height);
+    doc.addImage(
+      COMPLYRER_LOCKUP_PNG_DATA_URL,
+      "PNG",
+      right - width,
+      top,
+      width,
+      height,
+      LOCKUP_ALIAS,
+      PDF_IMAGE_COMPRESSION,
+    );
     return true;
   } catch {
     return false;
@@ -63,7 +83,16 @@ export function drawBrandHeader(
   const logo = brand.logoDataUrl;
   if (logo) {
     try {
-      doc.addImage(logo, imageFormatFromDataUrl(logo), margin, y - 8, 40, 40);
+      doc.addImage(
+        logo,
+        imageFormatFromDataUrl(logo),
+        margin,
+        y - 8,
+        40,
+        40,
+        undefined,
+        PDF_IMAGE_COMPRESSION,
+      );
       doc.setFont("helvetica", "bold");
       doc.setFontSize(13);
       doc.setTextColor(36, 30, 24);

@@ -788,6 +788,32 @@ export default function App() {
   // also hold documents.review. Upload-only roles (house managers) stay on
   // the upload card's ready state with a toast; the review page is gated
   // on documents.review, so navigate() would refuse them anyway.
+  // Intake Phase 2: after Add an individual, a finished AI extraction goes
+  // straight to review (same hand-off as Document upload); otherwise the
+  // chart opens, with the reason when extraction did not finish.
+  function finishIntake(
+    name: string,
+    siteName: string,
+    followUp?: import("./features/AddIndividualForm").IntakeFollowUp,
+  ) {
+    if (followUp?.uploadId && session && canReviewDocuments(session)) {
+      notify(`Individual added to ${siteName}. Review the extracted requirements.`);
+      handleDocumentUploaded(followUp.uploadId);
+      return;
+    }
+    if (followUp?.uploadId) {
+      openPersonChart(name);
+      notify(`Individual added to ${siteName}. The extracted requirements are waiting for a program manager's review.`);
+      return;
+    }
+    openPersonChart(name);
+    notify(
+      followUp?.aiError
+        ? `Individual added to ${siteName}. AI extraction did not finish: ${followUp.aiError}`
+        : `Individual added to ${siteName}.`,
+    );
+  }
+
   function handleDocumentUploaded(uploadId: string) {
     setExtractionUploadId(uploadId);
     if (session && canReviewDocuments(session)) {
@@ -1574,10 +1600,9 @@ export default function App() {
                   />
                   <section className="panel intake-panel">
                     <AddIndividualForm
-                      onCreated={(name, _uploaded, siteName) => {
+                      onCreated={(name, _uploaded, siteName, followUp) => {
                         revealCreatedSite(siteName);
-                        openPersonChart(name);
-                        notify(`Individual added to ${siteName}.`);
+                        finishIntake(name, siteName, followUp);
                       }}
                     />
                   </section>
@@ -1598,6 +1623,7 @@ export default function App() {
                     setMessageFocus(threadId);
                     navigate("Messages");
                   }}
+                  onOpenExtraction={handleDocumentUploaded}
                 />
               )}
               {page === "Site detail" && detailSiteId && (
@@ -2756,16 +2782,16 @@ export default function App() {
                 ? sites.find((row) => row.name === site)?.id ?? null
                 : null)
             }
-            onCreated={(name, uploaded, siteName) => {
+            onCreated={(name, uploaded, siteName, followUp) => {
               setAddPersonSiteId(null);
               setModal(null);
               revealCreatedSite(siteName);
-              openPersonChart(name);
-              notify(
-                uploaded
-                  ? `Individual added to ${siteName}. The PCSP is in Review queue.`
-                  : `Individual added to ${siteName}.`,
-              );
+              if (!followUp && uploaded) {
+                openPersonChart(name);
+                notify(`Individual added to ${siteName}. The PCSP is in Review queue.`);
+                return;
+              }
+              finishIntake(name, siteName, followUp);
             }}
           />
         </Modal>

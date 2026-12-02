@@ -33,6 +33,7 @@
 import type { SessionUser } from "../../data/types";
 import { can } from "../../data/status";
 import type { PermissionKey } from "../../data/permissions";
+import type { PhysicianOrderCategory } from "../../data/documents";
 
 /** Owned by the backend workstream; referenced by string until merged. */
 const DOCUMENTS_REVIEW = "documents.review" as PermissionKey;
@@ -137,11 +138,15 @@ export type TrackableItemKind =
   | "physician_order"
   | "training_requirement"
   | "deadline"
+  | "isp_goal"
+  | "diet_order"
   | "review_task";
 
 export const TRACKABLE_ITEM_KIND_LABELS: Record<TrackableItemKind, string> = {
   protocol_needs_delegation: "Protocol — needs delegation",
   physician_order: "Physician order",
+  isp_goal: "ISP goal",
+  diet_order: "Diet order",
   training_requirement: "Training requirement",
   deadline: "Deadline",
   review_task: "Review task",
@@ -408,6 +413,24 @@ export interface AddTrackableItemInput {
   title: string;
   detail: string;
   dueDate: string | null;
+  /** Physician orders only: where the order lands on the chart. */
+  category?: PhysicianOrderCategory;
+}
+
+/** Kinds whose activation reads `detail.description` (orders, diet, goals). */
+const DESCRIBED_KINDS: TrackableItemKind[] = ["physician_order", "diet_order", "isp_goal"];
+
+/** Manual-add detail: prose becomes `description` for the kinds whose
+ * activation reads it, and a chosen order category rides along. */
+export function manualItemDetail(input: AddTrackableItemInput): Record<string, unknown> {
+  let detail = stringToDetail(input.detail);
+  if (DESCRIBED_KINDS.includes(input.kind) && typeof detail.text === "string" && Object.keys(detail).length === 1) {
+    detail = { description: detail.text };
+  }
+  if (input.kind === "physician_order" && input.category) {
+    detail = { ...detail, category: input.category };
+  }
+  return detail;
 }
 
 export interface VerifyAiServiceAccountResult {
@@ -501,6 +524,10 @@ function mapItemTypeToKind(itemType: TrackableItemType): TrackableItemKind {
       return "training_requirement";
     case "deadline":
       return "deadline";
+    case "isp_goal":
+      return "isp_goal";
+    case "diet_order":
+      return "diet_order";
     case "missing_signature":
     case "other":
       return "review_task";
@@ -517,6 +544,10 @@ function mapKindToItemType(kind: TrackableItemKind): TrackableItemType {
       return "training_requirement";
     case "deadline":
       return "deadline";
+    case "isp_goal":
+      return "isp_goal";
+    case "diet_order":
+      return "diet_order";
     case "review_task":
       return "other";
   }
@@ -922,7 +953,7 @@ export function getDocumentsApi(
         extractionId,
         itemType: mapKindToItemType(input.kind),
         title: input.title,
-        detail: stringToDetail(input.detail),
+        detail: manualItemDetail(input),
         dueDate: input.dueDate,
       });
       const upload = await findUpload(uploadId);

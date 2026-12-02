@@ -19,8 +19,23 @@ import type {
   PcspExtraction,
   TrackableItem,
   TrackableItemType,
+  AddPhysicianOrderInput,
+  PhysicianOrderCategory,
+  PhysicianOrderLine,
 } from "./documents";
 import {
+  itemsToRow,
+  mapLetterItems,
+  mapLetterPhysician,
+  mapLetterText,
+  type LetterText,
+  type PhysicianOrderRequest,
+  type SaveOrderRequestInput,
+  type OpenPhysicianOrderLetter,
+} from "./physicianOrderLetter";
+import {
+  normalizeOrderCategory,
+  PHYSICIAN_ORDER_CATEGORIES,
   canTransitionTrackableItem,
   canTransitionUpload,
   DOCUMENT_DIGITAL_MARK,
@@ -292,6 +307,7 @@ import {
   canSignAsDelegatingRn,
   canToggleDelegation,
   canUploadRenewal,
+  addMonths,
   defaultRenewals,
   emptyProfile,
   nextAllergiesStamp,
@@ -444,7 +460,7 @@ import {
   type AccountabilityDueItem,
   type AccountabilityShift,
 } from "./shiftAccountability";
-import { operatingRulesFrom } from "./rules";
+import { operatingRulesFrom, reminderBand } from "./rules";
 import { LocalRulesStore } from "./rulesStore";
 import {
   daysRemaining,
@@ -1929,6 +1945,33 @@ export interface ComplyraApi {
    * assignment → training draft); other types just become "activated".
    */
   activateTrackableItem(itemId: string): Promise<TrackableItem>;
+  /** The Individual's standing physician orders (anyone who can read the chart). */
+  listPhysicianOrders(individualId: string): Promise<PhysicianOrderLine[]>;
+  /** Add an order the documents missed (documents.review). */
+  addPhysicianOrder(input: AddPhysicianOrderInput): Promise<PhysicianOrderLine>;
+  /** Stop an order; an equipment order also stops its monthly check (documents.review). */
+  discontinuePhysicianOrder(orderId: string, reason?: string): Promise<PhysicianOrderLine>;
+  /** Order letters for an Individual, newest first. */
+  listPhysicianOrderRequests(individualId: string): Promise<PhysicianOrderRequest[]>;
+  /** Wording of the agency's most recent letter, to pre-fill a new one. */
+  latestPhysicianOrderLetterText(): Promise<LetterText | null>;
+  /** Create or update an open letter; editing a printed letter returns it to draft (documents.review). */
+  savePhysicianOrderRequest(input: SaveOrderRequestInput): Promise<PhysicianOrderRequest>;
+  /** The letter was printed for the physician: it now awaits signature (documents.review). */
+  markPhysicianOrderRequestPrinted(requestId: string): Promise<PhysicianOrderRequest>;
+  /**
+   * The signed copy came back. Call AFTER filing the scan on the renewal
+   * (uploadRenewalEvidence, mode "renewal"): closes the letter and puts every
+   * printed line on the standing order list with its signed date (documents.review).
+   */
+  recordPhysicianOrderSigned(requestId: string, signedOn: string, signedBy?: string): Promise<PhysicianOrderRequest>;
+  /** Abandon an open letter (documents.review). */
+  voidPhysicianOrderRequest(requestId: string): Promise<PhysicianOrderRequest>;
+  /**
+   * Printed letters still awaiting the physician's signature, across the
+   * Individuals the user can read, with the agency's follow-up date (Audit Me).
+   */
+  listOpenPhysicianOrderLetters(): Promise<OpenPhysicianOrderLetter[]>;
   /** Retire an upload that should never be tracked (documents.review). */
   rejectDocumentUpload(uploadId: string, reason?: string): Promise<void>;
   /** Per-agency AI settings read (any agency member; carries no secrets). */
@@ -2503,6 +2546,111 @@ function ensureDocumentCollections(store: MemoryStore) {
   db.documentTrackableItems = db.documentTrackableItems ?? [];
   db.documentAuditLog = db.documentAuditLog ?? [];
   db.agencyAiSettings = db.agencyAiSettings ?? [];
+  db.physicianOrders = db.physicianOrders ?? [];
+  db.physicianOrderRequests = db.physicianOrderRequests ?? [];
+}
+
+/** Parity with private.upsert_physician_order(): one ACTIVE line per
+ * wording per Individual; equipment also joins the monthly checks. */
+function upsertLocalPhysicianOrder(
+  store: MemoryStore,
+  input: {
+    agencyId: string;
+    individualId: string;
+    category: unknown;
+    description: string;
+    frequency?: unknown;
+    quantity?: unknown;
+    source: PhysicianOrderLine["source"];
+    sourceItemId: string | null;
+    signedOn: string | null;
+  },
+): PhysicianOrderLine {
+  const db = store.db;
+  db.physicianOrders = db.physicianOrders ?? [];
+  const description = input.description.trim().slice(0, 500);
+  if (!description) throw new Error("An order needs a description.");
+  const category = normalizeOrderCategory(input.category);
+  const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 200) : null);
+  let row = db.physicianOrders.find(
+    (o) =>
+      o.individualId === input.individualId &&
+      o.agencyId === input.agencyId &&
+      o.status === "active" &&
+      o.description.trim().toLowerCase() === description.toLowerCase(),
+  );
+  if (row) {
+    if (category !== "other") row.category = category;
+    row.frequency = text(input.frequency) ?? row.frequency;
+    row.quantity = text(input.quantity) ?? row.quantity;
+    row.sourceItemId = input.sourceItemId ?? row.sourceItemId;
+    if (input.signedOn && (!row.lastSignedOn || input.signedOn > row.lastSignedOn)) {
+      row.lastSignedOn = input.signedOn;
+    }
+  } else {
+    row = {
+      id: crypto.randomUUID(),
+      agencyId: input.agencyId,
+      individualId: input.individualId,
+      category,
+      description,
+      frequency: text(input.frequency),
+      quantity: text(input.quantity),
+      source: input.source,
+      sourceItemId: input.sourceItemId,
+      adaptiveEquipmentId: null,
+      status: "active",
+      lastSignedOn: input.signedOn,
+      discontinuedOn: null,
+      discontinuedReason: null,
+      createdAt: new Date().toISOString(),
+    };
+    db.physicianOrders.push(row);
+  }
+  if (row.category === "equipment" && !row.adaptiveEquipmentId) {
+    db.adaptiveEquipment = db.adaptiveEquipment ?? [];
+    let equipment = db.adaptiveEquipment.find(
+      (e) =>
+        e.individualId === input.individualId &&
+        e.agencyId === input.agencyId &&
+        e.name.trim().toLowerCase() === row!.description.toLowerCase(),
+    );
+    if (equipment) {
+      equipment.active = true;
+    } else {
+      equipment = {
+        id: crypto.randomUUID(),
+        agencyId: input.agencyId,
+        individualId: input.individualId,
+        name: row.description,
+        source: input.source === "manual" ? "manual" : "pcsp",
+        active: true,
+      };
+      db.adaptiveEquipment.push(equipment);
+    }
+    row.adaptiveEquipmentId = equipment.id;
+  }
+  return row;
+}
+
+/** "Sep 12, 2026" — the same wording as to_char(date, 'Mon FMDD, YYYY') in SQL notices. */
+function noticeDate(iso: string): string {
+  return new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", {
+    timeZone: "UTC",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+/** Whole days from `fromIso` to `toIso` (both YYYY-MM-DD). */
+function daysBetweenIso(fromIso: string, toIso: string): number {
+  const at = (iso: string) => Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10)));
+  return Math.round((at(toIso) - at(fromIso)) / 86400000);
+}
+
+function isoDateOrNull(value: unknown): string | null {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 10) : null;
 }
 
 function logDocumentAudit(
@@ -2546,6 +2694,8 @@ function simulatedPcspFixture(
           "Staff assist with transportation scheduling.",
           "Staff support social interaction at events.",
         ],
+        tracking_frequency: "Weekly",
+        measurement: "Number of community activities attended",
         confidence: 0.85,
       },
     ],
@@ -2559,7 +2709,10 @@ function simulatedPcspFixture(
       { topic: "Seizure protocol", due_date: "2026-10-14", confidence: 0.7 },
       { topic: "CPR", due_date: null, confidence: 0.55 },
     ],
-    physician_orders: [],
+    physician_orders: [
+      { description: "Wheelchair", category: "equipment", frequency: null, quantity: null, date: null, confidence: 0.8 },
+      { description: "Vinyl gloves", category: "supply", frequency: "As needed", quantity: null, date: null, confidence: 0.8 },
+    ],
     signatures: [
       { role: "PM", name: individualName, signed: true, date: "2026-09-14" },
       { role: "RN", name: null, signed: false, date: null },
@@ -2636,6 +2789,39 @@ function simulatedItemsFor(
       },
       null,
       p.confidence ?? null,
+    );
+  }
+  // Mirrors toTrackableItems() in the extract-pcsp edge function.
+  const orderType = (o: { category?: string | null }): TrackableItemType =>
+    o.category === "diet" ? "diet_order" : "physician_order";
+  for (const o of extraction.physician_orders ?? []) {
+    if (!o?.description) continue;
+    push(orderType(o), o.description.slice(0, 160), { ...o }, null, o.confidence ?? null);
+  }
+  const hasDietOrder = (extraction.physician_orders ?? []).some((o) => orderType(o) === "diet_order");
+  if (extraction.dietary?.description && !hasDietOrder) {
+    push(
+      "diet_order",
+      `Diet: ${extraction.dietary.description.slice(0, 150)}`,
+      { description: extraction.dietary.description, category: "diet" },
+      null,
+      extraction.dietary.confidence ?? null,
+    );
+  }
+  for (const o of extraction.outcomes ?? []) {
+    const title = (o?.title ?? "").trim();
+    if (!title) continue;
+    push(
+      "isp_goal",
+      title.slice(0, 160),
+      {
+        description: o.description ?? null,
+        support_strategies: o.support_strategies ?? null,
+        tracking_frequency: o.tracking_frequency ?? null,
+        measurement: o.measurement ?? null,
+      },
+      null,
+      o.confidence ?? null,
     );
   }
   for (const s of extraction.signatures ?? []) {
@@ -4077,6 +4263,7 @@ export class LocalApi implements ComplyraApi {
     const medClearSiteIds = await this.sweepOperatingReminders();
     await this.sweepConsentAlerts();
     if (canViewCare(session.roleKey)) await this.sweepCareScreening();
+    await this.sweepPhysicianOrderReminders();
     return (this.store.db.notifications ?? []).filter(row => !row.type.startsWith('consent.') || canManageConsents(session.roleKey))
       // Wave 7M: an "Unmarked medication" row retires once the sweep in
       // this same call verified the site has no overdue unmarked dose.
@@ -16367,12 +16554,53 @@ export class LocalApi implements ComplyraApi {
       throw new Error("Internal error: invalid upload transition.");
     }
     upload.status = "approved";
+    // Parity with approve_extraction(): a reviewed, SIGNED annual physician
+    // order restarts the 12-month physician-orders renewal.
+    let renewalId: string | null = null;
+    if (upload.documentType === "annual_physician_order") {
+      const data = (extraction.extractedData ?? {}) as import("./documents").AnnualPhysicianOrderExtraction;
+      const signed = data.physician?.signature_present !== false;
+      if (signed) {
+        const today = centralTodayIso();
+        const orderOn = isoDateOrNull(data.order_date);
+        const signedOn = orderOn && orderOn < today ? orderOn : today;
+        const expiresOn = isoDateOrNull(data.expiry_date);
+        db.clinicalRenewals = db.clinicalRenewals ?? [];
+        let renewal = db.clinicalRenewals.find(
+          (r) =>
+            r.individualId === upload.individualId &&
+            r.agencyId === upload.agencyId &&
+            r.kind === "physician_orders",
+        );
+        if (!renewal) {
+          renewal = {
+            id: `${upload.individualId}-physician_orders`,
+            agencyId: upload.agencyId,
+            individualId: upload.individualId,
+            kind: "physician_orders",
+            title: "Physician orders / equipment",
+            intervalMonths: 12,
+            lastUploadedOn: null,
+            nextDueOn: signedOn,
+            lastDocumentTitle: null,
+            lastEvidenceKind: null,
+            fileId: null,
+          };
+          db.clinicalRenewals.push(renewal);
+        }
+        renewal.lastUploadedOn = signedOn;
+        renewal.nextDueOn = expiresOn ?? addMonths(signedOn, renewal.intervalMonths);
+        renewal.lastDocumentTitle = upload.originalFilename.slice(0, 200);
+        renewal.lastEvidenceKind = "physician_orders";
+        renewalId = renewal.id;
+      }
+    }
     logDocumentAudit(this.store, {
       agencyId: session.agencyId,
       uploadId: upload.id,
       actor: session.userId,
       action: "extraction_approved",
-      detail: { item_count: count },
+      detail: { item_count: count, renewal_id: renewalId },
     });
     // Reviewers at the site get a bell notification: items are now eligible
     // for one-by-one activation (staff still see nothing until activation).
@@ -16542,6 +16770,114 @@ export class LocalApi implements ComplyraApi {
       };
     }
 
+    // Parity with activate_trackable_item(): orders, diet and goals land on
+    // the chart systems that own them.
+    if (
+      (item.itemType === "physician_order" || item.itemType === "diet_order") &&
+      upload &&
+      individual
+    ) {
+      const fromAnnualOrder = upload.documentType === "annual_physician_order";
+      let signedOn: string | null = null;
+      if (fromAnnualOrder) {
+        const today = centralTodayIso();
+        const orderOn = isoDateOrNull(
+          (extraction?.extractedData as { order_date?: unknown } | undefined)?.order_date,
+        );
+        signedOn = orderOn && orderOn < today ? orderOn : today;
+      }
+      const description =
+        (typeof item.detail.description === "string" && item.detail.description.trim()) ||
+        item.title.trim();
+      const isDiet = item.itemType === "diet_order";
+      const order = upsertLocalPhysicianOrder(this.store, {
+        agencyId: session.agencyId,
+        individualId: individual.id,
+        category: isDiet ? "diet" : item.detail.category,
+        description,
+        frequency: isDiet ? null : item.detail.frequency,
+        quantity: isDiet ? null : item.detail.quantity,
+        source: fromAnnualOrder ? "annual_order" : "pcsp",
+        sourceItemId: item.id,
+        signedOn: isDiet ? null : signedOn,
+      });
+      item.detail = { ...item.detail, physician_order_id: order.id };
+      if (isDiet && individual.profile) {
+        const diet = order.description;
+        const existing = individual.profile.specializedDiet ?? "";
+        if (!existing.toLowerCase().includes(diet.toLowerCase())) {
+          individual.profile = {
+            ...individual.profile,
+            specializedDiet: existing.trim() ? `${existing.trim()}; ${diet}` : diet,
+          };
+        }
+      }
+    }
+
+    if (item.itemType === "isp_goal" && individual) {
+      const plan = (extraction?.extractedData as PcspExtraction | undefined)?.plan;
+      const today = centralTodayIso();
+      const effectiveOn = isoDateOrNull(plan?.effective_date) ?? today;
+      let expiresOn = isoDateOrNull(plan?.expiry_date);
+      if (!expiresOn || expiresOn < effectiveOn) {
+        const end = new Date(`${addMonths(effectiveOn, 12)}T00:00:00Z`);
+        end.setUTCDate(end.getUTCDate() - 1);
+        expiresOn = end.toISOString().slice(0, 10);
+      }
+      const frequency =
+        typeof item.detail.tracking_frequency === "string"
+          ? item.detail.tracking_frequency.trim().slice(0, 4000)
+          : "";
+      const schedule: IspProgram["schedule"] = /(per|each|every) shift/i.test(frequency)
+        ? "per_shift"
+        : /(daily|per day|each day|every day)/i.test(frequency)
+          ? "per_day"
+          : frequency
+            ? "custom"
+            : "per_shift";
+      const planYear = effectiveOn.slice(0, 4);
+      const name = item.title.trim().slice(0, 200);
+      let program = db.ispPrograms.find(
+        (p) =>
+          p.individualId === individual.id &&
+          p.agencyId === session.agencyId &&
+          p.status !== "superseded" &&
+          p.planYear === planYear &&
+          p.name.trim().toLowerCase() === name.toLowerCase(),
+      );
+      if (!program) {
+        const method = db.ispScoringMethods.find((m) => m.agencyId === session.agencyId);
+        const now = new Date().toISOString();
+        program = {
+          id: `isp-${crypto.randomUUID().slice(0, 8)}`,
+          agencyId: session.agencyId,
+          individualId: individual.id,
+          planYear,
+          name,
+          effectiveOn,
+          expiresOn,
+          schedule,
+          maxEntriesPerDay: 1,
+          scoringMethodId: method?.id ?? "",
+          goalService:
+            typeof item.detail.description === "string" ? item.detail.description.slice(0, 4000) : "",
+          completionCriteria:
+            typeof item.detail.measurement === "string" ? item.detail.measurement.slice(0, 4000) : "",
+          scheduleComment: frequency,
+          status: "draft",
+          approvedBy: "",
+          approvedByName: "",
+          approvedAt: "",
+          createdBy: session.userId,
+          createdByName: session.fullName,
+          createdAt: now,
+          updatedAt: now,
+        };
+        db.ispPrograms.unshift(program);
+      }
+      item.detail = { ...item.detail, isp_program_id: program.id };
+    }
+
     item.status = "activated";
     logDocumentAudit(this.store, {
       agencyId: session.agencyId,
@@ -16553,6 +16889,9 @@ export class LocalApi implements ComplyraApi {
         item_type: item.itemType,
         delegation_assignment_id:
           (item.detail.delegation_assignment_id as string | undefined) ?? null,
+        physician_order_id:
+          (item.detail.physician_order_id as string | undefined) ?? null,
+        isp_program_id: (item.detail.isp_program_id as string | undefined) ?? null,
       },
     });
     // The item is now tracked: reviewers at the site get a bell notification.
@@ -16579,6 +16918,346 @@ export class LocalApi implements ComplyraApi {
     }
     await persistMeta(this.store);
     return item;
+  }
+
+  async listPhysicianOrders(individualId: string): Promise<PhysicianOrderLine[]> {
+    const session = assertSession(this.store);
+    accessibleIndividual(this.store, session, individualId);
+    ensureDocumentCollections(this.store);
+    return this.store.db.physicianOrders!
+      .filter((o) => o.agencyId === session.agencyId && o.individualId === individualId)
+      .map((o) => ({ ...o }));
+  }
+
+  async addPhysicianOrder(input: AddPhysicianOrderInput): Promise<PhysicianOrderLine> {
+    const session = assertSession(this.store);
+    assertCan(session, "documents.review");
+    accessibleIndividual(this.store, session, input.individualId);
+    ensureDocumentCollections(this.store);
+    if (!(PHYSICIAN_ORDER_CATEGORIES as readonly string[]).includes(input.category)) {
+      throw new Error("Choose supply, equipment, diet, clinical, or other.");
+    }
+    const row = upsertLocalPhysicianOrder(this.store, {
+      agencyId: session.agencyId,
+      individualId: input.individualId,
+      category: input.category satisfies PhysicianOrderCategory,
+      description: input.description,
+      frequency: input.frequency,
+      quantity: input.quantity,
+      source: "manual",
+      sourceItemId: null,
+      signedOn: null,
+    });
+    logDocumentAudit(this.store, {
+      agencyId: session.agencyId,
+      uploadId: null,
+      actor: session.userId,
+      action: "physician_order_added",
+      detail: { order_id: row.id, individual_id: row.individualId, category: row.category, description: row.description },
+    });
+    await persistMeta(this.store);
+    return { ...row };
+  }
+
+  async discontinuePhysicianOrder(orderId: string, reason?: string): Promise<PhysicianOrderLine> {
+    const session = assertSession(this.store);
+    assertCan(session, "documents.review");
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    const row = db.physicianOrders!.find((o) => o.id === orderId && o.agencyId === session.agencyId);
+    if (!row) throw new Error("Order not found.");
+    accessibleIndividual(this.store, session, row.individualId);
+    if (row.status !== "active") throw new Error("This order is already discontinued.");
+    row.status = "discontinued";
+    row.discontinuedOn = centralTodayIso();
+    row.discontinuedReason = reason?.trim().slice(0, 500) || null;
+    if (
+      row.adaptiveEquipmentId &&
+      !db.physicianOrders!.some((o) => o.adaptiveEquipmentId === row.adaptiveEquipmentId && o.status === "active")
+    ) {
+      const equipment = db.adaptiveEquipment.find((e) => e.id === row.adaptiveEquipmentId);
+      if (equipment) equipment.active = false;
+    }
+    logDocumentAudit(this.store, {
+      agencyId: session.agencyId,
+      uploadId: null,
+      actor: session.userId,
+      action: "physician_order_discontinued",
+      detail: { order_id: row.id, individual_id: row.individualId, reason: row.discontinuedReason },
+    });
+    await persistMeta(this.store);
+    return { ...row };
+  }
+
+  async listPhysicianOrderRequests(individualId: string): Promise<PhysicianOrderRequest[]> {
+    const session = assertSession(this.store);
+    accessibleIndividual(this.store, session, individualId);
+    ensureDocumentCollections(this.store);
+    return this.store.db.physicianOrderRequests!
+      .filter((r) => r.agencyId === session.agencyId && r.individualId === individualId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((r) => structuredClone(r));
+  }
+
+  async latestPhysicianOrderLetterText(): Promise<LetterText | null> {
+    const session = assertSession(this.store);
+    ensureDocumentCollections(this.store);
+    const latest = this.store.db.physicianOrderRequests!
+      .filter((r) => r.agencyId === session.agencyId && r.status !== "void")
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+    return latest ? structuredClone(latest.letter) : null;
+  }
+
+  /** Shared gate for letter writes: documents.review + the Individual's access. */
+  private orderRequestFor(requestId: string) {
+    const session = assertSession(this.store);
+    assertCan(session, "documents.review");
+    ensureDocumentCollections(this.store);
+    const row = this.store.db.physicianOrderRequests!.find(
+      (r) => r.id === requestId && r.agencyId === session.agencyId,
+    );
+    if (!row) throw new Error("Letter not found.");
+    accessibleIndividual(this.store, session, row.individualId);
+    return { session, row };
+  }
+
+  async savePhysicianOrderRequest(input: SaveOrderRequestInput): Promise<PhysicianOrderRequest> {
+    const session = assertSession(this.store);
+    assertCan(session, "documents.review");
+    accessibleIndividual(this.store, session, input.individualId);
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    // Same cleaning as private.clean_order_request_items().
+    const items = mapLetterItems(itemsToRow(input.items)).map((item) => ({
+      ...item,
+      description: item.description.trim().slice(0, 500),
+    }));
+    if (items.length === 0) throw new Error("Add at least one order to the letter.");
+    if (items.length > 200) throw new Error("A letter can list at most 200 orders.");
+    const now = new Date().toISOString();
+    let row: PhysicianOrderRequest;
+    if (!input.requestId) {
+      if (
+        db.physicianOrderRequests!.some(
+          (r) =>
+            r.individualId === input.individualId &&
+            (r.status === "draft" || r.status === "awaiting_signature"),
+        )
+      ) {
+        throw new Error("This Individual already has an open letter.");
+      }
+      row = {
+        id: crypto.randomUUID(),
+        agencyId: session.agencyId,
+        individualId: input.individualId,
+        status: "draft",
+        physician: mapLetterPhysician(input.physician),
+        letter: mapLetterText(input.letter),
+        items,
+        printedAt: null,
+        signedOn: null,
+        signedFileId: null,
+        signedByPhysician: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      db.physicianOrderRequests!.push(row);
+    } else {
+      const found = db.physicianOrderRequests!.find(
+        (r) => r.id === input.requestId && r.individualId === input.individualId,
+      );
+      if (!found) throw new Error("Letter not found.");
+      if (found.status !== "draft" && found.status !== "awaiting_signature") {
+        throw new Error("A signed or voided letter cannot be edited. Start a new one.");
+      }
+      found.physician = mapLetterPhysician(input.physician);
+      found.letter = mapLetterText(input.letter);
+      found.items = items;
+      found.status = "draft";
+      found.printedAt = null;
+      found.updatedAt = now;
+      row = found;
+    }
+    logDocumentAudit(this.store, {
+      agencyId: session.agencyId,
+      uploadId: null,
+      actor: session.userId,
+      action: "physician_order_letter_saved",
+      detail: { request_id: row.id, individual_id: row.individualId, item_count: items.length },
+    });
+    await persistMeta(this.store);
+    return structuredClone(row);
+  }
+
+  async markPhysicianOrderRequestPrinted(requestId: string): Promise<PhysicianOrderRequest> {
+    const { session, row } = this.orderRequestFor(requestId);
+    if (row.status !== "draft" && row.status !== "awaiting_signature") {
+      throw new Error("Only an open letter can be printed for signature.");
+    }
+    row.status = "awaiting_signature";
+    row.printedAt = row.printedAt ?? new Date().toISOString();
+    row.updatedAt = new Date().toISOString();
+    logDocumentAudit(this.store, {
+      agencyId: session.agencyId,
+      uploadId: null,
+      actor: session.userId,
+      action: "physician_order_letter_printed",
+      detail: { request_id: row.id, individual_id: row.individualId },
+    });
+    await persistMeta(this.store);
+    return structuredClone(row);
+  }
+
+  async recordPhysicianOrderSigned(
+    requestId: string,
+    signedOn: string,
+    signedBy?: string,
+  ): Promise<PhysicianOrderRequest> {
+    const { session, row } = this.orderRequestFor(requestId);
+    if (row.status !== "awaiting_signature") {
+      throw new Error("Print the letter before recording the signed copy.");
+    }
+    if (!isoDateOrNull(signedOn) || signedOn > centralTodayIso()) {
+      throw new Error("Use the date the physician signed, not a future date.");
+    }
+    const renewal = (this.store.db.clinicalRenewals ?? []).find(
+      (r) =>
+        r.individualId === row.individualId &&
+        r.agencyId === row.agencyId &&
+        r.kind === "physician_orders",
+    );
+    for (const item of row.items) {
+      upsertLocalPhysicianOrder(this.store, {
+        agencyId: row.agencyId,
+        individualId: row.individualId,
+        category: item.category,
+        description: item.description,
+        frequency: item.frequency,
+        quantity: item.quantity,
+        source: "annual_order",
+        sourceItemId: null,
+        signedOn,
+      });
+    }
+    row.status = "signed";
+    row.signedOn = signedOn;
+    row.signedFileId = renewal?.fileId ?? null;
+    row.signedByPhysician = (signedBy ?? row.physician.name).trim().slice(0, 200) || null;
+    row.updatedAt = new Date().toISOString();
+    logDocumentAudit(this.store, {
+      agencyId: session.agencyId,
+      uploadId: null,
+      actor: session.userId,
+      action: "physician_order_letter_signed",
+      detail: { request_id: row.id, individual_id: row.individualId, signed_on: signedOn, file_id: row.signedFileId },
+    });
+    await persistMeta(this.store);
+    return structuredClone(row);
+  }
+
+  async voidPhysicianOrderRequest(requestId: string): Promise<PhysicianOrderRequest> {
+    const { session, row } = this.orderRequestFor(requestId);
+    if (row.status !== "draft" && row.status !== "awaiting_signature") {
+      throw new Error("Only an open letter can be voided.");
+    }
+    row.status = "void";
+    row.updatedAt = new Date().toISOString();
+    logDocumentAudit(this.store, {
+      agencyId: session.agencyId,
+      uploadId: null,
+      actor: session.userId,
+      action: "physician_order_letter_voided",
+      detail: { request_id: row.id, individual_id: row.individualId },
+    });
+    await persistMeta(this.store);
+    return structuredClone(row);
+  }
+
+  async listOpenPhysicianOrderLetters(): Promise<OpenPhysicianOrderLetter[]> {
+    const session = assertSession(this.store);
+    ensureDocumentCollections(this.store);
+    const followup = Math.max(1, this.rulesForAgency(session.agencyId).orderSignatureFollowupDays);
+    return this.store.db.physicianOrderRequests!
+      .filter((r) => r.agencyId === session.agencyId && r.status === "awaiting_signature" && r.printedAt)
+      .filter((r) => {
+        try {
+          accessibleIndividual(this.store, session, r.individualId);
+          return true;
+        } catch {
+          return false;
+        }
+      })
+      .sort((a, b) => a.printedAt!.localeCompare(b.printedAt!))
+      .map((r) => {
+        const printedOn = centralTodayIso(new Date(r.printedAt!));
+        return { id: r.id, individualId: r.individualId, printedOn, followUpOn: addDaysIso(printedOn, followup) };
+      });
+  }
+
+  /**
+   * Parity with private.sweep_physician_orders(): due-soon (per reminder
+   * band), overdue, and unsigned-letter follow-up notices to everyone who
+   * holds documents.review at the Individual's site. Dedupe keys match.
+   */
+  async sweepPhysicianOrderReminders(today = centralTodayIso()) {
+    const session = assertSession(this.store);
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    const rules = this.rulesForAgency(session.agencyId);
+    const followup = Math.max(1, rules.orderSignatureFollowupDays);
+    const notify = (
+      person: { id: string; fullName: string; siteId: string },
+      type: string,
+      title: string,
+      body: string,
+      entityType: string,
+      entityId: string,
+      dedupe: string,
+    ) => {
+      for (const userId of this.delegationHoldersAtSite(session.agencyId, person.siteId, "documents.review")) {
+        this.pushRecognitionNotification({
+          agencyId: session.agencyId,
+          userId,
+          roleKey: null,
+          type,
+          title,
+          body,
+          deepLink: `/plans/${person.id}#annuals-heading`,
+          entityType,
+          entityId,
+          dedupeKey: `${dedupe}:${userId}`,
+        });
+      }
+    };
+    for (const renewal of db.clinicalRenewals ?? []) {
+      if (renewal.agencyId !== session.agencyId || renewal.kind !== "physician_orders") continue;
+      const person = db.individuals.find((p) => p.id === renewal.individualId);
+      if (!person) continue;
+      const days = daysBetweenIso(today, renewal.nextDueOn);
+      if (days < 0) {
+        notify(person, "physician_order.overdue", "Physician orders overdue",
+          `${person.fullName}: annual physician orders were due ${noticeDate(renewal.nextDueOn)}. Prepare the renewal letter from the chart.`,
+          "clinical_renewal", renewal.id, `physician_order.overdue:${renewal.id}:${renewal.nextDueOn}`);
+        continue;
+      }
+      const band = reminderBand(days, rules.orderReminderDays);
+      if (band === null) continue;
+      notify(person, "physician_order.due_soon", "Physician orders due soon",
+        `${person.fullName}: annual physician orders are due ${noticeDate(renewal.nextDueOn)}${days === 0 ? " (today)" : ` (in ${days} days)`}. Prepare the renewal letter from the chart.`,
+        "clinical_renewal", renewal.id, `physician_order.due_soon:${renewal.id}:${renewal.nextDueOn}:${band}`);
+    }
+    for (const letter of db.physicianOrderRequests ?? []) {
+      if (letter.agencyId !== session.agencyId || letter.status !== "awaiting_signature" || !letter.printedAt) continue;
+      const person = db.individuals.find((p) => p.id === letter.individualId);
+      if (!person) continue;
+      const waited = daysBetweenIso(centralTodayIso(new Date(letter.printedAt)), today);
+      if (waited < followup) continue;
+      notify(person, "physician_order.signature_pending", "Signed physician orders not back",
+        `${person.fullName}: the renewal letter was printed ${waited} days ago and the signed copy has not been uploaded.`,
+        "physician_order_request", letter.id,
+        `physician_order.signature_pending:${letter.id}:${Math.floor(waited / followup)}`);
+    }
+    await persistMeta(this.store);
   }
 
   async rejectDocumentUpload(uploadId: string, reason?: string): Promise<void> {

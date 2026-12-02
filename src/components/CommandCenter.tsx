@@ -96,6 +96,8 @@ export interface CommandCenterData {
   medications?: MedInventoryView[];
   planStacks?: WorkspaceView["planStacks"];
   rightsPackets?: import("../data/rightsPackets").RightsPacket[];
+  /** Printed physician order letters still awaiting signature. */
+  physicianOrderLetters?: import("../data/physicianOrderLetter").OpenPhysicianOrderLetter[];
 }
 
 export interface AddActionInput {
@@ -381,6 +383,12 @@ export function CommandCenterView({
         status: deriveCorrectiveActionStatus(action, new Date()),
       })),
       providerRecertification: null,
+      physicianOrderLetters: (data.physicianOrderLetters ?? []).flatMap((letter) => {
+        const person = (data.individuals ?? []).find((row) => row.id === letter.individualId);
+        return person
+          ? [{ ...letter, individualName: person.name, siteName: person.site }]
+          : [];
+      }),
       rightsRenewals: (data.individuals ?? []).flatMap((person): NonNullable<TimelineFacts["rightsRenewals"]> => {
         const mine = (data.rightsPackets ?? []).filter((packet) => packet.individualId === person.id);
         // The shared selector, fed null when the packet load failed:
@@ -1020,7 +1028,7 @@ export default function CommandCenter() {
       const optional = async <T,>(label: string, request: Promise<T>, fallback: T): Promise<T> => {
         try { return await request; } catch { unavailable.push(label); return fallback; }
       };
-      const [actions, certs, clearance, checklists, snapshots, medicationGroups, rightsPackets, dueItemGroups] = await Promise.all([
+      const [actions, certs, clearance, checklists, snapshots, medicationGroups, rightsPackets, dueItemGroups, physicianOrderLetters] = await Promise.all([
         api.listCorrectiveActions(),
         optional("Certificates", api.certificatesExpiringSoon(36500), []),
         optional("Staff training", api.listStaffNeedingClearance(), [] as StaffClearanceRow[]),
@@ -1031,6 +1039,7 @@ export default function CommandCenter() {
         // Missed shift notes (batch 9): the due-items engine already
         // knows them by name per site — surface them in the feed.
         optional("Missing shift notes", Promise.all((workspace?.sites ?? []).map((site) => api.getSiteDueItems(site.id))), [] as import("../data/dueItems").SiteDueItemsResult[]),
+        optional("Physician order letters", api.listOpenPhysicianOrderLetters(), [] as import("../data/physicianOrderLetter").OpenPhysicianOrderLetter[]),
       ]);
       const missingShiftNotes: import("../data/attentionFeed").MissingShiftNoteFact[] =
         dueItemGroups.flatMap((group, index) =>
@@ -1067,6 +1076,7 @@ export default function CommandCenter() {
         planStacks: workspace?.planStacks ?? [],
         rightsPackets,
         missingShiftNotes,
+        physicianOrderLetters,
       });
     } catch (err) {
       if (request === loadSequence.current) setError(err instanceof Error ? err.message : "Could not load the command center.");

@@ -4,17 +4,40 @@ import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { useData } from "../data/DataProvider";
 import { centralTodayIso } from "../data/menuRecords";
 import { countIndividualsAtSite, siteAtCapacityMessage, siteIndividualCap } from "../data/siteCapacity";
+import { canUploadDocuments, getDocumentsApi } from "./documents/documents";
+import { runAiDocumentUpload, type AiUploadPhase } from "./documents/aiUpload";
 
 type Mode = "pcsp" | "manual";
+
+/** What happened to the PCSP after the Individual was created. */
+export interface IntakeFollowUp {
+  /** AI extraction finished: open Extraction review on this upload. */
+  uploadId?: string;
+  /** The Individual exists, but AI extraction did not finish. */
+  aiError?: string;
+}
+
+const PHASE_LABELS: Record<AiUploadPhase, string> = {
+  reading: "Reading the PCSP…",
+  uploading: "Uploading the PCSP…",
+  extracting: "Extracting requirements for your review…",
+  done: "Extraction ready for review",
+};
 
 export default function AddIndividualForm({
   initialSiteId,
   onCreated,
 }: {
   initialSiteId?: string | null;
-  onCreated?: (name: string, uploaded: boolean, siteName: string) => void;
+  onCreated?: (name: string, uploaded: boolean, siteName: string, followUp?: IntakeFollowUp) => void;
 }) {
   const { api, session, workspace, refresh } = useData();
+  const docs = useMemo(() => getDocumentsApi(api), [api]);
+  const canExtract = canUploadDocuments(session);
+  // null while loading; false when the agency's AI gate (BAA) is off.
+  const [aiAvailable, setAiAvailable] = useState<boolean | null>(null);
+  const [extractWithAi, setExtractWithAi] = useState(true);
+  const [phase, setPhase] = useState<AiUploadPhase | "creating" | null>(null);
   const lockedSiteId =
     session?.roleKey === "house_manager" ? session.siteId : null;
   const sites = workspace?.sites ?? [];
@@ -46,6 +69,20 @@ export default function AddIndividualForm({
     if (next) setSiteId(next);
   }, [lockedSiteId, initialSiteId]);
 
+  useEffect(() => {
+    if (!canExtract) return;
+    let cancelled = false;
+    docs
+      .getAiSettings()
+      .then((settings) => !cancelled && setAiAvailable(settings.aiProcessingEnabled))
+      .catch(() => !cancelled && setAiAvailable(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [docs, canExtract]);
+
+  const runAi = mode === "pcsp" && canExtract && aiAvailable === true && extractWithAi;
+
   return (
     <form
       className="setup-form"
@@ -57,6 +94,7 @@ export default function AddIndividualForm({
         }
         setBusy(true);
         setError("");
+        setPhase("creating");
         try {
           const created = await api.createIndividual({
             fullName,
@@ -70,14 +108,35 @@ export default function AddIndividualForm({
             effectiveOn,
           });
           await refresh();
+          // The Individual now exists, so an AI failure must not send the
+          // manager back to a form whose resubmit would add them twice.
+          let followUp: IntakeFollowUp | undefined;
+          if (runAi && file) {
+            try {
+              const { uploadId } = await runAiDocumentUpload(
+                docs,
+                { individualId: created.id, documentType: "pcsp", file },
+                setPhase,
+              );
+              followUp = { uploadId };
+            } catch (err) {
+              followUp = {
+                aiError:
+                  (err as Error).message ||
+                  "AI extraction did not finish. Upload the PCSP again from Document upload.",
+              };
+            }
+          }
           onCreated?.(
             created.name,
             mode === "pcsp",
             selectedSite?.name ?? "this site",
+            followUp,
           );
         } catch (err) {
           setError((err as Error).message);
           setBusy(false);
+          setPhase(null);
         }
       }}
     >
@@ -227,6 +286,30 @@ export default function AddIndividualForm({
               />
             </label>
           </div>
+          {canExtract && aiAvailable === true && (
+            <label className="form-check">
+              <input
+                type="checkbox"
+                checked={extractWithAi}
+                onChange={(e) => setExtractWithAi(e.target.checked)}
+              />
+              <span>
+                <strong>Extract requirements with AI for my review</strong>
+                <span className="form-help">
+                  Goals and tracking frequencies, protocols, physician orders, diet,
+                  training and deadlines are proposed for you to correct, add to, and
+                  approve. Nothing is tracked until you approve it.
+                </span>
+              </span>
+            </label>
+          )}
+          {canExtract && aiAvailable === false && (
+            <p className="quiet-note">
+              AI extraction is off for your agency (a signed BAA is required). The PCSP
+              is filed on the chart; add physician orders and ISP goals by hand from the
+              chart.
+            </p>
+          )}
         </>
       )}
       {error && (
@@ -234,10 +317,21 @@ export default function AddIndividualForm({
           {error}
         </p>
       )}
+      {busy && phase && phase !== "creating" && (
+        <p className="quiet-note" role="status" aria-live="polite">
+          {PHASE_LABELS[phase]}
+        </p>
+      )}
       <button className="button primary full" type="submit" disabled={busy || atCap}>
-        {mode === "pcsp"
-          ? "Add Individual and send plan for review"
-          : "Add Individual"}
+        {busy && phase === "creating"
+          ? "Adding…"
+          : busy
+            ? "Extracting…"
+            : runAi
+              ? "Add Individual and extract requirements"
+              : mode === "pcsp"
+                ? "Add Individual and send plan for review"
+                : "Add Individual"}
       </button>
     </form>
   );

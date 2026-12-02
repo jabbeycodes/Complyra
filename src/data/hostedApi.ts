@@ -371,8 +371,41 @@ import type {
   DocumentUpload,
   TrackableItem,
   TrackableItemType,
+  AddPhysicianOrderInput,
+  PhysicianOrderLine,
 } from "./documents";
+import { normalizeOrderCategory } from "./documents";
+import {
+  itemsToRow,
+  mapLetterText,
+  mapOrderRequest,
+  type LetterText,
+  type PhysicianOrderRequest,
+  type SaveOrderRequestInput,
+  type OpenPhysicianOrderLetter,
+} from "./physicianOrderLetter";
 import type { LocalAgencyAiSettings, LocalDocumentExtraction } from "./seed";
+
+function mapPhysicianOrder(row: Record<string, unknown>): PhysicianOrderLine {
+  const str = (v: unknown) => (typeof v === "string" ? v : null);
+  return {
+    id: String(row.id),
+    agencyId: String(row.agency_id),
+    individualId: String(row.individual_id),
+    category: normalizeOrderCategory(row.category),
+    description: String(row.description ?? ""),
+    frequency: str(row.frequency),
+    quantity: str(row.quantity),
+    source: row.source === "pcsp" || row.source === "annual_order" ? row.source : "manual",
+    sourceItemId: str(row.source_item_id),
+    adaptiveEquipmentId: str(row.adaptive_equipment_id),
+    status: row.status === "discontinued" ? "discontinued" : "active",
+    lastSignedOn: str(row.last_signed_on),
+    discontinuedOn: str(row.discontinued_on),
+    discontinuedReason: str(row.discontinued_reason),
+    createdAt: String(row.created_at ?? ""),
+  };
+}
 // LIFEPATH-P4 (certificates): expiry countdown + file validation helpers.
 import {
   daysRemaining,
@@ -16251,6 +16284,132 @@ export class HostedApi implements ComplyraApi {
     const result = data as { item?: Record<string, unknown> } | null;
     if (!result?.item) throw new Error("Could not activate the trackable item.");
     return mapTrackableItem(result.item);
+  }
+
+  async listPhysicianOrders(individualId: string): Promise<PhysicianOrderLine[]> {
+    await this.requireSession();
+    // RLS: individual_physician_orders_select follows chart read access.
+    const { data, error } = await this.client
+      .from("individual_physician_orders")
+      .select("*")
+      .eq("individual_id", individualId)
+      .order("created_at", { ascending: true });
+    throwIf(error, "Could not load physician orders.");
+    return (data ?? []).map((row) => mapPhysicianOrder(row as Record<string, unknown>));
+  }
+
+  async addPhysicianOrder(input: AddPhysicianOrderInput): Promise<PhysicianOrderLine> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "documents.review");
+    const { data, error } = await this.client.rpc("add_physician_order", {
+      p_individual_id: input.individualId,
+      p_category: input.category,
+      p_description: input.description,
+      p_frequency: input.frequency ?? null,
+      p_quantity: input.quantity ?? null,
+    });
+    throwIf(error, "Could not add the order.");
+    return mapPhysicianOrder(data as Record<string, unknown>);
+  }
+
+  async discontinuePhysicianOrder(orderId: string, reason?: string): Promise<PhysicianOrderLine> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "documents.review");
+    const { data, error } = await this.client.rpc("discontinue_physician_order", {
+      p_order_id: orderId,
+      p_reason: reason ?? null,
+    });
+    throwIf(error, "Could not discontinue the order.");
+    return mapPhysicianOrder(data as Record<string, unknown>);
+  }
+
+  async listPhysicianOrderRequests(individualId: string): Promise<PhysicianOrderRequest[]> {
+    await this.requireSession();
+    const { data, error } = await this.client
+      .from("physician_order_requests")
+      .select("*")
+      .eq("individual_id", individualId)
+      .order("created_at", { ascending: false });
+    throwIf(error, "Could not load physician order letters.");
+    return (data ?? []).map((row) => mapOrderRequest(row as Record<string, unknown>));
+  }
+
+  async latestPhysicianOrderLetterText(): Promise<LetterText | null> {
+    await this.requireSession();
+    // Best effort: RLS limits this to letters the user can read.
+    const { data, error } = await this.client
+      .from("physician_order_requests")
+      .select("letter")
+      .neq("status", "void")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error || !data) return null;
+    return mapLetterText((data as { letter: unknown }).letter);
+  }
+
+  async listOpenPhysicianOrderLetters(): Promise<OpenPhysicianOrderLetter[]> {
+    const session = await this.requireSession();
+    const { data, error } = await this.client.rpc("list_open_physician_order_letters", {
+      p_agency_id: session.agencyId,
+    });
+    throwIf(error, "Could not load physician order letters.");
+    return ((data ?? []) as Array<Record<string, unknown>>).map((row) => ({
+      id: String(row.id),
+      individualId: String(row.individual_id),
+      printedOn: String(row.printed_on),
+      followUpOn: String(row.follow_up_on),
+    }));
+  }
+
+  private async orderRequestRpc(fn: string, args: Record<string, unknown>, failure: string) {
+    const session = await this.requireSession();
+    this.requirePermission(session, "documents.review");
+    const { data, error } = await this.client.rpc(fn, args);
+    throwIf(error, failure);
+    return mapOrderRequest(data as Record<string, unknown>);
+  }
+
+  async savePhysicianOrderRequest(input: SaveOrderRequestInput): Promise<PhysicianOrderRequest> {
+    return this.orderRequestRpc(
+      "save_physician_order_request",
+      {
+        p_request_id: input.requestId,
+        p_individual_id: input.individualId,
+        p_physician: input.physician,
+        p_letter: input.letter,
+        p_items: itemsToRow(input.items),
+      },
+      "Could not save the letter.",
+    );
+  }
+
+  async markPhysicianOrderRequestPrinted(requestId: string): Promise<PhysicianOrderRequest> {
+    return this.orderRequestRpc(
+      "mark_physician_order_request_printed",
+      { p_request_id: requestId },
+      "Could not mark the letter as printed.",
+    );
+  }
+
+  async recordPhysicianOrderSigned(
+    requestId: string,
+    signedOn: string,
+    signedBy?: string,
+  ): Promise<PhysicianOrderRequest> {
+    return this.orderRequestRpc(
+      "record_physician_order_signed",
+      { p_request_id: requestId, p_signed_on: signedOn, p_signed_by_physician: signedBy ?? null },
+      "Could not record the signed letter.",
+    );
+  }
+
+  async voidPhysicianOrderRequest(requestId: string): Promise<PhysicianOrderRequest> {
+    return this.orderRequestRpc(
+      "void_physician_order_request",
+      { p_request_id: requestId },
+      "Could not void the letter.",
+    );
   }
 
   async rejectDocumentUpload(uploadId: string, reason?: string): Promise<void> {
