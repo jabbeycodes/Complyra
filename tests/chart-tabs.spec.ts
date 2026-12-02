@@ -55,8 +55,8 @@ async function openEllisChartMobile(page: Page) {
   await page.getByRole("button", { name: /Cedar House/ }).click();
   await page.getByText("Today at Cedar House").waitFor({ timeout: 30_000 });
   await page
-    .getByRole("button", { name: /Individuals/ })
-    .first()
+    .getByRole("navigation", { name: "Mobile" })
+    .getByRole("button", { name: "People", exact: true })
     .click();
   await page.getByRole("button", { name: /Ellis Hart/ }).click();
   const chart = page.locator(".individual-chart");
