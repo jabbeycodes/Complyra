@@ -88,6 +88,15 @@ function decode(value: string): string | null {
   }
 }
 
+/**
+ * Hashes owned by standalone screens that render outside the app shell:
+ * the punch-only kiosk and the account-free consent signing page. The
+ * router must never rewrite or redirect them.
+ */
+export function isStandaloneHash(hash: string): boolean {
+  return /^#?\/(clock\/k|consent-sign)\//.test(hash);
+}
+
 /** Parse a location hash into a route, or null when it is not a route. */
 export function parseRouteHash(hash: string): Route | null {
   const raw = hash.replace(/^#/, "");

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { CANONICAL_PAGE_ORDER } from "../data/status";
 import {
   PAGE_SLUGS,
+  isStandaloneHash,
   breadcrumbTrail,
   chartBackLabel,
   parseRouteHash,
@@ -92,4 +93,12 @@ test("breadcrumbs follow the drill-down path", () => {
     breadcrumbTrail({ ...base, page: "Site detail", chartFrom: null, detailSiteId: "s1" }).map((c) => c.label),
     ["Sites & programs", "Cedar House"],
   );
+});
+
+test("kiosk and consent signing hashes belong to their own screens", () => {
+  assert.ok(isStandaloneHash("#/clock/k/abc123"));
+  assert.ok(isStandaloneHash(`#/consent-sign/${"a".repeat(64)}`));
+  assert.equal(parseRouteHash(`#/consent-sign/${"a".repeat(64)}`), null);
+  assert.ok(!isStandaloneHash("#nonexistent-page"));
+  assert.ok(!isStandaloneHash("#/overview"));
 });

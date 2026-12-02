@@ -65,7 +65,7 @@ import NotificationBell from "./features/notifications/NotificationBell";
 import NotificationsPanel from "./features/notifications/NotificationsPanel";
 import { useWorkspaceNotifications } from "./features/notifications/useWorkspaceNotifications";
 import { notificationDestination } from "./features/notifications/notify";
-import { breadcrumbTrail, chartBackLabel, parseRouteHash, routeHash, type Route } from "./navigation/routes";
+import { breadcrumbTrail, chartBackLabel, isStandaloneHash, parseRouteHash, routeHash, type Route } from "./navigation/routes";
 import {
   Avatar,
   Badge,
@@ -534,7 +534,7 @@ export default function App() {
         // landing page instead of leaving the old page under a bad URL.
         // The visibility redirect below narrows Overview per role.
         const raw = decodeURIComponent(window.location.hash.slice(1));
-        if (!event || !raw || raw.startsWith("/clock/") || document.getElementById(raw)) return;
+        if (!event || !raw || isStandaloneHash(window.location.hash) || document.getElementById(raw)) return;
         setPendingRoute(null);
         setPerson(null);
         setChartSection(null);
