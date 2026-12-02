@@ -1,0 +1,185 @@
+/**
+ * Stable page addresses (audit A2, nav audit 2026-12-01).
+ *
+ * Pages used to be addressed by their sidebar label (`#Sites%20%26%20programs`),
+ * so renaming a label broke bookmarks, and drill-downs (an Individual's chart,
+ * a site's detail page) had no address at all: reload or Back dropped the
+ * person or site. Every page now has one slug, drill-downs carry their id, and
+ * the old label hashes and notification deep links still resolve here.
+ *
+ * Anything that is not a route (an in-page anchor such as `#chart-meds` or
+ * `#help-faq`) parses to null so the router leaves it alone.
+ */
+import { categories } from "../domain";
+import { notificationDestination } from "../features/notifications/notify";
+
+/** One slug per page. The page label stays the in-app key. */
+export const PAGE_SLUGS: Record<string, string> = {
+  Overview: "overview",
+  Scheduling: "scheduling",
+  Platform: "platform",
+  Individuals: "individuals",
+  Appointments: "appointments",
+  Consents: "consents",
+  "Sites & programs": "sites",
+  Intake: "intake",
+  Staff: "staff",
+  "Roles & access": "roles",
+  Requirements: "requirements",
+  Documents: "documents",
+  "Document upload": "documents/upload",
+  "Review queue": "review-queue",
+  "Extraction review": "documents/extractions",
+  "Audit center": "audit-center",
+  "Audit Me": "audit-me",
+  "QA Review": "qa",
+  "Report Library": "reports",
+  Acknowledgments: "acknowledgments",
+  "Activity log": "activity",
+  "AI settings": "ai-settings",
+  Training: "training",
+  Delegations: "delegations",
+  Certificates: "certificates",
+  "Weekly checklist": "weekly-checklist",
+  "Checklist assignments": "checklist-assignments",
+  "Supply forecast": "supply-forecast",
+  "Medication orders": "medication-orders",
+  Mileage: "mileage",
+  "Employee Hub": "hub",
+  Messages: "messages",
+  Recognition: "recognition",
+  Settings: "settings",
+  Help: "help",
+};
+
+const categorySlug = (category: string) =>
+  `requirements/${category.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
+for (const category of categories) PAGE_SLUGS[category] = categorySlug(category);
+
+const PAGE_BY_SLUG: Record<string, string> = Object.fromEntries(
+  Object.entries(PAGE_SLUGS).map(([page, slug]) => [slug, page]),
+);
+
+export type Route = {
+  page: string;
+  individualId?: string;
+  siteId?: string;
+  /** An element id to scroll to once the page renders. */
+  anchor?: string;
+};
+
+export function routeHash(route: Route): string {
+  if (route.page === "Individual chart" && route.individualId) {
+    const anchor = route.anchor ? `#${route.anchor}` : "";
+    return `#/plans/${encodeURIComponent(route.individualId)}${anchor}`;
+  }
+  if (route.page === "Site detail" && route.siteId) {
+    return `#/sites/${encodeURIComponent(route.siteId)}`;
+  }
+  const slug = PAGE_SLUGS[route.page];
+  return slug ? `#/${slug}` : `#${encodeURIComponent(route.page)}`;
+}
+
+function decode(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Hashes owned by standalone screens that render outside the app shell:
+ * the punch-only kiosk and the account-free consent signing page. The
+ * router must never rewrite or redirect them.
+ */
+export function isStandaloneHash(hash: string): boolean {
+  return /^#?\/(clock\/k|consent-sign)\//.test(hash);
+}
+
+/** Parse a location hash into a route, or null when it is not a route. */
+export function parseRouteHash(hash: string): Route | null {
+  const raw = hash.replace(/^#/, "");
+  if (!raw) return null;
+  if (raw.startsWith("/")) {
+    const [pathPart, ...anchorParts] = raw.split("#");
+    const path = pathPart.split("?")[0].replace(/\/+$/, "");
+    const anchorRaw = anchorParts.join("#");
+    const anchor = /^[A-Za-z][\w-]*$/.test(anchorRaw) ? anchorRaw : undefined;
+    const plan = /^\/plans\/([^/]+)$/.exec(path);
+    if (plan) {
+      const id = decode(plan[1]);
+      return id ? { page: "Individual chart", individualId: id, anchor } : null;
+    }
+    const site = /^\/sites\/([^/]+)$/.exec(path);
+    if (site) {
+      const id = decode(site[1]);
+      return id ? { page: "Site detail", siteId: id } : null;
+    }
+    const exact = PAGE_BY_SLUG[path.slice(1)];
+    if (exact) return { page: exact, anchor };
+    // Older notification deep links (/meds, /audit, /corrective-actions…).
+    const legacy = notificationDestination(raw);
+    return legacy ? { page: legacy.page, anchor: legacy.hash?.slice(1) } : null;
+  }
+  // Legacy label hashes: `#Sites%20%26%20programs`. Only known pages count,
+  // so in-page anchors (`#chart-meds`) are never read as a page.
+  const label = decode(raw)?.trim();
+  if (label && PAGE_SLUGS[label]) return { page: label };
+  return null;
+}
+
+/** The chart's Back button names where it returns. */
+export function chartBackLabel(
+  from: { page: string; siteId: string | null } | null,
+  sites: ReadonlyArray<{ id: string; name: string }>,
+): string {
+  if (!from || from.page === "Individuals" || from.page === "Individual chart") {
+    return "Back to individuals";
+  }
+  if (from.page === "Site detail") {
+    const site = sites.find((s) => s.id === from.siteId);
+    return site ? `Back to ${site.name}` : "Back to site";
+  }
+  return `Back to ${from.page}`;
+}
+
+/**
+ * Breadcrumb trail: the sidebar section, then the page, then the drill-down.
+ * Every crumb but the last names a page the user can click back to.
+ */
+export type Crumb = { label: string; page?: string; siteId?: string };
+
+export function breadcrumbTrail(input: {
+  page: string;
+  groupOf: (page: string) => string | null;
+  isCategory: boolean;
+  personName: string | null;
+  chartFrom: { page: string; siteId: string | null } | null;
+  siteName: (siteId: string | null) => string | null;
+  detailSiteId: string | null;
+}): Crumb[] {
+  const { page, groupOf, isCategory, personName, chartFrom, siteName, detailSiteId } = input;
+  if (page === "Individual chart") {
+    const parent: Crumb =
+      chartFrom?.page === "Site detail" && chartFrom.siteId
+        ? { label: siteName(chartFrom.siteId) ?? "Site", page: "Site detail", siteId: chartFrom.siteId }
+        : chartFrom && chartFrom.page !== "Individuals" && chartFrom.page !== "Individual chart"
+          ? { label: chartFrom.page, page: chartFrom.page }
+          : { label: "Individuals", page: "Individuals" };
+    const trail: Crumb[] = [];
+    if (parent.page === "Site detail") trail.push({ label: "Sites & programs", page: "Sites & programs" });
+    return [...trail, parent, { label: personName ?? "Chart" }];
+  }
+  if (page === "Site detail") {
+    return [
+      { label: "Sites & programs", page: "Sites & programs" },
+      { label: siteName(detailSiteId) ?? "Site" },
+    ];
+  }
+  if (isCategory) {
+    return [{ label: "Requirements", page: "Requirements" }, { label: page }];
+  }
+  const group = groupOf(page);
+  return group ? [{ label: group }, { label: page }] : [{ label: page }];
+}

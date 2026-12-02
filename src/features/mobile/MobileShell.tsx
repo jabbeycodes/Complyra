@@ -275,6 +275,35 @@ export default function MobileShell({
   // once per return, so doses and entries recorded in the MAR/ISP flows
   // are reflected on the donut, Up next, and the greeting summary
   // without a page reload. No polling — a return is the only trigger.
+  // NAV-AUDIT (2026-12-01): every shell screen is a history entry (same
+  // URL, view in history.state), so the browser's Back button and the
+  // Android hardware Back button step back through screens instead of
+  // leaving the app from wherever the user is.
+  const viewFromHistory = useRef(false);
+  useEffect(() => {
+    if (viewFromHistory.current) {
+      viewFromHistory.current = false;
+      return;
+    }
+    const current = (window.history.state as { mobileView?: string } | null)?.mobileView;
+    if (current === view) return;
+    if (current === undefined) {
+      window.history.replaceState({ mobileView: view }, "");
+    } else {
+      window.history.pushState({ mobileView: view }, "");
+    }
+  }, [view]);
+  useEffect(() => {
+    const onPop = (event: PopStateEvent) => {
+      const next = (event.state as { mobileView?: ShellView } | null)?.mobileView;
+      if (!next) return;
+      viewFromHistory.current = true;
+      setMenuOpen(false);
+      setView(next);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
   const [homeRefreshKey, setHomeRefreshKey] = useState(0);
   const previousView = useRef(view);
   useEffect(() => {

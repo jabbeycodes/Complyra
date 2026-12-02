@@ -7,7 +7,7 @@ import {
   consentTalliesFromItems,
   type ConsentScoreInput,
 } from "./features/overview/consentCompliance";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   LayoutDashboard,
   Users,
@@ -64,7 +64,8 @@ import GlobalSearch from "./components/GlobalSearch";
 import NotificationBell from "./features/notifications/NotificationBell";
 import NotificationsPanel from "./features/notifications/NotificationsPanel";
 import { useWorkspaceNotifications } from "./features/notifications/useWorkspaceNotifications";
-import { notificationDestination, notificationPage } from "./features/notifications/notify";
+import { notificationDestination } from "./features/notifications/notify";
+import { breadcrumbTrail, chartBackLabel, isStandaloneHash, parseRouteHash, routeHash, type Route } from "./navigation/routes";
 import {
   Avatar,
   Badge,
@@ -304,6 +305,10 @@ export default function App() {
   // "Med count & supply" row opens the chart AT the medication board).
   const [chartSection, setChartSection] = useState<string | null>(null);
   const [detailSiteId, setDetailSiteId] = useState<string | null>(null);
+  // NAV-AUDIT: a chart/site address waiting for the workspace to load.
+  const [pendingRoute, setPendingRoute] = useState<Route | null>(null);
+  // Where a chart's Back button returns: the page (and site) it was opened from.
+  const [chartReturn, setChartReturn] = useState<{ page: string; siteId: string | null } | null>(null);
   const [reportSitePreset, setReportSitePreset] = useState<string | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [packet, setPacket] = useState<PacketDetail | null>(null);
@@ -490,7 +495,15 @@ export default function App() {
   useEffect(() => {
     if (!session) return;
     if (!pageVisible(session, page)) {
-      setPage(defaultLandingPage(session));
+      // NAV-AUDIT: a refused direct URL is replaced (not stacked), so the
+      // address bar shows where the user actually is and Back does not
+      // bounce them into the refused page again.
+      const landing = defaultLandingPage(session);
+      setPage(landing);
+      window.history.replaceState(null, "", routeHash({ page: landing }));
+    } else if (!window.location.hash && page !== "Individual chart" && page !== "Site detail") {
+      // The first page after sign-in gets its address too.
+      window.history.replaceState(null, "", routeHash({ page }));
     }
   }, [session, page]);
   // Audit S7: on sign-out, forget the page. Otherwise the next person to sign
@@ -508,18 +521,85 @@ export default function App() {
     }
     signedInUserId.current = current;
   }, [session?.userId]);
+  // NAV-AUDIT (2026-12-01): the address bar is the source of truth for the
+  // page. Back/Forward (popstate), pasted links and old label bookmarks all
+  // resolve through parseRouteHash; a hash that is not a route (an in-page
+  // anchor) is left alone instead of bouncing to the landing page.
   useEffect(() => {
-    const applyHash = () => {
-      try {
-        const fromHash = decodeURIComponent(window.location.hash.replace(/^#/, "")).trim();
-        const next = fromHash.startsWith("/") ? notificationPage(fromHash) : fromHash;
-        if (next) setPage(next);
-      } catch { /* Ignore malformed external links. */ }
+    const applyHash = (event?: Event) => {
+      const route = parseRouteHash(window.location.hash);
+      if (!route) {
+        // An in-page anchor that is on the page stays put; a mistyped or
+        // stale address (no route, no such section) recovers to the
+        // landing page instead of leaving the old page under a bad URL.
+        // The visibility redirect below narrows Overview per role.
+        const raw = decodeURIComponent(window.location.hash.slice(1));
+        if (!event || !raw || isStandaloneHash(window.location.hash) || document.getElementById(raw)) return;
+        setPendingRoute(null);
+        setPerson(null);
+        setChartSection(null);
+        setDetailSiteId(null);
+        setPage("Overview");
+        window.history.replaceState(null, "", routeHash({ page: "Overview" }));
+        return;
+      }
+      if (route.page === "Individual chart" || route.page === "Site detail") {
+        setPendingRoute(route);
+        return;
+      }
+      setPendingRoute(null);
+      setPerson(null);
+      setChartSection(null);
+      setDetailSiteId(null);
+      setPage(route.page);
+      // Old label bookmarks and notification paths settle on the page's slug.
+      const canonical = routeHash(route);
+      if (!route.anchor && window.location.hash !== canonical) {
+        window.history.replaceState(null, "", canonical);
+      }
+      if (route.anchor) scrollWhenPresent(`#${route.anchor}`);
     };
     applyHash();
     window.addEventListener("hashchange", applyHash);
-    return () => window.removeEventListener("hashchange", applyHash);
+    window.addEventListener("popstate", applyHash);
+    return () => {
+      window.removeEventListener("hashchange", applyHash);
+      window.removeEventListener("popstate", applyHash);
+    };
   }, []);
+  // A chart or site address resolves once the workspace has loaded the
+  // person or site it names. An id this user cannot see lands on the list.
+  useEffect(() => {
+    if (!pendingRoute || !session || !workspace) return;
+    setPendingRoute(null);
+    // Same scope as the lists: only people and sites this user can see.
+    const visibleSites = sitesVisibleTo(session, workspace.sites, workspace.staff, workspace.assignmentSiteIds);
+    if (pendingRoute.page === "Individual chart") {
+      const match = workspace.individuals.find(
+        (p) => p.id === pendingRoute.individualId && visibleSites.some((row) => row.name === p.site),
+      );
+      if (match && pageVisible(session, "Individual chart")) {
+        setPerson(match.name);
+        setChartSection(pendingRoute.anchor ?? null);
+        setDetailSiteId(null);
+        setPage("Individual chart");
+      } else {
+        const fallback = pageVisible(session, "Individuals") ? "Individuals" : defaultLandingPage(session);
+        setPage(fallback);
+        window.history.replaceState(null, "", routeHash({ page: fallback }));
+      }
+      return;
+    }
+    const siteMatch = visibleSites.find((row) => row.id === pendingRoute.siteId);
+    setPerson(null);
+    if (siteMatch) {
+      setDetailSiteId(siteMatch.id);
+      setPage("Site detail");
+    } else {
+      setPage("Sites & programs");
+      window.history.replaceState(null, "", routeHash({ page: "Sites & programs" }));
+    }
+  }, [pendingRoute, session, workspace]);
   // KIOSK-TIME-CLOCK: keep the standalone kiosk screen in sync with the hash.
   useEffect(() => {
     const syncKioskHash = () => setKioskHash(window.location.hash);
@@ -780,8 +860,14 @@ export default function App() {
     setStatus(nextStatus);
     setQuery("");
     setMobileOpen(false);
-    window.history.replaceState(null, "", `#${encodeURIComponent(next)}`);
+    pushRoute(routeHash({ page: next }));
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  // NAV-AUDIT: each page change is a history entry, so the browser's Back
+  // and Forward buttons move between pages instead of leaving the app.
+  function pushRoute(hash: string) {
+    if (window.location.hash === hash) return;
+    window.history.pushState(null, "", hash);
   }
   // PCSP-DOCUMENTS-MOUNT (2026-11-12): upload completion hands off to the
   // extraction review page with the new upload selected — for roles that
@@ -822,13 +908,34 @@ export default function App() {
       notify("Extraction is ready for review.");
     }
   }
-  function openPersonChart(name: string, sectionId?: string) {
+  function openPersonChart(name: string, sectionId?: string, fromPhoneShell = false) {
+    // NAV-AUDIT: remember where the chart was opened from (a site's
+    // Individuals tab, Appointments, the Overview…) so its Back button
+    // returns there with the same site, not always to the Individuals list.
+    // A chart bridged from the phone shell returns to Individuals: the
+    // desktop page underneath was never on screen.
+    if (fromPhoneShell) {
+      setChartReturn(null);
+    } else if (page !== "Individual chart") {
+      setChartReturn({ page, siteId: page === "Site detail" ? detailSiteId : null });
+    }
     setPerson(name);
     setChartSection(sectionId ?? null);
     setPage("Individual chart");
     setQuery("");
     setMobileOpen(false);
+    const id = individuals.find((p) => p.name === name)?.id;
+    if (id) pushRoute(routeHash({ page: "Individual chart", individualId: id }));
     if (!sectionId) window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  function closePersonChart() {
+    const back = chartReturn;
+    setChartReturn(null);
+    if (back?.page === "Site detail" && back.siteId) {
+      openSiteDetail(back.siteId);
+      return;
+    }
+    navigate(back && pageVisible(session!, back.page) ? back.page : "Individuals");
   }
   // Create-flow completion (simulation batches 2/3): the global site filter
   // survives page changes, so a record created for a different house than
@@ -841,10 +948,13 @@ export default function App() {
     if (next !== site) setSite(next);
   }
   function openSiteDetail(siteId: string) {
+    setPerson(null);
+    setChartSection(null);
     setDetailSiteId(siteId);
     setPage("Site detail");
     setQuery("");
     setMobileOpen(false);
+    pushRoute(routeHash({ page: "Site detail", siteId }));
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
   function selectRequirement(r: Requirement) {
@@ -1079,7 +1189,13 @@ export default function App() {
             if (target.page === "Site detail" && target.siteId) {
               openSiteDetail(target.siteId);
             } else {
-              navigate(target.page);
+              // NAV-AUDIT: the no-house fallback is Overview, which a DSP
+              // cannot open — navigate() would refuse and leave a stale page.
+              navigate(
+                pageVisible(session, target.page)
+                  ? target.page
+                  : defaultLandingPage(session),
+              );
             }
           }}
           startView={shellStart.view}
@@ -1100,7 +1216,7 @@ export default function App() {
             },
             openPersonChart: (name, sectionId) => {
               setForceDesktop(true);
-              openPersonChart(name, sectionId);
+              openPersonChart(name, sectionId, true);
             },
             openSite: (siteId) => {
               setForceDesktop(true);
@@ -1274,9 +1390,41 @@ export default function App() {
             >
               <Menu size={21} />
             </button>
-            <span>Programs</span>
-            <ChevronRight size={13} />
-            <strong>{isCategory ? "Requirements" : page}</strong>
+            {/* NAV-AUDIT: the trail names the page's real sidebar section and
+                links back up through drill-downs (chart → site → sites). */}
+            {breadcrumbTrail({
+              page,
+              groupOf: (name) =>
+                navItems.find((group) => group.items.some(([item]) => item === name))?.title ?? null,
+              isCategory,
+              personName: person,
+              chartFrom: chartReturn,
+              siteName: (id) => sites.find((row) => row.id === id)?.name ?? null,
+              detailSiteId,
+            }).map((crumb, index, trail) =>
+              index === trail.length - 1 ? (
+                <strong key={crumb.label} aria-current="page">{crumb.label}</strong>
+              ) : (
+                <Fragment key={crumb.label}>
+                  {crumb.page ? (
+                    <button
+                      type="button"
+                      className="breadcrumb-link"
+                      onClick={() =>
+                        crumb.page === "Site detail" && crumb.siteId
+                          ? openSiteDetail(crumb.siteId)
+                          : navigate(crumb.page!)
+                      }
+                    >
+                      {crumb.label}
+                    </button>
+                  ) : (
+                    <span>{crumb.label}</span>
+                  )}
+                  <ChevronRight size={13} />
+                </Fragment>
+              ),
+            )}
           </div>
           <div className="topbar-actions">
             <GlobalSearch
@@ -1618,7 +1766,8 @@ export default function App() {
                     individuals.find((p) => p.name === person)?.id ?? ""
                   }
                   initialSection={chartSection}
-                  onBack={() => navigate("Individuals")}
+                  onBack={closePersonChart}
+                  backLabel={chartBackLabel(chartReturn, sites)}
                   onOpenMessageThread={(threadId) => {
                     setMessageFocus(threadId);
                     navigate("Messages");

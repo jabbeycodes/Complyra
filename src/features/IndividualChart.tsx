@@ -140,12 +140,15 @@ const EVIDENCE_OPTIONS: { value: ClinicalEvidenceKind; label: string }[] = [
 export default function IndividualChart({
   individualId,
   onBack,
+  backLabel = "Back to individuals",
   onOpenMessageThread,
   onOpenExtraction,
   initialSection,
 }: {
   individualId: string;
   onBack: () => void;
+  /** NAV-AUDIT: names where Back goes (the page the chart was opened from). */
+  backLabel?: string;
   onOpenMessageThread?: (threadId: string) => void;
   /** Intake Phase 2: open Extraction review on an upload (from the intake line). */
   onOpenExtraction?: (uploadId: string) => void;
@@ -501,7 +504,7 @@ export default function IndividualChart({
         }`}
       >
         <button className="button" onClick={onBack}>
-          <ArrowLeft size={16} /> Back to individuals
+          <ArrowLeft size={16} /> {backLabel}
         </button>
         <PersonalFundsGlance individualId={individualId} />
       </PageHeading>
