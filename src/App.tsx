@@ -526,9 +526,23 @@ export default function App() {
   // resolve through parseRouteHash; a hash that is not a route (an in-page
   // anchor) is left alone instead of bouncing to the landing page.
   useEffect(() => {
-    const applyHash = () => {
+    const applyHash = (event?: Event) => {
       const route = parseRouteHash(window.location.hash);
-      if (!route) return;
+      if (!route) {
+        // An in-page anchor that is on the page stays put; a mistyped or
+        // stale address (no route, no such section) recovers to the
+        // landing page instead of leaving the old page under a bad URL.
+        // The visibility redirect below narrows Overview per role.
+        const raw = decodeURIComponent(window.location.hash.slice(1));
+        if (!event || !raw || raw.startsWith("/clock/") || document.getElementById(raw)) return;
+        setPendingRoute(null);
+        setPerson(null);
+        setChartSection(null);
+        setDetailSiteId(null);
+        setPage("Overview");
+        window.history.replaceState(null, "", routeHash({ page: "Overview" }));
+        return;
+      }
       if (route.page === "Individual chart" || route.page === "Site detail") {
         setPendingRoute(route);
         return;
@@ -868,11 +882,15 @@ export default function App() {
       notify("Extraction is ready for review.");
     }
   }
-  function openPersonChart(name: string, sectionId?: string) {
+  function openPersonChart(name: string, sectionId?: string, fromPhoneShell = false) {
     // NAV-AUDIT: remember where the chart was opened from (a site's
     // Individuals tab, Appointments, the Overview…) so its Back button
     // returns there with the same site, not always to the Individuals list.
-    if (page !== "Individual chart") {
+    // A chart bridged from the phone shell returns to Individuals: the
+    // desktop page underneath was never on screen.
+    if (fromPhoneShell) {
+      setChartReturn(null);
+    } else if (page !== "Individual chart") {
       setChartReturn({ page, siteId: page === "Site detail" ? detailSiteId : null });
     }
     setPerson(name);
@@ -1172,7 +1190,7 @@ export default function App() {
             },
             openPersonChart: (name, sectionId) => {
               setForceDesktop(true);
-              openPersonChart(name, sectionId);
+              openPersonChart(name, sectionId, true);
             },
             openSite: (siteId) => {
               setForceDesktop(true);
