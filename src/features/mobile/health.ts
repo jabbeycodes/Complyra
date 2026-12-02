@@ -22,11 +22,15 @@ import {
 import { HEALTH_KIND_FIELDS } from "../healthTrack/kindFields";
 import { centralNowHhmm, formatDoseTime, formatIsoDay, shiftIsoDate } from "./mar";
 
-/** The seven trackers on the mobile Health home, daily-driver order. */
+/**
+ * The seven trackers on the mobile Health home, in display order. Vital
+ * signs lead (founder direction, 2026-12-01: medications first, then the
+ * logs starting with vitals); the rest follow in daily-driver order.
+ */
 export const MOBILE_HEALTH_KINDS: readonly HealthTrackKind[] = [
+  "vitals",
   "intake",
   "elimination",
-  "vitals",
   "glucose",
   "skin",
   "seizure",
@@ -72,6 +76,12 @@ export interface TrackerStatus {
   lastEntry: HealthTrackEntry | null;
   /** Status in words — never color alone. */
   text: string;
+  /** today: an entry dated today · earlier: last entry before today · never. */
+  state: "today" | "earlier" | "never";
+  /** The row's first status line: when it was last logged. */
+  when: string;
+  /** The row's second status line: what the newest entry said ("" if none). */
+  detail: string;
 }
 
 /**
@@ -104,7 +114,25 @@ export function trackerStatus(
   } else {
     text = "Nothing logged yet";
   }
-  return { kind, label, todayCount: todays.length, lastEntry, text };
+  let state: TrackerStatus["state"];
+  let when: string;
+  let detail: string;
+  if (todays.length > 0) {
+    state = "today";
+    when = todays.length === 1 ? "Logged today" : `${todays.length} logged today`;
+    detail = todays.length === 1 ? entryHeadline(todays[0]) : `Latest: ${entryHeadline(todays[0])}`;
+  } else if (lastEntry) {
+    state = "earlier";
+    when = EPISODIC_HEALTH_KINDS.has(kind)
+      ? `Last logged ${formatIsoDay(lastEntry.occurredOn)}`
+      : `Nothing yet today · last ${formatIsoDay(lastEntry.occurredOn)}`;
+    detail = lastEntry.title;
+  } else {
+    state = "never";
+    when = "Nothing logged yet";
+    detail = "";
+  }
+  return { kind, label, todayCount: todays.length, lastEntry, text, state, when, detail };
 }
 
 /** All seven tracker statuses for one person, in display order. */
@@ -150,4 +178,11 @@ export function initialHealthDetails(
 /** Yesterday's ISO date — used by tests and date stepping, kept tiny. */
 export function healthYesterdayIso(todayIso: string): string {
   return shiftIsoDate(todayIso, -1);
+}
+
+/** "3 trackers logged today" — a count of facts, never a target. */
+export function healthTodaySummary(statuses: readonly TrackerStatus[]): string {
+  const logged = statuses.filter((status) => status.state === "today").length;
+  if (logged === 0) return "Nothing logged yet today";
+  return `${logged} tracker${logged === 1 ? "" : "s"} logged today`;
 }

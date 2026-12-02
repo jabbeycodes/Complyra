@@ -14,6 +14,9 @@ import { canLogDoseException } from "../data/chart";
 import { MED_ADMIN_CLEARANCE_MESSAGE } from "../data/medClearance";
 import { useMedAdminLock } from "./medAdminLock";
 import MedConsentWarningGate from "./consents/MedConsentWarning";
+import MarMonthGrid from "./MarMonthGrid";
+import { MarViewSwitch, type MarView } from "./MarViewSwitch";
+import "./marMonth.css";
 import { centralTodayIso } from "../data/menuRecords";
 import {
   formatCentralTime,
@@ -57,9 +60,16 @@ interface DoseRow {
 
 export default function MarCard({
   individualId,
+  individualName = "",
+  siteName,
+  logoDataUrl,
   onMarksChanged,
 }: {
   individualId: string;
+  /** Printed on the month grid's audit header. */
+  individualName?: string;
+  siteName?: string;
+  logoDataUrl?: string | null;
   /** Called after a mark lands (or a refusal reveals one) so the chart
    * can refresh its own med data — the countdown reads separate state. */
   onMarksChanged?: () => void;
@@ -73,6 +83,8 @@ export default function MarCard({
   // and can page to any other day; marks and exceptions load for the
   // viewed day, while the on-hand countdown stays a today fact.
   const [dateIso, setDateIso] = useState(today);
+  // Day pass (record doses) or the read-only month grid (audit view).
+  const [view, setView] = useState<MarView>("day");
   const [views, setViews] = useState<MedInventoryView[] | null>(null);
   const [marks, setMarks] = useState<MedDoseMark[]>([]);
   const [error, setError] = useState("");
@@ -237,6 +249,26 @@ export default function MarCard({
     }
   }
 
+  if (view === "month") {
+    return (
+      <section className="chart-widget mar-card is-month" aria-labelledby="mar-heading">
+        <div className="chart-widget-head">
+          <h2 id="mar-heading">
+            <Pill size={16} aria-hidden="true" /> Medication administration — month
+          </h2>
+        </div>
+        <MarViewSwitch value={view} onChange={setView} />
+        <MarMonthGrid
+          individualId={individualId}
+          individualName={individualName}
+          siteName={siteName}
+          logoDataUrl={logoDataUrl}
+          initialMonth={dateIso.slice(0, 7)}
+        />
+      </section>
+    );
+  }
+
   return (
     <section className="chart-widget mar-card" aria-labelledby="mar-heading">
       <div className="chart-widget-head">
@@ -245,6 +277,7 @@ export default function MarCard({
           {dateIso === today ? "today" : marDayHeading(dateIso, today)}
         </h2>
       </div>
+      <MarViewSwitch value={view} onChange={setView} />
       <p className="muted mar-help">
         {dateIso === today ? (
           <>

@@ -121,6 +121,8 @@ export interface LocalDatabase {
   packetSubmissions: PacketSubmission[];
   clinicalRenewals: ClinicalRenewal[];
   appointments: Appointment[];
+  /** Fillable consultation packets, one per appointment; lazily initialized. */
+  consultationForms?: import("./consultationForms").ConsultationForm[];
   chartFiles: ChartFile[];
   medications: Medication[];
   medicationDeliveries: MedicationDelivery[];

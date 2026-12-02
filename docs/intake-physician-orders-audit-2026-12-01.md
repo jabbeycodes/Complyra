@@ -197,9 +197,9 @@ smallest change once the review screen does real work.
 
 | Phase | State | Where |
 |---|---|---|
-| 1. Activation feeds the chart | Built | `20261201130000_physician_order_lines.sql`, `PhysicianOrdersList.tsx` |
-| 3. Physician order letter | Built | `20261201140000_physician_order_requests.sql`, `physicianOrderPdf.ts`, `PhysicianOrderLetterPanel.tsx` |
-| 4. Reminders + Audit Me | Built | `20261201150000_physician_order_reminders.sql` (daily `private.sweep_all_physician_orders()`), Audit Me "Physician order letter" timeline rows |
+| 1. Activation feeds the chart | Built | `20261201160000_physician_order_lines.sql`, `PhysicianOrdersList.tsx` |
+| 3. Physician order letter | Built | `20261201170000_physician_order_requests.sql`, `physicianOrderPdf.ts`, `PhysicianOrderLetterPanel.tsx` |
+| 4. Reminders + Audit Me | Built | `20261201180000_physician_order_reminders.sql` (daily `private.sweep_all_physician_orders()`), Audit Me "Physician order letter" timeline rows |
 | 2. Onboarding runs AI extraction | Built | `AddIndividualForm.tsx` + shared `documents/aiUpload.ts` (same pipeline as Document upload), intake line on the chart Overview (`documents/IntakeStatus.tsx`) |
 
 Settings each agency controls: `expirations.order_reminder_days` (due-soon

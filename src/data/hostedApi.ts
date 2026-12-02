@@ -163,6 +163,12 @@ import {
   type AppointmentDraft,
 } from "./appointments";
 import {
+  consultationAuditDetail,
+  validateConsultationForm,
+  type ConsultationForm,
+  type SaveConsultationFormInput,
+} from "./consultationForms";
+import {
   assertAdoptableSignature,
   dataUrlToBlob,
   EdgeFunctionError,
@@ -584,6 +590,7 @@ import {
 import {
   mapAdaptiveEquipment,
   mapAppointment,
+  mapConsultationForm,
   mapChartFile,
   mapClinicalRenewal,
   mapEmergencyDrill,
@@ -7207,6 +7214,82 @@ export class HostedApi implements ComplyraApi {
       person.id,
     );
   }
+  async getConsultationForm(appointmentId: string): Promise<ConsultationForm | null> {
+    const session = await this.requireSession();
+    if (!canSeeAppointments(session.roleKey)) {
+      throw new Error("You cannot view Health records.");
+    }
+    const { data, error } = await this.client
+      .from("appointment_consultations")
+      .select("*")
+      .eq("agency_id", session.agencyId)
+      .eq("appointment_id", appointmentId)
+      .maybeSingle();
+    throwIf(error, "Could not load the consultation form.");
+    return data ? mapConsultationForm(data) : null;
+  }
+
+  async saveConsultationForm(input: SaveConsultationFormInput): Promise<ConsultationForm> {
+    const session = await this.requireSession();
+    if (!canCompleteAppointments(session.roleKey)) {
+      throw new Error("You cannot fill in this consultation form.");
+    }
+    const appointment = await this.appointmentRecord(session.agencyId, input.appointmentId);
+    if (isAppointmentRemoved(appointment)) throw new Error("That appointment was removed.");
+    const person = await this.individualRecord(appointment.individualId);
+    if (!person || person.agencyId !== session.agencyId) {
+      throw new Error("Individual not found or outside your assigned access.");
+    }
+    const clean = validateConsultationForm(input, await this.loadOperatingRules(session));
+    // Who filled / signed and when are stamped by the database trigger.
+    const fields = {
+      reason_for_visit: clean.reasonForVisit,
+      findings: clean.findings,
+      orders_and_changes: clean.ordersAndChanges,
+      medication_changes: clean.medicationChanges,
+      comments: clean.comments,
+      follow_up_required: clean.followUpRequired,
+      follow_up_date: clean.followUpDate,
+      follow_up_details: clean.followUpDetails,
+      provider_name: clean.providerName,
+      provider_signature: clean.providerSignature,
+      signed_on: clean.signedOn,
+      status: clean.status,
+    };
+    const { data: existing, error: readError } = await this.client
+      .from("appointment_consultations")
+      .select("id,status")
+      .eq("agency_id", session.agencyId)
+      .eq("appointment_id", appointment.id)
+      .maybeSingle();
+    throwIf(readError, "Could not load the consultation form.");
+    if (existing && (existing as { status: string }).status === "signed") {
+      throw new Error("This consultation form is signed and can no longer be changed.");
+    }
+    const query = existing
+      ? this.client
+          .from("appointment_consultations")
+          .update(fields)
+          .eq("id", (existing as { id: string }).id)
+          .eq("agency_id", session.agencyId)
+      : this.client.from("appointment_consultations").insert({
+          ...fields,
+          agency_id: session.agencyId,
+          individual_id: appointment.individualId,
+          appointment_id: appointment.id,
+        });
+    const { data, error } = await query.select("*").single();
+    throwIf(error, "Could not save the consultation form.");
+    await this.audit(
+      session,
+      clean.status === "signed" ? "consultation_form.signed" : "consultation_form.saved",
+      consultationAuditDetail(appointment.consultant, person.fullName, clean.status),
+      "appointment",
+      appointment.id,
+    );
+    return mapConsultationForm(data!);
+  }
+
   async recordConsultationPacketGenerated(appointmentId: string) {
     const session = await this.requireSession();
     if (!canSeeAppointments(session.roleKey)) {

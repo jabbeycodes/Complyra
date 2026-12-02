@@ -49,6 +49,7 @@ import PersonalComplianceOverviewCard, {
   PersonalComplianceStrip,
 } from "./features/personalCompliance/PersonalComplianceCard";
 import GerDashboardSections from "./features/ger/GerDashboardSections";
+import "./features/overview/dashboard.css";
 
 interface SiteCard {
   id: string;
@@ -189,7 +190,7 @@ export default function Dashboard({
   }
 
   return (
-    <>
+    <div className="dash">
       <div className="dashboard-heading">
         <div className="heading-row">
           <h1>Overview</h1>
@@ -243,17 +244,6 @@ export default function Dashboard({
         onSite={onSite}
         consentScore={consentScore}
       />
-      {showCoverageBoard && (
-        <SiteCoverageBoard siteId={focusedSite?.id ?? null} />
-      )}
-      <Consents attentionOnly siteId={focusedSite?.id ?? null} />
-      <CareScreeningAttention siteId={focusedSite?.id ?? null} onOpenPerson={onOpenPerson} />
-      <section className="panel" aria-label={agency.includesConsents ? "Requirements and consents score scope" : "Requirement score scope"}>
-        <p>{site === "All sites" ? "All authorized sites" : site} · {agency.scopeName}</p>
-        <p>{agency.explanation}</p>
-        <p>Audit Me uses a different, weighted readiness score. Your work and My compliance always concern you, across your authorized sites.</p>
-      </section>
-      <MonthlyCheckAttention site={site} onOpenSite={(name) => { onSite(name); onNavigate("Sites & programs"); }} onOpenPerson={onOpenPerson} />
       {agency.overdue > 0 && (
       <div className="readiness-banner">
         <div className="readiness-symbol">
@@ -349,401 +339,422 @@ export default function Dashboard({
           </div>
         </button>
       </div>}
-      {canReadRequirements && <section className="panel status-mix-panel">
-        <div className="panel-heading">
-          <div>
-            <h2>Status mix</h2>
-          </div>
-        </div>
-        <StatusMixDonut items={scopedItems} includesConsents={agency.includesConsents} />
-      </section>}
-      {canReadRequirements && <section className="panel agency-hero" data-tour="command-center">
-        <Collapsible open={sitesOpen} onOpenChange={(open) => setSitesOpen(open)}>
-        <CollapsibleTrigger
-          className="agency-hero-toggle"
-          aria-controls="site-compliance-grid"
-        >
-          <div className="agency-hero-copy">
-            <h2>Agency compliance</h2>
-            <p>
-              {agency.assessed ? `${agency.done} of ${agency.total} current · ${agency.overdue} overdue ${agency.itemNoun}` : agency.status}
-            </p>
-          </div>
-          <div className={`agency-hero-score ${agency.assessed ? scoreTone(agency.score, agency.overdue) : "watch"}`}>
-            <strong>
-              {agency.scoreText}
-            </strong>
-            <span>{agency.scopeName}</span>
-          </div>
-          <span className="agency-hero-hint">
-            {sitesOpen ? "Hide site scores" : "View program site scores"}{" "}
-            <ChevronRight size={16} />
-          </span>
-        </CollapsibleTrigger>
-        <div className="agency-hero-bar" aria-hidden="true">
-          <span style={{ width: `${agency.assessed ? agency.score : 0}%` }} />
-        </div>
-        <CollapsiblePanel className="site-score-block" id="site-compliance-grid">
-            <div className="panel-heading site-score-heading">
+      <div className="dash-columns">
+        <div className="dash-main">
+          <section className="panel personal-queue">
+            <div className="panel-heading">
               <div>
-                <h3>Program site compliance</h3>
-                <p>
-                  {sites.length === 1
-                    ? "The home you are assigned to."
-                    : "Homes you can see. Open a card to focus this dashboard."}
-                </p>
+                <h2>
+                  Your work{" "}
+                  <span className="count-pill">{personalItems.length}</span>
+                </h2>
+                <p>What is waiting on you, not the whole agency.</p>
+              </div>
+            </div>
+            {personalItems.length ? (
+              <div className="personal-queue-list">
+                {personalItems.map((item) => (
+                  <button
+                    type="button"
+                    className={`personal-queue-row ${item.tone}`}
+                    key={item.id}
+                    onClick={() => openPersonal(item)}
+                  >
+                    <span className={`personal-queue-icon ${item.tone}`}>
+                      {item.kind === "training" ? (
+                        <BookOpen size={17} />
+                      ) : item.kind === "acknowledgment" ? (
+                        <PenLine size={17} />
+                      ) : item.kind === "review" ? (
+                        <ClipboardCheck size={17} />
+                      ) : item.kind === "monthly" || item.kind === "site_review" ? (
+                        <Building2 size={17} />
+                      ) : (
+                        <CircleAlert size={17} />
+                      )}
+                    </span>
+                    <span>
+                      <strong>{item.title}</strong>
+                      <small>{item.detail}</small>
+                    </span>
+                    <em>
+                      {item.kind === "review"
+                        ? "Review"
+                        : item.tone === "due"
+                          ? "Due soon"
+                          : "Waiting on you"}
+                    </em>
+                    <ChevronRight size={16} />
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <Empty title="Nothing pending" />
+            )}
+          </section>
+          {canReadRequirements && (
+          <section className="panel priorities-panel" data-tour="risk-list">
+            <div className="panel-heading">
+              <div>
+                <h2>
+                  Needs attention{" "}
+                  <span className="count-pill">{risks.length}</span>
+                </h2>
               </div>
               <button
                 className="text-button"
-                onClick={() => onNavigate("Sites & programs")}
+                onClick={() => onNavigate("Requirements", "Overdue")}
               >
-                All sites <ArrowRight size={14} />
+                View all <ArrowRight size={14} />
               </button>
             </div>
-            {sites.length ? (
-              <ToggleGroup
-                className="site-score-grid"
-                value={site === "All sites" ? [] : [site]}
-                onValueChange={(next) => onSite(next[0] ?? "All sites")}
-              >
-                {focusedSites.map((s) => {
-                  const siteItems = scopedItems.filter((r) => r.site === s.name);
-                  const sm = requirementPopulation(siteItems);
-                  const consentTallies = consentTalliesFromItems(siteItems);
-                  const people = individuals.filter((p) => p.site === s.name).length;
-                  const reviewInPlace = isSiteReviewInPlace(
-                    siteReviews.find((row) => row.siteId === s.id),
-                    normalizeSiteFacts(s),
-                    todayIso(),
-                  );
-                  return (
-                    <Toggle
-                      key={s.id || s.name}
-                      value={s.name}
-                      className={({ pressed }) =>
-                        `site-score-card ${sm.assessed ? scoreTone(sm.score, sm.overdue) : "watch"}${pressed ? " selected" : ""}`
-                      }
-                      aria-label={
-                        consentUnknown
-                          ? `${s.name} compliance score not final yet`
-                          : `${s.name} ${sm.includesConsents ? "requirements and consents" : "requirement register"} ${sm.scoreText}`
-                      }
-                    >
-                      <div className="site-score-top">
-                        <span className={`house-icon ${s.color ?? "purple"}`}>
-                          <Building2 size={18} />
-                        </span>
-                        <Badge
-                          status={
-                            sm.overdue
-                              ? "Needs attention"
-                              : consentUnknown
-                                ? "Score pending"
-                                : sm.status
-                          }
-                        />
-                      </div>
-                      <strong>{s.name}</strong>
-                      <small>{s.program || s.address}</small>
-                      <div className="site-score-value">
-                        {consentUnknown ? "—" : sm.scoreText}
-                      </div>
-                      <div className="progress-track">
-                        <span style={{ width: `${consentUnknown || !sm.assessed ? 0 : sm.score}%` }} />
-                      </div>
-                      <div className="site-score-meta">
-                        <span>
-                          {people} individual{people === 1 ? "" : "s"}
-                          {" · "}
-                          {reviewInPlace ? "Review in place" : "Review open"}
-                        </span>
-                        {consentUnknown ? (
-                          <span>
-                            Consent records still loading — score is not
-                            final.
-                          </span>
-                        ) : sm.overdue ? (
-                          <span className="overdue-text">
-                            {sm.overdue} need attention
-                            {consentTallies.notCurrent > 0
-                              ? ` · ${consentTallies.notCurrent} consent${consentTallies.notCurrent === 1 ? "" : "s"} not current`
-                              : ""}
-                          </span>
-                        ) : (
-                          <span className="positive">
-                            <Check size={13} /> {sm.status}
-                          </span>
-                        )}
-                      </div>
-                    </Toggle>
-                  );
-                })}
-              </ToggleGroup>
-            ) : (
-              <Empty
-                title="No assigned program sites"
-                text="When you are assigned to a home, its compliance score will show here."
-              />
-            )}
-        </CollapsiblePanel>
-        </Collapsible>
-      </section>}
-      <section className="panel personal-queue">
-        <div className="panel-heading">
-          <div>
-            <h2>
-              Your work{" "}
-              <span className="count-pill">{personalItems.length}</span>
-            </h2>
-            <p>What is waiting on you, not the whole agency.</p>
-          </div>
-        </div>
-        {personalItems.length ? (
-          <div className="personal-queue-list">
-            {personalItems.map((item) => (
-              <button
-                type="button"
-                className={`personal-queue-row ${item.tone}`}
-                key={item.id}
-                onClick={() => openPersonal(item)}
-              >
-                <span className={`personal-queue-icon ${item.tone}`}>
-                  {item.kind === "training" ? (
-                    <BookOpen size={17} />
-                  ) : item.kind === "acknowledgment" ? (
-                    <PenLine size={17} />
-                  ) : item.kind === "review" ? (
-                    <ClipboardCheck size={17} />
-                  ) : item.kind === "monthly" || item.kind === "site_review" ? (
-                    <Building2 size={17} />
-                  ) : (
-                    <CircleAlert size={17} />
-                  )}
-                </span>
-                <span>
-                  <strong>{item.title}</strong>
-                  <small>{item.detail}</small>
-                </span>
-                <em>
-                  {item.kind === "review"
-                    ? "Review"
-                    : item.tone === "due"
-                      ? "Due soon"
-                      : "Waiting on you"}
-                </em>
-                <ChevronRight size={16} />
-              </button>
-            ))}
-          </div>
-        ) : (
-          <Empty title="Nothing pending" />
-        )}
-      </section>
-      {canReadRequirements && <div className="dashboard-middle">
-        <section className="panel priorities-panel" data-tour="risk-list">
-          <div className="panel-heading">
-            <div>
-              <h2>
-                Needs attention{" "}
-                <span className="count-pill">{risks.length}</span>
-              </h2>
+            <div className="risk-list">
+              {risks.length ? (
+                risks.map((r, i) => (
+                  <button
+                    className="risk-row"
+                    key={r.id}
+                    onClick={() => onRequirement(r)}
+                  >
+                    <div className={`risk-icon ${i === 1 ? "amber" : "red"}`}>
+                      {i === 1 ? (
+                        <Clock3 size={19} />
+                      ) : i === 2 ? (
+                        <Building2 size={19} />
+                      ) : (
+                        <FileText size={19} />
+                      )}
+                    </div>
+                    <div className="risk-copy">
+                      <strong>{r.title}</strong>
+                      <span>
+                        {r.person === "Site-wide" ? r.site : r.person}{" "}
+                        <span className="dot-separator">·</span>{" "}
+                        {r.person === "Site-wide" ? r.owner : r.site}
+                      </span>
+                      <span className="risk-meta">
+                        {r.category} <span>·</span> Assigned to{" "}
+                        {r.owner.split(" ")[0]}
+                      </span>
+                    </div>
+                    <div className="risk-end">
+                      <Badge status={r.status} />
+                      <ChevronRight size={17} />
+                    </div>
+                  </button>
+                ))
+              ) : (
+                <Empty title="No overdue items" />
+              )}
             </div>
-            <button
-              className="text-button"
-              onClick={() => onNavigate("Requirements", "Overdue")}
+          </section>
+          )}
+          {canReadRequirements && <section className="panel agency-hero" data-tour="command-center">
+            <Collapsible open={sitesOpen} onOpenChange={(open) => setSitesOpen(open)}>
+            <CollapsibleTrigger
+              className="agency-hero-toggle"
+              aria-controls="site-compliance-grid"
             >
-              View all <ArrowRight size={14} />
-            </button>
-          </div>
-          <div className="risk-list">
-            {risks.length ? (
-              risks.map((r, i) => (
-                <button
-                  className="risk-row"
-                  key={r.id}
-                  onClick={() => onRequirement(r)}
-                >
-                  <div className={`risk-icon ${i === 1 ? "amber" : "red"}`}>
-                    {i === 1 ? (
-                      <Clock3 size={19} />
-                    ) : i === 2 ? (
-                      <Building2 size={19} />
-                    ) : (
-                      <FileText size={19} />
-                    )}
-                  </div>
-                  <div className="risk-copy">
-                    <strong>{r.title}</strong>
-                    <span>
-                      {r.person === "Site-wide" ? r.site : r.person}{" "}
-                      <span className="dot-separator">·</span>{" "}
-                      {r.person === "Site-wide" ? r.owner : r.site}
-                    </span>
-                    <span className="risk-meta">
-                      {r.category} <span>·</span> Assigned to{" "}
-                      {r.owner.split(" ")[0]}
-                    </span>
-                  </div>
-                  <div className="risk-end">
-                    <Badge status={r.status} />
-                    <ChevronRight size={17} />
-                  </div>
-                </button>
-              ))
-            ) : (
-              <Empty title="No overdue items" />
-            )}
-          </div>
-        </section>
-        <section className="panel category-panel">
-          <div className="panel-heading">
-            <div>
-              <h2>Compliance by category</h2>
+              <div className="agency-hero-copy">
+                <h2>Agency compliance</h2>
+                <p>
+                  {agency.assessed ? `${agency.done} of ${agency.total} current · ${agency.overdue} overdue ${agency.itemNoun}` : agency.status}
+                </p>
+              </div>
+              <div className={`agency-hero-score ${agency.assessed ? scoreTone(agency.score, agency.overdue) : "watch"}`}>
+                <strong>
+                  {agency.scoreText}
+                </strong>
+                <span>{agency.scopeName}</span>
+              </div>
+              <span className="agency-hero-hint">
+                {sitesOpen ? "Hide site scores" : "View program site scores"}{" "}
+                <ChevronRight size={16} />
+              </span>
+            </CollapsibleTrigger>
+            <div className="agency-hero-bar" aria-hidden="true">
+              <span style={{ width: `${agency.assessed ? agency.score : 0}%` }} />
             </div>
-            <span className="subtle-icon">
-              <ShieldCheck size={18} />
-            </span>
-          </div>
-          <div className="category-list">
-            {categories.map((category, i) => {
-              const group = items.filter((r) => r.category === category);
-              const cm = requirementPopulation(group);
-              return (
-                <button
-                  key={category}
-                  className="category-row"
-                  onClick={() => onNavigate(category)}
-                >
+            <CollapsiblePanel className="site-score-block" id="site-compliance-grid">
+                <div className="panel-heading site-score-heading">
                   <div>
-                    <span>{category}</span>
-                    <strong>{cm.scoreText}</strong>
+                    <h3>Program site compliance</h3>
+                    <p>
+                      {sites.length === 1
+                        ? "The home you are assigned to."
+                        : "Homes you can see. Open a card to focus this dashboard."}
+                    </p>
                   </div>
-                  <div className="progress-track">
-                    <span
-                      className={
-                        i === 4
-                          ? "progress-fill sand"
-                          : cm.score === 100
-                            ? "progress-fill done"
-                            : "progress-fill clay"
-                      }
-                      style={{ width: `${cm.assessed ? cm.score : 0}%` }}
-                    />
-                  </div>
-                </button>
-              );
-            })}
-            {consentScore.kind === "ready" &&
-              (() => {
-                // The Consents row: consent currency as its own category
-                // line, over the same site focus as the panel. Rendered
-                // only once the register has loaded — never estimated.
-                const group = consentScore.items.filter(
-                  (r) => site === "All sites" || r.site === site,
-                );
-                if (!group.length) return null;
-                const cm = metrics(group);
+                  <button
+                    className="text-button"
+                    onClick={() => onNavigate("Sites & programs")}
+                  >
+                    All sites <ArrowRight size={14} />
+                  </button>
+                </div>
+                {sites.length ? (
+                  <ToggleGroup
+                    className="site-score-grid"
+                    value={site === "All sites" ? [] : [site]}
+                    onValueChange={(next) => onSite(next[0] ?? "All sites")}
+                  >
+                    {focusedSites.map((s) => {
+                      const siteItems = scopedItems.filter((r) => r.site === s.name);
+                      const sm = requirementPopulation(siteItems);
+                      const consentTallies = consentTalliesFromItems(siteItems);
+                      const people = individuals.filter((p) => p.site === s.name).length;
+                      const reviewInPlace = isSiteReviewInPlace(
+                        siteReviews.find((row) => row.siteId === s.id),
+                        normalizeSiteFacts(s),
+                        todayIso(),
+                      );
+                      return (
+                        <Toggle
+                          key={s.id || s.name}
+                          value={s.name}
+                          className={({ pressed }) =>
+                            `site-score-card ${sm.assessed ? scoreTone(sm.score, sm.overdue) : "watch"}${pressed ? " selected" : ""}`
+                          }
+                          aria-label={
+                            consentUnknown
+                              ? `${s.name} compliance score not final yet`
+                              : `${s.name} ${sm.includesConsents ? "requirements and consents" : "requirement register"} ${sm.scoreText}`
+                          }
+                        >
+                          <div className="site-score-top">
+                            <span className={`house-icon ${s.color ?? "purple"}`}>
+                              <Building2 size={18} />
+                            </span>
+                            <Badge
+                              status={
+                                sm.overdue
+                                  ? "Needs attention"
+                                  : consentUnknown
+                                    ? "Score pending"
+                                    : sm.status
+                              }
+                            />
+                          </div>
+                          <strong>{s.name}</strong>
+                          <small>{s.program || s.address}</small>
+                          <div className="site-score-value">
+                            {consentUnknown ? "—" : sm.scoreText}
+                          </div>
+                          <div className="progress-track">
+                            <span style={{ width: `${consentUnknown || !sm.assessed ? 0 : sm.score}%` }} />
+                          </div>
+                          <div className="site-score-meta">
+                            <span>
+                              {people} individual{people === 1 ? "" : "s"}
+                              {" · "}
+                              {reviewInPlace ? "Review in place" : "Review open"}
+                            </span>
+                            {consentUnknown ? (
+                              <span>
+                                Consent records still loading — score is not
+                                final.
+                              </span>
+                            ) : sm.overdue ? (
+                              <span className="overdue-text">
+                                {sm.overdue} need attention
+                                {consentTallies.notCurrent > 0
+                                  ? ` · ${consentTallies.notCurrent} consent${consentTallies.notCurrent === 1 ? "" : "s"} not current`
+                                  : ""}
+                              </span>
+                            ) : (
+                              <span className="positive">
+                                <Check size={13} /> {sm.status}
+                              </span>
+                            )}
+                          </div>
+                        </Toggle>
+                      );
+                    })}
+                  </ToggleGroup>
+                ) : (
+                  <Empty
+                    title="No assigned program sites"
+                    text="When you are assigned to a home, its compliance score will show here."
+                  />
+                )}
+            </CollapsiblePanel>
+            </Collapsible>
+          </section>}
+        </div>
+        <aside className="dash-rail" aria-label="Overview summary">
+          {canReadRequirements && (
+          <section className="panel category-panel">
+            <div className="panel-heading">
+              <div>
+                <h2>Compliance by category</h2>
+              </div>
+              <span className="subtle-icon">
+                <ShieldCheck size={18} />
+              </span>
+            </div>
+            <div className="category-list">
+              {categories.map((category, i) => {
+                const group = items.filter((r) => r.category === category);
+                const cm = requirementPopulation(group);
                 return (
                   <button
-                    key="Consents"
+                    key={category}
                     className="category-row"
-                    onClick={() => onNavigate("Consents")}
+                    onClick={() => onNavigate(category)}
                   >
                     <div>
-                      <span>Consents</span>
-                      <strong>{cm.score}%</strong>
+                      <span>{category}</span>
+                      <strong>{cm.scoreText}</strong>
                     </div>
                     <div className="progress-track">
                       <span
                         className={
-                          cm.score === 100
-                            ? "progress-fill done"
-                            : "progress-fill clay"
+                          i === 4
+                            ? "progress-fill sand"
+                            : cm.score === 100
+                              ? "progress-fill done"
+                              : "progress-fill clay"
                         }
-                        style={{ width: `${cm.score}%` }}
+                        style={{ width: `${cm.assessed ? cm.score : 0}%` }}
                       />
                     </div>
                   </button>
                 );
-              })()}
-          </div>
-          <div className="category-key">
-            <span>
-              <i />
-              Completed
-            </span>
-            <span>
-              <i />
-              Remaining
-            </span>
-            <span>{agency.total} active {agency.itemNoun}</span>
-          </div>
-        </section>
-      </div>}
-      {/* THERAP-CORE-GAPS-1: event reports awaiting review + open follow-up. */}
-      <GerDashboardSections onOpenPerson={onOpenPerson} siteId={focusedSite?.id ?? null} />
-      <section className="panel activity-panel dashboard-activity">
-        <div className="panel-heading">
-          <div>
-            <h2>Recent activity</h2>
-          </div>
-          {onActivity && (
-            <button
-              className="icon-button"
-              aria-label="View full activity timeline"
-              onClick={onActivity}
-            >
-              <MoreHorizontal size={20} />
-            </button>
-          )}
-        </div>
-        <div className="activity-list">
-          {site !== "All sites" && <p>Activity is agency-wide. Open Activity log to inspect event details.</p>}
-          {(site === "All sites" ? activity.slice(0, 3) : []).map((a, i) => (
-            <div className="activity-row" key={a.id}>
-              <span
-                className={`activity-icon ${a.kind === "complete" ? "green" : a.kind === "alert" ? "red" : "purple"}`}
-              >
-                {a.kind === "complete" ? (
-                  <Check size={14} />
-                ) : a.kind === "document" ? (
-                  <FileText size={14} />
-                ) : (
-                  <ActivityIcon size={14} />
-                )}
+              })}
+              {consentScore.kind === "ready" &&
+                (() => {
+                  // The Consents row: consent currency as its own category
+                  // line, over the same site focus as the panel. Rendered
+                  // only once the register has loaded — never estimated.
+                  const group = consentScore.items.filter(
+                    (r) => site === "All sites" || r.site === site,
+                  );
+                  if (!group.length) return null;
+                  const cm = metrics(group);
+                  return (
+                    <button
+                      key="Consents"
+                      className="category-row"
+                      onClick={() => onNavigate("Consents")}
+                    >
+                      <div>
+                        <span>Consents</span>
+                        <strong>{cm.score}%</strong>
+                      </div>
+                      <div className="progress-track">
+                        <span
+                          className={
+                            cm.score === 100
+                              ? "progress-fill done"
+                              : "progress-fill clay"
+                          }
+                          style={{ width: `${cm.score}%` }}
+                        />
+                      </div>
+                    </button>
+                  );
+                })()}
+            </div>
+            <div className="category-key">
+              <span>
+                <i />
+                Completed
               </span>
+              <span>
+                <i />
+                Remaining
+              </span>
+              <span>{agency.total} active {agency.itemNoun}</span>
+            </div>
+          </section>
+          )}
+          {canReadRequirements && <section className="panel status-mix-panel">
+            <div className="panel-heading">
               <div>
-                <strong>{a.text}</strong>
-                <p>{a.detail}</p>
-                <small>
-                  {i === 0
-                    ? "Most recent"
-                    : new Date(a.time).toLocaleTimeString("en-US", {
-                        hour: "numeric",
-                        minute: "2-digit",
-                      })}
-                </small>
+                <h2>Status mix</h2>
               </div>
             </div>
-          ))}
-        </div>
-        {onActivity && (
-          <button className="activity-link" onClick={onActivity}>
-            View activity log <ArrowRight size={14} />
+            <StatusMixDonut items={scopedItems} includesConsents={agency.includesConsents} />
+          </section>}
+          <section className="panel activity-panel dashboard-activity">
+            <div className="panel-heading">
+              <div>
+                <h2>Recent activity</h2>
+              </div>
+              {onActivity && (
+                <button
+                  className="icon-button"
+                  aria-label="View full activity timeline"
+                  onClick={onActivity}
+                >
+                  <MoreHorizontal size={20} />
+                </button>
+              )}
+            </div>
+            <div className="activity-list">
+              {site !== "All sites" && <p>Activity is agency-wide. Open Activity log to inspect event details.</p>}
+              {(site === "All sites" ? activity.slice(0, 3) : []).map((a, i) => (
+                <div className="activity-row" key={a.id}>
+                  <span
+                    className={`activity-icon ${a.kind === "complete" ? "green" : a.kind === "alert" ? "red" : "purple"}`}
+                  >
+                    {a.kind === "complete" ? (
+                      <Check size={14} />
+                    ) : a.kind === "document" ? (
+                      <FileText size={14} />
+                    ) : (
+                      <ActivityIcon size={14} />
+                    )}
+                  </span>
+                  <div>
+                    <strong>{a.text}</strong>
+                    <p>{a.detail}</p>
+                    <small>
+                      {i === 0
+                        ? "Most recent"
+                        : new Date(a.time).toLocaleTimeString("en-US", {
+                            hour: "numeric",
+                            minute: "2-digit",
+                          })}
+                    </small>
+                  </div>
+                </div>
+              ))}
+            </div>
+            {onActivity && (
+              <button className="activity-link" onClick={onActivity}>
+                View activity log <ArrowRight size={14} />
+              </button>
+            )}
+          </section>
+          <button className="copilot-banner" onClick={onCopilot}>
+            <span className="copilot-banner-icon">
+              <Sparkles size={21} />
+            </span>
+            <span>
+              <strong>Records lookup</strong>
+            </span>
+            <span className="copilot-banner-action">
+              Ask Complyrer <ArrowUpRight size={17} />
+            </span>
           </button>
+          <section className="panel dash-scope-note" aria-label={agency.includesConsents ? "Requirements and consents score scope" : "Requirement score scope"}>
+            <p>{site === "All sites" ? "All authorized sites" : site} · {agency.scopeName}</p>
+            <p>{agency.explanation}</p>
+            <p>Audit Me uses a different, weighted readiness score. Your work and My compliance always concern you, across your authorized sites.</p>
+          </section>
+        </aside>
+      </div>
+      <div className="dash-followup">
+        <Consents attentionOnly siteId={focusedSite?.id ?? null} />
+        <CareScreeningAttention siteId={focusedSite?.id ?? null} onOpenPerson={onOpenPerson} />
+        <MonthlyCheckAttention site={site} onOpenSite={(name) => { onSite(name); onNavigate("Sites & programs"); }} onOpenPerson={onOpenPerson} />
+        {/* THERAP-CORE-GAPS-1: event reports awaiting review + open follow-up. */}
+        <GerDashboardSections onOpenPerson={onOpenPerson} siteId={focusedSite?.id ?? null} />
+        {showCoverageBoard && (
+          <SiteCoverageBoard siteId={focusedSite?.id ?? null} />
         )}
-      </section>
-      <button className="copilot-banner" onClick={onCopilot}>
-        <span className="copilot-banner-icon">
-          <Sparkles size={21} />
-        </span>
-        <span>
-          <strong>Records lookup</strong>
-        </span>
-        <span className="copilot-banner-action">
-          Ask Complyrer <ArrowUpRight size={17} />
-        </span>
-      </button>
-    </>
+      </div>
+    </div>
   );
 }

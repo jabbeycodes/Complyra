@@ -223,3 +223,50 @@ export function passSummaryText(pass: MarPass): string {
   }
   return parts.join(" · ");
 }
+
+/**
+ * Where a pass stands on the timeline. Judged on the Central clock with the
+ * agency's med-pass window (medication.window_before/after_minutes):
+ * - done: every dose in the pass is recorded
+ * - due: today, inside the window
+ * - overdue: today, past the window with doses unrecorded
+ * - missed: a past day with doses unrecorded
+ * - later: before the window opens (or a future day)
+ */
+export type PassState = "done" | "due" | "overdue" | "missed" | "later";
+
+export function passState(
+  pass: Pick<MarPass, "doseTime" | "total" | "recorded">,
+  input: {
+    dateIso: string;
+    todayIso: string;
+    nowMinutes: number;
+    windowBeforeMinutes: number;
+    windowAfterMinutes: number;
+  },
+): PassState {
+  if (pass.total > 0 && pass.recorded >= pass.total) return "done";
+  if (input.dateIso < input.todayIso) return "missed";
+  if (input.dateIso > input.todayIso) return "later";
+  const [h, m] = pass.doseTime.split(":").map(Number);
+  const at = h * 60 + m;
+  if (input.nowMinutes < at - input.windowBeforeMinutes) return "later";
+  if (input.nowMinutes <= at + input.windowAfterMinutes) return "due";
+  return "overdue";
+}
+
+export const PASS_STATE_LABEL: Record<PassState, string> = {
+  done: "Done",
+  due: "Due now",
+  overdue: "Overdue",
+  missed: "Not recorded",
+  later: "Later",
+};
+
+/** The seven ISO dates (Monday first) of the week holding `iso`. */
+export function weekOf(iso: string): string[] {
+  const anchor = new Date(`${iso}T12:00:00Z`);
+  const mondayOffset = (anchor.getUTCDay() + 6) % 7;
+  const monday = shiftIsoDate(iso, -mondayOffset);
+  return Array.from({ length: 7 }, (_, index) => shiftIsoDate(monday, index));
+}

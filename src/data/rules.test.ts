@@ -21,6 +21,10 @@ import { LocalRulesStore, type LocalRulesActor } from "./rulesStore";
 
 const migrationDir = join(dirname(fileURLToPath(import.meta.url)), "../../supabase/migrations");
 const migration = readFileSync(join(migrationDir, "20260926120000_rule_settings.sql"), "utf8");
+const consultationMigration = readFileSync(
+  join(migrationDir, "20261201130000_appointment_consultations.sql"),
+  "utf8",
+);
 const graceMigration = readFileSync(join(migrationDir, "20261025130000_note_grace_five_minutes.sql"), "utf8");
 
 interface SeedRow {
@@ -48,19 +52,19 @@ function parseDefault(raw: string, valueType: string): RuleValue {
 }
 
 /** Later migrations that add rule definitions with the same row format. */
-const laterRuleMigrations = ["20261201150000_physician_order_reminders.sql"].map((name) =>
+const laterRuleMigrations = ["20261201180000_physician_order_reminders.sql"].map((name) =>
   readFileSync(join(migrationDir, name), "utf8"),
 );
 
 /** The SQL seed is the other copy of RULE_CATALOG. This keeps them from drifting. */
 function seedRows(): SeedRow[] {
-  return [migration, ...laterRuleMigrations].flatMap(seedRowsIn);
+  return [migration, consultationMigration, ...laterRuleMigrations].flatMap(seedRowsIn);
 }
 
-function seedRowsIn(migration: string): SeedRow[] {
-  const insertAt = migration.indexOf("insert into public.rule_definitions");
+function seedRowsIn(sqlText: string): SeedRow[] {
+  const insertAt = sqlText.indexOf("insert into public.rule_definitions");
   if (insertAt < 0) return [];
-  const values = migration.slice(insertAt).split("values\n", 2)[1]?.split("\n\n--", 1)[0] ?? "";
+  const values = sqlText.slice(insertAt).split("values\n", 2)[1]?.split("\n\n--", 1)[0] ?? "";
   const row =
     /\('([^']+)', '([^']+)', '((?:[^']|'')*)', '((?:[^']|'')*)', '([^']+)', '((?:[^']|'')*)', '((?:[^']|'')*)', (null|-?\d+(?:\.\d+)?), (null|-?\d+(?:\.\d+)?), '\{([^}]*)\}', (true|false), '(operator|agency)', (\d+)\)/g;
   return [...values.matchAll(row)].map((m) => ({

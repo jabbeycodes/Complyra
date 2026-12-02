@@ -5,7 +5,7 @@ import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, rightsPacketAlerts,
 import { emptyCareData, canViewCare, canViewScreening, canManageCare, canApproveCare, canAcknowledgeCare, validateCareDraft, validateScreening, overdueCare, screeningStatus, type CareAction, type CareScreeningData } from "./careScreening";
 import { recheckQaItemForScoring } from "./qaAudit";
 import type { Activity, Plan, Requirement } from "../domain";
-import { SHOWCASE_REVISION } from "./demoShowcase";
+import { addMarMonthHistory, SHOWCASE_REVISION } from "./demoShowcase";
 import { AGENCY_ID, createEvergreenSeed, type LocalDatabase } from "./seed";
 import type {
   LocalAgencyAiSettings,
@@ -66,6 +66,12 @@ import {
   type Appointment,
   type AppointmentDraft,
 } from "./appointments";
+import {
+  consultationAuditDetail,
+  validateConsultationForm,
+  type ConsultationForm,
+  type SaveConsultationFormInput,
+} from "./consultationForms";
 import {
   assembleMessageViews,
   assembleThreadView,
@@ -1242,6 +1248,10 @@ export interface ComplyraApi {
   }): Promise<void>;
   updateIndividualAllergies(individualId: string, allergies: Allergy[]): Promise<void>;
   recordConsultationPacketGenerated(appointmentId: string): Promise<void>;
+  /** The filled consultation packet for an appointment; null when not started. */
+  getConsultationForm(appointmentId: string): Promise<ConsultationForm | null>;
+  /** Save a draft, or sign (final). Signing checks the agency's consultation rules. */
+  saveConsultationForm(input: SaveConsultationFormInput): Promise<ConsultationForm>;
   // ===== LIFEPATH-P2 API (training engine) =====
   /** All training topics (checklist verbatim + A1–A6 supplemental sets). */
   listTrainingTopics(scope?: "agency" | "site"): Promise<TrainingTopic[]>;
@@ -2101,6 +2111,16 @@ function cloneSeed(): LocalDatabase {
   return structuredClone(createEvergreenSeed());
 }
 
+/**
+ * The interactive demo's store: the base seed plus the history that only
+ * makes sense on screen (a month of MAR marks behind the month view).
+ */
+function demoSeed(): LocalDatabase {
+  const db = cloneSeed();
+  addMarMonthHistory(db);
+  return db;
+}
+
 export class MemoryStore {
   db: LocalDatabase;
   files = new Map<string, { mime: string; bytes: ArrayBuffer }>();
@@ -2119,7 +2139,7 @@ export class MemoryStore {
   }
 }
 
-const browserStore = new MemoryStore();
+const browserStore = new MemoryStore(demoSeed());
 let hydrated = false;
 
 async function persistMeta(store: MemoryStore) {
@@ -2289,7 +2309,7 @@ async function hydrate() {
       // An older saved demo has no walkthrough records. Reload the seed once
       // so mileage, notes, and print packets show up without a manual reset.
       if ((parsed.db.showcaseRevision ?? 0) < SHOWCASE_REVISION) {
-        browserStore.db = cloneSeed();
+        browserStore.db = demoSeed();
         const sessionUserId = parsed.sessionUserId;
         const stillThere = sessionUserId
           ? browserStore.db.profiles.some((profile) => profile.id === sessionUserId)
@@ -9350,6 +9370,76 @@ export class LocalApi implements ComplyraApi {
     );
     await persistMeta(this.store);
   }
+  async getConsultationForm(appointmentId: string): Promise<ConsultationForm | null> {
+    const session = assertSession(this.store);
+    if (!canSeeAppointments(session.roleKey)) {
+      throw new Error("You cannot view Health records.");
+    }
+    ensurePlanCollections(this.store);
+    const row = this.store.db.appointments.find(
+      (item) => item.id === appointmentId && item.agencyId === session.agencyId,
+    );
+    if (!row) throw new Error("Appointment not found.");
+    accessibleIndividual(this.store, session, row.individualId);
+    return (
+      (this.store.db.consultationForms ?? []).find(
+        (form) => form.appointmentId === appointmentId && form.agencyId === session.agencyId,
+      ) ?? null
+    );
+  }
+
+  async saveConsultationForm(input: SaveConsultationFormInput): Promise<ConsultationForm> {
+    const session = assertSession(this.store);
+    if (!canCompleteAppointments(session.roleKey)) {
+      throw new Error("You cannot fill in this consultation form.");
+    }
+    ensurePlanCollections(this.store);
+    const row = this.store.db.appointments.find(
+      (item) => item.id === input.appointmentId && item.agencyId === session.agencyId,
+    );
+    if (!row) throw new Error("Appointment not found.");
+    if (isAppointmentRemoved(row)) throw new Error("That appointment was removed.");
+    const person = accessibleIndividual(this.store, session, row.individualId);
+    const clean = validateConsultationForm(input, this.agencyOperatingRules());
+    this.store.db.consultationForms = this.store.db.consultationForms ?? [];
+    const forms = this.store.db.consultationForms;
+    const existing = forms.find((form) => form.appointmentId === row.id);
+    if (existing?.status === "signed") {
+      throw new Error("This consultation form is signed and can no longer be changed.");
+    }
+    const now = new Date().toISOString();
+    const signed = clean.status === "signed";
+    const { appointmentId: _appointmentId, status: _status, ...fields } = clean;
+    const next: ConsultationForm = {
+      id: existing?.id ?? crypto.randomUUID(),
+      agencyId: session.agencyId,
+      individualId: row.individualId,
+      appointmentId: row.id,
+      ...fields,
+      status: clean.status,
+      filledBy: existing?.filledBy ?? session.userId,
+      filledByName: existing?.filledByName ?? session.fullName,
+      signedBy: signed ? session.userId : "",
+      signedByName: signed ? session.fullName : "",
+      signedAt: signed ? now : null,
+      createdAt: existing?.createdAt ?? now,
+      updatedByName: session.fullName,
+      updatedAt: now,
+    };
+    if (existing) forms.splice(forms.indexOf(existing), 1, next);
+    else forms.push(next);
+    log(
+      this.store,
+      session,
+      signed ? "consultation_form.signed" : "consultation_form.saved",
+      consultationAuditDetail(row.consultant, person.fullName, clean.status),
+      "appointment",
+      row.id,
+    );
+    await persistMeta(this.store);
+    return next;
+  }
+
   async recordConsultationPacketGenerated(appointmentId: string) {
     const session = assertSession(this.store);
     if (!canSeeAppointments(session.roleKey)) {
@@ -9385,7 +9475,7 @@ export class LocalApi implements ComplyraApi {
     if (session.roleKey !== "administrator") {
       throw new Error("Only an administrator can reset the sample workspace.");
     }
-    this.store.db = cloneSeed();
+    this.store.db = this.store === browserStore ? demoSeed() : cloneSeed();
     this.store.files.clear();
     this.store.sessionUserId = null;
     if (typeof localStorage !== "undefined") {

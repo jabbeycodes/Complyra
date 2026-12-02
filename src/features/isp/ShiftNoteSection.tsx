@@ -1,3 +1,4 @@
+import { SHIFT_NOTES_PREVIEW, visibleShiftNotes } from "../chartSectionList";
 import { useEffect, useState } from "react";
 import { Download, Printer } from "lucide-react";
 import { Empty } from "../../components";
@@ -554,6 +555,8 @@ export default function ShiftNoteSection({
   const windowTo = monthPacket?.to ?? printed.to;
   const windowLabel = monthPacket ? formatMonthLabel(windowKey) : printed.coversToday ? "Last 14 days" : "Latest notes on file";
   const months = monthsWithNotes(data.notes);
+  const [showAllNotes, setShowAllNotes] = useState(false);
+  const { shown: shownNotes } = visibleShiftNotes(recent, showAllNotes);
 
   return (
     <section className="chart-widget" id="chart-shift-notes" aria-labelledby="shift-notes-heading">
@@ -664,7 +667,7 @@ export default function ShiftNoteSection({
             {recent.length} notes, newest first
             {` · ${windowFrom} to ${windowTo}.`}
           </p>
-          {recent.map((note) => (
+          {shownNotes.map((note) => (
             <NoteCard
               key={note.id}
               note={note}
@@ -683,6 +686,18 @@ export default function ShiftNoteSection({
               defaultWaiverService={defaultWaiverService}
             />
           ))}
+          {recent.length > SHIFT_NOTES_PREVIEW && (
+            <button
+              type="button"
+              className="button isp-notes-more"
+              aria-expanded={showAllNotes}
+              onClick={() => setShowAllNotes((open) => !open)}
+            >
+              {showAllNotes
+                ? `Show the ${SHIFT_NOTES_PREVIEW} newest only`
+                : `Show all ${recent.length} notes`}
+            </button>
+          )}
         </div>
       )}
     </section>
