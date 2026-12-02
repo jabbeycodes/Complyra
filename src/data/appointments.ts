@@ -132,7 +132,7 @@ export function validateAppointmentDraft(input: AppointmentDraft): AppointmentDr
   };
 }
 
-function formatClock(value: string) {
+export function formatClock(value: string) {
   const [hoursRaw, minutes] = value.split(":");
   const hours = Number(hoursRaw);
   const suffix = hours >= 12 ? "PM" : "AM";

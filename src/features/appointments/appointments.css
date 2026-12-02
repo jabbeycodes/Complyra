@@ -245,3 +245,47 @@
     font-size: 16px;
   }
 }
+
+/* Page audit 2026-12-01: the visit list is the page; the calendar is a
+   navigator beside it on wide screens and below it on phones. */
+.appointments-layout {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+}
+.appointments-layout > .appointments-day { order: 1; }
+.appointments-layout > .appointments-calendar { order: 2; margin-bottom: 0; }
+@media (min-width: 1180px) {
+  .appointments-layout { grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr); }
+  .appointments-layout > .appointments-calendar { position: sticky; top: 16px; }
+  .appointments-cell { aspect-ratio: auto; min-height: 52px; }
+}
+.appointments-day-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.appointments-day-head h2 { margin: 0; }
+.appointments-day-sub { font-size: 13px; color: var(--color-h-6b6156); }
+.appointments-agenda-date {
+  margin: 8px 0 -4px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-h-6b6156);
+}
+.appointments-filters-disclosure { margin-bottom: 16px; }
+.appointments-filters-disclosure .appointments-filters { margin-bottom: 0; }
+
+/* Agenda card: time first, who and why on one line, quieter actions. */
+.appointment-card.is-agenda { display: grid; gap: 4px; padding: 14px 16px; }
+.appointment-card.is-agenda header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.appointment-card.is-agenda .appointment-time { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--color-h-2f4630); }
+.appointment-card.is-agenda h3 { margin: 0; font-size: 16px; line-height: 1.35; }
+.appointment-specialty { font-weight: 500; color: var(--color-h-6b6156); }
+.appointment-card.is-agenda .appointment-who { font-size: 14px; color: var(--color-ink-2); }
+.appointment-card.is-agenda .chart-actions { margin-top: 8px; gap: 6px; }
+.appointment-card.is-agenda .chart-actions .button { min-height: 40px; padding: 8px 12px; font-size: 13px; }
