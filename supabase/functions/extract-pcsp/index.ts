@@ -90,6 +90,8 @@ const PCSP_RESPONSE_SCHEMA = {
             items: { type: "string" },
             nullable: true,
           },
+          tracking_frequency: { type: "string", nullable: true },
+          measurement: { type: "string", nullable: true },
           confidence: { type: "number", nullable: true },
         },
       },
@@ -141,6 +143,14 @@ const PCSP_RESPONSE_SCHEMA = {
         type: "object",
         properties: {
           description: { type: "string", nullable: true },
+          category: {
+            type: "string",
+            nullable: true,
+            format: "enum",
+            enum: ["supply", "equipment", "diet", "clinical", "other"],
+          },
+          quantity: { type: "string", nullable: true },
+          frequency: { type: "string", nullable: true },
           date: { type: "string", nullable: true },
           confidence: { type: "number", nullable: true },
         },
@@ -184,6 +194,13 @@ const APO_RESPONSE_SCHEMA = {
         type: "object",
         properties: {
           description: { type: "string", nullable: true },
+          category: {
+            type: "string",
+            nullable: true,
+            format: "enum",
+            enum: ["supply", "equipment", "diet", "clinical", "other"],
+          },
+          quantity: { type: "string", nullable: true },
           frequency: { type: "string", nullable: true },
           confidence: { type: "number", nullable: true },
         },
@@ -207,6 +224,9 @@ function extractionPrompt(documentType: string): string {
     return [
       "You are a document extraction assistant for a disability-services compliance platform.",
       "Extract the annual physician order details from the document text below.",
+      "List every ordered item separately (supplies, durable equipment, diet or",
+      "texture orders, clinical orders). Set category to supply, equipment, diet,",
+      "clinical or other.",
       "Return ONLY the JSON matching the response schema. Every field is nullable:",
       "use null when the document does not state it. Include per-field confidence",
       "scores between 0 and 1 where you can estimate them. Do not invent values.",
@@ -216,6 +236,11 @@ function extractionPrompt(documentType: string): string {
   return [
     "You are a document extraction assistant for a disability-services compliance platform.",
     "Extract the Person-Centered Support Plan (PCSP) details from the document text below.",
+    "For each outcome, give how often staff must track or document it",
+    "(tracking_frequency, e.g. 'each shift', 'daily', 'weekly') and how progress",
+    "is measured (measurement), when the plan states them. List physician-ordered",
+    "supplies, equipment, diet textures and clinical orders as physician_orders,",
+    "each with a category of supply, equipment, diet, clinical or other.",
     "Return ONLY the JSON matching the response schema. Every field is nullable:",
     "use null when the document does not state it. Include per-field confidence",
     "scores between 0 and 1 where you can estimate them. Do not invent values.",
@@ -265,6 +290,12 @@ function fallbackExtraction(
   };
 }
 
+/** Diet/texture orders get their own item kind so activation can update
+ * the profile diet field; everything else is a physician order line. */
+function orderItemType(o: Record<string, unknown> | null | undefined): string {
+  return String(o?.category ?? "").toLowerCase() === "diet" ? "diet_order" : "physician_order";
+}
+
 /**
  * Map the structured extraction onto the proposed trackable items the
  * reviewer sees: deadlines (annual review / plan expiry), staff training
@@ -301,7 +332,7 @@ function toTrackableItems(
     const orders = data.orders as Array<Record<string, unknown>> | null;
     for (const o of orders ?? []) {
       if (!o?.description) continue;
-      push("physician_order", String(o.description).slice(0, 160), o, null, o.confidence);
+      push(orderItemType(o), String(o.description).slice(0, 160), o, null, o.confidence);
     }
     const phys = data.physician as Record<string, unknown> | null;
     if (phys && phys.signature_present === false) {
@@ -378,7 +409,38 @@ function toTrackableItems(
   const orders = data.physician_orders as Array<Record<string, unknown>> | null;
   for (const o of orders ?? []) {
     if (!o?.description) continue;
-    push("physician_order", String(o.description).slice(0, 160), o, null, o.confidence);
+    push(orderItemType(o), String(o.description).slice(0, 160), o, null, o.confidence);
+  }
+  // A diet stated in the plan (not as a physician order) is still a diet
+  // order the reviewer confirms before it reaches the profile.
+  const dietary = data.dietary as Record<string, unknown> | null;
+  const hasDietOrder = (orders ?? []).some((o) => orderItemType(o) === "diet_order");
+  if (dietary?.description && !hasDietOrder) {
+    push(
+      "diet_order",
+      `Diet: ${String(dietary.description).slice(0, 150)}`,
+      { description: dietary.description, category: "diet" },
+      null,
+      dietary.confidence,
+    );
+  }
+  // Each outcome becomes a proposed ISP goal (a DRAFT program on activation).
+  const outcomes = data.outcomes as Array<Record<string, unknown>> | null;
+  for (const o of outcomes ?? []) {
+    const title = String(o?.title ?? "").trim();
+    if (!title) continue;
+    push(
+      "isp_goal",
+      title.slice(0, 160),
+      {
+        description: o.description ?? null,
+        support_strategies: o.support_strategies ?? null,
+        tracking_frequency: o.tracking_frequency ?? null,
+        measurement: o.measurement ?? null,
+      },
+      null,
+      o.confidence,
+    );
   }
   const sigs = data.signatures as Array<Record<string, unknown>> | null;
   for (const s of sigs ?? []) {

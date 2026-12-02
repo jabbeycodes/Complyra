@@ -17,7 +17,7 @@
  * provider list shows "No providers yet".
  */
 import { useState } from "react";
-import type { MouseEvent } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { Pencil, Plus, Printer } from "lucide-react";
 import { Empty } from "../components";
 import {
@@ -69,6 +69,8 @@ export interface ChartOverviewProps {
   onUpdateDiagnosis: (diagnosis: string) => Promise<void>;
   onPrintProfile: () => Promise<void>;
   run: (action: () => Promise<void>) => Promise<boolean>;
+  /** Intake status line shown under the PCSP summary heading (Intake Phase 2). */
+  intakeSlot?: ReactNode;
 }
 
 const MANAGER_ROLE_KEYS = ["house_manager", "program_manager"];
@@ -196,6 +198,7 @@ export default function ChartOverview({
   onUpdateDiagnosis,
   onPrintProfile,
   run,
+  intakeSlot,
 }: ChartOverviewProps) {
   const today = todayIso();
   const summary = pcspTaskSummary([...stack.required, ...stack.checked]);
@@ -360,6 +363,7 @@ export default function ChartOverview({
 
       {/* 2. PCSP / trackables summary */}
       <h3 className="overview-subhead">PCSP / trackables summary</h3>
+      {intakeSlot}
       {summary.tasks.length === 0 ? (
         <p className="overview-muted">No PCSP tasks on this chart yet.</p>
       ) : (

@@ -80,6 +80,7 @@ export const RULE_CATALOG: RuleDefinition[] = [
   def({ key: "overtime.week_starts_on", category: "overtime", label: "Work week starts on", help: "", valueType: "enum", unit: "", platformDefault: "sunday", allowedValues: ["sunday", "monday"], defaultLock: "operator", sortOrder: 40 }),
   def({ key: "recognition.monthly_cap_per_manager", category: "recognition", label: "Recognition points a manager can award per month", help: "", valueType: "number", unit: "points", platformDefault: 20, min: 1, max: 500, defaultLock: "agency", sortOrder: 10 }),
   def({ key: "expirations.order_reminder_days", category: "expirations", label: "Medication and physician order reminders", help: "Days before an order's stop or renewal date.", valueType: "number_list", unit: "days", platformDefault: [30, 14, 7], min: 1, max: 365, defaultLock: "agency", sortOrder: 10 }),
+  def({ key: "expirations.order_signature_followup_days", category: "expirations", label: "Physician order letter follow-up", help: "Days after a renewal letter is printed before managers are reminded the signed copy has not come back.", valueType: "number", unit: "days", platformDefault: 14, min: 1, max: 90, defaultLock: "agency", sortOrder: 15 }),
   def({ key: "expirations.certification_reminder_days", category: "expirations", label: "Certification expiry reminders", help: "Days before a certification expires (staff + HR).", valueType: "number_list", unit: "days", platformDefault: [60, 30, 7], min: 1, max: 365, defaultLock: "agency", sortOrder: 20 }),
   def({ key: "onboarding.cpi_pbs_due_days", category: "onboarding", label: "Days to finish CPI and PBS after hire", help: "", valueType: "number", unit: "days", platformDefault: 30, min: 1, max: 180, defaultLock: "agency", sortOrder: 10 }),
   def({ key: "health.consultation_signature", category: "health", label: "How the provider signs a consultation form", help: "Drawn: the provider signs on screen. Typed: their printed name is enough.", valueType: "enum", unit: "", platformDefault: "drawn", allowedValues: ["drawn", "typed"], defaultLock: "agency", sortOrder: 10 }),
@@ -247,6 +248,8 @@ export interface OperatingRules {
   disputeWindowDays: number;
   recognitionMonthlyCap: number;
   orderReminderDays: number[];
+  /** Days after printing a physician order letter before the follow-up reminder. */
+  orderSignatureFollowupDays: number;
   certificationReminderDays: number[];
   cpiPbsDueDays: number;
   /** When true, a past expiresOn ends a delegation. Default false: the nurse rescinds it. */
@@ -276,6 +279,7 @@ export const DEFAULT_OPERATING_RULES: OperatingRules = {
   disputeWindowDays: 7,
   recognitionMonthlyCap: 20,
   orderReminderDays: [30, 14, 7],
+  orderSignatureFollowupDays: 14,
   certificationReminderDays: [60, 30, 7],
   cpiPbsDueDays: 30,
   delegationsExpire: false,
@@ -322,6 +326,7 @@ export function operatingRulesFrom(effective: EffectiveRule[] | null | undefined
     disputeWindowDays: ruleNumber(effective, "accountability.dispute_window_days", defaults.disputeWindowDays),
     recognitionMonthlyCap: ruleNumber(effective, "recognition.monthly_cap_per_manager", defaults.recognitionMonthlyCap),
     orderReminderDays: ruleNumberList(effective, "expirations.order_reminder_days", defaults.orderReminderDays),
+    orderSignatureFollowupDays: ruleNumber(effective, "expirations.order_signature_followup_days", defaults.orderSignatureFollowupDays),
     certificationReminderDays: ruleNumberList(effective, "expirations.certification_reminder_days", defaults.certificationReminderDays),
     cpiPbsDueDays: ruleNumber(effective, "onboarding.cpi_pbs_due_days", defaults.cpiPbsDueDays),
     delegationsExpire: ruleBoolean(effective, "delegations.expire", defaults.delegationsExpire),

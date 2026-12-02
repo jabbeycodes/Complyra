@@ -12,7 +12,7 @@ import {
   noteBeginMinutes,
   type ShiftNoteView,
 } from "../data/shiftNotes";
-import { stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { stampRecordMark, startBrandedDoc, PDF_IMAGE_COMPRESSION } from "./brandHeader";
 
 const PAGE_BOTTOM = 750;
 
@@ -103,7 +103,7 @@ function paintSignature(
   if (signed && note.signatureDataUrl) {
     doc.text(provider, x + labelWidth + 4, top + 12);
     try {
-      doc.addImage(note.signatureDataUrl, "PNG", x + labelWidth + 4, top + 16, 90, 28);
+      doc.addImage(note.signatureDataUrl, "PNG", x + labelWidth + 4, top + 16, 90, 28, undefined, PDF_IMAGE_COMPRESSION);
     } catch {
       doc.text("Signature not on this note", x + labelWidth + 4, top + 28);
     }

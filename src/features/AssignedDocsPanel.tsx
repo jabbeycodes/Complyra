@@ -25,6 +25,7 @@ import {
 } from "../data/planStack";
 import type { TrainingRowView } from "../data/chart";
 import SignaturePad from "./SignaturePad";
+import PhysicianOrdersList from "./medicationOrders/PhysicianOrdersList";
 import TrainingSignCard from "./TrainingSignCard";
 import { SignatureField } from "./signatures/SignatureField";
 import { delegationFormPayload } from "./signatures/documentPayloads";
@@ -456,6 +457,9 @@ function ClinicalRenewals({
                   : ""}
                 {row.lastDocumentTitle ? ` · ${row.lastDocumentTitle}` : ""}
               </p>
+              {row.kind === "physician_orders" && (
+                <PhysicianOrdersList individualId={row.individualId} renewalId={row.id} />
+              )}
               {row.files.map((file) => (
                 <p key={file.id}>
                   {file.title}

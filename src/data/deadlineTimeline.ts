@@ -19,7 +19,8 @@ export type TimelineItemKind =
   | "medication"
   | "corrective-action"
   | "provider-recertification"
-  | "rights-renewal";
+  | "rights-renewal"
+  | "physician-letter";
 
 export type TimelineUrgency = "overdue" | "today" | "this-week" | "upcoming";
 
@@ -35,6 +36,7 @@ export const TIMELINE_KIND_META: Record<
   "corrective-action": { label: "Corrective action", icon: "🛠" },
   "provider-recertification": { label: "Provider recertification", icon: "🏛" },
   "rights-renewal": { label: "Rights renewal", icon: "📜" },
+  "physician-letter": { label: "Physician order letter", icon: "✍" },
 };
 
 export const TIMELINE_URGENCY_META: Record<
@@ -114,6 +116,19 @@ export interface TimelineFacts {
    * started. detail carries the shared countdown text from the rights
    * tracker so every surface repeats the same words.
    */
+  /**
+   * Printed physician order letters whose signed copy has not come back.
+   * dueOn is the agency's follow-up date (printed date + the
+   * expirations.order_signature_followup_days setting).
+   */
+  physicianOrderLetters?: Array<{
+    id: string;
+    individualId: string;
+    individualName: string;
+    siteName?: string;
+    printedOn: string;
+    followUpOn: string;
+  }>;
   rightsRenewals?: Array<{
     id: string;
     individualName: string;
@@ -254,6 +269,22 @@ export function buildTimeline(facts: TimelineFacts): TimelineItem[] {
         : `File the recertification application (certificate expires ${expiresOn})`,
       dueOn: filingDeadline,
       deepLink: "/audit",
+    });
+  }
+
+  for (const letter of facts.physicianOrderLetters ?? []) {
+    const daysRemaining = daysFrom(today, letter.followUpOn);
+    items.push({
+      id: `physician-letter:${letter.id}`,
+      kind: "physician-letter",
+      urgency: urgencyFor(daysRemaining),
+      daysRemaining,
+      title: `Signed physician orders for ${letter.individualName} ${daysRemaining < 0 ? "overdue" : "awaited"}`,
+      detail: `Renewal letter printed ${letter.printedOn}; follow up with the physician by ${letter.followUpOn}`,
+      personName: letter.individualName,
+      siteName: letter.siteName,
+      dueOn: letter.followUpOn,
+      deepLink: `/plans/${letter.individualId}#annuals-heading`,
     });
   }
 
