@@ -1,0 +1,235 @@
+/**
+ * The scheduling rules a coverage board must apply before it puts someone
+ * on a shift. Every limit comes from the agency's own settings
+ * (Operator console · Rules · Hours & overtime), never a fixed number:
+ *
+ *  - No double-booking: one person is never on two overlapping shifts, at
+ *    this house or any other (agency-wide shifts are read for this).
+ *  - Weekly hours: counted per the agency's work week (Sunday or Monday
+ *    start) across every house. Reaching the approaching line warns.
+ *    Passing the overtime line (limit + tolerance) needs approval, so the
+ *    scheduler must note who approved it.
+ *  - Approved time off: scheduling someone on a day they have approved
+ *    leave needs a reason (the request itself is not changed here).
+ *  - Not cleared for in-ratio work: a DSP not yet training-cleared may
+ *    only be scheduled with a manager's written reason (logged with the
+ *    shift).
+ *
+ * The bulk actions ("Fill open hours", "Use last week") never create
+ * overtime, a double-booking, a not-cleared assignment, or a shift on
+ * approved leave: those rows are left open and named instead.
+ */
+import { addIsoDays, chicagoWallClock, sundayOnOrBefore } from "./coverageWeek";
+import { weeklyHoursStatus } from "../../data/hr";
+import type { OvertimeLines } from "../../data/rules";
+
+export interface CheckShift {
+  id: string;
+  staffId: string | null;
+  startsAt: string;
+  endsAt: string;
+  /** Where it is, for the double-booking message. */
+  siteName?: string;
+}
+
+export interface ApprovedLeave {
+  staffId: string;
+  /** Leave days, YYYY-MM-DD. */
+  dates: string[];
+}
+
+export type CheckReasonKind = "overtime" | "uncleared" | "time_off";
+
+export interface AssignmentCheck {
+  /** Hard stops: the shift cannot be saved as is. */
+  blockers: string[];
+  /** Saving needs a written reason from the scheduler. */
+  needsReason: { kind: CheckReasonKind; text: string }[];
+  /** Worth knowing, nothing to do. */
+  warnings: string[];
+  /** Hours in the work week once this shift is saved. */
+  weekHours: number;
+}
+
+export function shiftHours(startsAt: string, endsAt: string): number {
+  const ms = Date.parse(endsAt) - Date.parse(startsAt);
+  return Number.isFinite(ms) && ms > 0 ? ms / 3_600_000 : 0;
+}
+
+/** The first day of the agency work week containing `isoDate`. */
+export function workWeekStart(isoDate: string, startsOn: OvertimeLines["weekStartsOn"]): string {
+  const sunday = sundayOnOrBefore(isoDate);
+  if (startsOn === "sunday") return sunday;
+  // Monday weeks: a Sunday belongs to the week that began the Monday before.
+  return isoDate.slice(0, 10) === sunday ? addIsoDays(sunday, -6) : addIsoDays(sunday, 1);
+}
+
+/** A shift belongs to the work week its Central start date falls in. */
+function inWeek(shift: CheckShift, weekStart: string): boolean {
+  const date = chicagoWallClock(shift.startsAt).date;
+  return date >= weekStart && date < addIsoDays(weekStart, 7);
+}
+
+/** Scheduled hours for one person in one work week, every house. */
+export function weekHoursFor(shifts: readonly CheckShift[], staffId: string, weekStart: string): number {
+  return shifts
+    .filter((shift) => shift.staffId === staffId && inWeek(shift, weekStart))
+    .reduce((sum, shift) => sum + shiftHours(shift.startsAt, shift.endsAt), 0);
+}
+
+export function formatHours(hours: number): string {
+  const rounded = Math.round(hours * 4) / 4;
+  return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(2).replace(/0$/, "")} h`;
+}
+
+function overlaps(a: { startsAt: string; endsAt: string }, b: { startsAt: string; endsAt: string }): boolean {
+  return Date.parse(a.startsAt) < Date.parse(b.endsAt) && Date.parse(b.startsAt) < Date.parse(a.endsAt);
+}
+
+function clock(iso: string): string {
+  const [h, m] = chicagoWallClock(iso).hhmm.split(":").map(Number);
+  const hour12 = h % 12 === 0 ? 12 : h % 12;
+  return `${hour12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}
+
+/**
+ * Checks for putting `staffId` on a shift. `agencyShifts` are every
+ * non-cancelled shift the viewer can read around this week (all houses);
+ * the shift being changed (`shiftId`) is left out of its own checks.
+ */
+export function checkAssignment(input: {
+  shiftId: string | null;
+  staffId: string;
+  staffName: string;
+  startsAt: string;
+  endsAt: string;
+  agencyShifts: readonly CheckShift[];
+  approvedLeave: readonly ApprovedLeave[];
+  uncleared: boolean;
+  lines: OvertimeLines;
+}): AssignmentCheck {
+  const others = input.agencyShifts.filter((shift) => shift.id !== input.shiftId);
+  const blockers: string[] = [];
+  const needsReason: AssignmentCheck["needsReason"] = [];
+  const warnings: string[] = [];
+
+  const clash = others.find((shift) => shift.staffId === input.staffId && overlaps(shift, input));
+  if (clash) {
+    const where = clash.siteName ? ` at ${clash.siteName}` : "";
+    blockers.push(
+      `${input.staffName} is already on ${clock(clash.startsAt)} to ${clock(clash.endsAt)}${where}. One person cannot work two shifts at once.`,
+    );
+  }
+
+  const date = chicagoWallClock(input.startsAt).date;
+  const weekStart = workWeekStart(date, input.lines.weekStartsOn);
+  const draft: CheckShift = { id: input.shiftId ?? "draft", staffId: input.staffId, startsAt: input.startsAt, endsAt: input.endsAt };
+  const weekHours = weekHoursFor([...others, draft], input.staffId, weekStart);
+  const flagLine = input.lines.weeklyLimitHours + input.lines.toleranceHours;
+  const status = weeklyHoursStatus(weekHours, input.lines);
+  if (status === "overtime") {
+    needsReason.push({
+      kind: "overtime",
+      text: `This puts ${input.staffName} at ${formatHours(weekHours)} this week, past the ${formatHours(flagLine)} overtime line. Overtime needs approval: note who approved it.`,
+    });
+  } else if (status === "approaching" || weekHours > input.lines.weeklyLimitHours) {
+    warnings.push(
+      `${input.staffName} will have ${formatHours(weekHours)} this week (limit ${formatHours(input.lines.weeklyLimitHours)}).`,
+    );
+  }
+
+  const leave = input.approvedLeave.find((row) => row.staffId === input.staffId && row.dates.includes(date));
+  if (leave) {
+    needsReason.push({
+      kind: "time_off",
+      text: `${input.staffName} has approved time off that day. Say why they are working it.`,
+    });
+  }
+
+  if (input.uncleared) {
+    needsReason.push({
+      kind: "uncleared",
+      text: `${input.staffName} is not cleared to work alone yet. A manager's reason is required to schedule them.`,
+    });
+  }
+
+  return { blockers, needsReason, warnings, weekHours };
+}
+
+/** What a shift's notes carry when a scheduler overrode a check. */
+export function overrideNote(kinds: readonly CheckReasonKind[], reason: string): string {
+  const label: Record<CheckReasonKind, string> = {
+    overtime: "Overtime approved",
+    uncleared: "Not-cleared override",
+    time_off: "Working approved time off",
+  };
+  return `${kinds.map((kind) => label[kind]).join(" · ")}: ${reason.trim()}`;
+}
+
+export interface BulkRow {
+  staffId: string;
+  startsAt: string;
+  endsAt: string;
+}
+
+/**
+ * Which bulk rows may be created without a manager's decision. Rows are
+ * taken in order; each accepted row counts toward the next one's hours.
+ * A row is left open when it would double-book, reach overtime (past the
+ * weekly limit, so bulk fills never create overtime at all), land on
+ * approved leave, or put a not-cleared DSP on the floor.
+ */
+export function planBulkRows<T extends BulkRow>(input: {
+  rows: readonly T[];
+  agencyShifts: readonly CheckShift[];
+  approvedLeave: readonly ApprovedLeave[];
+  unclearedIds: ReadonlySet<string>;
+  lines: OvertimeLines;
+  nameOf: (staffId: string) => string;
+}): { keep: T[]; skipped: { row: T; why: string }[] } {
+  const keep: T[] = [];
+  const skipped: { row: T; why: string }[] = [];
+  const placed: CheckShift[] = [...input.agencyShifts];
+  for (const row of input.rows) {
+    const name = input.nameOf(row.staffId);
+    if (input.unclearedIds.has(row.staffId)) {
+      skipped.push({ row, why: `${name} is not cleared to work alone` });
+      continue;
+    }
+    if (placed.some((shift) => shift.staffId === row.staffId && overlaps(shift, row))) {
+      skipped.push({ row, why: `${name} is already working then` });
+      continue;
+    }
+    const date = chicagoWallClock(row.startsAt).date;
+    if (input.approvedLeave.some((leave) => leave.staffId === row.staffId && leave.dates.includes(date))) {
+      skipped.push({ row, why: `${name} has approved time off` });
+      continue;
+    }
+    const weekStart = workWeekStart(date, input.lines.weekStartsOn);
+    const after =
+      weekHoursFor(placed, row.staffId, weekStart) + shiftHours(row.startsAt, row.endsAt);
+    if (after > input.lines.weeklyLimitHours) {
+      skipped.push({ row, why: `${name} would reach ${formatHours(after)} this week` });
+      continue;
+    }
+    keep.push(row);
+    placed.push({ id: `bulk-${placed.length}`, staffId: row.staffId, startsAt: row.startsAt, endsAt: row.endsAt });
+  }
+  return { keep, skipped };
+}
+
+/** Hours this work week for everyone on the board, highest first. */
+export function weekHoursSummary(input: {
+  staff: readonly { id: string; name: string }[];
+  agencyShifts: readonly CheckShift[];
+  weekStart: string;
+  lines: OvertimeLines;
+}): { id: string; name: string; hours: number; status: ReturnType<typeof weeklyHoursStatus> }[] {
+  return input.staff
+    .map((person) => {
+      const hours = weekHoursFor(input.agencyShifts, person.id, input.weekStart);
+      return { id: person.id, name: person.name, hours, status: weeklyHoursStatus(hours, input.lines) };
+    })
+    .filter((row) => row.hours > 0)
+    .sort((a, b) => b.hours - a.hours || a.name.localeCompare(b.name));
+}

@@ -1,21 +1,59 @@
+/* House coverage board — Hallmark tokens, the same language as the
+   redesigned Overview and chart: paper sheets with hairline borders,
+   status said in words (a colored edge only repeats it), quiet text
+   actions on each shift, and the add/change form in a dialog. */
+
 .coverage-board {
   margin-bottom: 22px;
-  /* App-standard body size (14px). Without this the board's prose and
-     labels inherited the 18px root size and read a full step larger than
-     every panel around them. */
+  /* App-standard body size (14px): the board's prose used to inherit the
+     18px root and read a full step larger than every panel around it. */
   font-size: 14px;
 }
 
-/* Labels stack their control with a gap, like the rest of the app's form
-   grids — the hour labels used to sit flush against their time inputs. */
-.coverage-board label {
+.coverage-board label,
+.coverage-draft label {
   display: grid;
   gap: 4px;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
 }
 
-.coverage-toolbar,
+/* ---- Toolbar ---- */
+.coverage-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-bottom: 10px;
+}
+.coverage-weeknav {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet);
+}
+.coverage-weeknav .button {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  font: 700 0.82rem var(--font-display);
+}
+.coverage-weeknav .button:hover {
+  background: var(--color-sheet-soft);
+}
+.coverage-range {
+  font: 800 0.95rem var(--font-display);
+  color: var(--color-ink);
+}
+.coverage-bulk {
+  display: inline-flex;
+  gap: 8px;
+  margin-left: auto;
+}
 .coverage-presets,
 .coverage-draft-actions,
 .coverage-shift-actions {
@@ -25,99 +63,294 @@
   align-items: center;
 }
 
-.coverage-toolbar {
-  margin-bottom: 12px;
-}
-
 .coverage-hours,
 .coverage-empty,
 .coverage-regular p {
-  color: var(--color-h-4a4036);
+  color: var(--color-muted);
+}
+.coverage-hours {
+  margin: 0 0 12px;
+  font-size: 0.84rem;
+}
+.coverage-notice {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-chip);
+  background: var(--color-status-good-bg);
+  color: var(--color-status-good);
+  font-size: 0.86rem;
+  line-height: 1.45;
 }
 
+/* ---- Hours this week ---- */
+.coverage-hours-panel {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card-lg);
+  background: var(--color-sheet);
+}
+.coverage-hours-panel h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0 0 8px;
+  font: 800 0.95rem var(--font-display);
+}
+.coverage-hours-panel h3 span {
+  font: 600 0.78rem var(--font-body);
+  color: var(--color-muted);
+}
+.coverage-hours-panel ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 6px 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.coverage-hours-panel li {
+  display: grid;
+  grid-template-columns: minmax(0, 8.5rem) 1fr auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.84rem;
+  --hours-ink: var(--color-moss-deep);
+}
+.coverage-hours-panel li.is-approaching {
+  --hours-ink: var(--color-status-due);
+}
+.coverage-hours-panel li.is-overtime {
+  --hours-ink: var(--color-status-missing);
+}
+.coverage-hours-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.coverage-hours-bar {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet-soft);
+  overflow: hidden;
+}
+.coverage-hours-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--hours-ink);
+}
+.coverage-hours-value {
+  font: 700 0.8rem var(--font-display);
+  color: var(--hours-ink);
+  white-space: nowrap;
+}
+.coverage-hours-empty {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--color-muted);
+}
+
+/* ---- The week ---- */
 .coverage-week {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 8px;
+  align-items: start;
 }
-
 .coverage-day {
-  border: 1px solid var(--color-h-eae8e4);
-  border-radius: 8px;
-  padding: 10px;
-  min-width: 0;
-}
-
-.coverage-day h3 {
-  margin: 0 0 8px;
-  font-size: 13px;
-}
-
-.coverage-day .button {
-  width: 100%;
-  white-space: normal;
-}
-
-.coverage-shift {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-bottom: 8px;
-}
-
-.coverage-owed {
-  margin: 0 0 6px;
-  font-size: 12px;
-  color: var(--color-h-4a4036);
-}
-
-.coverage-accountability {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--color-h-4a4036);
-}
-
-.coverage-draft,
-.coverage-hour-grid {
   display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-sheet);
+}
+.coverage-day h3 {
+  margin: 0;
+  font: 800 0.86rem var(--font-display);
+  color: var(--color-ink);
+}
+.coverage-owed-list {
+  display: grid;
+  gap: 4px;
+}
+.coverage-owed {
+  margin: 0;
+  padding-left: 8px;
+  border-left: 3px solid var(--color-status-good);
+  font-size: 0.74rem;
+  line-height: 1.4;
+  color: var(--color-muted);
+}
+.coverage-owed.is-gap {
+  border-left-color: var(--color-status-missing);
+  color: var(--color-ink-2);
+}
+.coverage-owed.is-partial {
+  border-left-color: var(--color-status-due);
+}
+.coverage-open-day {
+  margin: 0;
+  font: 700 0.8rem var(--font-display);
+  color: var(--color-status-missing);
+}
+.coverage-shift {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  border-radius: var(--radius-chip);
+  background: var(--color-sheet-soft);
+}
+.coverage-shift.is-open {
+  background: var(--color-status-due-bg);
+}
+.coverage-shift-head {
+  display: grid;
+  gap: 1px;
+}
+.coverage-shift-head strong {
+  font: 800 0.86rem var(--font-display);
+  color: var(--color-ink);
+}
+.coverage-shift-head span {
+  font: 700 0.78rem var(--font-display);
+  color: var(--color-ink-2);
+}
+.coverage-accountability,
+.coverage-override {
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: var(--color-muted);
+}
+.coverage-override {
+  color: var(--color-status-due);
+  font-weight: 600;
+}
+.coverage-shift-actions {
+  gap: 4px 12px;
+}
+.coverage-shift-actions .text-button {
+  min-height: 28px;
+  padding: 0;
+  font: 700 0.78rem var(--font-display);
+}
+.coverage-add {
+  min-height: 36px;
+  border: 1px dashed var(--color-rule);
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--color-moss-deep);
+  font: 700 0.8rem var(--font-display);
+  cursor: pointer;
+}
+.coverage-add:hover {
+  background: var(--color-sheet-soft);
+}
+.coverage-add:focus-visible,
+.coverage-shift-actions .text-button:focus-visible,
+.coverage-weeknav .button:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+/* ---- Add / change dialog ---- */
+.coverage-draft {
+  display: grid;
+  gap: 12px;
+}
+.coverage-draft-times {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 10px;
-  margin-top: 16px;
+}
+.coverage-checks {
+  display: grid;
+  gap: 6px;
+}
+.coverage-check-hours {
+  margin: 0;
+  font: 700 0.84rem var(--font-display);
+}
+.coverage-check {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-chip);
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+.coverage-check.is-block {
+  background: var(--color-status-missing-bg);
+  color: var(--color-status-missing);
+  font-weight: 600;
+}
+.coverage-check.is-reason {
+  background: var(--color-status-due-bg);
+  color: var(--color-status-due);
+}
+.coverage-check.is-warn {
+  background: var(--color-sheet-soft);
+  color: var(--color-ink-2);
+}
+.coverage-checks textarea {
+  font: inherit;
 }
 
 /* Batch 59: scheduling clearance warning — text, never color alone. */
 .coverage-clearance-warning {
   margin: 0;
   padding: 10px 12px;
-  border: 1px solid var(--color-h-c9b48a);
-  border-radius: 10px;
-  background: var(--color-h-f6f8f4);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-chip);
+  background: var(--color-status-due-bg);
   font-size: 13px;
   line-height: 1.45;
-  color: var(--color-h-4a4036);
+  color: var(--color-ink-2);
 }
 
-.coverage-hour-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  align-items: start;
-}
-
+/* ---- Regular house hours ---- */
 .coverage-regular {
   margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-line);
 }
-
 .coverage-regular h3 {
-  font-size: 15px;
+  font: 800 0.95rem var(--font-display);
   margin: 0 0 6px;
 }
-
+.coverage-hour-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+  align-items: start;
+}
 .coverage-regular > .button {
   margin-top: 12px;
 }
 
+@media (max-width: 1280px) {
+  .coverage-week {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
 @media (max-width: 900px) {
-  .coverage-week,
+  .coverage-week {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .coverage-hour-grid {
+    grid-template-columns: 1fr;
+  }
+  .coverage-bulk {
+    margin-left: 0;
+  }
+}
+@media (max-width: 560px) {
+  .coverage-week {
     grid-template-columns: 1fr;
   }
 }

@@ -123,8 +123,10 @@ test("house manager runs weekly coverage from inside their home's page", async (
   await expect(range).not.toHaveText(rangeBefore ?? "");
   const firstDay = board.locator(".coverage-day").first();
   await firstDay.getByRole("button", { name: "Add someone" }).click();
-  await board.getByLabel("Who is working").selectOption("__open__");
-  await board.getByRole("button", { name: "Save coverage" }).click();
+  // The add/change form opens in a dialog over the board.
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Who is working").selectOption("__open__");
+  await dialog.getByRole("button", { name: "Save coverage" }).click();
   await expect(
     board.getByText("Posted. A PRN takes it from Open Shifts"),
   ).toBeVisible({ timeout: 10_000 });
