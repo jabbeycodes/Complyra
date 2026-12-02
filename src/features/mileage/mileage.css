@@ -300,3 +300,18 @@
     mask-image: linear-gradient(to right, var(--color-h-000) 86%, transparent);
   }
 }
+
+/* At 1024px the log ran ~90px past the content column. The trip reason
+   and signer name are free text, so they wrap on screen as the reason
+   already does in print. */
+@media (min-width: 721px) {
+  .mileage-table th,
+  .mileage-table td {
+    padding: 8px 8px;
+  }
+  .mileage-table td:nth-last-child(3),
+  .mileage-table td:nth-last-child(2) {
+    white-space: normal;
+    min-width: 5rem;
+  }
+}

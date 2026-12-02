@@ -325,11 +325,11 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
                       <StatusBadge status="attention" label="Not cleared" />
                     )}
                   </td>
-                  <td>
+                  <td className="cell-wrap">
                     {row.pendingCount + row.overdueCount} open
                     {row.overdueCount > 0 ? ` (${row.overdueCount} overdue)` : ""}
                   </td>
-                  <td>
+                  <td className="cell-wrap">
                     {row.hoursTotal.toFixed(1)}h · {row.hoursWithHm.toFixed(1)}h HM
                   </td>
                   <td>
