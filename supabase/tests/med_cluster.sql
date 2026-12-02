@@ -59,14 +59,18 @@ insert into medications(id,agency_id,individual_id,name,kind,pills_per_day,remai
 -- dose). Since that baseline: two Given marks yesterday burn 2 pills
 -- and one Wasted exception burns 1; a Missed mark, a Refused exception,
 -- and a future-dated Given mark burn nothing. Server expectation: 27.
+-- The "yesterday" marks are dated by the Central day: the RPC times a
+-- mark at its Central moment, so a UTC-dated 20:00 mark is still in the
+-- future between 00:00 and 02:00 UTC and would count against the fresh
+-- baseline recorded later in this suite.
 insert into med_inventory(agency_id,individual_id,medication_id,dose_times) values
  ('a2000000-0000-0000-0000-000000000001','e2000000-0000-0000-0000-000000000001','f2200000-0000-0000-0000-000000000004',array['08:00','20:00']);
 insert into medication_deliveries(agency_id,medication_id,counted_on,remaining_pills,pills_per_day,recorded_by,created_at) values
  ('a2000000-0000-0000-0000-000000000001','f2200000-0000-0000-0000-000000000004',current_date - 2,30,2,'d2000000-0000-0000-0000-000000000001',now() - interval '2 days');
 insert into med_dose_marks(agency_id,individual_id,medication_id,dose_date,dose_time,status,marked_by,marked_by_name) values
- ('a2000000-0000-0000-0000-000000000001','e2000000-0000-0000-0000-000000000001','f2200000-0000-0000-0000-000000000004',current_date - 1,'08:00','given','d2000000-0000-0000-0000-000000000001','Hana HM'),
- ('a2000000-0000-0000-0000-000000000001','e2000000-0000-0000-0000-000000000001','f2200000-0000-0000-0000-000000000004',current_date - 1,'20:00','given','d2000000-0000-0000-0000-000000000001','Hana HM'),
- ('a2000000-0000-0000-0000-000000000001','e2000000-0000-0000-0000-000000000001','f2200000-0000-0000-0000-000000000004',current_date - 1,'12:00','missed','d2000000-0000-0000-0000-000000000001','Hana HM'),
+ ('a2000000-0000-0000-0000-000000000001','e2000000-0000-0000-0000-000000000001','f2200000-0000-0000-0000-000000000004',(now() at time zone 'America/Chicago')::date - 1,'08:00','given','d2000000-0000-0000-0000-000000000001','Hana HM'),
+ ('a2000000-0000-0000-0000-000000000001','e2000000-0000-0000-0000-000000000001','f2200000-0000-0000-0000-000000000004',(now() at time zone 'America/Chicago')::date - 1,'20:00','given','d2000000-0000-0000-0000-000000000001','Hana HM'),
+ ('a2000000-0000-0000-0000-000000000001','e2000000-0000-0000-0000-000000000001','f2200000-0000-0000-0000-000000000004',(now() at time zone 'America/Chicago')::date - 1,'12:00','missed','d2000000-0000-0000-0000-000000000001','Hana HM'),
  ('a2000000-0000-0000-0000-000000000001','e2000000-0000-0000-0000-000000000001','f2200000-0000-0000-0000-000000000004',current_date + 1,'08:00','given','d2000000-0000-0000-0000-000000000001','Hana HM');
 -- Prn Three: maintained count of 20 as of three days ago; since then a
 -- 4-pill dose (in window), a 1-pill Wasted and a 2-pill Refused
