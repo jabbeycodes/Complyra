@@ -278,8 +278,9 @@ export function FilterBar({
 }: {
   query: string;
   setQuery: (s: string) => void;
-  status: string;
-  setStatus: (s: string) => void;
+  /** Leave out status/setStatus when the page's tabs already filter by status. */
+  status?: string;
+  setStatus?: (s: string) => void;
   count: number;
   statuses?: string[];
 }) {
@@ -296,6 +297,7 @@ export function FilterBar({
       </div>
       <div className="filter-right">
         <span>{count} results</span>
+        {status !== undefined && setStatus && (<>
         <SlidersHorizontal size={16} />
         <AppSelect
           ariaLabel="Filter by status"
@@ -313,6 +315,7 @@ export function FilterBar({
             ]
           }
         />
+        </>)}
       </div>
     </div>
   );

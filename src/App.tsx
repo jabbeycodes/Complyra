@@ -181,6 +181,7 @@ import { individualsAtSite, packetsVisibleTo, personalQueue, requirementsVisible
 import { canCreateIndividual } from "./data/permissions";
 import { canResetSampleWorkspace } from "./data/workspaceReset";
 import { can, defaultLandingPage, pageVisible, roleLabel } from "./data/status";
+import { REQUIREMENT_STATUS_TABS, matchesStatusTab } from "./data/statusTabs";
 import { canSeeRenewals, renewalBadge } from "./data/planStack";
 import type { PacketDetail } from "./data/types";
 import DemoBanner from "./demo/DemoBanner";
@@ -820,16 +821,18 @@ export default function App() {
   const m = metrics(scoped);
   const isCategory = categories.includes(page as (typeof categories)[number]);
   const auditMode = page === "Audit center";
-  const filtered = scoped.filter(
+  // Everything the list shows before the status tab: the tab counts
+  // come from this, so each count matches what its tab opens.
+  const statusPool = scoped.filter(
     (r) =>
       (!isCategory || r.category === page) &&
       (page !== "Review queue" || r.status === "Pending review") &&
-      (status === "All statuses" ||
-        r.status === status ||
-        (status === "Overdue" && r.status === "Expired")) &&
       `${r.title} ${r.person} ${r.site} ${r.owner} ${r.source}`
         .toLowerCase()
         .includes(query.toLowerCase()),
+  );
+  const filtered = statusPool.filter(
+    (r) => status === "All statuses" || matchesStatusTab(r.status, status),
   );
   const auditItems = scoped.filter(
     (r) =>
@@ -1515,29 +1518,36 @@ export default function App() {
                       </button>
                     )}
                   </PageHeading>
-                  <div className="tabs">
+                  {/* One status control: the tabs. They cover every status
+                      (Overdue includes Expired) and show their counts, so the
+                      separate status dropdown is gone. The Review queue holds
+                      only Pending review items, so it has no status tabs. */}
+                  <div className="tabs" role="group" aria-label="Filter requirements">
                     <button
                       className={status === "All statuses" ? "selected" : ""}
+                      aria-pressed={status === "All statuses"}
                       onClick={() => setStatus("All statuses")}
                     >
-                      All requirements{" "}
-                      <span>
-                        {page === "Review queue"
-                          ? scoped.filter((r) => r.status === "Pending review")
-                              .length
-                          : scoped.length}
-                      </span>
+                      {page === "Review queue" ? "Waiting for review" : "All requirements"}{" "}
+                      <span>{statusPool.length}</span>
                     </button>
                     {page !== "Review queue" &&
-                      ["Overdue", "Due soon", "Compliant"].map((s) => (
-                        <button
-                          key={s}
-                          className={status === s ? "selected" : ""}
-                          onClick={() => setStatus(s)}
-                        >
-                          {s}
-                        </button>
-                      ))}
+                      REQUIREMENT_STATUS_TABS.map((s) => {
+                        const count = statusPool.filter((r) =>
+                          matchesStatusTab(r.status, s),
+                        ).length;
+                        if (count === 0 && status !== s) return null;
+                        return (
+                          <button
+                            key={s}
+                            className={status === s ? "selected" : ""}
+                            aria-pressed={status === s}
+                            onClick={() => setStatus(s)}
+                          >
+                            {s} <span>{count}</span>
+                          </button>
+                        );
+                      })}
                     <div className="tabs-right">
                       <select
                         aria-label="Requirement site"
@@ -1555,14 +1565,7 @@ export default function App() {
                     <FilterBar
                       query={query}
                       setQuery={setQuery}
-                      status={status}
-                      setStatus={setStatus}
                       count={filtered.length}
-                      statuses={
-                        page === "Review queue"
-                          ? ["All statuses", "Pending review"]
-                          : undefined
-                      }
                     />
                     <RequirementTable
                       items={filtered}
