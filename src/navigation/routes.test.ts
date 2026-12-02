@@ -1,0 +1,104 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { CANONICAL_PAGE_ORDER } from "../data/status";
+import {
+  PAGE_SLUGS,
+  isStandaloneHash,
+  breadcrumbTrail,
+  chartBackLabel,
+  parseRouteHash,
+  routeHash,
+} from "./routes";
+
+test("every canonical page has a slug that round-trips", () => {
+  for (const page of [...CANONICAL_PAGE_ORDER, "Consents", "Help"]) {
+    assert.ok(PAGE_SLUGS[page], `${page} has no slug`);
+    assert.deepEqual(parseRouteHash(routeHash({ page })), { page, anchor: undefined });
+  }
+});
+
+test("slugs are unique", () => {
+  const slugs = Object.values(PAGE_SLUGS);
+  assert.equal(new Set(slugs).size, slugs.length);
+});
+
+test("old label bookmarks still open their page", () => {
+  assert.deepEqual(parseRouteHash("#Sites%20%26%20programs"), { page: "Sites & programs" });
+  assert.deepEqual(parseRouteHash("#Employee%20Hub"), { page: "Employee Hub" });
+  assert.deepEqual(parseRouteHash("#Nursing%20delegations"), { page: "Nursing delegations" });
+});
+
+test("in-page anchors and unknown hashes are not routes", () => {
+  assert.equal(parseRouteHash("#chart-meds"), null);
+  assert.equal(parseRouteHash("#help-faq"), null);
+  assert.equal(parseRouteHash(""), null);
+  assert.equal(parseRouteHash("#Individual%20chart"), null);
+  assert.equal(parseRouteHash("#Site%20detail"), null);
+  assert.equal(parseRouteHash("#/nowhere"), null);
+  // The punch-only kiosk screen owns its own hash; the app router must not.
+  assert.equal(parseRouteHash("#/clock/k/abc123"), null);
+});
+
+test("chart and site addresses carry their ids", () => {
+  const chart = routeHash({ page: "Individual chart", individualId: "ind 1", anchor: "chart-meds" });
+  assert.equal(chart, "#/plans/ind%201#chart-meds");
+  assert.deepEqual(parseRouteHash(chart), {
+    page: "Individual chart",
+    individualId: "ind 1",
+    anchor: "chart-meds",
+  });
+  assert.deepEqual(parseRouteHash(routeHash({ page: "Site detail", siteId: "s-9" })), {
+    page: "Site detail",
+    siteId: "s-9",
+  });
+});
+
+test("notification deep links resolve to the same pages as before", () => {
+  assert.equal(parseRouteHash("#/meds")?.page, "Supply forecast");
+  assert.equal(parseRouteHash("#/audit")?.page, "Audit Me");
+  assert.equal(parseRouteHash("#/corrective-actions/abc")?.page, "Audit Me");
+  assert.equal(parseRouteHash("#/consents")?.page, "Consents");
+  assert.equal(parseRouteHash("#/documents/extractions")?.page, "Extraction review");
+  assert.equal(parseRouteHash("#/checklists/1")?.page, "Weekly checklist");
+});
+
+test("chart back label names the page it came from", () => {
+  const sites = [{ id: "s1", name: "Cedar House" }];
+  assert.equal(chartBackLabel(null, sites), "Back to individuals");
+  assert.equal(chartBackLabel({ page: "Site detail", siteId: "s1" }, sites), "Back to Cedar House");
+  assert.equal(chartBackLabel({ page: "Appointments", siteId: null }, sites), "Back to Appointments");
+});
+
+test("breadcrumbs follow the drill-down path", () => {
+  const base = {
+    groupOf: (p: string) => (p === "Training" ? "Evergreen" : null),
+    isCategory: false,
+    personName: "Ellis Hart",
+    siteName: (id: string | null) => (id === "s1" ? "Cedar House" : null),
+    detailSiteId: null,
+  };
+  assert.deepEqual(
+    breadcrumbTrail({ ...base, page: "Individual chart", chartFrom: { page: "Site detail", siteId: "s1" } }).map((c) => c.label),
+    ["Sites & programs", "Cedar House", "Ellis Hart"],
+  );
+  assert.deepEqual(
+    breadcrumbTrail({ ...base, page: "Individual chart", chartFrom: null }).map((c) => c.label),
+    ["Individuals", "Ellis Hart"],
+  );
+  assert.deepEqual(
+    breadcrumbTrail({ ...base, page: "Training", chartFrom: null }).map((c) => c.label),
+    ["Evergreen", "Training"],
+  );
+  assert.deepEqual(
+    breadcrumbTrail({ ...base, page: "Site detail", chartFrom: null, detailSiteId: "s1" }).map((c) => c.label),
+    ["Sites & programs", "Cedar House"],
+  );
+});
+
+test("kiosk and consent signing hashes belong to their own screens", () => {
+  assert.ok(isStandaloneHash("#/clock/k/abc123"));
+  assert.ok(isStandaloneHash(`#/consent-sign/${"a".repeat(64)}`));
+  assert.equal(parseRouteHash(`#/consent-sign/${"a".repeat(64)}`), null);
+  assert.ok(!isStandaloneHash("#nonexistent-page"));
+  assert.ok(!isStandaloneHash("#/overview"));
+});

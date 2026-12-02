@@ -260,7 +260,8 @@ test("explicit Desktop pick and desktop width: true desktop layout, no platform 
   await page.getByRole("menuitem", { name: /Desktop view/ }).click();
   // Batch 28 (PR #206): the switch keeps the screen + house — from Cedar's
   // shell home it lands on Cedar's Site detail, not a stale Overview.
-  await expect(page.locator(".breadcrumb strong")).toHaveText("Site detail", {
+  // NAV-AUDIT: the breadcrumb now names the site (Sites & programs › Cedar House).
+  await expect(page.locator(".breadcrumb strong")).toHaveText("Cedar House", {
     timeout: 30_000,
   });
   await expect(page.locator(".app-shell")).not.toHaveClass(/mobile-context/);
@@ -271,7 +272,7 @@ test("explicit Desktop pick and desktop width: true desktop layout, no platform 
 
   // At desktop width the same layout is simply docked, as before.
   await page.setViewportSize({ width: 1280, height: 1050 });
-  await expect(page.locator(".breadcrumb strong")).toHaveText("Site detail", {
+  await expect(page.locator(".breadcrumb strong")).toHaveText("Cedar House", {
     timeout: 60_000,
   });
   await expect(page.locator(".app-shell")).not.toHaveClass(/mobile-context/);

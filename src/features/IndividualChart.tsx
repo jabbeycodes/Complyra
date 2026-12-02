@@ -138,11 +138,14 @@ const EVIDENCE_OPTIONS: { value: ClinicalEvidenceKind; label: string }[] = [
 export default function IndividualChart({
   individualId,
   onBack,
+  backLabel = "Back to individuals",
   onOpenMessageThread,
   initialSection,
 }: {
   individualId: string;
   onBack: () => void;
+  /** NAV-AUDIT: names where Back goes (the page the chart was opened from). */
+  backLabel?: string;
   onOpenMessageThread?: (threadId: string) => void;
   /** Wave 6 item 2: deep-link to a chart section (e.g. "chart-meds" from
    * the mobile Med count row). Consumed once the chart body renders;
@@ -496,7 +499,7 @@ export default function IndividualChart({
         }`}
       >
         <button className="button" onClick={onBack}>
-          <ArrowLeft size={16} /> Back to individuals
+          <ArrowLeft size={16} /> {backLabel}
         </button>
         <PersonalFundsGlance individualId={individualId} />
       </PageHeading>
