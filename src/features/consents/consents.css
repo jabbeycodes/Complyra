@@ -67,7 +67,7 @@
   .cw-search { margin-left: 0; flex: 1 1 100%; }
   .cw-search input { width: 100%; }
   .cw-table, .cw-table tbody, .cw-table tr, .cw-table th, .cw-table td { display: block; }
-  .cw-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .cw-table thead, .cw-table thead th { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .cw-table tbody tr { border-bottom: 1px solid var(--color-line); padding: 12px 14px; position: relative; }
   .cw-table tbody tr:last-child { border-bottom: 0; }
   .cw-table tbody th, .cw-table tbody td { border: 0; padding: 4px 0; }
@@ -159,7 +159,7 @@
 @media (max-width: 560px) {
   .cx-steps li { font-size: 10.5px; }
   .consent-table table, .consent-table tbody, .consent-table tr, .consent-table tbody th, .consent-table tbody td { display: block; }
-  .consent-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .consent-table thead, .consent-table thead th { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .consent-table tbody tr { padding: 10px 0; border-bottom: 1px solid var(--color-line); }
   .consent-table tbody th, .consent-table tbody td { border: 0; padding: 3px 0; }
   .consent-table tbody td[data-label="Decision"]::before, .consent-table tbody td[data-label="Expiry/review"]::before { content: attr(data-label) ": "; color: var(--color-muted); font-size: 12.5px; }
@@ -173,3 +173,9 @@
 .cx-create > summary { display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border: 1px solid var(--color-line); border-radius: var(--radius-pill); background: var(--color-sheet); color: var(--color-ink); font-size: 13.5px; margin-top: 8px; list-style: none; }
 .cx-create > summary::-webkit-details-marker { display: none; }
 .cx-create[open] > summary { margin-bottom: 10px; }
+
+/* Overview summary line (page audit 2026-12-01) */
+.consents-attention-summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.consents-attention-summary h2 { margin: 0 0 4px; font-size: 18px; }
+.consents-attention-summary p { margin: 0; color: var(--color-ink-2); font-size: 14px; }
+.consents-attention-summary .button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }

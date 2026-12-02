@@ -1,14 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
 import { ChevronRight, Search, Settings2 } from 'lucide-react';
 import { useData } from '../../data/DataProvider';
-import { canManageConsents, canSeeConsents, scopeConsentRegister, type ConsentRegister, type ConsentType } from '../../data/consents';
-import type { ConsentPacket } from '../../data/consentPackets';
-import type { RightsPacket } from '../../data/rightsPackets';
+import { canManageConsents, canSeeConsents, type ConsentType } from '../../data/consents';
 import { formatDateLong, Modal, PageHeading } from '../../components';
 import StatusBadge from '../../components/StatusBadge';
 import Consents from './Consents';
 import { ConsentTypesForm } from './ConsentTypesForm';
-import { coverageRows, type CoverageRow } from './consentsView';
+import { type CoverageRow } from './consentsView';
+import { useConsentCoverage } from './useConsentCoverage';
 import './consents.css';
 
 type Filter = 'action' | 'all';
@@ -26,11 +25,6 @@ type Filter = 'action' | 'all';
 export default function ConsentsWorkspace() {
     const { api, session, workspace } = useData();
     const role = session?.roleKey ?? '';
-    const seesPackets = canSeeConsents(role) && role !== 'dsp';
-    const [register, setRegister] = useState<ConsentRegister | null>(null);
-    const [rights, setRights] = useState<RightsPacket[] | null>(null);
-    const [requests, setRequests] = useState<ConsentPacket[] | null>(null);
-    const [error, setError] = useState('');
     const [filter, setFilter] = useState<Filter>('action');
     const [site, setSite] = useState('');
     const [query, setQuery] = useState('');
@@ -38,29 +32,7 @@ export default function ConsentsWorkspace() {
     const [config, setConfig] = useState<ConsentType[] | null>(null);
     const [busy, setBusy] = useState(false);
 
-    const load = useCallback(async () => {
-        if (!canSeeConsents(role)) return;
-        try {
-            const reg = await api.getConsents();
-            setRegister(role === 'dsp'
-                ? scopeConsentRegister(reg, new Set((workspace?.individuals ?? []).map(p => p.id)))
-                : reg);
-            if (seesPackets) {
-                const [r, c] = await Promise.all([api.listRightsPackets(), api.listConsentPackets()]);
-                setRights(r);
-                setRequests(c);
-            }
-            setError('');
-        } catch (e) {
-            setError(e instanceof Error ? e.message : 'Could not load consents.');
-        }
-    }, [api, role, seesPackets, workspace?.individuals]);
-
-    useEffect(() => { void load(); }, [load, session?.userId]);
-
-    const rows = useMemo(() => register
-        ? coverageRows({ register, rightsPackets: seesPackets ? rights : [], consentPackets: requests, roleKey: role })
-        : [], [register, rights, requests, role, seesPackets]);
+    const { register, rows, error, setError, load, seesPackets } = useConsentCoverage();
 
     if (!canSeeConsents(role)) return null;
 
