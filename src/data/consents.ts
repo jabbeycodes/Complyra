@@ -79,7 +79,22 @@ export function scopeConsentRegister(
     const revocations = register.revocations.filter(v => recordIds.has(v.consentId));
     return { ...register, individuals, records, revocations };
 }
-export type ConsentStatus = 'Draft' | 'Scheduled' | 'Active' | 'Expiring soon' | 'Expired' | 'Revoked' | 'Superseded' | 'Missing';
+export type ConsentStatus = 'Draft' | 'Scheduled' | 'Active' | 'Expiring soon' | 'Declined' | 'Expired' | 'Revoked' | 'Superseded' | 'Missing';
+/** A recorded answer that refuses permission: "No", or "No media permission". */
+export function isDeclinedOutcome(outcome?: string) {
+    return outcome === 'no' || outcome === 'none';
+}
+/**
+ * True when the record is the answer in force today — permission given
+ * OR declined. Mirrors private.consent_current, which also ignores the
+ * answer, so DSPs keep receiving a "No". Not a permission check.
+ */
+export function isConsentInForce(status: ConsentStatus) {
+    return status === 'Active' || status === 'Expiring soon' || status === 'Declined';
+}
+function inReviewWindow(row: ConsentRecord, today: string) {
+    return (Date.parse(row.reviewOn + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000 <= 30;
+}
 export function canSeeConsents(roleKey: string) {
     return ['house_manager', 'program_manager', 'nurse', 'dsp', 'auditor', 'administrator'].includes(roleKey);
 }
@@ -109,12 +124,13 @@ export function consentStatus(row: ConsentRecord, records: ConsentRecord[], revo
         return 'Scheduled';
     if (row.reviewOn < today)
         return 'Expired';
-    const days = (Date.parse(row.reviewOn + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000;
-    return days <= 30 ? 'Expiring soon' : 'Active';
+    if (isDeclinedOutcome(row.outcome))
+        return 'Declined';
+    return inReviewWindow(row, today) ? 'Expiring soon' : 'Active';
 }
 export function consentOnFile(register: ConsentRegister, individualId: string, typeId: string, today = centralTodayIso()) {
     const rows = register.records.filter(r => r.individualId === individualId && r.typeId === typeId);
-    const usable = rows.filter(r => ['Active', 'Expiring soon'].includes(consentStatus(r, register.records, register.revocations, today)))
+    const usable = rows.filter(r => isConsentInForce(consentStatus(r, register.records, register.revocations, today)))
         .sort((a, b) => b.effectiveOn.localeCompare(a.effectiveOn) || b.createdAt.localeCompare(a.createdAt));
     // Fallback order is fully deterministic — latest created wins at each
     // tier, never the register's array order (the hosted register arrives
@@ -131,6 +147,8 @@ export type ConsentStatusKind =
     | 'unknown'
     | 'current'
     | 'expiring'
+    /** In force, and the answer is "No": on file, but never permission. */
+    | 'declined'
     | 'expired'
     | 'missing'
     | 'draft'
@@ -147,7 +165,7 @@ export interface ConsentStatusResult {
     daysUntilReview: number | null;
 }
 const CONSENT_KIND_BY_STATUS: Record<ConsentStatus, ConsentStatusKind> = {
-    Active: 'current', 'Expiring soon': 'expiring', Expired: 'expired', Missing: 'missing',
+    Active: 'current', 'Expiring soon': 'expiring', Declined: 'declined', Expired: 'expired', Missing: 'missing',
     Draft: 'draft', Scheduled: 'scheduled', Revoked: 'revoked', Superseded: 'superseded',
 };
 /**
@@ -195,7 +213,7 @@ export function consentDisplayText(status: ConsentStatusResult, roleKey: string)
 /**
  * The medication-administration consent warning (founder decision
  * 2026-11-11): when an Individual's medication consent is expired,
- * missing, or revoked, the medication surfaces (chart banner, chart
+ * missing, revoked, or declined, the medication surfaces (chart banner, chart
  * MAR card, phone MAR) show a LOUD warning — and nothing else
  * changes. Medication actions are never blocked by consent state.
  * Every other status returns null: current and expiring soon (which
@@ -213,6 +231,8 @@ export function medConsentWarningText(status: ConsentStatusResult, roleKey: stri
             return 'The medication administration consent has expired. Doses can still be recorded — this consent needs renewal.';
         case 'revoked':
             return 'The medication administration consent was revoked. Doses can still be recorded — check with your house manager.';
+        case 'declined':
+            return 'Medication administration consent was declined. Doses can still be recorded — check with your house manager.';
         case 'missing':
             return roleKey === 'dsp'
                 ? 'No active medication administration consent is available. Doses can still be recorded — tell your house manager.'
@@ -226,7 +246,12 @@ export function consentGaps(register: ConsentRegister, today = centralTodayIso()
         const { row, text: status } = consentStatusFor(register, person.id, type.id, today);
         if (status === 'Active' || status === null)
             return [];
-        return [{ person, type, row: row ?? undefined, status, alert: status === 'Expiring soon' ? 'expiring' : 'missing' }];
+        // A declined answer is on file, so it is never a "missing" gap;
+        // only its upcoming renewal needs attention.
+        const inForce = isConsentInForce(status);
+        if (inForce && row && !inReviewWindow(row, today))
+            return [];
+        return [{ person, type, row: row ?? undefined, status, alert: inForce ? 'expiring' : 'missing' }];
     }));
 }
 export function validateConsentDraft(draft: ConsentDraft, types: ConsentType[], activating = false, today = todayStamp()) {
@@ -287,7 +312,7 @@ export function consentAlerts(register: ConsentRegister, memberships: Membership
         return [...targets].map(([target, address]) => ({
             agencyId: gap.person.agencyId, ...address, type: `consent.${gap.alert}`,
             title: gap.alert === 'expiring' ? 'Consent expiring soon' : 'Consent needs attention',
-            body: `${gap.person.fullName}: ${gap.type.label} — ${gap.status}.`, deepLink: '/consents',
+            body: `${gap.person.fullName}: ${gap.type.label} — ${gap.alert === 'expiring' ? 'Expiring soon' : gap.status}.`, deepLink: '/consents',
             entityType: 'consent', entityId: gap.row?.id ?? `${gap.person.id}:${gap.type.id}`,
             dedupeKey: `consent.${gap.alert}:${gap.row?.id ?? `${gap.person.id}:${gap.type.id}`}:${target}`,
         }));

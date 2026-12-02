@@ -1,6 +1,6 @@
 import { buildConsentPacketPdf } from '../pdf/consentPacketPdf';
 import { PACKET_ITEMS, PACKET_COPY_VERSION, HEALTH_SCOPE, newPacketToken, tokenHash, assertPacketDates, assertPacketTypes, validatePacketSubmission, packetSignerDate, packetFile, packetOutstanding, type ConsentPacket, type PacketCreateInput, type PacketPublicView, type PacketEvidence, type PacketChoices, type PacketSignature } from './consentPackets';
-import { DEFAULT_CONSENT_TYPES, assertSingleConsentActivation, consentDraftFields, assertConsentRole, canManageConsents, consentAlertEntityIds, consentAlertPairs, consentAlerts, consentStatus, isStaleConsentNotification, validateConsentDraft, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
+import { DEFAULT_CONSENT_TYPES, assertSingleConsentActivation, consentDraftFields, assertConsentRole, canManageConsents, consentAlertEntityIds, consentAlertPairs, consentAlerts, consentStatus, isConsentInForce, isStaleConsentNotification, validateConsentDraft, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, rightsPacketAlerts, rightsTrackingFor, validateRightsCompletion, validateRightsPacketStart, type RightsPacket, type RightsPacketCompletion } from "./rightsPackets";
 import { emptyCareData, canViewCare, canViewScreening, canManageCare, canApproveCare, canAcknowledgeCare, validateCareDraft, validateScreening, overdueCare, screeningStatus, type CareAction, type CareScreeningData } from "./careScreening";
 import { recheckQaItemForScoring } from "./qaAudit";
@@ -4004,7 +4004,7 @@ export class LocalApi implements ComplyraApi {
         const ids = new Set(individuals.map(p => p.id));
         const allRecords = (db.consents ?? []).filter(r => r.agencyId === session.agencyId && ids.has(r.individualId));
         const revocations = (db.consentRevocations ?? []).filter(r => allRecords.some(c => c.id === r.consentId));
-        const records = session.roleKey === 'dsp' ? allRecords.filter(r => ['Active', 'Expiring soon'].includes(consentStatus(r, allRecords, revocations))) : allRecords;
+        const records = session.roleKey === 'dsp' ? allRecords.filter(r => isConsentInForce(consentStatus(r, allRecords, revocations))) : allRecords;
         return structuredClone({ types: db.consentTypes?.[session.agencyId] ?? DEFAULT_CONSENT_TYPES, individuals, records,
             revocations: session.roleKey === 'dsp' ? [] : revocations });
     }
