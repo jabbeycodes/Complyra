@@ -7,6 +7,8 @@
  * of a moment in time; changes are never retroactive.
  */
 
+import { DEFAULT_READINESS_SETTINGS, type ReadinessSettings } from "./readinessEvidence";
+
 export type RuleValueType = "number" | "boolean" | "enum" | "number_list";
 export type RuleLock = "operator" | "agency";
 export type RuleValue = number | boolean | string | number[];
@@ -37,7 +39,8 @@ export type RuleCategory =
   | "expirations"
   | "onboarding"
   | "delegations"
-  | "health";
+  | "health"
+  | "audit";
 
 export const RULE_CATEGORY_LABELS: Record<RuleCategory, string> = {
   documentation: "Documentation",
@@ -50,6 +53,7 @@ export const RULE_CATEGORY_LABELS: Record<RuleCategory, string> = {
   onboarding: "Onboarding",
   delegations: "Delegations",
   health: "Health",
+  audit: "Audit readiness",
 };
 
 const def = (d: Omit<RuleDefinition, "siteAdjustable"> & { siteAdjustable?: boolean }): RuleDefinition => ({
@@ -86,6 +90,9 @@ export const RULE_CATALOG: RuleDefinition[] = [
   def({ key: "health.consultation_signature", category: "health", label: "How the provider signs a consultation form", help: "Drawn: the provider signs on screen. Typed: their printed name is enough.", valueType: "enum", unit: "", platformDefault: "drawn", allowedValues: ["drawn", "typed"], defaultLock: "agency", sortOrder: 10 }),
   def({ key: "health.consultation_require_findings", category: "health", label: "Require findings before signing a consultation form", help: "Off: a form can be signed with only the provider's name and date.", valueType: "boolean", unit: "", platformDefault: true, defaultLock: "agency", sortOrder: 20 }),
   def({ key: "delegations.expire", category: "delegations", label: "Delegations expire", help: "Off: a delegation stays active until the RN rescinds it.", valueType: "boolean", unit: "", platformDefault: false, defaultLock: "operator", sortOrder: 10 }),
+  def({ key: "audit.readiness_coverage_percent", category: "audit", label: "Checks evaluated before a readiness percentage shows", help: "Below this share of evaluated checks, Audit Me shows no percentage.", valueType: "number", unit: "percent", platformDefault: 75, min: 50, max: 100, defaultLock: "agency", sortOrder: 10 }),
+  def({ key: "audit.readiness_at_risk_days", category: "audit", label: "Readiness at-risk window", help: "A renewal due within this many days shows as At risk in Audit Me.", valueType: "number", unit: "days", platformDefault: 30, min: 0, max: 365, defaultLock: "agency", sortOrder: 20 }),
+  def({ key: "audit.missing_staff_records", category: "audit", label: "A missing staff record counts as", help: "Not evaluated: the check waits for the record. Unmet: the check fails.", valueType: "enum", unit: "", platformDefault: "not_evaluated", allowedValues: ["not_evaluated", "unmet"], defaultLock: "agency", sortOrder: 30 }),
 ];
 
 export const RULE_BY_KEY = new Map(RULE_CATALOG.map((d) => [d.key, d]));
@@ -258,6 +265,8 @@ export interface OperatingRules {
   consultationSignature: "drawn" | "typed";
   /** Findings must be filled before a consultation form is signed. */
   consultationRequireFindings: boolean;
+  /** When Audit Me scores the DMH checks, and how it treats gaps. */
+  readiness: ReadinessSettings;
 }
 
 export const DEFAULT_OPERATING_RULES: OperatingRules = {
@@ -285,6 +294,7 @@ export const DEFAULT_OPERATING_RULES: OperatingRules = {
   delegationsExpire: false,
   consultationSignature: "drawn",
   consultationRequireFindings: true,
+  readiness: DEFAULT_READINESS_SETTINGS,
 };
 
 function ruleNumber(effective: EffectiveRule[] | null | undefined, key: string, fallback: number): number {
@@ -339,6 +349,14 @@ export function operatingRulesFrom(effective: EffectiveRule[] | null | undefined
       "health.consultation_require_findings",
       defaults.consultationRequireFindings,
     ),
+    readiness: {
+      coveragePercent: ruleNumber(effective, "audit.readiness_coverage_percent", defaults.readiness.coveragePercent),
+      atRiskDays: ruleNumber(effective, "audit.readiness_at_risk_days", defaults.readiness.atRiskDays),
+      missingStaffRecords:
+        effective?.find((row) => row.key === "audit.missing_staff_records")?.value === "unmet"
+          ? "unmet"
+          : "not_evaluated",
+    },
   };
 }
 
