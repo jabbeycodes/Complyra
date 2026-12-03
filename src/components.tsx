@@ -54,11 +54,14 @@ export function Modal({
   children,
   onClose,
   wide = false,
+  side = false,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   wide?: boolean;
+  /** Slides in from the right edge (a record's detail beside its list); full-screen on phones. */
+  side?: boolean;
 }) {
   // Callers mount Modal only while it is open, so the Dialog is controlled
   // open for its whole life and every dismissal ui-sdk offers (Escape,
@@ -90,7 +93,7 @@ export function Modal({
     >
       <DialogBackdrop className="modal-backdrop" />
       <DialogContent
-        className={`modal ${wide ? "wide" : ""}`}
+        className={`modal ${wide ? "wide" : ""} ${side ? "side" : ""}`}
         finalFocus={() => returnFocusTo}
       >
         <div className="modal-head">

@@ -92,7 +92,8 @@ export function isDeclinedOutcome(outcome?: string) {
 export function isConsentInForce(status: ConsentStatus) {
     return status === 'Active' || status === 'Expiring soon' || status === 'Declined';
 }
-function inReviewWindow(row: ConsentRecord, today: string) {
+/** The 30-day renewal window before a record's review date. */
+export function inReviewWindow(row: ConsentRecord, today: string) {
     return (Date.parse(row.reviewOn + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000 <= 30;
 }
 export function canSeeConsents(roleKey: string) {
