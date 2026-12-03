@@ -1,0 +1,37 @@
+/** How the Roles & access editor arranges permissions. Display only; grants nothing. */
+import { PERMISSION_KEYS, PERMISSION_LABELS, type PermissionKey, type PermissionMap } from "../../data/permissions";
+
+export interface PermissionGroup {
+  title: string;
+  keys: readonly PermissionKey[];
+}
+
+export const PERMISSION_GROUPS: readonly PermissionGroup[] = [
+  { title: "People and access", keys: ["members.invite", "members.assign_roles", "members.reset_password", "roles.manage", "hr.view_staff", "certificates.manage", "sites.create"] },
+  { title: "Individuals and documents", keys: ["individuals.view", "documents.view", "documents.upload", "documents.review", "requirements.approve", "requirements.complete", "acknowledgments.manage", "acknowledgments.sign_own", "lifeEvents.record"] },
+  { title: "Clinical and health", keys: ["clinical.view", "health.record", "behavior.record", "behavior.plan"] },
+  { title: "Delegations", keys: ["delegation.templates.view", "delegation.templates.manage", "delegation.activate", "delegation.assign", "delegation.training.review", "delegation.training.approve", "delegation.acknowledge"] },
+  { title: "Event reports", keys: ["ger.create", "ger.review", "ger.resolve"] },
+  { title: "Audits and corrective actions", keys: ["audit.read", "audit.export", "qa.audit", "qa.dispute", "qa.schedule", "correctiveActions.manage"] },
+  { title: "Schedule, time and pay", keys: ["hub.access", "hub.view_team", "hub.manage_schedule", "hub.manage_staffing", "hub.review_timecards", "hub.approve_time_off", "hub.approve_payroll", "hub.manage_pay_settings", "hub.manage_documents", "hub.remote_punch"] },
+  { title: "Recognition", keys: ["recognition.view_winners", "recognition.rate_hm", "recognition.review_dsp", "recognition.manage"] },
+  { title: "Messages and mileage", keys: ["messages.use", "mileage.manage"] },
+];
+
+export function searchPermissionGroups(query: string): PermissionGroup[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return PERMISSION_GROUPS.map((g) => ({
+    ...g,
+    keys: g.keys.filter((k) => {
+      const text = `${PERMISSION_LABELS[k]} ${g.title}`.toLowerCase();
+      return words.every((w) => text.includes(w));
+    }),
+  })).filter((g) => g.keys.length > 0);
+}
+
+export function permissionChanges(before: PermissionMap, after: PermissionMap) {
+  return {
+    added: PERMISSION_KEYS.filter((k) => !before[k] && after[k]),
+    removed: PERMISSION_KEYS.filter((k) => before[k] && !after[k]),
+  };
+}

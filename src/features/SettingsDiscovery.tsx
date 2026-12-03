@@ -10,30 +10,23 @@ import { ArrowUpRight } from "lucide-react";
 import type { SessionUser } from "../data/types";
 import {
   settingsDiscoveryLinks,
+  type SettingsDiscoveryLink,
   type SettingsDiscoveryTarget,
 } from "./settingsDiscoveryLinks";
 
 export function SettingsDiscoverySection({
   session,
+  area,
   onOpen,
 }: {
   session: SessionUser;
+  area: SettingsDiscoveryLink["area"];
   onOpen: (target: SettingsDiscoveryTarget) => void;
 }) {
-  const links = settingsDiscoveryLinks(session);
+  const links = settingsDiscoveryLinks(session).filter((l) => l.area === area);
   if (links.length === 0) return null;
   return (
     <>
-      <div className="settings-row">
-        <span>
-          <strong>Agency configuration</strong>
-          <small>
-            Some agency settings live with the teams who use them. These
-            links open the existing editors — nothing here changes who can
-            edit what.
-          </small>
-        </span>
-      </div>
       {links.map((link) => (
         <div
           className="settings-row"

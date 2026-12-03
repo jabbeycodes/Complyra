@@ -17,6 +17,7 @@ import {
   type RuleCategory,
   type RuleValueRow,
 } from "../data/rules";
+import { RULE_EFFECT_NOTES } from "./rules/ruleEffects";
 import { createRulesStore, type RulesStore } from "../data/rulesStore";
 import {
   RULES_ACCOUNTABILITY_OWNERSHIP,
@@ -219,6 +220,7 @@ export function AgencyRulesPanel({
                             <span className="rule-row-main">
                               <strong>{d.label}</strong>
                               {d.help && <small>{d.help}</small>}
+                              {RULE_EFFECT_NOTES[d.key] && <small className="rule-effect">{RULE_EFFECT_NOTES[d.key]}</small>}
                               <LockLabel lock={lockOf(d, rule)} />
                             </span>
                             <span className="rule-row-value">

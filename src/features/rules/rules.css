@@ -105,3 +105,4 @@
   .rule-row > svg { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
   .rule-actions .button { flex: 1; }
 }
+.rules .rule-effect, .rule-editor .rule-effect { color: #7a4a0c; font-weight: 600; }

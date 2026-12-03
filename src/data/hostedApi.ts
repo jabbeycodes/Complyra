@@ -1,7 +1,7 @@
 import { parseRequirementScorecard } from "./scorecard";
 import { assertPacketDates, packetOutstanding, validatePacketSubmission, packetFile, type ConsentPacket, type PacketCreateInput, type PacketEvidence, type PacketChoices, type PacketSignature, type PacketPublicView } from "./consentPackets";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, validateRightsCompletion, validateRightsPacketStart } from "./rightsPackets";
-import { DEFAULT_CONSENT_TYPES, assertConsentRole, canManageConsents, canSeeConsents, consentAlertPairs, isStaleConsentNotification, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
+import { DEFAULT_CONSENT_TYPES, assertConsentRole, canConfigureConsentTypes, canManageConsents, canSeeConsents, consentAlertPairs, isStaleConsentNotification, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
 import type { CareAction, CareScreeningData } from "./careScreening";
 import { recheckQaItemForScoring } from "./qaAudit";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -2011,10 +2011,9 @@ export class HostedApi implements ComplyraApi {
     }
     async saveConsentTypes(types: ConsentType[]) {
         const session = await this.requireSession();
-        assertConsentRole(session, true);
         validateConsentTypes(types);
-        if (session.roleKey !== 'program_manager' || session.siteId)
-            throw new Error('An agency-wide Program Manager configures consent types.');
+        if (!canConfigureConsentTypes(session))
+            throw new Error('An administrator or agency-wide program manager configures consent types.');
         const { error } = await this.client.rpc('save_consent_types', { p_agency_id: session.agencyId, p_types: types });
         throwIf(error, 'Could not save consent types.');
     }
@@ -5877,6 +5876,33 @@ export class HostedApi implements ComplyraApi {
       deepLink: "/meds",
       entityId: med.id,
       dedupeKey: `med.prn_followup:${med.id}:${givenAt}`,
+    });
+    await this.raisePrnFrequencyReview(session, med, rules.prnFrequencyReviewCount);
+  }
+
+  /** Tell the nurse when uses in the last 7 days reach the agency's line. The dose is already saved, so a failed count is skipped. */
+  private async raisePrnFrequencyReview(
+    session: SessionUser,
+    med: { id: string; agencyId: string; name: string },
+    line: number,
+  ) {
+    const { count, error } = await this.client
+      .from("prn_dose_logs")
+      .select("id", { count: "exact", head: true })
+      .eq("agency_id", med.agencyId)
+      .eq("medication_id", med.id)
+      .gte("logged_at", new Date(Date.now() - 7 * 86_400_000).toISOString());
+    if (error || count === null || count < line) return;
+    await this.queueOperatingNotice(session, {
+      agencyId: med.agencyId,
+      userId: null,
+      roleKey: "nurse",
+      type: "med.prn_frequency",
+      title: "PRN frequency review",
+      body: `${med.name} has been given ${count} times in the last 7 days. The nurse review line is ${line}.`,
+      deepLink: "/meds",
+      entityId: med.id,
+      dedupeKey: `med.prn_frequency:${med.id}:${centralTodayIso()}`,
     });
   }
 

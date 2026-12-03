@@ -1,0 +1,18 @@
+.agency-settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; max-width: 1080px; --muted: #5f5142; }
+.settings-jump { display: flex; flex-wrap: wrap; gap: 8px; }
+.settings-jump button { min-height: 44px; padding: 8px 14px; font: inherit; font-size: 0.9375rem; color: var(--text); background: var(--white); border: 1px solid var(--border); border-radius: 999px; cursor: pointer; }
+.settings-jump button:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
+.settings-section { padding: 4px var(--panel-inline, 24px); scroll-margin-top: 96px; min-width: 0; }
+.settings-section .disclosure { border-top: 0; }
+.settings-section .disclosure-trigger { min-height: 56px; color: var(--text); font-size: 1.0625rem; }
+.settings-section .disclosure-summary { color: var(--muted); font-size: 0.875rem; }
+.settings-section .settings-hint { margin: 0 0 14px; color: var(--muted); font-size: 0.9375rem; }
+.settings-section .settings-row { padding: 18px 0; color: var(--text); }
+.settings-section .settings-row .button, .settings-section .sig-toggle { color: var(--text); }
+.settings-section .settings-row strong { color: var(--text); font-size: 1rem; }
+.settings-section .settings-row small { color: var(--muted); font-size: 0.875rem; line-height: 1.5; margin-top: 4px; }
+.settings-section .settings-row .button { min-height: 44px; flex: none; }
+.settings-section .rules { padding: 0; border: 0; box-shadow: none; background: none; }
+@media (max-width: 640px) {
+  .settings-section .settings-row { flex-direction: column; align-items: stretch; gap: 12px; }
+}
