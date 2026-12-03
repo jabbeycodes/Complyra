@@ -368,6 +368,10 @@ test("time-off local store: cancels — owner pending, manager approved restores
       reason: "",
       days: buildRequestDays(futureDate(10), futureDate(10), 8),
     });
+    await assert.rejects(
+      () => employee.decideTimeOffRequest(pendingReq.id, true),
+      /your own time off/,
+    );
     const cancelledPending = await employee.cancelTimeOffRequest(pendingReq.id);
     assert.equal(cancelledPending.status, "cancelled");
     assert.equal(cancelledPending.cancelledBy, EMP);

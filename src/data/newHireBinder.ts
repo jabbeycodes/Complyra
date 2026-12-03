@@ -46,6 +46,7 @@
  * returns display-ready statuses. Status is always text — never color
  * alone.
  */
+import { evidenceNames } from "./evidenceMatch";
 import { daysRemaining } from "./certificates";
 import {
   BINDER_DOCUMENT_MISSING_NOTE,
@@ -735,17 +736,12 @@ export interface BinderEvidence {
 }
 
 /**
- * Case-insensitive contains-match, either direction — the same rule the
- * readiness roll-up uses, so a binder item and a readiness requirement
+ * True when the evidence names any one of the item's keys — the same rule
+ * the readiness roll-up uses, so a binder item and a readiness requirement
  * with the same key read the same evidence the same way.
  */
 export function binderKeyMatches(matchKeys: string[], candidate: string): boolean {
-  const have = candidate.toLowerCase().trim();
-  if (!have) return false;
-  return matchKeys.some((raw) => {
-    const want = raw.toLowerCase().trim();
-    return want.length > 0 && (have.includes(want) || want.includes(have));
-  });
+  return matchKeys.some((key) => evidenceNames(key, candidate));
 }
 
 function shortDate(iso: string): string {

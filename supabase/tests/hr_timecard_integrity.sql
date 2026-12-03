@@ -1,0 +1,100 @@
+-- Settled time stays settled, and nobody decides their own.
+begin;
+create extension if not exists pgtap with schema extensions;
+set local search_path = public, extensions;
+select plan(31);
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+
+insert into agencies (id,name,agency_code,state_code,status) values
+ ('a5100000-0000-0000-0000-000000000001','Timecard agency','HRTC-MO','MO','active');
+insert into programs (id,agency_id,name) values
+ ('b5100000-0000-0000-0000-000000000001','a5100000-0000-0000-0000-000000000001','Program');
+insert into sites(id,agency_id,program_id,name) values
+ ('c5100000-0000-0000-0000-000000000001','a5100000-0000-0000-0000-000000000001','b5100000-0000-0000-0000-000000000001','Home A');
+insert into auth.users(id,email) values
+ ('d5100000-0000-0000-0000-000000000001','tc-dsp@example.invalid'),
+ ('d5100000-0000-0000-0000-000000000002','tc-pm@example.invalid'),
+ ('d5100000-0000-0000-0000-000000000003','tc-hr@example.invalid');
+update profiles set home_agency_id='a5100000-0000-0000-0000-000000000001' where id::text like 'd5100000-%';
+insert into memberships(agency_id,user_id,role,role_key,site_id) values
+ ('a5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000001','dsp','dsp','c5100000-0000-0000-0000-000000000001'),
+ ('a5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000002','manager','program_manager',null),
+ ('a5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000003','hr','hr',null);
+insert into hr_staff_permission_grants(agency_id,staff_id,permission_key,granted_by) values
+ ('a5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000001','hub.remote_punch','d5100000-0000-0000-0000-000000000002');
+insert into hr_pay_periods(id,agency_id,starts_on,ends_on,status) values
+ ('e5100000-0000-0000-0000-000000000001','a5100000-0000-0000-0000-000000000001','2026-09-13','2026-09-26','open'),
+ ('e5100000-0000-0000-0000-000000000002','a5100000-0000-0000-0000-000000000001',current_date-30,current_date+30,'locked');
+insert into hr_timecard_approvals(id,pay_period_id,staff_id,status) values
+ ('e5100000-0000-0000-0000-000000000011','e5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000001','submitted'),
+ ('e5100000-0000-0000-0000-000000000012','e5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000002','submitted');
+insert into hr_punches(id,agency_id,site_id,staff_id,kind,punched_at,created_by,verification_method) values
+ ('e5100000-0000-0000-0000-000000000021','a5100000-0000-0000-0000-000000000001','c5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000001','in','2026-09-14T13:00:00Z','d5100000-0000-0000-0000-000000000001','web'),
+ ('e5100000-0000-0000-0000-000000000022','a5100000-0000-0000-0000-000000000001','c5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000002','in','2026-09-14T13:00:00Z','d5100000-0000-0000-0000-000000000002','web');
+insert into hr_punch_corrections(id,punch_id,staff_id,requested_kind,requested_at,reason) values
+ ('e5100000-0000-0000-0000-000000000031','e5100000-0000-0000-0000-000000000021','d5100000-0000-0000-0000-000000000001','in','2026-09-14T12:45:00Z','Kiosk was busy'),
+ ('e5100000-0000-0000-0000-000000000032','e5100000-0000-0000-0000-000000000022','d5100000-0000-0000-0000-000000000002','in','2026-09-14T12:00:00Z','Mine'),
+ ('e5100000-0000-0000-0000-000000000033','e5100000-0000-0000-0000-000000000021','d5100000-0000-0000-0000-000000000001','in','2026-09-14T11:00:00Z','Second');
+insert into hr_missed_punch_reports(id,agency_id,staff_id,site_id,work_date,claimed_in_at,claimed_out_at,reason) values
+ ('e5100000-0000-0000-0000-000000000041','a5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000001',null,'2026-09-15','2026-09-15T13:00:00Z','2026-09-15T21:00:00Z','Forgot'),
+ ('e5100000-0000-0000-0000-000000000042','a5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000002',null,'2026-09-15','2026-09-15T13:00:00Z',null,'Mine'),
+ ('e5100000-0000-0000-0000-000000000043','a5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000001',null,current_date,now(),null,'In the locked period');
+
+-- HR: reads, decides, schedules.
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d5100000-0000-0000-0000-000000000003"}',true);
+set local role authenticated;
+select is((select count(*)::int from hr_punches), 2, 'HR reads everyone''s punches');
+select lives_ok($$insert into hr_shifts(agency_id,site_id,title,starts_at,ends_at,status,created_by) values
+ ('a5100000-0000-0000-0000-000000000001','c5100000-0000-0000-0000-000000000001','Night','2026-09-15T03:30:00Z','2026-09-15T11:30:00Z','published','d5100000-0000-0000-0000-000000000003')$$,
+ 'HR sets a shift');
+select lives_ok($$update hr_punch_corrections set status='approved' where id='e5100000-0000-0000-0000-000000000031'$$, 'HR approves a correction');
+select is((select punched_at from hr_punches where id='e5100000-0000-0000-0000-000000000021'), '2026-09-14T12:45:00Z'::timestamptz, 'An approved correction changes the punch');
+select is((select original_at from hr_punch_corrections where id='e5100000-0000-0000-0000-000000000031'), '2026-09-14T13:00:00Z'::timestamptz, 'The first time is kept');
+select throws_ok($$update hr_punch_corrections set status='denied' where id='e5100000-0000-0000-0000-000000000031'$$, 'P0001', null, 'A decided correction is final');
+select lives_ok($$select decide_missed_punch_report('e5100000-0000-0000-0000-000000000041', true, 'Confirmed')$$, 'HR approves a missed punch with no site');
+select is((select count(*)::int from hr_punches where staff_id='d5100000-0000-0000-0000-000000000001' and source='correction'), 2, 'Both punches are written');
+select throws_ok($$select decide_missed_punch_report('e5100000-0000-0000-0000-000000000041', true)$$, 'P0001', null, 'It cannot be approved twice');
+select throws_ok($$select decide_missed_punch_report('e5100000-0000-0000-0000-000000000043', true)$$, 'P0001', null, 'A locked period refuses a missed punch');
+select is((select status from hr_missed_punch_reports where id='e5100000-0000-0000-0000-000000000043'), 'pending', 'and the report is still waiting');
+select lives_ok($$select request_punch_correction('e5100000-0000-0000-0000-000000000021','in','2026-09-14T12:50:00Z','Flagged')$$, 'HR flags someone''s punch');
+select is((select staff_id from hr_punch_corrections where reason='Flagged'), 'd5100000-0000-0000-0000-000000000001'::uuid, 'as a request on that person''s time');
+select is((select (approve_punch_as_is('e5100000-0000-0000-0000-000000000021','Looked right')).status), 'approved', 'HR approves a punch as-is');
+select is((select punched_at from hr_punches where id='e5100000-0000-0000-0000-000000000021'), '2026-09-14T12:45:00Z'::timestamptz, 'and the punch does not change');
+select lives_ok($$update hr_timecard_approvals set status='approved' where id='e5100000-0000-0000-0000-000000000011'$$, 'HR approves a timecard');
+select is((select decided_by from hr_timecard_approvals where id='e5100000-0000-0000-0000-000000000011'), 'd5100000-0000-0000-0000-000000000003'::uuid, 'The server records who decided');
+select throws_ok($$update hr_punches set note='x' where id='e5100000-0000-0000-0000-000000000021'$$, 'P0001', null, 'Approved time cannot be edited');
+select throws_ok($$update hr_punch_corrections set status='approved' where id='e5100000-0000-0000-0000-000000000033'$$, 'P0001', null, 'nor changed through a correction');
+select throws_ok($$update hr_timecard_approvals set status='changes_requested' where id='e5100000-0000-0000-0000-000000000011'$$, 'P0001', null, 'Returning an approved card needs a reason');
+reset role;
+
+-- The employee.
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d5100000-0000-0000-0000-000000000001"}',true);
+set local role authenticated;
+select throws_ok($$update hr_timecard_approvals set status='submitted' where id='e5100000-0000-0000-0000-000000000011'$$, 'P0001', null, 'An approved card cannot be resubmitted');
+select throws_ok($$insert into hr_timecard_approvals(pay_period_id,staff_id,status) values ('e5100000-0000-0000-0000-000000000002','d5100000-0000-0000-0000-000000000001','submitted')$$, 'P0001', null, 'A locked period takes no new submission');
+select lives_ok($$insert into hr_punches(id,agency_id,staff_id,kind,punched_at,created_by,verification_method) values
+ ('e5100000-0000-0000-0000-000000000023','a5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000001','in','2026-09-20T13:00:00Z','d5100000-0000-0000-0000-000000000001','web')$$,
+ 'A live clock-in saves even when the period is locked');
+select ok((select abs(extract(epoch from now()-punched_at)) < 60 from hr_punches where id='e5100000-0000-0000-0000-000000000023'), 'at the server''s time');
+reset role;
+
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d5100000-0000-0000-0000-000000000001"}',true);
+set local role authenticated;
+select throws_ok($$select request_punch_correction('e5100000-0000-0000-0000-000000000022','in',now(),'Not mine')$$, '42501', null, 'An employee cannot ask to change someone else''s punch');
+reset role;
+
+-- A reviewer's own time.
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d5100000-0000-0000-0000-000000000002"}',true);
+set local role authenticated;
+select throws_ok($$update hr_timecard_approvals set status='approved' where id='e5100000-0000-0000-0000-000000000012'$$, 'P0001', null, 'A reviewer cannot approve their own timecard');
+select throws_ok($$update hr_punch_corrections set status='approved' where id='e5100000-0000-0000-0000-000000000032'$$, 'P0001', null, 'nor their own correction');
+select throws_ok($$select decide_missed_punch_report('e5100000-0000-0000-0000-000000000042', true)$$, 'P0001', null, 'nor their own missed punch');
+select throws_ok($$select approve_punch_as_is('e5100000-0000-0000-0000-000000000022','Mine')$$, 'P0001', null, 'nor approve their own punch as-is');
+select throws_ok($$update hr_punches set note='x' where id='e5100000-0000-0000-0000-000000000022'$$, 'P0001', null, 'nor edit their own punch');
+update hr_pay_periods set status='open' where id='e5100000-0000-0000-0000-000000000002';
+reset role;
+set local role service_role;
+select is((select count(*)::int from audit_events where action='payroll.period_status' and target_id='e5100000-0000-0000-0000-000000000002'), 1, 'Reopening a period is recorded');
+reset role;
+select * from finish();
+rollback;

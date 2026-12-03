@@ -336,7 +336,7 @@ import {
   type ScheduledDose,
   type ShiftBlockId,
 } from "./dueItems";
-import { clockInIsLate, prnFollowupStillOpen, recognitionAwardProblem } from "./lateness";
+import { prnFollowupStillOpen, recognitionAwardProblem } from "./lateness";
 import { agencyClock, dueItemClock, houseManagerRecipientIds, medUnrecordedRowRetired, operatingReminderNotices, prnNoticeKeys, reminderRecipientIds, siteHasOverdueMedDose, unmarkedDoseRefreshes, type ReminderMembership } from "./operatingReminders";
 import { canRetireStaleMissingNoteNotices, operatingNoticeBlockReason } from "./operatingNoticeGate";
 import { NOTIFICATION_RECENT_WINDOW, windowNotifications } from "../features/notifications/notify";
@@ -5963,31 +5963,16 @@ export class HostedApi implements ComplyraApi {
     sourceKey: string;
   }) {
     const session = await this.requireSession();
-    if (input.staffId !== session.userId && !hasHubTeamPermission(session, "hub.view_team")) {
-      throw new Error("You cannot record a clock-in point for someone else.");
-    }
-    const rules = await this.loadOperatingRules(session);
-    if (!clockInIsLate(input.scheduledStart, input.punchedAt, rules.lateClockInMinutes)) return;
     const sourceKey = input.sourceKey.trim();
     if (!sourceKey) throw new Error("A clock-in point needs a source.");
-    await this.audit(
-      session,
-      "accountability.point",
-      `Late clock-in costs ${rules.pointsPerLateItem} point. source=${sourceKey}`,
-      "profile",
-      input.staffId,
-    );
-    await this.queueOperatingNotice(session, {
-      agencyId: session.agencyId,
-      userId: input.staffId,
-      roleKey: null,
-      type: "accountability.warning",
-      title: "Late clock-in",
-      body: `Clocking in more than ${rules.lateClockInMinutes} minutes late costs ${rules.pointsPerLateItem} point.`,
-      deepLink: "/hub",
-      entityId: sourceKey,
-      dedupeKey: sourceKey,
+    const { error } = await this.client.rpc("note_late_clock_in", {
+      p_agency_id: session.agencyId,
+      p_staff_id: input.staffId,
+      p_scheduled_start: input.scheduledStart,
+      p_punched_at: input.punchedAt,
+      p_source_key: sourceKey,
     });
+    if (error) throw new Error(error.message);
   }
 
   async awardRecognitionPoints(input: {

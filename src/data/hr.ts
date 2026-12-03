@@ -20,8 +20,8 @@
  *    kept as its own open segment AND flagged as an overlapping_punch
  *    exception — the data is anomalous, so both segments stay visible.
  *  - summarizeTimecard treats the supplied punches as ONE work week and
- *    computes overtime as minutes beyond 40h for that week. Pay-period
- *    rollups sum weekly summaries; the API layer groups by week.
+ *    computes overtime as minutes beyond 40h for that week. For a pay
+ *    period use summarizePayPeriod (payPeriod.ts), which groups by week.
  *  - rollupCompliance never invents evidence: requirements with no matching
  *    evidence are missing_or_expired, expired evidence is missing_or_expired
  *    (never due_soon), and role-scoped requirements the staff member's role
@@ -30,6 +30,7 @@
  *    in summarizeTimecard; the exporter only escapes and formats.
  */
 
+import { evidenceNames, looselyNames } from "./evidenceMatch";
 import { DEFAULT_OVERTIME_LINES, type OvertimeLines } from "./rules";
 
 /* ------------------------------------------------------------------ */
@@ -334,7 +335,7 @@ function addDaysIso(iso: string, days: number): string {
  * instant into that zone first — use this when timestamps are stored as UTC
  * ("Z") instants rather than wall-clock strings.
  */
-function dateKeyOf(iso: string, timeZone?: string): string {
+export function dateKeyOf(iso: string, timeZone?: string): string {
   if (!timeZone) return iso.slice(0, 10);
   return new Intl.DateTimeFormat("en-CA", {
     timeZone,
@@ -515,13 +516,22 @@ export function summarizeTimecard(
     byDay[day] = (byDay[day] ?? 0) + segment.minutes;
   }
   const netByDay: Record<string, number> = {};
-  let totalNetMinutes = 0;
   for (const [day, dayMinutes] of Object.entries(byDay)) {
     const net = Math.max(0, dayMinutes - options.unpaidBreakMinutesPerDay);
     netByDay[day] = net;
-    totalNetMinutes += net;
   }
-  const rules = options.overtimeRules;
+  return summarizeWeekMinutes(netByDay, options.overtimeRules);
+}
+
+/**
+ * The overtime layers of summarizeTimecard, for ONE work week already
+ * reduced to paid minutes per day ("YYYY-MM-DD" -> minutes).
+ */
+export function summarizeWeekMinutes(
+  netByDay: Record<string, number>,
+  rules?: HrOvertimeRules,
+): TimecardSummary {
+  const totalNetMinutes = Object.values(netByDay).reduce((sum, net) => sum + net, 0);
 
   // Daily overtime: minutes beyond the daily threshold, summed per day.
   let dailyOtMinutes = 0;
@@ -787,17 +797,6 @@ export interface ComplianceEvidence {
   docAcks: { docKey: string; ackedAt: string }[];
 }
 
-/**
- * Case-insensitive contains-match between a requirement key and an evidence
- * key/label. Matches either direction so "cpr" matches "CPR Certification"
- * and "cpr-certification" matches "CPR".
- */
-function evidenceMatches(requirementKey: string, evidenceKey: string): boolean {
-  const want = requirementKey.toLowerCase().trim();
-  const have = evidenceKey.toLowerCase().trim();
-  return want.length > 0 && have.length > 0 && (have.includes(want) || want.includes(have));
-}
-
 interface CandidateEvidence {
   label: string;
   dueOn: string | null;
@@ -823,14 +822,14 @@ function candidatesForRequirement(
   const key = requirement.key;
   if (requirement.kind === "certificate") {
     for (const cert of evidence.certs) {
-      if (!evidenceMatches(key, cert.key) && !evidenceMatches(key, cert.name)) continue;
+      if (!evidenceNames(key, cert.key) && !evidenceNames(key, cert.name)) continue;
       const dueOn = Number.isNaN(parseTime(cert.expiresOn)) ? null : cert.expiresOn;
       out.push({ label: cert.name, dueOn, note: cert.name });
     }
   } else if (requirement.kind === "training") {
     const dated = [...evidence.trainings, ...evidence.delegations];
     for (const training of dated) {
-      if (!evidenceMatches(key, training.key) && !evidenceMatches(key, training.label)) continue;
+      if (!evidenceNames(key, training.key) && !evidenceNames(key, training.label)) continue;
       let dueOn = training.nextDueOn;
       if (!dueOn && requirement.dueEveryDays !== null) {
         dueOn = addDaysIso(training.completedOn, requirement.dueEveryDays);
@@ -841,7 +840,7 @@ function candidatesForRequirement(
   } else {
     // "document" and "acknowledgment": satisfied by a document acknowledgment.
     for (const ack of evidence.docAcks) {
-      if (!evidenceMatches(key, ack.docKey)) continue;
+      if (!evidenceNames(key, ack.docKey)) continue;
       let dueOn: string | null = null;
       if (requirement.dueEveryDays !== null) {
         dueOn = addDaysIso(ack.ackedAt, requirement.dueEveryDays);
@@ -850,6 +849,21 @@ function candidatesForRequirement(
     }
   }
   return out;
+}
+
+/** A record the older partial match would have counted, for review. */
+function nearMissFor(
+  requirement: HrReadinessRequirement,
+  evidence: ComplianceEvidence,
+): string | null {
+  const names =
+    requirement.kind === "certificate"
+      ? evidence.certs.map((c) => [c.key, c.name])
+      : requirement.kind === "training"
+        ? [...evidence.trainings, ...evidence.delegations].map((t) => [t.key, t.label])
+        : evidence.docAcks.map((a) => [a.docKey]);
+  const hit = names.find((row) => row.some((name) => looselyNames(requirement.key, name)));
+  return hit ? hit[hit.length - 1] : null;
 }
 
 /**
@@ -889,10 +903,13 @@ export function rollupCompliance(
     }
     const candidates = candidatesForRequirement(requirement, evidence);
     if (candidates.length === 0) {
+      const nearMiss = nearMissFor(requirement, evidence);
       results.push({
         requirement,
         status: "missing_or_expired",
-        evidenceNote: "No evidence on file",
+        evidenceNote: nearMiss
+          ? `No matching evidence. Review "${nearMiss}" — its name does not cover this requirement.`
+          : "No evidence on file",
         dueOn: null,
       });
       continue;
@@ -954,6 +971,8 @@ export interface PayrollRow {
   overtimeHours: number;
   ptoHours: number;
   sickHours: number;
+  vacationHours: number;
+  bereavementHours: number;
   totalHours: number;
 }
 
@@ -967,6 +986,8 @@ const PAYROLL_CSV_HEADERS = [
   "overtime_hours",
   "pto_hours",
   "sick_hours",
+  "vacation_hours",
+  "bereavement_hours",
   "total_hours",
 ] as const;
 
@@ -1001,10 +1022,11 @@ function formatHours(hours: number): string {
  *    the pay-period selector in each vendor's import; all three reject rows
  *    outside an open period).
  *  - regular_hours / overtime_hours: map to the vendor's REG and OT earnings
- *    codes. Overtime here is weekly-FLSA overtime from summarizeTimecard.
- *  - pto_hours / sick_hours: map to PTO/SICK earnings codes; source is
- *    approved time-off requests, not punches.
- *  - total_hours: informational checksum (regular + overtime + pto + sick);
+ *    codes. Overtime here is weekly-FLSA overtime from summarizePayPeriod.
+ *  - pto / sick / vacation / bereavement_hours: map to the vendor's leave
+ *    earnings codes; source is approved time-off requests (paidLeaveHours in
+ *    payPeriod.ts), not punches.
+ *  - total_hours: informational checksum (the sum of every hour bucket);
  *    vendors recompute from the buckets, but the column lets payroll spot a
  *    bad row before importing.
  * Verify the column mapping against the vendor's import template on first
@@ -1024,6 +1046,8 @@ export function buildPayrollCsvExport(rows: PayrollRow[]): string {
         formatHours(row.overtimeHours),
         formatHours(row.ptoHours),
         formatHours(row.sickHours),
+        formatHours(row.vacationHours),
+        formatHours(row.bereavementHours),
         formatHours(row.totalHours),
       ].join(","),
     );

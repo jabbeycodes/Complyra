@@ -74,7 +74,7 @@ import type {
   ShiftSwapInput,
   ShiftSwapStatus,
 } from "./hr";
-import { DEFAULT_PUNCH_RULES, hrShiftSpanProblem } from "./hr";
+import { DEFAULT_PUNCH_RULES, dateKeyOf, hrShiftSpanProblem } from "./hr";
 import {
   DEFAULT_BINDER_TEMPLATE,
   binderTemplateForRole,
@@ -373,6 +373,8 @@ export interface HrStore {
     punchId: string,
     req: { requestedKind: HrPunchCorrection["requestedKind"]; requestedAt: string; reason: string },
   ): Promise<HrPunchCorrection>;
+  /** A record that a reviewer looked; the punch does not change. */
+  approvePunchAsIs(punchId: string, reason: string): Promise<HrPunchCorrection>;
   decidePunchCorrection(
     id: string,
     approve: boolean,
@@ -383,6 +385,7 @@ export interface HrStore {
   createPayPeriod(startsOn: string, endsOn: string): Promise<HrPayPeriod>;
   lockPayPeriod(id: string): Promise<HrPayPeriod>;
   markPayPeriodExported(id: string): Promise<HrPayPeriod>;
+  reopenPayPeriod(id: string): Promise<HrPayPeriod>;
   getTimecardApproval(periodId: string, staffId: string): Promise<HrTimecardApproval | null>;
   submitTimecard(periodId: string): Promise<HrTimecardApproval>;
   decideTimecard(
@@ -1596,19 +1599,22 @@ export class SupabaseHrStore implements HrStore {
     punchId: string,
     req: { requestedKind: HrPunchCorrection["requestedKind"]; requestedAt: string; reason: string },
   ): Promise<HrPunchCorrection> {
-    const { data, error } = await this.client
-      .from("hr_punch_corrections")
-      .insert({
-        punch_id: punchId,
-        staff_id: this.userId,
-        requested_kind: req.requestedKind,
-        requested_at: req.requestedAt,
-        reason: req.reason,
-        status: "pending",
-      })
-      .select()
-      .single();
+    const { data, error } = await this.client.rpc("request_punch_correction", {
+      p_punch_id: punchId,
+      p_requested_kind: req.requestedKind,
+      p_requested_at: req.requestedAt,
+      p_reason: req.reason,
+    });
     throwIf(error, "Could not request a punch correction");
+    return mapCorrection(data as Record<string, unknown>);
+  }
+
+  async approvePunchAsIs(punchId: string, reason: string): Promise<HrPunchCorrection> {
+    const { data, error } = await this.client.rpc("approve_punch_as_is", {
+      p_punch_id: punchId,
+      p_reason: reason,
+    });
+    throwIf(error, "Could not approve the punch");
     return mapCorrection(data as Record<string, unknown>);
   }
 
@@ -1662,8 +1668,8 @@ export class SupabaseHrStore implements HrStore {
       .from("hr_pay_periods")
       .update({
         status,
-        locked_by: this.userId,
-        locked_at: nowIso(),
+        locked_by: status === "open" ? null : this.userId,
+        locked_at: status === "open" ? null : nowIso(),
       })
       .eq("id", id)
       .eq("agency_id", this.agencyId)
@@ -1679,6 +1685,10 @@ export class SupabaseHrStore implements HrStore {
 
   async markPayPeriodExported(id: string): Promise<HrPayPeriod> {
     return this.setPeriodStatus(id, "exported");
+  }
+
+  async reopenPayPeriod(id: string): Promise<HrPayPeriod> {
+    return this.setPeriodStatus(id, "open");
   }
 
   async getTimecardApproval(
@@ -2502,6 +2512,9 @@ export class SupabaseHrStore implements HrStore {
   ): Promise<HrTimeOffRequest> {
     const prev = await this.fetchTimeOffRequest(id);
     if (!prev) throw new Error("Time-off request not found");
+    if (prev.staffId === this.userId) {
+      throw new Error("Someone else must decide your own time off.");
+    }
     assertCanDecideTimeOff(prev);
     const { data, error } = await this.client
       .from("hr_time_off_requests")
@@ -3267,12 +3280,7 @@ export class SupabaseHrStore implements HrStore {
    *   The punch id returned by the RPC is read back for the caller.
    * - Known integration gaps (Worker 1/coordinator to resolve; the store
    *   attempts the documented writes and lets RLS enforce):
-   *   1. decideMissedPunchReport (approve): the migration says the app
-   *      inserts the punch rows AND writes hr_punch_corrections ledger
-   *      entries, but hr_punches_insert AND hr_punch_corrections_insert both
-   *      require staff_id = auth.uid() — a manager approving someone else's
-   *      report is blocked by RLS. Needs a definer RPC or policy exception.
-   *   2. reportMissedPunch: hr_missed_punch_reports_insert requires
+   *   1. reportMissedPunch: hr_missed_punch_reports_insert requires
    *      staff_id = auth.uid(); a manager cannot file for another staffer.
    */
 
@@ -3774,75 +3782,13 @@ export class SupabaseHrStore implements HrStore {
     approve: boolean,
     note?: string,
   ): Promise<HrMissedPunchReport> {
-    const { data: existing, error: fetchError } = await this.client
-      .from("hr_missed_punch_reports")
-      .select("*")
-      .eq("id", id)
-      .eq("agency_id", this.agencyId)
-      .single();
-    throwIf(fetchError, "Could not load the missed-punch report");
-    const report = mapMissedReport(existing as Record<string, unknown>);
-    if (report.status !== "pending") {
-      throw new Error("This report has already been decided.");
-    }
-    const decidedAt = nowIso();
-    const reviewNote = note?.trim() ? note.trim() : null;
-    if (approve) {
-      // Correction ledger: the actual punch rows (source = 'correction'),
-      // one per claimed time. NOTE: RLS on hr_punches/hr_punch_corrections
-      // requires staff_id = auth.uid(); see the integration-gap note above.
-      const claimed: Array<{ kind: "in" | "out"; at: string }> = [];
-      if (report.claimedInAt) claimed.push({ kind: "in", at: report.claimedInAt });
-      if (report.claimedOutAt)
-        claimed.push({ kind: "out", at: report.claimedOutAt });
-      for (const c of claimed) {
-        const { data: punchRow, error: punchError } = await this.client
-          .from("hr_punches")
-          .insert({
-            agency_id: this.agencyId,
-            site_id: report.siteId,
-            staff_id: report.staffId,
-            kind: c.kind,
-            punched_at: c.at,
-            source: "correction",
-            verification_method: "web",
-            note: `Missed-punch report approved${
-              reviewNote ? `: ${reviewNote}` : ""
-            }`,
-            shift_id: null,
-            created_by: this.userId,
-          })
-          .select("id")
-          .single();
-        throwIf(punchError, "Could not write the correction punch");
-        const { error: correctionError } = await this.client
-          .from("hr_punch_corrections")
-          .insert({
-            punch_id: String((punchRow as { id: unknown }).id),
-            staff_id: report.staffId,
-            requested_kind: c.kind,
-            requested_at: c.at,
-            reason: report.reason,
-            status: "approved",
-            reviewed_by: this.userId,
-            reviewed_at: decidedAt,
-            review_note: reviewNote,
-          });
-        throwIf(correctionError, "Could not write the correction ledger");
-      }
-    }
-    const { data, error } = await this.client
-      .from("hr_missed_punch_reports")
-      .update({
-        status: approve ? "approved" : "denied",
-        reviewed_by: this.userId,
-        reviewed_at: decidedAt,
-        review_note: reviewNote,
-      })
-      .eq("id", id)
-      .eq("agency_id", this.agencyId)
-      .select()
-      .single();
+    // One transaction in the database: the punches, their correction records
+    // and the decision all save, or none do.
+    const { data, error } = await this.client.rpc("decide_missed_punch_report", {
+      p_report_id: id,
+      p_approve: approve,
+      p_note: note?.trim() ? note.trim() : null,
+    });
     throwIf(error, "Could not decide the missed-punch report");
     return mapMissedReport(data as Record<string, unknown>);
   }
@@ -4841,6 +4787,9 @@ function seedDemoPerformanceData(): {
 
 type LocalRoot = Record<string, Record<string, LocalBucket>>;
 
+const PERIOD_LOCKED = "This pay period is locked. Reopen it first.";
+const PERIOD_EXPORTED = "This pay period was already sent to payroll. Reopen it first.";
+
 class LocalHrStore implements HrStore {
   private memory: LocalBucket | null = null;
 
@@ -5229,6 +5178,41 @@ class LocalHrStore implements HrStore {
     );
   }
 
+  /** Mirrors private.punch_lock_reason: why this time cannot change. */
+  private assertTimeOpen(b: LocalBucket, staffId: string, atIso: string) {
+    const day = dateKeyOf(atIso, "America/Chicago");
+    for (const p of b.periods) {
+      if (day < p.startsOn || day > p.endsOn) continue;
+      if (p.status === "exported") throw new Error(PERIOD_EXPORTED);
+      if (p.status === "locked") throw new Error(PERIOD_LOCKED);
+      if (b.approvals.some((a) => a.payPeriodId === p.id && a.staffId === staffId && a.status === "approved")) {
+        throw new Error("This timecard is approved. Return it for changes first.");
+      }
+    }
+  }
+
+  async approvePunchAsIs(punchId: string, reason: string): Promise<HrPunchCorrection> {
+    return this.mutate((b) => {
+      const punch = b.punches.find((p) => p.id === punchId);
+      if (!punch) throw new Error("Punch not found.");
+      if (punch.staffId === this.userId) throw new Error("Someone else must review your own punch.");
+      const correction: HrPunchCorrection = {
+        id: newId(),
+        punchId,
+        staffId: punch.staffId,
+        requestedKind: punch.kind === "in" || punch.kind === "out" ? punch.kind : null,
+        requestedAt: punch.punchedAt,
+        reason,
+        status: "approved",
+        reviewedBy: this.userId,
+        reviewedAt: nowIso(),
+        reviewNote: "Approved as-is.",
+      };
+      b.corrections.push(correction);
+      return correction;
+    });
+  }
+
   async requestPunchCorrection(
     punchId: string,
     req: { requestedKind: HrPunchCorrection["requestedKind"]; requestedAt: string; reason: string },
@@ -5237,7 +5221,7 @@ class LocalHrStore implements HrStore {
       const correction: HrPunchCorrection = {
         id: newId(),
         punchId,
-        staffId: this.userId,
+        staffId: b.punches.find((p) => p.id === punchId)?.staffId ?? this.userId,
         requestedKind: req.requestedKind,
         requestedAt: req.requestedAt,
         reason: req.reason,
@@ -5259,6 +5243,17 @@ class LocalHrStore implements HrStore {
     return this.mutate((b) => {
       const c = b.corrections.find((x) => x.id === id);
       if (!c) throw new Error("Correction not found.");
+      if (c.staffId === this.userId) throw new Error("Someone else must decide your own correction.");
+      if (c.status !== "pending") throw new Error("This correction was already decided.");
+      if (approve) {
+        const punch = b.punches.find((p) => p.id === c.punchId);
+        if (!punch) throw new Error("Punch not found.");
+        const nextAt = c.requestedAt ?? punch.punchedAt;
+        this.assertTimeOpen(b, punch.staffId, punch.punchedAt);
+        this.assertTimeOpen(b, punch.staffId, nextAt);
+        punch.kind = c.requestedKind ?? punch.kind;
+        punch.punchedAt = nextAt;
+      }
       c.status = approve ? "approved" : "denied";
       c.reviewedBy = this.userId;
       c.reviewedAt = nowIso();
@@ -5268,7 +5263,7 @@ class LocalHrStore implements HrStore {
   }
 
   async listPayPeriods(): Promise<HrPayPeriod[]> {
-    return this.load().periods.sort((a, b) => (a.startsOn < b.startsOn ? 1 : -1));
+    return [...this.load().periods].sort((a, b) => (a.startsOn < b.startsOn ? 1 : -1));
   }
 
   async createPayPeriod(startsOn: string, endsOn: string): Promise<HrPayPeriod> {
@@ -5292,8 +5287,8 @@ class LocalHrStore implements HrStore {
       const p = b.periods.find((x) => x.id === id);
       if (!p) throw new Error("Pay period not found.");
       p.status = status;
-      p.lockedBy = this.userId;
-      p.lockedAt = nowIso();
+      p.lockedBy = status === "open" ? null : this.userId;
+      p.lockedAt = status === "open" ? null : nowIso();
       return p;
     });
   }
@@ -5304,6 +5299,10 @@ class LocalHrStore implements HrStore {
 
   async markPayPeriodExported(id: string): Promise<HrPayPeriod> {
     return this.setPeriodStatus(id, "exported");
+  }
+
+  async reopenPayPeriod(id: string): Promise<HrPayPeriod> {
+    return this.setPeriodStatus(id, "open");
   }
 
   async getTimecardApproval(
@@ -5319,9 +5318,15 @@ class LocalHrStore implements HrStore {
 
   async submitTimecard(periodId: string): Promise<HrTimecardApproval> {
     return this.mutate((b) => {
+      const period = b.periods.find((p) => p.id === periodId);
+      if (period?.status === "exported") throw new Error(PERIOD_EXPORTED);
+      if (period?.status === "locked") throw new Error(PERIOD_LOCKED);
       let approval = b.approvals.find(
         (a) => a.payPeriodId === periodId && a.staffId === this.userId,
       );
+      if (approval?.status === "approved") {
+        throw new Error("This timecard is approved. Ask a reviewer to return it first.");
+      }
       if (approval) {
         approval.status = "submitted";
         approval.submittedAt = nowIso();
@@ -5348,10 +5353,17 @@ class LocalHrStore implements HrStore {
     status: "approved" | "changes_requested",
     note?: string,
   ): Promise<HrTimecardApproval> {
+    if (staffId === this.userId) throw new Error("Someone else must decide your own timecard.");
     return this.mutate((b) => {
       let approval = b.approvals.find(
         (a) => a.payPeriodId === periodId && a.staffId === staffId,
       );
+      const period = b.periods.find((p) => p.id === periodId);
+      if (period?.status === "exported") throw new Error(PERIOD_EXPORTED);
+      if (approval?.status === "approved" && status === "changes_requested") {
+        if (period?.status === "locked") throw new Error(PERIOD_LOCKED);
+        if (!note?.trim()) throw new Error("Say why this approved timecard is being returned.");
+      }
       if (!approval) {
         approval = {
           id: newId(),
@@ -6124,6 +6136,9 @@ class LocalHrStore implements HrStore {
     const found = this.findTimeOffBucket(id);
     if (!found) throw new Error("Time-off request not found.");
     const { ownerKey, bucket, request } = found;
+    if (request.staffId === this.userId) {
+      throw new Error("Someone else must decide your own time off.");
+    }
     assertCanDecideTimeOff(request);
     request.status = approve ? "approved" : "denied";
     request.decidedBy = this.userId;
@@ -7123,6 +7138,9 @@ class LocalHrStore implements HrStore {
         (r) => r.id === id && r.agencyId === this.agencyId,
       );
       if (!report) throw new Error("Missed-punch report not found.");
+      if (report.staffId === this.userId) {
+        throw new Error("Someone else must decide your own missed punch.");
+      }
       if (report.status !== "pending") {
         throw new Error("This report has already been decided.");
       }
@@ -7135,6 +7153,7 @@ class LocalHrStore implements HrStore {
           claimed.push({ kind: "in", at: report.claimedInAt });
         if (report.claimedOutAt)
           claimed.push({ kind: "out", at: report.claimedOutAt });
+        for (const c of claimed) this.assertTimeOpen(b, report.staffId, c.at);
         for (const c of claimed) {
           const punch: HrPunch = {
             id: newId(),
