@@ -304,6 +304,9 @@ export default function App() {
   const [modal, setModal] = useState<string | null>(null);
   // LIFEPATH-P4 (certificates): staff-profile certificates modal state +
   // per-staff expiring-soon badges on the Staff page.
+  // Page audit 2026-12-01: role and password controls open per person
+  // from the Staff table's Access column instead of sitting in every row.
+  const [accessStaffId, setAccessStaffId] = useState<string | null>(null);
   const [certStaff, setCertStaff] = useState<{ id: string; name: string } | null>(
     null,
   );
@@ -1955,19 +1958,16 @@ export default function App() {
                       />
                     ) : (
                     <div className="table-scroll">
-                    <p>Open requirements counts the visible requirement register only. Staff readiness and New Hire Binder completion are separate; zero open requirements is not an all-clear result.</p>
+                    <p className="table-note">Open requirements counts the visible requirement register only. Staff readiness and New Hire Binder completion are separate; zero open requirements is not an all-clear result.</p>
                       <table>
                         <thead>
                           <tr>
                             <th>Team member</th>
-                            <th>Username</th>
-                            <th>Role</th>
-                            <th>Assigned site</th>
+                            <th>Role and home</th>
                             <th>Open requirements</th>
                             {/* LIFEPATH-P4 (certificates) */}
                             {canViewCerts && <th>Certificates</th>}
-                            {canAssign && <th>Assign role</th>}
-                            {canResetPassword && <th>Password</th>}
+                            {(canAssign || canResetPassword) && <th>Access</th>}
                             <th />
                           </tr>
                         </thead>
@@ -1977,25 +1977,29 @@ export default function App() {
                                 <td>
                                   <span className="person-cell">
                                     <Avatar name={s.name} />
-                                    <strong>{s.name}</strong>
+                                    <span>
+                                      <strong>{s.name}</strong>
+                                      <span className="cell-sub">{s.username || s.email}</span>
+                                    </span>
                                   </span>
                                 </td>
-                                <td>{s.username || s.email}</td>
-                                <td>{s.role}</td>
-                                <td>
-                                  {s.siteId ? (
-                                    <button
-                                      type="button"
-                                      className="text-button"
-                                      onClick={() => openSiteDetail(s.siteId as string)}
-                                    >
-                                      {s.site}
-                                    </button>
-                                  ) : (
-                                    s.site
-                                  )}
+                                <td className="cell-wrap">
+                                  {s.role}
+                                  <span className="cell-sub">
+                                    {s.siteId ? (
+                                      <button
+                                        type="button"
+                                        className="text-button"
+                                        onClick={() => openSiteDetail(s.siteId as string)}
+                                      >
+                                        {s.site}
+                                      </button>
+                                    ) : (
+                                      s.site
+                                    )}
+                                  </span>
                                 </td>
-                                <td>
+                                <td className="cell-wrap">
                                   {can(session, "individuals.view") ? (
                                     data.requirements.filter(
                                       (r) =>
@@ -2005,10 +2009,10 @@ export default function App() {
                                   ) : "Unavailable in your access"}
                                 </td>
                                 {/* Body cells must follow the header order:
-                                    Certificates, Assign role, Password. */}
+                                    Certificates, then Access. */}
                                 {/* LIFEPATH-P4 (certificates) */}
                                 {canViewCerts && (
-                                  <td>
+                                  <td className="cell-wrap">
                                     <button
                                       className="text-button"
                                       onClick={() =>
@@ -2029,35 +2033,29 @@ export default function App() {
                                     )}
                                   </td>
                                 )}
-                                {canAssign && (
+                                {(canAssign || canResetPassword) && (
                                   <td>
-                                    <AssignRoleControl
-                                      userId={s.id}
-                                      roleKey={s.roleKey}
-                                      siteId={s.siteId}
-                                      expiresOn={s.expiresOn}
-                                      onAssigned={notify}
-                                    />
-                                  </td>
-                                )}
-                                {canResetPassword && (
-                                  <td>
-                                    <ResetPasswordControl
-                                      userId={s.id}
-                                      name={s.name}
-                                      onReset={notify}
-                                    />
+                                    <button
+                                      type="button"
+                                      className="text-button"
+                                      aria-label={`Manage access for ${s.name}`}
+                                      onClick={() => setAccessStaffId(s.id)}
+                                    >
+                                      Manage access
+                                    </button>
                                   </td>
                                 )}
                                 <td>
                                   <button
-                                    className="text-button"
+                                    className="icon-button"
+                                    aria-label={`View assignments for ${s.name}`}
+                                    title="View assignments"
                                     onClick={() => {
                                       navigate("Requirements");
                                       setQuery(s.name);
                                     }}
                                   >
-                                    View assignments <ArrowRight size={14} />
+                                    <ArrowUpRight size={17} />
                                   </button>
                                 </td>
                               </tr>
@@ -2068,6 +2066,48 @@ export default function App() {
                     )}
                   </section>
                   {/* LIFEPATH-P4 (certificates): staff-profile certificates section */}
+                  {(() => {
+                    const member = accessStaffId
+                      ? visibleStaff.find((m) => m.id === accessStaffId)
+                      : undefined;
+                    if (!member) return null;
+                    return (
+                      <Modal
+                        title={`Access for ${member.name}`}
+                        onClose={() => setAccessStaffId(null)}
+                      >
+                        <div className="staff-access">
+                          <p className="cell-sub">
+                            {member.role} · {member.site || "No assigned site"} ·{" "}
+                            {member.username || member.email}
+                          </p>
+                          {canAssign && (
+                            <section>
+                              <h3>Role and home</h3>
+                              <p className="cell-sub">Pick the role, then the home it applies to.</p>
+                              <AssignRoleControl
+                                userId={member.id}
+                                roleKey={member.roleKey}
+                                siteId={member.siteId}
+                                expiresOn={member.expiresOn}
+                                onAssigned={notify}
+                              />
+                            </section>
+                          )}
+                          {canResetPassword && (
+                            <section>
+                              <h3>Password</h3>
+                              <ResetPasswordControl
+                                userId={member.id}
+                                name={member.name}
+                                onReset={notify}
+                              />
+                            </section>
+                          )}
+                        </div>
+                      </Modal>
+                    );
+                  })()}
                   {certStaff && (
                     <StaffCertificatesModal
                       staffName={certStaff.name}

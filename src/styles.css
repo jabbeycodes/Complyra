@@ -9117,3 +9117,133 @@ button.qa-row:hover {
 .person-renewal-when.overdue { color: var(--color-status-missing); }
 .person-renewal-when.due_soon { color: var(--color-status-due); }
 .person-renewals-more { font-size: 12px; color: var(--color-muted); }
+/* Wide tables at 1024 (page audit 2026-12-01). The global
+   `table { white-space: nowrap }` made every table as wide as its
+   longest line, so at 1024px (691px of content beside the sidebar)
+   Requirements, Documents, Review queue, Audit center, Training,
+   Settings and Mileage all scrolled sideways. On desktop widths the
+   first column (the row's title), headers and any .cell-wrap cell may
+   wrap; short cells such as dates and names stay on one line. Phones
+   (720px and below) keep the deliberate max-content scroller. */
+@media (min-width: 721px) {
+  .table-scroll td:first-child,
+  .table-scroll th,
+  .table-scroll td.cell-wrap {
+    white-space: normal;
+  }
+  .table-scroll td .status-badge,
+  .table-scroll td .badge,
+  .table-scroll td .button,
+  .table-scroll td .icon-button,
+  .table-scroll td time {
+    white-space: nowrap;
+  }
+}
+@media (min-width: 721px) {
+  .table-scroll td .table-title,
+  .table-scroll td .document-name {
+    text-align: left;
+  }
+}
+/* List titles were brown (#7c6959 / #86715e) on cream; the row's name
+   is the thing people scan for, so it reads in ink. */
+.table-scroll .table-title {
+  color: var(--color-ink);
+  font-weight: 600;
+}
+.staff-access section {
+  padding-top: 16px;
+  margin-top: 16px;
+  border-top: 1px solid var(--color-line);
+}
+.staff-access h3 {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+.table-note {
+  margin: 0;
+  padding: 10px 24px 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--color-ink-2);
+  white-space: normal;
+}
+.table-scroll .person-cell strong {
+  color: var(--color-ink);
+  white-space: nowrap;
+}
+.staff-access .assign-role {
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.staff-access .assign-role select,
+.staff-access .assign-role input {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  padding: 0 10px;
+  font-size: 14px;
+  color: var(--color-ink);
+  background: var(--color-h-ffffff);
+}
+.staff-access .assign-role .button {
+  grid-column: 1 / -1;
+  justify-self: end;
+  min-height: 44px;
+  padding-inline: 22px;
+}
+.staff-access .assign-role .inline-error {
+  grid-column: 1 / -1;
+}
+@media (max-width: 560px) {
+  .staff-access .assign-role {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Training: "Not cleared to work alone" (page audit 2026-12-01). The
+   list had no styles and rendered as browser-default bullets at body
+   size. Each person is one row: name and home, the gate reasons as a
+   compact line list, then hours and Open profile on the right. */
+.clearance-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.clearance-list > li {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 14px 0;
+  border-top: 1px solid var(--color-line);
+}
+.clearance-list > li:first-child {
+  border-top: 0;
+}
+.clearance-list strong {
+  font-size: 15px;
+  color: var(--color-ink);
+}
+.clearance-list .muted {
+  font-size: 13px;
+}
+.gate-reasons {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-ink-2);
+}
+.clearance-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+@media (max-width: 720px) {
+  .clearance-list > li {
+    flex-direction: column;
+  }
+}
