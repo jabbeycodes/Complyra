@@ -98,6 +98,8 @@ import {
 import { siteFilterForCreatedRecord } from "./data/siteFilterReveal";
 import AuthEntry from "./auth/AuthEntry";
 import { ComplyRerWordmark } from "./brand/ComplyrerBrand";
+import AgencyLogoStep from "./auth/AgencyLogoStep";
+import { logoStepSkipped, needsLogoStep, rememberLogoStepSkipped } from "./auth/logoStep";
 import ChangePasswordScreen from "./auth/ChangePasswordScreen";
 import PendingAgencyScreen from "./auth/PendingAgencyScreen";
 import AcknowledgmentSheet from "./features/AcknowledgmentSheet";
@@ -319,6 +321,7 @@ export default function App() {
   // pages) until the query was manually cleared (batch 13).
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [logoStepDoneFor, setLogoStepDoneFor] = useState<string | null>(null);
   // Mobile shell view mode: "auto" follows the viewport width, "mobile" and
   // "desktop" are the user's explicit picks (persisted). forceDesktop covers
   // a single deep-link out of the shell into a full desktop page.
@@ -698,6 +701,20 @@ export default function App() {
       );
     }
     return <BrandLoader status="Loading workspace…" />;
+  }
+  if (
+    needsLogoStep(session, workspace) &&
+    logoStepDoneFor !== session.userId &&
+    !logoStepSkipped(session.agencyId, session.userId)
+  ) {
+    return (
+      <AgencyLogoStep
+        onDone={() => {
+          rememberLogoStepSkipped(session.agencyId, session.userId);
+          setLogoStepDoneFor(session.userId);
+        }}
+      />
+    );
   }
   const sites = sitesVisibleTo(session, workspace.sites, workspace.staff, workspace.assignmentSiteIds);
   const consentScore: ConsentScoreInput =
