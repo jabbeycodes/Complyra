@@ -52,7 +52,8 @@ import type { ConsentRecord } from "./consents";
 import { HEALTH_SCOPE, PACKET_COPY_VERSION, PACKET_ITEMS, type ConsentPacket } from "./consentPackets";
 import { RIGHTS_PACKET_COPY_VERSION, type RightsPacket } from "./rightsPackets";
 import type { LifeEventRow } from "./lifeEvents";
-import type { GerReport } from "./ger";
+import { gerDeadlineStamps, type GerReport } from "./ger";
+import { DEFAULT_OPERATING_RULES } from "./rules";
 import type { HouseCardEntryRow } from "./houseCard";
 import type {
   PersonalSpendingEntryRow,
@@ -743,6 +744,8 @@ function addGerReports(db: LocalDatabase) {
     const reviewedById = spec.reviewedBy ? userId(db, spec.reviewedBy) : null;
     const stamp = `${eventDate}T21:00:00.000Z`;
     db.gerReports.push({
+      ...gerDeadlineStamps(spec.severity, stamp, DEFAULT_OPERATING_RULES.eventDeadlines),
+      followUpStartedAt: spec.resolutionStatus === "unaddressed" ? null : stamp,
       id,
       agencyId: agency,
       siteId: siteId(db, spec.house),

@@ -483,6 +483,9 @@ import {
 } from "./correctiveActions";
 import {
   canDecideGerReport,
+  formatGerDue,
+  gerDeadlines,
+  gerDeadlineStamps,
   canEditGerReportBody,
   canViewGerReports,
   gerNeedsFollowUp,
@@ -11098,8 +11101,47 @@ export class LocalApi implements ComplyraApi {
     }
   }
 
+  /** First submission starts the clocks; resubmitting keeps that time. */
+  private stampGerDeadlines(report: GerReport) {
+    Object.assign(
+      report,
+      gerDeadlineStamps(
+        report.severity,
+        report.submittedAt ?? new Date().toISOString(),
+        this.rulesForAgency(report.agencyId).eventDeadlines,
+      ),
+    );
+  }
+
+  /** Demo mirror of private.sweep_event_deadlines: one notice per missed deadline. */
+  private queueGerDeadlineNotifications(session: SessionUser, report: GerReport) {
+    for (const deadline of gerDeadlines(report)) {
+      if (deadline.state !== "overdue") continue;
+      const title =
+        deadline.kind === "approve"
+          ? "Event approval overdue"
+          : deadline.kind === "followUp"
+            ? "Event follow-up overdue"
+            : "Event not closed on time";
+      for (const roleKey of ["program_manager", "administrator"]) {
+        this.queueFollowupAlert({
+          agencyId: session.agencyId,
+          userId: null,
+          roleKey,
+          title,
+          body: `${this.individualName(report.individualId)}: the ${report.severity} event report (${report.eventType}) was due ${formatGerDue(deadline.dueAt)}.`,
+          deepLink: `/plans/${report.individualId}`,
+          entityType: "ger_report",
+          entityId: report.id,
+          dedupeKey: `incident.deadline:${report.id}:${deadline.kind}:${roleKey}`,
+        });
+      }
+    }
+  }
+
   /** Overdue follow-ups alert the assigned manager (or the HM/PM/nurse set). */
   private queueGerOverdueNotifications(session: SessionUser, report: GerReport) {
+    this.queueGerDeadlineNotifications(session, report);
     if (!gerNeedsFollowUp(report)) return;
     const display = report.resolutionDueOn && report.resolutionDueOn < todayIso();
     if (!display) return;
@@ -11282,6 +11324,7 @@ export class LocalApi implements ComplyraApi {
     const errors = validateGerDraft(report);
     if (errors.length > 0) throw new Error(errors[0]);
     report.status = "submitted";
+    this.stampGerDeadlines(report);
     if (report.resolutionStatus === "resolved") {
       report.resolutionStatus = "unaddressed";
       report.resolvedAt = null;
@@ -11346,6 +11389,10 @@ export class LocalApi implements ComplyraApi {
     }
     if (patch.resolutionStatus !== undefined) {
       report.resolutionStatus = patch.resolutionStatus;
+      report.followUpStartedAt =
+        patch.resolutionStatus === "unaddressed"
+          ? null
+          : report.followUpStartedAt ?? new Date().toISOString();
     }
     if (patch.investigationRequired !== undefined) {
       report.investigationRequired = patch.investigationRequired;

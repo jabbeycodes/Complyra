@@ -6,6 +6,7 @@ import { canSeeGerDashboardRows } from "../../data/dashboard";
 import {
   deriveGerResolutionDisplay,
   gerNeedsFollowUp,
+  gerOverdueText,
   type GerReport,
 } from "../../data/ger";
 
@@ -79,6 +80,7 @@ export default function GerDashboardSections({
                   <span className="muted">
                     {" "}
                     · {siteNameOf(report.siteId)} · {report.eventDate}
+                    {gerOverdueText(report)}
                   </span>
                 </EventReportSource>
                 <Badge status={`Severity: ${report.severity}`} />
@@ -108,12 +110,13 @@ export default function GerDashboardSections({
                       {report.resolutionDueOn
                         ? ` · due ${report.resolutionDueOn}`
                         : ""}
+                      {gerOverdueText(report, undefined, ["followUp", "close"])}
                     </span>
                   </EventReportSource>
                   <Badge
                     status={
                       display === "overdue"
-                        ? "Follow-up overdue"
+                        ? "Overdue"
                         : display === "unaddressed"
                           ? "Unaddressed"
                           : "In progress"

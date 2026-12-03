@@ -81,6 +81,7 @@ test('administrator: Delegation templates link lands on the library', async ({ p
 test('administrator: Agency rules carry the overtime and accountability ownership notes', async ({ page }) => {
   await signIn(page);
   await openSettings(page);
+  await page.getByRole("button", { name: "Staff & shifts" }).click();
   await expect(page.getByText(/These overtime rules are the operational ones/)).toBeVisible();
   await expect(page.getByText(/The late clock-in rule here is an accountability rule/)).toBeVisible();
 });
@@ -105,4 +106,28 @@ test('Settings discovery rows hold up at phone width', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByText('Agency configuration')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("administrator: changes an event deadline, with a reason, and sees what is not in use yet", async ({ page }) => {
+  await signIn(page);
+  await openSettings(page);
+  const rules = page.getByRole("region", { name: "Agency rules" });
+  await rules.getByRole("button", { name: "Change High deadlines" }).click();
+  await rules.getByLabel("Approve (hours)").fill("8");
+  await rules.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(rules.getByRole("alert")).toHaveText("Add a reason for the change.");
+  await rules.getByLabel("Close (days)").fill("1");
+  await rules.getByLabel("Reason").fill("Agency policy");
+  await rules.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(rules.getByRole("alert")).toHaveText("Closing can't be due before approval or follow-up.");
+  await rules.getByLabel("Close (days)").fill("5");
+  await rules.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(rules.getByRole("row", { name: /^High/ })).toContainText("8 hours");
+  await rules.getByLabel("Changed only").check();
+  await expect(rules.getByText("High: approve")).toBeVisible();
+  await expect(rules.getByText("Low: approve")).toHaveCount(0);
+  await rules.getByRole("button", { name: "Records" }).click();
+  await expect(rules.getByText("Provider summary due day")).toBeVisible();
+  await expect(rules.getByText("Not in use yet").first()).toBeVisible();
+  await expect(rules.getByRole("button", { name: "Change Note grace after shift end" })).toBeVisible();
 });
