@@ -15,6 +15,8 @@ import { rightsPacketNeedsAttention, rightsPacketStatusFor, type RightsPacket, t
 export interface BadgeView {
     status: ComplianceStatus;
     label: string;
+    /** Replaces the status's own hover text where that would mislead. */
+    description?: string;
 }
 
 /** One consent verdict as a badge. Null while the register is unknown. */
@@ -28,7 +30,7 @@ export function consentBadge(result: ConsentStatusResult, roleKey: string): Badg
             label: result.daysUntilReview === null ? text : result.daysUntilReview <= 0 ? 'Expires today' : `Expires in ${result.daysUntilReview} day${result.daysUntilReview === 1 ? '' : 's'}`,
         };
         // Answered "No": on file, but never permission, so never "Current".
-        case 'declined': return { status: 'pending', label: 'Declined' };
+        case 'declined': return { status: 'pending', label: 'Declined', description: 'Answered No. Permission was not given.' };
         case 'expired': return { status: 'expired', label: 'Expired' };
         case 'missing': return { status: 'missing', label: roleKey === 'dsp' ? 'None active' : 'Missing' };
         case 'revoked': return { status: 'attention', label: 'Revoked' };

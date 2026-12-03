@@ -106,5 +106,5 @@ test("a declined consent is answered, named, and not a problem until its review 
 });
 
 test("a declined consent has its own badge, never Current", () => {
-  assert.deepEqual(consentBadge({ kind: "declined", text: "Declined", row: null, daysUntilReview: 90 }, "dsp"), { status: "pending", label: "Declined" });
+  assert.deepEqual(consentBadge({ kind: "declined", text: "Declined", row: null, daysUntilReview: 90 }, "dsp"), { status: "pending", label: "Declined", description: "Answered No. Permission was not given." });
 });
