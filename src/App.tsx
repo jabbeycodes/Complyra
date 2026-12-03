@@ -70,7 +70,6 @@ import { breadcrumbTrail, chartBackLabel, isStandaloneHash, parseRouteHash, rout
 import {
   Avatar,
   Badge,
-  DueChip,
   Empty,
   FilterBar,
   Modal,
@@ -1727,16 +1726,23 @@ export default function App() {
                               {p.site}
                             </p>
                             {renewals.length > 0 && (
-                              <ul className="person-renewals">
-                                {renewals.map((row) => (
+                              // Page audit 2026-12-01: these were 58px date
+                              // discs that never said "overdue"; a labelled
+                              // row reads faster and keeps the card short.
+                              <ul className="person-renewals is-compact">
+                                {renewals.slice(0, 3).map((row) => (
                                   <li key={row.id}>
                                     <span>{row.title}</span>
-                                    <DueChip
-                                      date={row.nextDueOn}
-                                      status={renewalBadge(row.status)}
-                                    />
+                                    <span className={`person-renewal-when ${row.status}`}>
+                                      {renewalBadge(row.status)} · {formatDate(row.nextDueOn)}
+                                    </span>
                                   </li>
                                 ))}
+                                {renewals.length > 3 && (
+                                  <li className="person-renewals-more">
+                                    +{renewals.length - 3} more renewal{renewals.length - 3 === 1 ? "" : "s"}
+                                  </li>
+                                )}
                               </ul>
                             )}
                             <div className="person-card-progress">

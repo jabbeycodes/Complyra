@@ -9093,3 +9093,21 @@ button.qa-row:hover {
   color: var(--color-muted, inherit);
   border-style: dashed;
 }
+
+/* Individuals cards (page audit 2026-12-01): content starts at the top of
+   every card (buttons centre their content by default, so cards with fewer
+   rows sat lower), and renewals read as labelled rows, not date discs. */
+.person-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
+}
+.person-card .person-card-bottom { margin-top: auto; padding-top: 15px; }
+.person-card h2 { color: var(--color-ink); }
+.person-renewals.is-compact { margin: 0 0 16px; gap: 6px; }
+.person-renewals.is-compact li { flex-wrap: nowrap; justify-content: space-between; align-items: baseline; font-size: 13px; }
+.person-renewal-when { flex: none; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.person-renewal-when.overdue { color: var(--color-status-missing); }
+.person-renewal-when.due_soon { color: var(--color-status-due); }
+.person-renewals-more { font-size: 12px; color: var(--color-muted); }
