@@ -16,7 +16,8 @@
  * used here exists in both renderers, so the client print path and the edge
  * evidence path draw the SAME document.
  *
- * Geometry: A4 portrait, millimetres, origin top-left (jsPDF default).
+ * Geometry: US Letter portrait, millimetres, origin top-left. Create the
+ * document with {@link PACKET_PAGE}.
  */
 
 import { COMPLYRER_LOCKUP_PNG_DATA_URL } from './complyrerLockup.ts';
@@ -92,14 +93,19 @@ export interface PacketReceiptValues {
   signedOn?: string;
 }
 
-const PAGE_WIDTH = 210;
+/** Page setup every packet document must be created with. */
+export const PACKET_PAGE = { unit: 'mm', format: 'letter' } as const;
+
+const PAGE_WIDTH = 215.9;
 const MARGIN = 16;
-const CONTENT_RIGHT = PAGE_WIDTH - MARGIN; // 194
-const CONTENT_WIDTH = CONTENT_RIGHT - MARGIN; // 178
+const CONTENT_RIGHT = PAGE_WIDTH - MARGIN;
+const CONTENT_WIDTH = CONTENT_RIGHT - MARGIN;
 /** Last baseline content may use before the footer band. */
-const CONTENT_BOTTOM = 274;
-const FOOTER_RULE_Y = 282;
-const FOOTER_Y = 288;
+const CONTENT_BOTTOM = 258;
+/** Where content starts under a continuation header with a running line. */
+const CONTINUATION_TOP = 31;
+const FOOTER_RULE_Y = 265;
+const FOOTER_Y = 270.5;
 
 const INK: [number, number, number] = [0, 0, 0];
 const SOFT_RULE: [number, number, number] = [170, 170, 170];
@@ -228,7 +234,7 @@ export class PacketLayout {
       doc.text(left, MARGIN, 21.5);
       doc.setFont('helvetica', 'normal');
       doc.text(this.running.right, CONTENT_RIGHT, 21.5, { align: 'right' });
-      this.y = 31;
+      this.y = CONTINUATION_TOP;
     }
   }
 
@@ -237,8 +243,12 @@ export class PacketLayout {
     this.continuationHeader();
   }
 
-  /** Start a fresh page (with the slim header) unless `needed` mm remain. */
+  /**
+   * Start a fresh page (with the slim header) unless `needed` mm remain. A
+   * block too tall for any page flows on from here instead.
+   */
   ensureSpace(needed: number): void {
+    if (needed > CONTENT_BOTTOM - CONTINUATION_TOP) return;
     if (this.y + needed > CONTENT_BOTTOM) this.addPage();
   }
 
@@ -323,6 +333,24 @@ export class PacketLayout {
     this.y += 10;
   }
 
+  /** Bold item label with its answer at the right of the same line. */
+  itemHeadingWithAnswer(text: string, options: string[], recorded?: string): void {
+    const doc = this.doc;
+    doc.setTextColor(...INK);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11.5);
+    doc.text(text, MARGIN, this.y + 1.5);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10.5);
+    if (recorded) {
+      doc.text(recorded, CONTENT_RIGHT, this.y + 1.5, { align: 'right' });
+    } else {
+      const width = options.reduce((sum, option) => sum + 5.8 + doc.getTextWidth(option), 0) + (options.length - 1) * 8;
+      this.drawChoices(options, CONTENT_RIGHT - width, this.y + 1.5, 8);
+    }
+    this.y += 7.5;
+  }
+
   /** Bold item label inside a section (no rule). */
   itemHeading(text: string): void {
     const doc = this.doc;
@@ -369,7 +397,7 @@ export class PacketLayout {
   }
 
   /** Wrapped body copy at a comfortable measure, page-break safe per line. */
-  body(text: string, size = 10.5): void {
+  body(text: string, size = 10.5, after = 3): void {
     const doc = this.doc;
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(size);
@@ -380,7 +408,7 @@ export class PacketLayout {
       doc.text(line, MARGIN, this.y);
       this.y += 5.2;
     }
-    this.y += 3;
+    this.y += after;
   }
 
   /**
@@ -393,17 +421,54 @@ export class PacketLayout {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(10.5);
     doc.setTextColor(...INK);
+    this.drawChoices(options, MARGIN, this.y + 1, 10);
+    this.y += 9;
+  }
+
+  private drawChoices(options: string[], left: number, baseline: number, gap: number): void {
+    const doc = this.doc;
+    const box = 3.8;
     doc.setDrawColor(...INK);
     doc.setLineWidth(0.35);
-    const box = 3.8;
-    let x = MARGIN;
-    const baseline = this.y + 1;
+    let x = left;
     for (const option of options) {
       doc.rect(x, baseline - box + 0.8, box, box);
       doc.text(option, x + box + 2, baseline);
-      x += box + 2 + doc.getTextWidth(option) + 10;
+      x += box + 2 + doc.getTextWidth(option) + gap;
     }
-    this.y += 9;
+  }
+
+  /**
+   * One labelled ruled line. A recorded value shrinks to fit; one that still
+   * does not fit is returned so the caller prints it in full under the box.
+   */
+  private field(label: string, value: string | undefined, x: number, lineY: number, width: number, italic = false): string[] {
+    const doc = this.doc;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(...LABEL_INK);
+    doc.text(label, x, lineY - 6.2);
+    doc.setTextColor(...INK);
+    const overflow: string[] = [];
+    if (value) {
+      doc.setFont('helvetica', italic ? 'italic' : 'normal');
+      let size = 11;
+      doc.setFontSize(size);
+      while (size > 8 && doc.getTextWidth(value) > width) {
+        size -= 0.5;
+        doc.setFontSize(size);
+      }
+      if (doc.getTextWidth(value) > width) {
+        doc.text('See below', x, lineY - 1.2);
+        overflow.push(`${label}: ${value}`);
+      } else {
+        doc.text(value, x, lineY - 1.2);
+      }
+    }
+    doc.setDrawColor(...INK);
+    doc.setLineWidth(0.35);
+    doc.line(x, lineY, x + width, lineY);
+    return overflow;
   }
 
   /* ------------------------------------------------------------------ */
@@ -437,39 +502,21 @@ export class PacketLayout {
     doc.setLineWidth(0.3);
     doc.line(innerX, top + 10.5, innerRight, top + 10.5);
 
-    const field = (
-      label: string,
-      value: string | undefined,
-      x: number,
-      lineY: number,
-      width: number,
-      italic = false,
-    ) => {
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8);
-      doc.setTextColor(...LABEL_INK);
-      doc.text(label, x, lineY - 4.2);
-      if (value) {
-        doc.setTextColor(...INK);
-        doc.setFont('helvetica', italic ? 'italic' : 'normal');
-        doc.setFontSize(11);
-        doc.text(value, x, lineY - 0.8);
-      }
-      doc.setDrawColor(...INK);
-      doc.setLineWidth(0.35);
-      doc.line(x, lineY, x + width, lineY);
-      doc.setTextColor(...INK);
-    };
+    const overflow: string[] = [];
+    const field = (...args: Parameters<PacketLayout['field']>) => overflow.push(...this.field(...args));
 
-    // Signer printed name, then a tall signature row for real signing room.
-    field('Printed name', signer?.printedName, innerX, top + 21, innerWidth);
-    field('Signature', signer?.signature, innerX, top + 36, innerWidth, true);
+    // Signer printed name, then a tall row for the signature and its date.
+    const signWidth = 118;
+    const dateX = innerX + signWidth + 8;
+    field('Printed name', signer?.printedName, innerX, top + 22, innerWidth);
+    field('Signature', signer?.signature, innerX, top + 37, signWidth, true);
+    field('Date', signer?.signedOn, dateX, top + 37, innerRight - dateX);
 
     // Legal authority: recorded value, or the circle-one option row.
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(...LABEL_INK);
-    doc.text('Legal authority', innerX, top + 42.5);
+    doc.text('Legal authority', innerX, top + 44);
     doc.setTextColor(...INK);
     doc.setFontSize(10.5);
     if (signer?.authority) {
@@ -477,25 +524,24 @@ export class PacketLayout {
         signer.authority === 'Other' && signer.authorityOther
           ? `: ${signer.authorityOther}`
           : '';
-      doc.text(`Authority: ${signer.authority}${other}`, innerX, top + 48);
+      doc.text(`Authority: ${signer.authority}${other}`, innerX, top + 50);
     } else {
       const lead =
         'Authority — circle one:  Self  ·  Parent  ·  Guardian  ·  Medical Power of Attorney  ·  Other:';
-      doc.text(lead, innerX, top + 48);
+      doc.text(lead, innerX, top + 50);
       const otherX = innerX + doc.getTextWidth(lead) + 2.5;
       doc.setDrawColor(...INK);
       doc.setLineWidth(0.35);
-      doc.line(otherX, top + 48, Math.min(otherX + 30, innerRight), top + 48);
+      doc.line(otherX, top + 50, Math.min(otherX + 30, innerRight), top + 50);
     }
 
-    // Witness printed name + date side by side, then the witness signature.
-    const witnessWidth = 102;
-    const dateX = innerX + witnessWidth + 8;
-    field('Witness printed name', signer?.witness, innerX, top + 60, witnessWidth);
-    field('Date', signer?.signedOn, dateX, top + 60, innerRight - dateX);
-    field('Witness signature', undefined, innerX, top + 71, witnessWidth);
+    // Witness printed name and signature side by side.
+    const half = (innerWidth - 8) / 2;
+    field('Witness printed name', signer?.witness, innerX, top + 68, half);
+    field('Witness signature', undefined, innerX + half + 8, top + 68, half);
 
     this.y = top + boxHeight + 6;
+    for (const line of overflow) this.body(line);
   }
 
   /** The Individual's own receipt: signed by them, or unable to sign with a reason and witness. */
@@ -518,23 +564,11 @@ export class PacketLayout {
     doc.setDrawColor(...SOFT_RULE);
     doc.setLineWidth(0.3);
     doc.line(x, top + 10.5, right, top + 10.5);
-    const field = (label: string, value: string | undefined, fx: number, lineY: number, width: number) => {
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8);
-      doc.setTextColor(...LABEL_INK);
-      doc.text(label, fx, lineY - 5.2);
-      doc.setTextColor(...INK);
-      if (value) {
-        doc.setFontSize(11);
-        doc.text(doc.splitTextToSize(value, width)[0], fx, lineY - 0.8);
-      }
-      doc.setDrawColor(...INK);
-      doc.setLineWidth(0.35);
-      doc.line(fx, lineY, fx + width, lineY);
-    };
+    const overflow: string[] = [];
+    const field = (...args: Parameters<PacketLayout['field']>) => overflow.push(...this.field(...args));
     const unable = values?.outcome === 'unable';
     field('Individual printed name', values?.printedName, x, top + 21, right - x);
-    field('Individual signature', unable ? undefined : values?.signature, x, top + 36, half);
+    field('Individual signature', unable ? undefined : values?.signature, x, top + 36, half, true);
     field('Date', values?.signedOn, side, top + 36, right - side);
     field('My rights were reviewed with me by (printed name)', values?.reviewedBy, x, top + 49, right - x);
     const boxY = top + 54;
@@ -550,6 +584,7 @@ export class PacketLayout {
     field('Witness printed name', values?.witness, x, top + 85, half - 20);
     field('Witness signature', undefined, x + half - 12, top + 85, right - (x + half - 12));
     this.y = top + boxHeight + 6;
+    for (const line of overflow) this.body(line);
     if (note) this.body(note);
   }
 }

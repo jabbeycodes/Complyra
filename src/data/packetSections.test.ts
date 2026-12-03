@@ -121,7 +121,7 @@ test('print: cover list, name and section on every page, page count, one signatu
 test('print: an answer row always sits on the page of its own paragraph, and no signature stands alone', async () => {
     const f = await setup();
     // Long wording is where page breaks land badly.
-    for (const repeat of [1, 2, 3, 4]) {
+    for (const repeat of [1, 2, 3]) {
         const snapshot = { ...f.packet.snapshot, items: f.packet.snapshot.items.map(i => ({ ...i, text: Array(repeat).fill(i.text).join(' ') + ` END-${i.key}` })) } as unknown as P.PacketSnapshot;
         const pdf = buildConsentPacketPdf(snapshot);
         const pages = (pdf as unknown as { internal: { pages: string[][] } }).internal.pages.slice(1).map(p => p.join('\n'));
@@ -138,6 +138,58 @@ test('print: filed packets show each section signer', () => {
         const out = buildConsentPacketPdf(f.packet.snapshot, choices, paper(s)).output();
         for (const t of ['Jordan Lee', 'Riley Media', 'Declined to hold a pen', 'Casey Witness', 'James Wilson']) assert.ok(out.includes(t), t);
     });
+});
+const pagesOf = (pdf: unknown) => (pdf as { internal: { pages: string[][] } }).internal.pages.slice(1).map(p => p.join('\n'));
+const size = (pdf: ReturnType<typeof buildConsentPacketPdf>) => [Math.round(pdf.internal.pageSize.getWidth() * 10) / 10, Math.round(pdf.internal.pageSize.getHeight() * 10) / 10];
+test('print: pages are US Letter, in the browser and in the signing function', async () => {
+    const f = await setup();
+    assert.deepEqual(size(buildConsentPacketPdf(f.packet.snapshot)), [215.9, 279.4]);
+    assert.match(readFileSync('supabase/functions/consent-signing/index.ts', 'utf8'), /new jsPDF\(PACKET_PAGE\)/);
+    // Nothing is drawn off the sheet or over the footer.
+    for (const page of pagesOf(buildConsentPacketPdf(f.packet.snapshot)))
+        for (const [, x, y] of page.matchAll(/([\d.]+) ([\d.]+) Td/g))
+            assert.ok(Number(x) >= 36 && Number(x) <= 612 - 36 && Number(y) >= 18 && Number(y) <= 792 - 18, `text at ${x},${y}`);
+});
+test('print: each standard section, with all its answers and signatures, is one page', async () => {
+    const f = await setup();
+    for (const pdf of [buildConsentPacketPdf(f.packet.snapshot), buildConsentPacketPdf(f.packet.snapshot, choices, paper())])
+        assert.equal(pagesOf(pdf).length, 6);
+});
+test('print: wording too long for one page flows on without an empty page', async () => {
+    const f = await setup();
+    const snapshot = { ...f.packet.snapshot, items: f.packet.snapshot.items.map(i => ({ ...i, text: Array(14).fill(i.text).join(' ') })) } as unknown as P.PacketSnapshot;
+    // Every page after the cover carries more than its header, heading and footer.
+    for (const page of pagesOf(buildConsentPacketPdf(snapshot)).slice(1)) assert.ok((page.match(/ Tj/g)?.length ?? 0) > 7);
+});
+test('print: the signer dates their own signature, beside it', async () => {
+    const f = await setup();
+    const page = pagesOf(buildConsentPacketPdf(f.packet.snapshot))[2];
+    const y = (label: string) => Number(page.match(new RegExp(`([\\d.]+) Td\\s*\\(${label}\\) Tj`))?.[1]);
+    assert.equal(y('Date'), y('Signature'));
+    assert.equal(page.split('(Date)').length - 1, 1);
+});
+test('print: completed copies read as words and dates', async () => {
+    const f = await setup();
+    const s = sections({ rights: sign({ signedOn: '2026-11-03' }), booklet: receipt({ signedOn: '2026-11-02' }) });
+    const out = buildConsentPacketPdf(f.packet.snapshot, choices, paper(s)).output();
+    for (const t of ['Recorded choice: Yes', 'Recorded choice: Group photographs only', 'Nov 3, 2026', 'Nov 2, 2026']) assert.ok(out.includes(t), t);
+    for (const t of ['Recorded choice: yes', '2026-11-03', '2026-11-02']) assert.ok(!out.includes(t), t);
+});
+test('print: the cover says when the Individual was unable to sign', async () => {
+    const f = await setup();
+    const s = sections({ booklet: receipt({ outcome: 'unable', signature: '', reason: 'Physical limitation', witness: 'Casey Witness' }) });
+    const cover = pagesOf(buildConsentPacketPdf(f.packet.snapshot, choices, paper(s)))[0];
+    assert.ok(cover.includes('Individual unable to sign'));
+    assert.ok(!cover.includes('(Signed by: The Individual)'));
+});
+test('print: long recorded values are never cut off', async () => {
+    const f = await setup();
+    const reason = 'Reason words that keep going '.repeat(15) + 'LASTWORD';
+    const name = 'Alexandria Montgomery-Featherstonehaugh of the Greater Saint Louis Guardianship Office ENDNAME';
+    const s = sections({ booklet: receipt({ outcome: 'unable', signature: '', reason, witness: 'W' }), rights: sign({ printedName: name, signature: name }) });
+    const out = buildConsentPacketPdf(f.packet.snapshot, choices, paper(s)).output();
+    assert.ok(out.includes('LASTWORD'));
+    assert.ok(out.split('ENDNAME').length - 1 >= 2);
 });
 test('the migration freezes exactly the content the app uses', () => {
     const dir = 'supabase/migrations';

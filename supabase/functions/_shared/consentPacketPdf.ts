@@ -132,6 +132,12 @@ function day(iso: string): string {
   return MONTHS[month - 1] ? `${MONTHS[month - 1]} ${date}, ${year}` : iso;
 }
 
+const YES_NO = ['Yes', 'No'];
+const MEDIA_OPTIONS = ['Full permission', 'Group photographs only', 'No permission'];
+const CHOICE_LABELS: Record<string, string> = {
+  yes: 'Yes', no: 'No', full: MEDIA_OPTIONS[0], group: MEDIA_OPTIONS[1], none: MEDIA_OPTIONS[2],
+};
+
 /** Heights of {@link PacketLayout} blocks, in mm, for keeping them together. */
 const ITEM_HEADING = 7.5;
 const ANSWER_ROW = 9;
@@ -147,6 +153,12 @@ function drawSections(
   const filed = !!signer;
   const collected = (section: PacketSection) =>
     filed && (signer.sections ? !!signer.sections[section.key] : section.kind === 'decisions');
+  const signedByLine = (section: PacketSection) => {
+    const own = signer?.sections?.[section.key];
+    return isReceipt(own) && own.outcome === 'unable'
+      ? `Individual unable to sign. Witness: ${own.witness}`
+      : `Signed by: ${section.signedBy}`;
+  };
   layout.firstPageHeader();
   layout.title('Annual Rights & Consents packet');
   layout.facts([
@@ -160,7 +172,7 @@ function drawSections(
   layout.body('Each section is answered and signed on its own. A No answer or no media permission is a recorded decision, not permission to proceed.');
   layout.checklist(sections.map((section, index) => ({
     title: `${index + 1}. ${section.title}`,
-    detail: `Signed by: ${section.signedBy}`,
+    detail: signedByLine(section),
     done: collected(section),
   })));
   layout.sectionHeading('Return');
@@ -177,7 +189,7 @@ function drawSections(
     if (section.kind === 'receipt') {
       const own = signer?.sections?.[section.key];
       layout.receiptBlock(
-        isReceipt(own) ? own : null,
+        isReceipt(own) ? { ...own, signedOn: day(own.signedOn) } : null,
         filed && !own ? 'Not collected through the secure link. Collect the Individual\'s receipt on paper.' : undefined,
       );
       return;
@@ -189,18 +201,23 @@ function drawSections(
       // An answer stays with its paragraph; the signatures stay with the last item.
       layout.ensureSpace(
         ITEM_HEADING + layout.bodyHeight(item.text)
-        + scopes.reduce((sum, scope) => sum + layout.bodyHeight(scope), 0)
-        + ANSWER_ROW + (last ? SIGNATURE_BLOCK : 0),
+        + scopes.reduce((sum, scope) => sum + layout.bodyHeight(scope) - 2, 0)
+        + (item.label === section.title ? ANSWER_ROW : 0) + (last ? SIGNATURE_BLOCK : 0),
       );
-      // A section with one question of the same name needs no second heading.
-      if (item.label !== section.title) layout.itemHeading(item.label);
+      const options = key === 'media' ? MEDIA_OPTIONS : YES_NO;
+      const recorded = choices ? `Recorded choice: ${CHOICE_LABELS[choices[key]] ?? choices[key]}` : undefined;
+      // A section with one question of the same name needs no second heading,
+      // so its answer goes under the paragraph instead of beside the heading.
+      const beside = item.label !== section.title;
+      if (beside) layout.itemHeadingWithAnswer(item.label, options, recorded);
       layout.body(item.text);
-      for (const scope of scopes) layout.body(scope);
-      if (choices) layout.body(`Recorded choice: ${choices[key]}`);
-      else if (key === 'media') layout.choiceBoxes(['Full permission', 'Group photographs only', 'No permission']);
-      else layout.choiceBoxes(['Yes', 'No']);
+      for (const scope of scopes) layout.body(scope, 10.5, 1);
+      if (beside) return;
+      if (recorded) layout.body(recorded);
+      else layout.choiceBoxes(options);
     });
-    layout.signatureBlock(signer ? itemSignature(snapshot, signer, section.itemKeys[0]) : null);
+    const own = signer ? itemSignature(snapshot, signer, section.itemKeys[0]) : null;
+    layout.signatureBlock(own ? { ...own, signedOn: day(own.signedOn) } : null);
   });
   if (signer && !signer.sections)
     layout.body('The signer confirmed these choices and agreed that the entered signature records their intent for each decision section above.');

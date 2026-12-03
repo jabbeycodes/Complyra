@@ -3,6 +3,7 @@ import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { jsPDF } from 'npm:jspdf@4.2.1';
 import { validatePacketSubmission, type PacketSnapshot, type PacketSignature } from '../_shared/consentPacketContent.ts';
 import { drawConsentPacket } from '../_shared/consentPacketPdf.ts';
+import { PACKET_PAGE } from '../_shared/packetLayout.ts';
 const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type, apikey', 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };
 function json(body: unknown, status = 200) { return new Response(JSON.stringify(body), { status, headers }); }
 Deno.serve(async (request) => {
@@ -26,7 +27,7 @@ Deno.serve(async (request) => {
         const raw = input.signer ?? {};
         const signer: PacketSignature = { printedName: raw.printedName, authority: raw.authority, authorityOther: raw.authorityOther ?? '', signature: raw.signature, witness: raw.witness, signedOn: raw.signedOn, accepted: raw.accepted === true };
         validatePacketSubmission(input.choices, signer, packet.snapshot as PacketSnapshot, 'link');
-        const pdf = new jsPDF();
+        const pdf = new jsPDF(PACKET_PAGE);
         drawConsentPacket(pdf, packet.snapshot as PacketSnapshot, input.choices, signer);
         const evidence = { name: 'Signed consent packet.pdf', mime: 'application/pdf', base64: pdf.output('datauristring').split(',')[1] };
         const { error: completeError } = await db.rpc('complete_consent_packet_token', { p_token: input.token, p_choices: input.choices, p_signer: signer, p_evidence: evidence });

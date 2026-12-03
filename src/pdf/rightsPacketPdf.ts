@@ -5,6 +5,7 @@ import {
   type RightsPacket,
 } from '../data/rightsPackets';
 import {
+  PACKET_PAGE,
   PacketLayout,
   type PacketBrand,
 } from '../../supabase/functions/_shared/packetLayout';
@@ -28,7 +29,7 @@ export function buildRightsPacketPdf(
   agencyName: string,
   brand?: Pick<PacketBrand, 'logoDataUrl' | 'complyrerLogoDataUrl'> | null,
 ) {
-  const pdf = new jsPDF();
+  const pdf = new jsPDF(PACKET_PAGE);
   const layout = new PacketLayout(pdf, {
     agencyName,
     copyVersion: packet.copyVersion,
