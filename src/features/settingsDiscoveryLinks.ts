@@ -15,6 +15,7 @@
  * Links only: nothing is moved, renamed, or re-gated here.
  */
 import { canEditBinderTemplates, hasPermission } from "../data/permissions";
+import { canConfigureConsentTypes } from "../data/consents";
 import { pageVisible } from "../data/status";
 import type { SessionUser } from "../data/types";
 
@@ -37,6 +38,8 @@ export interface SettingsDiscoveryLink {
     | "clock-settings"
     | "consent-types"
     | "delegation-templates";
+  /** The Settings section it belongs under. */
+  area: "compliance" | "hr";
   label: string;
   description: string;
   target: SettingsDiscoveryTarget;
@@ -68,6 +71,7 @@ export function settingsDiscoveryLinks(
   ) {
     links.push({
       id: "binder-templates",
+      area: "hr",
       label: "Binder templates",
       description:
         "The master checklists behind every New Hire Binder, edited from the Binder Board's Templates view in the Employee Hub.",
@@ -89,6 +93,7 @@ export function settingsDiscoveryLinks(
   ) {
     links.push({
       id: "pay-settings",
+      area: "hr",
       label: "Pay settings",
       description:
         "Payroll overtime rules and accrual policies, in the Employee Hub's Payroll tab. These decide pay; the operational overtime limits are set separately in Settings → Agency rules.",
@@ -96,6 +101,7 @@ export function settingsDiscoveryLinks(
     });
     links.push({
       id: "clock-settings",
+      area: "hr",
       label: "Punch/Clock rules",
       description:
         "Clock settings — punch rounding, grace, and auto-clock-out — in the Employee Hub's Payroll tab. The points a late clock-in costs are set separately in Settings → Agency rules.",
@@ -104,15 +110,14 @@ export function settingsDiscoveryLinks(
   }
 
   // Consent types — the exact gate on the "Configure consent types"
-  // button in Consents.tsx: an agency-wide program manager (a program
-  // manager with no home site).
+  // button: the administrator, or a program manager with no home site.
   if (
     pageVisible(session, "Consents") &&
-    session.roleKey === "program_manager" &&
-    !session.siteId
+    canConfigureConsentTypes(session)
   ) {
     links.push({
       id: "consent-types",
+      area: "compliance",
       label: "Consent types",
       description:
         "The agency's consent-type configuration, behind “Configure consent types” on the Consents page.",
@@ -127,6 +132,7 @@ export function settingsDiscoveryLinks(
   if (pageVisible(session, "Delegations") && session.roleKey !== "dsp") {
     links.push({
       id: "delegation-templates",
+      area: "compliance",
       label: "Delegation templates",
       description:
         "The delegation template library — site activation and assignments start from the Template library tab on the Delegations page.",

@@ -1,6 +1,6 @@
 import { buildConsentPacketPdf } from '../pdf/consentPacketPdf';
 import { PACKET_ITEMS, PACKET_COPY_VERSION, HEALTH_SCOPE, newPacketToken, tokenHash, assertPacketDates, assertPacketTypes, validatePacketSubmission, packetSignerDate, packetFile, packetOutstanding, type ConsentPacket, type PacketCreateInput, type PacketPublicView, type PacketEvidence, type PacketChoices, type PacketSignature } from './consentPackets';
-import { DEFAULT_CONSENT_TYPES, assertSingleConsentActivation, consentDraftFields, assertConsentRole, canManageConsents, consentAlertEntityIds, consentAlertPairs, consentAlerts, consentStatus, isConsentInForce, isStaleConsentNotification, validateConsentDraft, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
+import { DEFAULT_CONSENT_TYPES, assertSingleConsentActivation, consentDraftFields, assertConsentRole, canConfigureConsentTypes, canManageConsents, consentAlertEntityIds, consentAlertPairs, consentAlerts, consentStatus, isConsentInForce, isStaleConsentNotification, validateConsentDraft, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, rightsPacketAlerts, rightsTrackingFor, validateRightsCompletion, validateRightsPacketStart, type RightsPacket, type RightsPacketCompletion } from "./rightsPackets";
 import { emptyCareData, canViewCare, canViewScreening, canManageCare, canApproveCare, canAcknowledgeCare, validateCareDraft, validateScreening, overdueCare, screeningStatus, type CareAction, type CareScreeningData } from "./careScreening";
 import { recheckQaItemForScoring } from "./qaAudit";
@@ -4071,9 +4071,8 @@ export class LocalApi implements ComplyraApi {
     }
     async saveConsentTypes(types: ConsentType[]) {
         const session = assertSession(this.store);
-        assertConsentRole(session, true);
-        if (session.roleKey !== 'program_manager' || session.siteId)
-            throw new Error('An agency-wide Program Manager configures consent types.');
+        if (!canConfigureConsentTypes(session))
+            throw new Error('An administrator or agency-wide program manager configures consent types.');
         validateConsentTypes(types);
         const old = this.store.db.consentTypes?.[session.agencyId] ?? DEFAULT_CONSENT_TYPES;
         if (old.some(t => (this.store.db.consents ?? []).some(r => r.agencyId === session.agencyId && r.typeId === t.id) && !types.some(n => n.id === t.id && n.medication === t.medication)))

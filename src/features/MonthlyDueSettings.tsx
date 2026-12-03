@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { canConfigureMonthlyDue, dayOrdinal, MONTHLY_DUE_DAY_MAX, MONTHLY_DUE_DAY_MIN } from "../data/monthlyChecks";
 import { useData } from "../data/DataProvider";
 
@@ -13,6 +13,13 @@ export default function MonthlyDueSettings({
   const [drillDay, setDrillDay] = useState(due?.drillDay ?? 7);
   const [safetyDay, setSafetyDay] = useState(due?.safetyDay ?? 7);
   const [error, setError] = useState("");
+  // The workspace can arrive or change after this first renders.
+  useEffect(() => {
+    if (!due) return;
+    setEquipmentDay(due.equipmentDay);
+    setDrillDay(due.drillDay);
+    setSafetyDay(due.safetyDay);
+  }, [due?.equipmentDay, due?.drillDay, due?.safetyDay]);
   if (!session || !due) return null;
 
   const canEdit = canConfigureMonthlyDue(session.roleKey);
@@ -23,8 +30,8 @@ export default function MonthlyDueSettings({
         <strong>Monthly check due dates</strong>
         <small>
           Equipment, emergency drills, and the home safety report are due by
-          this day each month. A PM sets this when the agency is stood up.
-          Default is the 7th.
+          this day each month. An administrator or program manager sets
+          this. Default is the 7th.
         </small>
       </span>
       {canEdit ? (

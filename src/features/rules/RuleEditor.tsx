@@ -11,6 +11,7 @@ import {
   type RuleValue,
   type RuleValueRow,
 } from "../../data/rules";
+import { RULE_EFFECT_NOTES } from "./ruleEffects";
 import type { RulesStore } from "../../data/rulesStore";
 import type { PendingAgency } from "../../data/types";
 import { applyToAgencies, lockOf, ruleAdvice, sameValue, upcomingChanges } from "./ruleView";
@@ -226,6 +227,7 @@ export function RuleEditor({
           {agency.name}
           {def.help && <> · {def.help}</>}
         </p>
+        {RULE_EFFECT_NOTES[def.key] && <p className="rule-effect">{RULE_EFFECT_NOTES[def.key]}</p>}
         <dl className="rule-facts">
           <div><dt>Now</dt><dd>{formatRuleValue(def, current)}</dd></div>
           <div><dt>Platform default</dt><dd>{formatRuleValue(def, def.platformDefault)}</dd></div>

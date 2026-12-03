@@ -144,6 +144,7 @@ test("settings: an agency administrator can change open settings only", async ({
   await signIn(page, "EVERGREEN-MO", "sarah.mitchell");
   await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
   await page.goto("/#/settings");
+  await page.getByRole("button", { name: /^Agency rules.*Whole agency/s }).click();
   await page.getByRole("button", { name: /^Weekly hours limit/ }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("Locked. Only Complyrer can change this.")).toBeVisible();

@@ -116,6 +116,8 @@ import SiteReviewPanel from "./features/SiteReviewPanel";
 import MonthlyDueSettings from "./features/MonthlyDueSettings";
 import { AgencyAdminRules } from "./features/AgencyRulesPanel";
 import { SettingsDiscoverySection } from "./features/SettingsDiscovery";
+import type { SettingsDiscoveryTarget } from "./features/settingsDiscoveryLinks";
+import AgencySettings from "./features/settings/AgencySettings";
 import RecognitionPage from "./features/recognition/RecognitionPage";
 import Disclosure from "./components/Disclosure";
 import { ConfirmDialogHost } from "./components/ConfirmDialog";
@@ -989,6 +991,15 @@ export default function App() {
   }
   function notify(message: string) {
     showToast(message);
+  }
+  function openSettingsTarget(target: SettingsDiscoveryTarget) {
+    if (target.kind === "hub-tab") {
+      setHubFocusTab(target.tab);
+      setHubFocusSubview(target.subview ?? null);
+      navigate("Employee Hub");
+    } else {
+      navigate(target.page);
+    }
   }
   function exportComplianceReport(items: Requirement[] = scoped) {
     if (!session || !workspace) return;
@@ -2486,15 +2497,11 @@ export default function App() {
                 <ReportLibraryPage presetSiteId={reportSitePreset} />
               )}
               {page === "Settings" && !session.platformAdmin && (
-                <>
-                  <PageHeading title="Settings" />
-                  <section className="panel settings-panel">
-                    <h2>{session.agencyName}</h2>
-                    <p>
-                      Provider code {session.agencyCode}. {sites.length} sites.{" "}
-                      {individuals.length} individuals. {staff.length} staff.{" "}
-                      {session.jobTitle}
-                    </p>
+                <AgencySettings
+                  session={session}
+                  content={{
+                    organization: (
+                      <>
                     <div className="settings-row">
                       <span>
                         <strong>Provider code</strong>
@@ -2505,28 +2512,15 @@ export default function App() {
                       </span>
                       <Badge status={session.agencyCode} />
                     </div>
-                    <div className="settings-row">
-                      <span>
-                        <strong>Workspace mode</strong>
-                        <small>
-                          {usingHostedBackend
-                            ? "Hosted Supabase Auth, RLS, and private storage."
-                            : "Schema-faithful local workspace. Add VITE_SUPABASE_URL to connect hosted backend."}
-                        </small>
-                      </span>
-                      <Badge
-                        status={
-                          usingHostedBackend ? "Hosted backend" : "Local workspace"
-                        }
-                      />
-                    </div>
+                        <AgencyLogoSettings onSaved={notify} />
+                      </>
+                    ),
+                    access: (
                     <div className="settings-row">
                       <span>
                         <strong>Access and permissions</strong>
                         <small>
-                          Signed in as {session.fullName} ({session.username}).
-                          Template roles can be assigned and their access levels
-                          adjusted by an administrator.
+                          What each role can see and do.
                         </small>
                       </span>
                       {canManageRoles ? (
@@ -2547,6 +2541,11 @@ export default function App() {
                         <LockKeyhole size={20} />
                       )}
                     </div>
+                    ),
+                    compliance: (
+                      <>
+                        <MonthlyDueSettings onSaved={notify} />
+                        <SettingsDiscoverySection session={session} area="compliance" onOpen={openSettingsTarget} />
                     {canExportAudit && (
                       <div className="settings-row">
                         <span>
@@ -2565,24 +2564,36 @@ export default function App() {
                         </button>
                       </div>
                     )}
-                    <SettingsDiscoverySection
-                      session={session}
-                      onOpen={(target) => {
-                        if (target.kind === "hub-tab") {
-                          setHubFocusTab(target.tab);
-                          setHubFocusSubview(target.subview ?? null);
-                          navigate("Employee Hub");
-                        } else {
-                          navigate(target.page);
-                        }
-                      }}
-                    />
-                    <AgencyLogoSettings onSaved={notify} />
-                    <MonthlyDueSettings onSaved={notify} />
-                    {session.roleKey === "administrator" && (
-                      <AgencyAdminRules session={session} onSaved={notify} />
-                    )}
-                    <SignatureSettingsSection onSaved={notify} />
+                      </>
+                    ),
+                    rules: <AgencyAdminRules session={session} onSaved={notify} />,
+                    hr: <SettingsDiscoverySection session={session} area="hr" onOpen={openSettingsTarget} />,
+                    signatures: <SignatureSettingsSection onSaved={notify} />,
+                    homes: (
+                      <div className="settings-row">
+                        <span>
+                          <strong>Shift times and home facts</strong>
+                          <small>Set on each home’s own page. Agency rules apply to every home.</small>
+                        </span>
+                        <button className="button" onClick={() => navigate("Sites & programs")}>
+                          Open homes
+                        </button>
+                      </div>
+                    ),
+                    personal: (
+                      <div className="settings-row">
+                        <span>
+                          <strong>Profile and signature</strong>
+                          <small>Signed in as {session.fullName} ({session.username}).</small>
+                        </span>
+                        <button className="button" onClick={() => setModal("profile")}>
+                          Open your account
+                        </button>
+                      </div>
+                    ),
+                  }}
+                  footer={!usingHostedBackend && (
+                    <section className="panel settings-section" aria-label="Advanced">
                     {/* Secondary/destructive chrome collapses by default so
                         Settings reads as sections, not one long list (#110 Cut A).
                         Wave 7N (batches 76/78): this section carries the
@@ -2620,8 +2631,9 @@ export default function App() {
                         )}
                       </Disclosure>
                     )}
-                  </section>
-                </>
+                    </section>
+                  )}
+                />
               )}
               {page === "Help" && (
                 <HelpPage
