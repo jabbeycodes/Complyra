@@ -3372,18 +3372,11 @@ export class SupabaseHrStore implements HrStore {
   }
 
   async noteKioskLateClockIn(
-    token: string,
-    input: KioskLateClockInInput,
+    _token: string,
+    _input: KioskLateClockInInput,
   ): Promise<boolean> {
-    const { data, error } = await this.client.rpc("note_kiosk_late_clock_in", {
-      p_token: token,
-      p_staff_id: input.staffId,
-      p_scheduled_start: input.scheduledStart,
-      p_punched_at: input.punchedAt,
-      p_source_key: input.sourceKey,
-    });
-    throwIf(error, "Could not record the late clock-in");
-    return data === true;
+    // The database adds the point when the punch is saved.
+    return false;
   }
 
   /* ----------------- hub.remote_punch grants (Worker 1) ------------------ */

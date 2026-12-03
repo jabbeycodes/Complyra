@@ -68,6 +68,7 @@ export const RULE_CATALOG: RuleDefinition[] = [
   def({ key: "prn.followup_minutes", category: "prn", label: "PRN follow-up due after", help: "Effectiveness follow-up is due this long after a PRN.", valueType: "number", unit: "minutes", platformDefault: 60, min: 5, max: 480, defaultLock: "agency", sortOrder: 10 }),
   def({ key: "prn.reminder_repeat_minutes", category: "prn", label: "PRN follow-up reminder interval", help: "Everyone on shift is reminded this often until it is recorded.", valueType: "number", unit: "minutes", platformDefault: 15, min: 5, max: 120, defaultLock: "agency", sortOrder: 20 }),
   def({ key: "prn.frequency_review_count", category: "prn", label: "PRN uses in 7 days before RN review", help: "", valueType: "number", unit: "uses", platformDefault: 3, min: 1, max: 20, defaultLock: "agency", sortOrder: 30 }),
+  def({ key: "accountability.roles_charged", category: "accountability", label: "Who can lose points", help: "Direct support professionals only, with house managers, or every role.", valueType: "enum", unit: "", platformDefault: "dsp_and_house_manager", allowedValues: ["dsp", "dsp_and_house_manager", "everyone"], defaultLock: "agency", sortOrder: 5 }),
   def({ key: "accountability.points_per_late_item", category: "accountability", label: "Deduction per late item", help: "Late note, late-recorded med, or late clock-in.", valueType: "number", unit: "points", platformDefault: 1, min: 1, max: 5, defaultLock: "operator", sortOrder: 10 }),
   def({ key: "accountability.writeup_threshold", category: "accountability", label: "Write-up at", help: "A lateness balance of minus this many points flags a write-up.", valueType: "number", unit: "points", platformDefault: 10, min: 3, max: 50, defaultLock: "operator", sortOrder: 20 }),
   def({ key: "accountability.warning_levels", category: "accountability", label: "Warn staff at", help: "Balances (as positive numbers) that trigger a warning banner.", valueType: "number_list", unit: "points", platformDefault: [5, 8, 9], min: 1, max: 50, defaultLock: "agency", sortOrder: 30 }),
@@ -181,7 +182,7 @@ export function parseRuleInput(definition: RuleDefinition, raw: string | boolean
 export function formatRuleValue(definition: RuleDefinition, value: RuleValue | null | undefined): string {
   if (value === null || value === undefined) return "—";
   if (definition.valueType === "boolean") return value ? "On" : "Off";
-  if (definition.valueType === "enum") return String(value).replace(/^\w/, (c) => c.toUpperCase());
+  if (definition.valueType === "enum") return String(value).replace(/_/g, " ").replace(/\bdsp\b/g, "DSP").replace(/^\w/, (c) => c.toUpperCase());
   // Every unit in the catalog is a plain plural ("hours", "points").
   const word = value === 1 ? definition.unit.replace(/s$/, "") : definition.unit;
   const unit = word ? ` ${word}` : "";
@@ -229,6 +230,8 @@ export function overtimeFlagHours(lines: OvertimeLines): number {
 }
 
 /** Settings the product actually reads. Missing rows use the catalog default. */
+export type RolesCharged = "dsp" | "dsp_and_house_manager" | "everyone";
+
 export interface OperatingRules {
   noteGraceMinutes: number;
   medWindowBeforeMinutes: number;
@@ -241,6 +244,7 @@ export interface OperatingRules {
   lateRecordingAfterHours: number;
   /** How often an unmarked dose past its window is mentioned again. */
   unrecordedReminderMinutes: number;
+  rolesCharged: RolesCharged;
   pointsPerLateItem: number;
   writeupThreshold: number;
   warningLevels: number[];
@@ -273,6 +277,7 @@ export const DEFAULT_OPERATING_RULES: OperatingRules = {
   refusalsBeforeRn: 2,
   lateRecordingAfterHours: 8,
   unrecordedReminderMinutes: 60,
+  rolesCharged: "dsp_and_house_manager",
   pointsPerLateItem: 1,
   writeupThreshold: 10,
   warningLevels: [5, 8, 9],
@@ -292,6 +297,11 @@ export const DEFAULT_OPERATING_RULES: OperatingRules = {
 function ruleNumber(effective: EffectiveRule[] | null | undefined, key: string, fallback: number): number {
   const value = effective?.find((row) => row.key === key)?.value;
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function ruleRolesCharged(effective: EffectiveRule[] | null | undefined): RolesCharged {
+  const value = effective?.find((row) => row.key === "accountability.roles_charged")?.value;
+  return value === "dsp" || value === "everyone" ? value : "dsp_and_house_manager";
 }
 
 function ruleBoolean(effective: EffectiveRule[] | null | undefined, key: string, fallback: boolean): boolean {
@@ -320,6 +330,7 @@ export function operatingRulesFrom(effective: EffectiveRule[] | null | undefined
     refusalsBeforeRn: ruleNumber(effective, "medication.refusals_before_rn", defaults.refusalsBeforeRn),
     lateRecordingAfterHours: ruleNumber(effective, "medication.late_recording_after_hours", defaults.lateRecordingAfterHours),
     unrecordedReminderMinutes: ruleNumber(effective, "medication.unrecorded_reminder_minutes", defaults.unrecordedReminderMinutes),
+    rolesCharged: ruleRolesCharged(effective),
     pointsPerLateItem: ruleNumber(effective, "accountability.points_per_late_item", defaults.pointsPerLateItem),
     writeupThreshold: ruleNumber(effective, "accountability.writeup_threshold", defaults.writeupThreshold),
     warningLevels: ruleNumberList(effective, "accountability.warning_levels", defaults.warningLevels),

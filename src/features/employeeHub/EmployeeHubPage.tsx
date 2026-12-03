@@ -139,6 +139,7 @@ import {
 } from "./StaffingBoard";
 import { BinderTab } from "../newHireBinder/BinderPanel";
 import { PerformanceTab } from "./PerformanceTab";
+import { PointsPanel } from "./PointsPanel";
 import { BinderBoardTab } from "../newHireBinder/BinderBoardPanel";
 import { WhosHereNow } from "./WhosHereNow";
 import { PunchExceptions } from "./PunchExceptions";
@@ -435,6 +436,7 @@ const EMPLOYEE_TABS: TabDef[] = [
   { id: "timecard", label: "My Timecard", icon: FileText },
   { id: "compliance", label: "My Compliance", icon: ShieldCheck },
   { id: "binder", label: "New Hire Binder", icon: FolderCheck },
+  { id: "points", label: "Points", icon: ClipboardList },
   { id: "performance", label: "Performance", icon: Star },
   { id: "documents", label: "Documents", icon: FolderOpen },
   { id: "timeoff", label: "Time Off", icon: CalendarCheck },
@@ -812,6 +814,15 @@ export function EmployeeHubShell({
               setTab("performance");
             }}
           />
+        </TabsPanel>
+        <TabsPanel value="points">
+          {api && (
+            <PointsPanel
+              api={api}
+              session={session}
+              staffNames={new Map(staffList.map((s) => [s.userId, s.fullName]))}
+            />
+          )}
         </TabsPanel>
         <TabsPanel value="performance">
           <PerformanceTab
