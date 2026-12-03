@@ -3,7 +3,7 @@ import RightsPackets from "./RightsPackets";
 import { useEffect, useRef, useState } from 'react';
 import { useData } from '../../data/DataProvider';
 import { canManageConsents, canSeeConsents, consentDisplayText, consentOutcomeLabel, consentGaps, consentStatus, consentStatusFor, scopeConsentRegister, type ConsentDraft, type ConsentRegister, type ConsentType } from '../../data/consents';
-import { consentProblemsText, individualConsentStanding } from '../overview/consentCompliance';
+import { consentDeclinedText, consentProblemsText, individualConsentStanding } from '../overview/consentCompliance';
 import { todayStamp } from '../../data/status';
 import { formatDateLong } from '../../components';
 import { startBrandedDoc, stampRecordMark, type ReportBrand } from '../../pdf/brandHeader';
@@ -144,7 +144,7 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
         return error ? <p role="alert">{error}</p> : null;
     if (attentionOnly && data) {
         const gaps = consentGaps(data).filter(g => !siteId || g.person.siteId === siteId);
-        return <section className="consents"><RightsPackets attentionOnly siteId={siteId}/><Packets attentionOnly siteId={siteId}/><h2>Consents needing attention</h2>{gaps.length ? <ul>{gaps.map(g => <li key={`${g.person.id}:${g.type.id}`}><a href="#/consents">{g.person.fullName} — {g.type.label}: {g.status}</a></li>)}</ul> : <p>No missing or expiring consents in this scope.</p>}</section>;
+        return <section className="consents"><RightsPackets attentionOnly siteId={siteId}/><Packets attentionOnly siteId={siteId}/><h2>Consents needing attention</h2>{gaps.length ? <ul>{gaps.map(g => <li key={`${g.person.id}:${g.type.id}`}><a href="#/consents">{g.person.fullName} — {g.type.label}: {g.status}{g.status === 'Declined' ? ', review due soon' : ''}</a></li>)}</ul> : <p>No missing or expiring consents in this scope.</p>}</section>;
     }
     function start(personId: string, typeId: string, prior?: ConsentDraft & {
         id: string;
@@ -165,8 +165,8 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
         if (standing.required === 0)
             return { ok: true, text: 'No required consent types are configured for this agency.' };
         return standing.compliant
-            ? { ok: true, text: `✓ Compliant — all ${standing.required} required consents are current.` }
-            : { ok: false, text: `Not compliant — required consents not current: ${consentProblemsText(standing, role === 'dsp')}.` };
+            ? { ok: true, text: `✓ Compliant — all ${standing.required} required consents are current.` + consentDeclinedText(standing) }
+            : { ok: false, text: `Not compliant — required consents not current: ${consentProblemsText(standing, role === 'dsp')}.` + consentDeclinedText(standing) };
     };
     const draftFor = (personId: string) => draft && draft.individualId === personId;
     const revokingFor = (personId: string) => revoking && data?.records.some(r => r.id === revoking && r.individualId === personId);
@@ -215,8 +215,8 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
                     const row = status.row;
                     const history = data.records.filter(r => r.individualId === person.id && r.typeId === type.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
                     return <tr key={type.id}><th scope="row" data-label="Consent type"><span className="cx-type">{type.label}</span>{type.required ? <span className="cx-req"> (required)</span> : ''}</th><td data-label="Status">{badge ? <StatusBadge size="sm" status={badge.status} label={badge.label}/> : null}<span className="sr-only">{consentDisplayText(status, role)}</span></td><td data-label="Decision">{row ? consentOutcomeLabel(row.outcome) : <span className="cx-muted">No active permission on file</span>}</td><td data-label="Expiry/review">{row?.reviewOn ? formatDateLong(row.reviewOn) : '—'}</td><td data-label="Actions" className="cx-actions">
-            {manage && <button className={`button ${status.kind === 'current' ? 'ghost' : ''}`} disabled={busy} onClick={() => start(person.id, type.id, row && row.activatedAt ? row : undefined)}>{row?.activatedAt ? 'Renew' : 'New draft'}</button>}
-            <details><summary>{role === 'dsp' ? 'Active consent details' : `Version history (${history.length})`}</summary>{history.map(r => <div className="consent-version" key={r.id}>
+            {manage && <button className={`button ${status.kind === 'current' || status.kind === 'declined' ? 'ghost' : ''}`} disabled={busy} onClick={() => start(person.id, type.id, row && row.activatedAt ? row : undefined)}>{row?.activatedAt ? 'Renew' : 'New draft'}</button>}
+            <details><summary>{role === 'dsp' ? (status.kind === 'declined' ? 'Consent details' : 'Active consent details') : `Version history (${history.length})`}</summary>{history.map(r => <div className="consent-version" key={r.id}>
               <p><strong>{consentStatus(r, data.records, data.revocations)}</strong> · Version {versionNumbers.get(r.id) ?? 1}</p><p>{r.covers}</p>{r.outcome && <p><strong>Recorded choice: {r.outcome}</strong>{["no", "none"].includes(r.outcome) ? " — Permission not given" : ""}</p>}<p>Given by {r.giverName} — {r.giver}; {r.relationship}</p>
               <p>Signed {r.signedOn ? formatDateLong(r.signedOn) : 'Not signed'}; effective {formatDateLong(r.effectiveOn)}; expiry/review {formatDateLong(r.reviewOn)}</p><p>Recorded by {staffName(r.createdBy)}; {r.activatedAt ? `activated ${formatConsentTimestamp(r.activatedAt)} by ${r.activatedBy ? staffName(r.activatedBy) : r.giverName}` : 'Draft'}</p>
               {r.supersedesId && <p>Renews version {versionNumbers.get(r.supersedesId) ?? ''}</p>}

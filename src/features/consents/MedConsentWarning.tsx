@@ -2,7 +2,7 @@
  * MedConsentWarning — the loud, non-blocking medication-consent
  * banner (founder decision 2026-11-11). Renders only when the
  * Individual's medication administration consent is expired,
- * missing, or revoked (medConsentWarningText); it never disables
+ * missing, revoked, or declined (medConsentWarningText); it never disables
  * or gates a medication action. The load state is part of the
  * contract: an unloaded register renders nothing rather than a
  * verdict, exactly like the shared consent-status selector.

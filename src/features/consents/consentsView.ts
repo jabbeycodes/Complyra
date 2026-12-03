@@ -7,7 +7,8 @@
  * vocabulary, so no surface re-derives a verdict.
  */
 import type { ComplianceStatus } from '../../data/complianceStatus';
-import { consentDisplayText, consentStatusFor, type ConsentRegister, type ConsentStatusResult, type ConsentType } from '../../data/consents';
+import { centralTodayIso } from '../../data/menuRecords';
+import { consentDisplayText, consentStatusFor, inReviewWindow, type ConsentRegister, type ConsentStatusResult, type ConsentType } from '../../data/consents';
 import { packetOutstanding, packetStatus, type ConsentPacket } from '../../data/consentPackets';
 import { rightsPacketNeedsAttention, rightsPacketStatusFor, type RightsPacket, type RightsPacketStatus } from '../../data/rightsPackets';
 
@@ -26,6 +27,8 @@ export function consentBadge(result: ConsentStatusResult, roleKey: string): Badg
             status: 'expiring',
             label: result.daysUntilReview === null ? text : result.daysUntilReview <= 0 ? 'Expires today' : `Expires in ${result.daysUntilReview} day${result.daysUntilReview === 1 ? '' : 's'}`,
         };
+        // Answered "No": on file, but never permission, so never "Current".
+        case 'declined': return { status: 'pending', label: 'Declined' };
         case 'expired': return { status: 'expired', label: 'Expired' };
         case 'missing': return { status: 'missing', label: roleKey === 'dsp' ? 'None active' : 'Missing' };
         case 'revoked': return { status: 'attention', label: 'Revoked' };
@@ -62,7 +65,10 @@ export interface CoverageRow {
     rights: RightsPacketStatus;
     rightsBadge: BadgeView | null;
     requiredCount: number;
+    /** Required consents with an answer in force, declined ones included. */
     currentCount: number;
+    /** Labels of required consents answered "No". */
+    declined: string[];
     /** Required consents that are not current, worst first. */
     problems: ConsentProblem[];
     /** Earliest upcoming review date among current required consents and the rights packet renewal. */
@@ -88,16 +94,21 @@ export function coverageRows(input: {
         const mineRights = rightsPackets === null ? null : rightsPackets.filter(p => p.individualId === person.id);
         const rights = rightsPacketStatusFor(mineRights, input.today);
         const problems: ConsentProblem[] = [];
+        const declined: string[] = [];
         let currentCount = 0;
         const reviewDates: string[] = [];
         for (const type of required) {
             const result = consentStatusFor(register, person.id, type.id, input.today);
-            const badge = consentBadge(result, roleKey);
-            if (result.kind === 'current' || result.kind === 'expiring') {
+            // A declined answer is settled until its review date nears;
+            // then it is a renewal like any other.
+            if (result.kind === 'declined') declined.push(type.label);
+            const declinedDue = result.kind === 'declined' && result.row !== null && inReviewWindow(result.row, input.today ?? centralTodayIso());
+            const badge = consentBadge(declinedDue ? { ...result, kind: 'expiring' } : result, roleKey);
+            if (result.kind === 'current' || result.kind === 'expiring' || result.kind === 'declined') {
                 currentCount += 1;
                 if (result.row?.reviewOn) reviewDates.push(result.row.reviewOn);
             }
-            if (badge && badge.status !== 'compliant') problems.push({ typeId: type.id, label: type.label, badge });
+            if (badge && badge.status !== 'compliant' && (result.kind !== 'declined' || declinedDue)) problems.push({ typeId: type.id, label: type.label, badge });
         }
         if (rights.renewal) reviewDates.push(rights.renewal.renewalOn);
         problems.sort((a, b) => SEVERITY[a.badge.status] - SEVERITY[b.badge.status]);
@@ -114,6 +125,7 @@ export function coverageRows(input: {
             rightsBadge: rightsBadge(rights),
             requiredCount: required.length,
             currentCount,
+            declined,
             problems,
             nextRenewal,
             openRequests,

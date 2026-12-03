@@ -87,3 +87,24 @@ test("signature request progress follows the packet's own timestamps", () => {
   assert.equal(openRows[0].outstandingRequests, 1);
   assert.equal(openRows[0].needsAction, true);
 });
+
+test("a declined consent is answered, named, and not a problem until its review window", () => {
+  const rowsFor = (reviewOn: string) => coverageRows({
+    register: { ...register, records: [consent("c1", "p1", "service", "2027-06-01"), { ...consent("c2", "p1", "media", reviewOn), outcome: "no" }] },
+    rightsPackets: [signedRights("p1", "2026-06-01")], consentPackets: [], roleKey: "house_manager", today: TODAY,
+  })[0];
+  const far = rowsFor("2027-03-01");
+  assert.equal(far.currentCount, 2);
+  assert.deepEqual(far.declined, ["Photo/media release"]);
+  assert.deepEqual(far.problems, []);
+  assert.equal(far.needsAction, false);
+  assert.equal(far.nextRenewal, "2027-03-01");
+  const near = rowsFor("2026-12-10");
+  assert.deepEqual(near.declined, ["Photo/media release"]);
+  assert.deepEqual(near.problems.map((p) => p.badge), [{ status: "expiring", label: "Expires in 9 days" }]);
+  assert.equal(near.needsAction, true);
+});
+
+test("a declined consent has its own badge, never Current", () => {
+  assert.deepEqual(consentBadge({ kind: "declined", text: "Declined", row: null, daysUntilReview: 90 }, "dsp"), { status: "pending", label: "Declined" });
+});

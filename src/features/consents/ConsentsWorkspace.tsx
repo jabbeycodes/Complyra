@@ -151,7 +151,7 @@ function NextStep({ row, manage }: { row: CoverageRow; manage: boolean }) {
         el.scrollIntoView({ block: 'center', behavior: 'smooth' });
         el.querySelector('input')?.focus({ preventScroll: true });
     };
-    if (!steps.length) return <div className="cx-next"><h3>Everything is current</h3><p>Next renewal {row.nextRenewal ? formatDateLong(row.nextRenewal) : 'not scheduled'}.</p></div>;
+    if (!steps.length) return <div className="cx-next"><h3>Everything is current</h3>{row.declined.length > 0 && <p>Declined: {row.declined.join(', ')}.</p>}<p>Next renewal {row.nextRenewal ? formatDateLong(row.nextRenewal) : 'not scheduled'}.</p></div>;
     return <div className={`cx-next ${gaps.length || row.rights.kind !== 'signed_current' ? 'is-gap' : ''}`}>
       <h3>Next step</h3>
       {steps.map(s => <p key={s}>{s}</p>)}
@@ -180,7 +180,8 @@ function CoverageTableRow({ row, site, seesPackets, onOpen }: { row: CoverageRow
       </th>
       {seesPackets && <td data-label="Rights packet">{row.rightsBadge ? <StatusBadge size="sm" status={row.rightsBadge.status} label={row.rightsBadge.label} /> : '—'}</td>}
       <td data-label="Required consents">
-        <span className="cw-count"><strong>{row.currentCount}</strong> of {row.requiredCount} current</span>
+        <span className="cw-count"><strong>{row.currentCount}</strong> of {row.requiredCount} {row.declined.length ? 'answered' : 'current'}</span>
+        {row.declined.length > 0 && <span className="cw-site">Declined: {row.declined.join(', ')}</span>}
         {problems.length > 0 && <ul className="cw-problems">
           {groupProblems(problems).map(g => <li key={g.status}><StatusBadge size="sm" status={g.status} label={g.count > 1 ? `${g.label} (${g.count})` : g.label} />{g.count <= 2 && <span className="cw-problem-names">{g.names.join(', ')}</span>}</li>)}
         </ul>}
