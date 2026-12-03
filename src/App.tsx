@@ -128,7 +128,6 @@ import AiSettingsPage from "./features/documents/AiSettingsPage";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
 import {
-  canManageAiSettings,
   canReviewDocuments,
 } from "./features/documents/documents";
 import { downloadBlob } from "./data/openFile";
@@ -174,7 +173,11 @@ import InactivityGuard from "./security/InactivityGuard";
 import HelpPage from "./features/help/HelpPage";
 import AssignRoleControl from "./features/AssignRoleControl";
 import InviteMemberForm from "./features/InviteMemberForm";
-import PlatformConsole from "./features/PlatformConsole";
+import OperatorHome from "./features/operator/OperatorHome";
+import OperatorAgencies from "./features/operator/OperatorAgencies";
+import OperatorSettings from "./features/operator/OperatorSettings";
+import OperatorBottomNav from "./features/operator/OperatorBottomNav";
+import { OPERATOR_NAV } from "./features/operator/operatorNav";
 import ResetPasswordControl from "./features/ResetPasswordControl";
 import RolesAccessPage from "./features/RolesAccessPage";
 import { useData } from "./data/DataProvider";
@@ -357,7 +360,10 @@ export default function App() {
       // Storage unavailable — the pick still applies for this session.
     }
   };
+  // The platform owner has no homes or shifts: the operator pages are
+  // responsive, so a phone gets those instead of the care-staff shell.
   const mobileActive =
+    !session?.platformAdmin &&
     !forceDesktop &&
     (viewMode === "mobile" || (viewMode === "auto" && narrowViewport));
   // The desktop layout is showing in a mobile context when it deep-links
@@ -389,6 +395,7 @@ export default function App() {
     if (viewMode === "desktop") pickViewMode("mobile");
     else setForceDesktop(false);
   };
+  const [operatorAgencyId, setOperatorAgencyId] = useState<string | null>(null);
   const [tourOpen, setTourOpen] = useState(false);
   const demoMode = isDemoSession(session);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -1116,13 +1123,12 @@ export default function App() {
           },
     );
   }
-  const navItems = [
+  const agencyNavItems = [
     {
       title: "Programs",
       items: [
         ["Overview", LayoutDashboard],
         ["Scheduling", CalendarClock],
-        ["Platform", ShieldCheck],
         ["Individuals", Users],
         ["Appointments", CalendarDays],
         ["Consents", FileText],
@@ -1183,6 +1189,19 @@ export default function App() {
       ],
     },
   ] as const;
+  const operatorIcons: Record<string, typeof ShieldCheck> = {
+    Platform: ShieldCheck, Agencies: Building2, "AI settings": ServerCog,
+    Staff: Users, "Roles & access": KeyRound, "Activity log": History,
+  };
+  const navItems: ReadonlyArray<{
+    title: string;
+    items: ReadonlyArray<readonly [string, typeof ShieldCheck | typeof MedInventoryNavIcon]>;
+  }> = session.platformAdmin
+    ? OPERATOR_NAV.map((group) => ({
+        title: group.title,
+        items: group.pages.map((name) => [name, operatorIcons[name]] as const),
+      }))
+    : agencyNavItems;
   if (mobileActive) {
     return (
       <InactivityGuard onSignOut={() => void signOut()}>
@@ -1267,7 +1286,7 @@ export default function App() {
         </button>
         <button
           className="brand"
-          onClick={() => navigate("Overview")}
+          onClick={() => navigate(session.platformAdmin ? "Platform" : "Overview")}
           aria-label="Complyrer home"
         >
           <ComplyRerWordmark size={33} />
@@ -1332,6 +1351,7 @@ export default function App() {
           })}
         </nav>
         <div className="sidebar-bottom">
+          {!session.platformAdmin && (
           <button
             className="assistant-card"
             onClick={() => setModal("copilot")}
@@ -1344,6 +1364,7 @@ export default function App() {
               Ask Complyrer <ArrowUpRight size={15} />
             </b>
           </button>
+          )}
           <button
             className="nav-item"
             onClick={() => pickViewMode("mobile")}
@@ -1374,7 +1395,7 @@ export default function App() {
             <Avatar name={session.fullName} color="peach" />
             <span>
               <strong>{session.fullName}</strong>
-              <small>{roleLabel(session.roleKey, session.jobTitle)}</small>
+              <small>{session.platformAdmin ? "Platform operator" : roleLabel(session.roleKey, session.jobTitle)}</small>
             </span>
             <ChevronDown size={14} />
           </button>
@@ -2380,7 +2401,25 @@ export default function App() {
                 </>
               )}
               {page === "Platform" && (
-                <PlatformConsole onSaved={notify} />
+                <OperatorHome session={session} onNavigate={navigate} onSaved={notify} />
+              )}
+              {page === "Agencies" && (
+                <OperatorAgencies
+                  onSaved={notify}
+                  onOpenSettings={(id) => {
+                    setOperatorAgencyId(id);
+                    navigate("Settings");
+                  }}
+                />
+              )}
+              {page === "Settings" && session.platformAdmin && (
+                <OperatorSettings
+                  session={session}
+                  hosted={usingHostedBackend}
+                  initialAgencyId={operatorAgencyId}
+                  onNavigate={navigate}
+                  onSaved={notify}
+                />
               )}
               {page === "Roles & access" && (
                 <RolesAccessPage onSaved={notify} />
@@ -2446,7 +2485,7 @@ export default function App() {
               {page === "Report Library" && (
                 <ReportLibraryPage presetSiteId={reportSitePreset} />
               )}
-              {page === "Settings" && (
+              {page === "Settings" && !session.platformAdmin && (
                 <>
                   <PageHeading title="Settings" />
                   <section className="panel settings-panel">
@@ -2582,7 +2621,6 @@ export default function App() {
                       </Disclosure>
                     )}
                   </section>
-                  {canManageAiSettings(session) && <AiSettingsPage />}
                 </>
               )}
               {page === "Help" && (
@@ -3305,7 +3343,11 @@ export default function App() {
           Hidden on the Weekly checklist — its own sticky sign-&-submit
           bar owns the bottom there — and whenever a dialog is open, so
           it can never cover a save action. */}
+      {inMobileContext && session.platformAdmin && modal === null && confirm === null && !mobileOpen && (
+        <OperatorBottomNav page={page} onNavigate={navigate} onMore={() => setMobileOpen(true)} />
+      )}
       {inMobileContext &&
+        !session.platformAdmin &&
         page !== "Weekly checklist" &&
         modal === null &&
         confirm === null &&

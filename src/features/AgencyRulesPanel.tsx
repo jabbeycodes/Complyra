@@ -35,6 +35,7 @@ import {
   RULES_OVERTIME_OWNERSHIP,
 } from "./ruleOwnership";
 import type { PendingAgency, SessionUser } from "../data/types";
+import "./operator/operator.css";
 
 function localDateTimeValue(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -56,14 +57,18 @@ export function AgencyRulesPanel({
   store,
   onSaved,
   audience = "operator",
+  initialAgencyId,
 }: {
   agencies: PendingAgency[];
   store: RulesStore;
   onSaved?: (message: string) => void;
   /** Operator can lock settings. Agency administrators only edit unlocked ones. */
   audience?: "operator" | "agency";
+  initialAgencyId?: string;
 }) {
-  const [agencyId, setAgencyId] = useState(agencies[0]?.id ?? "");
+  const [agencyId, setAgencyId] = useState(
+    agencies.find((a) => a.id === initialAgencyId)?.id ?? agencies[0]?.id ?? "",
+  );
   const [effective, setEffective] = useState<EffectiveRule[]>([]);
   const [history, setHistory] = useState<RuleValueRow[]>([]);
   const [error, setError] = useState("");
@@ -75,6 +80,7 @@ export function AgencyRulesPanel({
   const [draftReason, setDraftReason] = useState("");
   const [draftLock, setDraftLock] = useState<RuleLock | "">("");
   const [busy, setBusy] = useState(false);
+  const [category, setCategory] = useState<RuleCategory | "all">("all");
 
   useEffect(() => {
     if (!agencyId && agencies[0]) setAgencyId(agencies[0].id);
@@ -201,6 +207,15 @@ export function AgencyRulesPanel({
         </select>
       </label>
       )}
+      <label className="form-label" style={{ maxWidth: 420 }}>
+        Category
+        <select value={category} onChange={(e) => { setCategory(e.target.value as RuleCategory | "all"); setEditing(null); }}>
+          <option value="all">All categories</option>
+          {grouped.map((g) => (
+            <option key={g.category} value={g.category}>{RULE_CATEGORY_LABELS[g.category]}</option>
+          ))}
+        </select>
+      </label>
       <p className="muted" aria-live="polite">
         {loading ? "Loading settings…" : `${changed} of ${RULE_CATALOG.length} settings differ from the platform defaults.`}
       </p>
@@ -209,7 +224,7 @@ export function AgencyRulesPanel({
           {error}
         </p>
       )}
-      {grouped.map(({ category, defs }) => (
+      {grouped.filter((g) => category === "all" || g.category === category).map(({ category, defs }) => (
         <div key={category} style={{ marginTop: 18 }}>
           <h3>{RULE_CATEGORY_LABELS[category]}</h3>
           {category === "overtime" && (
@@ -219,7 +234,7 @@ export function AgencyRulesPanel({
             <p className="muted">{RULES_ACCOUNTABILITY_OWNERSHIP}</p>
           )}
           <div className="table-scroll">
-            <table>
+            <table className="rules-table">
               <thead>
                 <tr>
                   <th>Setting</th>
@@ -244,8 +259,8 @@ export function AgencyRulesPanel({
                           <strong>{d.label}</strong>
                           {d.help && <div className="muted">{d.help}</div>}
                         </td>
-                        <td>{formatRuleValue(d, d.platformDefault)}</td>
-                        <td>
+                        <td data-label="Default">{formatRuleValue(d, d.platformDefault)}</td>
+                        <td data-label="Current">
                           <strong>{formatRuleValue(d, current?.value ?? d.platformDefault)}</strong>
                           <div className="muted">{SOURCE_LABEL[current?.source ?? "default"]}</div>
                           {upcoming.map((u) => (
@@ -254,7 +269,7 @@ export function AgencyRulesPanel({
                             </div>
                           ))}
                         </td>
-                        <td>
+                        <td data-label="Who can change it">
                           {(current?.lock ?? d.defaultLock) === "operator" ? (
                             <span title="Only Complyrer can change this"><Lock size={14} aria-hidden /> Complyrer</span>
                           ) : (

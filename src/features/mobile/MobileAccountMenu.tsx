@@ -1,4 +1,4 @@
-import { LogOut, Monitor } from "lucide-react";
+import { LogOut, Monitor, Settings } from "lucide-react";
 import {
   Menu,
   MenuContent,
@@ -43,6 +43,7 @@ export default function MobileAccountMenu({
   roleLine,
   canSwitchHome,
   onSwitchHome,
+  onSettings,
   onDesktopView,
   onSignOut,
 }: {
@@ -57,6 +58,7 @@ export default function MobileAccountMenu({
   /** "Switch home" shows only when there is another home (batch 59). */
   canSwitchHome: boolean;
   onSwitchHome: () => void;
+  onSettings: () => void;
   onDesktopView: () => void;
   onSignOut: () => void;
 }) {
@@ -88,6 +90,15 @@ export default function MobileAccountMenu({
             Switch home
           </MenuItem>
         )}
+        <MenuItem
+          render={<button type="button" />}
+          onSelect={() => {
+            onOpenChange(false);
+            onSettings();
+          }}
+        >
+          <Settings size={17} aria-hidden="true" /> Settings
+        </MenuItem>
         <MenuItem
           render={<button type="button" />}
           onSelect={() => {

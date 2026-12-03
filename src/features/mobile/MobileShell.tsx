@@ -582,6 +582,7 @@ export default function MobileShell({
               roleLine={`${roleLabel(session.roleKey, session.jobTitle)} · ${session.agencyName}`}
               canSwitchHome={sites.length > 1}
               onSwitchHome={() => setView("sites")}
+              onSettings={() => nav.openPage("Settings")}
               onDesktopView={() =>
                 onDesktopView({ view, siteId: scopedSite?.id ?? null })
               }
