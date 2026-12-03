@@ -60,5 +60,6 @@ test("platform operator can open and use AI settings", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Verify service account" })).toBeVisible();
 
   await openNavPage(page, "Settings");
+  await page.getByRole("button", { name: "Open", exact: true }).click();
   await expect(page.getByRole("heading", { name: "AI settings" })).toBeVisible();
 });

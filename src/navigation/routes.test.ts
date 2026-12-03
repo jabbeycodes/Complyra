@@ -102,3 +102,11 @@ test("kiosk and consent signing hashes belong to their own screens", () => {
   assert.ok(!isStandaloneHash("#nonexistent-page"));
   assert.ok(!isStandaloneHash("#/overview"));
 });
+
+test("a page named like its section appears once in the breadcrumb", () => {
+  const trail = breadcrumbTrail({
+    page: "Platform", groupOf: () => "Platform", isCategory: false, personName: null,
+    chartFrom: null, siteName: () => null, detailSiteId: null,
+  });
+  assert.deepEqual(trail, [{ label: "Platform" }]);
+});

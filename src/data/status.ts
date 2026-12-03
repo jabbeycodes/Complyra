@@ -1,3 +1,4 @@
+import { OPERATOR_PAGES } from "../features/operator/operatorNav";
 import type { Status } from "../domain";
 import type { SessionUser } from "./types";
 import {
@@ -58,6 +59,8 @@ export function can(session: SessionUser, key: PermissionKey) {
 
 /** Nav and page gates. Care records stay hidden from HR even if they guess a URL. */
 export function pageVisible(session: SessionUser, page: string) {
+  // The platform owner runs Complyrer, not a home: operator pages only.
+  if (session.platformAdmin && !OPERATOR_PAGES.includes(page)) return false;
   // QA-AUDIT (2026-09-14): DSPs get no Overview dashboard.
   if (page === "Consents") return can(session, "individuals.view") && ["house_manager", "program_manager", "nurse", "auditor", "dsp", "administrator"].includes(session.roleKey);
   if (page === "Overview") return session.roleKey !== "dsp";
@@ -105,7 +108,7 @@ export function pageVisible(session: SessionUser, page: string) {
       can(session, "audit.read")
     );
   }
-  if (page === "Platform") return Boolean(session.platformAdmin);
+  if (page === "Platform" || page === "Agencies") return Boolean(session.platformAdmin);
   if (page === "Activity log") {
     // DSP-ASSIGNED-SCOPE (founder ruling, 2026-10-31): workspace
     // activity rows carry no actor, so the log cannot be narrowed to a
@@ -223,6 +226,7 @@ export const CANONICAL_PAGE_ORDER = [
   "Overview",
   "Scheduling",
   "Platform",
+  "Agencies",
   "Individuals",
   "Appointments",
   "Sites & programs",
