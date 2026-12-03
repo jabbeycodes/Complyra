@@ -30,7 +30,7 @@
 
 .msh-brand {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   min-width: 0;
 }
@@ -2449,4 +2449,12 @@ button.msh-site-chip:active,
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+/* Narrow phones: Complyrer shows its mark without the word so the agency logo stays
+   clear of the bell and account buttons. */
+@media (max-width: 380px) {
+  .msh-brand:has(.agency-mark) .complyrer-word {
+    display: none;
+  }
 }
