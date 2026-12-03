@@ -1,6 +1,7 @@
 import { Building2, LayoutGrid, Settings, ShieldCheck } from "lucide-react";
 import { OPERATOR_TABS, operatorTab } from "./operatorNav";
 import "../mobile/mobile.css";
+import "./operator.css";
 
 const ICONS = { Platform: ShieldCheck, Agencies: Building2, Settings, More: LayoutGrid };
 
@@ -16,7 +17,7 @@ export default function OperatorBottomNav({
 }) {
   const active = operatorTab(page);
   return (
-    <nav className="msh-bottomnav" aria-label="Mobile">
+    <nav className="msh-bottomnav op-bottomnav" aria-label="Mobile">
       {OPERATOR_TABS.map((tab) => {
         const Icon = ICONS[tab];
         return (

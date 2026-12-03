@@ -20,12 +20,5 @@
   .operator li.op-row:has(.op-row-actions) { flex-direction: column; align-items: stretch; }
   .operator .op-row-actions { justify-content: flex-start; }
 }
-/* The rules table becomes one card per setting on a phone. */
-@media (max-width: 760px) {
-  .table-scroll > .rules-table, .rules-table tbody, .rules-table tr, .rules-table td { display: block; width: 100%; min-width: 0; }
-  .rules-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .rules-table tr { padding: 12px 0; border-bottom: 1px solid var(--sand); }
-  .rules-table tbody tr > td { padding: 4px 0 !important; border: 0; white-space: normal !important; }
-  .rules-table td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
-  .rules-table .button { min-height: 44px; }
-}
+/* Save messages sit above the bar, so they never block it. */
+body:has(.op-bottomnav) .toast-region { bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }

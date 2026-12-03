@@ -182,7 +182,9 @@ export function formatRuleValue(definition: RuleDefinition, value: RuleValue | n
   if (value === null || value === undefined) return "—";
   if (definition.valueType === "boolean") return value ? "On" : "Off";
   if (definition.valueType === "enum") return String(value).replace(/^\w/, (c) => c.toUpperCase());
-  const unit = definition.unit ? ` ${definition.unit}` : "";
+  // Every unit in the catalog is a plain plural ("hours", "points").
+  const word = value === 1 ? definition.unit.replace(/s$/, "") : definition.unit;
+  const unit = word ? ` ${word}` : "";
   if (Array.isArray(value)) return `${value.join(", ")}${unit}`;
   return `${value}${unit}`;
 }
