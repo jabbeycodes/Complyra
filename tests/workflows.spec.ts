@@ -1,3 +1,4 @@
+import { evergreenDemoLogoBytes } from "../src/data/branding";
 import { test, expect, type Page } from "./fixtures";
 
 async function signIn(
@@ -402,9 +403,57 @@ test("an agency can set itself up with a state agency code", async ({
   await page.getByLabel("Username").fill("pat.okonkwo");
   await page.getByLabel("Password", { exact: true }).fill("Pat!own2");
   await page.getByRole("button", { name: "Sign in" }).click();
+  // First sign-in after approval: the logo step, once.
+  await expect(page.getByRole("heading", { name: "Add your agency logo" })).toBeVisible({ timeout: 10_000 });
+  const file = page.getByLabel("Choose agency logo");
+  await file.setInputFiles({ name: "logo.svg", mimeType: "image/svg+xml", buffer: Buffer.from("<svg/>") });
+  await expect(page.locator(".inline-error")).toContainText("Upload a PNG or JPEG logo.");
+  await file.setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: Buffer.from(evergreenDemoLogoBytes()) });
+  await expect(page.getByRole("img", { name: "Logo preview" })).toBeVisible();
+  await page.getByRole("button", { name: "Save logo and continue" }).click();
   await expect(page.getByRole("banner").or(page.locator(".topbar"))).toBeVisible({
     timeout: 10_000,
   });
+  await expect(page.locator(".agency-mark img")).toBeVisible();
+});
+
+test("a new administrator can skip the logo step, and it stays skipped", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Set up an agency" }).click();
+  await page.getByLabel("Agency name").fill("Birch Homes");
+  await page.getByLabel("Short name for the provider code").fill("birch");
+  await page.getByLabel("First administrator name").fill("Lee Moss");
+  await page.getByLabel("Username").fill("lee.moss");
+  await page.getByLabel("Temporary password").fill("TempPass!1");
+  await page.getByRole("button", { name: "Submit agency" }).click();
+  await page.getByRole("button", { name: "Continue to sign in" }).click();
+  await page.getByLabel("Provider code").fill("COMPLYRER-MO");
+  await page.getByLabel("Username").fill("platform.owner");
+  await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Platform", exact: true }).click();
+  await page.getByRole("button", { name: "Approve" }).click();
+  await page.getByRole("button", { name: "Your profile" }).click();
+  await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
+  await page.getByLabel("Provider code").fill("BIRCH-MO");
+  await page.getByLabel("Username").fill("lee.moss");
+  await page.getByLabel("Password", { exact: true }).fill("TempPass!1");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByLabel("Temporary password").fill("TempPass!1");
+  await page.getByLabel("New password", { exact: true }).fill("Lee!own22");
+  await page.getByLabel("Confirm new password").fill("Lee!own22");
+  await page.getByRole("button", { name: "Save new password" }).click();
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(page.getByRole("heading", { name: "Add your agency logo" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.screenshot({ path: test.info().outputPath(`logo-step-${width}.png`) });
+    if (process.env.LOGO_DIR) await page.screenshot({ path: `${process.env.LOGO_DIR}/step-${width}.png` });
+  }
+  await page.getByRole("button", { name: "Skip for now" }).click();
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
+  await page.reload();
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 20_000 });
 });
 
 test("overview shows agency scores, assigned site cards, and personal work", async ({
