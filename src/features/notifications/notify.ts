@@ -44,6 +44,7 @@ export type NotificationType =
   | "documentation.missing_note"
   | "accountability.warning"
   | "accountability.writeup"
+  | "accountability.dispute"
   | "recognition.awarded"
   | "checklist.assigned"
   | "checklist.late"
@@ -102,6 +103,7 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "documentation.missing_note",
   "accountability.warning",
   "accountability.writeup",
+  "accountability.dispute",
   "recognition.awarded",
   "checklist.assigned",
   "checklist.late",
@@ -319,6 +321,7 @@ export const NOTIFICATION_META: Record<
   "med.order_expired": { status: "expired", label: "Medication order expired" },
   "documentation.missing_note": { status: "missing", label: "Missing Shift note" },
   "accountability.warning": { status: "late", label: "Lateness warning" },
+  "accountability.dispute": { status: "pending", label: "Point dispute" },
   "accountability.writeup": { status: "late", label: "Lateness write-up" },
   "recognition.awarded": { status: "compliant", label: "Recognition points" },
   "checklist.assigned": { status: "pending", label: "Checklist assigned" },

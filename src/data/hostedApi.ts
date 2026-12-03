@@ -332,11 +332,17 @@ import {
   alreadyMarkedDoseMessage,
   marLateRecording,
   marRecordingProblem,
-  recordingCostsAPoint,
   type ScheduledDose,
   type ShiftBlockId,
 } from "./dueItems";
-import { clockInIsLate, prnFollowupStillOpen, recognitionAwardProblem } from "./lateness";
+import {
+  prnFollowupStillOpen,
+  recognitionAwardProblem,
+  type LatenessEntry,
+  type LatenessLedger,
+  type LatenessWriteup,
+  type WriteupDecision,
+} from "./lateness";
 import { agencyClock, dueItemClock, houseManagerRecipientIds, medUnrecordedRowRetired, operatingReminderNotices, prnNoticeKeys, reminderRecipientIds, siteHasOverdueMedDose, unmarkedDoseRefreshes, type ReminderMembership } from "./operatingReminders";
 import { canRetireStaleMissingNoteNotices, operatingNoticeBlockReason } from "./operatingNoticeGate";
 import { NOTIFICATION_RECENT_WINDOW, windowNotifications } from "../features/notifications/notify";
@@ -5982,38 +5988,96 @@ export class HostedApi implements ComplyraApi {
     }));
   }
 
-  async noteLateClockIn(input: {
-    staffId: string;
-    scheduledStart: string;
-    punchedAt: string;
-    sourceKey: string;
-  }) {
+  /** The database adds the point when the punch is saved. */
+  async noteLateClockIn() {}
+
+  async getLatenessLedger(): Promise<LatenessLedger> {
     const session = await this.requireSession();
-    if (input.staffId !== session.userId && !hasHubTeamPermission(session, "hub.view_team")) {
-      throw new Error("You cannot record a clock-in point for someone else.");
-    }
-    const rules = await this.loadOperatingRules(session);
-    if (!clockInIsLate(input.scheduledStart, input.punchedAt, rules.lateClockInMinutes)) return;
-    const sourceKey = input.sourceKey.trim();
-    if (!sourceKey) throw new Error("A clock-in point needs a source.");
-    await this.audit(
-      session,
-      "accountability.point",
-      `Late clock-in costs ${rules.pointsPerLateItem} point. source=${sourceKey}`,
-      "profile",
-      input.staffId,
-    );
-    await this.queueOperatingNotice(session, {
-      agencyId: session.agencyId,
-      userId: input.staffId,
-      roleKey: null,
-      type: "accountability.warning",
-      title: "Late clock-in",
-      body: `Clocking in more than ${rules.lateClockInMinutes} minutes late costs ${rules.pointsPerLateItem} point.`,
-      deepLink: "/hub",
-      entityId: sourceKey,
-      dedupeKey: sourceKey,
+    const [rules, balances, events, writeups] = await Promise.all([
+      this.loadOperatingRules(session),
+      this.client.rpc("lateness_balances", { p_agency_id: session.agencyId }),
+      this.client
+        .from("lateness_events")
+        .select("*")
+        .eq("agency_id", session.agencyId)
+        .order("occurred_at", { ascending: false }),
+      this.client
+        .from("lateness_writeups")
+        .select("*")
+        .eq("agency_id", session.agencyId)
+        .order("flagged_at", { ascending: false }),
+    ]);
+    throwIf(balances.error ?? events.error ?? writeups.error, "Could not load points.");
+    type Row = Record<string, unknown>;
+    const text = (value: unknown) => (value == null ? null : String(value));
+    return {
+      writeupThreshold: rules.writeupThreshold,
+      resetAfterWriteup: rules.resetAfterWriteup,
+      balances: ((balances.data ?? []) as Row[]).map((row) => ({
+        userId: String(row.user_id),
+        name: String(row.full_name),
+        balance: Number(row.balance),
+      })),
+      entries: ((events.data ?? []) as Row[]).map((row) => ({
+        id: String(row.id),
+        agencyId: String(row.agency_id),
+        userId: String(row.user_id),
+        kind: row.kind as LatenessEntry["kind"],
+        points: Number(row.points),
+        occurredAt: String(row.occurred_at),
+        sourceKey: String(row.source_key),
+        disputeUntil: String(row.dispute_until),
+        disputedAt: text(row.disputed_at),
+        disputeReason: text(row.dispute_reason),
+        decision: (row.decision ?? null) as LatenessEntry["decision"],
+        decisionReason: text(row.decision_reason),
+        decidedByName: text(row.decided_by_name),
+        writeupId: text(row.writeup_id),
+        cleared: row.cleared === true,
+      })),
+      writeups: ((writeups.data ?? []) as Row[]).map((row) => ({
+        id: String(row.id),
+        agencyId: String(row.agency_id),
+        userId: String(row.user_id),
+        status: row.status as LatenessWriteup["status"],
+        balance: Number(row.balance),
+        level: text(row.level),
+        reason: text(row.reason),
+        decidedByName: text(row.decided_by_name),
+        decidedAt: text(row.decided_at),
+        correctiveActionId: text(row.corrective_action_id),
+        flaggedAt: String(row.flagged_at),
+      })),
+    };
+  }
+
+  async disputeLatenessPoint(entryId: string, reason: string) {
+    await this.requireSession();
+    const { error } = await this.client.rpc("dispute_lateness_event", { p_event_id: entryId, p_reason: reason });
+    throwIf(error, "Could not send the dispute.");
+  }
+
+  async decideLatenessPoint(entryId: string, remove: boolean, reason: string) {
+    await this.requireSession();
+    const { error } = await this.client.rpc("decide_lateness_event", {
+      p_event_id: entryId,
+      p_remove: remove,
+      p_reason: reason,
     });
+    throwIf(error, "Could not save the decision.");
+  }
+
+  async decideLatenessWriteup(writeupId: string, decision: WriteupDecision) {
+    await this.requireSession();
+    const { error } = await this.client.rpc("decide_lateness_writeup", {
+      p_writeup_id: writeupId,
+      p_issue: decision.issue,
+      p_level: decision.issue ? decision.level : null,
+      p_reason: decision.reason,
+      p_expectations: decision.issue ? decision.expectations ?? "" : "",
+      p_follow_up_date: (decision.issue && decision.followUpDate) || null,
+    });
+    throwIf(error, "Could not save the decision.");
   }
 
   async awardRecognitionPoints(input: {
@@ -13865,26 +13929,6 @@ export class HostedApi implements ComplyraApi {
         }
       }
       throwIf(error, "Could not mark the dose.");
-    }
-    const late = !existingMark && recordingCostsAPoint({
-      doseDate: input.doseDate.slice(0, 10),
-      doseTime: input.doseTime,
-      now: new Date(),
-      windowAfterMinutes: rules.medWindowAfterMinutes,
-      lateAfterHours: rules.lateRecordingAfterHours,
-    });
-    if (late) {
-      await this.queueOperatingNotice(session, {
-        agencyId: session.agencyId,
-        userId: session.userId,
-        roleKey: null,
-        type: "med.late_recording",
-        title: "Late medication recording",
-        body: `Recording ${med.name} at ${input.doseTime} after the window costs ${rules.pointsPerLateItem} point. You can dispute it for ${rules.disputeWindowDays} days.`,
-        deepLink: "/meds",
-        entityId: med.id,
-        dedupeKey: `med.late_recording:${med.id}:${input.doseDate.slice(0, 10)}:${input.doseTime}`,
-      });
     }
     await this.audit(
       session,

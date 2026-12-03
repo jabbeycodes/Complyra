@@ -20,9 +20,9 @@ Agency settings are partly independent: 15 of 28 rules are open to the agency by
 | Setting | Evidence | Status |
 |---|---|---|
 | PRN uses before RN review | Only the demo raised the notice | Fixed in this PR |
-| Write-up at, warn staff at, reset after write-up | No hosted points ledger | Labelled in this PR; ledger needed |
-| Days to dispute | Notice text only, no dispute form | Labelled; flow needed |
-| Deduction per late item | Notice text only | Labelled; ledger needed |
+| Write-up at, warn staff at, reset after write-up | No hosted points ledger | Connected by the points ledger (migration 20261203150000) |
+| Days to dispute | Notice text only, no dispute form | Connected by the points ledger |
+| Deduction per late item | Notice text only | Connected by the points ledger |
 | Certification reminder days | Only the longest day is used, for the list | Labelled; per-day sending needed |
 | Signature methods | Screen-enforced; the signing function does not check them | Open; "all off" now refused by the database |
 | Rules fall back to defaults when loading fails | `loadOperatingRules`, `rulesFor` | Open: a custom rule can silently not apply |
@@ -70,7 +70,7 @@ Draft operator PRs 180-192 cover several of these, but conflict with `main` and 
 
 ## Build order
 
-1. Points ledger, warnings, write-ups, disputes (connects five settings).
+1. Points ledger, warnings, write-ups, disputes (connects five settings). Built in the follow-up PR.
 2. Suspend and reactivate an agency; operator job health.
 3. Platform defaults for new agencies, never retroactive; mandatory safeguards that cannot be unlocked.
 4. Notification preferences with non-optional safety notices.
@@ -79,8 +79,24 @@ Draft operator PRs 180-192 cover several of these, but conflict with `main` and 
 
 ## Owner decisions
 
-1. Which safeguards may never be turned off or unlocked?
-2. Billing provider and plans?
-3. May an agency turn off any reminder, and which must stay on?
-4. Should each agency have its own time zone?
-5. Should a role editor be limited to permissions they hold themselves?
+The owner asked for these to be answered flexibly on 2026-12-03. Each answer is
+a starting point that can be changed later by setting, not by code. Only the
+points ledger is being built now; the rest are decisions to build from.
+
+1. **Safeguards that may never be turned off.** Start with: the training
+   clearance before medications, the early-dose block, the medication consent
+   type, the audit log, sign-in and kiosk lockouts, and the administrator's
+   two permissions. The platform operator keeps this as a list and may add to
+   it, or mark an item "locked by default" so a single agency can be released
+   with a written reason and an end date.
+2. **Billing.** Keep plans separate from the payment company, so it can change.
+   Start with Stripe, allow manual invoices and trials, and let the operator
+   price by home, by Individual, or flat. No prices are set here.
+3. **Reminders.** Always on: unrecorded doses, refusal and PRN reviews, event
+   reports, write-ups, and expired orders. An agency may change their timing
+   and add recipients. It may turn the other reminders off.
+4. **Time zone.** Yes: one per agency, with an optional one per home. The
+   default is America/Chicago, so nothing changes until someone sets it.
+   Changes are dated and never move past records.
+5. **Role editors.** Yes: an editor may grant only permissions they hold. The
+   operator may turn this off for one agency's administrators.
