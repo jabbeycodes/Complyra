@@ -149,6 +149,7 @@ button:hover:not(:disabled) {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-height: 44px;
   padding: 0 10px;
   letter-spacing: -1.6px;
 }
@@ -529,6 +530,7 @@ button:hover:not(:disabled) {
 .global-search input {
   min-width: 0;
   width: 100%;
+  min-height: 44px;
   font-size: 13px;
   border: 0;
   background: none;
@@ -2101,7 +2103,7 @@ td > svg {
   color: var(--color-h-4a4036);
   font-size: 9px;
   letter-spacing: 0.6px;
-  padding: 10px 0;
+  padding: 0;
 }
 .demo-strip > span:nth-child(2) {
   letter-spacing: 0;
@@ -2115,6 +2117,7 @@ td > svg {
   border-radius: 50%;
 }
 .demo-strip button {
+  min-height: 44px;
   font-size: 10px;
   letter-spacing: 0;
   margin-left: auto;
@@ -2183,6 +2186,7 @@ td > svg {
 .tabs select,
 .list-controls select,
 .filter-right select {
+  min-height: 44px;
   border: 1px solid var(--color-h-eceae6);
   padding: 8px 10px;
   border-radius: 6px;
@@ -2211,6 +2215,7 @@ td > svg {
   background: none;
   width: 100%;
   min-width: 0;
+  min-height: 44px;
   padding: 7px 0;
   font-size: 13px;
   outline: none;
@@ -7333,7 +7338,8 @@ body.nav-open {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 36px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0 12px;
   border-radius: 8px;
   border: 1px solid var(--color-paper-line);
