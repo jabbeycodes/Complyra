@@ -18,6 +18,8 @@
  *   due-soon item sits in the scoring base but outside the compliant
  *   count, which would dent the score. The decision keeps expiring
  *   consents fully current; their warnings live in bells and lists.
+ * - "Declined" → "Compliant" too: the question was asked and answered, so
+ *   nothing is missing. Surfaces still name it Declined, never Active.
  * - "Expired" and "Revoked" → "Expired" (the pool's lapsed bucket).
  * - "Missing", "Draft", "Scheduled", "Superseded" → "Overdue": for a
  *   required type there is no current consent on file.
@@ -39,6 +41,7 @@
 
 import {
   consentOnFile,
+  isConsentInForce,
   type ConsentRegister,
   type ConsentStatus,
 } from "../../data/consents";
@@ -60,6 +63,7 @@ export function consentScoreStatus(status: ConsentStatus): Status {
   switch (status) {
     case "Active":
     case "Expiring soon":
+    case "Declined":
       return "Compliant";
     case "Expired":
     case "Revoked":
@@ -123,8 +127,10 @@ export interface ConsentProblem {
 export interface IndividualConsentStanding {
   /** Required consent types configured for the agency. */
   required: number;
-  /** Required types with a current consent (Active or Expiring soon). */
+  /** Required types with a current answer (Active, Expiring soon, or Declined). */
   current: number;
+  /** Labels of required types whose current answer is "No". */
+  declined: string[];
   /** Required types with no current consent, worst first. */
   problems: ConsentProblem[];
   expired: number;
@@ -156,13 +162,15 @@ export function individualConsentStanding(
   today?: string,
 ): IndividualConsentStanding {
   const problems: ConsentProblem[] = [];
+  const declined: string[] = [];
   let current = 0;
   let required = 0;
   for (const type of register.types) {
     if (!type.required) continue;
     required += 1;
     const { status } = consentOnFile(register, individualId, type.id, today);
-    if (status === "Active" || status === "Expiring soon") current += 1;
+    if (status === "Declined") declined.push(type.label);
+    if (isConsentInForce(status)) current += 1;
     else problems.push({ typeId: type.id, label: type.label, status });
   }
   problems.sort(
@@ -173,6 +181,7 @@ export function individualConsentStanding(
   return {
     required,
     current,
+    declined,
     problems,
     expired: count(["Expired"]),
     revoked: count(["Revoked"]),
@@ -202,6 +211,11 @@ export function consentProblemsText(
   if (standing.notInForce)
     parts.push(`${standing.notInForce} not yet in force`);
   return parts.join(" · ");
+}
+
+/** Names the declined answers beside a standing, e.g. " Declined: Outings." */
+export function consentDeclinedText(standing: IndividualConsentStanding): string {
+  return standing.declined.length ? ` Declined: ${standing.declined.join(", ")}.` : "";
 }
 
 /* ------------------------------ item tallies ----------------------------- */
