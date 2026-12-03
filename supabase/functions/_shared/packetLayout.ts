@@ -177,6 +177,28 @@ export class PacketLayout {
   }
 
   /**
+   * The agency logo at the left margin, shape preserved, centred in
+   * `maxH` mm from `top`. Returns where the agency name starts; a missing
+   * or unreadable logo leaves it at the margin.
+   */
+  private drawAgencyLogo(top: number, maxW: number, maxH: number, gap: number): number {
+    const doc = this.doc;
+    const logo = this.brand.logoDataUrl;
+    if (!logo || !logo.startsWith('data:image/')) return MARGIN;
+    try {
+      const props = doc.getImageProperties(logo);
+      if (!(props.width > 0 && props.height > 0)) return MARGIN;
+      const scale = Math.min(maxW / props.width, maxH / props.height);
+      const w = props.width * scale;
+      const h = props.height * scale;
+      doc.addImage(logo, imageFormatFor(logo), MARGIN, top + (maxH - h) / 2, w, h, 'agency-logo', 'FAST');
+      return MARGIN + w + gap;
+    } catch {
+      return MARGIN;
+    }
+  }
+
+  /**
    * Page-one header: agency logo (when configured and readable) with the
    * agency name beside it, the ComplyRer logo at the right, and a thin
    * rule underneath. A logo that cannot be embedded falls back to the
@@ -185,24 +207,7 @@ export class PacketLayout {
   firstPageHeader(): void {
     const doc = this.doc;
     doc.setTextColor(...INK);
-    let nameX = MARGIN;
-    const logo = this.brand.logoDataUrl;
-    if (logo && logo.startsWith('data:image/')) {
-      try {
-        const props = doc.getImageProperties(logo);
-        if (props.width > 0 && props.height > 0) {
-          const maxW = 38;
-          const maxH = 15;
-          const w = Math.min(maxW, maxH * (props.width / props.height));
-          const h = w * (props.height / props.width);
-          doc.addImage(logo, imageFormatFor(logo), MARGIN, 11, w, h, undefined, 'FAST');
-          nameX = MARGIN + w + 5;
-        }
-      } catch {
-        // Unreadable logo: name-only header, by design.
-        nameX = MARGIN;
-      }
-    }
+    const nameX = this.drawAgencyLogo(11, 38, 15, 5);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(nameX === MARGIN ? 15 : 13);
     doc.text(this.brand.agencyName, nameX, 21);
@@ -220,7 +225,8 @@ export class PacketLayout {
     doc.setTextColor(...INK);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
-    doc.text(this.brand.agencyName, MARGIN, 13.5);
+    const nameX = this.drawAgencyLogo(7, 24, 7.5, 3);
+    doc.text(this.brand.agencyName, nameX, 13.5);
     doc.setFontSize(8.5);
     this.drawComplyrerBrand(7.3, 7, 13.5);
     doc.setDrawColor(...SOFT_RULE);
