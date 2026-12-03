@@ -46,6 +46,7 @@ import {
   BadgeCheck,
   LibraryBig,
   CircleAlert,
+  ChevronLeft,
   ChevronRight,
   RotateCcw,
   PenLine,
@@ -59,7 +60,7 @@ import Dashboard from "./Dashboard";
 import MobileShell, { type ShellView } from "./features/mobile/MobileShell";
 import PlatformBottomNav from "./features/mobile/PlatformBottomNav";
 import type { BottomNavId } from "./features/mobile/bottomNav";
-import { desktopTargetFor } from "./features/mobile/desktopSwitch";
+import { desktopTargetFor, opensPageFromPhone } from "./features/mobile/desktopSwitch";
 import "./features/mobile/mobile.css";
 import GlobalSearch from "./components/GlobalSearch";
 import NotificationBell from "./features/notifications/NotificationBell";
@@ -376,6 +377,10 @@ export default function App() {
   // desktop layout, with no mobile context, exactly as picked.
   const inMobileContext =
     viewMode === "mobile" || (viewMode === "auto" && narrowViewport);
+  // A desktop page opened from the phone shell (a tile, a task, the
+  // bottom nav): the top bar carries the way back to the shell.
+  const returnToShell =
+    forceDesktop && (viewMode === "mobile" || narrowViewport);
   // Where the platform bottom navigation should land the shell when the
   // user taps a destination on a desktop-layout page. The shell reads
   // this once at mount; it remounts on every return from a deep link.
@@ -518,6 +523,41 @@ export default function App() {
       window.history.replaceState(null, "", routeHash({ page }));
     }
   }, [session, page]);
+  // A link that names a page, opened at phone width (on arrival or while
+  // the shell is up), opens that page under the top bar's "Home" return
+  // instead of stopping on the shell's home picker.
+  // A reload is not a link: the shell keeps the page's old address while
+  // it is up, so a reload there must come back to the shell.
+  const arrivalHash = useRef(
+    (performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined)
+      ?.type === "reload"
+      ? ""
+      : window.location.hash,
+  );
+  useEffect(() => {
+    if (!session) return;
+    const openFromPhone = (hash: string) => {
+      const phone = viewMode === "mobile" || (viewMode === "auto" && narrowViewport);
+      if (!phone) return;
+      const route = parseRouteHash(hash);
+      if (
+        opensPageFromPhone({
+          routePage: route?.page ?? null,
+          landingPage: defaultLandingPage(session),
+          canPage: (next) => pageVisible(session, next),
+        })
+      ) {
+        setForceDesktop(true);
+      }
+    };
+    if (arrivalHash.current) {
+      openFromPhone(arrivalHash.current);
+      arrivalHash.current = "";
+    }
+    const onHashChange = () => openFromPhone(window.location.hash);
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, [session, viewMode, narrowViewport]);
   // Audit S7: on sign-out, forget the page. Otherwise the next person to sign
   // in on a shared device opens on whatever the previous user had open.
   // A link followed while signed out (e.g. from a notice) still works, because
@@ -1412,18 +1452,10 @@ export default function App() {
         </div>
       </aside>
       <div className="main-shell page-shell">
-        {forceDesktop && (viewMode === "mobile" || narrowViewport) && (
-          <button
-            className="mobile-return-bar"
-            onClick={() => {
-              setShellStart({ view: "home", sheet: false });
-              setForceDesktop(false);
-            }}
-          >
-            ‹ Mobile home
-          </button>
-        )}
-        {demoMode && (
+        {/* A page opened from the phone shell carries one bar, not three:
+            the way back to the shell sits in the top bar, and the demo
+            banner (which the shell itself never shows) stays out. */}
+        {demoMode && !returnToShell && (
           <DemoBanner
             onRestartTour={() => setTourOpen(true)}
             onSignOut={signOut}
@@ -1431,6 +1463,20 @@ export default function App() {
         )}
         <header className="topbar">
           <div className="breadcrumb">
+            {returnToShell && (
+              <button
+                type="button"
+                className="mobile-return-bar"
+                aria-label="Back to mobile home"
+                onClick={() => {
+                  setShellStart({ view: "home", sheet: false });
+                  setForceDesktop(false);
+                }}
+              >
+                <ChevronLeft size={18} aria-hidden="true" />
+                Home
+              </button>
+            )}
             <button
               className="icon-button mobile-menu"
               onClick={() => setMobileOpen(true)}
