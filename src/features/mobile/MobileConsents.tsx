@@ -33,6 +33,7 @@ import {
 } from "../../data/rightsPackets";
 import { PersonHeader } from "./MobileMar";
 import {
+  consentDeclinedText,
   consentProblemsText,
   individualConsentStanding,
 } from "../overview/consentCompliance";
@@ -387,6 +388,7 @@ export default function MobileConsents({
                 : standing.compliant
                   ? `✓ Compliant — all ${standing.required} required consents are current.`
                   : `Not compliant — required consents not current: ${consentProblemsText(standing, session.roleKey === "dsp")}.`}
+              {consentDeclinedText(standing)}
             </p>
           );
         })()}
