@@ -8,20 +8,28 @@ async function signIn(page: Page) {
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Consents', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Consents', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Consents register', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Rights & consents', exact: true })).toBeVisible();
+}
+/** The page lists one row per Individual; their full record opens in a side panel. */
+async function openPerson(page: Page, name?: string) {
+    await page.getByRole('button', { name: /^All/ }).click();
+    const button = name ? page.locator('.cw-name', { hasText: name }) : page.locator('.cw-name').first();
+    const opened = (await button.first().textContent())!.trim();
+    await button.first().click();
+    await expect(page.getByRole('dialog', { name: opened })).toBeVisible();
+    return opened;
 }
 async function createPacket(page: Page) {
+    const person = await openPerson(page);
     const packets = page.getByRole('region', { name: 'Consent packets', exact: true });
+    // Inside one Individual's panel the packet is for that Individual.
     await packets.getByText('Create a packet', { exact: true }).click();
-    await expect(packets.getByRole('combobox', { name: 'Individual', exact: true }).locator('option').nth(1)).toBeAttached();
-    const options = await packets.getByRole('combobox', { name: 'Individual', exact: true }).locator('option').evaluateAll(options => options.map(o => (o as HTMLOptionElement).value).filter(Boolean));
-    await packets.getByRole('combobox', { name: 'Individual', exact: true }).selectOption(options[0]);
     await packets.getByLabel('Expected signer', { exact: true }).fill('Jordan Lee');
     await packets.getByLabel('Expiry/review date', { exact: true }).fill('2027-09-12');
     await packets.getByRole('button', { name: 'Create draft packet', exact: true }).click();
     await packets.getByRole('button', { name: 'Generate packet', exact: true }).click();
     await expect(packets.getByRole('button', { name: 'Download packet', exact: true })).toBeVisible();
-    return packets;
+    return Object.assign(packets, { person });
 }
 async function fillSignature(page: Page) {
     const choices = page.getByRole('combobox', { name: 'Recorded choice', exact: true });
@@ -40,6 +48,7 @@ test('manager packet -> account-free signing -> filed register outcomes and clos
     const packets = await createPacket(page);
     await packets.getByRole('button', { name: 'Issue secure link for sharing', exact: true }).click();
     const link = await packets.getByLabel('Secure signing link', { exact: true }).inputValue();
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
     await expect(page.getByLabel('Provider code')).toBeVisible();
     await page.goto(link);
@@ -55,6 +64,7 @@ test('manager packet -> account-free signing -> filed register outcomes and clos
     await page.reload();
     await expect(page.getByRole('alert')).toContainText('unavailable or expired');
     await signIn(page);
+    await openPerson(page, packets.person);
     await expect(page.getByRole('heading', { name: /— filed$/ })).toBeVisible();
     await page.locator('.consent-table details').evaluateAll(details => details.forEach(d => (d as HTMLDetailsElement).open = true));
     // The register also carries seeded records, and one of them (the
