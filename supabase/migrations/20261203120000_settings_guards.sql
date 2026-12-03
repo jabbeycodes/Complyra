@@ -20,8 +20,11 @@ $$;
 create or replace function private.guard_administrator_role_permissions()
 returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
 begin
-  -- Migrations run without a signed-in user and may still rename templates.
-  if auth.uid() is not null and new.template_key is distinct from old.template_key then
+  -- Guards signed-in users. Migrations run without one and may still repair a role.
+  if auth.uid() is null then
+    return new;
+  end if;
+  if new.template_key is distinct from old.template_key then
     raise exception 'A role keeps its template.' using errcode = '42501';
   end if;
   if new.template_key = 'administrator' and (
