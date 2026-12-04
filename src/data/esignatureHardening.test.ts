@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { LocalApi, MemoryStore } from "./localApi";
 import {
   createEvergreenSeed,
@@ -16,6 +17,7 @@ import {
   ReauthRequiredError,
 } from "../features/signatures/signatureUtils";
 import {
+  legacyTrainingDocId,
   trainingChecklistDocId,
   trainingCountersignPayload,
   trainingLineFieldName,
@@ -426,4 +428,38 @@ test("edgeErrorFromBody maps reauth_required to the password-sheet error", () =>
   assert.ok(other instanceof EdgeFunctionError);
   assert.equal((other as EdgeFunctionError).code, "not_hm");
   assert.match(other.message, /house managers/);
+});
+
+test("hosted checklist: identity routes to the legacy checklist rules and update", () => {
+  const id = "38f9e154-4454-49bd-9301-820b4f5ec066";
+  assert.equal(legacyTrainingDocId(id), `checklist:${id}`);
+
+  const edge = readFileSync(
+    new URL("../../supabase/functions/apply-signature/index.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(edge, /rawDocumentId\.startsWith\("checklist:"\)/);
+  const training = edge.slice(edge.indexOf("async function checkTrainingChecklist()"));
+  assert.match(
+    training,
+    /if \(legacyChecklistId !== null\) return checkLegacyTrainingChecklist\(legacyChecklistId\);\s+const parts = documentId.split/,
+  );
+
+  const check = training.slice(
+    training.indexOf("async function checkLegacyTrainingChecklist("),
+    training.indexOf("async function loadDelegationObligation("),
+  );
+  assert.match(check, /caller\s+\.from\("training_checklists"\)/);
+  assert.match(check, /\.eq\("id", checklistId\)\s+\.eq\("agency_id", agencyId\)/);
+  assert.match(check, /signatureKind !== "signature"/);
+  assert.match(check, /checkLegacyChecklistSigning\(\s*checklist,\s*staff,\s*user\.id,\s*!staff && await hasRole\(agencyId, HM_ROLE_KEYS\),\s*imagePath,\s*\)/);
+  assert.match(check, /if \(rejection\) return fail\(rejection\.message, rejection\.status, rejection\.code\)/);
+
+  const transition = edge.slice(
+    edge.indexOf("async function applyDomainTransition("),
+    edge.indexOf("async function checkDomainRules("),
+  );
+  assert.match(transition, /const patch = trainingSignaturePatch\(fieldName, fullName, adopted\.signature_path, now\)/);
+  assert.match(transition, /if \(legacyChecklist\)[\s\S]*?\.from\("training_checklists"\)\s+\.update\(patch\)/);
+  assert.match(transition, /\.eq\("updated_at", legacyChecklist\.updated_at\)/);
 });
