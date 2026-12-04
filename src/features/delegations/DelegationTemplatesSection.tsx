@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { Check, PenLine } from "lucide-react";
 import "./delegations.css";
@@ -168,10 +169,10 @@ function templateAsContent(template: DelegationTemplate): TrainingMaterialConten
   };
 }
 
-export default function DelegationTemplatesSection() {
+export default function DelegationTemplatesSection({ forms }: { forms: ReactNode }) {
   const { api, session, workspace, refresh } = useData();
   const lib = api as unknown as DelegationLibraryApi;
-  const [tab, setTab] = useState<"library" | "sites" | "mine">("library");
+  const [tab, setTab] = useState<"library" | "sites" | "mine" | "forms">("library");
   const [error, setError] = useState("");
   const [templates, setTemplates] = useState<DelegationTemplate[] | null>(null);
   const [activations, setActivations] = useState<SiteDelegationActivation[] | null>(null);
@@ -258,7 +259,14 @@ export default function DelegationTemplatesSection() {
             My acknowledgments
           </button>
         )}
+        <button
+          className={tab === "forms" ? "selected" : ""}
+          onClick={() => setTab("forms")}
+        >
+          RN delegation forms
+        </button>
       </div>
+      {tab === "forms" && forms}
       {tab === "library" && (
         <TemplateLibraryTab
           lib={lib}

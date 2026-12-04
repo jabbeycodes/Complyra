@@ -6,7 +6,7 @@
  * their history. Rules live in src/data/rules.ts and the database functions
  * in 20260926120000_rule_settings.sql.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChevronRight, Clock, Copy, Search } from "lucide-react";
 import {
   RULE_BY_KEY,
@@ -73,26 +73,24 @@ export function AgencyRulesPanel({
     if (!agencyId && agencies[0]) setAgencyId(agencies[0].id);
   }, [agencies, agencyId]);
 
-  const request = useRef(0);
-  const load = useCallback(() => {
+  const [revision, setRevision] = useState(0);
+  const reload = () => setRevision((value) => value + 1);
+  useEffect(() => {
     if (!agencyId) return;
-    const mine = ++request.current;
+    let current = true;
     setError("");
     Promise.all([store.effectiveRules(agencyId), store.history(agencyId)]).then(
       ([effective, history]) => {
-        if (mine === request.current) setLoaded({ agencyId, effective, history });
+        if (current) setLoaded({ agencyId, effective, history });
       },
       (err) => {
-        if (mine !== request.current) return;
+        if (!current) return;
         setLoaded(null);
         setError(err instanceof Error ? err.message : "Could not load settings.");
       },
     );
-  }, [agencyId, store]);
-  useEffect(() => {
-    load();
-    return () => { request.current += 1; };
-  }, [load]);
+    return () => { current = false; };
+  }, [agencyId, store, revision]);
 
   const ready = loaded?.agencyId === agencyId ? loaded : null;
   const effective = useMemo(() => ready?.effective ?? [], [ready]);
@@ -118,7 +116,7 @@ export function AgencyRulesPanel({
   const count = (next: RuleShow) => filterRules({ query: "", category: "all", show: next, effective, scheduled }).length;
   const shown = filterRules({ query, category, show, effective, scheduled });
   const searching = query.trim() !== "";
-  const saved = (message: string) => { onSaved?.(message); load(); };
+  const saved = (message: string) => { reload(); onSaved?.(message); };
   const openDef = openKey ? RULE_BY_KEY.get(openKey) : undefined;
   const filters: [RuleShow, string][] = [
     ["all", "All"],
@@ -180,7 +178,7 @@ export function AgencyRulesPanel({
       </div>
       {error && (
         <p className="inline-error" role="alert">
-          {error} <button className="button" type="button" onClick={load}>Try again</button>
+          {error} <button className="button" type="button" onClick={reload}>Try again</button>
         </p>
       )}
       {!ready && !error && <p aria-live="polite">Loading settings…</p>}
