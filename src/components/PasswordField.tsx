@@ -12,7 +12,7 @@ import {
  * person typing may reveal their own entry with the eye toggle, but a
  * password is never rendered in plain text just because a form happens
  * to hold it. Used for every temporary-password entry (agency setup,
- * platform agency creation, staff account creation) and sign-in, so a
+ * platform agency creation), employee activation, and sign-in, so a
  * credential being handed to someone else is not left readable on
  * screen while the rest of the form is filled in.
  *

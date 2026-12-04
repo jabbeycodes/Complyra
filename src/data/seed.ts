@@ -91,6 +91,12 @@ export function emailFor(name: string) {
 }
 
 export interface LocalDatabase {
+  demoEmployeeInvitations?: Record<string, {
+    id: string;
+    inviterId: string;
+    expiresAt: number;
+    input: Omit<import("./types").InviteMemberInput, "tempPassword">;
+  }>;
   consentPackets?: import('./consentPackets').ConsentPacket[];
   consentPacketTokens?: Record<string, { hash:string; expiresAt:string }>;
   consentPacketEvidence?: Record<string, import('./consentPackets').PacketEvidence>;

@@ -48,6 +48,7 @@ export default function PublicCandidateIntake({ token }: { token: string }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [logo, setLogo] = useState<string | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -58,11 +59,28 @@ export default function PublicCandidateIntake({ token }: { token: string }) {
     return () => { mounted = false; };
   }, [token]);
 
+  useEffect(() => {
+    if (!intake) return;
+    const url = import.meta.env.VITE_SUPABASE_URL;
+    const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
+    if (!url || !key) return;
+    const controller = new AbortController();
+    fetch(`${url}/functions/v1/candidate-branding`, {
+      method: "POST", headers: { "Content-Type": "application/json", apikey: key },
+      referrerPolicy: "no-referrer", body: JSON.stringify({ token }), signal: controller.signal,
+    }).then((response) => response.ok ? response.json() : null)
+      .then((data) => {
+        if (typeof data?.logo === "string" && /^data:image\/(png|jpeg);base64,/.test(data.logo)) setLogo(data.logo);
+      }).catch(() => undefined);
+    return () => controller.abort();
+  }, [intake, token]);
+
   const heading = intake
     ? intake.followUp ? `Send documents to ${intake.agency}` : `Apply to ${intake.agency}`
     : "Candidate application";
   return (
     <main className="candidate-intake candidate-intake-public">
+      {logo && <img className="candidate-agency-logo" src={logo} alt="" />}
       <h1>{heading}</h1>
       {error && <p role="alert">{error}</p>}
       {submitted ? <p role="status">{intake?.followUp ? "Your documents were submitted." : "Your application was submitted."} This link is now closed.</p> : intake ? (
@@ -81,13 +99,19 @@ export default function PublicCandidateIntake({ token }: { token: string }) {
             setBusy(false);
           }
         }}>
-          <p>Enter only the requested information. Keep Social Security and government ID numbers out of this form.</p>
+          {!intake.followUp && <p>Enter only the requested information. Keep Social Security and government ID numbers out of this form.</p>}
           {intakeFields.some((field) => "upload" in field && ["required", "optional"].includes(intake.fields[field.key] ?? "hidden")) &&
             <p>Upload PDFs totaling 2 MB or less.</p>}
           {intakeFields.map((field) => {
             const mode = intake.fields[field.key];
             if (!mode || mode === "hidden") return null;
             const required = mode === "required";
+            if (field.key === "consent") return <div key={field.key}>
+              <p style={{ whiteSpace: "pre-wrap" }}>{intake.consentText}</p>
+              <label className="candidate-intake-check">
+                <input type="checkbox" name={field.key} value="accepted" required={required} /> I agree to the consent above.
+              </label>
+            </div>;
             if (field.key === "declaration") {
               return <label key={field.key} className="candidate-intake-check">
                 <input type="checkbox" name={field.key} value="accepted" required={required} /> {field.label}

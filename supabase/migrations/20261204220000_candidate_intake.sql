@@ -6,6 +6,7 @@ create table private.candidate_intake_links (
   agency_id uuid not null references public.agencies on delete cascade,
   token_hash bytea not null unique,
   configuration jsonb not null,
+  consent_text text,
   expires_at timestamptz not null,
   retention_days integer not null check (retention_days between 30 and 365),
   revoked_at timestamptz,
@@ -34,7 +35,7 @@ revoke all on private.candidate_intake_links, private.candidate_applications fro
 create function private.candidate_field_keys() returns text[]
 language sql immutable set search_path = '' as $$
   select array['name','email','phone','address','position','availability','education','employment_history',
-    'emergency_contacts','references','declaration','signature','resume','education_certificate','cpr_certificate'];
+    'emergency_contacts','references','consent','declaration','signature','resume','education_certificate','cpr_certificate'];
 $$;
 
 create function private.can_manage_candidates(p_agency uuid) returns boolean
@@ -54,6 +55,7 @@ declare
   application private.candidate_applications;
   token text;
   config jsonb := p_payload->'fields';
+  consent text := nullif(btrim(p_payload->>'consent_text'), '');
   days integer;
   retention integer;
   document_key text;
@@ -86,9 +88,13 @@ begin
       or (config->>'signature' = 'required' and config->>'declaration' <> 'required') then
       raise exception 'Check field configuration, signature settings, and expiration.';
     end if;
+    if coalesce(config->>'consent', 'hidden') <> 'hidden' and (consent is null or length(consent) > 4000) then
+      raise exception 'Enter the consent text when consent is shown.';
+    end if;
     token := encode(extensions.gen_random_bytes(32), 'hex');
-    insert into private.candidate_intake_links (agency_id, token_hash, configuration, expires_at, retention_days)
-      values (p_agency, extensions.digest(token, 'sha256'), config, now() + make_interval(days => days), retention)
+    insert into private.candidate_intake_links (agency_id, token_hash, configuration, consent_text, expires_at, retention_days)
+      values (p_agency, extensions.digest(token, 'sha256'), config,
+        case when coalesce(config->>'consent', 'hidden') <> 'hidden' then consent end, now() + make_interval(days => days), retention)
       returning * into link;
   else
     select * into link from private.candidate_intake_links where id = p_id and agency_id = p_agency for update;
@@ -108,11 +114,15 @@ begin
         update private.candidate_intake_links set revoked_at = now()
           where application_id = application.id and revoked_at is null and submitted_at is null;
       elsif p_action = 'request_documents' then
-        if application.status not in ('submitted', 'review', 'additional_info')
+        if application.status not in ('submitted', 'review', 'additional_info', 'hired')
           or jsonb_typeof(config) is distinct from 'object'
           or config = '{}'
-          or exists (select 1 from jsonb_each_text(config) where key not in ('resume','education_certificate','cpr_certificate')
-            or value is distinct from 'required') then
+          or exists (select 1 from jsonb_each_text(config)
+            where value is null or value not in ('required', 'optional')
+              or (key not in ('resume','education_certificate','cpr_certificate') and not (
+                application.status = 'hired' and private.has_permission(p_agency, 'certificates.manage')
+                and key in ('identity_document','social_security_document','drivers_license','other_document')
+              ))) then
           raise exception 'Select documents to request for an open application.';
         end if;
         update private.candidate_intake_links set revoked_at = now()
@@ -122,9 +132,15 @@ begin
           values (p_agency, extensions.digest(token, 'sha256'), config,
             least(now() + interval '7 days', link.submitted_at + make_interval(days => link.retention_days)),
             link.retention_days, application.id);
-        update private.candidate_applications set status = 'additional_info', updated_at = now() where id = link.id;
+        update private.candidate_applications set
+          status = case when status = 'hired' then status else 'additional_info' end, updated_at = now()
+          where id = link.id;
       elsif p_action = 'download' then
         document_key := p_payload->>'key';
+        if document_key in ('identity_document','social_security_document','drivers_license','other_document')
+          and not private.has_permission(p_agency, 'certificates.manage') then
+          raise exception 'Candidate document unavailable.' using errcode = '42501';
+        end if;
         select decrypted_secret into secret from vault.decrypted_secrets where id = application.upload_key_id;
         if secret is null or document_key is null or not (application.uploads ? document_key) then
           raise exception 'Candidate document unavailable.';
@@ -146,7 +162,7 @@ begin
     return jsonb_build_object('base64', encoded);
   end if;
   if p_action = 'detail' then
-    return jsonb_build_object('answers', application.answers, 'notes', application.notes, 'status', application.status,
+    return jsonb_build_object('answers', application.answers, 'consent_text', link.consent_text, 'notes', application.notes, 'status', application.status,
       'documents', (select coalesce(jsonb_agg(key order by key), '[]') from jsonb_object_keys(application.uploads) as keys(key)));
   end if;
   return jsonb_build_object('id', link.id, 'token', token);
@@ -181,11 +197,11 @@ begin
   if not found then return null; end if;
   if link.application_id is not null then
     select * into application from private.candidate_applications where id = link.application_id for update;
-    if not found or application.status <> 'additional_info' then return null; end if;
+    if not found or application.status not in ('additional_info','hired') then return null; end if;
   end if;
   if p_answers is null then
     return jsonb_build_object('agency', (select name from public.agencies where id = link.agency_id),
-      'fields', link.configuration, 'followUp', link.application_id is not null);
+      'fields', link.configuration, 'consentText', link.consent_text, 'followUp', link.application_id is not null);
   end if;
   if jsonb_typeof(p_answers) <> 'object' or octet_length(p_answers::text) > 2900000 then
     raise exception 'Application is too large or invalid.';
@@ -201,7 +217,8 @@ begin
       raise exception 'Enter valid field values.';
     end if;
     answer := nullif(btrim(p_answers->>field.key), '');
-    if field.key in ('resume', 'education_certificate', 'cpr_certificate') and answer is not null then
+    if field.key in ('resume', 'education_certificate', 'cpr_certificate', 'identity_document',
+       'social_security_document', 'drivers_license', 'other_document') and answer is not null then
       if length(answer) > 2796204 or answer !~ '^[A-Za-z0-9+/]+={0,2}$' then
         raise exception 'Upload a PDF within the application size limit.';
       end if;
@@ -224,8 +241,8 @@ begin
     if field.key = 'email' and answer is not null and (length(answer) > 254 or answer !~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$') then
       raise exception 'Enter a valid email address.';
     end if;
-    if field.key = 'declaration' and answer is not null and answer <> 'accepted' then
-      raise exception 'Check the declaration.';
+    if field.key in ('declaration', 'consent') and answer is not null and answer <> 'accepted' then
+      raise exception 'Check the consent and declaration selections.';
     end if;
     if answer is not null then
       clean_answers := clean_answers || jsonb_build_object(field.key, answer);
@@ -242,7 +259,7 @@ begin
   else
     update private.candidate_applications
       set uploads = application.uploads || incoming_uploads, upload_key_id = upload_key,
-        status = 'review', updated_at = now()
+        status = case when application.status = 'hired' then 'hired' else 'review' end, updated_at = now()
       where id = application.id;
   end if;
   insert into public.audit_events (agency_id, action, target_type, target_id, metadata)
@@ -297,3 +314,17 @@ begin
   end if;
 end;
 $$;
+
+-- Branding is resolved from the verified link. The storage path stays on the server.
+create function public.candidate_intake_logo(p_token text) returns text
+language sql stable security definer set search_path = '' as $$
+  select b.logo_path from private.candidate_intake_links l
+  join public.agency_branding b on b.agency_id = l.agency_id
+  where p_token ~ '^[0-9a-f]{64}$' and l.token_hash = extensions.digest(p_token, 'sha256')
+    and l.revoked_at is null and l.submitted_at is null and l.expires_at > now()
+    and (l.application_id is null or exists (
+      select 1 from private.candidate_applications a where a.id = l.application_id and a.status in ('additional_info','hired')
+    ));
+$$;
+revoke all on function public.candidate_intake_logo(text) from public, anon, authenticated;
+grant execute on function public.candidate_intake_logo(text) to service_role;

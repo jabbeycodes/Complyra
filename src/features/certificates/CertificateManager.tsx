@@ -290,15 +290,17 @@ export default function CertificateManager() {
   );
 }
 
-function CertificateForm({
+export function CertificateForm({
   staffName,
   userId,
+  initialFile,
   editing,
   onClose,
   onSaved,
 }: {
   staffName: string;
   userId: string;
+  initialFile?: File;
   editing: StaffCertificate | null;
   onClose: () => void;
   onSaved: () => Promise<void>;
@@ -311,12 +313,12 @@ function CertificateForm({
       : "",
   );
   const [issuedOn, setIssuedOn] = useState(
-    editing?.issuedOn ?? todayIso().slice(0, 4) + "-01-01",
+    editing?.issuedOn ?? (initialFile ? "" : todayIso().slice(0, 4) + "-01-01"),
   );
   const [expiresOn, setExpiresOn] = useState(
-    editing?.expiresOn ?? todayIso().slice(0, 4) + "-12-31",
+    editing?.expiresOn ?? (initialFile ? "" : todayIso().slice(0, 4) + "-12-31"),
   );
-  const [file, setFile] = useState<File | null>(null);
+  const [file, setFile] = useState<File | null>(initialFile ?? null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -416,6 +418,7 @@ function CertificateForm({
             />
           </label>
         </div>
+        {initialFile && <p className="form-help">{initialFile.name} is attached.</p>}
         {!editing && (
           <label className="form-label">
             Certificate scan (optional — PDF or image, up to 10 MB)
