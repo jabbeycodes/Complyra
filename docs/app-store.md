@@ -11,8 +11,8 @@ Complyrer ships to iPhone and iPad as the **same Vite + React app inside a Capac
 | # | Gap | Why Apple cares | Status | Who |
 |---|---|---|---|---|
 | 1 | **In-app account deletion** | Guideline 5.1.1(v): an app that lets people create an account must let them start deleting it inside the app. The login screen has **Set up an agency**, which creates an account. Before this branch, deletion was only "ask your administrator or email privacy@complyrer.com". | **Built on this branch**: Settings → Your account → Delete my account, finished by the operator within 30 days (§2) | Done; operator removes the account by hand |
-| 2 | **Reviewer demo account on the hosted backend** | Guideline 2.1: App Review must be able to sign in. Store builds hide the Evergreen demo button (see §5), so the reviewer needs a provider code, username and password in the review notes, pointing at fictional data on the hosted Supabase project. | Not done | Josh |
-| 3 | **Third-party AI disclosure** | Guideline 5.1.2(i) (Nov 2025): the app must say clearly when personal data goes to a third-party AI and get explicit permission first. PCSP extraction sends documents to Gemini through Google Vertex AI. The agency-level switch `ai_processing_enabled` (default off) is the permission; the privacy policy does not yet name Google or AI processing. | Policy text missing | Josh (legal wording) |
+| 2 | **Reviewer demo account on the hosted backend** | Guideline 2.1: App Review must be able to sign in. Store builds hide the Evergreen demo button (see §5), so the reviewer needs a provider code, username and password in the review notes, pointing at fictional data on the hosted Supabase project. | **Script ready on this branch**: `npm run seed:app-review` makes an `app.reviewer` administrator in Evergreen with a password you choose (§4a) | Josh runs it |
+| 3 | **Third-party AI disclosure** | Guideline 5.1.2(i) (Nov 2025): the app must say clearly when personal data goes to a third-party AI and get explicit permission first. PCSP extraction sends documents to Gemini through Google Vertex AI. The agency-level switch `ai_processing_enabled` (default off) is the permission; before this branch the privacy policy did not name Google or AI processing. | **Drafted on this branch**: the policy now lists Google Cloud (Vertex AI), what is sent, when, and that it is off by default | Josh confirms the wording |
 | 4 | **Files and printing inside the app** | Downloads used `<a download>` and printing used a hidden iframe. Neither works in the iOS WebView, so every PDF and CSV export would silently do nothing, which reads as a broken app (2.1). | **Fixed on this branch**: exports open the iOS share sheet (Save to Files, Print, Mail, AirDrop) | Done, verify on device |
 | 5 | **Shared demo password on the login screen** | docs/mobile.md: production builds must not show the Evergreen password. | **Fixed on this branch**: hidden in store builds, unchanged on the website | Done |
 | 6 | **Legal links in the app** | `/privacy`, `/terms`, `/security` are relative and are not in the app bundle, so in the app they bounced back to login. Apple requires a working privacy policy link in the app. | **Fixed on this branch**: absolute https://complyrer.com links in store builds | Done, confirm the pages are live |
@@ -93,6 +93,20 @@ You already have an Apple Developer account, so enrollment is done. What's left 
 9. **Product → Archive → Distribute → App Store Connect**, then test through **TestFlight** on a real iPhone before submitting. Internal testers (people on your App Store Connect team) need no Beta App Review.
 10. **App Privacy, age rating, review notes and screenshots** in the app record (§6 and §7), then **Add for Review**. That last press is the submission.
 
+### 4a. The App Review sign-in
+
+Apple's reviewer needs a working login (Guideline 2.1). On a computer with the repo and the hosted project's service role key:
+
+```sh
+npm install
+SUPABASE_URL=https://<your-project>.supabase.co \
+SUPABASE_SERVICE_ROLE_KEY=<service role key> \
+APP_REVIEW_PASSWORD='<a new password, 12+ characters>' \
+npm run seed:app-review
+```
+
+It creates (or resets) `app.reviewer` as an administrator in the fictional **Evergreen Care** agency (provider code `EVERGREEN-MO`) and prints the provider code and username, never the password. If Evergreen isn't on the hosted project yet, run `npm run seed:evergreen` first. Then sign in once on secure.complyrer.com with that login to check it, and put the three values in the review notes (§6). Use a password you don't use anywhere else, and keep it out of the repo.
+
 ---
 
 ## 5. What this branch changes
@@ -103,6 +117,8 @@ You already have an Apple Developer account, so enrollment is done. What's left 
 - `src/auth/LoginScreen.tsx`: demo button and demo password hidden in store builds; legal links absolute there.
 - `package.json`: adds `@capacitor/filesystem` and `@capacitor/share` (8.x, matching core).
 - `.gitignore`: ignores `*.p8` App Store Connect keys.
+- `scripts/create-app-review-user.ts` (`npm run seed:app-review`): the App Review sign-in (§4a).
+- `scripts/write-marketing-legal.mjs` + `marketing/privacy/index.html`: the privacy policy names Google Cloud (Vertex AI) for AI document reading and the in-app deletion path.
 - Account deletion (§2): `src/data/accountDeletion.ts`, the four API methods in `localApi.ts` and `hostedApi.ts`, `src/features/settings/AccountDeletion.tsx`, `src/features/operator/DeletionRequests.tsx`, the migration and its database test.
 
 ---
@@ -147,7 +163,7 @@ Spelling: the README and films use **Complyrer**; the homepage title uses **Comp
 ### Review notes template
 
 > Complyrer is a compliance workspace for care agencies. Accounts are created by an agency administrator. Use this fictional agency:
-> Provider code: [CODE] · Username: [USERNAME] · Password: [PASSWORD]
+> Provider code: EVERGREEN-MO · Username: app.reviewer · Password: [the one you set in §4a]
 > All data in this agency is fictional. To try exports, open an acknowledgment packet and tap Export acknowledgment sheet; the iOS share sheet opens. Account deletion: Settings → Your account → Delete my account. Because Complyrer holds records that care agencies must keep by law, the request goes to our team, who complete it within 30 days.
 
 ---
