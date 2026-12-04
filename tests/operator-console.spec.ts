@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "./fixtures";
+import { RULE_CATALOG } from "../src/data/rules";
 
 async function signIn(page: Page, code: string, user: string) {
   await page.goto("/");
@@ -80,7 +81,7 @@ test("settings: search, filter, schedule a change and cancel it", async ({ page 
   await expect(page.locator(".rule-row")).toHaveCount(1);
   await page.getByLabel("Find a setting").fill("zzz");
   await page.getByRole("button", { name: "Show all settings" }).click();
-  await expect(page.locator(".rule-row")).toHaveCount(29);
+  await expect(page.locator(".rule-row")).toHaveCount(RULE_CATALOG.length);
   await page.getByRole("button", { name: /^Delegations expire/ }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("On", { exact: true }).check();
