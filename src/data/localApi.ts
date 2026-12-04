@@ -7,6 +7,15 @@ import { recheckQaItemForScoring } from "./qaAudit";
 import type { Activity, Plan, Requirement } from "../domain";
 import { addMarMonthHistory, SHOWCASE_REVISION } from "./demoShowcase";
 import { AGENCY_ID, createEvergreenSeed, type LocalDatabase } from "./seed";
+import { assertChartPdf } from "./documentLimits";
+import {
+  AI_CONFIRM_REQUIRED,
+  DEFAULT_AI_MODEL,
+  validateAiModel,
+  type AiConnectionCheck,
+  type OperatorAgencyAiInput,
+  type OperatorAiSetup,
+} from "./operatorAi";
 import type {
   LocalAgencyAiSettings,
   LocalDocumentAuditEntry,
@@ -197,6 +206,7 @@ import {
 import { generateTempPassword } from "./agencyCode";
 import { assignedSiteIds, canAccessSite, isAgencyWideViewer } from "./dashboard";
 import { trainingRosterEntries } from "./trainingRosterScope";
+import type { ReadinessRecord, ReadinessSources } from "./readinessEvidence";
 import {
   canActAtSite,
   canReadIndividual,
@@ -1358,6 +1368,8 @@ export interface ComplyraApi {
   certificateFileUrl(id: string): Promise<string>;
   // ===== AUDIT-READINESS API (corrective actions) =====
   /** List the agency's corrective actions (any agency member may read). */
+  /** Records behind the DMH readiness checks, limited to the viewer's homes (audit.read). */
+  getReadinessSources(): Promise<ReadinessSources>;
   listCorrectiveActions(input?: {
     status?: "open" | "in_progress" | "resolved" | "overdue";
     assignedToUserId?: string;
@@ -2006,6 +2018,14 @@ export interface ComplyraApi {
   rejectDocumentUpload(uploadId: string, reason?: string): Promise<void>;
   /** Per-agency AI settings read (any agency member; carries no secrets). */
   getAgencyAiSettings(): Promise<LocalAgencyAiSettings>;
+  /** Operator only: the platform AI connection and every agency's AI switch. */
+  operatorAiSetup(): Promise<import("./operatorAi").OperatorAiSetup>;
+  /** Operator only: the model agencies use unless they have their own. */
+  operatorSetPlatformAi(defaultModel: string): Promise<void>;
+  /** Operator only: turn AI on or off for an agency and choose its model. */
+  operatorSetAgencyAi(input: import("./operatorAi").OperatorAgencyAiInput): Promise<void>;
+  /** Operator only: a one-word test call to the AI service. */
+  operatorCheckAiConnection(): Promise<import("./operatorAi").AiConnectionCheck>;
   /** Set the AI enabled flag + model only (roles.manage; no credential is ever stored). */
   setAgencyAiSettings(input: {
     enabled: boolean;
@@ -2489,6 +2509,31 @@ function assertMessaging(session: SessionUser) {
   if (!canUseMessaging(session)) {
     throw new Error("You do not have permission to do that.");
   }
+}
+
+function assertAiOperator(store: MemoryStore) {
+  const session = assertSession(store);
+  if (!session.platformAdmin) throw new Error("Only the Complyrer operator can manage AI settings.");
+  return session;
+}
+
+function localDefaultAiModel(db: LocalDatabase) {
+  return db.platformAiSettings?.defaultModel ?? DEFAULT_AI_MODEL;
+}
+
+function recordAiChange(
+  store: MemoryStore,
+  actor: string,
+  agencyId: string | null,
+  change: Record<string, unknown>,
+) {
+  (store.db.aiSettingsChanges ??= []).push({
+    id: crypto.randomUUID(),
+    agencyId,
+    actor,
+    change,
+    at: new Date().toISOString(),
+  });
 }
 
 function assertPlatformOperator(session: SessionUser) {
@@ -5354,9 +5399,7 @@ export class LocalApi implements ComplyraApi {
   async uploadDocument(input: UploadDocumentInput) {
     const session = assertSession(this.store);
     assertCan(session, "documents.upload");
-    if (!input.file.name.toLowerCase().endsWith(".pdf") || input.file.size > 10 * 1024 * 1024) {
-      throw new Error("Choose a PDF smaller than 10 MB.");
-    }
+    assertChartPdf(input.file);
     const individual = this.store.db.individuals.find((p) => p.id === input.individualId);
     if (!individual) throw new Error("Individual not found.");
     accessibleIndividual(this.store, session, individual.id);
@@ -9149,6 +9192,10 @@ export class LocalApi implements ComplyraApi {
     if (!canCreateIndividual(session.roleKey)) {
       throw new Error("Only a PM, nurse, or house manager can add an individual.");
     }
+    if (input.file) {
+      assertCan(session, "documents.upload");
+      assertChartPdf(input.file);
+    }
     const fullName = input.fullName.trim();
     if (!fullName) throw new Error("Enter the individual’s legal name.");
     assertCalendarDate(input.dateOfBirth, "Enter a valid date of birth.");
@@ -9172,7 +9219,7 @@ export class LocalApi implements ComplyraApi {
           row.fullName.toLowerCase() === fullName.toLowerCase(),
       )
     ) {
-      throw new Error("An Individual with that name is already on the roster.");
+      throw new Error("An Individual with that name is already on the roster. To add their PCSP, use “File for an existing Individual” in Intake.");
     }
     const enrolledOn = input.enrolledOn?.trim() || todayIso();
     assertCalendarDate(enrolledOn, "Enter a valid enrollment date.");
@@ -9210,20 +9257,27 @@ export class LocalApi implements ComplyraApi {
     ensureTrainingChecklists(this.store);
     await persistMeta(this.store);
     if (input.file) {
-      await this.uploadDocument({
-        individualId: person.id,
-        file: input.file,
-        title: `${fullName} · PCSP`,
-        kind: "pcsp",
-        pageCount: input.pageCount || 1,
-        effectiveOn: input.effectiveOn || centralTodayIso(),
-        requirementTitle: `Acknowledge PCSP for ${fullName}`,
-        category: "PCSP acknowledgments",
-        ownerUserId: session.userId,
-        dueOn: input.effectiveOn || centralTodayIso(),
-        frequency: "On plan update",
-        sourcePage: 1,
-      });
+      try {
+        await this.uploadDocument({
+          individualId: person.id,
+          file: input.file,
+          title: `${fullName} · PCSP`,
+          kind: "pcsp",
+          pageCount: input.pageCount || 1,
+          effectiveOn: input.effectiveOn || centralTodayIso(),
+          requirementTitle: `Acknowledge PCSP for ${fullName}`,
+          category: "PCSP acknowledgments",
+          ownerUserId: session.userId,
+          dueOn: input.effectiveOn || centralTodayIso(),
+          frequency: "On plan update",
+          sourcePage: 1,
+        });
+      } catch (error) {
+        throw new Error(
+          `Individual added, but PCSP filing did not finish. Check the chart, then use “File for an existing Individual” in Intake if the PCSP is missing. ${(error as Error).message}`,
+          { cause: error },
+        );
+      }
     }
     return { id: person.id, name: fullName };
   }
@@ -10900,6 +10954,75 @@ export class LocalApi implements ComplyraApi {
       (row) => row.id === userId && row.homeAgencyId === session.agencyId,
     );
     return profile?.fullName ?? null;
+  }
+
+  /** Mirrors public.readiness_evidence. */
+  async getReadinessSources(): Promise<ReadinessSources> {
+    const session = assertSession(this.store);
+    assertCan(session, "audit.read");
+    const db = this.store.db;
+    const today = centralTodayIso();
+    const canCerts =
+      hasPermission(session, "hr.view_staff") ||
+      hasPermission(session, "certificates.manage") ||
+      canReadAsAuditor(session);
+    const canTrainings = canViewTrainingRoster(session);
+    const canEvents = canViewGerReports(session);
+    const memberships = db.memberships.filter(
+      (row) =>
+        row.agencyId === session.agencyId &&
+        row.roleKey !== "auditor" &&
+        (!row.expiresOn || row.expiresOn >= today),
+    );
+    const staff = !canCerts && !canTrainings ? [] : trainingRosterEntries({
+      session,
+      memberships,
+      assignments: db.assignments.filter((row) => row.agencyId === session.agencyId),
+      individualSiteById: new Map(db.individuals.map((row) => [row.id, row.siteId])),
+      today,
+    }).flatMap(({ userId }) => {
+      const profile = db.profiles.find((row) => row.id === userId);
+      const member = memberships.find((row) => row.userId === userId);
+      return profile && member
+        ? [{ userId, name: profile.fullName, roleKey: member.roleKey }]
+        : [];
+    });
+    const ids = new Set(staff.map((row) => row.userId));
+    // Loaded on demand: the HR store is large and only Audit Me needs it here.
+    const { createHrStore } = await import("./hrStore");
+    const requirements = (
+      await createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey }).listReadinessRequirements()
+    ).flatMap((row) =>
+      row.dmhRequirementId
+        ? [{ id: row.id, label: row.label, kind: row.kind, key: row.key, recordKeys: row.dmhRecordKeys ?? [], dmhRequirementId: row.dmhRequirementId, dueEveryDays: row.dueEveryDays, requiredRoleKeys: row.requiredRoleKeys }]
+        : [],
+    );
+    const certificates: ReadinessRecord[] = !canCerts ? [] : this.certificatesOf()
+      .filter((row) => row.agencyId === session.agencyId && ids.has(row.userId))
+      .map((row) => ({ userId: row.userId, recordKey: row.certName, recordedOn: row.issuedOn, expiresOn: row.expiresOn }));
+    const trainings: ReadinessRecord[] = !canTrainings ? [] : this.p2Collections().trainingRequirements
+      .filter((row) => row.agencyId === session.agencyId && ids.has(row.userId) && row.status !== "waived_na")
+      .flatMap((row) => {
+        const signoff = this.p2SignoffFor(row.id);
+        return signoff && !signoff.na
+          ? [{ userId: row.userId, recordKey: row.topicId, recordedOn: signoff.signedOn, expiresOn: signoff.nextDueOn }]
+          : [];
+      });
+    return {
+      staff,
+      requirements,
+      certificates: { state: canCerts ? "ok" : "not_permitted", records: certificates },
+      trainings: { state: canTrainings ? "ok" : "not_permitted", records: trainings },
+      eventReports: {
+        state: canEvents ? "ok" : "not_permitted",
+        count: !canEvents ? 0 : this.gerReportsOf().filter(
+          (row) =>
+            row.agencyId === session.agencyId &&
+            (row.status === "submitted" || row.status === "approved") &&
+            canAccessSite(session, row.siteId),
+        ).length,
+      },
+    };
   }
 
   async listCorrectiveActions(input?: {
@@ -17626,7 +17749,11 @@ export class LocalApi implements ComplyraApi {
     const existing = db.agencyAiSettings.find(
       (s) => s.agencyId === session.agencyId,
     );
-    if (existing) return existing;
+    if (existing) {
+      return existing.customModel === undefined
+        ? existing
+        : { ...existing, model: existing.customModel ?? localDefaultAiModel(db) };
+    }
     const row: LocalAgencyAiSettings = {
       agencyId: session.agencyId,
       aiProcessingEnabled: false,
@@ -17636,6 +17763,103 @@ export class LocalApi implements ComplyraApi {
     };
     db.agencyAiSettings.push(row);
     return row;
+  }
+
+  async operatorAiSetup(): Promise<OperatorAiSetup> {
+    assertAiOperator(this.store);
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    const defaultModel = localDefaultAiModel(db);
+    const nameOf = (id: string | null | undefined) =>
+      id ? db.profiles.find((p) => p.id === id)?.fullName ?? null : null;
+    return {
+      platform: {
+        defaultModel,
+        lastCheckAt: null,
+        lastCheckOk: null,
+        lastCheckModel: null,
+        lastCheckError: null,
+        vertexProjectId: null,
+        vertexLocation: null,
+      },
+      agencies: [...db.agencies]
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((agency) => {
+          const row = db.agencyAiSettings.find((s) => s.agencyId === agency.id);
+          const model = row?.customModel ?? null;
+          return {
+            agencyId: agency.id,
+            name: agency.name,
+            agencyCode: agency.agencyCode,
+            enabled: Boolean(row?.aiProcessingEnabled),
+            model,
+            effectiveModel: model ?? defaultModel,
+            authorizationConfirmedAt: row?.authorizationConfirmedAt ?? null,
+            authorizationConfirmedByName: nameOf(row?.authorizationConfirmedBy),
+            updatedAt: row?.updatedAt ?? null,
+            updatedByName: nameOf(row?.updatedBy),
+          };
+        }),
+    };
+  }
+
+  async operatorSetPlatformAi(defaultModel: string): Promise<void> {
+    const session = assertAiOperator(this.store);
+    const model = validateAiModel(defaultModel);
+    if (!model) throw new Error("Enter the default model.");
+    const db = this.store.db;
+    const from = localDefaultAiModel(db);
+    db.platformAiSettings = { defaultModel: model };
+    recordAiChange(this.store, session.userId, null, { default_model: { from, to: model } });
+    await persistMeta(this.store);
+  }
+
+  async operatorSetAgencyAi(input: OperatorAgencyAiInput): Promise<void> {
+    const session = assertAiOperator(this.store);
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    if (!db.agencies.some((a) => a.id === input.agencyId)) throw new Error("Agency not found.");
+    const model = validateAiModel(input.model);
+    let row = db.agencyAiSettings.find((s) => s.agencyId === input.agencyId);
+    const wasEnabled = Boolean(row?.aiProcessingEnabled);
+    const turningOn = input.enabled && !wasEnabled;
+    if (turningOn && !input.authorizationConfirmed) throw new Error(AI_CONFIRM_REQUIRED);
+    if (!row) {
+      row = {
+        agencyId: input.agencyId,
+        aiProcessingEnabled: false,
+        model: localDefaultAiModel(db),
+        serviceAccountVerifiedAt: null,
+        vertexProjectId: null,
+      };
+      db.agencyAiSettings.push(row);
+    }
+    const fromModel = row.customModel ?? null;
+    const now = new Date().toISOString();
+    row.aiProcessingEnabled = input.enabled;
+    row.customModel = model;
+    row.model = model ?? localDefaultAiModel(db);
+    row.updatedAt = now;
+    row.updatedBy = session.userId;
+    if (turningOn) {
+      row.authorizationConfirmedAt = now;
+      row.authorizationConfirmedBy = session.userId;
+    }
+    recordAiChange(this.store, session.userId, input.agencyId, {
+      enabled: { from: wasEnabled, to: input.enabled },
+      model: { from: fromModel, to: model },
+      authorization_confirmed: turningOn,
+    });
+    await persistMeta(this.store);
+  }
+
+  async operatorCheckAiConnection(): Promise<AiConnectionCheck> {
+    assertAiOperator(this.store);
+    // The local demo has no service account and never pretends to reach Google.
+    return {
+      ok: false,
+      error: "This is the local demo: no Google Cloud service account is connected. Check the connection on the hosted app.",
+    };
   }
 
   async setAgencyAiSettings(input: {

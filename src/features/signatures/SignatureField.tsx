@@ -35,6 +35,7 @@ interface BaseFieldProps {
   /** Compact rendering for table cells. */
   compact?: boolean;
   onSigned?: () => void;
+  formatSignError?: (message: string) => string;
 }
 
 /**
@@ -59,6 +60,7 @@ function BaseSignatureField({
   legacySigned,
   compact,
   onSigned,
+  formatSignError,
 }: BaseFieldProps & { kind: "signature" | "initials" }) {
   const { api, session, refresh } = useData();
   const [loading, setLoading] = useState(true);
@@ -120,7 +122,8 @@ function BaseSignatureField({
         // onVerified so the user never loses their place.
         setReauthOpen(true);
       } else {
-        setError((err as Error).message);
+        const message = (err as Error).message;
+        setError(formatSignError?.(message) ?? message);
       }
     } finally {
       setBusy(false);

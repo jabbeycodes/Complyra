@@ -1,0 +1,23 @@
+/* New program site, opened from the Add Individual form's site list. */
+.inline-new-site {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-inline);
+}
+.inline-new-site legend {
+  padding: 0 4px;
+}
+.inline-new-site-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.inline-new-site-actions .button {
+  min-height: 44px;
+}

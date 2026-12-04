@@ -1,0 +1,283 @@
+/**
+ * The sweep itself, kept free of Deno and jsr imports so the unit suite can
+ * drive it with a stub client. index.ts handles the request and auth.
+ */
+import { zonedWallTimeMs } from "../../../src/data/dueItems.ts";
+import { AGENCY_TIME_ZONE, agencyClock, noticesForAgency, prnNoticeKeys, unmarkedDoseRefreshes } from "../../../src/data/operatingReminders.ts";
+import { operatingRulesFrom, type EffectiveRule } from "../../../src/data/rules.ts";
+
+// Only the calls the sweep makes; supabase-js's client satisfies it.
+// deno-lint-ignore no-explicit-any
+export type SweepClient = { from: (table: string) => any; rpc: (name: string, args?: Record<string, unknown>) => any };
+type SupabaseClient = SweepClient;
+
+async function rulesFor(admin: SupabaseClient, agencyId: string) {
+  const { data, error } = await admin.rpc("effective_rules", {
+    p_agency_id: agencyId,
+    p_site_id: null,
+  });
+  if (error || !data) return operatingRulesFrom(null);
+  return operatingRulesFrom(
+    (data as Array<Record<string, unknown>>).map(
+      (row): EffectiveRule => ({
+        key: String(row.key),
+        value: row.value as EffectiveRule["value"],
+        lock: (row.lock as EffectiveRule["lock"]) ?? "agency",
+        source: (row.source as EffectiveRule["source"]) ?? "default",
+      }),
+    ),
+  );
+}
+
+export async function sweepAgency(admin: SupabaseClient, agencyId: string) {
+  const now = new Date();
+  const clock = agencyClock(now);
+  const dayStart = new Date(zonedWallTimeMs(clock.yesterday, 0, AGENCY_TIME_ZONE)).toISOString();
+  const dayEnd = new Date(zonedWallTimeMs(clock.yesterday, 36 * 60, AGENCY_TIME_ZONE)).toISOString();
+  // Each request is a round trip: run the ones that do not depend on each
+  // other together, or the cron call gives up before the sweep finishes.
+  const [rules, { data: siteRows, error: siteError }, { data: membershipRows }, { data: peopleRows }, { data: events }] =
+    await Promise.all([
+      rulesFor(admin, agencyId),
+      admin.from("sites").select("id, name").eq("agency_id", agencyId),
+      admin
+        .from("memberships")
+        .select("user_id, role_key, role, site_id, expires_on")
+        .eq("agency_id", agencyId),
+      admin.from("individuals").select("id, full_name, site_id").eq("agency_id", agencyId),
+      admin
+        .from("audit_events")
+        .select("action, target_id, actor_id, created_at")
+        .eq("agency_id", agencyId)
+        .in("action", ["medication.prn", "medication.prn_followup", "medication.prn_effectiveness"])
+        .order("created_at", { ascending: false })
+        .limit(500),
+    ]);
+  if (siteError || !siteRows?.length) return 0;
+  const siteIds = siteRows.map((row: { id: unknown }) => String(row.id));
+  const memberships = (membershipRows ?? []).map((row: Record<string, unknown>) => ({
+    userId: String(row.user_id),
+    role: String(row.role_key ?? row.role ?? ""),
+    siteId: row.site_id ? String(row.site_id) : null,
+    expiresOn: row.expires_on ? String(row.expires_on).slice(0, 10) : null,
+  }));
+  const people = (peopleRows ?? [])
+    .filter((row: Record<string, unknown>) => row.site_id)
+    .map((row: Record<string, unknown>) => ({
+      id: String(row.id),
+      name: String(row.full_name ?? ""),
+      siteId: String(row.site_id),
+    }));
+  const peopleIds = people.map((person: { id: string }) => person.id);
+  const profileIds = [...new Set(memberships.map((row: { userId: string }) => row.userId))];
+  const none = Promise.resolve({ data: [] as Record<string, unknown>[] });
+  const [
+    { data: factRows },
+    { data: profileRows },
+    { data: noteRows },
+    { data: aloneRows },
+    { data: medRows },
+    { data: shiftRows, error: shiftError },
+  ] = await Promise.all([
+    admin.from("site_facts").select("site_id, facts").eq("agency_id", agencyId).in("site_id", siteIds),
+    profileIds.length ? admin.from("profiles").select("id, full_name").in("id", profileIds) : none,
+    peopleIds.length
+      ? admin
+          .from("shift_notes")
+          .select("individual_id, staff_user_id, shift, note_date, hr_shift_id")
+          .eq("agency_id", agencyId)
+          .in("individual_id", peopleIds)
+          .eq("note_date", clock.yesterday)
+          .is("deleted_at", null)
+      : none,
+    peopleIds.length
+      ? admin
+          .from("alone_time_windows")
+          .select("id, agency_id, individual_id, recurrence, weekday, on_date, start_time, end_time, note, created_by, created_by_name, created_at, updated_at, deleted_at")
+          .eq("agency_id", agencyId)
+          .is("deleted_at", null)
+          .in("individual_id", peopleIds)
+      : none,
+    peopleIds.length
+      ? admin
+          .from("medications")
+          .select("id, name, individual_id, kind, strength")
+          .eq("agency_id", agencyId)
+          .in("individual_id", peopleIds)
+      : none,
+    admin
+      .from("hr_shifts")
+      .select("id, site_id, staff_id, starts_at, ends_at")
+      .eq("agency_id", agencyId)
+      .in("site_id", siteIds)
+      .in("status", ["scheduled", "published"])
+      .not("staff_id", "is", null)
+      .lt("starts_at", dayEnd)
+      .gt("ends_at", dayStart),
+  ]);
+  const factsBySite = new Map(
+    (factRows ?? []).map((row: Record<string, unknown>) => [String(row.site_id), row.facts]),
+  );
+  const medIds = (medRows ?? []).map((row: Record<string, unknown>) => String(row.id));
+  const shiftStaffIds = [...new Set((shiftRows ?? []).map((row) => String(row.staff_id)))];
+  const missingStaff = shiftStaffIds.filter((id) => !(profileRows ?? []).some((row) => String(row.id) === id));
+  const [{ data: inventoryRows }, { data: markRows }, { data: extraProfiles }] = await Promise.all([
+    medIds.length
+      ? admin
+          .from("med_inventory")
+          .select("medication_id, dose_times")
+          .eq("agency_id", agencyId)
+          .in("medication_id", medIds)
+      : none,
+    medIds.length
+      ? admin
+          .from("med_dose_marks")
+          .select("medication_id, dose_date, dose_time, status")
+          .eq("agency_id", agencyId)
+          .eq("dose_date", clock.today)
+          .in("medication_id", medIds)
+      : none,
+    missingStaff.length ? admin.from("profiles").select("id, full_name").in("id", missingStaff) : none,
+  ]);
+  const shiftNames = new Map(
+    [...(profileRows ?? []), ...(extraProfiles ?? [])].map((row) => [String(row.id), String(row.full_name ?? "Staff")]),
+  );
+  const scheduledShifts = shiftError
+    ? []
+    : (shiftRows ?? []).map((row) => ({
+        id: String(row.id),
+        siteId: String(row.site_id),
+        staffUserId: String(row.staff_id),
+        staffName: shiftNames.get(String(row.staff_id)) ?? "Staff",
+        startsAt: String(row.starts_at),
+        endsAt: String(row.ends_at),
+      }));
+  const notices = noticesForAgency({
+    now,
+    rules,
+    sites: siteRows.map((row) => ({
+      id: String(row.id),
+      name: String(row.name),
+      facts: factsBySite.get(String(row.id)) ?? {},
+    })),
+    memberships,
+    profiles: (profileRows ?? []).map((row) => ({
+      id: String(row.id),
+      fullName: String(row.full_name ?? ""),
+    })),
+    individuals: people,
+    notes: (noteRows ?? []).map((row) => ({
+      individualId: String(row.individual_id),
+      staffUserId: String(row.staff_user_id ?? ""),
+      shift: String(row.shift ?? ""),
+      noteDate: String(row.note_date ?? ""),
+      hrShiftId: row.hr_shift_id ? String(row.hr_shift_id) : null,
+    })),
+    scheduledShifts,
+    aloneTime: (aloneRows ?? []).map((row) => ({
+      id: String(row.id),
+      agencyId: String(row.agency_id),
+      individualId: String(row.individual_id),
+      recurrence: row.recurrence ?? "once",
+      weekday: row.weekday === null || row.weekday === undefined ? null : Number(row.weekday),
+      onDate: row.on_date ? String(row.on_date).slice(0, 10) : null,
+      startTime: String(row.start_time ?? "").slice(0, 5),
+      endTime: String(row.end_time ?? "").slice(0, 5),
+      note: String(row.note ?? ""),
+      createdBy: row.created_by ? String(row.created_by) : null,
+      createdByName: String(row.created_by_name ?? ""),
+      createdAt: String(row.created_at ?? ""),
+      updatedAt: String(row.updated_at ?? ""),
+      deletedAt: row.deleted_at ? String(row.deleted_at) : null,
+    })),
+    medications: (medRows ?? []).map((row) => ({
+      id: String(row.id),
+      name: String(row.name ?? ""),
+      individualId: String(row.individual_id),
+      kind: String(row.kind ?? ""),
+      strength: String(row.strength ?? ""),
+    })),
+    doseTimes: (inventoryRows ?? []).map((row) => ({
+      medicationId: String(row.medication_id),
+      doseTimes: Array.isArray(row.dose_times) ? row.dose_times.map(String) : [],
+    })),
+    marks: (markRows ?? []).map((row) => ({
+      medicationId: String(row.medication_id),
+      doseDate: String(row.dose_date ?? ""),
+      doseTime: String(row.dose_time ?? ""),
+      status: String(row.status ?? ""),
+    })),
+    prnEvents: (events ?? []).map((row) => ({
+      action: String(row.action),
+      targetId: row.target_id ? String(row.target_id) : null,
+      actorId: row.actor_id ? String(row.actor_id) : null,
+      createdAt: String(row.created_at),
+    })),
+  });
+  let queued = 0;
+  for (const notice of notices) {
+    if (!notice.userId) continue;
+    const { data, error } = await admin.rpc("queue_system_notice", {
+      p_agency_id: agencyId,
+      p_user_id: notice.userId,
+      p_role_key: null,
+      p_type: notice.type,
+      p_title: notice.title,
+      p_body: notice.body,
+      p_deep_link: notice.deepLink,
+      p_entity_id: notice.entityId,
+      p_dedupe_key: notice.dedupeKey,
+    });
+    if (!error) queued += Number(data ?? 0);
+  }
+  const unmarkedRefreshes = unmarkedDoseRefreshes(notices);
+  if (unmarkedRefreshes.length) {
+    await admin.rpc("rearm_unmarked_dose_notices", {
+      p_agency_id: agencyId,
+      p_notices: unmarkedRefreshes,
+      p_repeat_minutes: rules.unrecordedReminderMinutes,
+    });
+  }
+  const prnKeys = prnNoticeKeys(notices);
+  if (prnKeys.length) {
+    await admin.rpc("rearm_prn_repeat_notices", {
+      p_agency_id: agencyId,
+      p_dedupe_keys: prnKeys,
+      p_repeat_minutes: rules.prnReminderRepeatMinutes,
+    });
+  }
+  if (!shiftError) {
+    const liveIds = [...new Set(
+      notices
+        .filter((notice) => notice.type === "documentation.missing_note")
+        .map((notice) => {
+          const rest = notice.dedupeKey.slice("documentation.missing_note:".length);
+          const parts = rest.split(":");
+          return parts.slice(0, -2).join(":");
+        }),
+    )];
+    await admin.rpc("retire_stale_missing_note_notices", {
+      p_agency_id: agencyId,
+      p_service_date: clock.yesterday,
+      p_individual_ids: peopleIds,
+      p_live_ids: liveIds,
+    });
+  }
+  return queued;
+}
+
+
+/** Sweeps every agency; null when a care sweep fails. */
+export async function sweepAgencies(admin: SweepClient, agencyIds: string[]): Promise<number | null> {
+  // Agencies share nothing, so they are swept side by side.
+  const counts = await Promise.all(
+    agencyIds.map(async (id) => {
+      const [queued, { data: careQueued, error: careError }] = await Promise.all([
+        sweepAgency(admin, id),
+        admin.rpc("sweep_care_screening", { p_agency_id: id }),
+      ]);
+      return careError ? null : queued + Number(careQueued ?? 0);
+    }),
+  );
+  return counts.includes(null) ? null : counts.reduce((sum: number, n) => sum + (n ?? 0), 0);
+}

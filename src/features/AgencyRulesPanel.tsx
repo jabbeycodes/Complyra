@@ -41,6 +41,7 @@ export function AgencyRulesPanel({
   onSaved,
   audience = "operator",
   initialAgencyId,
+  onAgencyChange,
 }: {
   agencies: PendingAgency[];
   store: RulesStore;
@@ -48,10 +49,15 @@ export function AgencyRulesPanel({
   /** Operator can lock settings. Agency administrators only edit unlocked ones. */
   audience?: "operator" | "agency";
   initialAgencyId?: string;
+  /** Told which agency is chosen, so a page can show more about it. */
+  onAgencyChange?: (agencyId: string) => void;
 }) {
   const [agencyId, setAgencyId] = useState(
     agencies.find((a) => a.id === initialAgencyId)?.id ?? agencies[0]?.id ?? "",
   );
+  useEffect(() => {
+    if (agencyId) onAgencyChange?.(agencyId);
+  }, [agencyId, onAgencyChange]);
   // Values are kept with the agency they belong to, so one agency's settings
   // can never show under another's name, and a failed load shows no values.
   const [loaded, setLoaded] = useState<{ agencyId: string; effective: EffectiveRule[]; history: RuleValueRow[] } | null>(null);

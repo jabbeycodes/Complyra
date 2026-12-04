@@ -6,8 +6,8 @@
 -- binder records; assignments widen a manager to the homes they are
 -- actively assigned to (and a staff member's assignments make them one
 -- of that manager's people); administrator / program_manager keep
--- agency-wide reach; HR keeps exactly its current reach (pay-settings
--- ledger writes, staffing, binders — but NOT the team-visibility reads);
+-- agency-wide reach; HR reads
+-- and decides agency-wide (founder decision 2026-12-02);
 -- DSPs keep their own-rows-only view. The binder-documents STORAGE
 -- policies are covered too: the same manager can neither list/download
 -- nor upload/replace another home's wallet files by object path, while
@@ -141,8 +141,8 @@ select is((select count(*)::int from hr_punches), 2,
 reset role;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d4000000-0000-0000-0000-000000000006"}',true);
 set local role authenticated;
-select is((select count(*)::int from hr_punches where id='e4000000-0000-0000-0000-000000000031'), 0,
-  'HR still has no team read of punches (deliberate, unchanged)');
+select is((select count(*)::int from hr_punches where id='e4000000-0000-0000-0000-000000000031'), 1,
+  'HR reads punches agency-wide (founder decision 2026-12-02)');
 select lives_ok($$insert into hr_punches(agency_id,site_id,staff_id,kind,created_by,verification_method)
   values ('a4000000-0000-0000-0000-000000000001','c4000000-0000-0000-0000-000000000002','d4000000-0000-0000-0000-000000000002','in','d4000000-0000-0000-0000-000000000006','web')$$,
   'HR keeps its reviewer-punch insert path (hub.review_timecards)');
@@ -197,8 +197,8 @@ select is((select count(*)::int from hr_timecard_approvals where id='e4000000-00
 reset role;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d4000000-0000-0000-0000-000000000006"}',true);
 set local role authenticated;
-select is((select count(*)::int from hr_timecard_approvals where id='e4000000-0000-0000-0000-000000000011'), 0,
-  'HR still has no team read of timecard approvals (unchanged)');
+select is((select count(*)::int from hr_timecard_approvals where id='e4000000-0000-0000-0000-000000000011'), 1,
+  'HR reads timecard approvals agency-wide (founder decision 2026-12-02)');
 reset role;
 set local role service_role;
 select is((select status from hr_timecard_approvals where id='e4000000-0000-0000-0000-000000000011'), 'submitted',
@@ -236,8 +236,8 @@ select lives_ok($$insert into hr_accrual_ledger(agency_id,staff_id,period_start,
 reset role;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d4000000-0000-0000-0000-000000000006"}',true);
 set local role authenticated;
-select is((select count(*)::int from hr_accrual_ledger where id='e4000000-0000-0000-0000-000000000071'), 0,
-  'HR still has no team read of the accrual ledger (unchanged)');
+select is((select count(*)::int from hr_accrual_ledger where id='e4000000-0000-0000-0000-000000000071'), 1,
+  'HR reads the accrual ledger agency-wide (founder decision 2026-12-02)');
 select lives_ok($$insert into hr_accrual_ledger(agency_id,staff_id,period_start,leave_type,accrued,used,adjustment,balance,note)
   values ('a4000000-0000-0000-0000-000000000001','d4000000-0000-0000-0000-000000000001','2026-03-02','pto',0,0,4,76,'HR adjustment')$$,
   'HR keeps its agency-wide ledger write (hub.manage_pay_settings path)');

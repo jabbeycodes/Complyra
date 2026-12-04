@@ -176,6 +176,10 @@ export interface LocalDatabase {
   documentTrackableItems: import("./documents").TrackableItem[];
   documentAuditLog: LocalDocumentAuditEntry[];
   agencyAiSettings: LocalAgencyAiSettings[];
+  /** Operator AI setup (mirrors platform_ai_settings); absent = defaults. */
+  platformAiSettings?: LocalPlatformAiSettings;
+  /** Operator AI changes (mirrors ai_settings_changes). */
+  aiSettingsChanges?: LocalAiSettingsChange[];
   // INTAKE PHASE 1: standing physician order lines activated from documents
   // or added by a manager. Optional so older saved workspaces still load.
   physicianOrders?: import("./documents").PhysicianOrderLine[];
@@ -262,6 +266,24 @@ export interface LocalAgencyAiSettings {
   model: string;
   serviceAccountVerifiedAt: string | null;
   vertexProjectId: string | null;
+  /** The operator's model for this agency; null/absent = platform default. */
+  customModel?: string | null;
+  authorizationConfirmedAt?: string | null;
+  authorizationConfirmedBy?: string | null;
+  updatedAt?: string | null;
+  updatedBy?: string | null;
+}
+
+export interface LocalPlatformAiSettings {
+  defaultModel: string;
+}
+
+export interface LocalAiSettingsChange {
+  id: string;
+  agencyId: string | null;
+  actor: string;
+  change: Record<string, unknown>;
+  at: string;
 }
 
 /** Append-only change record for one rating/review row (local store shape). */

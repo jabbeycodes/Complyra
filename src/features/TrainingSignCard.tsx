@@ -12,6 +12,12 @@ import {
   legacyTrainingPayload,
 } from "./signatures/documentPayloads";
 
+function formatTrainingSignError(message: string): string {
+  return message === "Unknown document."
+    ? "This training checklist could not be signed. Refresh the page and reopen the checklist. If the problem continues, contact your agency administrator."
+    : message;
+}
+
 export default function TrainingSignCard({
   row,
   canCheck,
@@ -110,6 +116,7 @@ export default function TrainingSignCard({
         label="Staff signature"
         documentTitle={`Training checklist — ${row.checklist.staffName}`}
         getDocumentPayload={buildPayload}
+        formatSignError={formatTrainingSignError}
         canAct={canSignStaff && readyToSign}
         cantActReason={
           !readyToSign
@@ -133,6 +140,7 @@ export default function TrainingSignCard({
         label="House manager signature"
         actionLabel="Countersign as {name}"
         getDocumentPayload={buildPayload}
+        formatSignError={formatTrainingSignError}
         canAct={canSignHm && !ownChecklist}
         cantActReason={
           ownChecklist

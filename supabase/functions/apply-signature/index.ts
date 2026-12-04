@@ -6,6 +6,11 @@ import {
   type TrainingLineRow,
   type TrainingSignoffRow,
 } from "./trainingLines.ts";
+import {
+  checkLegacyChecklistSigning,
+  trainingSignaturePatch,
+  type LegacyTrainingChecklist,
+} from "./legacyTrainingChecklist.ts";
 
 /**
  * apply-signature — the server-side authority for the e-signature ceremony.
@@ -433,8 +438,16 @@ Deno.serve(async (req) => {
   // -- sign: validate the request ----------------------------------------------
   const documentType =
     typeof body.document_type === "string" ? body.document_type.trim() : "";
-  const documentId =
+  const rawDocumentId =
     typeof body.document_id === "string" ? body.document_id.trim() : "";
+  const legacyChecklistId = documentType === "training_checklist" &&
+      rawDocumentId.startsWith("checklist:")
+    ? rawDocumentId.slice("checklist:".length).toLowerCase()
+    : null;
+  // Postgres UUIDs are case-insensitive, but signature event identities are not.
+  const documentId = legacyChecklistId === null
+    ? rawDocumentId
+    : `checklist:${legacyChecklistId}`;
   const fieldName =
     typeof body.field_name === "string" ? body.field_name.trim() : "";
   const signatureKind = body.signature_kind;
@@ -545,6 +558,8 @@ Deno.serve(async (req) => {
     obligation: DelegationObligation;
     fingerprint: string;
   } | null = null;
+
+  let legacyChecklist: LegacyTrainingChecklist | null = null;
 
   // -- Domain rules: every client-side signing rule, enforced here --------------
   const domainError = await checkDomainRules();
@@ -684,20 +699,33 @@ Deno.serve(async (req) => {
     }
     if (documentType === "training_checklist") {
       if (fieldName === "staff_sign" || fieldName === "hm_countersign") {
-        const [, traineeUserId, siteId] = documentId.split(":");
         const fullName = await signerFullName();
-        const patch =
-          fieldName === "staff_sign"
-            ? {
-                staff_signature_name: fullName,
-                staff_signature_mark: adopted.signature_path,
-                staff_signed_at: now,
-              }
-            : {
-                hm_signature_name: fullName,
-                hm_signature_mark: adopted.signature_path,
-                hm_signed_at: now,
-              };
+        const patch = trainingSignaturePatch(fieldName, fullName, adopted.signature_path, now);
+        if (legacyChecklist) {
+          const signedAt = fieldName === "staff_sign"
+            ? legacyChecklist.staff_signed_at
+            : legacyChecklist.hm_signed_at;
+          if (signedAt) return null; // Retry the event without changing the stamp.
+          if (!fullName) return fail("Set your profile name before signing.", 400);
+
+          const { data: updated, error } = await admin
+            .from("training_checklists")
+            .update(patch)
+            .eq("id", legacyChecklist.id)
+            .eq("agency_id", agencyId)
+            .eq("updated_at", legacyChecklist.updated_at)
+            .select("id")
+            .maybeSingle();
+          if (error) {
+            console.error("apply-signature: training checklist transition failed", error.message);
+            return fail("Could not record the signature.", 500);
+          }
+          if (!updated) {
+            return fail("The checklist changed. Refresh it and try again.", 409, "checklist_changed");
+          }
+          return null;
+        }
+        const [, traineeUserId, siteId] = documentId.split(":");
         const { error } = await admin.from("training_countersignatures").upsert(
           {
             agency_id: agencyId,
@@ -822,6 +850,8 @@ Deno.serve(async (req) => {
   }
 
   async function checkTrainingChecklist(): Promise<Response | null> {
+    if (legacyChecklistId !== null) return checkLegacyTrainingChecklist(legacyChecklistId);
+
     const parts = documentId.split(":");
     if (parts.length !== 3 || parts[0] !== "staff" || !parts[1] || !parts[2]) {
       return fail("Unknown document.", 400);
@@ -959,6 +989,40 @@ Deno.serve(async (req) => {
     }
 
     return fail("Unknown signature field.", 400);
+  }
+
+  async function checkLegacyTrainingChecklist(checklistId: string): Promise<Response | null> {
+    if (!UUID_RE.test(checklistId)) return fail("Unknown document.", 400);
+    const staff = fieldName === "staff_sign";
+    if (!staff && fieldName !== "hm_countersign") {
+      return fail("Unknown signature field.", 400);
+    }
+    if (signatureKind !== "signature") {
+      return fail("The checklist attestation needs a full signature.", 400);
+    }
+    const { data, error } = await caller
+      .from("training_checklists")
+      .select("id,staff_user_id,items,staff_signed_at,staff_signature_mark,hm_signed_at,hm_signature_mark,updated_at")
+      .eq("id", checklistId)
+      .eq("agency_id", agencyId)
+      .maybeSingle();
+    if (error) {
+      console.error("apply-signature: training checklist lookup failed", error.message);
+      return fail("Could not load the training checklist. Try again.", 500);
+    }
+    const checklist = data as LegacyTrainingChecklist | null;
+    if (!checklist) return fail("Training checklist not found.", 404);
+
+    const rejection = checkLegacyChecklistSigning(
+      checklist,
+      staff,
+      user.id,
+      !staff && await hasRole(agencyId, HM_ROLE_KEYS),
+      imagePath,
+    );
+    if (rejection) return fail(rejection.message, rejection.status, rejection.code);
+    legacyChecklist = checklist;
+    return null;
   }
 
   async function loadDelegationObligation(): Promise<DelegationObligation | null> {

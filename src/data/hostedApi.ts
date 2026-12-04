@@ -1,4 +1,6 @@
 import { parseRequirementScorecard } from "./scorecard";
+import { assertChartPdf } from "./documentLimits";
+import { mapOperatorAiSetup, validateAiModel, type AiConnectionCheck, type OperatorAgencyAiInput, type OperatorAiSetup } from "./operatorAi";
 import { assertPacketDates, packetOutstanding, validatePacketSubmission, packetFile, type ConsentPacket, type PacketCreateInput, type PacketEvidence, type PacketChoices, type PacketSignature, type PacketPublicView } from "./consentPackets";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, validateRightsCompletion, validateRightsPacketStart } from "./rightsPackets";
 import { DEFAULT_CONSENT_TYPES, assertConsentRole, canConfigureConsentTypes, canManageConsents, canSeeConsents, consentAlertPairs, isStaleConsentNotification, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
@@ -643,6 +645,8 @@ import {
   sumHours,
   validateTrainingLineInput,
 } from "../features/training/gate";
+
+import { mapReadinessSources, type ReadinessSources } from "./readinessEvidence";
 
 const BUCKET = "agency-documents";
 const CHART_BUCKET = "care-plan-docs";
@@ -3761,9 +3765,7 @@ export class HostedApi implements ComplyraApi {
   async uploadDocument(input: UploadDocumentInput) {
     const session = await this.requireSession();
     this.requirePermission(session, "documents.upload");
-    if (!input.file.name.toLowerCase().endsWith(".pdf") || input.file.size > 10 * 1024 * 1024) {
-      throw new Error("Choose a PDF smaller than 10 MB.");
-    }
+    assertChartPdf(input.file);
     const { data: individual, error: personError } = await this.client
       .from("individuals")
       .select("*")
@@ -7085,6 +7087,10 @@ export class HostedApi implements ComplyraApi {
     if (!canCreateIndividual(session.roleKey)) {
       throw new Error("Only a PM, nurse, or house manager can add an individual.");
     }
+    if (input.file) {
+      this.requirePermission(session, "documents.upload");
+      assertChartPdf(input.file);
+    }
     const fullName = input.fullName.trim();
     if (!fullName) throw new Error("Enter the individual’s legal name.");
     assertCalendarDate(input.dateOfBirth, "Enter a valid date of birth.");
@@ -7114,7 +7120,7 @@ export class HostedApi implements ComplyraApi {
         (row) => String(row.full_name).toLowerCase() === fullName.toLowerCase(),
       )
     ) {
-      throw new Error("An Individual with that name is already on the roster.");
+      throw new Error("An Individual with that name is already on the roster. To add their PCSP, use “File for an existing Individual” in Intake.");
     }
     const enrolledOn = input.enrolledOn?.trim() || todayIso();
     assertCalendarDate(enrolledOn, "Enter a valid enrollment date.");
@@ -7148,20 +7154,27 @@ export class HostedApi implements ComplyraApi {
     await this.ensureTrainingChecklists(session, record.id);
     await this.audit(session, "individual.created", `${fullName} added at ${site.name}`, "individual", record.id);
     if (input.file) {
-      await this.uploadDocument({
-        individualId: record.id,
-        file: input.file,
-        title: `${fullName} · PCSP`,
-        kind: "pcsp",
-        pageCount: input.pageCount || 1,
-        effectiveOn: input.effectiveOn || centralTodayIso(),
-        requirementTitle: `Acknowledge PCSP for ${fullName}`,
-        category: "PCSP acknowledgments",
-        ownerUserId: session.userId,
-        dueOn: input.effectiveOn || centralTodayIso(),
-        frequency: "On plan update",
-        sourcePage: 1,
-      });
+      try {
+        await this.uploadDocument({
+          individualId: record.id,
+          file: input.file,
+          title: `${fullName} · PCSP`,
+          kind: "pcsp",
+          pageCount: input.pageCount || 1,
+          effectiveOn: input.effectiveOn || centralTodayIso(),
+          requirementTitle: `Acknowledge PCSP for ${fullName}`,
+          category: "PCSP acknowledgments",
+          ownerUserId: session.userId,
+          dueOn: input.effectiveOn || centralTodayIso(),
+          frequency: "On plan update",
+          sourcePage: 1,
+        });
+      } catch (error) {
+        throw new Error(
+          `Individual added, but PCSP filing did not finish. Check the chart, then use “File for an existing Individual” in Intake if the PCSP is missing. ${(error as Error).message}`,
+          { cause: error },
+        );
+      }
     }
     return { id: record.id, name: fullName };
   }
@@ -11155,6 +11168,16 @@ export class HostedApi implements ComplyraApi {
       throw new Error("Corrective action not found.");
     }
     return row;
+  }
+
+  async getReadinessSources(): Promise<ReadinessSources> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "audit.read");
+    const { data, error } = await this.client.rpc("readiness_evidence", {
+      p_agency_id: session.agencyId,
+    });
+    throwIf(error, "Could not load readiness evidence.");
+    return mapReadinessSources(data);
   }
 
   async listCorrectiveActions(input?: {
@@ -16669,6 +16692,58 @@ export class HostedApi implements ComplyraApi {
       serviceAccountVerifiedAt: (row?.service_account_verified_at as string) ?? null,
       vertexProjectId: (row?.vertex_project_id as string) ?? null,
     };
+  }
+
+  async operatorAiSetup(): Promise<OperatorAiSetup> {
+    const session = await this.requireSession();
+    this.requirePlatformOperator(session);
+    const { data, error } = await this.client.rpc("operator_ai_setup");
+    throwIf(error, "Could not load the AI setup.");
+    return mapOperatorAiSetup(data);
+  }
+
+  async operatorSetPlatformAi(defaultModel: string): Promise<void> {
+    const session = await this.requireSession();
+    this.requirePlatformOperator(session);
+    const model = validateAiModel(defaultModel);
+    if (!model) throw new Error("Enter the default model.");
+    const { error } = await this.client.rpc("operator_set_platform_ai", { p_default_model: model });
+    throwIf(error, "Could not save the default model.");
+  }
+
+  async operatorSetAgencyAi(input: OperatorAgencyAiInput): Promise<void> {
+    const session = await this.requireSession();
+    this.requirePlatformOperator(session);
+    const { error } = await this.client.rpc("operator_set_agency_ai", {
+      p_agency_id: input.agencyId,
+      p_enabled: input.enabled,
+      p_model: validateAiModel(input.model),
+      p_authorization_confirmed: input.authorizationConfirmed,
+    });
+    throwIf(error, "Could not save the agency's AI settings.");
+  }
+
+  async operatorCheckAiConnection(): Promise<AiConnectionCheck> {
+    const session = await this.requireSession();
+    this.requirePlatformOperator(session);
+    try {
+      const result = await invokeEdgeFunction<{
+        ok?: boolean;
+        error?: string;
+        project_id?: string;
+        location?: string;
+        model?: string;
+      }>(this.client, "extract-pcsp", { action: "verify" });
+      return {
+        ok: result.ok === true,
+        error: result.error,
+        projectId: result.project_id,
+        location: result.location,
+        model: result.model,
+      };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
   }
 
   async setAgencyAiSettings(input: {

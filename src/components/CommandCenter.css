@@ -170,6 +170,17 @@
   background: var(--color-h-f9fafb);
 }
 
+/* Phone: the status sits above the text so a long label can't squeeze it. */
+@media (max-width: 39.99rem) {
+  .cc-item-readiness {
+    flex-direction: column;
+  }
+
+  .cc-item-readiness .cc-item-body {
+    width: 100%;
+  }
+}
+
 .cc-item-compact {
   padding: 0.375rem 0.5rem;
 }

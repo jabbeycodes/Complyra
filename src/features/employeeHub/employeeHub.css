@@ -1638,3 +1638,20 @@
   gap: 10px;
   min-width: 0;
 }
+
+/* A select sizes to its longest option; keep it inside its grid column. */
+.hub-requirement-form label {
+  min-width: 0;
+}
+
+.hub-requirement-form .app-select-trigger {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.hub-requirement-form .app-select-value-stack {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
