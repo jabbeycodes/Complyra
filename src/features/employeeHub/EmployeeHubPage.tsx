@@ -10,6 +10,7 @@
  * pending time-off, unacked required docs, submitted timecards). There is no
  * push-notification API for these, so the counts live on the tabs themselves.
  */
+import { downloadBlob } from "../../data/openFile";
 import { useEffect, useMemo, useState } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import {
@@ -267,15 +268,7 @@ function errMessage(err: unknown, fallback: string): string {
 }
 
 function downloadText(filename: string, text: string, mime: string): void {
-  const blob = new Blob([text], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadBlob(filename, new Blob([text], { type: mime }));
 }
 
 function statusClass(status: string): string {

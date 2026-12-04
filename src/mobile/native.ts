@@ -16,3 +16,21 @@ export function nativePlatform() {
   if (!isNativeApp()) return "web";
   return capacitor()?.getPlatform?.() ?? "web";
 }
+
+/** Where the app lives on the web. The phone app itself runs on a local address. */
+const PUBLIC_APP_ORIGIN = "https://secure.complyrer.com";
+
+/** Origin for links other people open: signing links, kiosk links. */
+export function publicAppOrigin() {
+  return isNativeApp() ? PUBLIC_APP_ORIGIN : window.location.origin;
+}
+
+/** Open a web link: the in-app browser on phones, a new tab on the website. */
+export async function openExternal(url: string) {
+  if (!isNativeApp()) {
+    window.open(url, "_blank", "noopener");
+    return;
+  }
+  const { Browser } = await import("@capacitor/browser");
+  await Browser.open({ url });
+}

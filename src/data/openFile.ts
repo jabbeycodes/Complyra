@@ -1,4 +1,26 @@
+import { isNativeApp } from "../mobile/native";
+
+/** Phone app: hand the file to the system share sheet (save, print, send). */
+async function shareNative(name: string, blob: Blob) {
+  try {
+    const { shareFile } = await import("../mobile/nativeFiles");
+    await shareFile(name, blob);
+  } catch {
+    const { showToast } = await import("../components/AppToast");
+    showToast("Could not open that file.", { variant: "error" });
+  }
+}
+
+/** View a file: a new tab on the website, the share sheet in the phone app. */
+export function openBlob(name: string, blob: Blob) {
+  if (isNativeApp()) return void shareNative(name, blob);
+  const url = URL.createObjectURL(blob);
+  window.open(url, "_blank", "noopener");
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
 export function downloadBlob(name: string, blob: Blob) {
+  if (isNativeApp()) return void shareNative(name, blob);
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -29,6 +51,6 @@ export function printBlob(blob: Blob) {
 }
 
 export async function openPrintable(name: string, blob: Blob, mode: "download" | "print") {
-  if (mode === "print") printBlob(blob);
+  if (mode === "print" && !isNativeApp()) printBlob(blob);
   else downloadBlob(name, blob);
 }

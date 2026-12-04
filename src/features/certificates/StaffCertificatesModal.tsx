@@ -1,3 +1,4 @@
+import { openExternal } from "../../mobile/native";
 import { useEffect, useState } from "react";
 import { Download } from "lucide-react";
 import { Modal } from "../../components";
@@ -51,7 +52,7 @@ export default function StaffCertificatesModal({
   async function downloadFile(cert: StaffCertificate) {
     try {
       const url = await api.certificateFileUrl(cert.id);
-      window.open(url, "_blank", "noopener");
+      await openExternal(url);
     } catch (err) {
       setError((err as Error).message);
     }

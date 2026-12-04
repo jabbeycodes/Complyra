@@ -1,3 +1,4 @@
+import { openBlob } from "../data/openFile";
 import { useState } from "react";
 import {
   Check,
@@ -121,9 +122,7 @@ export default function AcknowledgmentSheet({
               await api.markOpened(myRow.id);
               const file = await api.getDocumentFile(detail.version.id);
               if (file) {
-                const url = URL.createObjectURL(file);
-                window.open(url, "_blank", "noopener");
-                setTimeout(() => URL.revokeObjectURL(url), 60_000);
+                openBlob("PCSP.pdf", file);
               }
             })
           }

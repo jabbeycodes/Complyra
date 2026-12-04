@@ -211,12 +211,7 @@ function kioskTokenFromHash(hash: string): string | null {
   return decodeURIComponent(hash.slice(KIOSK_HASH_PREFIX.length));
 }
 function download(name: string, body: string, type = "text/csv;charset=utf-8") {
-  const url = URL.createObjectURL(new Blob([body], { type }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadBlob(name, new Blob([body], { type }));
 }
 /**
  * Recovery card shown when a workspace load stays unsettled past the

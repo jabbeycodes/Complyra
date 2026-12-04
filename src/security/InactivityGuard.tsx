@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Modal } from "../components";
+import { isNativeApp } from "../mobile/native";
+import { LAST_ACTIVITY_KEY } from "../mobile/nativeShell";
 import {
   INACTIVITY_TIMEOUT_MS,
   INACTIVITY_WARNING_MS,
@@ -32,10 +34,23 @@ export default function InactivityGuard({
     Math.ceil(INACTIVITY_WARNING_MS / 1000),
   );
 
+  const expire = useCallback(() => {
+    if (signedOutRef.current) return;
+    signedOutRef.current = true;
+    onSignOut();
+  }, [onSignOut]);
+
+  // A sleeping phone or tab pauses the timer below, so activity must not
+  // restart a clock that already ran out.
   const touch = useCallback(() => {
-    lastActivityRef.current = Date.now();
+    const now = Date.now();
+    if (inactivityPhase(lastActivityRef.current, now) === "expired") {
+      expire();
+      return;
+    }
+    lastActivityRef.current = now;
     setPhase((p) => (p === "active" ? p : "active"));
-  }, []);
+  }, [expire]);
 
   // Pointer movement fires constantly; throttle it so the clock resets on
   // real mouse activity without churning on every pixel.
@@ -44,9 +59,8 @@ export default function InactivityGuard({
     const now = Date.now();
     if (now - lastMoveRef.current < 2000) return;
     lastMoveRef.current = now;
-    lastActivityRef.current = now;
-    setPhase((p) => (p === "active" ? p : "active"));
-  }, []);
+    touch();
+  }, [touch]);
 
   useEffect(() => {
     const events: Array<keyof WindowEventMap> = [
@@ -66,11 +80,11 @@ export default function InactivityGuard({
       const now = Date.now();
       const next = inactivityPhase(lastActivityRef.current, now);
       if (next === "expired") {
-        if (!signedOutRef.current) {
-          signedOutRef.current = true;
-          onSignOut();
-        }
+        expire();
         return;
+      }
+      if (isNativeApp()) {
+        window.localStorage.setItem(LAST_ACTIVITY_KEY, String(lastActivityRef.current));
       }
       setPhase(next);
       if (next === "warning") {
@@ -84,7 +98,7 @@ export default function InactivityGuard({
       }
       window.removeEventListener("mousemove", touchMove, true);
     };
-  }, [onSignOut, touch, touchMove]);
+  }, [expire, touch, touchMove]);
 
   const staySignedIn = useCallback(() => {
     lastActivityRef.current = Date.now();
@@ -92,11 +106,8 @@ export default function InactivityGuard({
   }, []);
 
   const signOutNow = useCallback(() => {
-    if (!signedOutRef.current) {
-      signedOutRef.current = true;
-      onSignOut();
-    }
-  }, [onSignOut]);
+    expire();
+  }, [expire]);
 
   return (
     <>

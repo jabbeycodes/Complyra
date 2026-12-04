@@ -13,6 +13,7 @@
  *    gated on certificates.manage — the same gate certificate writes
  *    use. Auditors are read-only: no upload, verify, or edit controls.
  */
+import { openExternal } from "../../mobile/native";
 import { useEffect, useMemo, useState } from "react";
 import { Check, Eye, Pencil, RotateCcw, Upload } from "lucide-react";
 import { useData } from "../../data/DataProvider";
@@ -239,7 +240,7 @@ export function BinderTab({
       if (!url) {
         throw new Error("No viewable file is attached to this document yet.");
       }
-      window.open(url, "_blank", "noopener");
+      await openExternal(url);
     }, "Could not open the file.");
 
   const saveContact = () =>
