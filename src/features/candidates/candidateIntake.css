@@ -1,0 +1,44 @@
+.candidate-intake {
+  display: grid;
+  gap: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.candidate-intake-public {
+  max-width: 40rem;
+  margin: 2rem auto;
+  padding: 1rem;
+}
+
+.candidate-intake form,
+.candidate-intake fieldset,
+.candidate-intake label:not(.candidate-intake-check) {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.candidate-intake input:not([type="checkbox"]),
+.candidate-intake textarea,
+.candidate-intake select {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0.5rem;
+  font: inherit;
+}
+
+.candidate-intake button {
+  width: fit-content;
+  min-height: 2.75rem;
+  margin: 0.25rem;
+}
+
+.candidate-intake dd {
+  white-space: pre-wrap;
+}
+
+.candidate-intake article {
+  padding: 0.75rem 0;
+  border-bottom: 1px solid currentColor;
+}
