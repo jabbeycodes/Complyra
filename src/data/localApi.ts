@@ -7,7 +7,7 @@ import { recheckQaItemForScoring } from "./qaAudit";
 import type { Activity, Plan, Requirement } from "../domain";
 import { addMarMonthHistory, SHOWCASE_REVISION } from "./demoShowcase";
 import { AGENCY_ID, createEvergreenSeed, type LocalDatabase } from "./seed";
-import { CHART_DOCUMENT_MAX_BYTES, CHART_DOCUMENT_TOO_LARGE } from "./documentLimits";
+import { assertChartPdf } from "./documentLimits";
 import {
   AI_CONFIRM_REQUIRED,
   DEFAULT_AI_MODEL,
@@ -5399,9 +5399,7 @@ export class LocalApi implements ComplyraApi {
   async uploadDocument(input: UploadDocumentInput) {
     const session = assertSession(this.store);
     assertCan(session, "documents.upload");
-    if (!input.file.name.toLowerCase().endsWith(".pdf") || input.file.size > CHART_DOCUMENT_MAX_BYTES) {
-      throw new Error(CHART_DOCUMENT_TOO_LARGE);
-    }
+    assertChartPdf(input.file);
     const individual = this.store.db.individuals.find((p) => p.id === input.individualId);
     if (!individual) throw new Error("Individual not found.");
     accessibleIndividual(this.store, session, individual.id);
@@ -9194,6 +9192,10 @@ export class LocalApi implements ComplyraApi {
     if (!canCreateIndividual(session.roleKey)) {
       throw new Error("Only a PM, nurse, or house manager can add an individual.");
     }
+    if (input.file) {
+      assertCan(session, "documents.upload");
+      assertChartPdf(input.file);
+    }
     const fullName = input.fullName.trim();
     if (!fullName) throw new Error("Enter the individual’s legal name.");
     assertCalendarDate(input.dateOfBirth, "Enter a valid date of birth.");
@@ -9217,7 +9219,7 @@ export class LocalApi implements ComplyraApi {
           row.fullName.toLowerCase() === fullName.toLowerCase(),
       )
     ) {
-      throw new Error("An Individual with that name is already on the roster.");
+      throw new Error("An Individual with that name is already on the roster. To add their PCSP, use “File for an existing Individual” in Intake.");
     }
     const enrolledOn = input.enrolledOn?.trim() || todayIso();
     assertCalendarDate(enrolledOn, "Enter a valid enrollment date.");
@@ -9255,20 +9257,27 @@ export class LocalApi implements ComplyraApi {
     ensureTrainingChecklists(this.store);
     await persistMeta(this.store);
     if (input.file) {
-      await this.uploadDocument({
-        individualId: person.id,
-        file: input.file,
-        title: `${fullName} · PCSP`,
-        kind: "pcsp",
-        pageCount: input.pageCount || 1,
-        effectiveOn: input.effectiveOn || centralTodayIso(),
-        requirementTitle: `Acknowledge PCSP for ${fullName}`,
-        category: "PCSP acknowledgments",
-        ownerUserId: session.userId,
-        dueOn: input.effectiveOn || centralTodayIso(),
-        frequency: "On plan update",
-        sourcePage: 1,
-      });
+      try {
+        await this.uploadDocument({
+          individualId: person.id,
+          file: input.file,
+          title: `${fullName} · PCSP`,
+          kind: "pcsp",
+          pageCount: input.pageCount || 1,
+          effectiveOn: input.effectiveOn || centralTodayIso(),
+          requirementTitle: `Acknowledge PCSP for ${fullName}`,
+          category: "PCSP acknowledgments",
+          ownerUserId: session.userId,
+          dueOn: input.effectiveOn || centralTodayIso(),
+          frequency: "On plan update",
+          sourcePage: 1,
+        });
+      } catch (error) {
+        throw new Error(
+          `Individual added, but PCSP filing did not finish. Check the chart, then use “File for an existing Individual” in Intake if the PCSP is missing. ${(error as Error).message}`,
+          { cause: error },
+        );
+      }
     }
     return { id: person.id, name: fullName };
   }

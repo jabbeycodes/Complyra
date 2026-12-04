@@ -1,5 +1,5 @@
 import { parseRequirementScorecard } from "./scorecard";
-import { CHART_DOCUMENT_MAX_BYTES, CHART_DOCUMENT_TOO_LARGE } from "./documentLimits";
+import { assertChartPdf } from "./documentLimits";
 import { mapOperatorAiSetup, validateAiModel, type AiConnectionCheck, type OperatorAgencyAiInput, type OperatorAiSetup } from "./operatorAi";
 import { assertPacketDates, packetOutstanding, validatePacketSubmission, packetFile, type ConsentPacket, type PacketCreateInput, type PacketEvidence, type PacketChoices, type PacketSignature, type PacketPublicView } from "./consentPackets";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, validateRightsCompletion, validateRightsPacketStart } from "./rightsPackets";
@@ -3765,9 +3765,7 @@ export class HostedApi implements ComplyraApi {
   async uploadDocument(input: UploadDocumentInput) {
     const session = await this.requireSession();
     this.requirePermission(session, "documents.upload");
-    if (!input.file.name.toLowerCase().endsWith(".pdf") || input.file.size > CHART_DOCUMENT_MAX_BYTES) {
-      throw new Error(CHART_DOCUMENT_TOO_LARGE);
-    }
+    assertChartPdf(input.file);
     const { data: individual, error: personError } = await this.client
       .from("individuals")
       .select("*")
@@ -7089,6 +7087,10 @@ export class HostedApi implements ComplyraApi {
     if (!canCreateIndividual(session.roleKey)) {
       throw new Error("Only a PM, nurse, or house manager can add an individual.");
     }
+    if (input.file) {
+      this.requirePermission(session, "documents.upload");
+      assertChartPdf(input.file);
+    }
     const fullName = input.fullName.trim();
     if (!fullName) throw new Error("Enter the individual’s legal name.");
     assertCalendarDate(input.dateOfBirth, "Enter a valid date of birth.");
@@ -7118,7 +7120,7 @@ export class HostedApi implements ComplyraApi {
         (row) => String(row.full_name).toLowerCase() === fullName.toLowerCase(),
       )
     ) {
-      throw new Error("An Individual with that name is already on the roster.");
+      throw new Error("An Individual with that name is already on the roster. To add their PCSP, use “File for an existing Individual” in Intake.");
     }
     const enrolledOn = input.enrolledOn?.trim() || todayIso();
     assertCalendarDate(enrolledOn, "Enter a valid enrollment date.");
@@ -7152,20 +7154,27 @@ export class HostedApi implements ComplyraApi {
     await this.ensureTrainingChecklists(session, record.id);
     await this.audit(session, "individual.created", `${fullName} added at ${site.name}`, "individual", record.id);
     if (input.file) {
-      await this.uploadDocument({
-        individualId: record.id,
-        file: input.file,
-        title: `${fullName} · PCSP`,
-        kind: "pcsp",
-        pageCount: input.pageCount || 1,
-        effectiveOn: input.effectiveOn || centralTodayIso(),
-        requirementTitle: `Acknowledge PCSP for ${fullName}`,
-        category: "PCSP acknowledgments",
-        ownerUserId: session.userId,
-        dueOn: input.effectiveOn || centralTodayIso(),
-        frequency: "On plan update",
-        sourcePage: 1,
-      });
+      try {
+        await this.uploadDocument({
+          individualId: record.id,
+          file: input.file,
+          title: `${fullName} · PCSP`,
+          kind: "pcsp",
+          pageCount: input.pageCount || 1,
+          effectiveOn: input.effectiveOn || centralTodayIso(),
+          requirementTitle: `Acknowledge PCSP for ${fullName}`,
+          category: "PCSP acknowledgments",
+          ownerUserId: session.userId,
+          dueOn: input.effectiveOn || centralTodayIso(),
+          frequency: "On plan update",
+          sourcePage: 1,
+        });
+      } catch (error) {
+        throw new Error(
+          `Individual added, but PCSP filing did not finish. Check the chart, then use “File for an existing Individual” in Intake if the PCSP is missing. ${(error as Error).message}`,
+          { cause: error },
+        );
+      }
     }
     return { id: record.id, name: fullName };
   }

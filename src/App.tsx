@@ -957,22 +957,25 @@ export default function App() {
     siteName: string,
     followUp?: import("./features/AddIndividualForm").IntakeFollowUp,
   ) {
+    const summary = followUp?.filedForExisting
+      ? "PCSP filed on the Individual’s chart."
+      : `Individual added to ${siteName}.`;
     if (followUp?.photoError) notify(`The photo was not saved: ${followUp.photoError} Add it from the chart.`);
     if (followUp?.uploadId && session && canReviewDocuments(session)) {
-      notify(`Individual added to ${siteName}. Review the extracted requirements.`);
+      notify(`${summary} Review the extracted requirements.`);
       handleDocumentUploaded(followUp.uploadId);
       return;
     }
     if (followUp?.uploadId) {
       openPersonChart(name);
-      notify(`Individual added to ${siteName}. The extracted requirements are waiting for a program manager's review.`);
+      notify(`${summary} The extracted requirements are waiting for a program manager's review.`);
       return;
     }
     openPersonChart(name);
     notify(
       followUp?.aiError
-        ? `Individual added to ${siteName}. AI extraction did not finish: ${followUp.aiError}`
-        : `Individual added to ${siteName}.`,
+        ? `${summary} AI extraction did not finish: ${followUp.aiError}`
+        : summary,
     );
   }
 
