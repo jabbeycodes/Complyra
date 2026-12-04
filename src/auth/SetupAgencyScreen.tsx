@@ -15,7 +15,7 @@ export type CreatedAgencyCredentials = CreateAgencyResult & {
 };
 
 /**
- * The post-submit confirmation. The temporary password is a one-time
+ * The post-submit confirmation. The password is a one-time
  * handover: it renders only through OneTimeSecret (masked by default,
  * explicit Show/Copy) and leaves the screen for good when the creator
  * continues to sign in — it is never echoed in plain text.
@@ -38,7 +38,7 @@ export function AgencyCreatedView({
         <p>
           {pending
             ? "Complyrer will review this agency before staff can open care records. Save these first-administrator credentials."
-            : "Give these credentials to the first administrator once. They must change the temporary password at first sign-in."}
+            : "Save these credentials. You’ll choose a new password at first sign-in."}
         </p>
         <dl className="ack-meta">
           <div>
@@ -54,7 +54,7 @@ export function AgencyCreatedView({
             </dd>
           </div>
           <div>
-            <dt>Temporary password</dt>
+            <dt>Password</dt>
             <dd>
               <OneTimeSecret value={created.tempPassword} />
             </dd>
@@ -217,7 +217,7 @@ export default function SetupAgencyScreen({
             />
           </label>
           <PasswordField
-            label="Temporary password"
+            label="Password"
             value={adminTempPassword}
             onChange={setAdminTempPassword}
             minLength={8}

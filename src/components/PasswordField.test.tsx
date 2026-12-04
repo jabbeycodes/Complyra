@@ -235,7 +235,7 @@ describe("PasswordField interactions (slice 4)", () => {
     const data = {
       session: { agencyProvisionedBy: "self", roleKey: "administrator", agencyCode: "TEST-MO" },
       changePassword: async () => { submissions += 1; },
-    } as DataContextValue;
+    } as unknown as DataContextValue;
     await React.act(async () => {
       root.render(<DataContext.Provider value={data}><ChangePasswordScreen /></DataContext.Provider>);
       await settle();

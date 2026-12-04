@@ -25,7 +25,7 @@ describe("AgencyCreatedView (signup confirmation)", () => {
       // Provider code and username are not secrets and stay visible.
       assert.ok(html.includes("NORTHSTAR-MO"));
       assert.ok(html.includes("sim.admin"));
-      assert.ok(html.includes("Temporary password"));
+      assert.ok(html.includes("<dt>Password</dt>"));
       assert.ok(html.includes("Show"), "one-time reveal is offered instead");
     });
   }
