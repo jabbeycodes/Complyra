@@ -155,6 +155,7 @@ import {
 import { BinderTab } from "../newHireBinder/BinderPanel";
 import { PerformanceTab } from "./PerformanceTab";
 import { PointsPanel } from "./PointsPanel";
+import CandidateIntakePanel, { canManageCandidateIntake } from "../candidates/CandidateIntakePanel";
 import { BinderBoardTab } from "../newHireBinder/BinderBoardPanel";
 import { WhosHereNow } from "./WhosHereNow";
 import { PunchExceptions } from "./PunchExceptions";
@@ -637,6 +638,9 @@ export function EmployeeHubShell({
       ...(session.roleKey === "auditor"
         ? EMPLOYEE_TABS.filter((t) => t.id !== "timeoff")
         : EMPLOYEE_TABS),
+      ...(canManageCandidateIntake(session)
+        ? [{ id: "candidates", label: "Candidates", icon: Users }]
+        : []),
       ...MANAGER_TABS.filter(
         (t) =>
           // A manager tab opens when at least one of its SPECIFIED gates
@@ -845,6 +849,9 @@ export function EmployeeHubShell({
             />
           
         }</TabsPanel>
+        <TabsPanel value="candidates">
+          {canManageCandidateIntake(session) && <CandidateIntakePanel key={session.agencyId} agencyId={session.agencyId} />}
+        </TabsPanel>
         <TabsPanel value="documents">
           <DocumentsTab
             session={session}
