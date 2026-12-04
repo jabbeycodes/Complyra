@@ -16,6 +16,20 @@ const MARKETING_PAGES: Record<string, string> = {
   "/terms.html": "marketing/terms/index.html",
   "/security.html": "marketing/security/index.html",
   "/legal.css": "marketing/legal.css",
+  // Pictures for /site. The film stays on complyrer.com: it is too big to
+  // carry in this build, which the phone apps also bundle.
+  "/film-poster.jpg": "marketing/film-poster.jpg",
+  "/img/dashboard.webp": "marketing/img/dashboard.webp",
+  "/img/chart.webp": "marketing/img/chart.webp",
+  "/img/mar-phone.webp": "marketing/img/mar-phone.webp",
+  "/img/scheduling.webp": "marketing/img/scheduling.webp",
+};
+
+const CONTENT_TYPES: Record<string, string> = {
+  css: "text/css",
+  html: "text/html; charset=utf-8",
+  jpg: "image/jpeg",
+  webp: "image/webp",
 };
 
 const PRETTY: Record<string, string> = {
@@ -30,14 +44,14 @@ function marketingPages(): Plugin {
     server.middlewares.use(
       (
         req: { url?: string },
-        res: { setHeader(k: string, v: string): void; end(body: string): void },
+        res: { setHeader(k: string, v: string): void; end(body: Uint8Array): void },
         next: (err?: unknown) => void,
       ) => {
         const path = (req.url ?? "").split("?")[0].replace(/\/$/, "") || "/";
         const file = MARKETING_PAGES[PRETTY[path] ?? path];
         if (!file || !existsSync(resolve(file))) return next();
-        res.setHeader("Content-Type", file.endsWith(".css") ? "text/css" : "text/html; charset=utf-8");
-        res.end(readFileSync(resolve(file), "utf8"));
+        res.setHeader("Content-Type", CONTENT_TYPES[file.split(".").pop() ?? ""]);
+        res.end(readFileSync(resolve(file)));
       },
     );
   };

@@ -104,7 +104,8 @@ begin
   end if;
 
   if tg_op = 'INSERT' then
-    -- The clock itself: a kiosk punch, or staff punching for themselves now.
+    -- The clock itself: a kiosk punch (only submit_kiosk_punch can write one,
+    -- see guard_kiosk_claim), or staff punching for themselves now.
     if new.verification_method = 'kiosk_pin' then
       return new;
     end if;
@@ -134,6 +135,30 @@ $$;
 drop trigger if exists hr_punches_guard on public.hr_punches;
 create trigger hr_punches_guard before insert or update or delete on public.hr_punches
 for each row execute function private.guard_hr_punch();
+
+-- A kiosk punch keeps the device's time, so the label must be earned. This
+-- runs as the caller, not as its owner: a direct write arrives as the API's
+-- role, while submit_kiosk_punch, which checks the kiosk token, arrives as
+-- the function's owner. It does not rely on the row policies.
+create or replace function private.guard_kiosk_claim()
+returns trigger
+language plpgsql
+security invoker
+set search_path = public
+as $$
+begin
+  if new.verification_method = 'kiosk_pin'
+     and (tg_op = 'INSERT' or old.verification_method is distinct from 'kiosk_pin')
+     and current_user in ('authenticated', 'anon') then
+    raise exception 'Only the kiosk can record a kiosk punch.' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists hr_punches_a_kiosk_claim on public.hr_punches;
+create trigger hr_punches_a_kiosk_claim before insert or update on public.hr_punches
+for each row execute function private.guard_kiosk_claim();
 
 -- ----------------------------------------------------------------------------
 -- Timecard approvals

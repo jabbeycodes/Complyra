@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(31);
+select plan(41);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id,name,agency_code,state_code,status) values
@@ -22,6 +22,8 @@ insert into memberships(agency_id,user_id,role,role_key,site_id) values
  ('a5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000003','hr','hr',null);
 insert into hr_staff_permission_grants(agency_id,staff_id,permission_key,granted_by) values
  ('a5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000001','hub.remote_punch','d5100000-0000-0000-0000-000000000002');
+insert into hr_kiosk_tokens(agency_id,site_id,label,token_hash,created_by) values
+ ('a5100000-0000-0000-0000-000000000001','c5100000-0000-0000-0000-000000000001','Front desk',encode(extensions.digest('tc-kiosk','sha256'),'hex'),'d5100000-0000-0000-0000-000000000002');
 insert into hr_pay_periods(id,agency_id,starts_on,ends_on,status) values
  ('e5100000-0000-0000-0000-000000000001','a5100000-0000-0000-0000-000000000001','2026-09-13','2026-09-26','open'),
  ('e5100000-0000-0000-0000-000000000002','a5100000-0000-0000-0000-000000000001',current_date-30,current_date+30,'locked');
@@ -81,6 +83,40 @@ reset role;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d5100000-0000-0000-0000-000000000001"}',true);
 set local role authenticated;
 select throws_ok($$select request_punch_correction('e5100000-0000-0000-0000-000000000022','in',now(),'Not mine')$$, '42501', null, 'An employee cannot ask to change someone else''s punch');
+reset role;
+
+-- "Kiosk" is a claim only the kiosk function may make.
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d5100000-0000-0000-0000-000000000001"}',true);
+set local role authenticated;
+select throws_ok($$insert into hr_punches(agency_id,site_id,staff_id,kind,punched_at,created_by,verification_method) values ('a5100000-0000-0000-0000-000000000001','c5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000001','in',current_date-3,'d5100000-0000-0000-0000-000000000001','kiosk_pin')$$, '42501', null, 'An employee cannot backdate a kiosk-marked punch into a locked period');
+select lives_ok($$select submit_kiosk_punch('tc-kiosk','d5100000-0000-0000-0000-000000000001','in',current_date-2,null,null,null,null,null,true)$$, 'A signed-in kiosk with a valid token still clocks in');
+select throws_ok($$select submit_kiosk_punch('wrong','d5100000-0000-0000-0000-000000000001','in',current_date-2,null,null,null,null,null,true)$$, 'P0001', null, 'but not with a wrong token');
+reset role;
+select set_config('request.jwt.claims','{"role":"anon"}',true);
+set local role anon;
+select lives_ok($$select submit_kiosk_punch('tc-kiosk','d5100000-0000-0000-0000-000000000001','in',current_date-4,null,null,null,null,null,true)$$, 'A signed-out kiosk clocks in');
+reset role;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d5100000-0000-0000-0000-000000000003"}',true);
+set local role authenticated;
+select throws_ok($$insert into hr_punches(agency_id,site_id,staff_id,kind,punched_at,created_by,verification_method) values ('a5100000-0000-0000-0000-000000000001','c5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000001','in',current_date-3,'d5100000-0000-0000-0000-000000000003','kiosk_pin')$$, '42501', null, 'A reviewer cannot write a kiosk-marked punch');
+select throws_ok($$update hr_punches set note='x' where staff_id='d5100000-0000-0000-0000-000000000001' and punched_at=current_date-4$$, 'P0001', null, 'A kiosk punch in a locked period cannot be edited');
+reset role;
+-- Even where the row policies would allow it, the trigger refuses.
+create policy zz_open_insert on hr_punches for insert to authenticated with check (true);
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d5100000-0000-0000-0000-000000000003"}',true);
+set local role authenticated;
+select throws_ok($$insert into hr_punches(agency_id,site_id,staff_id,kind,punched_at,created_by,verification_method) values ('a5100000-0000-0000-0000-000000000001','c5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000001','in',current_date-3,'d5100000-0000-0000-0000-000000000003','kiosk_pin')$$, '42501', 'Only the kiosk can record a kiosk punch.', 'The guard does not depend on the row policies');
+reset role;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d5100000-0000-0000-0000-000000000001"}',true);
+set local role authenticated;
+select throws_ok($$insert into hr_punches(agency_id,site_id,staff_id,kind,punched_at,created_by,verification_method) values ('a5100000-0000-0000-0000-000000000001','c5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000001','in',current_date-3,'d5100000-0000-0000-0000-000000000001','kiosk_pin')$$, '42501', 'Only the kiosk can record a kiosk punch.', 'for the employee either');
+reset role;
+drop policy zz_open_insert on hr_punches;
+select is((select count(*)::int from hr_punches where verification_method='kiosk_pin' and agency_id='a5100000-0000-0000-0000-000000000001'), 2, 'Only the two real kiosk punches exist');
+-- An open period, so the relabel is refused for what it is.
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d5100000-0000-0000-0000-000000000003"}',true);
+set local role authenticated;
+select throws_ok($$update hr_punches set verification_method='kiosk_pin' where staff_id='d5100000-0000-0000-0000-000000000001' and punched_at='2026-09-15T13:00:00Z'$$, '42501', null, 'A reviewer cannot relabel a punch as a kiosk punch');
 reset role;
 
 -- A reviewer's own time.
