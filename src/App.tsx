@@ -8,6 +8,7 @@ import {
   consentTalliesFromItems,
   type ConsentScoreInput,
 } from "./features/overview/consentCompliance";
+import { watchLayout } from "./narrowLayout";
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   LayoutDashboard,
@@ -46,6 +47,7 @@ import {
   BadgeCheck,
   LibraryBig,
   CircleAlert,
+  ChevronLeft,
   ChevronRight,
   RotateCcw,
   PenLine,
@@ -59,7 +61,7 @@ import Dashboard from "./Dashboard";
 import MobileShell, { type ShellView } from "./features/mobile/MobileShell";
 import PlatformBottomNav from "./features/mobile/PlatformBottomNav";
 import type { BottomNavId } from "./features/mobile/bottomNav";
-import { desktopTargetFor } from "./features/mobile/desktopSwitch";
+import { desktopTargetFor, opensPageFromPhone } from "./features/mobile/desktopSwitch";
 import "./features/mobile/mobile.css";
 import GlobalSearch from "./components/GlobalSearch";
 import NotificationBell from "./features/notifications/NotificationBell";
@@ -70,7 +72,6 @@ import { breadcrumbTrail, chartBackLabel, isStandaloneHash, parseRouteHash, rout
 import {
   Avatar,
   Badge,
-  DueChip,
   Empty,
   FilterBar,
   Modal,
@@ -189,6 +190,7 @@ import { individualsAtSite, packetsVisibleTo, personalQueue, requirementsVisible
 import { canCreateIndividual } from "./data/permissions";
 import { canResetSampleWorkspace } from "./data/workspaceReset";
 import { can, defaultLandingPage, pageVisible, roleLabel } from "./data/status";
+import { REQUIREMENT_STATUS_TABS, matchesStatusTab } from "./data/statusTabs";
 import { canSeeRenewals, renewalBadge } from "./data/planStack";
 import type { PacketDetail } from "./data/types";
 import DemoBanner from "./demo/DemoBanner";
@@ -303,6 +305,9 @@ export default function App() {
   const [modal, setModal] = useState<string | null>(null);
   // LIFEPATH-P4 (certificates): staff-profile certificates modal state +
   // per-staff expiring-soon badges on the Staff page.
+  // Page audit 2026-12-01: role and password controls open per person
+  // from the Staff table's Access column instead of sitting in every row.
+  const [accessStaffId, setAccessStaffId] = useState<string | null>(null);
   const [certStaff, setCertStaff] = useState<{ id: string; name: string } | null>(
     null,
   );
@@ -346,6 +351,7 @@ export default function App() {
       window.matchMedia("(max-width: 860px)").matches,
   );
   const [forceDesktop, setForceDesktop] = useState(false);
+  useEffect(() => watchLayout(document.body), []);
   useEffect(() => {
     const query = window.matchMedia("(max-width: 860px)");
     const onChange = (event: MediaQueryListEvent) =>
@@ -377,6 +383,10 @@ export default function App() {
   // desktop layout, with no mobile context, exactly as picked.
   const inMobileContext =
     viewMode === "mobile" || (viewMode === "auto" && narrowViewport);
+  // A desktop page opened from the phone shell (a tile, a task, the
+  // bottom nav): the top bar carries the way back to the shell.
+  const returnToShell =
+    forceDesktop && (viewMode === "mobile" || narrowViewport);
   // Where the platform bottom navigation should land the shell when the
   // user taps a destination on a desktop-layout page. The shell reads
   // this once at mount; it remounts on every return from a deep link.
@@ -519,6 +529,41 @@ export default function App() {
       window.history.replaceState(null, "", routeHash({ page }));
     }
   }, [session, page]);
+  // A link that names a page, opened at phone width (on arrival or while
+  // the shell is up), opens that page under the top bar's "Home" return
+  // instead of stopping on the shell's home picker.
+  // A reload is not a link: the shell keeps the page's old address while
+  // it is up, so a reload there must come back to the shell.
+  const arrivalHash = useRef(
+    (performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined)
+      ?.type === "reload"
+      ? ""
+      : window.location.hash,
+  );
+  useEffect(() => {
+    if (!session) return;
+    const openFromPhone = (hash: string) => {
+      const phone = viewMode === "mobile" || (viewMode === "auto" && narrowViewport);
+      if (!phone) return;
+      const route = parseRouteHash(hash);
+      if (
+        opensPageFromPhone({
+          routePage: route?.page ?? null,
+          landingPage: defaultLandingPage(session),
+          canPage: (next) => pageVisible(session, next),
+        })
+      ) {
+        setForceDesktop(true);
+      }
+    };
+    if (arrivalHash.current) {
+      openFromPhone(arrivalHash.current);
+      arrivalHash.current = "";
+    }
+    const onHashChange = () => openFromPhone(window.location.hash);
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, [session, viewMode, narrowViewport]);
   // Audit S7: on sign-out, forget the page. Otherwise the next person to sign
   // in on a shared device opens on whatever the previous user had open.
   // A link followed while signed out (e.g. from a notice) still works, because
@@ -847,16 +892,18 @@ export default function App() {
   const m = metrics(scoped);
   const isCategory = categories.includes(page as (typeof categories)[number]);
   const auditMode = page === "Audit center";
-  const filtered = scoped.filter(
+  // Everything the list shows before the status tab: the tab counts
+  // come from this, so each count matches what its tab opens.
+  const statusPool = scoped.filter(
     (r) =>
       (!isCategory || r.category === page) &&
       (page !== "Review queue" || r.status === "Pending review") &&
-      (status === "All statuses" ||
-        r.status === status ||
-        (status === "Overdue" && r.status === "Expired")) &&
       `${r.title} ${r.person} ${r.site} ${r.owner} ${r.source}`
         .toLowerCase()
         .includes(query.toLowerCase()),
+  );
+  const filtered = statusPool.filter(
+    (r) => status === "All statuses" || matchesStatusTab(r.status, status),
   );
   const auditItems = scoped.filter(
     (r) =>
@@ -1414,18 +1461,10 @@ export default function App() {
         </div>
       </aside>
       <div className="main-shell page-shell">
-        {forceDesktop && (viewMode === "mobile" || narrowViewport) && (
-          <button
-            className="mobile-return-bar"
-            onClick={() => {
-              setShellStart({ view: "home", sheet: false });
-              setForceDesktop(false);
-            }}
-          >
-            ‹ Mobile home
-          </button>
-        )}
-        {demoMode && (
+        {/* A page opened from the phone shell carries one bar, not three:
+            the way back to the shell sits in the top bar, and the demo
+            banner (which the shell itself never shows) stays out. */}
+        {demoMode && !returnToShell && (
           <DemoBanner
             onRestartTour={() => setTourOpen(true)}
             onSignOut={signOut}
@@ -1433,6 +1472,20 @@ export default function App() {
         )}
         <header className="topbar">
           <div className="breadcrumb">
+            {returnToShell && (
+              <button
+                type="button"
+                className="mobile-return-bar"
+                aria-label="Back to mobile home"
+                onClick={() => {
+                  setShellStart({ view: "home", sheet: false });
+                  setForceDesktop(false);
+                }}
+              >
+                <ChevronLeft size={18} aria-hidden="true" />
+                Home
+              </button>
+            )}
             <button
               className="icon-button mobile-menu"
               onClick={() => setMobileOpen(true)}
@@ -1566,29 +1619,36 @@ export default function App() {
                       </button>
                     )}
                   </PageHeading>
-                  <div className="tabs">
+                  {/* One status control: the tabs. They cover every status
+                      (Overdue includes Expired) and show their counts, so the
+                      separate status dropdown is gone. The Review queue holds
+                      only Pending review items, so it has no status tabs. */}
+                  <div className="tabs" role="group" aria-label="Filter requirements">
                     <button
                       className={status === "All statuses" ? "selected" : ""}
+                      aria-pressed={status === "All statuses"}
                       onClick={() => setStatus("All statuses")}
                     >
-                      All requirements{" "}
-                      <span>
-                        {page === "Review queue"
-                          ? scoped.filter((r) => r.status === "Pending review")
-                              .length
-                          : scoped.length}
-                      </span>
+                      {page === "Review queue" ? "Waiting for review" : "All requirements"}{" "}
+                      <span>{statusPool.length}</span>
                     </button>
                     {page !== "Review queue" &&
-                      ["Overdue", "Due soon", "Compliant"].map((s) => (
-                        <button
-                          key={s}
-                          className={status === s ? "selected" : ""}
-                          onClick={() => setStatus(s)}
-                        >
-                          {s}
-                        </button>
-                      ))}
+                      REQUIREMENT_STATUS_TABS.map((s) => {
+                        const count = statusPool.filter((r) =>
+                          matchesStatusTab(r.status, s),
+                        ).length;
+                        if (count === 0 && status !== s) return null;
+                        return (
+                          <button
+                            key={s}
+                            className={status === s ? "selected" : ""}
+                            aria-pressed={status === s}
+                            onClick={() => setStatus(s)}
+                          >
+                            {s} <span>{count}</span>
+                          </button>
+                        );
+                      })}
                     <div className="tabs-right">
                       <select
                         aria-label="Requirement site"
@@ -1606,14 +1666,7 @@ export default function App() {
                     <FilterBar
                       query={query}
                       setQuery={setQuery}
-                      status={status}
-                      setStatus={setStatus}
                       count={filtered.length}
-                      statuses={
-                        page === "Review queue"
-                          ? ["All statuses", "Pending review"]
-                          : undefined
-                      }
                     />
                     <RequirementTable
                       items={filtered}
@@ -1728,16 +1781,23 @@ export default function App() {
                               {p.site}
                             </p>
                             {renewals.length > 0 && (
-                              <ul className="person-renewals">
-                                {renewals.map((row) => (
+                              // Page audit 2026-12-01: these were 58px date
+                              // discs that never said "overdue"; a labelled
+                              // row reads faster and keeps the card short.
+                              <ul className="person-renewals is-compact">
+                                {renewals.slice(0, 3).map((row) => (
                                   <li key={row.id}>
                                     <span>{row.title}</span>
-                                    <DueChip
-                                      date={row.nextDueOn}
-                                      status={renewalBadge(row.status)}
-                                    />
+                                    <span className={`person-renewal-when ${row.status}`}>
+                                      {renewalBadge(row.status)} · {formatDate(row.nextDueOn)}
+                                    </span>
                                   </li>
                                 ))}
+                                {renewals.length > 3 && (
+                                  <li className="person-renewals-more">
+                                    +{renewals.length - 3} more renewal{renewals.length - 3 === 1 ? "" : "s"}
+                                  </li>
+                                )}
                               </ul>
                             )}
                             <div className="person-card-progress">
@@ -1900,20 +1960,18 @@ export default function App() {
                         mark="quiet"
                       />
                     ) : (
+                    <>
+                    <p className="table-note">Open requirements counts the visible requirement register only. Staff readiness and New Hire Binder completion are separate; zero open requirements is not an all-clear result.</p>
                     <div className="table-scroll">
-                    <p>Open requirements counts the visible requirement register only. Staff readiness and New Hire Binder completion are separate; zero open requirements is not an all-clear result.</p>
                       <table>
                         <thead>
                           <tr>
                             <th>Team member</th>
-                            <th>Username</th>
-                            <th>Role</th>
-                            <th>Assigned site</th>
+                            <th>Role and home</th>
                             <th>Open requirements</th>
                             {/* LIFEPATH-P4 (certificates) */}
                             {canViewCerts && <th>Certificates</th>}
-                            {canAssign && <th>Assign role</th>}
-                            {canResetPassword && <th>Password</th>}
+                            {(canAssign || canResetPassword) && <th>Access</th>}
                             <th />
                           </tr>
                         </thead>
@@ -1923,25 +1981,29 @@ export default function App() {
                                 <td>
                                   <span className="person-cell">
                                     <Avatar name={s.name} />
-                                    <strong>{s.name}</strong>
+                                    <span>
+                                      <strong>{s.name}</strong>
+                                      <span className="cell-sub">{s.username || s.email}</span>
+                                    </span>
                                   </span>
                                 </td>
-                                <td>{s.username || s.email}</td>
-                                <td>{s.role}</td>
-                                <td>
-                                  {s.siteId ? (
-                                    <button
-                                      type="button"
-                                      className="text-button"
-                                      onClick={() => openSiteDetail(s.siteId as string)}
-                                    >
-                                      {s.site}
-                                    </button>
-                                  ) : (
-                                    s.site
-                                  )}
+                                <td className="cell-wrap">
+                                  {s.role}
+                                  <span className="cell-sub">
+                                    {s.siteId ? (
+                                      <button
+                                        type="button"
+                                        className="text-button"
+                                        onClick={() => openSiteDetail(s.siteId as string)}
+                                      >
+                                        {s.site}
+                                      </button>
+                                    ) : (
+                                      s.site
+                                    )}
+                                  </span>
                                 </td>
-                                <td>
+                                <td className="cell-wrap">
                                   {can(session, "individuals.view") ? (
                                     data.requirements.filter(
                                       (r) =>
@@ -1951,10 +2013,10 @@ export default function App() {
                                   ) : "Unavailable in your access"}
                                 </td>
                                 {/* Body cells must follow the header order:
-                                    Certificates, Assign role, Password. */}
+                                    Certificates, then Access. */}
                                 {/* LIFEPATH-P4 (certificates) */}
                                 {canViewCerts && (
-                                  <td>
+                                  <td className="cell-wrap">
                                     <button
                                       className="text-button"
                                       onClick={() =>
@@ -1975,35 +2037,29 @@ export default function App() {
                                     )}
                                   </td>
                                 )}
-                                {canAssign && (
+                                {(canAssign || canResetPassword) && (
                                   <td>
-                                    <AssignRoleControl
-                                      userId={s.id}
-                                      roleKey={s.roleKey}
-                                      siteId={s.siteId}
-                                      expiresOn={s.expiresOn}
-                                      onAssigned={notify}
-                                    />
-                                  </td>
-                                )}
-                                {canResetPassword && (
-                                  <td>
-                                    <ResetPasswordControl
-                                      userId={s.id}
-                                      name={s.name}
-                                      onReset={notify}
-                                    />
+                                    <button
+                                      type="button"
+                                      className="text-button"
+                                      aria-label={`Manage access for ${s.name}`}
+                                      onClick={() => setAccessStaffId(s.id)}
+                                    >
+                                      Manage access
+                                    </button>
                                   </td>
                                 )}
                                 <td>
                                   <button
-                                    className="text-button"
+                                    className="icon-button"
+                                    aria-label={`View assignments for ${s.name}`}
+                                    title="View assignments"
                                     onClick={() => {
                                       navigate("Requirements");
                                       setQuery(s.name);
                                     }}
                                   >
-                                    View assignments <ArrowRight size={14} />
+                                    <ArrowUpRight size={17} />
                                   </button>
                                 </td>
                               </tr>
@@ -2011,9 +2067,52 @@ export default function App() {
                         </tbody>
                       </table>
                     </div>
+                    </>
                     )}
                   </section>
                   {/* LIFEPATH-P4 (certificates): staff-profile certificates section */}
+                  {(() => {
+                    const member = accessStaffId
+                      ? visibleStaff.find((m) => m.id === accessStaffId)
+                      : undefined;
+                    if (!member) return null;
+                    return (
+                      <Modal
+                        title={`Access for ${member.name}`}
+                        onClose={() => setAccessStaffId(null)}
+                      >
+                        <div className="staff-access">
+                          <p className="cell-sub">
+                            {member.role} · {member.site || "No assigned site"} ·{" "}
+                            {member.username || member.email}
+                          </p>
+                          {canAssign && (
+                            <section>
+                              <h3>Role and home</h3>
+                              <p className="cell-sub">Pick the role, then the home it applies to.</p>
+                              <AssignRoleControl
+                                userId={member.id}
+                                roleKey={member.roleKey}
+                                siteId={member.siteId}
+                                expiresOn={member.expiresOn}
+                                onAssigned={notify}
+                              />
+                            </section>
+                          )}
+                          {canResetPassword && (
+                            <section>
+                              <h3>Password</h3>
+                              <ResetPasswordControl
+                                userId={member.id}
+                                name={member.name}
+                                onReset={notify}
+                              />
+                            </section>
+                          )}
+                        </div>
+                      </Modal>
+                    );
+                  })()}
                   {certStaff && (
                     <StaffCertificatesModal
                       staffName={certStaff.name}
@@ -2377,6 +2476,9 @@ export default function App() {
                 <>
                   <PageHeading title="Activity" />
                   <section className="panel timeline-panel">
+                    {data.activity.length === 0 && (
+                      <Empty title="No activity yet" text="Completed work, documents and alerts appear here." mark="quiet" />
+                    )}
                     {data.activity.map((a) => (
                       <div className="timeline-row" key={a.id}>
                         <span

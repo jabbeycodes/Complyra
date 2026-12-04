@@ -14,10 +14,10 @@
   font-size: 13px;
   background: white;
   color: var(--color-h-4a4036);
-  /* Native selects compute cursor: default and a 36px box at this
-     padding/font; the global button rule would give pointer + 34px. */
+  /* Native selects compute cursor: default; the global button rule would
+     give pointer. The 44px floor matches the native selects' touch target. */
   cursor: default;
-  min-height: 36px;
+  min-height: 44px;
   text-align: left;
 }
 

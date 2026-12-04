@@ -510,7 +510,7 @@ export default function RecognitionPage() {
                 </div>
               </div>
               <form
-                className="stack"
+                className="recognition-award"
                 onSubmit={(event) => {
                   event.preventDefault();
                   const points = Number(awardPoints);

@@ -49,9 +49,9 @@ async function toShellHome(page: Page) {
 
 async function toDeepLinkedPage(page: Page) {
   // A tile tap deep-links from the shell into the regular page under the
-  // mobile pick: the desktop layout in a mobile context — "‹ Mobile
-  // home" return bar on top, .mobile-context on the shell, the platform
-  // pill at the bottom.
+  // mobile pick: the desktop layout in a mobile context — one top bar
+  // carrying the "Home" return, .mobile-context on the shell, the
+  // platform pill at the bottom.
   await page.getByRole("button", { name: /Appointments/ }).first().click();
   await expect(page.locator(".breadcrumb strong")).toHaveText(
     "Appointments",
@@ -199,7 +199,7 @@ test("platform nav: present on Individuals and Appointments, absent where the bo
   await expect(page.locator(".checklist-sticky-bar")).toBeVisible();
   await expect(nav).toHaveCount(0);
 
-  // Back in the shell (the deep link's "‹ Mobile home" return bar), the
+  // Back in the shell (the deep link's "Home" return in the top bar), the
   // shell's own pill is on EVERY screen — the MAR flow and the ISP entry
   // form included (batches 28-30, PR #206: shellBottomNavVisible).
   await page.locator(".mobile-return-bar").click();
@@ -285,4 +285,36 @@ test("explicit Desktop pick and desktop width: true desktop layout, no platform 
     page.getByRole("navigation", { name: "Mobile" }),
   ).toHaveCount(0);
   await expect(page.locator(".mobile-return-bar")).toHaveCount(0);
+});
+
+test("a page opened from the phone has one bar on top, not three", async ({
+  page,
+}) => {
+  await signIn(page, "sarah.mitchell");
+  await toShellHome(page);
+  await toDeepLinkedPage(page);
+  // The way back sits inside the top bar; no separate demo banner.
+  await expect(page.locator(".topbar .mobile-return-bar")).toBeVisible();
+  await expect(page.locator(".demo-banner")).toHaveCount(0);
+  const top = await page.locator(".topbar").boundingBox();
+  expect(top!.y).toBeLessThan(20);
+  await page.getByRole("button", { name: "Back to mobile home" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Today at Cedar House" }),
+  ).toBeVisible();
+});
+
+test("a link to a page opens that page on the phone, not the home picker", async ({
+  page,
+}) => {
+  await signIn(page, "melissa.grant");
+  await page.getByText("Select your home").waitFor({ timeout: 30_000 });
+  await page.evaluate(() => {
+    window.location.hash = "#/appointments";
+  });
+  await expect(page.locator(".breadcrumb strong")).toHaveText(
+    "Appointments",
+    { timeout: 30_000 },
+  );
+  await expect(page.locator(".mobile-return-bar")).toBeVisible();
 });
