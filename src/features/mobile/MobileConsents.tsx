@@ -25,6 +25,7 @@ import { downloadBlob, openPrintable } from "../../data/openFile";
 import MobileSheet from "./MobileSheet";
 import { todayStamp } from "../../data/status";
 import PacketForm from "../consents/PacketForm";
+import { PacketSigners, blankPaperSigner } from "../consents/PacketSections";
 import RightsPacketForm from "../consents/RightsPacketForm";
 import {
   type RightsPacket,
@@ -534,12 +535,7 @@ export default function MobileConsents({
                     {packet.filedAt?.slice(0, 10) ?? "—"}
                   </small>
                   {packet.signer && (
-                    <small>
-                      Signed by {packet.signer.printedName}; authority{" "}
-                      {packet.signer.authority} {packet.signer.authorityOther};
-                      witness {packet.signer.witness}; date{" "}
-                      {packet.signer.signedOn}.
-                    </small>
+                    <PacketSigners snapshot={packet.snapshot} signer={packet.signer} />
                   )}
                   {packet.audit && packet.audit.length > 0 && (
                     <Collapsible
@@ -653,15 +649,7 @@ export default function MobileConsents({
                             setPaper(packet);
                             setChoices({});
                             setFile(undefined);
-                            setSigner({
-                              printedName: "",
-                              authority: "Self",
-                              authorityOther: "",
-                              signature: "",
-                              witness: "",
-                              signedOn: todayStamp(),
-                              accepted: false,
-                            });
+                            setSigner(blankPaperSigner(packet.snapshot));
                           }}
                         >
                           File signed paper copy

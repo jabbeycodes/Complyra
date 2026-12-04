@@ -1,0 +1,199 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { LocalApi, MemoryStore } from './localApi';
+import { createEvergreenSeed } from './seed';
+import { centralTodayIso } from './menuRecords';
+import { todayStamp } from './status';
+import * as P from './consentPackets';
+import { buildConsentPacketPdf } from '../pdf/consentPacketPdf';
+
+/**
+ * A packet is one document whose sections are signed separately. The
+ * sections are frozen into the packet's snapshot; a packet prepared before
+ * sections existed has none and keeps its single signature.
+ */
+const choices: P.PacketChoices = Object.fromEntries(P.PACKET_ITEMS.map(i => [i.key, i.key === 'media' ? 'group' : 'yes']));
+const sign = (patch = {}) => ({ printedName: 'Jordan Lee', authority: 'Guardian', authorityOther: '', signature: 'Jordan Lee', witness: 'Taylor Witness', signedOn: todayStamp(), checked: true, ...patch });
+const receipt = (patch = {}) => ({ outcome: 'signed', printedName: 'Ellis Hart', signature: 'Ellis Hart', reviewedBy: 'James Wilson', reason: '', witness: '', signedOn: todayStamp(), checked: true, ...patch });
+const sections = (patch: Record<string, unknown> = {}) => ({ booklet: receipt(), rights: sign(), information: sign(), services: sign(), media: sign(), ...patch }) as unknown as P.SectionSignatures;
+const single = (): P.PacketSignature => ({ printedName: 'Jordan Lee', authority: 'Guardian', authorityOther: '', signature: 'Jordan Lee', witness: 'Taylor Witness', signedOn: todayStamp(), accepted: true });
+const paper = (s = sections()) => P.paperSigner(s);
+async function setup() {
+    const db = createEvergreenSeed();
+    const store = new MemoryStore(db);
+    const api = new LocalApi(store);
+    const hm = db.memberships.find(m => m.roleKey === 'house_manager')!;
+    store.sessionUserId = hm.userId;
+    const person = db.individuals.find(p => p.siteId === hm.siteId)!;
+    const id = await api.createConsentPacket({ individualId: person.id, signerName: 'Jordan Lee', effectiveOn: centralTodayIso(), reviewOn: '2099-12-31', outstandingAfterDays: 7 });
+    await api.generateConsentPacket(id);
+    const packet = db.consentPackets!.find(p => p.id === id)!;
+    const file = new File([buildConsentPacketPdf(packet.snapshot).output('arraybuffer')], 'scan.pdf', { type: 'application/pdf' });
+    return { db, store, api, id, packet, file };
+}
+const recordFor = (f: Awaited<ReturnType<typeof setup>>, typeId: string) => f.db.consents!.find(r => r.packetId === f.id && r.typeId === typeId)!;
+
+test('a new packet freezes five sections and every item belongs to exactly one', async () => {
+    const f = await setup();
+    assert.deepEqual(f.packet.snapshot.sections!.map(s => s.key), ['booklet', 'rights', 'information', 'services', 'media']);
+    assert.deepEqual(f.packet.snapshot.sections!.flatMap(s => s.itemKeys).sort(), P.PACKET_ITEMS.map(i => i.key as string).sort());
+});
+test('paper filing keeps each section signer, authority and date on its own consents', async () => {
+    const f = await setup();
+    const s = sections({ media: sign({ printedName: 'Ellis Hart', signature: 'Ellis Hart', authority: 'Self', signedOn: '2026-11-01' }) });
+    await f.api.filePaperConsentPacket(f.id, choices, paper(s), f.file);
+    assert.equal(f.packet.status, 'filed');
+    assert.deepEqual(f.packet.signer!.sections, s);
+    const media = recordFor(f, 'media');
+    assert.deepEqual([media.giver, media.giverName, media.relationship, media.signedOn], ['individual', 'Ellis Hart', 'Self', '2026-11-01']);
+    const service = recordFor(f, 'service');
+    assert.deepEqual([service.giver, service.giverName, service.signedOn], ['guardian', 'Jordan Lee', todayStamp()]);
+});
+test('every section must be signed and checked, and the error names the section', async () => {
+    const f = await setup();
+    const rejects = (s: P.SectionSignatures, re: RegExp) => assert.rejects(() => f.api.filePaperConsentPacket(f.id, choices, paper(s), f.file), re);
+    await rejects(sections({ media: undefined }), /Public media/);
+    await rejects(sections({ information: sign({ signature: ' ' }) }), /Health information.*signature/);
+    await rejects(sections({ services: sign({ witness: '' }) }), /Services and treatment.*witness/);
+    await rejects(sections({ rights: sign({ checked: false }) }), /Rights.*check/i);
+    await rejects(sections({ services: sign({ signedOn: '2026-02-30' }) }), /Services and treatment.*date/);
+    await rejects(sections({ services: sign({ signedOn: '2999-01-01' }) }), /future/);
+    await rejects(sections({ rights: sign({ authority: 'Other' }) }), /Rights.*authority/);
+    await rejects(sections({ extra: sign() }), /Unexpected/);
+    assert.equal(f.packet.status, 'generated');
+    assert.equal(f.db.consents!.some(r => r.packetId === f.id), false);
+});
+test('paper filing of a sectioned packet refuses one signature for everything', async () => {
+    const f = await setup();
+    await assert.rejects(() => f.api.filePaperConsentPacket(f.id, choices, single(), f.file), /each section/i);
+});
+test('booklet receipt: signed needs reviewer and signature; unable needs reason and witness', async () => {
+    const f = await setup();
+    const rejects = (r: unknown, re: RegExp) => assert.rejects(() => f.api.filePaperConsentPacket(f.id, choices, paper(sections({ booklet: r })), f.file), re);
+    await rejects(receipt({ reviewedBy: '' }), /reviewed/);
+    await rejects(receipt({ signature: '' }), /signature/);
+    await rejects(receipt({ outcome: 'unable', signature: '', witness: 'W' }), /reason/);
+    await rejects(receipt({ outcome: 'unable', signature: '', reason: 'Physical limitation' }), /witness/);
+    await f.api.filePaperConsentPacket(f.id, choices, paper(sections({ booklet: receipt({ outcome: 'unable', signature: '', reason: 'Physical limitation', witness: 'Taylor Witness' }) })), f.file);
+    assert.equal(f.packet.status, 'filed');
+});
+test('the packet date is the latest section signature', () => {
+    assert.equal(P.packetSignedOn(paper(sections({ media: sign({ signedOn: '2026-11-03' }), booklet: receipt({ signedOn: '2026-11-01' }), rights: sign({ signedOn: '2026-11-02' }), information: sign({ signedOn: '2026-11-02' }), services: sign({ signedOn: '2026-11-02' }) }))), '2026-11-03');
+    assert.equal(P.packetSignedOn({ ...single(), signedOn: '2026-11-04' }), '2026-11-04');
+});
+test('the secure link still takes one signature and never claims the Individual booklet receipt', async () => {
+    const f = await setup();
+    const token = await f.api.sendConsentPacket(f.id, 7);
+    f.store.sessionUserId = null;
+    const evidence = await f.api.signConsentPacket(token, choices, single());
+    assert.equal(f.packet.signer!.sections, undefined);
+    assert.equal(f.db.consents!.filter(r => r.packetId === f.id).length, 9);
+    assert.ok(atob(evidence.base64).includes('Not collected through the secure link'));
+});
+test('a forged section list is refused on the secure link', async () => {
+    const f = await setup();
+    const token = await f.api.sendConsentPacket(f.id, 7);
+    await assert.rejects(() => f.api.signConsentPacket(token, choices, paper()), /each section|one signature/i);
+});
+test('a packet prepared before sections keeps its single signature', async () => {
+    const f = await setup();
+    delete (f.packet.snapshot as { sections?: unknown }).sections;
+    await f.api.filePaperConsentPacket(f.id, choices, single(), f.file);
+    assert.equal(recordFor(f, 'media').giverName, 'Jordan Lee');
+});
+test('print: cover list, name and section on every page, page count, one signature block per section', async () => {
+    const f = await setup();
+    const pdf = buildConsentPacketPdf(f.packet.snapshot);
+    const pages = (pdf as unknown as { internal: { pages: string[][] } }).internal.pages.slice(1).map(p => p.join('\n'));
+    assert.ok(pages[0].includes('What to sign'));
+    assert.ok(pages[0].includes('Return'));
+    pages.forEach((page, i) => {
+        assert.ok(page.includes(f.packet.snapshot.individualName), `name on page ${i + 1}`);
+        assert.ok(page.includes(`Page ${i + 1} of ${pages.length}`));
+        if (i > 0) assert.match(page, /Section \d of 5/);
+    });
+    const all = pages.join('\n');
+    assert.equal(all.split('(Signatures)').length - 1, 4);
+    assert.equal(all.split("(Individual's receipt)").length - 1, 1);
+    assert.ok(all.includes('unable to sign'));
+});
+test('print: an answer row always sits on the page of its own paragraph, and no signature stands alone', async () => {
+    const f = await setup();
+    // Long wording is where page breaks land badly.
+    for (const repeat of [1, 2, 3]) {
+        const snapshot = { ...f.packet.snapshot, items: f.packet.snapshot.items.map(i => ({ ...i, text: Array(repeat).fill(i.text).join(' ') + ` END-${i.key}` })) } as unknown as P.PacketSnapshot;
+        const pdf = buildConsentPacketPdf(snapshot);
+        const pages = (pdf as unknown as { internal: { pages: string[][] } }).internal.pages.slice(1).map(p => p.join('\n'));
+        for (const page of pages) {
+            const ends = page.match(/END-(?!media)\w+/g)?.length ?? 0;
+            assert.equal(page.match(/\(Yes\)/g)?.length ?? 0, ends, `answers match paragraphs (x${repeat})`);
+            if (page.includes('(Signatures)')) assert.ok(/END-\w+/.test(page), 'signature shares a page with an item');
+        }
+    }
+});
+test('print: filed packets show each section signer', () => {
+    return setup().then(f => {
+        const s = sections({ media: sign({ printedName: 'Riley Media', signature: 'Riley Media' }), booklet: receipt({ outcome: 'unable', signature: '', reason: 'Declined to hold a pen', witness: 'Casey Witness' }) });
+        const out = buildConsentPacketPdf(f.packet.snapshot, choices, paper(s)).output();
+        for (const t of ['Jordan Lee', 'Riley Media', 'Declined to hold a pen', 'Casey Witness', 'James Wilson']) assert.ok(out.includes(t), t);
+    });
+});
+const pagesOf = (pdf: unknown) => (pdf as { internal: { pages: string[][] } }).internal.pages.slice(1).map(p => p.join('\n'));
+const size = (pdf: ReturnType<typeof buildConsentPacketPdf>) => [Math.round(pdf.internal.pageSize.getWidth() * 10) / 10, Math.round(pdf.internal.pageSize.getHeight() * 10) / 10];
+test('print: pages are US Letter, in the browser and in the signing function', async () => {
+    const f = await setup();
+    assert.deepEqual(size(buildConsentPacketPdf(f.packet.snapshot)), [215.9, 279.4]);
+    assert.match(readFileSync('supabase/functions/consent-signing/index.ts', 'utf8'), /new jsPDF\(PACKET_PAGE\)/);
+    // Nothing is drawn off the sheet or over the footer.
+    for (const page of pagesOf(buildConsentPacketPdf(f.packet.snapshot)))
+        for (const [, x, y] of page.matchAll(/([\d.]+) ([\d.]+) Td/g))
+            assert.ok(Number(x) >= 36 && Number(x) <= 612 - 36 && Number(y) >= 18 && Number(y) <= 792 - 18, `text at ${x},${y}`);
+});
+test('print: each standard section, with all its answers and signatures, is one page', async () => {
+    const f = await setup();
+    for (const pdf of [buildConsentPacketPdf(f.packet.snapshot), buildConsentPacketPdf(f.packet.snapshot, choices, paper())])
+        assert.equal(pagesOf(pdf).length, 6);
+});
+test('print: wording too long for one page flows on without an empty page', async () => {
+    const f = await setup();
+    const snapshot = { ...f.packet.snapshot, items: f.packet.snapshot.items.map(i => ({ ...i, text: Array(14).fill(i.text).join(' ') })) } as unknown as P.PacketSnapshot;
+    // Every page after the cover carries more than its header, heading and footer.
+    for (const page of pagesOf(buildConsentPacketPdf(snapshot)).slice(1)) assert.ok((page.match(/ Tj/g)?.length ?? 0) > 7);
+});
+test('print: the signer dates their own signature, beside it', async () => {
+    const f = await setup();
+    const page = pagesOf(buildConsentPacketPdf(f.packet.snapshot))[2];
+    const y = (label: string) => Number(page.match(new RegExp(`([\\d.]+) Td\\s*\\(${label}\\) Tj`))?.[1]);
+    assert.equal(y('Date'), y('Signature'));
+    assert.equal(page.split('(Date)').length - 1, 1);
+});
+test('print: completed copies read as words and dates', async () => {
+    const f = await setup();
+    const s = sections({ rights: sign({ signedOn: '2026-11-03' }), booklet: receipt({ signedOn: '2026-11-02' }) });
+    const out = buildConsentPacketPdf(f.packet.snapshot, choices, paper(s)).output();
+    for (const t of ['Recorded choice: Yes', 'Recorded choice: Group photographs only', 'Nov 3, 2026', 'Nov 2, 2026']) assert.ok(out.includes(t), t);
+    for (const t of ['Recorded choice: yes', '2026-11-03', '2026-11-02']) assert.ok(!out.includes(t), t);
+});
+test('print: the cover says when the Individual was unable to sign', async () => {
+    const f = await setup();
+    const s = sections({ booklet: receipt({ outcome: 'unable', signature: '', reason: 'Physical limitation', witness: 'Casey Witness' }) });
+    const cover = pagesOf(buildConsentPacketPdf(f.packet.snapshot, choices, paper(s)))[0];
+    assert.ok(cover.includes('Individual unable to sign'));
+    assert.ok(!cover.includes('(Signed by: The Individual)'));
+});
+test('print: long recorded values are never cut off', async () => {
+    const f = await setup();
+    const reason = 'Reason words that keep going '.repeat(15) + 'LASTWORD';
+    const name = 'Alexandria Montgomery-Featherstonehaugh of the Greater Saint Louis Guardianship Office ENDNAME';
+    const s = sections({ booklet: receipt({ outcome: 'unable', signature: '', reason, witness: 'W' }), rights: sign({ printedName: name, signature: name }) });
+    const out = buildConsentPacketPdf(f.packet.snapshot, choices, paper(s)).output();
+    assert.ok(out.includes('LASTWORD'));
+    assert.ok(out.split('ENDNAME').length - 1 >= 2);
+});
+test('the migration freezes exactly the content the app uses', () => {
+    const dir = 'supabase/migrations';
+    const file = readdirSync(dir).sort().reverse().find(n => /function private\.packet_content\(/.test(readFileSync(`${dir}/${n}`, 'utf8')))!;
+    const json = JSON.parse(readFileSync(`${dir}/${file}`, 'utf8').match(/\$copy\$([\s\S]*?)\$copy\$/)![1]);
+    assert.deepEqual(json, JSON.parse(JSON.stringify({ items: P.PACKET_ITEMS, healthScope: P.HEALTH_SCOPE, copyVersion: P.PACKET_COPY_VERSION, sections: P.PACKET_SECTIONS })));
+});
