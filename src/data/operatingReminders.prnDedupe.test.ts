@@ -154,7 +154,7 @@ test("the migration retires old slot keys only and deletes nothing", () => {
   assert.ok(slotKey.test("med.prn_repeat:med-1:hm:1234567"));
   assert.ok(!slotKey.test(prnRepeatDedupeKey("med-1", "hm", GIVEN_AT)));
   assert.doesNotMatch(sql, /delete from/i);
-  for (const sweep of ["src/data/hostedApi.ts", "supabase/functions/sweep-operating-reminders/index.ts"]) {
+  for (const sweep of ["src/data/hostedApi.ts", "supabase/functions/sweep-operating-reminders/sweep.ts"]) {
     assert.match(readFileSync(sweep, "utf8"), /rpc\("rearm_prn_repeat_notices"/);
   }
 });
