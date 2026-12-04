@@ -95,7 +95,7 @@ export default function InviteMemberForm({ onCreated, candidate }: {
     <label>Username <input name="username" autoComplete="off" required defaultValue={
       candidate?.name?.toLowerCase().replace(/[^a-z0-9]+/g, ".").replace(/^\.+|\.+$/g, "").slice(0, 40)
     } /></label>
-    <label>Role <select value={role} onChange={(event) => setRole(event.target.value)}>
+    <label>Role <select aria-label="Role" value={role} onChange={(event) => setRole(event.target.value)}>
       {grantableRoleTemplates(session.roleKey).map((option) => <option key={option.key} value={option.key}>{option.name}</option>)}
     </select></label>
     <label>Job title <input name="jobTitle" defaultValue={candidate?.position} /></label>

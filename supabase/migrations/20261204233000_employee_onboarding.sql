@@ -59,8 +59,10 @@ create function private.employee_onboarding_items(p_employee uuid)
 returns table (key text, label text, satisfied boolean)
 language sql stable security definer set search_path = '' as $$
   with person as (
-    select a.*, (now() at time zone 'America/Chicago')::date as today
-    from private.employee_activations a where a.user_id = p_employee and a.activated_at is not null
+    select a.user_id, a.agency_id, m.role_key, (now() at time zone 'America/Chicago')::date as today
+    from private.employee_activations a
+    join public.memberships m on m.user_id = a.user_id and m.agency_id = a.agency_id
+    where a.user_id = p_employee and a.activated_at is not null
   ), binder_items as (
     select item, b.id as binder_id, p.*
     from person p join public.hr_binders b on b.staff_id = p.user_id and b.agency_id = p.agency_id
@@ -170,7 +172,9 @@ language sql stable security definer set search_path = '' as $$
     from checks
   )
   select jsonb_build_object('status', case when a.activated_at is null then 'hired'
-      when s.remaining = 0 then 'complete' else 'partial' end, 'remaining', s.remaining, 'total', s.total, 'items', s.items)
+      when s.remaining = 0 and exists (
+        select 1 from public.memberships m where m.user_id = a.user_id and m.agency_id = a.agency_id
+      ) then 'complete' else 'partial' end, 'remaining', s.remaining, 'total', s.total, 'items', s.items)
   from private.employee_activations a cross join summary s where a.user_id = p_employee;
 $$;
 
@@ -226,20 +230,23 @@ create function public.employee_onboarding_assign(p_agency uuid, p_employee uuid
 language plpgsql security definer set search_path = '' as $$
 declare employee private.employee_activations;
 declare document_id uuid;
+declare current_site uuid;
 declare inserted integer;
 begin
   if not private.can_manage_candidates(p_agency) then raise exception 'Employee onboarding unavailable.' using errcode = '42501'; end if;
   select * into employee from private.employee_activations
     where agency_id = p_agency and user_id = p_employee and activated_at is not null for update;
   if not found then raise exception 'This employee has not activated their account.'; end if;
+  select m.site_id into current_site from public.memberships m where m.agency_id = p_agency and m.user_id = p_employee;
+  if not found then raise exception 'This employee no longer belongs to the agency.'; end if;
   if p_kind = 'training' then
-    if p_key is null or p_key !~ '^chk-[1-5]-[0-9]{2}$' or employee.site_id is null then
+    if p_key is null or p_key !~ '^chk-[1-5]-[0-9]{2}$' or current_site is null then
       raise exception 'Choose a site checklist topic.';
     end if;
     insert into public.training_requirements (agency_id, user_id, topic_id, site_id, source, due_on)
-    select p_agency, p_employee, p_key, employee.site_id, 'checklist', p_due
+    select p_agency, p_employee, p_key, current_site, 'checklist', p_due
     where not exists (select 1 from public.training_requirements t
-      where t.agency_id = p_agency and t.user_id = p_employee and t.site_id = employee.site_id
+      where t.agency_id = p_agency and t.user_id = p_employee and t.site_id = current_site
         and t.topic_id = p_key and t.individual_id is null)
     on conflict do nothing;
   elsif p_kind = 'document' then
@@ -299,9 +306,8 @@ begin
   for employee in select a.*, p.hired_on from private.employee_activations a
     join public.profiles p on p.id = a.user_id and p.active
     join public.agencies g on g.id = a.agency_id and g.active and g.status = 'active'
-    where a.activated_at is not null and (
-      a.membership_expires_on is null or a.membership_expires_on >= day_key::date
-    ) order by a.user_id for update of a loop
+    join public.memberships m on m.agency_id = a.agency_id and m.user_id = a.user_id
+    where a.activated_at is not null and (m.expires_on is null or m.expires_on >= day_key::date) order by a.user_id for update of a loop
     status := private.employee_onboarding_view(employee.user_id)->>'status';
     if status <> employee.last_onboarding_status then
       update private.employee_activations set last_onboarding_status = status where user_id = employee.user_id;

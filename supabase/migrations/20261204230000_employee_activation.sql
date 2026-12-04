@@ -149,6 +149,11 @@ begin
   values(p_employee, p_agency, target_role, site, site is not null, expiry, email,
     extensions.digest(secret, 'sha256'), now() + interval '3 days', p_actor);
   if p_candidate is not null then
+    if candidate.answers ? 'emergency_name' and candidate.answers ? 'emergency_phone' then
+      insert into public.hr_emergency_contacts (agency_id, staff_id, contact_name, relationship, phone, updated_by)
+        values (p_agency, p_employee, candidate.answers->>'emergency_name',
+          coalesce(candidate.answers->>'emergency_relationship', ''), candidate.answers->>'emergency_phone', p_actor);
+    end if;
     update private.candidate_applications set status = 'hired', employee_id = p_employee, updated_at = now()
       where id = p_candidate;
     update private.candidate_intake_links set revoked_at = now()
