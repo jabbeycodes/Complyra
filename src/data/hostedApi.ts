@@ -8287,6 +8287,7 @@ export class HostedApi implements ComplyraApi {
           name: String(ctx.agency.name ?? "Agency"),
           agency_code: String(ctx.agency.agency_code ?? ""),
           status: String(ctx.agency.status ?? "active"),
+          provisioned_by: ctx.agency.provisioned_by,
         }
       : null;
 
@@ -8335,7 +8336,7 @@ export class HostedApi implements ComplyraApi {
     if (!agency) {
       const { data } = await this.client
         .from("agencies")
-        .select("id, name, agency_code, status")
+        .select("id, name, agency_code, status, provisioned_by")
         .eq("id", membership.agency_id)
         .maybeSingle();
       agency = data
@@ -8344,6 +8345,7 @@ export class HostedApi implements ComplyraApi {
             name: data.name,
             agency_code: data.agency_code,
             status: data.status,
+            provisioned_by: data.provisioned_by,
           }
         : null;
     }
@@ -8376,6 +8378,9 @@ export class HostedApi implements ComplyraApi {
       expiresOn: membership.expires_on ? String(membership.expires_on).slice(0, 10) : null,
       permissions: (agencyRole?.permissions as PermissionMap) ?? defaultPermissions(roleKey),
       platformAdmin: Boolean(profile.platform_admin),
+      agencyProvisionedBy: agency?.provisioned_by === "self" || agency?.provisioned_by === "platform"
+        ? agency.provisioned_by
+        : undefined,
       agencyStatus:
         agency?.status === "pending" || agency?.status === "rejected"
           ? agency.status

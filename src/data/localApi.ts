@@ -2460,6 +2460,7 @@ function currentSession(store: MemoryStore): SessionUser | null {
     permissions: permissionsFor(store, membership.agencyId, membership.roleKey ?? membership.role),
     platformAdmin: Boolean(profile.platformAdmin),
     agencyStatus: agency.status ?? "active",
+    agencyProvisionedBy: agency.provisionedBy,
   };
 }
 

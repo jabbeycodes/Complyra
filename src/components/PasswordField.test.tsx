@@ -4,6 +4,8 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
 import PasswordField from "./PasswordField";
+import ChangePasswordScreen from "../auth/ChangePasswordScreen";
+import { DataContext, type DataContextValue } from "../data/DataProvider";
 
 describe("PasswordField", () => {
   it("renders a masked password input by default, never a text input", () => {
@@ -223,6 +225,39 @@ describe("PasswordField interactions (slice 4)", () => {
     assert.equal(input.value, "correct horse");
     assert.equal(toggle.getAttribute("aria-pressed"), "false");
     await unmount(root);
+  });
+
+  it("shows an inline error when a new password matches the temporary password", async () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    let submissions = 0;
+    const data = {
+      session: { agencyProvisionedBy: "self", roleKey: "administrator", agencyCode: "TEST-MO" },
+      changePassword: async () => { submissions += 1; },
+    } as DataContextValue;
+    await React.act(async () => {
+      root.render(<DataContext.Provider value={data}><ChangePasswordScreen /></DataContext.Provider>);
+      await settle();
+    });
+    const [current, next, confirm] = container.querySelectorAll<HTMLInputElement>("input");
+    for (const input of [current, next, confirm]) await type(input, "test-password");
+    await React.act(async () => {
+      container.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+      await settle();
+    });
+    assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /different from your temporary password/);
+    assert.match(container.textContent ?? "", /for your agency setup/);
+    assert.equal(submissions, 0);
+    await type(next, "different-password");
+    await type(confirm, "different-password");
+    await React.act(async () => {
+      container.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+      await settle();
+    });
+    assert.equal(submissions, 1);
+    await unmount(root);
+    container.remove();
   });
 
   it("carries autocomplete, required and minLength to the native input", async () => {

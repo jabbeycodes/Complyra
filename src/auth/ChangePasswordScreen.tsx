@@ -20,13 +20,27 @@ export default function ChangePasswordScreen() {
         </div>
         <h1>Choose your own password</h1>
         <p>
-          {session?.fullName}, your administrator created a temporary password
-          for {session?.agencyCode} / {session?.username}. You must replace it
-          before opening the workspace.
+          {session?.agencyProvisionedBy === "self" && session.roleKey === "administrator"
+            ? "Replace the temporary password for your agency setup"
+            : "Replace the temporary password for your account"} ({session?.agencyCode} / {session?.username}) before opening the workspace.
         </p>
         <form
+          noValidate
           onSubmit={async (e) => {
             e.preventDefault();
+            if (busy) return;
+            if (!currentPassword) {
+              setError("Enter your temporary password.");
+              return;
+            }
+            if (nextPassword.length < 8) {
+              setError("Use at least 8 characters for your new password.");
+              return;
+            }
+            if (nextPassword === currentPassword) {
+              setError("Choose a new password different from your temporary password.");
+              return;
+            }
             if (nextPassword !== confirmPassword) {
               setError("The new passwords do not match.");
               return;
@@ -65,6 +79,7 @@ export default function ChangePasswordScreen() {
             minLength={8}
             required
           />
+          <p className="form-help">Use at least 8 characters and a password different from your temporary password.</p>
           {error && (
             <p className="inline-error" role="alert">
               {error}

@@ -223,6 +223,7 @@ export default function SetupAgencyScreen({
             minLength={8}
             required
           />
+          <p className="form-help">Use at least 8 characters. You’ll choose a new password at first sign-in.</p>
           {error && (
             <p className="inline-error" role="alert">
               {error}
