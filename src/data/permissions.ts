@@ -359,6 +359,11 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "hub.view_team",
       "hub.review_timecards",
       "hub.approve_payroll",
+      // Founder decision 2026-12-02: HR sets shift schedules, decides time
+      // off, and keeps the HR documents.
+      "hub.manage_schedule",
+      "hub.approve_time_off",
+      "hub.manage_documents",
       // HR-STAFFING (2026-09-16): recurring staffing patterns agency-wide.
       "hub.manage_staffing",
       // HR-PHASE2 (2026-09-16): accrual policies + overtime rules.

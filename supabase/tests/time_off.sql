@@ -7,14 +7,15 @@
 -- (no decide-twice, no editing a decided request); an employee cannot
 -- cancel an approved request, a manager can — before the start date,
 -- with a reason — and cannot after it starts; HR reads agency-wide and
--- posts ledger adjustments but cannot decide; auditors have no path at
+-- decides requests (founder decision 2026-12-02), except
+-- their own, and posts ledger adjustments; auditors have no path at
 -- all; tenants are isolated; and the hub.approve_time_off permission the
 -- workflow gates on survives the full migration chain in the templates
 -- and in a provisioned agency (no new permission keys were introduced).
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(61);
+select plan(62);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -94,8 +95,8 @@ select is((select (permissions->>'hub.approve_time_off')::boolean from agency_ro
   'Provisioning: a provisioned agency''s program-manager row carries hub.approve_time_off');
 select is((select (permissions->>'hub.approve_time_off')::boolean from agency_roles where agency_id='a3000000-0000-0000-0000-000000000001' and template_key='house_manager'), true,
   'Provisioning: a provisioned agency''s house-manager row carries hub.approve_time_off');
-select is((select coalesce((permissions->>'hub.approve_time_off')::boolean, false) from agency_roles where agency_id='a3000000-0000-0000-0000-000000000001' and template_key='hr'), false,
-  'Provisioning: HR does NOT hold hub.approve_time_off (view + adjust only)');
+select is((select coalesce((permissions->>'hub.approve_time_off')::boolean, false) from agency_roles where agency_id='a3000000-0000-0000-0000-000000000001' and template_key='hr'), true,
+  'Provisioning: HR holds hub.approve_time_off');
 select is((select (permissions->>'hub.manage_pay_settings')::boolean from agency_roles where agency_id='a3000000-0000-0000-0000-000000000001' and template_key='hr'), true,
   'Provisioning: HR holds hub.manage_pay_settings (the adjustment path)');
 
@@ -233,16 +234,26 @@ select throws_ok($$update hr_time_off_requests set reason='Rewriting a closed re
   where id='f3000000-0000-0000-0000-000000000106'$$,
   '23514', null, 'A cancelled request is immutable');
 
--- ── HR: agency-wide read + adjustments, never a decision ──
+-- ── HR: agency-wide read + decisions + adjustments, never their own ──
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d3000000-0000-0000-0000-000000000006"}',true);
 select is((select count(*)::int from hr_time_off_requests where id='f3000000-0000-0000-0000-000000000101'), 1,
   'HR reads requests agency-wide');
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d3000000-0000-0000-0000-000000000001"}',true);
+insert into hr_time_off_requests(id,agency_id,site_id,staff_id,kind,starts_on,ends_on,reason) values
+  ('f3000000-0000-0000-0000-000000000198','a3000000-0000-0000-0000-000000000001','c3000000-0000-0000-0000-000000000001','d3000000-0000-0000-0000-000000000001','pto','2027-08-01','2027-08-02','For HR');
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d3000000-0000-0000-0000-000000000006"}',true);
 select lives_ok($$update hr_time_off_requests
+  set status='denied', decided_by='d3000000-0000-0000-0000-000000000006', decided_at=now()
+  where id='f3000000-0000-0000-0000-000000000198'$$,
+  'HR decides a request');
+select is((select status from hr_time_off_requests where id='f3000000-0000-0000-0000-000000000198'), 'denied',
+  'and the decision lands');
+insert into hr_time_off_requests(id,agency_id,site_id,staff_id,kind,starts_on,ends_on,reason) values
+  ('f3000000-0000-0000-0000-000000000199','a3000000-0000-0000-0000-000000000001',null,'d3000000-0000-0000-0000-000000000006','pto','2027-07-01','2027-07-02','Mine');
+select throws_ok($$update hr_time_off_requests
   set status='approved', decided_by='d3000000-0000-0000-0000-000000000006', decided_at=now()
-  where id='f3000000-0000-0000-0000-000000000108'$$,
-  'HR''s approve attempt runs without error but must touch no row');
-select is((select status from hr_time_off_requests where id='f3000000-0000-0000-0000-000000000108'), 'pending',
-  'HR cannot decide: the request is still pending');
+  where id='f3000000-0000-0000-0000-000000000199'$$,
+  '42501', null, 'but not their own');
 select lives_ok($$insert into hr_accrual_ledger(agency_id,staff_id,period_start,leave_type,accrued,used,adjustment,balance,note)
   values ('a3000000-0000-0000-0000-000000000001','d3000000-0000-0000-0000-000000000001','2026-02-02','pto',0,0,8,88,'Annual allowance correction')$$,
   'HR posts a balance adjustment to the ledger (hub.manage_pay_settings)');
@@ -289,7 +300,7 @@ select is((select coalesce(sum(total_hours),0) from hr_time_off_requests
 select is((select total_hours from hr_time_off_requests where id='f3000000-0000-0000-0000-000000000106'), 16::numeric,
   'A seeded request''s total matches its day rows after the recompute trigger');
 select is((select status from hr_time_off_requests where id='f3000000-0000-0000-0000-000000000108'), 'pending',
-  'The request HR and the auditor tried to decide is untouched');
+  'The request the auditor tried to decide is untouched');
 
 select * from finish();
 rollback;

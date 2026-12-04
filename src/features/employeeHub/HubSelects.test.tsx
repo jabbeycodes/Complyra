@@ -526,4 +526,106 @@ describe("Hub selects migration (slice 11b)", () => {
     );
     await unmount(root, container);
   });
+
+  async function mountHub(tab: string, impl: Record<string, unknown>, session: Partial<SessionUser>) {
+    const store = new Proxy(impl, {
+      get: (target, prop) =>
+        typeof prop === "string" ? (prop in target ? target[prop] : async () => []) : undefined,
+    }) as unknown as HrStore;
+    const view = await mount(
+      <EmployeeHubShell
+        session={makeSession(session)}
+        store={store}
+        staffList={staffList}
+        sites={sites}
+        initialTab={tab}
+      />,
+    );
+    for (let i = 0; i < 3; i += 1) await React.act(async () => { await settle(); });
+    return view;
+  }
+  const button = (container: Element, text: string) =>
+    [...container.querySelectorAll("button")].find((b) => b.textContent?.includes(text));
+  const period = (status: HrPayPeriod["status"]): HrPayPeriod => ({
+    id: "pp-1", agencyId: "agency-1", startsOn: "2026-11-01", endsOn: "2026-11-14",
+    status, lockedBy: null, lockedAt: null,
+  });
+  const reviewer: Partial<SessionUser> = {
+    userId: "user-hr", fullName: "Jordan HR", role: "hr", roleKey: "hr",
+    permissions: { "hub.access": true, "hub.review_timecards": true, "hub.approve_payroll": true, "hub.view_team": true },
+  };
+
+  it("D: Payroll asks before reopening an exported period", async () => {
+    const reopened: string[] = [];
+    const { container, root } = await mountHub("payroll", {
+      listPayPeriods: async () => [period("exported")],
+      getOvertimeRules: async () => null,
+      reopenPayPeriod: async (id: string) => {
+        reopened.push(id);
+        return period("open");
+      },
+    }, reviewer);
+    await click(button(container, "Reopen period")!);
+    assert.equal(reopened.length, 0, "the first click only asks");
+    assert.ok(container.textContent?.includes("already exported"), "says what reopening means");
+    await click(button(container, "Yes, reopen")!);
+    assert.deepEqual(reopened, ["pp-1"]);
+    assert.ok(button(container, "Lock period"), "the period is open again");
+    await unmount(root, container);
+  });
+
+  it("E: a reviewer cannot decide their own timecard", async () => {
+    const { container, root } = await mountHub("timecards", {
+      listPayPeriods: async () => [period("open")],
+      getTimecardApproval: async () => null,
+      getOvertimeRules: async () => null,
+    }, { ...reviewer, userId: "user-alex" });
+    assert.ok(container.textContent?.includes("Someone else must decide your own timecard."));
+    assert.ok(!button(container, "Approve timecard"));
+    await unmount(root, container);
+  });
+
+  it("F: returning an approved timecard needs a note", async () => {
+    const { container, root } = await mountHub("timecards", {
+      listPayPeriods: async () => [period("open")],
+      getOvertimeRules: async () => null,
+      getTimecardApproval: async () => ({
+        id: "a1", payPeriodId: "pp-1", staffId: "user-alex", status: "approved",
+        submittedAt: null, decidedBy: null, decidedAt: null, note: null,
+      }),
+    }, reviewer);
+    await click(triggerIn(container, "Staff")!);
+    await click(openItems(container).find((el) => el.textContent === "Alex Rivera")!);
+    for (let i = 0; i < 3; i += 1) await React.act(async () => { await settle(); });
+    const back = button(container, "Request changes") as HTMLButtonElement;
+    assert.ok(back);
+    assert.equal(back.disabled, true);
+    const note = [...container.querySelectorAll("input")].find((i) => i.closest("label")?.textContent?.includes("Note for"))!;
+    await setFieldValue(note, "Missing clock-out");
+    assert.equal((button(container, "Request changes") as HTMLButtonElement).disabled, false);
+    await unmount(root, container);
+  });
+
+  it("G: approving a punch as-is asks the store for exactly that", async () => {
+    const calls: string[] = [];
+    const punch = { id: "punch-1", staffId: "user-alex", kind: "in", punchedAt: new Date().toISOString() } as HrPunch;
+    const store = {
+      listPunches: async () => [punch],
+      listShifts: async () => [],
+      approvePunchAsIs: async (id: string) => { calls.push(id); return {}; },
+    } as unknown as HrStore;
+    const { container, root } = await mount(
+      <PunchExceptions
+        session={makeSession({})}
+        store={store}
+        staffList={staffList}
+        sites={sites}
+        initialExceptions={[{ kind: "late", staffId: "user-alex", detail: "Late", at: punch.punchedAt, punchId: "punch-1" }]}
+      />,
+    );
+    for (let i = 0; i < 3; i += 1) await React.act(async () => { await settle(); });
+    await click(button(container, "Approve")!);
+    assert.deepEqual(calls, ["punch-1"]);
+    await unmount(root, container);
+  });
 });
