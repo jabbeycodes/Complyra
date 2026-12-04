@@ -365,7 +365,10 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
           </button>
           {employeeId === employee.employeeId && client && <EmployeeOnboardingPanel
             key={employee.employeeId} client={client} agencyId={agencyId} employeeId={employee.employeeId}
-            roleKey={employee.roleKey} store={store} onOpenBinder={() => onOpenBinder(employee.employeeId)} />}
+            roleKey={employee.roleKey} store={store} onOpenBinder={() => onOpenBinder(employee.employeeId)}
+            onSummaryChanged={(onboarding) => setEmployees((current) => current.map((entry) =>
+              entry.employeeId === employee.employeeId ? { ...entry, onboarding } : entry,
+            ))} />}
         </> : <>
           <p>{employee.revoked ? "Invitation revoked" : Date.parse(employee.expiresAt) <= Date.now()
             ? "Invitation expired" : "Awaiting account activation"}</p>
