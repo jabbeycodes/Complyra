@@ -1,3 +1,4 @@
+import { cleanDeletionReason, sortDeletionRequests, type AccountDeletionRequest } from "./accountDeletion";
 import { parseRequirementScorecard } from "./scorecard";
 import { assertPacketDates, packetOutstanding, validatePacketSubmission, packetFile, type ConsentPacket, type PacketCreateInput, type PacketEvidence, type PacketChoices, type PacketSignature, type PacketPublicView } from "./consentPackets";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, validateRightsCompletion, validateRightsPacketStart } from "./rightsPackets";
@@ -650,6 +651,35 @@ const ASSETS_BUCKET = "agency-assets";
 const PHOTOS_BUCKET = "individual-photos";
 /** Long enough for a shift; a reload signs new links. */
 const PHOTO_LINK_SECONDS = 8 * 60 * 60;
+
+/** Row shape the account deletion RPCs return. */
+type DeletionRequestRow = {
+  id: string;
+  user_id: string;
+  agency_id: string | null;
+  full_name: string | null;
+  email: string | null;
+  agency_name: string | null;
+  reason: string | null;
+  status: string;
+  requested_at: string;
+  completed_at: string | null;
+};
+
+function deletionRequestFromRow(row: DeletionRequestRow): AccountDeletionRequest {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    agencyId: row.agency_id ?? null,
+    fullName: row.full_name ?? "",
+    email: row.email ?? "",
+    agencyName: row.agency_name ?? "",
+    reason: row.reason ?? "",
+    status: row.status === "completed" ? "completed" : "pending",
+    requestedAt: row.requested_at,
+    completedAt: row.completed_at ?? null,
+  };
+}
 
 function throwIf(error: { message: string } | null | undefined, fallback: string) {
   if (error) throw new Error(error.message || fallback);
@@ -3037,6 +3067,47 @@ export class HostedApi implements ComplyraApi {
       provisionedBy: row.provisioned_by === "platform" ? "platform" : "self",
       status: row.status as AgencyStatus,
     }));
+  }
+
+  async getMyAccountDeletionRequest(): Promise<AccountDeletionRequest | null> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("my_account_deletion_request");
+    throwIf(error, "Could not load your account deletion request.");
+    const row = Array.isArray(data) ? data[0] : data;
+    return row ? deletionRequestFromRow(row) : null;
+  }
+
+  async requestAccountDeletion(reason?: string): Promise<AccountDeletionRequest> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("request_account_deletion", {
+      p_reason: cleanDeletionReason(reason),
+    });
+    throwIf(error, "Could not send your account deletion request.");
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row) throw new Error("Could not send your account deletion request.");
+    return deletionRequestFromRow(row);
+  }
+
+  async listAccountDeletionRequests(): Promise<AccountDeletionRequest[]> {
+    const session = await this.requireSession();
+    if (!session.platformAdmin) {
+      throw new Error("Only the Complyrer operator can see account deletion requests.");
+    }
+    const { data, error } = await this.client.rpc("list_account_deletion_requests");
+    throwIf(error, "Could not load account deletion requests.");
+    return sortDeletionRequests(((data ?? []) as DeletionRequestRow[]).map(deletionRequestFromRow));
+  }
+
+  async completeAccountDeletionRequest(id: string): Promise<AccountDeletionRequest> {
+    const session = await this.requireSession();
+    if (!session.platformAdmin) {
+      throw new Error("Only the Complyrer operator can finish account deletion requests.");
+    }
+    const { data, error } = await this.client.rpc("complete_account_deletion_request", { p_id: id });
+    throwIf(error, "Could not mark the deletion request done.");
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row) throw new Error("Could not mark the deletion request done.");
+    return deletionRequestFromRow(row);
   }
 
   async listPendingAgencies(): Promise<PendingAgency[]> {

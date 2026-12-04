@@ -4,6 +4,7 @@ import { PageHeading } from "../../components";
 import type { SessionUser } from "../../data/types";
 import { pageVisible } from "../../data/status";
 import PendingReview from "./PendingReview";
+import DeletionRequests from "./DeletionRequests";
 import { agencyCounts } from "./operatorNav";
 import { useAgencies } from "./useAgencies";
 import "./operator.css";
@@ -57,6 +58,7 @@ export default function OperatorHome({
           </section>
         </>
       )}
+      <DeletionRequests onSaved={onSaved} />
       <section className="panel" aria-label="Manage the platform">
         <h2>Manage the platform</h2>
         <ul className="op-list">

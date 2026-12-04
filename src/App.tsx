@@ -128,6 +128,7 @@ import AgencyLogoSettings, { AgencyMark } from "./features/AgencyLogoSettings";
 import ProfileSignatureSection from "./features/signatures/ProfileSignatureSection";
 import SignatureSettingsSection from "./features/signatures/SignatureSettingsSection";
 import AiSettingsPage from "./features/documents/AiSettingsPage";
+import AccountDeletion from "./features/settings/AccountDeletion";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
 import {
@@ -2680,6 +2681,7 @@ export default function App() {
                       </div>
                     ),
                     personal: (
+                      <>
                       <div className="settings-row">
                         <span>
                           <strong>Profile and signature</strong>
@@ -2689,6 +2691,8 @@ export default function App() {
                           Open your account
                         </button>
                       </div>
+                      <AccountDeletion />
+                      </>
                     ),
                   }}
                   footer={!usingHostedBackend && (

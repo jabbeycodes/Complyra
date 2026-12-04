@@ -10,13 +10,13 @@ Complyrer ships to iPhone and iPad as the **same Vite + React app inside a Capac
 
 | # | Gap | Why Apple cares | Status | Who |
 |---|---|---|---|---|
-| 1 | **In-app account deletion** | Guideline 5.1.1(v): an app that lets people create an account must let them start deleting it inside the app. The login screen has **Set up an agency**, which creates an account. Today deletion is only "ask your administrator or email privacy@complyrer.com". | Not done. Decision needed, see §2 | Josh decides, then code |
+| 1 | **In-app account deletion** | Guideline 5.1.1(v): an app that lets people create an account must let them start deleting it inside the app. The login screen has **Set up an agency**, which creates an account. Before this branch, deletion was only "ask your administrator or email privacy@complyrer.com". | **Built on this branch**: Settings → Your account → Delete my account, finished by the operator within 30 days (§2) | Done; operator removes the account by hand |
 | 2 | **Reviewer demo account on the hosted backend** | Guideline 2.1: App Review must be able to sign in. Store builds hide the Evergreen demo button (see §5), so the reviewer needs a provider code, username and password in the review notes, pointing at fictional data on the hosted Supabase project. | Not done | Josh |
 | 3 | **Third-party AI disclosure** | Guideline 5.1.2(i) (Nov 2025): the app must say clearly when personal data goes to a third-party AI and get explicit permission first. PCSP extraction sends documents to Gemini through Google Vertex AI. The agency-level switch `ai_processing_enabled` (default off) is the permission; the privacy policy does not yet name Google or AI processing. | Policy text missing | Josh (legal wording) |
 | 4 | **Files and printing inside the app** | Downloads used `<a download>` and printing used a hidden iframe. Neither works in the iOS WebView, so every PDF and CSV export would silently do nothing, which reads as a broken app (2.1). | **Fixed on this branch**: exports open the iOS share sheet (Save to Files, Print, Mail, AirDrop) | Done, verify on device |
 | 5 | **Shared demo password on the login screen** | docs/mobile.md: production builds must not show the Evergreen password. | **Fixed on this branch**: hidden in store builds, unchanged on the website | Done |
 | 6 | **Legal links in the app** | `/privacy`, `/terms`, `/security` are relative and are not in the app bundle, so in the app they bounced back to login. Apple requires a working privacy policy link in the app. | **Fixed on this branch**: absolute https://complyrer.com links in store builds | Done, confirm the pages are live |
-| 7 | **iOS project and Info.plist** | `ios/` does not exist yet. Camera capture (PhotoEditor) and photo picking need usage strings or the app crashes (5.1.1). | Not done, needs a Mac | Josh, §4 |
+| 7 | **Apple account setup, iOS project and Info.plist** | `ios/` does not exist yet. Camera capture (PhotoEditor) and photo picking need usage strings or the app crashes (5.1.1). Developer account exists; bundle ID and app record still to create. | Account done; rest needs a Mac | Josh, §4 |
 | 8 | **Minimum functionality (4.2)** | Apple rejects apps that feel like a website in a frame. Complyrer is a deep workflow app, which helps. Ship the **bundled `dist/` build**, not the live-URL mode, for the first review. | Plan below | Josh |
 | 9 | **window.print() screens** | House Card, MAR month, mileage, personal spending, performance call `window.print()`. WKWebView may ignore it. | Check on a device; if it fails, switch them to a PDF + share sheet | Later |
 | 10 | **Blob links opened in a new window** | Certificates, binder files, PCSP files use `window.open(blobUrl)` / `target="_blank"`. These may not open in the app. | Check on a device; same fix as #4 if needed | Later |
@@ -29,13 +29,21 @@ Nothing here makes a HIPAA or "certified compliant" claim. Keep it that way in t
 
 ## 2. Account deletion: options
 
-**Recommended: in-app request, finished by the operator.** Add **Settings → Your account → Delete my account**. It explains what is deleted (login, personal profile) and what the agency must keep by law (signed records, MAR entries), asks for confirmation, then records a deletion request in `audit_events` and notifies the Complyrer operator, who completes it within 30 days. Apple explicitly allows an extra customer-service step for highly regulated industries, as long as the user can start it in the app.
+**Chosen and built: in-app request, finished by the operator.** Add **Settings → Your account → Delete my account**. It explains what is deleted (login, personal profile) and what the agency must keep by law (signed records, MAR entries), asks for confirmation, then records a deletion request in `audit_events` and notifies the Complyrer operator, who completes it within 30 days. Apple explicitly allows an extra customer-service step for highly regulated industries, as long as the user can start it in the app.
 
 **Simpler: no account creation in the app.** Hide **Set up an agency** in store builds, so accounts only come from an agency administrator's invite or the website. 5.1.1(v) is about apps that support account creation, so this likely removes the requirement. Keep a "Delete my account" link to a web page anyway, because reviewers still look for it.
 
 **Advanced: self-serve immediate deletion** for DSP-level accounts, with agency records re-attributed to an archived staff record. Most work, most risk to audit trails.
 
 ---
+
+### How the built version works
+
+- **Person:** Settings → Your account → **Delete my account** opens a dialog that says what is deleted (login, personal profile, saved signature) and what the agency keeps (signed acknowledgments, medication records, shift notes, audit history). They tick a box to confirm, can add an optional reason, and send. The row then shows the request date and the date it will be finished by. Asking twice returns the same open request.
+- **Agency:** the request is written to the agency's activity log (`account.deletion_requested`).
+- **Operator:** the Platform home page shows **Account deletion requests** with each person's agency, email and due date. Removing the account is still a manual step: the profile is linked from audit and care records that must stay, so deleting the Supabase user outright will fail or take records with it. For now, remove the person's memberships, block their sign-in in Supabase Authentication, and replace the name and email on their profile with a placeholder. Then press **Mark deleted**, which writes `account.deletion_completed` to the agency's log. Automating this is a good follow-up before the request volume grows.
+- **Database:** `account_deletion_requests` with row-level security (each person sees only their own; the operator sees all; nobody writes it directly) and four functions: `my_account_deletion_request`, `request_account_deletion`, `list_account_deletion_requests`, `complete_account_deletion_request`. Migration `20261204150000_account_deletion_requests.sql`, tested in `supabase/tests/account_deletion_requests.sql`.
+- **Privacy policy:** `marketing/privacy/index.html` now names the in-app path and the 30-day promise.
 
 ## 3. The X post Josh shared (velozdev, Nov 28, 2026)
 
@@ -51,23 +59,27 @@ How this fits Complyrer: useful **after** the Apple Developer account and the ap
 
 ---
 
-## 4. On your Mac (only you can do these)
+## 4. Next steps in your Apple account (only you can do these)
 
-1. **Apple Developer Program** membership. Enroll as an organization (needs a D-U-N-S number) so the seller name reads as the company, not your personal name.
-2. App Store Connect → **New App**: name, bundle ID `com.complyrer.app`, SKU, primary language English (US).
-3. In the repo:
+You already have an Apple Developer account, so enrollment is done. What's left uses that account:
+
+1. **Check who the seller is.** In [developer.apple.com/account](https://developer.apple.com/account), Membership details shows the account type. An individual account lists your personal name as the seller on the App Store; an organization account lists the company. Agencies buying compliance software expect the company name, so if it's individual, decide whether to convert before the first submission (Apple support handles the change and it needs a D-U-N-S number).
+2. **Register the bundle ID.** Certificates, Identifiers & Profiles → Identifiers → **+** → App IDs → App, bundle ID `com.complyrer.app` (explicit). No extra capabilities are needed today. Xcode's automatic signing can also create it for you in step 6.
+3. **Create the app record.** App Store Connect → Apps → **+ New App**: platform iOS, name `Complyrer`, primary language English (US), bundle ID `com.complyrer.app`, SKU `complyrer-ios`. The name must be free on the App Store; check it here first, because a taken name changes the listing copy in §6.
+4. **Optional: an App Store Connect API key** for the AI workflow in §3. Users and Access → Integrations → App Store Connect API → generate a key with the **App Manager** role. Download the `.p8` once, keep it on your Mac (never in git or a chat), and note the Key ID and Issuer ID. Only do this after step 3, since the key has nothing to manage before the app record exists.
+5. In the repo, on your Mac:
    ```sh
    npm install
    npx cap add ios
    npm run mobile:sync        # bundled build, the one to submit first
    npm run mobile:ios         # opens Xcode
    ```
-4. In Xcode → target **App**:
-   - Signing & Capabilities: your team, automatic signing.
+6. In Xcode → target **App**:
+   - Signing & Capabilities: choose your developer team and turn on automatic signing. Xcode makes the certificate and provisioning profile.
    - Deployment target: iOS 15 or later (Capacitor 8 minimum).
    - Devices: iPhone and iPad (the UI is responsive). Choose iPhone only if you don't want to make iPad screenshots.
    - App icon: drop the 1024 × 1024 PNG into `Assets.xcassets/AppIcon`.
-5. Add to `ios/App/App/Info.plist`:
+7. Add to `ios/App/App/Info.plist`:
    ```xml
    <key>NSCameraUsageDescription</key>
    <string>Complyrer uses the camera to photograph documents and profile pictures you choose to add to a record.</string>
@@ -77,8 +89,9 @@ How this fits Complyrer: useful **after** the Apple Developer account and the ap
    <false/>
    ```
    The last key answers the export-compliance question (the app only uses standard HTTPS).
-6. Privacy manifest: Capacitor 8 and the official Filesystem and Share plugins ship their own. After archiving, open **Product → Archive → Generate Privacy Report** and confirm nothing is missing.
-7. **Product → Archive → Distribute → App Store Connect**, then test through **TestFlight** on a real iPhone before submitting.
+8. Privacy manifest: Capacitor 8 and the official Filesystem and Share plugins ship their own. After archiving, open **Product → Archive → Generate Privacy Report** and confirm nothing is missing.
+9. **Product → Archive → Distribute → App Store Connect**, then test through **TestFlight** on a real iPhone before submitting. Internal testers (people on your App Store Connect team) need no Beta App Review.
+10. **App Privacy, age rating, review notes and screenshots** in the app record (§6 and §7), then **Add for Review**. That last press is the submission.
 
 ---
 
@@ -90,6 +103,7 @@ How this fits Complyrer: useful **after** the Apple Developer account and the ap
 - `src/auth/LoginScreen.tsx`: demo button and demo password hidden in store builds; legal links absolute there.
 - `package.json`: adds `@capacitor/filesystem` and `@capacitor/share` (8.x, matching core).
 - `.gitignore`: ignores `*.p8` App Store Connect keys.
+- Account deletion (§2): `src/data/accountDeletion.ts`, the four API methods in `localApi.ts` and `hostedApi.ts`, `src/features/settings/AccountDeletion.tsx`, `src/features/operator/DeletionRequests.tsx`, the migration and its database test.
 
 ---
 
@@ -134,7 +148,7 @@ Spelling: the README and films use **Complyrer**; the homepage title uses **Comp
 
 > Complyrer is a compliance workspace for care agencies. Accounts are created by an agency administrator. Use this fictional agency:
 > Provider code: [CODE] · Username: [USERNAME] · Password: [PASSWORD]
-> All data in this agency is fictional. To try exports, open an acknowledgment packet and tap Export acknowledgment sheet; the iOS share sheet opens. Account deletion: [path, once §2 is built].
+> All data in this agency is fictional. To try exports, open an acknowledgment packet and tap Export acknowledgment sheet; the iOS share sheet opens. Account deletion: Settings → Your account → Delete my account. Because Complyrer holds records that care agencies must keep by law, the request goes to our team, who complete it within 30 days.
 
 ---
 

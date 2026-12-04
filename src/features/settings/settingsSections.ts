@@ -28,7 +28,7 @@ export function settingsSections(session: SessionUser): SettingsSection[] {
     [true, section("signatures", "Signatures", "How staff may sign", "Whole agency")],
     [["administrator", "program_manager", "house_manager"].includes(session.roleKey),
       section("homes", "Homes", "Shift times and home facts", "One home")],
-    [true, section("personal", "Your account", "Your signature and profile", "Only you")],
+    [true, section("personal", "Your account", "Your signature, profile and account deletion", "Only you")],
   ];
   return all.filter(([show]) => show).map(([, s]) => s);
 }
