@@ -25,6 +25,7 @@ import {
 } from "@ui-sdk/react/alert-dialog";
 import { Empty, PageHeading, formatDate } from "../../components";
 import { useData } from "../../data/DataProvider";
+import { downloadBlob } from "../../data/openFile";
 import { can } from "../../data/status";
 import {
   QA_ITEM_MAP,
@@ -566,7 +567,7 @@ export default function QaAuditDetail({
           ? siteLocationFrom(liveSite, agencyStateCode(null, session?.agencyCode))
           : { name: siteName },
       });
-      doc.save(qaFileName(siteName, audit.year, audit.quarter));
+      downloadBlob(qaFileName(siteName, audit.year, audit.quarter), doc.output("blob"));
     } catch (err) {
       setError((err as Error).message);
     } finally {

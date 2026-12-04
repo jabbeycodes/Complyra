@@ -43,6 +43,7 @@ import {
 import { Empty, PageHeading } from "../../components";
 import { AppSelect } from "../../components/AppSelect";
 import { useData } from "../../data/DataProvider";
+import { downloadBlob } from "../../data/openFile";
 import { addDaysIso, centralTodayIso } from "../../data/menuRecords";
 import { createSupabaseBrowserClient } from "../../data/index";
 import {
@@ -267,15 +268,8 @@ function errMessage(err: unknown, fallback: string): string {
 }
 
 function downloadText(filename: string, text: string, mime: string): void {
-  const blob = new Blob([text], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  // Shared helper: a normal download on the website, the share sheet in the store app.
+  downloadBlob(filename, new Blob([text], { type: mime }));
 }
 
 function statusClass(status: string): string {
