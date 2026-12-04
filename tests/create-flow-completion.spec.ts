@@ -72,9 +72,11 @@ test("batch 2: staff list shows a member created right after adding a site, no r
 
   // No reload: the new (agency-wide) member is in the Staff list even
   // though adding the site had scoped the app to that empty house.
+  // (The row's Access and assignments buttons name the person too, so
+  // match the one row rather than a cell.)
   await expect(
-    page.getByRole("cell", { name: "Completion Staffer" }),
-  ).toBeVisible();
+    page.locator("table tbody tr", { hasText: "Completion Staffer" }),
+  ).toHaveCount(1);
   await expect(page.getByText("12 team members")).toBeVisible();
 });
 

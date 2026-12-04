@@ -2,8 +2,10 @@ import { test, expect, type Page } from "./fixtures";
 
 // D-06 / D-09 regression spec.
 //
-// D-06: the Staff table header renders (in order) Certificates, Assign role,
-// Password, but the body rows used to render AssignRoleControl,
+// D-06: the Staff table header renders (in order) Certificates, then Access
+// (the role and password controls, which since the 2026-12-01 page audit
+// open in a per-person dialog instead of sitting in every row). Before, the
+// header read Certificates, Assign role, Password, but the body rows used to render AssignRoleControl,
 // ResetPasswordControl, then the Certificates "View" button — so for a viewer
 // holding all three permissions every control sat under the wrong heading.
 // D-09 (Staff part): a search matching nobody rendered an empty <tbody>
@@ -76,22 +78,23 @@ test("staff table cells sit under their matching headers (D-06)", async ({
   const cells = firstRow.locator("td");
 
   const certIndex = await headerIndex(page, "Certificates");
-  const assignIndex = await headerIndex(page, "Assign role");
-  const passwordIndex = await headerIndex(page, "Password");
+  const accessIndex = await headerIndex(page, "Access");
+  expect(accessIndex).toBeGreaterThan(certIndex);
 
   // Certificates column: the certificates "View" button.
   await expect(
     cells.nth(certIndex).getByRole("button", { name: "View", exact: true }),
   ).toBeVisible();
 
-  // Assign role column: the role control (its selects / form).
-  await expect(cells.nth(assignIndex).getByLabel("Assigned role")).toBeVisible();
-
-  // Password column: the password reset control.
+  // Access column: opens Alex's own role and password controls.
+  await cells
+    .nth(accessIndex)
+    .getByRole("button", { name: "Manage access for Alex Morgan" })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Access for Alex Morgan" });
+  await expect(dialog.getByLabel("Assigned role")).toBeVisible();
   await expect(
-    cells
-      .nth(passwordIndex)
-      .getByRole("button", { name: "Reset password" }),
+    dialog.getByRole("button", { name: "Reset password" }),
   ).toBeVisible();
 });
 

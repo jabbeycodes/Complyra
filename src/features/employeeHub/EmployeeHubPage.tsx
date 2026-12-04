@@ -4150,7 +4150,7 @@ function TeamComplianceTab({
       ) : requirements.length === 0 ? (
         <Empty title="No readiness requirements" text="Add the first requirement to start tracking the team." mark="quiet" />
       ) : (
-        <div className="hub-table-scroll">
+        <div className="hub-table-scroll is-matrix" tabIndex={0} role="region" aria-label="Team readiness by requirement">
           <table className="hub-table">
             <thead>
               <tr>

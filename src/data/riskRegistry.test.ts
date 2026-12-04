@@ -199,3 +199,17 @@ test("risks: delegation provider plugs in without code changes", () => {
     "delegations source stays registered",
   );
 });
+
+test("risks: a requirement's detail does not repeat the person and home the lists add", () => {
+  const [item] = collectRisks(
+    ctx({
+      requirements: [
+        { id: "r1", title: "Diet plan", person: "Reese Lang", site: "Willow House", status: "Overdue" },
+      ],
+    }),
+  );
+  assert.equal(item.personName, "Reese Lang");
+  assert.equal(item.siteName, "Willow House");
+  assert.ok(!item.detail.includes("Reese Lang"), item.detail);
+  assert.ok(!item.detail.includes("Willow House"), item.detail);
+});

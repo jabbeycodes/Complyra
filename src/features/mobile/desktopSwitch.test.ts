@@ -7,7 +7,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { desktopTargetFor } from "./desktopSwitch";
+import { desktopTargetFor, opensPageFromPhone } from "./desktopSwitch";
 
 const allPages = () => true;
 const noPages = () => false;
@@ -69,4 +69,22 @@ test("a counterpart the role cannot open falls back to the scoped house", () => 
     desktopTargetFor({ view: "consents", siteId: null, canPage: noPages }),
     { page: "Overview", siteId: null },
   );
+});
+
+test("a link to a page opens that page from the phone, not the home picker", () => {
+  const can = (page: string) => page !== "Settings";
+  const opens = (routePage: string | null) =>
+    opensPageFromPhone({ routePage, landingPage: "Overview", canPage: can });
+  assert.equal(opens("Consents"), true);
+  assert.equal(opens("Individual chart"), true);
+  assert.equal(opens("Site detail"), true);
+  // The landing page and the Overview stay in the shell.
+  assert.equal(opens("Overview"), false);
+  assert.equal(
+    opensPageFromPhone({ routePage: "Employee Hub", landingPage: "Employee Hub", canPage: can }),
+    false,
+  );
+  // A page this person cannot open, or no route at all, stays put.
+  assert.equal(opens("Settings"), false);
+  assert.equal(opens(null), false);
 });
