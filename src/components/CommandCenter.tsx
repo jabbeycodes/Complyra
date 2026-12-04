@@ -14,8 +14,8 @@ import { centralTodayIso } from "../data/menuRecords";
  *     and the score trend.
  *
  * Every fact traces to an API call in the default `CommandCenter` wrapper.
- * Where Complyrer does not yet track the evidence (e.g. FCSR dates, training
- * completion dates), the UI shows "Unknown" — never a guessed status.
+ * Where Complyrer does not yet track the evidence (e.g. FCSR dates), or the
+ * viewer may not read it, the UI shows "Not evaluated" — never a guess.
  *
  * `CommandCenterView` is the pure presentational component: it takes loaded
  * data as props so UI/accessibility tests can render every section without
@@ -53,9 +53,16 @@ import {
   evaluateReadiness,
   readinessByCategory,
   readinessCounts,
-  readinessPercent,
+  readinessSummary,
   READINESS_STATUS_META,
+  UNCONNECTED_EVIDENCE,
 } from "../data/auditReadiness";
+import {
+  DEFAULT_READINESS_SETTINGS,
+  failedReadinessSources,
+  type ReadinessSettings,
+  type ReadinessSources,
+} from "../data/readinessEvidence";
 import {
   DMH_REGULATORY_BASIS_NOTE,
   DMH_SOURCE_CAVEAT,
@@ -91,6 +98,8 @@ export interface CommandCenterData {
   requirements: WorkspaceView["requirements"];
   individuals: WorkspaceView["individuals"];
   unavailable?: string[];
+  /** Records behind the DMH staff checks; absent = not loaded. */
+  readinessSources?: ReadinessSources;
   /** Missed shift notes as named facts for the attention feed (batch 9). */
   missingShiftNotes?: import("../data/attentionFeed").MissingShiftNoteFact[];
   medications?: MedInventoryView[];
@@ -216,6 +225,8 @@ export interface CommandCenterViewProps {
   onResolveAction: (id: string) => Promise<void>;
   /** Days after hire that CPI and PBS are due. Omitted leaves those certificates off this list. */
   cpiPbsDueDays?: number;
+  /** Agency readiness settings; omitted uses the platform defaults. */
+  readinessSettings?: ReadinessSettings;
 }
 
 /** Pure presentational command center — every section renders from props. */
@@ -225,6 +236,7 @@ export function CommandCenterView({
   onAddAction,
   onResolveAction,
   cpiPbsDueDays,
+  readinessSettings = DEFAULT_READINESS_SETTINGS,
 }: CommandCenterViewProps) {
   const { actions, certs, clearance, checklists, snapshots } = data;
 
@@ -435,21 +447,23 @@ export function CommandCenterView({
 
   const readiness = useMemo(
     () =>
-      evaluateReadiness({
-        providerCertificate: null,
-        administrator: null,
-        staffTraining: [],
-        medAides: [],
-        incidents: [],
-        correctiveActions: actions,
-        pocSurveyExitOn: null,
-        pocSubmittedOn: null,
-        pocFinalCorrectionOn: null,
-      }),
-    [actions],
+      evaluateReadiness(
+        {
+          ...UNCONNECTED_EVIDENCE,
+          staffSources: data.readinessSources ?? failedReadinessSources(),
+          correctiveActions: actions,
+        },
+        undefined,
+        undefined,
+        readinessSettings,
+      ),
+    [actions, data.readinessSources, readinessSettings],
   );
   const readinessTotal = useMemo(() => readinessCounts(readiness), [readiness]);
-  const readinessScore = useMemo(() => readinessPercent(readiness), [readiness]);
+  const readinessScore = useMemo(
+    () => readinessSummary(readiness, readinessSettings.coveragePercent),
+    [readiness, readinessSettings.coveragePercent],
+  );
   const readinessByCat = useMemo(() => readinessByCategory(readiness), [readiness]);
 
   /* ---------------- missing requirements ---------------- */
@@ -808,15 +822,19 @@ export function CommandCenterView({
         <p className="cc-section-note">{DMH_REGULATORY_BASIS_NOTE}</p>
         <p className="cc-section-note cc-caveat">{DMH_SOURCE_CAVEAT}</p>
         <p className="cc-section-note" aria-live="polite">
-          {readinessScore === null ? (
-            <>Not enough evidence connected yet to compute readiness.</>
-          ) : (
+          {readinessScore.percent === null ? (
             <>
-              <strong>{readinessScore}%</strong> ready · {readinessTotal.met} met ·{" "}
-              {readinessTotal["at-risk"]} at risk · {readinessTotal.unmet} unmet ·{" "}
-              {readinessTotal.unknown} unknown
+              <strong>Not enough evidence</strong> for a readiness percentage. It shows once{" "}
+              {readinessSettings.coveragePercent}% of checks are evaluated.
             </>
+          ) : (
+            <><strong>{readinessScore.percent}%</strong> of evaluated checks met.</>
           )}
+        </p>
+        <p className="cc-section-note">
+          {`${readinessScore.evaluated} of ${readinessScore.total} checks evaluated`} ·{" "}
+          {readinessTotal.met} met · {readinessTotal["at-risk"]} at risk ·{" "}
+          {readinessTotal.unmet} unmet · {readinessTotal.unknown} not evaluated
         </p>
         {readinessByCat.map((group) => (
           <Collapsible key={group.key} className="cc-details">
@@ -832,7 +850,7 @@ export function CommandCenterView({
               {group.items.map((item) => {
                 const meta = READINESS_STATUS_META[item.status];
                 return (
-                  <li key={item.requirement.id} className="cc-item">
+                  <li key={item.requirement.id} className="cc-item cc-item-readiness">
                     <span className={`cc-badge cc-status-${item.status}`}>
                       <span aria-hidden="true">{meta.icon}</span>
                       <span>{meta.label}</span>
@@ -1028,7 +1046,7 @@ export default function CommandCenter() {
       const optional = async <T,>(label: string, request: Promise<T>, fallback: T): Promise<T> => {
         try { return await request; } catch { unavailable.push(label); return fallback; }
       };
-      const [actions, certs, clearance, checklists, snapshots, medicationGroups, rightsPackets, dueItemGroups, physicianOrderLetters] = await Promise.all([
+      const [actions, certs, clearance, checklists, snapshots, medicationGroups, rightsPackets, dueItemGroups, physicianOrderLetters, readinessSources] = await Promise.all([
         api.listCorrectiveActions(),
         optional("Certificates", api.certificatesExpiringSoon(36500), []),
         optional("Staff training", api.listStaffNeedingClearance(), [] as StaffClearanceRow[]),
@@ -1040,6 +1058,8 @@ export default function CommandCenter() {
         // knows them by name per site — surface them in the feed.
         optional("Missing shift notes", Promise.all((workspace?.sites ?? []).map((site) => api.getSiteDueItems(site.id))), [] as import("../data/dueItems").SiteDueItemsResult[]),
         optional("Physician order letters", api.listOpenPhysicianOrderLetters(), [] as import("../data/physicianOrderLetter").OpenPhysicianOrderLetter[]),
+        // Not in `unavailable`: each readiness check reports its own failed read.
+        api.getReadinessSources().catch(failedReadinessSources),
       ]);
       const missingShiftNotes: import("../data/attentionFeed").MissingShiftNoteFact[] =
         dueItemGroups.flatMap((group, index) =>
@@ -1077,6 +1097,7 @@ export default function CommandCenter() {
         rightsPackets,
         missingShiftNotes,
         physicianOrderLetters,
+        readinessSources,
       });
     } catch (err) {
       if (request === loadSequence.current) setError(err instanceof Error ? err.message : "Could not load the command center.");
@@ -1175,6 +1196,7 @@ export default function CommandCenter() {
         onAddAction={handleAddAction}
         onResolveAction={handleResolveAction}
         cpiPbsDueDays={operating.cpiPbsDueDays}
+        readinessSettings={operating.readiness}
       />
     </>
   );

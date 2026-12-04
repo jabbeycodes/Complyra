@@ -205,13 +205,33 @@ describe("CommandCenterView", () => {
     );
   });
 
-  it("marks unevidenced DMH items Unknown instead of guessing", () => {
+  it("marks unevidenced DMH items Not evaluated instead of guessing", () => {
     const html = render();
-    assert.ok(html.includes("Unknown"), "unknown status label present");
-    assert.ok(
-      html.includes("cc-status-unknown"),
-      "unknown status has its own solid-color class",
-    );
+    assert.ok(html.includes("Not evaluated"), "status label present");
+    assert.ok(html.includes("cc-status-unknown"), "status has its own solid-color class");
+  });
+
+  it("shows coverage and no percentage when one action is all there is (C1)", () => {
+    const html = render({ ...baseData, actions: [{ ...baseData.actions[0], dueOn: "2099-01-01" }] });
+    assert.ok(html.includes("1 of 16 checks evaluated"), "coverage shown");
+    assert.ok(html.includes("Not enough evidence"), "no score wording");
+    assert.ok(!/% ready|%<\/strong> ready/.test(html), "no readiness percentage");
+  });
+
+  it("scores the real staff records it is given (C1)", () => {
+    const html = render({
+      ...baseData,
+      readinessSources: {
+        staff: [{ userId: "u1", name: "Dana House", roleKey: "dsp" }],
+        requirements: [{ id: "r1", label: "CPR", kind: "certificate", key: "CPR", recordKeys: [], dmhRequirementId: "first-aid-cpr-biennial", dueEveryDays: null, requiredRoleKeys: [] }],
+        certificates: { state: "ok", records: [{ userId: "u1", recordKey: "CPR", recordedOn: "2020-01-01", expiresOn: "2022-01-01" }] },
+        trainings: { state: "not_permitted", records: [] },
+        eventReports: { state: "ok", count: 2 },
+      },
+    });
+    assert.ok(html.includes("Lapsed for Dana House."), "the lapsed certificate is the evidence");
+    assert.ok(html.includes("You don&#x27;t have permission to read these records."), "denied source explained");
+    assert.ok(html.includes("2 event reports on file"), "event count shown");
   });
 
   it("shows the corrective-action form to managers with 16px inputs", () => {

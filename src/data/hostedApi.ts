@@ -644,6 +644,8 @@ import {
   validateTrainingLineInput,
 } from "../features/training/gate";
 
+import { mapReadinessSources, type ReadinessSources } from "./readinessEvidence";
+
 const BUCKET = "agency-documents";
 const CHART_BUCKET = "care-plan-docs";
 const ASSETS_BUCKET = "agency-assets";
@@ -11155,6 +11157,16 @@ export class HostedApi implements ComplyraApi {
       throw new Error("Corrective action not found.");
     }
     return row;
+  }
+
+  async getReadinessSources(): Promise<ReadinessSources> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "audit.read");
+    const { data, error } = await this.client.rpc("readiness_evidence", {
+      p_agency_id: session.agencyId,
+    });
+    throwIf(error, "Could not load readiness evidence.");
+    return mapReadinessSources(data);
   }
 
   async listCorrectiveActions(input?: {

@@ -222,6 +222,10 @@ export interface HrReadinessRequirement {
   dueEveryDays: number | null;
   requiredRoleKeys: string[];
   active: boolean;
+  /** DMH check this is evidence for; null/absent = not mapped. */
+  dmhRequirementId?: string | null;
+  /** Record names that satisfy it; empty = the key. */
+  dmhRecordKeys?: string[];
 }
 
 /* ------------------------------------------------------------------ */

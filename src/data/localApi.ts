@@ -197,6 +197,7 @@ import {
 import { generateTempPassword } from "./agencyCode";
 import { assignedSiteIds, canAccessSite, isAgencyWideViewer } from "./dashboard";
 import { trainingRosterEntries } from "./trainingRosterScope";
+import type { ReadinessRecord, ReadinessSources } from "./readinessEvidence";
 import {
   canActAtSite,
   canReadIndividual,
@@ -1358,6 +1359,8 @@ export interface ComplyraApi {
   certificateFileUrl(id: string): Promise<string>;
   // ===== AUDIT-READINESS API (corrective actions) =====
   /** List the agency's corrective actions (any agency member may read). */
+  /** Records behind the DMH readiness checks, limited to the viewer's homes (audit.read). */
+  getReadinessSources(): Promise<ReadinessSources>;
   listCorrectiveActions(input?: {
     status?: "open" | "in_progress" | "resolved" | "overdue";
     assignedToUserId?: string;
@@ -10900,6 +10903,75 @@ export class LocalApi implements ComplyraApi {
       (row) => row.id === userId && row.homeAgencyId === session.agencyId,
     );
     return profile?.fullName ?? null;
+  }
+
+  /** Mirrors public.readiness_evidence. */
+  async getReadinessSources(): Promise<ReadinessSources> {
+    const session = assertSession(this.store);
+    assertCan(session, "audit.read");
+    const db = this.store.db;
+    const today = centralTodayIso();
+    const canCerts =
+      hasPermission(session, "hr.view_staff") ||
+      hasPermission(session, "certificates.manage") ||
+      canReadAsAuditor(session);
+    const canTrainings = canViewTrainingRoster(session);
+    const canEvents = canViewGerReports(session);
+    const memberships = db.memberships.filter(
+      (row) =>
+        row.agencyId === session.agencyId &&
+        row.roleKey !== "auditor" &&
+        (!row.expiresOn || row.expiresOn >= today),
+    );
+    const staff = !canCerts && !canTrainings ? [] : trainingRosterEntries({
+      session,
+      memberships,
+      assignments: db.assignments.filter((row) => row.agencyId === session.agencyId),
+      individualSiteById: new Map(db.individuals.map((row) => [row.id, row.siteId])),
+      today,
+    }).flatMap(({ userId }) => {
+      const profile = db.profiles.find((row) => row.id === userId);
+      const member = memberships.find((row) => row.userId === userId);
+      return profile && member
+        ? [{ userId, name: profile.fullName, roleKey: member.roleKey }]
+        : [];
+    });
+    const ids = new Set(staff.map((row) => row.userId));
+    // Loaded on demand: the HR store is large and only Audit Me needs it here.
+    const { createHrStore } = await import("./hrStore");
+    const requirements = (
+      await createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey }).listReadinessRequirements()
+    ).flatMap((row) =>
+      row.dmhRequirementId
+        ? [{ id: row.id, label: row.label, kind: row.kind, key: row.key, recordKeys: row.dmhRecordKeys ?? [], dmhRequirementId: row.dmhRequirementId, dueEveryDays: row.dueEveryDays, requiredRoleKeys: row.requiredRoleKeys }]
+        : [],
+    );
+    const certificates: ReadinessRecord[] = !canCerts ? [] : this.certificatesOf()
+      .filter((row) => row.agencyId === session.agencyId && ids.has(row.userId))
+      .map((row) => ({ userId: row.userId, recordKey: row.certName, recordedOn: row.issuedOn, expiresOn: row.expiresOn }));
+    const trainings: ReadinessRecord[] = !canTrainings ? [] : this.p2Collections().trainingRequirements
+      .filter((row) => row.agencyId === session.agencyId && ids.has(row.userId) && row.status !== "waived_na")
+      .flatMap((row) => {
+        const signoff = this.p2SignoffFor(row.id);
+        return signoff && !signoff.na
+          ? [{ userId: row.userId, recordKey: row.topicId, recordedOn: signoff.signedOn, expiresOn: signoff.nextDueOn }]
+          : [];
+      });
+    return {
+      staff,
+      requirements,
+      certificates: { state: canCerts ? "ok" : "not_permitted", records: certificates },
+      trainings: { state: canTrainings ? "ok" : "not_permitted", records: trainings },
+      eventReports: {
+        state: canEvents ? "ok" : "not_permitted",
+        count: !canEvents ? 0 : this.gerReportsOf().filter(
+          (row) =>
+            row.agencyId === session.agencyId &&
+            (row.status === "submitted" || row.status === "approved") &&
+            canAccessSite(session, row.siteId),
+        ).length,
+      },
+    };
   }
 
   async listCorrectiveActions(input?: {
