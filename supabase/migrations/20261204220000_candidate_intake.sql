@@ -35,7 +35,7 @@ revoke all on private.candidate_intake_links, private.candidate_applications fro
 create function private.candidate_field_keys() returns text[]
 language sql immutable set search_path = '' as $$
   select array['name','email','phone','address','position','availability','education','employment_history',
-    'emergency_contacts','references','consent','declaration','signature','resume','education_certificate','cpr_certificate'];
+    'emergency_name','emergency_relationship','emergency_phone','emergency_contacts','references','consent','declaration','signature','resume','education_certificate','cpr_certificate'];
 $$;
 
 create function private.can_manage_candidates(p_agency uuid) returns boolean

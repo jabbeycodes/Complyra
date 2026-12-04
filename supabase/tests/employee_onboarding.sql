@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(17);
+select plan(19);
 
 insert into agencies (id,name,agency_code,state_code,status) values
  ('aa000000-0000-0000-0000-000000000001','Activation test agency','ACTIVATE-MO','MO','active'),
@@ -31,6 +31,11 @@ do $$ begin
     'startMinute',480,'endMinute',960)::text,true);
 end $$;
 
+select throws_ok($$
+  select candidate_intake_manage('aa000000-0000-0000-0000-000000000001','request_documents',
+    (current_setting('testing.intake')::jsonb->>'id')::uuid,'{"fields":{"social_security_document":"required"}}')
+$$,'P0001','Select documents to request for an open application.','Social Security documentation is unavailable before hire');
+
 select ok(not has_function_privilege('anon','public.employee_activation_claim(text,uuid)','EXECUTE'),
   'Activation claims require the trusted edge function');
 select throws_ok($$
@@ -49,6 +54,17 @@ do $$ begin
   perform set_config('testing.activation', employee_provision('dd000000-0000-0000-0000-000000000001',
     'aa000000-0000-0000-0000-000000000001','dd000000-0000-0000-0000-000000000002',
     (current_setting('testing.intake')::jsonb->>'id')::uuid,current_setting('testing.hire')::jsonb)::text,true);
+end $$;
+do $$ begin
+  perform set_config('request.jwt.claims','{"role":"authenticated","sub":"dd000000-0000-0000-0000-000000000001"}',true);
+  perform set_config('testing.posthire', candidate_intake_manage('aa000000-0000-0000-0000-000000000001',
+    'request_documents',(current_setting('testing.intake')::jsonb->>'id')::uuid,
+    '{"fields":{"social_security_document":"required"}}')::text,true);
+end $$;
+select is(candidate_intake_public(current_setting('testing.posthire')::jsonb->>'token',
+  '{"social_security_document":"JVBERi0xLjQK"}')->>'submitted','true','Authorized HR can request sensitive documents after approval');
+do $$ begin
+  perform set_config('request.jwt.claims','{"role":"service_role"}',true);
 end $$;
 select is(current_setting('testing.activation')::jsonb->>'email','applicant@example.invalid','Reuse the candidate contact address');
 select is((select full_name from profiles where id='dd000000-0000-0000-0000-000000000002'),
