@@ -19,14 +19,13 @@
 import { useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 import { Pencil, Plus, Printer } from "lucide-react";
-import { Empty } from "../components";
+import { Avatar, Empty } from "../components";
 import {
   canEditDiagnoses,
   canEditIndividualContacts,
   pcspTaskSummary,
   todayIso,
 } from "../data/chart";
-import { portraitSrc } from "../data/personPortrait";
 import {
   chartSectionClickHandler,
   chartSectionId,
@@ -69,6 +68,8 @@ export interface ChartOverviewProps {
   onUpdateDiagnosis: (diagnosis: string) => Promise<void>;
   onPrintProfile: () => Promise<void>;
   run: (action: () => Promise<void>) => Promise<boolean>;
+  /** The photo with its add/change control; initials when omitted. */
+  photoSlot?: ReactNode;
   /** Intake status line shown under the PCSP summary heading (Intake Phase 2). */
   intakeSlot?: ReactNode;
 }
@@ -198,6 +199,7 @@ export default function ChartOverview({
   onUpdateDiagnosis,
   onPrintProfile,
   run,
+  photoSlot,
   intakeSlot,
 }: ChartOverviewProps) {
   const today = todayIso();
@@ -328,11 +330,7 @@ export default function ChartOverview({
 
       {/* 1. Identity strip */}
       <div className="overview-identity">
-        <img
-          className="overview-photo"
-          src={portraitSrc(person.name, person.photoUrl ?? undefined)}
-          alt={`Photo of ${legalName}`}
-        />
+        {photoSlot ?? <Avatar name={person.name} src={person.photoUrl} />}
         <dl className="overview-identity-lines">
           <div>
             <dt>Legal name</dt>

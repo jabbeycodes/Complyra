@@ -909,6 +909,7 @@ export default function App() {
     siteName: string,
     followUp?: import("./features/AddIndividualForm").IntakeFollowUp,
   ) {
+    if (followUp?.photoError) notify(`The photo was not saved: ${followUp.photoError} Add it from the chart.`);
     if (followUp?.uploadId && session && canReviewDocuments(session)) {
       notify(`Individual added to ${siteName}. Review the extracted requirements.`);
       handleDocumentUploaded(followUp.uploadId);
@@ -1718,7 +1719,7 @@ export default function App() {
                             onClick={() => openPersonChart(p.name)}
                           >
                             <div className="person-card-top">
-                              <Avatar name={p.name} color={p.color} />
+                              <Avatar name={p.name} color={p.color} src={p.photoUrl} />
                               <ArrowUpRight size={18} />
                             </div>
                             <h2>{p.name}</h2>
