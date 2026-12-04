@@ -29,7 +29,7 @@ export type OnboardingSummary = {
 type OnboardingDetails = OnboardingSummary & { items: OnboardingItem[] };
 
 export default function EmployeeOnboardingPanel({
-  client, agencyId, employeeId, roleKey, store, onOpenBinder,
+  client, agencyId, employeeId, roleKey, store, onOpenBinder, onSummaryChanged,
 }: {
   client: SupabaseClient;
   agencyId: string;
@@ -37,6 +37,7 @@ export default function EmployeeOnboardingPanel({
   roleKey: string;
   store: HrStore;
   onOpenBinder: () => void;
+  onSummaryChanged: (summary: OnboardingSummary) => void;
 }) {
   const [details, setDetails] = useState<OnboardingDetails | null>(null);
   const [error, setError] = useState("");
@@ -76,6 +77,7 @@ export default function EmployeeOnboardingPanel({
       });
       if (error) throw new Error(error.message);
       setDetails(data);
+      onSummaryChanged(data);
       setExceptionKey(null);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not update onboarding.");
@@ -108,6 +110,7 @@ export default function EmployeeOnboardingPanel({
             });
             if (error) throw new Error(error.message);
             setDetails(data);
+            onSummaryChanged(data);
             setNotice("Requirement is assigned.");
           } catch (failure) {
             setError(failure instanceof Error ? failure.message : "Could not assign the requirement.");

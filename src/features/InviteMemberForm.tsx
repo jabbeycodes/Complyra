@@ -81,7 +81,7 @@ export default function InviteMemberForm({ onCreated, candidate }: {
         endMinute: candidate ? toMinutes(String(form.get("shiftEnd"))) : null,
       }) : await new LocalApi().reserveDemoEmployee(input);
       const result = { ...invite, username, emailRequested };
-      setCreated(result);
+      if (!candidate) setCreated(result);
       onCreated?.(result);
       await refresh().catch(() => undefined);
     } catch (failure) {
