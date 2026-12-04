@@ -22,3 +22,15 @@
 }
 /* Save messages sit above the bar, so they never block it. */
 body:has(.op-bottomnav) .toast-region { bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
+.operator .op-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 0 0 12px; }
+.operator .op-facts > div { min-width: 0; }
+.operator .op-facts dt { color: var(--muted); font-size: 0.875rem; }
+.operator .op-facts dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.operator .op-facts dd small { display: block; color: var(--color-h-8a5340, #8a5340); }
+.operator .op-inline-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.operator .op-inline-form .form-label { flex: 1 1 240px; min-width: 0; }
+.operator .op-inline-form .button { min-height: 44px; }
+.operator .op-limits { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+.operator .op-ok { color: var(--moss); }
+.operator-ai .form-label, .operator-ai .form-check { margin-top: 12px; }
+.operator-ai .op-confirm { padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-inline); }

@@ -106,6 +106,7 @@ import PendingAgencyScreen from "./auth/PendingAgencyScreen";
 import AcknowledgmentSheet from "./features/AcknowledgmentSheet";
 import AddIndividualForm from "./features/AddIndividualForm";
 import AddSiteForm from "./features/AddSiteForm";
+import { CHART_DOCUMENT_MAX_BYTES, CHART_DOCUMENT_MAX_LABEL, CHART_DOCUMENT_TOO_LARGE } from "./data/documentLimits";
 import IndividualChart from "./features/IndividualChart";
 import {
   defaultOverviewSiteFilter,
@@ -128,7 +129,7 @@ import AgencyLogoSettings, { AgencyMark } from "./features/AgencyLogoSettings";
 import ProfileSignatureSection from "./features/signatures/ProfileSignatureSection";
 import SignatureSettingsSection from "./features/signatures/SignatureSettingsSection";
 import HousePhoneClockSettings from "./features/settings/HousePhoneClockSettings";
-import AiSettingsPage from "./features/documents/AiSettingsPage";
+import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
 import {
@@ -2533,6 +2534,10 @@ export default function App() {
                   hosted={usingHostedBackend}
                   initialAgencyId={operatorAgencyId}
                   onNavigate={navigate}
+                  onOpenAi={(id) => {
+                    setOperatorAgencyId(id);
+                    navigate("AI settings");
+                  }}
                   onSaved={notify}
                 />
               )}
@@ -2581,7 +2586,9 @@ export default function App() {
                 />
               )}
               {page === "Recognition" && <RecognitionPage />}
-              {page === "AI settings" && <AiSettingsPage />}
+              {page === "AI settings" && (
+                <OperatorAiSettings initialAgencyId={operatorAgencyId} onSaved={notify} />
+              )}
               {/* PCSP-DOCUMENTS-MOUNT (2026-11-12): AI document ingestion.
                   Page gates live in pageVisible (documents.upload for the
                   upload card, documents.review for the review queue); the
@@ -3601,7 +3608,7 @@ function CreateForm({
           <label className="upload-zone">
             <Upload size={25} />
             <strong>{file ? file.name : "Choose a PDF"}</strong>
-            <span>Fictional documents only. PDF up to 10 MB. The file is stored.</span>
+            <span>Fictional documents only. PDF up to {CHART_DOCUMENT_MAX_LABEL}. The file is stored.</span>
             <input
               aria-label="Choose sample PDF"
               type="file"
@@ -3611,9 +3618,9 @@ function CreateForm({
                 if (chosen) {
                   if (
                     !chosen.name.toLowerCase().endsWith(".pdf") ||
-                    chosen.size > 10 * 1024 * 1024
+                    chosen.size > CHART_DOCUMENT_MAX_BYTES
                   ) {
-                    setError("Choose a PDF smaller than 10 MB.");
+                    setError(CHART_DOCUMENT_TOO_LARGE);
                     setFile(null);
                     e.target.value = "";
                   } else {

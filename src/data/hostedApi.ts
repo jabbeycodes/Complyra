@@ -4,6 +4,8 @@ import {
   type HousePhoneClock,
 } from "./housePhoneClock";
 import { parseRequirementScorecard } from "./scorecard";
+import { CHART_DOCUMENT_MAX_BYTES, CHART_DOCUMENT_TOO_LARGE } from "./documentLimits";
+import { mapOperatorAiSetup, validateAiModel, type AiConnectionCheck, type OperatorAgencyAiInput, type OperatorAiSetup } from "./operatorAi";
 import { assertPacketDates, packetOutstanding, validatePacketSubmission, packetFile, type ConsentPacket, type PacketCreateInput, type PacketEvidence, type PacketChoices, type PacketSignature, type PacketPublicView } from "./consentPackets";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, validateRightsCompletion, validateRightsPacketStart } from "./rightsPackets";
 import { DEFAULT_CONSENT_TYPES, assertConsentRole, canConfigureConsentTypes, canManageConsents, canSeeConsents, consentAlertPairs, isStaleConsentNotification, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
@@ -3768,8 +3770,8 @@ export class HostedApi implements ComplyraApi {
   async uploadDocument(input: UploadDocumentInput) {
     const session = await this.requireSession();
     this.requirePermission(session, "documents.upload");
-    if (!input.file.name.toLowerCase().endsWith(".pdf") || input.file.size > 10 * 1024 * 1024) {
-      throw new Error("Choose a PDF smaller than 10 MB.");
+    if (!input.file.name.toLowerCase().endsWith(".pdf") || input.file.size > CHART_DOCUMENT_MAX_BYTES) {
+      throw new Error(CHART_DOCUMENT_TOO_LARGE);
     }
     const { data: individual, error: personError } = await this.client
       .from("individuals")
@@ -16729,6 +16731,58 @@ export class HostedApi implements ComplyraApi {
       serviceAccountVerifiedAt: (row?.service_account_verified_at as string) ?? null,
       vertexProjectId: (row?.vertex_project_id as string) ?? null,
     };
+  }
+
+  async operatorAiSetup(): Promise<OperatorAiSetup> {
+    const session = await this.requireSession();
+    this.requirePlatformOperator(session);
+    const { data, error } = await this.client.rpc("operator_ai_setup");
+    throwIf(error, "Could not load the AI setup.");
+    return mapOperatorAiSetup(data);
+  }
+
+  async operatorSetPlatformAi(defaultModel: string): Promise<void> {
+    const session = await this.requireSession();
+    this.requirePlatformOperator(session);
+    const model = validateAiModel(defaultModel);
+    if (!model) throw new Error("Enter the default model.");
+    const { error } = await this.client.rpc("operator_set_platform_ai", { p_default_model: model });
+    throwIf(error, "Could not save the default model.");
+  }
+
+  async operatorSetAgencyAi(input: OperatorAgencyAiInput): Promise<void> {
+    const session = await this.requireSession();
+    this.requirePlatformOperator(session);
+    const { error } = await this.client.rpc("operator_set_agency_ai", {
+      p_agency_id: input.agencyId,
+      p_enabled: input.enabled,
+      p_model: validateAiModel(input.model),
+      p_authorization_confirmed: input.authorizationConfirmed,
+    });
+    throwIf(error, "Could not save the agency's AI settings.");
+  }
+
+  async operatorCheckAiConnection(): Promise<AiConnectionCheck> {
+    const session = await this.requireSession();
+    this.requirePlatformOperator(session);
+    try {
+      const result = await invokeEdgeFunction<{
+        ok?: boolean;
+        error?: string;
+        project_id?: string;
+        location?: string;
+        model?: string;
+      }>(this.client, "extract-pcsp", { action: "verify" });
+      return {
+        ok: result.ok === true,
+        error: result.error,
+        projectId: result.project_id,
+        location: result.location,
+        model: result.model,
+      };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
   }
 
   async setAgencyAiSettings(input: {
