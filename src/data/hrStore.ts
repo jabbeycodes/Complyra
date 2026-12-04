@@ -1007,6 +1007,8 @@ function mapRequirement(r: Record<string, unknown>): HrReadinessRequirement {
       ? (r.required_role_keys as string[])
       : [],
     active: r.active == null ? true : Boolean(r.active),
+    dmhRequirementId: r.dmh_requirement_id == null ? null : String(r.dmh_requirement_id),
+    dmhRecordKeys: Array.isArray(r.dmh_record_keys) ? (r.dmh_record_keys as string[]) : [],
   };
 }
 
@@ -2591,6 +2593,10 @@ export class SupabaseHrStore implements HrStore {
       due_every_days: input.dueEveryDays,
       required_role_keys: input.requiredRoleKeys,
       active: input.active,
+      // Omitted when not set, so saving works before 20261203120000 is applied.
+      ...(input.dmhRequirementId === undefined
+        ? {}
+        : { dmh_requirement_id: input.dmhRequirementId, dmh_record_keys: input.dmhRecordKeys ?? [] }),
     };
     if (input.id) {
       const { data, error } = await this.client
@@ -4381,6 +4387,8 @@ function seedDemoReadinessData(): {
       id: "req-demo-abuse-training",
       agencyId,
       key: "abuse",
+      dmhRequirementId: "abuse-neglect-training-annual",
+      dmhRecordKeys: ["chk-5-13"],
       label: "Abuse, neglect & exploitation training",
       kind: "training",
       dueEveryDays: 365,
@@ -4401,6 +4409,8 @@ function seedDemoReadinessData(): {
       id: "req-demo-cpr",
       agencyId,
       key: "cpr",
+      dmhRequirementId: "first-aid-cpr-biennial",
+      dmhRecordKeys: ["CPR", "CPR & First Aid"],
       label: "CPR & First Aid certification",
       kind: "certificate",
       dueEveryDays: 730,
@@ -6192,6 +6202,9 @@ class LocalHrStore implements HrStore {
           dueEveryDays: input.dueEveryDays,
           requiredRoleKeys: input.requiredRoleKeys,
           active: input.active,
+          ...(input.dmhRequirementId === undefined
+            ? {}
+            : { dmhRequirementId: input.dmhRequirementId, dmhRecordKeys: input.dmhRecordKeys ?? [] }),
         });
         return existing;
       }
@@ -6204,6 +6217,8 @@ class LocalHrStore implements HrStore {
         dueEveryDays: input.dueEveryDays,
         requiredRoleKeys: input.requiredRoleKeys,
         active: input.active,
+        dmhRequirementId: input.dmhRequirementId ?? null,
+        dmhRecordKeys: input.dmhRecordKeys ?? [],
       };
       b.requirements.push(created);
       return created;

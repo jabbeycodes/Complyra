@@ -42,6 +42,14 @@ import {
 } from "lucide-react";
 import { Empty, PageHeading } from "../../components";
 import { AppSelect } from "../../components/AppSelect";
+import { ROLE_TEMPLATES } from "../../data/permissions";
+import { STAFF_RECORD_CHECKS } from "../../data/readinessEvidence";
+import {
+  draftFromRequirement,
+  emptyRequirementDraft,
+  requirementInputFromDraft,
+  type RequirementDraft,
+} from "./readinessRequirementDraft";
 import { useData } from "../../data/DataProvider";
 import { addDaysIso, centralTodayIso } from "../../data/menuRecords";
 import { createSupabaseBrowserClient } from "../../data/index";
@@ -3976,9 +3984,8 @@ function TeamComplianceTab({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [showReqForm, setShowReqForm] = useState(false);
-  const [reqKey, setReqKey] = useState("");
-  const [reqLabel, setReqLabel] = useState("");
-  const [reqKind, setReqKind] = useState<HrReadinessRequirement["kind"]>("certificate");
+  const [draft, setDraft] = useState<RequirementDraft>(emptyRequirementDraft);
+  const patchDraft = (patch: Partial<RequirementDraft>) => setDraft((prev) => ({ ...prev, ...patch }));
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -4031,26 +4038,20 @@ function TeamComplianceTab({
   ).length;
 
   const saveRequirement = async () => {
-    if (!reqKey.trim() || !reqLabel.trim()) {
-      setError("Key and label are required.");
+    const { input, error: problem } = requirementInputFromDraft(draft);
+    if (!input) {
+      setError(problem ?? "Could not save the requirement.");
       return;
     }
     setBusy(true);
     setError("");
     try {
-      const input: HrReadinessRequirementInput = {
-        key: reqKey.trim(),
-        label: reqLabel.trim(),
-        kind: reqKind,
-        dueEveryDays: null,
-        requiredRoleKeys: [],
-        active: true,
-      };
-      const created = await store.saveReadinessRequirement(input);
-      setRequirements((prev) => [...prev, created].sort((a, b) => a.label.localeCompare(b.label)));
+      const saved = await store.saveReadinessRequirement(input);
+      setRequirements((prev) =>
+        [...prev.filter((r) => r.id !== saved.id), saved].sort((a, b) => a.label.localeCompare(b.label)),
+      );
       setShowReqForm(false);
-      setReqKey("");
-      setReqLabel("");
+      setDraft(emptyRequirementDraft());
     } catch (err) {
       setError(errMessage(err, "Could not save the requirement."));
     } finally {
@@ -4082,21 +4083,35 @@ function TeamComplianceTab({
       {error && <div className="hub-error" role="alert">{error}</div>}
       {showReqForm && canManage && (
         <div className="hub-inline-form" style={{ marginBottom: 16 }}>
-          <h3>Add readiness requirement</h3>
-          <div className="hub-form">
+          <h3>{draft.id ? "Edit readiness requirement" : "Add readiness requirement"}</h3>
+          <div className="hub-form hub-requirement-form">
+            <label>
+              Requirement
+              <AppSelect
+                value={draft.id}
+                onChange={(id) => {
+                  const row = requirements.find((r) => r.id === id);
+                  setDraft(row ? draftFromRequirement(row) : emptyRequirementDraft());
+                }}
+                options={[
+                  { value: "", label: "New requirement" },
+                  ...requirements.map((r) => ({ value: r.id, label: r.label })),
+                ]}
+              />
+            </label>
             <label>
               Key (matches the evidence, e.g. cert name)
-              <input value={reqKey} onChange={(e) => setReqKey(e.target.value)} placeholder="CPR" />
+              <input value={draft.key} onChange={(e) => patchDraft({ key: e.target.value })} placeholder="CPR" />
             </label>
             <label>
               Label
-              <input value={reqLabel} onChange={(e) => setReqLabel(e.target.value)} placeholder="CPR certification" />
+              <input value={draft.label} onChange={(e) => patchDraft({ label: e.target.value })} placeholder="CPR certification" />
             </label>
             <label>
               Kind
               <AppSelect
-                value={reqKind}
-                onChange={(next) => setReqKind(next as HrReadinessRequirement["kind"])}
+                value={draft.kind}
+                onChange={(next) => patchDraft({ kind: next as HrReadinessRequirement["kind"] })}
                 options={[
                   { value: "certificate", label: "Certificate" },
                   { value: "training", label: "Training" },
@@ -4105,7 +4120,49 @@ function TeamComplianceTab({
                 ]}
               />
             </label>
+            <label>
+              Renews every (days)
+              <input inputMode="numeric" value={draft.dueEveryDays} onChange={(e) => patchDraft({ dueEveryDays: e.target.value })} placeholder="365" />
+            </label>
+            <label>
+              Counts toward DMH check in Audit Me
+              <AppSelect
+                value={draft.dmhRequirementId}
+                onChange={(next) => patchDraft({ dmhRequirementId: next })}
+                options={[
+                  { value: "", label: "None" },
+                  ...Object.entries(STAFF_RECORD_CHECKS).map(([value, check]) => ({ value, label: check.label })),
+                ]}
+              />
+            </label>
+            {draft.dmhRequirementId && (
+              <label>
+                Exact certificate names or training topic IDs (comma separated)
+                <input value={draft.recordKeys} onChange={(e) => patchDraft({ recordKeys: e.target.value })} placeholder={draft.key || "CPR"} />
+              </label>
+            )}
           </div>
+            <fieldset className="hub-fieldset">
+              <legend>Required for (none selected means all staff)</legend>
+              <div className="hub-tag-picker">
+              {ROLE_TEMPLATES.filter((role) => role.key !== "auditor").map((role) => (
+                <label key={role.key} className="hub-check">
+                  <input
+                    type="checkbox"
+                    checked={draft.roleKeys.includes(role.key)}
+                    onChange={(e) =>
+                      patchDraft({
+                        roleKeys: e.target.checked
+                          ? [...draft.roleKeys, role.key]
+                          : draft.roleKeys.filter((key) => key !== role.key),
+                      })
+                    }
+                  />
+                  {role.name}
+                </label>
+              ))}
+              </div>
+            </fieldset>
           <div className="hub-form-actions">
             <button className="hub-btn primary" disabled={busy} onClick={saveRequirement}>
               <Check size={16} /> Save requirement
