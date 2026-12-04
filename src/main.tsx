@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useSyncExternalStore } from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import PublicEmployeeActivation from "./features/candidates/PublicEmployeeActivation";
@@ -13,17 +13,33 @@ import "./styles.css";
 import "./layout.css";
 import "./features/signatures/signatures.css";
 
-const activationToken = employeeActivationToken(window.location.hash);
-const intakeToken = candidateIntakeToken(window.location.hash);
+function subscribePublicRoutes(onChange: () => void) {
+  window.addEventListener("hashchange", onChange);
+  window.addEventListener("popstate", onChange);
+  return () => {
+    window.removeEventListener("hashchange", onChange);
+    window.removeEventListener("popstate", onChange);
+  };
+}
+
+function publicRouteSnapshot() {
+  const hash = window.location.hash;
+  return employeeActivationToken(hash) || candidateIntakeToken(hash) ? hash : "";
+}
+
+function ApplicationRoot() {
+  const hash = useSyncExternalStore(subscribePublicRoutes, publicRouteSnapshot);
+  const activationToken = employeeActivationToken(hash);
+  const intakeToken = candidateIntakeToken(hash);
+  if (activationToken) return <PublicEmployeeActivation key={activationToken} token={activationToken} />;
+  if (intakeToken) return <PublicCandidateIntake key={intakeToken} token={intakeToken} />;
+  return <DataProvider><App /></DataProvider>;
+}
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <ErrorBoundary>
-      {activationToken ? <PublicEmployeeActivation token={activationToken} /> : intakeToken ? <PublicCandidateIntake token={intakeToken} /> : (
-        <DataProvider>
-          <App />
-        </DataProvider>
-      )}
+      <ApplicationRoot />
     </ErrorBoundary>
   </React.StrictMode>,
 );
