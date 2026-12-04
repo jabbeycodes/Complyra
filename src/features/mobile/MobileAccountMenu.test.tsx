@@ -153,6 +153,7 @@ describe("MobileAccountMenu on ui-sdk Menu (slice 6)", () => {
           roleLine="Administrator · Evergreen Care"
           canSwitchHome={canSwitchHome}
           onSwitchHome={() => calls.push("switch")}
+          onSettings={() => calls.push("settings")}
           onDesktopView={() => calls.push("desktop")}
           onSignOut={() => calls.push("signout")}
         />
@@ -238,7 +239,7 @@ describe("MobileAccountMenu on ui-sdk Menu (slice 6)", () => {
     const items = itemEls();
     assert.deepEqual(
       items.map((i) => i.textContent?.trim()),
-      ["Switch home", "Desktop view", "Sign out"],
+      ["Switch home", "Settings", "Desktop view", "Sign out"],
     );
     for (const item of items) {
       assert.equal(item.tagName, "BUTTON", "items render as buttons");
@@ -251,7 +252,7 @@ describe("MobileAccountMenu on ui-sdk Menu (slice 6)", () => {
     await click(trigger);
     assert.deepEqual(
       itemEls().map((i) => i.textContent?.trim()),
-      ["Desktop view", "Sign out"],
+      ["Settings", "Desktop view", "Sign out"],
     );
     await unmount(root, container);
   });
@@ -273,12 +274,12 @@ describe("MobileAccountMenu on ui-sdk Menu (slice 6)", () => {
     trigger.focus();
     await key(trigger, "ArrowDown");
     const items = itemEls();
-    assert.equal(items.length, 3, "menu opened from the keyboard");
+    assert.equal(items.length, 4, "menu opened from the keyboard");
     assert.equal(document.activeElement, items[0], "first item focused");
     await key(items[0], "ArrowDown");
     assert.equal(document.activeElement, items[1], "arrow moved to the second item");
     await key(items[1], "Enter");
-    assert.deepEqual(calls, ["desktop"]);
+    assert.deepEqual(calls, ["settings"]);
     assert.equal(menuEl(), null, "menu closed after Enter");
     assert.equal(
       document.activeElement,

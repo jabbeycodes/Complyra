@@ -1,0 +1,17 @@
+.role-search { display: grid; gap: 6px; margin-bottom: 20px; font-weight: 600; }
+.role-search input { width: 100%; box-sizing: border-box; min-height: 48px; padding: 10px 14px; font: inherit; font-weight: 400; font-size: 1rem; color: var(--text); background: var(--white); border: 1px solid #8c7860; border-radius: 10px; }
+.permission-group { margin: 0 0 20px; padding: 0; border: 0; min-width: 0; }
+.permission-group legend { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; padding: 0 0 8px; font-size: 1.0625rem; font-weight: 700; color: var(--text); }
+.permission-group legend span { font-size: 0.875rem; font-weight: 400; color: #5f5142; }
+.permission-group .permission-list { gap: 0; margin: 0; }
+.permission-group .permission-list li { border-top: 1px solid var(--border); }
+.permission-group .permission-list label { min-height: 48px; align-items: center; padding: 6px 0; cursor: pointer; }
+.permission-group .permission-list input { width: 20px; height: 20px; flex: none; accent-color: var(--purple); }
+.permission-group .permission-list strong { font-weight: 500; }
+.permission-group .permission-list small { color: #7a4a0c; }
+.role-save { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 16px; }
+.role-save > span { margin-right: auto; color: #5f5142; }
+.role-save .button { min-height: 44px; }
+.role-editor > .role-save { position: sticky; bottom: 0; padding: 12px 0; background: #faf5ed; border-top: 1px solid var(--border); }
+@media (max-width: 720px) { .role-editor > .role-save { position: static; } }
+@media (max-width: 720px) { .role-editor header { flex-direction: column; } }

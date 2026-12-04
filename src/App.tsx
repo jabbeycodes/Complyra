@@ -8,6 +8,7 @@ import {
   consentTalliesFromItems,
   type ConsentScoreInput,
 } from "./features/overview/consentCompliance";
+import { watchLayout } from "./narrowLayout";
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   LayoutDashboard,
@@ -46,6 +47,7 @@ import {
   BadgeCheck,
   LibraryBig,
   CircleAlert,
+  ChevronLeft,
   ChevronRight,
   RotateCcw,
   PenLine,
@@ -59,7 +61,7 @@ import Dashboard from "./Dashboard";
 import MobileShell, { type ShellView } from "./features/mobile/MobileShell";
 import PlatformBottomNav from "./features/mobile/PlatformBottomNav";
 import type { BottomNavId } from "./features/mobile/bottomNav";
-import { desktopTargetFor } from "./features/mobile/desktopSwitch";
+import { desktopTargetFor, opensPageFromPhone } from "./features/mobile/desktopSwitch";
 import "./features/mobile/mobile.css";
 import GlobalSearch from "./components/GlobalSearch";
 import NotificationBell from "./features/notifications/NotificationBell";
@@ -70,7 +72,6 @@ import { breadcrumbTrail, chartBackLabel, isStandaloneHash, parseRouteHash, rout
 import {
   Avatar,
   Badge,
-  DueChip,
   Empty,
   FilterBar,
   Modal,
@@ -98,6 +99,8 @@ import {
 import { siteFilterForCreatedRecord } from "./data/siteFilterReveal";
 import AuthEntry from "./auth/AuthEntry";
 import { ComplyRerWordmark } from "./brand/ComplyrerBrand";
+import AgencyLogoStep from "./auth/AgencyLogoStep";
+import { logoStepSkipped, needsLogoStep, rememberLogoStepSkipped } from "./auth/logoStep";
 import ChangePasswordScreen from "./auth/ChangePasswordScreen";
 import PendingAgencyScreen from "./auth/PendingAgencyScreen";
 import AcknowledgmentSheet from "./features/AcknowledgmentSheet";
@@ -114,6 +117,8 @@ import SiteReviewPanel from "./features/SiteReviewPanel";
 import MonthlyDueSettings from "./features/MonthlyDueSettings";
 import { AgencyAdminRules } from "./features/AgencyRulesPanel";
 import { SettingsDiscoverySection } from "./features/SettingsDiscovery";
+import type { SettingsDiscoveryTarget } from "./features/settingsDiscoveryLinks";
+import AgencySettings from "./features/settings/AgencySettings";
 import RecognitionPage from "./features/recognition/RecognitionPage";
 import Disclosure from "./components/Disclosure";
 import { ConfirmDialogHost } from "./components/ConfirmDialog";
@@ -126,7 +131,6 @@ import AiSettingsPage from "./features/documents/AiSettingsPage";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
 import {
-  canManageAiSettings,
   canReviewDocuments,
 } from "./features/documents/documents";
 import { downloadBlob } from "./data/openFile";
@@ -172,7 +176,11 @@ import InactivityGuard from "./security/InactivityGuard";
 import HelpPage from "./features/help/HelpPage";
 import AssignRoleControl from "./features/AssignRoleControl";
 import InviteMemberForm from "./features/InviteMemberForm";
-import PlatformConsole from "./features/PlatformConsole";
+import OperatorHome from "./features/operator/OperatorHome";
+import OperatorAgencies from "./features/operator/OperatorAgencies";
+import OperatorSettings from "./features/operator/OperatorSettings";
+import OperatorBottomNav from "./features/operator/OperatorBottomNav";
+import { OPERATOR_NAV } from "./features/operator/operatorNav";
 import ResetPasswordControl from "./features/ResetPasswordControl";
 import RolesAccessPage from "./features/RolesAccessPage";
 import { useData } from "./data/DataProvider";
@@ -182,6 +190,7 @@ import { individualsAtSite, packetsVisibleTo, personalQueue, requirementsVisible
 import { canCreateIndividual } from "./data/permissions";
 import { canResetSampleWorkspace } from "./data/workspaceReset";
 import { can, defaultLandingPage, pageVisible, roleLabel } from "./data/status";
+import { REQUIREMENT_STATUS_TABS, matchesStatusTab } from "./data/statusTabs";
 import { canSeeRenewals, renewalBadge } from "./data/planStack";
 import type { PacketDetail } from "./data/types";
 import DemoBanner from "./demo/DemoBanner";
@@ -296,6 +305,9 @@ export default function App() {
   const [modal, setModal] = useState<string | null>(null);
   // LIFEPATH-P4 (certificates): staff-profile certificates modal state +
   // per-staff expiring-soon badges on the Staff page.
+  // Page audit 2026-12-01: role and password controls open per person
+  // from the Staff table's Access column instead of sitting in every row.
+  const [accessStaffId, setAccessStaffId] = useState<string | null>(null);
   const [certStaff, setCertStaff] = useState<{ id: string; name: string } | null>(
     null,
   );
@@ -319,6 +331,7 @@ export default function App() {
   // pages) until the query was manually cleared (batch 13).
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [logoStepDoneFor, setLogoStepDoneFor] = useState<string | null>(null);
   // Mobile shell view mode: "auto" follows the viewport width, "mobile" and
   // "desktop" are the user's explicit picks (persisted). forceDesktop covers
   // a single deep-link out of the shell into a full desktop page.
@@ -338,6 +351,7 @@ export default function App() {
       window.matchMedia("(max-width: 860px)").matches,
   );
   const [forceDesktop, setForceDesktop] = useState(false);
+  useEffect(() => watchLayout(document.body), []);
   useEffect(() => {
     const query = window.matchMedia("(max-width: 860px)");
     const onChange = (event: MediaQueryListEvent) =>
@@ -354,7 +368,10 @@ export default function App() {
       // Storage unavailable — the pick still applies for this session.
     }
   };
+  // The platform owner has no homes or shifts: the operator pages are
+  // responsive, so a phone gets those instead of the care-staff shell.
   const mobileActive =
+    !session?.platformAdmin &&
     !forceDesktop &&
     (viewMode === "mobile" || (viewMode === "auto" && narrowViewport));
   // The desktop layout is showing in a mobile context when it deep-links
@@ -366,6 +383,10 @@ export default function App() {
   // desktop layout, with no mobile context, exactly as picked.
   const inMobileContext =
     viewMode === "mobile" || (viewMode === "auto" && narrowViewport);
+  // A desktop page opened from the phone shell (a tile, a task, the
+  // bottom nav): the top bar carries the way back to the shell.
+  const returnToShell =
+    forceDesktop && (viewMode === "mobile" || narrowViewport);
   // Where the platform bottom navigation should land the shell when the
   // user taps a destination on a desktop-layout page. The shell reads
   // this once at mount; it remounts on every return from a deep link.
@@ -386,6 +407,7 @@ export default function App() {
     if (viewMode === "desktop") pickViewMode("mobile");
     else setForceDesktop(false);
   };
+  const [operatorAgencyId, setOperatorAgencyId] = useState<string | null>(null);
   const [tourOpen, setTourOpen] = useState(false);
   const demoMode = isDemoSession(session);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -507,6 +529,41 @@ export default function App() {
       window.history.replaceState(null, "", routeHash({ page }));
     }
   }, [session, page]);
+  // A link that names a page, opened at phone width (on arrival or while
+  // the shell is up), opens that page under the top bar's "Home" return
+  // instead of stopping on the shell's home picker.
+  // A reload is not a link: the shell keeps the page's old address while
+  // it is up, so a reload there must come back to the shell.
+  const arrivalHash = useRef(
+    (performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined)
+      ?.type === "reload"
+      ? ""
+      : window.location.hash,
+  );
+  useEffect(() => {
+    if (!session) return;
+    const openFromPhone = (hash: string) => {
+      const phone = viewMode === "mobile" || (viewMode === "auto" && narrowViewport);
+      if (!phone) return;
+      const route = parseRouteHash(hash);
+      if (
+        opensPageFromPhone({
+          routePage: route?.page ?? null,
+          landingPage: defaultLandingPage(session),
+          canPage: (next) => pageVisible(session, next),
+        })
+      ) {
+        setForceDesktop(true);
+      }
+    };
+    if (arrivalHash.current) {
+      openFromPhone(arrivalHash.current);
+      arrivalHash.current = "";
+    }
+    const onHashChange = () => openFromPhone(window.location.hash);
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, [session, viewMode, narrowViewport]);
   // Audit S7: on sign-out, forget the page. Otherwise the next person to sign
   // in on a shared device opens on whatever the previous user had open.
   // A link followed while signed out (e.g. from a notice) still works, because
@@ -699,6 +756,20 @@ export default function App() {
     }
     return <BrandLoader status="Loading workspace…" />;
   }
+  if (
+    needsLogoStep(session, workspace) &&
+    logoStepDoneFor !== session.userId &&
+    !logoStepSkipped(session.agencyId, session.userId)
+  ) {
+    return (
+      <AgencyLogoStep
+        onDone={() => {
+          rememberLogoStepSkipped(session.agencyId, session.userId);
+          setLogoStepDoneFor(session.userId);
+        }}
+      />
+    );
+  }
   const sites = sitesVisibleTo(session, workspace.sites, workspace.staff, workspace.assignmentSiteIds);
   const consentScore: ConsentScoreInput =
     consentRegisterState.kind === "ready"
@@ -821,16 +892,18 @@ export default function App() {
   const m = metrics(scoped);
   const isCategory = categories.includes(page as (typeof categories)[number]);
   const auditMode = page === "Audit center";
-  const filtered = scoped.filter(
+  // Everything the list shows before the status tab: the tab counts
+  // come from this, so each count matches what its tab opens.
+  const statusPool = scoped.filter(
     (r) =>
       (!isCategory || r.category === page) &&
       (page !== "Review queue" || r.status === "Pending review") &&
-      (status === "All statuses" ||
-        r.status === status ||
-        (status === "Overdue" && r.status === "Expired")) &&
       `${r.title} ${r.person} ${r.site} ${r.owner} ${r.source}`
         .toLowerCase()
         .includes(query.toLowerCase()),
+  );
+  const filtered = statusPool.filter(
+    (r) => status === "All statuses" || matchesStatusTab(r.status, status),
   );
   const auditItems = scoped.filter(
     (r) =>
@@ -883,6 +956,7 @@ export default function App() {
     siteName: string,
     followUp?: import("./features/AddIndividualForm").IntakeFollowUp,
   ) {
+    if (followUp?.photoError) notify(`The photo was not saved: ${followUp.photoError} Add it from the chart.`);
     if (followUp?.uploadId && session && canReviewDocuments(session)) {
       notify(`Individual added to ${siteName}. Review the extracted requirements.`);
       handleDocumentUploaded(followUp.uploadId);
@@ -965,6 +1039,15 @@ export default function App() {
   }
   function notify(message: string) {
     showToast(message);
+  }
+  function openSettingsTarget(target: SettingsDiscoveryTarget) {
+    if (target.kind === "hub-tab") {
+      setHubFocusTab(target.tab);
+      setHubFocusSubview(target.subview ?? null);
+      navigate("Employee Hub");
+    } else {
+      navigate(target.page);
+    }
   }
   function exportComplianceReport(items: Requirement[] = scoped) {
     if (!session || !workspace) return;
@@ -1099,13 +1182,12 @@ export default function App() {
           },
     );
   }
-  const navItems = [
+  const agencyNavItems = [
     {
       title: "Programs",
       items: [
         ["Overview", LayoutDashboard],
         ["Scheduling", CalendarClock],
-        ["Platform", ShieldCheck],
         ["Individuals", Users],
         ["Appointments", CalendarDays],
         ["Consents", FileText],
@@ -1166,6 +1248,19 @@ export default function App() {
       ],
     },
   ] as const;
+  const operatorIcons: Record<string, typeof ShieldCheck> = {
+    Platform: ShieldCheck, Agencies: Building2, "AI settings": ServerCog,
+    Staff: Users, "Roles & access": KeyRound, "Activity log": History,
+  };
+  const navItems: ReadonlyArray<{
+    title: string;
+    items: ReadonlyArray<readonly [string, typeof ShieldCheck | typeof MedInventoryNavIcon]>;
+  }> = session.platformAdmin
+    ? OPERATOR_NAV.map((group) => ({
+        title: group.title,
+        items: group.pages.map((name) => [name, operatorIcons[name]] as const),
+      }))
+    : agencyNavItems;
   if (mobileActive) {
     return (
       <InactivityGuard onSignOut={() => void signOut()}>
@@ -1250,7 +1345,7 @@ export default function App() {
         </button>
         <button
           className="brand"
-          onClick={() => navigate("Overview")}
+          onClick={() => navigate(session.platformAdmin ? "Platform" : "Overview")}
           aria-label="Complyrer home"
         >
           <ComplyRerWordmark size={33} />
@@ -1315,6 +1410,7 @@ export default function App() {
           })}
         </nav>
         <div className="sidebar-bottom">
+          {!session.platformAdmin && (
           <button
             className="assistant-card"
             onClick={() => setModal("copilot")}
@@ -1327,6 +1423,7 @@ export default function App() {
               Ask Complyrer <ArrowUpRight size={15} />
             </b>
           </button>
+          )}
           <button
             className="nav-item"
             onClick={() => pickViewMode("mobile")}
@@ -1357,25 +1454,17 @@ export default function App() {
             <Avatar name={session.fullName} color="peach" />
             <span>
               <strong>{session.fullName}</strong>
-              <small>{roleLabel(session.roleKey, session.jobTitle)}</small>
+              <small>{session.platformAdmin ? "Platform operator" : roleLabel(session.roleKey, session.jobTitle)}</small>
             </span>
             <ChevronDown size={14} />
           </button>
         </div>
       </aside>
       <div className="main-shell page-shell">
-        {forceDesktop && (viewMode === "mobile" || narrowViewport) && (
-          <button
-            className="mobile-return-bar"
-            onClick={() => {
-              setShellStart({ view: "home", sheet: false });
-              setForceDesktop(false);
-            }}
-          >
-            ‹ Mobile home
-          </button>
-        )}
-        {demoMode && (
+        {/* A page opened from the phone shell carries one bar, not three:
+            the way back to the shell sits in the top bar, and the demo
+            banner (which the shell itself never shows) stays out. */}
+        {demoMode && !returnToShell && (
           <DemoBanner
             onRestartTour={() => setTourOpen(true)}
             onSignOut={signOut}
@@ -1383,6 +1472,20 @@ export default function App() {
         )}
         <header className="topbar">
           <div className="breadcrumb">
+            {returnToShell && (
+              <button
+                type="button"
+                className="mobile-return-bar"
+                aria-label="Back to mobile home"
+                onClick={() => {
+                  setShellStart({ view: "home", sheet: false });
+                  setForceDesktop(false);
+                }}
+              >
+                <ChevronLeft size={18} aria-hidden="true" />
+                Home
+              </button>
+            )}
             <button
               className="icon-button mobile-menu"
               onClick={() => setMobileOpen(true)}
@@ -1516,29 +1619,36 @@ export default function App() {
                       </button>
                     )}
                   </PageHeading>
-                  <div className="tabs">
+                  {/* One status control: the tabs. They cover every status
+                      (Overdue includes Expired) and show their counts, so the
+                      separate status dropdown is gone. The Review queue holds
+                      only Pending review items, so it has no status tabs. */}
+                  <div className="tabs" role="group" aria-label="Filter requirements">
                     <button
                       className={status === "All statuses" ? "selected" : ""}
+                      aria-pressed={status === "All statuses"}
                       onClick={() => setStatus("All statuses")}
                     >
-                      All requirements{" "}
-                      <span>
-                        {page === "Review queue"
-                          ? scoped.filter((r) => r.status === "Pending review")
-                              .length
-                          : scoped.length}
-                      </span>
+                      {page === "Review queue" ? "Waiting for review" : "All requirements"}{" "}
+                      <span>{statusPool.length}</span>
                     </button>
                     {page !== "Review queue" &&
-                      ["Overdue", "Due soon", "Compliant"].map((s) => (
-                        <button
-                          key={s}
-                          className={status === s ? "selected" : ""}
-                          onClick={() => setStatus(s)}
-                        >
-                          {s}
-                        </button>
-                      ))}
+                      REQUIREMENT_STATUS_TABS.map((s) => {
+                        const count = statusPool.filter((r) =>
+                          matchesStatusTab(r.status, s),
+                        ).length;
+                        if (count === 0 && status !== s) return null;
+                        return (
+                          <button
+                            key={s}
+                            className={status === s ? "selected" : ""}
+                            aria-pressed={status === s}
+                            onClick={() => setStatus(s)}
+                          >
+                            {s} <span>{count}</span>
+                          </button>
+                        );
+                      })}
                     <div className="tabs-right">
                       <select
                         aria-label="Requirement site"
@@ -1556,14 +1666,7 @@ export default function App() {
                     <FilterBar
                       query={query}
                       setQuery={setQuery}
-                      status={status}
-                      setStatus={setStatus}
                       count={filtered.length}
-                      statuses={
-                        page === "Review queue"
-                          ? ["All statuses", "Pending review"]
-                          : undefined
-                      }
                     />
                     <RequirementTable
                       items={filtered}
@@ -1669,7 +1772,7 @@ export default function App() {
                             onClick={() => openPersonChart(p.name)}
                           >
                             <div className="person-card-top">
-                              <Avatar name={p.name} color={p.color} />
+                              <Avatar name={p.name} color={p.color} src={p.photoUrl} />
                               <ArrowUpRight size={18} />
                             </div>
                             <h2>{p.name}</h2>
@@ -1678,16 +1781,23 @@ export default function App() {
                               {p.site}
                             </p>
                             {renewals.length > 0 && (
-                              <ul className="person-renewals">
-                                {renewals.map((row) => (
+                              // Page audit 2026-12-01: these were 58px date
+                              // discs that never said "overdue"; a labelled
+                              // row reads faster and keeps the card short.
+                              <ul className="person-renewals is-compact">
+                                {renewals.slice(0, 3).map((row) => (
                                   <li key={row.id}>
                                     <span>{row.title}</span>
-                                    <DueChip
-                                      date={row.nextDueOn}
-                                      status={renewalBadge(row.status)}
-                                    />
+                                    <span className={`person-renewal-when ${row.status}`}>
+                                      {renewalBadge(row.status)} · {formatDate(row.nextDueOn)}
+                                    </span>
                                   </li>
                                 ))}
+                                {renewals.length > 3 && (
+                                  <li className="person-renewals-more">
+                                    +{renewals.length - 3} more renewal{renewals.length - 3 === 1 ? "" : "s"}
+                                  </li>
+                                )}
                               </ul>
                             )}
                             <div className="person-card-progress">
@@ -1850,20 +1960,18 @@ export default function App() {
                         mark="quiet"
                       />
                     ) : (
+                    <>
+                    <p className="table-note">Open requirements counts the visible requirement register only. Staff readiness and New Hire Binder completion are separate; zero open requirements is not an all-clear result.</p>
                     <div className="table-scroll">
-                    <p>Open requirements counts the visible requirement register only. Staff readiness and New Hire Binder completion are separate; zero open requirements is not an all-clear result.</p>
                       <table>
                         <thead>
                           <tr>
                             <th>Team member</th>
-                            <th>Username</th>
-                            <th>Role</th>
-                            <th>Assigned site</th>
+                            <th>Role and home</th>
                             <th>Open requirements</th>
                             {/* LIFEPATH-P4 (certificates) */}
                             {canViewCerts && <th>Certificates</th>}
-                            {canAssign && <th>Assign role</th>}
-                            {canResetPassword && <th>Password</th>}
+                            {(canAssign || canResetPassword) && <th>Access</th>}
                             <th />
                           </tr>
                         </thead>
@@ -1873,25 +1981,29 @@ export default function App() {
                                 <td>
                                   <span className="person-cell">
                                     <Avatar name={s.name} />
-                                    <strong>{s.name}</strong>
+                                    <span>
+                                      <strong>{s.name}</strong>
+                                      <span className="cell-sub">{s.username || s.email}</span>
+                                    </span>
                                   </span>
                                 </td>
-                                <td>{s.username || s.email}</td>
-                                <td>{s.role}</td>
-                                <td>
-                                  {s.siteId ? (
-                                    <button
-                                      type="button"
-                                      className="text-button"
-                                      onClick={() => openSiteDetail(s.siteId as string)}
-                                    >
-                                      {s.site}
-                                    </button>
-                                  ) : (
-                                    s.site
-                                  )}
+                                <td className="cell-wrap">
+                                  {s.role}
+                                  <span className="cell-sub">
+                                    {s.siteId ? (
+                                      <button
+                                        type="button"
+                                        className="text-button"
+                                        onClick={() => openSiteDetail(s.siteId as string)}
+                                      >
+                                        {s.site}
+                                      </button>
+                                    ) : (
+                                      s.site
+                                    )}
+                                  </span>
                                 </td>
-                                <td>
+                                <td className="cell-wrap">
                                   {can(session, "individuals.view") ? (
                                     data.requirements.filter(
                                       (r) =>
@@ -1901,10 +2013,10 @@ export default function App() {
                                   ) : "Unavailable in your access"}
                                 </td>
                                 {/* Body cells must follow the header order:
-                                    Certificates, Assign role, Password. */}
+                                    Certificates, then Access. */}
                                 {/* LIFEPATH-P4 (certificates) */}
                                 {canViewCerts && (
-                                  <td>
+                                  <td className="cell-wrap">
                                     <button
                                       className="text-button"
                                       onClick={() =>
@@ -1925,35 +2037,29 @@ export default function App() {
                                     )}
                                   </td>
                                 )}
-                                {canAssign && (
+                                {(canAssign || canResetPassword) && (
                                   <td>
-                                    <AssignRoleControl
-                                      userId={s.id}
-                                      roleKey={s.roleKey}
-                                      siteId={s.siteId}
-                                      expiresOn={s.expiresOn}
-                                      onAssigned={notify}
-                                    />
-                                  </td>
-                                )}
-                                {canResetPassword && (
-                                  <td>
-                                    <ResetPasswordControl
-                                      userId={s.id}
-                                      name={s.name}
-                                      onReset={notify}
-                                    />
+                                    <button
+                                      type="button"
+                                      className="text-button"
+                                      aria-label={`Manage access for ${s.name}`}
+                                      onClick={() => setAccessStaffId(s.id)}
+                                    >
+                                      Manage access
+                                    </button>
                                   </td>
                                 )}
                                 <td>
                                   <button
-                                    className="text-button"
+                                    className="icon-button"
+                                    aria-label={`View assignments for ${s.name}`}
+                                    title="View assignments"
                                     onClick={() => {
                                       navigate("Requirements");
                                       setQuery(s.name);
                                     }}
                                   >
-                                    View assignments <ArrowRight size={14} />
+                                    <ArrowUpRight size={17} />
                                   </button>
                                 </td>
                               </tr>
@@ -1961,9 +2067,52 @@ export default function App() {
                         </tbody>
                       </table>
                     </div>
+                    </>
                     )}
                   </section>
                   {/* LIFEPATH-P4 (certificates): staff-profile certificates section */}
+                  {(() => {
+                    const member = accessStaffId
+                      ? visibleStaff.find((m) => m.id === accessStaffId)
+                      : undefined;
+                    if (!member) return null;
+                    return (
+                      <Modal
+                        title={`Access for ${member.name}`}
+                        onClose={() => setAccessStaffId(null)}
+                      >
+                        <div className="staff-access">
+                          <p className="cell-sub">
+                            {member.role} · {member.site || "No assigned site"} ·{" "}
+                            {member.username || member.email}
+                          </p>
+                          {canAssign && (
+                            <section>
+                              <h3>Role and home</h3>
+                              <p className="cell-sub">Pick the role, then the home it applies to.</p>
+                              <AssignRoleControl
+                                userId={member.id}
+                                roleKey={member.roleKey}
+                                siteId={member.siteId}
+                                expiresOn={member.expiresOn}
+                                onAssigned={notify}
+                              />
+                            </section>
+                          )}
+                          {canResetPassword && (
+                            <section>
+                              <h3>Password</h3>
+                              <ResetPasswordControl
+                                userId={member.id}
+                                name={member.name}
+                                onReset={notify}
+                              />
+                            </section>
+                          )}
+                        </div>
+                      </Modal>
+                    );
+                  })()}
                   {certStaff && (
                     <StaffCertificatesModal
                       staffName={certStaff.name}
@@ -2327,6 +2476,9 @@ export default function App() {
                 <>
                   <PageHeading title="Activity" />
                   <section className="panel timeline-panel">
+                    {data.activity.length === 0 && (
+                      <Empty title="No activity yet" text="Completed work, documents and alerts appear here." mark="quiet" />
+                    )}
                     {data.activity.map((a) => (
                       <div className="timeline-row" key={a.id}>
                         <span
@@ -2363,7 +2515,25 @@ export default function App() {
                 </>
               )}
               {page === "Platform" && (
-                <PlatformConsole onSaved={notify} />
+                <OperatorHome session={session} onNavigate={navigate} onSaved={notify} />
+              )}
+              {page === "Agencies" && (
+                <OperatorAgencies
+                  onSaved={notify}
+                  onOpenSettings={(id) => {
+                    setOperatorAgencyId(id);
+                    navigate("Settings");
+                  }}
+                />
+              )}
+              {page === "Settings" && session.platformAdmin && (
+                <OperatorSettings
+                  session={session}
+                  hosted={usingHostedBackend}
+                  initialAgencyId={operatorAgencyId}
+                  onNavigate={navigate}
+                  onSaved={notify}
+                />
               )}
               {page === "Roles & access" && (
                 <RolesAccessPage onSaved={notify} />
@@ -2429,16 +2599,12 @@ export default function App() {
               {page === "Report Library" && (
                 <ReportLibraryPage presetSiteId={reportSitePreset} />
               )}
-              {page === "Settings" && (
-                <>
-                  <PageHeading title="Settings" />
-                  <section className="panel settings-panel">
-                    <h2>{session.agencyName}</h2>
-                    <p>
-                      Provider code {session.agencyCode}. {sites.length} sites.{" "}
-                      {individuals.length} individuals. {staff.length} staff.{" "}
-                      {session.jobTitle}
-                    </p>
+              {page === "Settings" && !session.platformAdmin && (
+                <AgencySettings
+                  session={session}
+                  content={{
+                    organization: (
+                      <>
                     <div className="settings-row">
                       <span>
                         <strong>Provider code</strong>
@@ -2449,28 +2615,15 @@ export default function App() {
                       </span>
                       <Badge status={session.agencyCode} />
                     </div>
-                    <div className="settings-row">
-                      <span>
-                        <strong>Workspace mode</strong>
-                        <small>
-                          {usingHostedBackend
-                            ? "Hosted Supabase Auth, RLS, and private storage."
-                            : "Schema-faithful local workspace. Add VITE_SUPABASE_URL to connect hosted backend."}
-                        </small>
-                      </span>
-                      <Badge
-                        status={
-                          usingHostedBackend ? "Hosted backend" : "Local workspace"
-                        }
-                      />
-                    </div>
+                        <AgencyLogoSettings onSaved={notify} />
+                      </>
+                    ),
+                    access: (
                     <div className="settings-row">
                       <span>
                         <strong>Access and permissions</strong>
                         <small>
-                          Signed in as {session.fullName} ({session.username}).
-                          Template roles can be assigned and their access levels
-                          adjusted by an administrator.
+                          What each role can see and do.
                         </small>
                       </span>
                       {canManageRoles ? (
@@ -2491,6 +2644,11 @@ export default function App() {
                         <LockKeyhole size={20} />
                       )}
                     </div>
+                    ),
+                    compliance: (
+                      <>
+                        <MonthlyDueSettings onSaved={notify} />
+                        <SettingsDiscoverySection session={session} area="compliance" onOpen={openSettingsTarget} />
                     {canExportAudit && (
                       <div className="settings-row">
                         <span>
@@ -2509,24 +2667,36 @@ export default function App() {
                         </button>
                       </div>
                     )}
-                    <SettingsDiscoverySection
-                      session={session}
-                      onOpen={(target) => {
-                        if (target.kind === "hub-tab") {
-                          setHubFocusTab(target.tab);
-                          setHubFocusSubview(target.subview ?? null);
-                          navigate("Employee Hub");
-                        } else {
-                          navigate(target.page);
-                        }
-                      }}
-                    />
-                    <AgencyLogoSettings onSaved={notify} />
-                    <MonthlyDueSettings onSaved={notify} />
-                    {session.roleKey === "administrator" && (
-                      <AgencyAdminRules session={session} onSaved={notify} />
-                    )}
-                    <SignatureSettingsSection onSaved={notify} />
+                      </>
+                    ),
+                    rules: <AgencyAdminRules session={session} onSaved={notify} />,
+                    hr: <SettingsDiscoverySection session={session} area="hr" onOpen={openSettingsTarget} />,
+                    signatures: <SignatureSettingsSection onSaved={notify} />,
+                    homes: (
+                      <div className="settings-row">
+                        <span>
+                          <strong>Shift times and home facts</strong>
+                          <small>Set on each home’s own page. Agency rules apply to every home.</small>
+                        </span>
+                        <button className="button" onClick={() => navigate("Sites & programs")}>
+                          Open homes
+                        </button>
+                      </div>
+                    ),
+                    personal: (
+                      <div className="settings-row">
+                        <span>
+                          <strong>Profile and signature</strong>
+                          <small>Signed in as {session.fullName} ({session.username}).</small>
+                        </span>
+                        <button className="button" onClick={() => setModal("profile")}>
+                          Open your account
+                        </button>
+                      </div>
+                    ),
+                  }}
+                  footer={!usingHostedBackend && (
+                    <section className="panel settings-section" aria-label="Advanced">
                     {/* Secondary/destructive chrome collapses by default so
                         Settings reads as sections, not one long list (#110 Cut A).
                         Wave 7N (batches 76/78): this section carries the
@@ -2564,9 +2734,9 @@ export default function App() {
                         )}
                       </Disclosure>
                     )}
-                  </section>
-                  {canManageAiSettings(session) && <AiSettingsPage />}
-                </>
+                    </section>
+                  )}
+                />
               )}
               {page === "Help" && (
                 <HelpPage
@@ -3288,7 +3458,11 @@ export default function App() {
           Hidden on the Weekly checklist — its own sticky sign-&-submit
           bar owns the bottom there — and whenever a dialog is open, so
           it can never cover a save action. */}
+      {inMobileContext && session.platformAdmin && modal === null && confirm === null && !mobileOpen && (
+        <OperatorBottomNav page={page} onNavigate={navigate} onMore={() => setMobileOpen(true)} />
+      )}
       {inMobileContext &&
+        !session.platformAdmin &&
         page !== "Weekly checklist" &&
         modal === null &&
         confirm === null &&

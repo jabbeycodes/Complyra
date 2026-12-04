@@ -23,11 +23,12 @@ import { usePersonalCompliance } from "../personalCompliance/usePersonalComplian
 import MobileTimeClock from "./MobileTimeClock";
 import MobileTimeOff from "./MobileTimeOff";
 import MobileBinder from "./MobileBinder";
+import { PointsPanel } from "../employeeHub/PointsPanel";
 import MobilePerformance from "./MobilePerformance";
 import MobileDocuments from "./MobileDocuments";
 import type { ComplyraApi } from "../../data/localApi";
 
-export type HubSection = "home" | "compliance" | "timeclock" | "timeoff" | "binder" | "performance" | "documents";
+export type HubSection = "home" | "compliance" | "timeclock" | "timeoff" | "binder" | "points" | "performance" | "documents";
 
 /**
  * Mobile Employee Hub — the employee's self-service hub on the phone:
@@ -109,6 +110,16 @@ export default function MobileHub({
       />
     );
   }
+  if (section === "points") {
+    return (
+      <div>
+        <button type="button" className="msh-text-button" onClick={() => setSection("home")}>
+          ‹ My Hub
+        </button>
+        <PointsPanel api={api} session={session} />
+      </div>
+    );
+  }
   if (section === "performance") {
     return (
       <MobilePerformance
@@ -170,6 +181,12 @@ export default function MobileHub({
       icon: FolderCheck,
       label: "New Hire Binder",
       hint: "Your onboarding file — upload documents here",
+    },
+    {
+      id: "points",
+      icon: ClipboardList,
+      label: "Points",
+      hint: "Your balance, disputes, and write-ups",
     },
     {
       id: "performance",

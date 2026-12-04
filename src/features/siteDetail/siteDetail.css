@@ -369,7 +369,7 @@
   font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--color-h-8a7f72);
+  color: var(--color-text-quiet);
 }
 
 .fact-list dd {
@@ -659,7 +659,7 @@
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--color-h-8a7f72);
+  color: var(--color-text-quiet);
 }
 
 .individual-highlight-row dd {

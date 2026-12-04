@@ -102,6 +102,10 @@ export function canSeeConsents(roleKey: string) {
 export function canManageConsents(roleKey: string) {
     return ['house_manager', 'program_manager', 'nurse', 'administrator'].includes(roleKey);
 }
+/** Consent types are agency configuration: the administrator, or an agency-wide program manager. */
+export function canConfigureConsentTypes(session: Pick<SessionUser, "roleKey" | "siteId">) {
+    return session.roleKey === 'administrator' || (session.roleKey === 'program_manager' && !session.siteId);
+}
 export function assertConsentRole(session: SessionUser, write = false) {
     if (!(write ? canManageConsents(session.roleKey) : canSeeConsents(session.roleKey)))
         throw new Error('You do not have permission to access consents.');

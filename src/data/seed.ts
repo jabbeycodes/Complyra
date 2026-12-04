@@ -101,6 +101,7 @@ export interface LocalDatabase {
   rightsPackets?: import('./rightsPackets').RightsPacket[];
   rightsPacketEvidence?: Record<string, import('./consentPackets').PacketEvidence>;
   careScreening?: import("./careScreening").CareScreeningData;
+  individualPhotos?: import("./individualPhotos").IndividualPhoto[];
   agencies: Agency[];
   programs: Program[];
   sites: SiteRecord[];

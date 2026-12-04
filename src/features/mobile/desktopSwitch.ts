@@ -45,3 +45,24 @@ export function desktopTargetFor(input: {
       return siteDetail;
   }
 }
+
+/**
+ * A link that names a page (a notification, an email, a pasted URL)
+ * opened at phone width. It used to stop on the shell's home picker and
+ * drop the page. Now it opens that page under the top bar's "Home"
+ * return, so long as the person can open it. The landing page and the
+ * Overview are where the shell already stands in, so they stay in the
+ * shell.
+ */
+export function opensPageFromPhone(input: {
+  routePage: string | null;
+  landingPage: string;
+  canPage: (page: string) => boolean;
+}): boolean {
+  const { routePage, landingPage, canPage } = input;
+  if (!routePage) return false;
+  if (routePage === landingPage || routePage === "Overview") return false;
+  // Chart and home links resolve their own access once data loads.
+  if (routePage === "Individual chart" || routePage === "Site detail") return true;
+  return canPage(routePage);
+}

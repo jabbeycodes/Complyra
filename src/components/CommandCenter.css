@@ -522,3 +522,33 @@
 
 .audit-source-value { white-space: normal; overflow-wrap: anywhere; margin-inline-start: var(--space-4, 1rem); }
 .cc-item-title.text-button { min-height: 44px; white-space: normal; text-align: start; }
+
+/* Page audit 2026-12-01: Audit Me was painted in a separate blue/grey
+   palette (Tailwind-style #1e3a8a/#111827/#f9fafb) that appears nowhere
+   else in the product. Remap that palette onto the Hallmark tokens for
+   this page only, so every rule above keeps its structure. */
+.cc-wrap {
+  --color-h-1e3a8a: var(--color-moss-deep);
+  --color-h-1e40af: var(--color-accent);
+  --color-h-dbeafe: var(--color-status-good-bg);
+  --color-h-111827: var(--color-ink);
+  --color-h-1f2937: var(--color-ink);
+  --color-h-374151: var(--color-ink-2);
+  --color-h-4b5563: var(--color-muted);
+  --color-h-e5e7eb: var(--color-line);
+  --color-h-d1d5db: var(--color-line);
+  --color-h-f9fafb: var(--color-sheet-soft);
+  --color-h-ffffff: var(--color-sheet);
+  --color-h-b91c1c: var(--color-status-missing);
+  --color-h-fef2f2: var(--color-status-missing-bg);
+  --color-h-b45309: var(--color-status-due);
+  --color-h-fffbeb: var(--color-status-due-bg);
+  --color-h-166534: var(--color-status-good);
+  max-width: none;
+  padding: 0;
+  min-width: 0;
+}
+.cc-wrap .cc-score-card { color: var(--band-ink); }
+.cc-wrap .cc-title { font-family: var(--font-display); letter-spacing: var(--tracking-display); }
+.cc-wrap .cc-item-title { justify-content: flex-start; text-align: left; }
+.cc-wrap .cc-card { min-width: 0; max-width: 100%; box-sizing: border-box; }

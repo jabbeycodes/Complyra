@@ -7,6 +7,8 @@
  * of a moment in time; changes are never retroactive.
  */
 
+import type { PhotoConsentMode, PhotoEditors } from "./individualPhotos";
+
 export type RuleValueType = "number" | "boolean" | "enum" | "number_list";
 export type RuleLock = "operator" | "agency";
 export type RuleValue = number | boolean | string | number[];
@@ -59,6 +61,9 @@ const def = (d: Omit<RuleDefinition, "siteAdjustable"> & { siteAdjustable?: bool
 
 export const RULE_CATALOG: RuleDefinition[] = [
   def({ key: "documentation.note_grace_minutes", category: "documentation", label: "Note grace after shift end", help: "A missing Shift note is counted this many minutes after that person's shift ends.", valueType: "number", unit: "minutes", platformDefault: 5, min: 0, max: 240, defaultLock: "operator", sortOrder: 10 }),
+  def({ key: "documentation.photo_editors", category: "documentation", label: "Who can add or change an Individual's photo", help: "Managers are administrators, program managers and house managers. Staff can only change photos of Individuals they can open.", valueType: "enum", unit: "", platformDefault: "managers_and_nurses", allowedValues: ["managers", "managers_and_nurses", "all_care_staff"], defaultLock: "agency", sortOrder: 20 }),
+  def({ key: "documentation.photo_consent", category: "documentation", label: "Photograph consent for profile photos", help: "Off: not checked. Reminder: staff are told when consent is not on file. Required: no photo without it. A recorded No blocks a photo unless this is off.", valueType: "enum", unit: "", platformDefault: "reminder", allowedValues: ["off", "reminder", "required"], defaultLock: "agency", sortOrder: 30 }),
+  def({ key: "documentation.photo_refresh_months", category: "documentation", label: "Ask for a new photo after", help: "Months since the photo was taken. 0 turns this off.", valueType: "number", unit: "months", platformDefault: 0, min: 0, max: 60, defaultLock: "agency", sortOrder: 40 }),
   def({ key: "medication.window_before_minutes", category: "medication", label: "MAR window before the dose time", help: "A dose may be given this early.", valueType: "number", unit: "minutes", platformDefault: 60, min: 0, max: 180, defaultLock: "operator", sortOrder: 10 }),
   def({ key: "medication.window_after_minutes", category: "medication", label: "MAR window after the dose time", help: "A dose given within this is on time.", valueType: "number", unit: "minutes", platformDefault: 60, min: 0, max: 180, defaultLock: "operator", sortOrder: 20 }),
   def({ key: "medication.block_early_recording", category: "medication", label: "Block recording before the window", help: "Recording a dose earlier than the window is blocked.", valueType: "boolean", unit: "", platformDefault: true, defaultLock: "operator", sortOrder: 30 }),
@@ -68,6 +73,7 @@ export const RULE_CATALOG: RuleDefinition[] = [
   def({ key: "prn.followup_minutes", category: "prn", label: "PRN follow-up due after", help: "Effectiveness follow-up is due this long after a PRN.", valueType: "number", unit: "minutes", platformDefault: 60, min: 5, max: 480, defaultLock: "agency", sortOrder: 10 }),
   def({ key: "prn.reminder_repeat_minutes", category: "prn", label: "PRN follow-up reminder interval", help: "Everyone on shift is reminded this often until it is recorded.", valueType: "number", unit: "minutes", platformDefault: 15, min: 5, max: 120, defaultLock: "agency", sortOrder: 20 }),
   def({ key: "prn.frequency_review_count", category: "prn", label: "PRN uses in 7 days before RN review", help: "", valueType: "number", unit: "uses", platformDefault: 3, min: 1, max: 20, defaultLock: "agency", sortOrder: 30 }),
+  def({ key: "accountability.roles_charged", category: "accountability", label: "Who can lose points", help: "Direct support professionals only, with house managers, or every role.", valueType: "enum", unit: "", platformDefault: "dsp_and_house_manager", allowedValues: ["dsp", "dsp_and_house_manager", "everyone"], defaultLock: "agency", sortOrder: 5 }),
   def({ key: "accountability.points_per_late_item", category: "accountability", label: "Deduction per late item", help: "Late note, late-recorded med, or late clock-in.", valueType: "number", unit: "points", platformDefault: 1, min: 1, max: 5, defaultLock: "operator", sortOrder: 10 }),
   def({ key: "accountability.writeup_threshold", category: "accountability", label: "Write-up at", help: "A lateness balance of minus this many points flags a write-up.", valueType: "number", unit: "points", platformDefault: 10, min: 3, max: 50, defaultLock: "operator", sortOrder: 20 }),
   def({ key: "accountability.warning_levels", category: "accountability", label: "Warn staff at", help: "Balances (as positive numbers) that trigger a warning banner.", valueType: "number_list", unit: "points", platformDefault: [5, 8, 9], min: 1, max: 50, defaultLock: "agency", sortOrder: 30 }),
@@ -181,8 +187,10 @@ export function parseRuleInput(definition: RuleDefinition, raw: string | boolean
 export function formatRuleValue(definition: RuleDefinition, value: RuleValue | null | undefined): string {
   if (value === null || value === undefined) return "—";
   if (definition.valueType === "boolean") return value ? "On" : "Off";
-  if (definition.valueType === "enum") return String(value).replace(/^\w/, (c) => c.toUpperCase());
-  const unit = definition.unit ? ` ${definition.unit}` : "";
+  if (definition.valueType === "enum") return String(value).replace(/_/g, " ").replace(/\bdsp\b/g, "DSP").replace(/^\w/, (c) => c.toUpperCase());
+  // Every unit in the catalog is a plain plural ("hours", "points").
+  const word = value === 1 ? definition.unit.replace(/s$/, "") : definition.unit;
+  const unit = word ? ` ${word}` : "";
   if (Array.isArray(value)) return `${value.join(", ")}${unit}`;
   return `${value}${unit}`;
 }
@@ -227,6 +235,8 @@ export function overtimeFlagHours(lines: OvertimeLines): number {
 }
 
 /** Settings the product actually reads. Missing rows use the catalog default. */
+export type RolesCharged = "dsp" | "dsp_and_house_manager" | "everyone";
+
 export interface OperatingRules {
   noteGraceMinutes: number;
   medWindowBeforeMinutes: number;
@@ -239,6 +249,7 @@ export interface OperatingRules {
   lateRecordingAfterHours: number;
   /** How often an unmarked dose past its window is mentioned again. */
   unrecordedReminderMinutes: number;
+  rolesCharged: RolesCharged;
   pointsPerLateItem: number;
   writeupThreshold: number;
   warningLevels: number[];
@@ -258,6 +269,11 @@ export interface OperatingRules {
   consultationSignature: "drawn" | "typed";
   /** Findings must be filled before a consultation form is signed. */
   consultationRequireFindings: boolean;
+  /** Roles that may add or change an Individual's profile photo. */
+  photoEditors: PhotoEditors;
+  photoConsent: PhotoConsentMode;
+  /** Months after which a new profile photo is asked for; 0 is off. */
+  photoRefreshMonths: number;
 }
 
 export const DEFAULT_OPERATING_RULES: OperatingRules = {
@@ -271,6 +287,7 @@ export const DEFAULT_OPERATING_RULES: OperatingRules = {
   refusalsBeforeRn: 2,
   lateRecordingAfterHours: 8,
   unrecordedReminderMinutes: 60,
+  rolesCharged: "dsp_and_house_manager",
   pointsPerLateItem: 1,
   writeupThreshold: 10,
   warningLevels: [5, 8, 9],
@@ -285,11 +302,19 @@ export const DEFAULT_OPERATING_RULES: OperatingRules = {
   delegationsExpire: false,
   consultationSignature: "drawn",
   consultationRequireFindings: true,
+  photoEditors: "managers_and_nurses",
+  photoConsent: "reminder",
+  photoRefreshMonths: 0,
 };
 
 function ruleNumber(effective: EffectiveRule[] | null | undefined, key: string, fallback: number): number {
   const value = effective?.find((row) => row.key === key)?.value;
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function ruleRolesCharged(effective: EffectiveRule[] | null | undefined): RolesCharged {
+  const value = effective?.find((row) => row.key === "accountability.roles_charged")?.value;
+  return value === "dsp" || value === "everyone" ? value : "dsp_and_house_manager";
 }
 
 function ruleBoolean(effective: EffectiveRule[] | null | undefined, key: string, fallback: boolean): boolean {
@@ -304,10 +329,20 @@ function ruleNumberList(effective: EffectiveRule[] | null | undefined, key: stri
   return value;
 }
 
+/** An enum setting, or the fallback when the saved value is not one of its choices. */
+function ruleChoice<T extends string>(effective: EffectiveRule[] | null | undefined, key: string, fallback: T): T {
+  const value = effective?.find((row) => row.key === key)?.value;
+  const allowed = RULE_BY_KEY.get(key)?.allowedValues ?? [];
+  return typeof value === "string" && allowed.includes(value) ? (value as T) : fallback;
+}
+
 /** Clinical and documentation settings from effective rules. */
 export function operatingRulesFrom(effective: EffectiveRule[] | null | undefined): OperatingRules {
   const defaults = DEFAULT_OPERATING_RULES;
   return {
+    photoEditors: ruleChoice(effective, "documentation.photo_editors", defaults.photoEditors),
+    photoConsent: ruleChoice(effective, "documentation.photo_consent", defaults.photoConsent),
+    photoRefreshMonths: ruleNumber(effective, "documentation.photo_refresh_months", defaults.photoRefreshMonths),
     noteGraceMinutes: ruleNumber(effective, "documentation.note_grace_minutes", defaults.noteGraceMinutes),
     medWindowBeforeMinutes: ruleNumber(effective, "medication.window_before_minutes", defaults.medWindowBeforeMinutes),
     medWindowAfterMinutes: ruleNumber(effective, "medication.window_after_minutes", defaults.medWindowAfterMinutes),
@@ -318,6 +353,7 @@ export function operatingRulesFrom(effective: EffectiveRule[] | null | undefined
     refusalsBeforeRn: ruleNumber(effective, "medication.refusals_before_rn", defaults.refusalsBeforeRn),
     lateRecordingAfterHours: ruleNumber(effective, "medication.late_recording_after_hours", defaults.lateRecordingAfterHours),
     unrecordedReminderMinutes: ruleNumber(effective, "medication.unrecorded_reminder_minutes", defaults.unrecordedReminderMinutes),
+    rolesCharged: ruleRolesCharged(effective),
     pointsPerLateItem: ruleNumber(effective, "accountability.points_per_late_item", defaults.pointsPerLateItem),
     writeupThreshold: ruleNumber(effective, "accountability.writeup_threshold", defaults.writeupThreshold),
     warningLevels: ruleNumberList(effective, "accountability.warning_levels", defaults.warningLevels),
