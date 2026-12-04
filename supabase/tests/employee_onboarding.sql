@@ -99,6 +99,13 @@ end $$;
 insert into hr_binders (agency_id,staff_id,sections) values
  ('aa000000-0000-0000-0000-000000000001','dd000000-0000-0000-0000-000000000002',
  '[{"items":[{"key":"resume","label":"Résumé","kind":"document","matchKeys":[]}]}]');
+-- New agencies seed mandatory starter documents. Satisfy those so the
+-- remaining checks are the specific binder item and assigned test document.
+insert into hr_document_acks (doc_id, staff_id, signature_name)
+select id, 'dd000000-0000-0000-0000-000000000002', 'Test Applicant'
+from hr_documents
+where agency_id = 'aa000000-0000-0000-0000-000000000001' and active and requires_ack
+on conflict (doc_id, staff_id) do nothing;
 insert into hr_documents (id,agency_id,title,body,created_by,requires_ack) values
  ('ff000000-0000-0000-0000-000000000001','aa000000-0000-0000-0000-000000000001','Optional handbook','Read this',
  'dd000000-0000-0000-0000-000000000001',false);
