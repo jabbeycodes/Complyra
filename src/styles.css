@@ -6381,11 +6381,14 @@ th {
   grid-column: 1 / -1;
 }
 .monthly-add {
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   display: grid;
   gap: 8px;
   margin-top: 12px;
   align-items: end;
+}
+.monthly-add :is(label, input) {
+  min-width: 0;
 }
 .monthly-card header {
   display: flex;
