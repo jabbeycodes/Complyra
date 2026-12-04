@@ -11,6 +11,9 @@ export default function ChangePasswordScreen() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const selfProvisionedAdmin = session?.agencyProvisionedBy === "self" && session.roleKey === "administrator";
+  const currentPasswordLabel = selfProvisionedAdmin ? "Current password" : "Temporary password";
+  const currentPasswordDescription = currentPasswordLabel.toLowerCase();
 
   return (
     <div className="login-shell">
@@ -20,8 +23,8 @@ export default function ChangePasswordScreen() {
         </div>
         <h1>Choose your own password</h1>
         <p>
-          {session?.agencyProvisionedBy === "self" && session.roleKey === "administrator"
-            ? "Replace the temporary password for your agency setup"
+          {selfProvisionedAdmin
+            ? "Change the password you chose for your agency setup"
             : "Replace the temporary password for your account"} ({session?.agencyCode} / {session?.username}) before opening the workspace.
         </p>
         <form
@@ -30,7 +33,7 @@ export default function ChangePasswordScreen() {
             e.preventDefault();
             if (busy) return;
             if (!currentPassword) {
-              setError("Enter your temporary password.");
+              setError(`Enter your ${currentPasswordDescription}.`);
               return;
             }
             if (nextPassword.length < 8) {
@@ -38,7 +41,7 @@ export default function ChangePasswordScreen() {
               return;
             }
             if (nextPassword === currentPassword) {
-              setError("Choose a new password different from your temporary password.");
+              setError(`Choose a new password different from your ${currentPasswordDescription}.`);
               return;
             }
             if (nextPassword !== confirmPassword) {
@@ -57,7 +60,7 @@ export default function ChangePasswordScreen() {
           }}
         >
           <PasswordField
-            label="Temporary password"
+            label={currentPasswordLabel}
             value={currentPassword}
             onChange={setCurrentPassword}
             autoComplete="current-password"
@@ -79,7 +82,7 @@ export default function ChangePasswordScreen() {
             minLength={8}
             required
           />
-          <p className="form-help">Use at least 8 characters and a password different from your temporary password.</p>
+          <p className="form-help">Use at least 8 characters and a password different from your {currentPasswordDescription}.</p>
           {error && (
             <p className="inline-error" role="alert">
               {error}

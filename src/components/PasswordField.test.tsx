@@ -227,7 +227,7 @@ describe("PasswordField interactions (slice 4)", () => {
     await unmount(root);
   });
 
-  it("shows an inline error when a new password matches the temporary password", async () => {
+  it("shows an inline error when a new password matches the current password for a self-service administrator", async () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -246,8 +246,10 @@ describe("PasswordField interactions (slice 4)", () => {
       container.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
       await settle();
     });
-    assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /different from your temporary password/);
+    assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /different from your current password/);
     assert.match(container.textContent ?? "", /for your agency setup/);
+    assert.equal(current.labels?.[0]?.textContent, "Current password");
+    assert.doesNotMatch(container.textContent ?? "", /temporary password/i);
     assert.equal(submissions, 0);
     await type(next, "different-password");
     await type(confirm, "different-password");

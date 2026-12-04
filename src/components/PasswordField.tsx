@@ -11,10 +11,9 @@ import {
  * @ui-sdk/react's Password Input (slice 4). Masked by default: the
  * person typing may reveal their own entry with the eye toggle, but a
  * password is never rendered in plain text just because a form happens
- * to hold it. Used for every temporary-password entry (agency setup,
- * platform agency creation, staff account creation) and sign-in, so a
- * credential being handed to someone else is not left readable on
- * screen while the rest of the form is filled in.
+ * to hold it. Used for agency setup, platform agency creation, staff
+ * account creation, and sign-in so credentials stay masked while the
+ * rest of the form is filled in.
  *
  * The SDK toggle keeps the caret and focus in the field on a pointer
  * press, wires its own aria-pressed/aria-controls, and re-hides the

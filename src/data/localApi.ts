@@ -4916,7 +4916,7 @@ export class LocalApi implements ComplyraApi {
       throw new Error("Username must be 3–40 characters: letters, numbers, or dots.");
     }
     if (input.adminTempPassword.length < 8) {
-      throw new Error("Temporary password must be at least 8 characters.");
+      throw new Error("Password must be at least 8 characters.");
     }
     if (!input.adminFullName.trim()) {
       throw new Error("Enter the first administrator’s name.");

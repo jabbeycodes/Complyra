@@ -8,7 +8,7 @@ const SENTINEL = "Sentinel!Pass42";
 
 describe("AgencyCreatedView (signup confirmation)", () => {
   for (const status of ["active", "pending"] as const) {
-    it(`never renders the temporary password in plain text (status: ${status})`, () => {
+    it(`never renders the chosen password in plain text (status: ${status})`, () => {
       const html = renderToStaticMarkup(
         <AgencyCreatedView
           created={{

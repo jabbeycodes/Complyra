@@ -382,7 +382,7 @@ test("an agency can set itself up with a state agency code", async ({
   await expect(
     page.getByRole("heading", { name: "Choose your own password" }),
   ).toBeVisible();
-  await page.getByLabel("Temporary password").fill("TempPass!1");
+  await page.getByLabel("Current password", { exact: true }).fill("TempPass!1");
   await page.getByLabel("New password", { exact: true }).fill("Pat!own2");
   await page.getByLabel("Confirm new password").fill("Pat!own2");
   await page.getByRole("button", { name: "Save new password" }).click();
@@ -439,7 +439,7 @@ test("a new administrator can skip the logo step, and it stays skipped", async (
   await page.getByLabel("Username").fill("lee.moss");
   await page.getByLabel("Password", { exact: true }).fill("TempPass!1");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await page.getByLabel("Temporary password").fill("TempPass!1");
+  await page.getByLabel("Current password", { exact: true }).fill("TempPass!1");
   await page.getByLabel("New password", { exact: true }).fill("Lee!own22");
   await page.getByLabel("Confirm new password").fill("Lee!own22");
   await page.getByRole("button", { name: "Save new password" }).click();
