@@ -1,0 +1,112 @@
+.photo-editor {
+  display: grid;
+  gap: 12px;
+}
+.photo-frame {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.photo-frame canvas {
+  width: 200px;
+  height: 200px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+}
+.photo-controls {
+  flex: 1 1 200px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.photo-controls input[type="range"] {
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  accent-color: var(--color-moss-deep);
+}
+.photo-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.photo-pick {
+  position: relative;
+  min-height: 44px;
+  cursor: pointer;
+}
+.photo-pick input[type="file"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.photo-pick:focus-within {
+  outline: 2px solid var(--color-moss-deep);
+  outline-offset: 2px;
+}
+/* Only phones and tablets open a camera from a file control. */
+.photo-pick.photo-pick-camera {
+  display: none;
+}
+@media (pointer: coarse) {
+  .photo-pick.photo-pick-camera {
+    display: inline-flex;
+  }
+}
+.profile-photo {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.profile-photo .avatar {
+  width: 88px;
+  height: 88px;
+  font-size: 28px;
+  border: 2px solid var(--border);
+}
+.profile-photo .button {
+  min-height: 44px;
+}
+.profile-photo-due {
+  max-width: 120px;
+  font-size: 12px;
+  text-align: center;
+  color: var(--color-h-7a2e24);
+}
+.mar-person {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.mar-person .avatar {
+  width: 64px;
+  height: 64px;
+  font-size: 20px;
+}
+.mar-person strong,
+.mar-person small {
+  display: block;
+}
+.photo-history summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+.photo-history ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+.intake-photo {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}

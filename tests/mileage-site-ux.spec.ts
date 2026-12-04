@@ -170,7 +170,7 @@ test("program site hero and tabs at 1280 and 390 keep Staff last", async ({
   await expect(page.locator(".site-hero")).not.toContainText("undefined");
   await expect(page.locator(".site-hero .status-mix")).toBeVisible();
   await expect(page.locator(".site-hero-people")).toBeVisible();
-  await expect(page.locator(".site-hero-person img").first()).toBeVisible();
+  await expect(page.locator(".site-hero-person .avatar").first()).toHaveText(/^[A-Z]{2}$/);
   await expect(page.locator(".site-hero-scores")).toContainText("Requirements and consents");
   await expect(page.locator(".site-hero-scores")).toContainText("Individuals");
   await expect(page.locator(".site-hero-scores")).not.toContainText("People");
@@ -207,7 +207,7 @@ test("program site hero and tabs at 1280 and 390 keep Staff last", async ({
   const addressBox = await page.locator(".site-hero-address-text").boundingBox();
   expect(addressBox).toBeTruthy();
   expect(addressBox!.width).toBeLessThanOrEqual(370);
-  await expect(page.locator(".site-hero-person img").first()).toBeVisible();
+  await expect(page.locator(".site-hero-person .avatar").first()).toHaveText(/^[A-Z]{2}$/);
   const tablist = page.locator(".site-detail-tabs");
   await expect(tablist).toBeVisible();
   const box = await tablist.boundingBox();

@@ -5948,14 +5948,6 @@ th {
   border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
 }
-.overview-photo {
-  width: 88px;
-  height: 88px;
-  border-radius: 50%;
-  object-fit: cover;
-  border: 2px solid var(--border);
-  flex-shrink: 0;
-}
 .overview-identity-lines {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));

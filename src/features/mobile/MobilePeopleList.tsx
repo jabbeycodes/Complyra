@@ -5,7 +5,7 @@ import { centralTodayIso } from "./mar";
 import { ageOn, individualsCountText, type PersonStatus } from "./people";
 import type { WorkspaceIndividual } from "./types";
 
-/** Initials avatar in the person's own workspace color (solid, no gradient). */
+/** The photo, or initials when there is none (or its link has expired). */
 export function PersonAvatar({
   person,
   size = 44,
@@ -13,12 +13,14 @@ export function PersonAvatar({
   person: Pick<WorkspaceIndividual, "name" | "initials" | "color" | "photoUrl">;
   size?: number;
 }) {
-  if (person.photoUrl) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  if (person.photoUrl && person.photoUrl !== failedSrc) {
     return (
       <img
         className="msh-avatar"
         src={person.photoUrl}
         alt=""
+        onError={() => setFailedSrc(person.photoUrl ?? null)}
         width={size}
         height={size}
         style={{ width: size, height: size }}
@@ -29,7 +31,12 @@ export function PersonAvatar({
     <span
       className="msh-avatar msh-avatar-initials"
       aria-hidden="true"
-      style={{ width: size, height: size, background: person.color }}
+      style={{
+        width: size,
+        height: size,
+        background: "var(--color-h-efe4d4)",
+        color: "var(--color-h-6f4a2e)",
+      }}
     >
       {person.initials}
     </span>

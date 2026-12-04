@@ -87,6 +87,7 @@ import PhysicianOrdersList from "./medicationOrders/PhysicianOrdersList";
 import IntakeStatus from "./documents/IntakeStatus";
 import { generateConsultationPacket } from "./appointments/generateConsultationPacket";
 import ChartOverview from "./ChartOverview";
+import ProfilePhoto from "./photos/ProfilePhoto";
 import HealthCard from "./HealthCard";
 import HealthTrackSection from "./healthTrack/HealthTrackSection";
 import BehaviorSection from "./behavior/BehaviorSection";
@@ -533,6 +534,7 @@ export default function IndividualChart({
             api.updateIndividualDiagnosis(chartPerson.id, diagnosis).then(() => undefined)
           }
           onPrintProfile={printProfile}
+          photoSlot={<ProfilePhoto person={chartPerson} />}
           intakeSlot={
             <IntakeStatus
               individualId={chartPerson.id}
@@ -1123,6 +1125,8 @@ export default function IndividualChart({
             siteName={person.site}
             logoDataUrl={workspace?.branding.logoUrl ?? null}
             onMarksChanged={() => void loadMedData()}
+            photoUrl={person.photoUrl}
+            color={person.color}
           />
         )}
 

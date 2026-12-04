@@ -3,6 +3,9 @@ import { FileText, UserPlus } from "lucide-react";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { useData } from "../data/DataProvider";
 import { centralTodayIso } from "../data/menuRecords";
+import { canEditIndividualPhoto, photoConsentGate } from "../data/individualPhotos";
+import { useOperatingRules } from "./employeeHub/useOvertimeLines";
+import PhotoEditor from "./photos/PhotoEditor";
 import { countIndividualsAtSite, siteAtCapacityMessage, siteIndividualCap } from "../data/siteCapacity";
 import { canUploadDocuments, getDocumentsApi } from "./documents/documents";
 import { runAiDocumentUpload, type AiUploadPhase } from "./documents/aiUpload";
@@ -15,6 +18,8 @@ export interface IntakeFollowUp {
   uploadId?: string;
   /** The Individual exists, but AI extraction did not finish. */
   aiError?: string;
+  /** The Individual exists, but the chosen photo was not saved. */
+  photoError?: string;
 }
 
 const PHASE_LABELS: Record<AiUploadPhase, string> = {
@@ -51,6 +56,12 @@ export default function AddIndividualForm({
   const [file, setFile] = useState<File | null>(null);
   const [pageCount, setPageCount] = useState("12");
   const [effectiveOn, setEffectiveOn] = useState("2026-09-12");
+  const rules = useOperatingRules(session);
+  const canAddPhoto = Boolean(session && canEditIndividualPhoto(session.roleKey, rules.photoEditors));
+  // A new Individual has no consent recorded yet.
+  const photoGate = photoConsentGate(rules.photoConsent, "missing");
+  const [photo, setPhoto] = useState<Blob | null>(null);
+  const [photoTakenOn, setPhotoTakenOn] = useState(centralTodayIso());
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -107,10 +118,17 @@ export default function AddIndividualForm({
             pageCount: Number(pageCount) || 1,
             effectiveOn,
           });
-          await refresh();
-          // The Individual now exists, so an AI failure must not send the
-          // manager back to a form whose resubmit would add them twice.
+          // The Individual now exists, so a photo or AI failure must not send
+          // the manager back to a form whose resubmit would add them twice.
           let followUp: IntakeFollowUp | undefined;
+          if (photo && canAddPhoto && photoGate.allowed) {
+            try {
+              await api.addIndividualPhoto(created.id, photo, photoTakenOn);
+            } catch (err) {
+              followUp = { photoError: (err as Error).message };
+            }
+          }
+          await refresh();
           if (runAi && file) {
             try {
               const { uploadId } = await runAiDocumentUpload(
@@ -118,9 +136,10 @@ export default function AddIndividualForm({
                 { individualId: created.id, documentType: "pcsp", file },
                 setPhase,
               );
-              followUp = { uploadId };
+              followUp = { ...followUp, uploadId };
             } catch (err) {
               followUp = {
+                ...followUp,
                 aiError:
                   (err as Error).message ||
                   "AI extraction did not finish. Upload the PCSP again from Document upload.",
@@ -164,6 +183,31 @@ export default function AddIndividualForm({
           </TabsTab>
         </TabsList>
       </Tabs>
+      {canAddPhoto && (
+        <fieldset className="intake-photo">
+          <legend className="form-label">Photo (optional)</legend>
+          {photoGate.message && (
+            <p className="quiet-note">
+              {photoGate.allowed
+                ? "Record photograph consent in Rights & consents after adding the Individual."
+                : "Your agency asks for photograph consent first. Add the photo from the chart once it is recorded."}
+            </p>
+          )}
+          {photoGate.allowed && <PhotoEditor onChange={setPhoto} disabled={busy} />}
+          {photo && (
+            <label className="form-label">
+              Photo taken on
+              <input
+                type="date"
+                value={photoTakenOn}
+                max={centralTodayIso()}
+                onChange={(e) => setPhotoTakenOn(e.target.value)}
+                required
+              />
+            </label>
+          )}
+        </fieldset>
+      )}
       <label className="form-label">
         Legal name
         <input
