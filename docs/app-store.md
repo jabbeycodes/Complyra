@@ -134,7 +134,7 @@ Spelling: the README and films use **Complyrer**; the homepage title uses **Comp
 
 > Complyrer is a compliance workspace for care agencies. Accounts are created by an agency administrator. Use this fictional agency:
 > Provider code: [CODE] · Username: [USERNAME] · Password: [PASSWORD]
-> All data in this agency is fictional. To try exports, open Audit Me and tap Export; the iOS share sheet opens. Account deletion: [path, once §2 is built].
+> All data in this agency is fictional. To try exports, open an acknowledgment packet and tap Export acknowledgment sheet; the iOS share sheet opens. Account deletion: [path, once §2 is built].
 
 ---
 
