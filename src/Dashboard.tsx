@@ -3,7 +3,7 @@ import { useData } from "./data/DataProvider";
 import { hasPermission } from "./data/permissions";
 import { requirementPopulation } from "./features/overview/requirementPopulation";
 import MonthlyCheckAttention from "./features/overview/MonthlyCheckAttention";
-import Consents from "./features/consents/Consents";
+import ConsentsAttentionSummary from "./features/consents/ConsentsAttentionSummary";
 import CareScreeningAttention from "./features/CareScreeningAttention";
 import { useState } from "react";
 import {
@@ -292,7 +292,7 @@ export default function Dashboard({
             </span>
           </div>
           <div className="stat-value">
-            {agency.overdue.toString().padStart(2, "0")}
+            {agency.overdue}
             <span className="stat-descriptor">items</span>
           </div>
           <div className="stat-foot">
@@ -312,7 +312,7 @@ export default function Dashboard({
             </span>
           </div>
           <div className="stat-value">
-            {agency.dueSoon.toString().padStart(2, "0")}
+            {agency.dueSoon}
             <span className="stat-descriptor">requirements</span>
           </div>
           <div className="stat-foot">
@@ -330,7 +330,7 @@ export default function Dashboard({
             </span>
           </div>
           <div className="stat-value">
-            {agency.review.toString().padStart(2, "0")}
+            {agency.review}
             <span className="stat-descriptor">requirements</span>
           </div>
           <div className="stat-foot">
@@ -746,7 +746,7 @@ export default function Dashboard({
         </aside>
       </div>
       <div className="dash-followup">
-        <Consents attentionOnly siteId={focusedSite?.id ?? null} />
+        <ConsentsAttentionSummary siteId={focusedSite?.id ?? null} onOpen={() => onNavigate("Consents")} />
         <CareScreeningAttention siteId={focusedSite?.id ?? null} onOpenPerson={onOpenPerson} />
         <MonthlyCheckAttention site={site} onOpenSite={(name) => { onSite(name); onNavigate("Sites & programs"); }} onOpenPerson={onOpenPerson} />
         {/* THERAP-CORE-GAPS-1: event reports awaiting review + open follow-up. */}

@@ -78,12 +78,12 @@ function ids(s: SessionUser): string[] {
 
 test("discovery links follow each editor's own gate, per role", () => {
   // Administrator: edits binder templates, holds the pay keys, sees the
-  // delegation library. No consent-types link — that editor's gate is
-  // the agency-wide program manager only (Consents.tsx).
+  // delegation library, and configures consent types.
   assert.deepEqual(ids(session({})), [
     "binder-templates",
     "pay-settings",
     "clock-settings",
+    "consent-types",
     "delegation-templates",
   ]);
   // Agency-wide program manager: every link, including consent types.
@@ -133,9 +133,8 @@ test("consent-types link matches the Configure consent types gate exactly", () =
     ).includes("consent-types"),
     false,
   );
-  // No other role gets it, including the administrator.
+  // No other role gets it, apart from the administrator.
   for (const roleKey of [
-    "administrator",
     "house_manager",
     "nurse",
     "hr",
@@ -201,24 +200,18 @@ test("link targets are the existing surfaces, not new routes", () => {
 });
 
 test("the section renders the gated links and nothing for a DSP", () => {
-  const adminHtml = renderToStaticMarkup(
-    <SettingsDiscoverySection session={session({})} onOpen={() => {}} />,
-  );
-  assert.ok(adminHtml.includes("Agency configuration"));
-  for (const label of [
-    "Binder templates",
-    "Pay settings",
-    "Punch/Clock rules",
-    "Delegation templates",
-  ]) {
-    assert.ok(adminHtml.includes(label), label);
-  }
-  const dspHtml = renderToStaticMarkup(
-    <SettingsDiscoverySection
-      session={session({ role: "dsp", roleKey: "dsp" })}
-      onOpen={() => {}}
-    />,
-  );
+  const render = (area: "hr" | "compliance", who: SessionUser) =>
+    renderToStaticMarkup(
+      <SettingsDiscoverySection session={who} area={area} onOpen={() => {}} />,
+    );
+  const hr = render("hr", session({}));
+  for (const label of ["Binder templates", "Pay settings", "Punch/Clock rules"])
+    assert.ok(hr.includes(label), label);
+  const compliance = render("compliance", session({}));
+  for (const label of ["Consent types", "Delegation templates"])
+    assert.ok(compliance.includes(label), label);
+  const dsp = session({ role: "dsp", roleKey: "dsp" });
+  const dspHtml = render("hr", dsp) + render("compliance", dsp);
   assert.equal(dspHtml, "");
 });
 

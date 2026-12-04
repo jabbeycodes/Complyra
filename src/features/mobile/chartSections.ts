@@ -114,7 +114,9 @@ export function consentTypeRows(
       reviewOn: row?.reviewOn ?? null,
       history,
       historyLabel:
-        roleKey === "dsp" ? "Active consent details" : `Version history (${history.length})`,
+        roleKey === "dsp"
+          ? status.kind === "declined" ? "Consent details" : "Active consent details"
+          : `Version history (${history.length})`,
     };
   });
 }

@@ -9,8 +9,16 @@ import {
   recognitionAwardProblem,
   recognitionUsedThisMonth,
   reminderSlot,
-  type LatenessEntry,
+  decidePoint,
+  decideWriteup,
+  disputePoint,
+  latenessBalance,
+  roleIsCharged,
+  suggestedWriteupLevel,
+  type LatenessBook,
+  type LatenessDraft,
   type LatenessRules,
+  type LatenessWriteup,
 } from "./lateness";
 
 const rules: LatenessRules = {
@@ -18,58 +26,92 @@ const rules: LatenessRules = {
   warningLevels: [5, 8, 9],
   writeupThreshold: 10,
   disputeWindowDays: 7,
-  resetAfterWriteup: true,
 };
 
-function draft(sourceKey: string, occurredAt: string): Omit<LatenessEntry, "points" | "writeup"> {
-  return {
-    id: sourceKey,
-    agencyId: "agency-1",
-    userId: "user-1",
-    kind: "late_recording",
-    occurredAt,
-    sourceKey,
-  };
+function draft(sourceKey: string, occurredAt: string): LatenessDraft {
+  return { id: sourceKey, agencyId: "agency-1", userId: "user-1", kind: "late_recording", occurredAt, sourceKey };
 }
 
-test("lateness balance warns, writes up, then resets while keeping history", () => {
-  let entries: LatenessEntry[] = [];
-  let lastWarning: number | null = null;
-  for (let n = 1; n <= 9; n += 1) {
-    const applied = applyLatenessPoint(entries, draft(`e${n}`, `2026-10-0${n}T12:00:00.000Z`), rules);
-    entries = applied.entries;
-    lastWarning = applied.result.crossedWarning;
-    assert.equal(applied.result.writeupIssued, false);
-    assert.equal(applied.result.balance, n);
+/** Adds `count` late items and returns the book. */
+function late(count: number, start: LatenessBook = { entries: [], writeups: [] }, prefix = "e") {
+  let book = start;
+  let result!: ReturnType<typeof applyLatenessPoint>["result"];
+  for (let n = 1; n <= count; n += 1) {
+    const applied = applyLatenessPoint(book, draft(`${prefix}${n}`, `2026-10-${String(n).padStart(2, "0")}T12:00:00.000Z`), rules);
+    book = applied.book;
+    result = applied.result;
   }
-  assert.equal(lastWarning, 9);
-  const writeup = applyLatenessPoint(entries, draft("e10", "2026-10-10T12:00:00.000Z"), rules);
-  assert.equal(writeup.result.writeupIssued, true);
-  assert.equal(writeup.result.balance, 0);
-  assert.equal(writeup.entries.length, 10);
-  const again = applyLatenessPoint(writeup.entries, draft("e11", "2026-10-11T12:00:00.000Z"), rules);
-  assert.equal(again.result.balance, 1);
-  const duplicate = applyLatenessPoint(again.entries, draft("e11", "2026-10-11T13:00:00.000Z"), rules);
-  assert.equal(duplicate.result.added, false);
-  assert.equal(duplicate.entries.length, again.entries.length);
+  return { book, result };
+}
+
+const by = { userId: "hm", name: "Dana Lee", at: "2026-10-20T12:00:00.000Z" };
+
+test("warnings lead to one flagged write-up, and flagging does not reset the balance", () => {
+  assert.equal(late(9).result.crossedWarning, 9);
+  const flagged = late(10);
+  assert.equal(flagged.result.flagged?.status, "flagged");
+  assert.equal(flagged.result.balance, 10);
+  const next = late(1, flagged.book, "x");
+  assert.equal(next.result.flagged, null);
+  assert.equal(next.result.balance, 11);
+  const again = late(1, next.book, "x");
+  assert.equal(again.result.added, false);
+  assert.equal(again.book.entries.length, 11);
 });
 
-test("the same warning level is not crossed twice", () => {
-  let entries: LatenessEntry[] = [];
-  const first = applyLatenessPoint(
-    entries,
-    draft("a", "2026-10-01T12:00:00.000Z"),
-    { ...rules, warningLevels: [1], writeupThreshold: 10 },
-  );
-  entries = first.entries;
-  assert.equal(first.result.crossedWarning, 1);
-  const second = applyLatenessPoint(entries, draft("b", "2026-10-02T12:00:00.000Z"), {
-    ...rules,
-    warningLevels: [1],
-    writeupThreshold: 10,
-  });
-  assert.equal(second.result.crossedWarning, null);
-  assert.equal(second.result.balance, 2);
+test("issuing resets the balance and keeps history; without the reset rule it keeps counting", () => {
+  const { book } = late(10);
+  const issued = decideWriteup(book, book.writeups[0].id, { issue: true, level: "Verbal warning", reason: "r" }, by, true, "action-1");
+  assert.equal(latenessBalance(issued.entries, "user-1"), 0);
+  assert.equal(issued.entries.length, 10);
+  assert.equal(issued.writeups[0].correctiveActionId, "action-1");
+  const kept = decideWriteup(book, book.writeups[0].id, { issue: true, level: "Verbal warning", reason: "r" }, by, false, "action-1");
+  assert.equal(latenessBalance(kept.entries, "user-1"), 10);
+  // The next write-up needs a full set of new points, not one per late item.
+  assert.equal(late(9, kept, "k").book.writeups.length, 1);
+  assert.equal(late(10, kept, "k").book.writeups.length, 2);
+});
+
+test("waiving keeps the balance and the next late item flags again", () => {
+  const { book } = late(10);
+  const waived = decideWriteup(book, book.writeups[0].id, { issue: false, reason: "New" }, by, true, null);
+  assert.equal(latenessBalance(waived.entries, "user-1"), 10);
+  assert.equal(late(1, waived, "n").result.flagged?.status, "flagged");
+  assert.throws(() => decideWriteup(waived, book.writeups[0].id, { issue: false, reason: "x" }, by, true, null), /already decided/);
+});
+
+test("removing a point withdraws a write-up that is no longer earned", () => {
+  const { book } = late(10);
+  const removed = decidePoint(book, "e3", true, "On leave", by, 10);
+  assert.equal(latenessBalance(removed.entries, "user-1"), 9);
+  assert.equal(removed.writeups[0].status, "withdrawn");
+});
+
+test("a dispute needs a reason, its window, and happens once", () => {
+  const { book } = late(1);
+  const inTime = new Date("2026-10-05T12:00:00.000Z");
+  assert.throws(() => disputePoint(book, "e1", "user-1", " ", inTime), /Say why/);
+  assert.throws(() => disputePoint(book, "e1", "peer", "x", inTime), /your own/);
+  assert.throws(() => disputePoint(book, "e1", "user-1", "x", new Date("2026-10-09T12:00:00.000Z")), /passed/);
+  const disputed = disputePoint(book, "e1", "user-1", "On leave", inTime);
+  assert.throws(() => disputePoint(disputed, "e1", "user-1", "x", inTime), /already/);
+  assert.equal(decidePoint(disputed, "e1", false, "Checked", by, 10).entries[0].decision, "kept");
+  assert.throws(() => decidePoint(book, "e1", false, "Checked", by, 10), /no open dispute/);
+});
+
+test("the suggested level climbs with issued write-ups only", () => {
+  const row = { status: "issued" } as LatenessWriteup;
+  assert.equal(suggestedWriteupLevel([]), "Verbal warning");
+  assert.equal(suggestedWriteupLevel([row, { status: "waived" } as LatenessWriteup]), "Written warning");
+  assert.equal(suggestedWriteupLevel([row, row, row]), "Final warning");
+});
+
+test("who can lose points", () => {
+  assert.equal(roleIsCharged("dsp", "dsp"), true);
+  assert.equal(roleIsCharged("house_manager", "dsp"), false);
+  assert.equal(roleIsCharged("house_manager", "dsp_and_house_manager"), true);
+  assert.equal(roleIsCharged("program_manager", "dsp_and_house_manager"), false);
+  assert.equal(roleIsCharged("program_manager", "everyone"), true);
 });
 
 test("clock-in, note grace, reminder slots, and the recognition cap", () => {

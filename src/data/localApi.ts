@@ -1,6 +1,6 @@
 import { buildConsentPacketPdf } from '../pdf/consentPacketPdf';
 import { PACKET_ITEMS, PACKET_COPY_VERSION, HEALTH_SCOPE, newPacketToken, tokenHash, assertPacketDates, assertPacketTypes, validatePacketSubmission, packetSignerDate, packetFile, packetOutstanding, type ConsentPacket, type PacketCreateInput, type PacketPublicView, type PacketEvidence, type PacketChoices, type PacketSignature } from './consentPackets';
-import { DEFAULT_CONSENT_TYPES, assertSingleConsentActivation, consentDraftFields, assertConsentRole, canManageConsents, consentAlertEntityIds, consentAlertPairs, consentAlerts, consentStatus, isStaleConsentNotification, validateConsentDraft, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
+import { DEFAULT_CONSENT_TYPES, assertSingleConsentActivation, consentDraftFields, assertConsentRole, canConfigureConsentTypes, canManageConsents, consentAlertEntityIds, consentAlertPairs, consentAlerts, consentStatus, isConsentInForce, isStaleConsentNotification, validateConsentDraft, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, rightsPacketAlerts, rightsTrackingFor, validateRightsCompletion, validateRightsPacketStart, type RightsPacket, type RightsPacketCompletion } from "./rightsPackets";
 import { emptyCareData, canViewCare, canViewScreening, canManageCare, canApproveCare, canAcknowledgeCare, validateCareDraft, validateScreening, overdueCare, screeningStatus, type CareAction, type CareScreeningData } from "./careScreening";
 import { recheckQaItemForScoring } from "./qaAudit";
@@ -444,14 +444,21 @@ import {
 } from "./medClearance";
 import {
   applyLatenessPoint,
+  decidePoint,
+  decideWriteup,
+  disputePoint,
+  formatPointDate,
+  latenessBalance,
+  roleIsCharged,
+  type LatenessBook,
+  type LatenessLedger,
+  type WriteupDecision,
   clockInIsLate,
   notePastGrace,
   prnFollowupStillOpen,
   recognitionAwardProblem,
   recognitionUsedThisMonth,
-  type LatenessEntry,
   type LatenessKind,
-  type LatenessPostResult,
   type RecognitionAward,
 } from "./lateness";
 import { agencyClock, dueItemClock, houseManagerRecipientIds, medUnrecordedRowRetired, operatingReminderNotices, prnNoticeRearmDue, refreshUnmarkedDoseRows, siteHasOverdueMedDose, type ReminderMembership } from "./operatingReminders";
@@ -467,6 +474,7 @@ import {
   type AccountabilityShift,
 } from "./shiftAccountability";
 import { operatingRulesFrom, reminderBand } from "./rules";
+import { canFilePerformanceRecords, canViewPerformanceRecords } from "./performanceRecords";
 import { LocalRulesStore } from "./rulesStore";
 import {
   daysRemaining,
@@ -1128,6 +1136,13 @@ export interface ComplyraApi {
     punchedAt: string;
     sourceKey: string;
   }): Promise<void>;
+  /** Balances for the agency, and the details this person may see. */
+  getLatenessLedger(): Promise<LatenessLedger>;
+  disputeLatenessPoint(entryId: string, reason: string): Promise<void>;
+  /** Keep or remove a point. Managers only, never their own. */
+  decideLatenessPoint(entryId: string, remove: boolean, reason: string): Promise<void>;
+  /** Issue (files the record to sign) or waive a flagged write-up. */
+  decideLatenessWriteup(writeupId: string, decision: WriteupDecision): Promise<void>;
   /** Manager award. Refuses when this month's cap would be exceeded. */
   awardRecognitionPoints(input: {
     recipientId: string;
@@ -4004,7 +4019,7 @@ export class LocalApi implements ComplyraApi {
         const ids = new Set(individuals.map(p => p.id));
         const allRecords = (db.consents ?? []).filter(r => r.agencyId === session.agencyId && ids.has(r.individualId));
         const revocations = (db.consentRevocations ?? []).filter(r => allRecords.some(c => c.id === r.consentId));
-        const records = session.roleKey === 'dsp' ? allRecords.filter(r => ['Active', 'Expiring soon'].includes(consentStatus(r, allRecords, revocations))) : allRecords;
+        const records = session.roleKey === 'dsp' ? allRecords.filter(r => isConsentInForce(consentStatus(r, allRecords, revocations))) : allRecords;
         return structuredClone({ types: db.consentTypes?.[session.agencyId] ?? DEFAULT_CONSENT_TYPES, individuals, records,
             revocations: session.roleKey === 'dsp' ? [] : revocations });
     }
@@ -4071,9 +4086,8 @@ export class LocalApi implements ComplyraApi {
     }
     async saveConsentTypes(types: ConsentType[]) {
         const session = assertSession(this.store);
-        assertConsentRole(session, true);
-        if (session.roleKey !== 'program_manager' || session.siteId)
-            throw new Error('An agency-wide Program Manager configures consent types.');
+        if (!canConfigureConsentTypes(session))
+            throw new Error('An administrator or agency-wide program manager configures consent types.');
         validateConsentTypes(types);
         const old = this.store.db.consentTypes?.[session.agencyId] ?? DEFAULT_CONSENT_TYPES;
         if (old.some(t => (this.store.db.consents ?? []).some(r => r.agencyId === session.agencyId && r.typeId === t.id) && !types.some(n => n.id === t.id && n.medication === t.medication)))
@@ -6074,26 +6088,14 @@ export class LocalApi implements ComplyraApi {
           blocks: home ? shiftBlocksForSite(siteFactsFrom(home)) : undefined,
         })
       ) {
-        const posted = this.recordLateness({
+        this.recordLateness({
           userId: session.userId,
           kind: "late_note",
-          sourceKey: `late_note:${note.id}`,
-          siteId: homeId,
+          sourceKey: `late_note:${input.individualId}:${input.noteDate.slice(0, 10)}:${blockForShiftLabel(shift)}:${session.userId}`,
+          title: "Late shift note",
+          body: `The ${shift} note was saved after the grace period.`,
           deepLink: shiftNoteDeepLink(input.individualId),
-          entityId: note.id,
         });
-        if (posted?.added) {
-          this.notifyRole({
-            userId: session.userId,
-            roleKey: null,
-            type: "accountability.warning",
-            title: "Late shift note",
-            body: `Saving the ${shift} note after the grace period costs ${posted.points} point. ${this.latenessBalanceSentence(posted, rules.resetAfterWriteup)}`,
-            deepLink: shiftNoteDeepLink(input.individualId),
-            entityId: note.id,
-            dedupeKey: `late_note:${note.id}`,
-          });
-        }
       }
     }
     this.clearMissingNoteNotices({
@@ -6953,26 +6955,14 @@ export class LocalApi implements ComplyraApi {
       });
     }
     if (late) {
-      const homeId = this.store.db.individuals.find((row) => row.id === med.individualId)?.siteId ?? null;
-      const posted = this.recordLateness({
+      this.recordLateness({
         userId: session.userId,
         kind: "late_recording",
         sourceKey: `med.late_recording:${med.id}:${day}:${input.doseTime}`,
-        siteId: homeId,
-        deepLink: "/meds",
-        entityId: med.id,
-      });
-      const points = posted?.points || rules.pointsPerLateItem;
-      const balance = posted?.added ? ` ${this.latenessBalanceSentence(posted, rules.resetAfterWriteup)}` : "";
-      this.notifyRole({
-        userId: session.userId,
-        roleKey: null,
         type: "med.late_recording",
         title: "Late medication recording",
-        body: `Recording ${med.name} at ${input.doseTime} after the window costs ${points} point.${balance} You can dispute it until ${posted?.disputeUntil ?? ""}.`,
+        body: `The ${input.doseTime} dose was recorded late.`,
         deepLink: "/meds",
-        entityId: med.id,
-        dedupeKey: `med.late_recording:${med.id}:${day}:${input.doseTime}`,
       });
     }
     await persistMeta(this.store);
@@ -8214,26 +8204,14 @@ export class LocalApi implements ComplyraApi {
     if (!clockInIsLate(input.scheduledStart, input.punchedAt, rules.lateClockInMinutes)) return;
     const sourceKey = input.sourceKey.trim();
     if (!sourceKey) throw new Error("A clock-in point needs a source.");
-    const posted = this.recordLateness({
+    this.recordLateness({
       userId: input.staffId,
       kind: "late_clock_in",
       sourceKey,
-      siteId: this.siteIdFor(input.staffId),
+      title: "Late clock-in",
+      body: `You clocked in more than ${rules.lateClockInMinutes} minutes late.`,
       deepLink: "/hub",
-      entityId: sourceKey,
     });
-    if (posted?.added) {
-      this.notifyRole({
-        userId: input.staffId,
-        roleKey: null,
-        type: "accountability.warning",
-        title: "Late clock-in",
-        body: `Clocking in more than ${rules.lateClockInMinutes} minutes late costs ${posted.points} point. ${this.latenessBalanceSentence(posted, rules.resetAfterWriteup)}`,
-        deepLink: "/hub",
-        entityId: sourceKey,
-        dedupeKey: sourceKey,
-      });
-    }
     await persistMeta(this.store);
   }
 
@@ -8258,28 +8236,15 @@ export class LocalApi implements ComplyraApi {
     if (!clockInIsLate(input.scheduledStart, input.punchedAt, rules.lateClockInMinutes)) return;
     const sourceKey = input.sourceKey.trim();
     if (!sourceKey) return;
-    const posted = this.recordLateness({
+    this.recordLateness({
       agencyId: input.agencyId,
       userId: input.staffId,
       kind: "late_clock_in",
       sourceKey,
-      siteId: input.siteId,
+      title: "Late clock-in",
+      body: `You clocked in more than ${rules.lateClockInMinutes} minutes late.`,
       deepLink: "/hub",
-      entityId: sourceKey,
     });
-    if (posted?.added) {
-      this.notifyRole({
-        agencyId: input.agencyId,
-        userId: input.staffId,
-        roleKey: null,
-        type: "accountability.warning",
-        title: "Late clock-in",
-        body: `Clocking in more than ${rules.lateClockInMinutes} minutes late costs ${posted.points} point. ${this.latenessBalanceSentence(posted, rules.resetAfterWriteup)}`,
-        deepLink: "/hub",
-        entityId: sourceKey,
-        dedupeKey: sourceKey,
-      });
-    }
     await persistMeta(this.store);
   }
 
@@ -14170,10 +14135,217 @@ export class LocalApi implements ComplyraApi {
     );
   }
 
-  private latenessEntries(): LatenessEntry[] {
-    const db = this.store.db as LocalDatabase & { latenessEntries?: LatenessEntry[] };
-    if (!db.latenessEntries) db.latenessEntries = [];
-    return db.latenessEntries;
+  private latenessBook(agencyId: string): LatenessBook {
+    const db = this.store.db as LocalDatabase & { latenessBook?: LatenessBook };
+    const book = db.latenessBook ?? { entries: [], writeups: [] };
+    return {
+      entries: book.entries.filter((row) => row.agencyId === agencyId),
+      writeups: book.writeups.filter((row) => row.agencyId === agencyId),
+    };
+  }
+
+  private saveLatenessBook(agencyId: string, next: LatenessBook) {
+    const db = this.store.db as LocalDatabase & { latenessBook?: LatenessBook };
+    const book = db.latenessBook ?? { entries: [], writeups: [] };
+    db.latenessBook = {
+      entries: [...book.entries.filter((row) => row.agencyId !== agencyId), ...next.entries],
+      writeups: [...book.writeups.filter((row) => row.agencyId !== agencyId), ...next.writeups],
+    };
+  }
+
+  private latenessSubject(userId: string) {
+    const session = assertSession(this.store);
+    return {
+      viewer: {
+        userId: session.userId,
+        roleKey: session.roleKey,
+        siteId: session.siteId,
+        canViewTeam: hasPermission(session, "hub.view_team"),
+      },
+      subject: { userId, siteId: this.siteIdFor(userId) },
+    };
+  }
+
+  /** The home's managers, program managers and administrators. Never the person. */
+  private notifyLatenessManagers(agencyId: string, userId: string, type: string, title: string, body: string, entityId: string) {
+    const today = dueItemClock().doseDate;
+    const siteId = this.siteIdFor(userId);
+    const ids = new Set(
+      this.store.db.memberships
+        .filter((row) => {
+          if (row.agencyId !== agencyId || row.userId === userId) return false;
+          if (row.expiresOn && row.expiresOn < today) return false;
+          const role = row.roleKey ?? row.role;
+          if (role === "administrator" || role === "program_manager") return true;
+          return role === "house_manager" && siteId !== null && (!row.siteId || row.siteId === siteId);
+        })
+        .map((row) => row.userId),
+    );
+    for (const managerId of ids) {
+      this.notifyLateness(agencyId, managerId, type, title, body, entityId);
+    }
+  }
+
+  private notifyLateness(agencyId: string, userId: string, type: string, title: string, body: string, entityId: string, deepLink = "/hub") {
+    this.notifyRole({
+      agencyId,
+      userId,
+      roleKey: null,
+      type,
+      title,
+      body,
+      deepLink,
+      entityType: "lateness",
+      entityId,
+      dedupeKey: `${type}:${title}:${entityId}:${userId}`,
+    });
+  }
+
+  async getLatenessLedger(): Promise<LatenessLedger> {
+    const session = assertSession(this.store);
+    const rules = this.rulesForAgency(session.agencyId);
+    const book = this.latenessBook(session.agencyId);
+    const visible = (userId: string) => {
+      const { viewer, subject } = this.latenessSubject(userId);
+      return canViewPerformanceRecords(viewer, subject);
+    };
+    const today = dueItemClock().doseDate;
+    const current = new Set(
+      this.store.db.memberships
+        .filter((row) => row.agencyId === session.agencyId && (!row.expiresOn || row.expiresOn >= today))
+        .map((row) => row.userId),
+    );
+    return {
+      writeupThreshold: rules.writeupThreshold,
+      resetAfterWriteup: rules.resetAfterWriteup,
+      balances: [...new Set(book.entries.map((row) => row.userId))]
+        .filter((userId) => current.has(userId))
+        .map((userId) => ({
+          userId,
+          name: this.staffName(userId),
+          balance: latenessBalance(book.entries, userId),
+        }))
+        .filter((row) => row.balance > 0),
+      entries: book.entries
+        .filter((row) => visible(row.userId))
+        .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)),
+      writeups: book.writeups
+        .filter((row) => visible(row.userId))
+        .sort((a, b) => b.flaggedAt.localeCompare(a.flaggedAt)),
+    };
+  }
+
+  async disputeLatenessPoint(entryId: string, reason: string) {
+    const session = assertSession(this.store);
+    this.saveLatenessBook(
+      session.agencyId,
+      disputePoint(this.latenessBook(session.agencyId), entryId, session.userId, reason, new Date()),
+    );
+    this.notifyLatenessManagers(
+      session.agencyId,
+      session.userId,
+      "accountability.dispute",
+      "Point disputed",
+      `${session.fullName} disputed a point. Keep or remove it.`,
+      entryId,
+    );
+    await persistMeta(this.store);
+  }
+
+  async decideLatenessPoint(entryId: string, remove: boolean, reason: string) {
+    const session = assertSession(this.store);
+    const book = this.latenessBook(session.agencyId);
+    const entry = book.entries.find((row) => row.id === entryId);
+    const check = entry && this.latenessSubject(entry.userId);
+    if (!entry || !check || !canFilePerformanceRecords(check.viewer, check.subject)) {
+      throw new Error("You cannot decide this point.");
+    }
+    const rules = this.rulesForAgency(session.agencyId);
+    const next = decidePoint(
+      book,
+      entryId,
+      remove,
+      reason,
+      { userId: session.userId, name: session.fullName, at: new Date().toISOString() },
+      rules.writeupThreshold,
+    );
+    this.saveLatenessBook(session.agencyId, next);
+    this.notifyLateness(
+      session.agencyId,
+      entry.userId,
+      "accountability.dispute",
+      remove ? "Point removed" : "Point kept",
+      remove ? `${reason.trim()} Your balance is -${latenessBalance(next.entries, entry.userId)}.` : reason.trim(),
+      entryId,
+    );
+    await persistMeta(this.store);
+  }
+
+  async decideLatenessWriteup(writeupId: string, decision: WriteupDecision) {
+    const session = assertSession(this.store);
+    const book = this.latenessBook(session.agencyId);
+    const writeup = book.writeups.find((row) => row.id === writeupId);
+    const check = writeup && this.latenessSubject(writeup.userId);
+    if (!writeup || !check || !canFilePerformanceRecords(check.viewer, check.subject)) {
+      throw new Error("You cannot decide this write-up.");
+    }
+    const rules = this.rulesForAgency(session.agencyId);
+    const by = { userId: session.userId, name: session.fullName, at: new Date().toISOString() };
+    let next = decideWriteup(book, writeupId, decision, by, rules.resetAfterWriteup, null);
+    if (decision.issue) {
+      const { createHrStore } = await import("./hrStore");
+      const action = await createHrStore({
+        agencyId: session.agencyId,
+        userId: session.userId,
+        roleKey: session.roleKey,
+      }).fileStaffCorrectiveAction({
+        staffId: writeup.userId,
+        actionDate: centralTodayIso(),
+        issuerName: session.fullName,
+        level: decision.level,
+        description: decision.reason,
+        expectations: decision.expectations ?? "",
+        followUpDate: decision.followUpDate ?? null,
+        supersedesId: null,
+      });
+      next = {
+        ...next,
+        writeups: next.writeups.map((row) => (row.id === writeupId ? { ...row, correctiveActionId: action.id } : row)),
+      };
+    }
+    this.saveLatenessBook(session.agencyId, next);
+    if (decision.issue) {
+      const level = decision.level.toLowerCase();
+      this.notifyLateness(
+        session.agencyId,
+        writeup.userId,
+        "accountability.writeup",
+        "Write-up to sign",
+        `${session.fullName} issued a write-up (${level}). Open Performance to sign it.`,
+        writeupId,
+      );
+      this.notifyRole({
+        userId: null,
+        roleKey: "hr",
+        type: "accountability.writeup",
+        title: "Write-up issued",
+        body: `${session.fullName} issued a write-up (${level}) to ${this.staffName(writeup.userId)}.`,
+        deepLink: "/hub",
+        entityType: "lateness",
+        entityId: writeupId,
+        dedupeKey: `accountability.issued:${writeupId}:hr`,
+      });
+    } else {
+      this.notifyLateness(
+        session.agencyId,
+        writeup.userId,
+        "accountability.writeup",
+        "Write-up waived",
+        "Your balance did not change. The next late item is reviewed again.",
+        writeupId,
+      );
+    }
+    await persistMeta(this.store);
   }
 
   private recognitionAwards(): RecognitionAward[] {
@@ -14229,36 +14401,36 @@ export class LocalApi implements ComplyraApi {
     return [...ids];
   }
 
-  private latenessBalanceSentence(
-    posted: LatenessPostResult,
-    resetAfterWriteup: boolean,
-  ): string {
-    if (!posted.writeupIssued) return `The balance is ${posted.balance}.`;
-    const reached = posted.previousBalance + posted.points;
-    return resetAfterWriteup
-      ? `The balance reached ${reached}. A write-up is due and the balance resets to 0.`
-      : `The balance reached ${reached}. A write-up is due.`;
-  }
-
   /**
-   * Adds one lateness point unless this source was already counted.
-   * Warning and write-up notices go out when the saved levels are crossed.
+   * Adds one late item unless this source was already counted or this role
+   * is not charged. Tells the person, and the managers when a write-up is due.
    */
   private recordLateness(input: {
     userId: string;
     kind: LatenessKind;
     sourceKey: string;
-    siteId: string | null;
+    title: string;
+    body: string;
     deepLink: string;
-    entityId: string;
+    type?: string;
     agencyId?: string;
-  }): LatenessPostResult | null {
+  }) {
     const agencyId = input.agencyId ?? assertSession(this.store).agencyId;
     const rules = this.rulesForAgency(agencyId);
-    const applied = applyLatenessPoint(
-      this.latenessEntries(),
+    const today = dueItemClock().doseDate;
+    const charged = this.store.db.memberships.some(
+      (row) =>
+        row.agencyId === agencyId &&
+        row.userId === input.userId &&
+        (!row.expiresOn || row.expiresOn >= today) &&
+        roleIsCharged(row.roleKey ?? row.role, rules.rolesCharged),
+    );
+    if (!charged) return;
+    const id = crypto.randomUUID();
+    const { book, result } = applyLatenessPoint(
+      this.latenessBook(agencyId),
       {
-        id: crypto.randomUUID(),
+        id,
         agencyId,
         userId: input.userId,
         kind: input.kind,
@@ -14267,52 +14439,46 @@ export class LocalApi implements ComplyraApi {
       },
       rules,
     );
-    (this.store.db as LocalDatabase & { latenessEntries?: LatenessEntry[] }).latenessEntries = applied.entries;
-    if (!applied.result.added) return applied.result;
-    if (applied.result.crossedWarning !== null) {
-      this.notifyRole({
+    if (!result.added) return;
+    this.saveLatenessBook(agencyId, book);
+    const dispute =
+      rules.disputeWindowDays > 0 ? ` You can dispute it until ${formatPointDate(result.disputeUntil)}.` : "";
+    this.notifyLateness(
+      agencyId,
+      input.userId,
+      input.type ?? "accountability.warning",
+      input.title,
+      `${input.body} This costs ${result.points} ${result.points === 1 ? "point" : "points"}. Your balance is -${result.balance}.${dispute}`,
+      id,
+      input.deepLink,
+    );
+    if (result.flagged) {
+      this.notifyLateness(
         agencyId,
-        userId: input.userId,
-        roleKey: null,
-        type: "accountability.warning",
-        title: "Lateness warning",
-        body: `Your lateness balance reached ${applied.result.crossedWarning}. A write-up is due at ${rules.writeupThreshold}. You can dispute this point until ${applied.result.disputeUntil}.`,
-        deepLink: input.deepLink,
-        entityId: input.entityId,
-        dedupeKey: `accountability.warning:${input.sourceKey}:${applied.result.crossedWarning}`,
-      });
-    }
-    if (applied.result.writeupIssued) {
-      const body = this.latenessBalanceSentence(applied.result, rules.resetAfterWriteup);
-      this.notifyRole({
+        input.userId,
+        "accountability.writeup",
+        "Write-up due",
+        `Your balance reached -${result.balance}. A manager will review it with you.`,
+        result.flagged.id,
+      );
+      this.notifyLatenessManagers(
         agencyId,
-        userId: input.userId,
-        roleKey: null,
-        type: "accountability.writeup",
-        title: "Lateness write-up",
-        body,
-        deepLink: input.deepLink,
-        entityId: input.entityId,
-        dedupeKey: `accountability.writeup:${input.sourceKey}:${input.userId}`,
-      });
-      if (input.siteId) {
-        for (const managerId of this.reminderRecipientIds(input.siteId, ["house_manager", "administrator"], agencyId)) {
-          if (managerId === input.userId) continue;
-          this.notifyRole({
-            agencyId,
-            userId: managerId,
-            roleKey: null,
-            type: "accountability.writeup",
-            title: "Lateness write-up",
-            body,
-            deepLink: input.deepLink,
-            entityId: input.entityId,
-            dedupeKey: `accountability.writeup:${input.sourceKey}:${managerId}`,
-          });
-        }
-      }
+        input.userId,
+        "accountability.writeup",
+        "Write-up due",
+        `${this.staffName(input.userId)} reached -${result.balance}. Issue or waive the write-up.`,
+        result.flagged.id,
+      );
+    } else if (result.crossedWarning !== null) {
+      this.notifyLateness(
+        agencyId,
+        input.userId,
+        "accountability.warning",
+        "Lateness warning",
+        `Your balance is -${result.balance}. A write-up is due at -${rules.writeupThreshold}.`,
+        id,
+      );
     }
-    return applied.result;
   }
 
   /**

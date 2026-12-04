@@ -18,6 +18,7 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
+import { AgencyMark } from "../AgencyLogoSettings";
 import { ComplyRerWordmark } from "../../brand/ComplyrerBrand";
 import type { ComplyraApi, WorkspaceView } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
@@ -540,6 +541,14 @@ export default function MobileShell({
       <header className="msh-header">
         <div className="msh-brand">
           <ComplyRerWordmark size={26} />
+          {workspace.branding?.logoUrl && (
+            <AgencyMark
+              name={session.agencyName}
+              logoUrl={workspace.branding.logoUrl}
+              size={30}
+              wide
+            />
+          )}
           {scopedSite && (
             <span className="msh-brand-home">• {scopedSite.name}</span>
           )}
@@ -573,6 +582,7 @@ export default function MobileShell({
               roleLine={`${roleLabel(session.roleKey, session.jobTitle)} · ${session.agencyName}`}
               canSwitchHome={sites.length > 1}
               onSwitchHome={() => setView("sites")}
+              onSettings={() => nav.openPage("Settings")}
               onDesktopView={() =>
                 onDesktopView({ view, siteId: scopedSite?.id ?? null })
               }
@@ -761,6 +771,7 @@ export default function MobileShell({
             api={api}
             session={session}
             people={people}
+            logoDataUrl={workspace.branding?.logoUrl ?? null}
             onOpenChart={nav.openPersonChart}
           />
         )}

@@ -1,9 +1,8 @@
 import { useState } from "react";
-import { Check, RotateCcw } from "lucide-react";
-import { PageHeading } from "../components";
+import { Check, Lock, RotateCcw } from "lucide-react";
+import { Empty, Modal, PageHeading } from "../components";
 import { useData } from "../data/DataProvider";
 import {
-  PERMISSION_KEYS,
   PERMISSION_REGISTRY,
   ROLE_TEMPLATE_BY_KEY,
   defaultPermissions,
@@ -12,6 +11,8 @@ import {
   type PermissionMap,
   type RoleKey,
 } from "../data/permissions";
+import { PERMISSION_GROUPS, permissionChanges, searchPermissionGroups } from "./roles/permissionGroups";
+import "./roles/roles.css";
 
 export default function RolesAccessPage({
   onSaved,
@@ -21,6 +22,8 @@ export default function RolesAccessPage({
   const { api, workspace, refresh } = useData();
   const [selected, setSelected] = useState<RoleKey>("house_manager");
   const [draft, setDraft] = useState<PermissionMap | null>(null);
+  const [query, setQuery] = useState("");
+  const [switchTo, setSwitchTo] = useState<RoleKey | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -28,10 +31,14 @@ export default function RolesAccessPage({
     workspace?.roles.find((row) => row.key === selected) ??
     ROLE_TEMPLATE_BY_KEY[selected];
   const permissions = draft ?? role.permissions;
+  const { added, removed } = permissionChanges(role.permissions, permissions);
+  const dirty = added.length + removed.length > 0;
+  const groups = searchPermissionGroups(query);
 
   function selectRole(key: RoleKey) {
     setSelected(key);
     setDraft(null);
+    setSwitchTo(null);
     setError("");
   }
 
@@ -42,9 +49,24 @@ export default function RolesAccessPage({
     setDraft({ ...permissions, [key]: !permissions[key] });
   }
 
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      await api.updateAgencyRole(selected, permissions);
+      await refresh();
+      setDraft(null);
+      onSaved(`${role.name} access levels saved.`);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <>
-      <PageHeading title="Roles & access" />
+      <PageHeading title="Roles & access" description="What each role can do. A change applies to everyone who holds the role." />
       <div className="role-layout">
         <section className="panel role-list">
           {(workspace?.roles ?? []).map((row) => (
@@ -52,7 +74,13 @@ export default function RolesAccessPage({
               key={row.key}
               type="button"
               className={row.key === selected ? "selected" : ""}
-              onClick={() => selectRole(row.key)}
+              aria-pressed={row.key === selected}
+              disabled={busy}
+              onClick={() => {
+                if (row.key === selected) return;
+                if (dirty) setSwitchTo(row.key);
+                else selectRole(row.key);
+              }}
             >
               <strong>
                 {row.shortCode}
@@ -68,62 +96,78 @@ export default function RolesAccessPage({
               <p className="eyebrow">{role.shortCode}</p>
               <h2>{role.name}</h2>
               <p>{role.description}</p>
-              <p className="muted">Default scope: {role.defaultScope}</p>
             </div>
             <button
               className="button"
               type="button"
+              disabled={busy}
               onClick={() => setDraft(defaultPermissions(selected))}
             >
-              <RotateCcw size={16} /> Reset template
+              <RotateCcw size={16} /> Use default access
             </button>
           </header>
-          <ul className="permission-list">
-            {PERMISSION_KEYS.map((key) => (
-              <li key={key}>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(permissions[key])}
-                    disabled={isTemplatePermissionLocked(selected, key)}
-                    onChange={() => toggle(key)}
-                  />
-                  <span>
-                    <strong>{PERMISSION_REGISTRY[key].description}</strong>
-                    <small>{key}</small>
-                  </span>
-                </label>
-              </li>
-            ))}
-          </ul>
+          <label className="role-search">
+            <span>Find a permission</span>
+            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="For example, time off" />
+          </label>
+          {groups.length === 0 && <Empty title="No permissions match" mark="quiet" />}
+          {groups.map((group) => {
+            const all = PERMISSION_GROUPS.find((g) => g.title === group.title)!.keys;
+            return (
+              <fieldset className="permission-group" key={group.title}>
+                <legend>
+                  {group.title} <span>{all.filter((k) => permissions[k]).length} of {all.length} on</span>
+                </legend>
+                <ul className="permission-list">
+                  {group.keys.map((key) => {
+                    const locked = isTemplatePermissionLocked(selected, key);
+                    return (
+                      <li key={key}>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(permissions[key])}
+                            disabled={locked || busy}
+                            onChange={() => toggle(key)}
+                          />
+                          <span>
+                            <strong>{PERMISSION_REGISTRY[key].description}</strong>
+                            {locked && <small><Lock size={14} aria-hidden /> Always on, so the agency keeps an administrator.</small>}
+                            {Boolean(permissions[key]) !== Boolean(role.permissions[key]) && <small>Not saved yet</small>}
+                          </span>
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </fieldset>
+            );
+          })}
           {error && (
             <p className="inline-error" role="alert">
               {error}
             </p>
           )}
-          <button
-            className="button primary"
-            type="button"
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true);
-              setError("");
-              try {
-                await api.updateAgencyRole(selected, permissions);
-                await refresh();
-                setDraft(null);
-                onSaved(`${role.name} access levels saved.`);
-              } catch (err) {
-                setError((err as Error).message);
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            <Check size={16} /> Save access levels
-          </button>
+          <div className="role-save">
+            <span aria-live="polite">
+              {dirty ? `${added.length} added, ${removed.length} removed. Not saved yet.` : "No unsaved changes."}
+            </span>
+            {dirty && <button className="button" type="button" disabled={busy} onClick={() => setDraft(null)}>Discard</button>}
+            <button className="button primary" type="button" disabled={busy || !dirty} onClick={() => void save()}>
+              <Check size={16} /> Save access levels
+            </button>
+          </div>
         </section>
       </div>
+      {switchTo && (
+        <Modal title="Discard changes?" onClose={() => setSwitchTo(null)}>
+          <p>Your changes to {role.name} are not saved.</p>
+          <div className="role-save">
+            <button className="button" type="button" onClick={() => setSwitchTo(null)}>Keep editing</button>
+            <button className="button primary" type="button" onClick={() => selectRole(switchTo)}>Discard changes</button>
+          </div>
+        </Modal>
+      )}
     </>
   );
 }

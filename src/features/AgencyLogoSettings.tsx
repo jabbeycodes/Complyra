@@ -82,14 +82,17 @@ export function AgencyMark({
   name,
   logoUrl,
   size = 34,
+  wide = false,
 }: {
   name: string;
   logoUrl?: string | null;
   size?: number;
+  /** Let a wide logo take up to twice its height. */
+  wide?: boolean;
 }) {
   if (logoUrl) {
     return (
-      <span className="agency-mark has-logo" style={{ width: size, height: size }}>
+      <span className="agency-mark has-logo" style={{ width: wide ? "auto" : size, minWidth: size, maxWidth: wide ? size * 2 : size, height: size }}>
         <img src={logoUrl} alt="" />
       </span>
     );
