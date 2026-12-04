@@ -108,10 +108,17 @@ import {
   hrShiftSpanProblem,
   pairPunches,
   rollupCompliance,
-  summarizeTimecard,
 } from "../../data/hr";
 import { agencyFileSlug } from "../../domain";
-import { useOperatingRules } from "./useOvertimeLines";
+import { useOperatingRules, useOvertimeLines } from "./useOvertimeLines";
+import { shiftFormFromSpan, shiftSpanFromForm } from "../../data/shiftForm";
+import {
+  paidLeaveHours,
+  payPeriodPunchWindow,
+  punchesInPayPeriod,
+  summarizePayPeriod,
+  type PayPeriodOptions,
+} from "../../data/payPeriod";
 import {
   DOCUMENT_NOT_READABLE_NOTE,
   documentHasReadableContent,
@@ -222,18 +229,6 @@ function dayStamp(d: Date): string {
 }
 
 /** Whole days of overlap between two inclusive "YYYY-MM-DD" ranges. */
-function overlapDays(aStart: string, aEnd: string, bStart: string, bEnd: string): number {
-  const start = aStart > bStart ? aStart : bStart;
-  const end = aEnd < bEnd ? aEnd : bEnd;
-  if (end < start) return 0;
-  return Math.round(
-    (Date.UTC(+end.slice(0, 4), +end.slice(5, 7), +end.slice(8, 10)) -
-      Date.UTC(+start.slice(0, 4), +start.slice(5, 7), +start.slice(8, 10))) /
-      86_400_000 +
-      1,
-  );
-}
-
 /** The agency work week runs Sunday through Saturday. */
 function startOfWeek(d: Date): Date {
   const x = new Date(d);
@@ -401,16 +396,12 @@ function useOvertimeRules(store: HrStore): HrOvertimeRules | null {
   return rules;
 }
 
-/** summarizeTimecard options with the agency overtime rules when present.
- * The spread bypasses the excess-property check so this compiles against
- * both the current signature and the extended contract signature. */
-function timecardOptions(overtimeRules: HrOvertimeRules | null): {
-  unpaidBreakMinutesPerDay: number;
-} {
-  return {
-    unpaidBreakMinutesPerDay: 0,
-    ...(overtimeRules ? { overtimeRules } : {}),
-  };
+/** Pay-period options with the agency overtime rules when present. */
+function timecardOptions(
+  overtimeRules: HrOvertimeRules | null,
+  weekStartsOn: "sunday" | "monday",
+): PayPeriodOptions {
+  return { weekStartsOn, ...(overtimeRules ? { overtimeRules } : {}) };
 }
 
 function toLocalInputValue(iso: string): string {
@@ -611,11 +602,8 @@ export function EmployeeHubShell({
     [session, staffList, assignmentSiteIds],
   );
   // HMs/PMs post for their sites on hub.manage_schedule; agency-wide posting
-  // is the administrator's, on the same key. WAVE-7T (simulation batch 157):
-  // HR previously qualified for agency-wide posting through
-  // hub.manage_staffing, which put a scheduling write in HR's hands —
-  // scheduling writes belong to HM/PM and the administrator, so HR no longer
-  // qualifies (HR does not hold hub.manage_schedule).
+  // is the administrator's, on the same key. HR holds the key too (founder
+  // decision 2026-12-02, replacing WAVE-7T batch 157) and posts by site.
   const canPostAgencyWide =
     can("hub.manage_schedule") && session.roleKey === "administrator";
   // Wave 7T item 5: scope the scheduling forms' staff/site options for
@@ -1758,7 +1746,7 @@ function MyTimecardTab({
 }) {
   const [periods, setPeriods] = useState<HrPayPeriod[]>([]);
   const [periodId, setPeriodId] = useState("");
-  const [punches, setPunches] = useState<HrPunch[]>([]);
+  const [windowPunches, setWindowPunches] = useState<HrPunch[]>([]);
   const [approval, setApproval] = useState<HrTimecardApproval | null>(null);
   const [corrections, setCorrections] = useState<HrPunchCorrection[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1769,6 +1757,7 @@ function MyTimecardTab({
   const [corrAt, setCorrAt] = useState("");
   const [corrReason, setCorrReason] = useState("");
   const overtimeRules = useOvertimeRules(store);
+  const { weekStartsOn } = useOvertimeLines(session);
 
   useEffect(() => {
     store
@@ -1791,14 +1780,15 @@ function MyTimecardTab({
     let cancelled = false;
     setLoading(true);
     setError("");
+    const punchWindow = payPeriodPunchWindow(period, { weekStartsOn });
     Promise.all([
-      store.listPunches(session.userId, `${period.startsOn}T00:00:00`, `${period.endsOn}T23:59:59`),
+      store.listPunches(session.userId, punchWindow.from, punchWindow.to),
       store.getTimecardApproval(period.id, session.userId),
       store.listPunchCorrections({ staffId: session.userId }),
     ])
       .then(([p, a, c]) => {
         if (cancelled) return;
-        setPunches(p);
+        setWindowPunches(p);
         setApproval(a);
         setCorrections(c);
         setLoading(false);
@@ -1811,11 +1801,20 @@ function MyTimecardTab({
     return () => {
       cancelled = true;
     };
-  }, [store, period, session.userId]);
+  }, [store, period, session.userId, weekStartsOn]);
 
+  const punches = useMemo(
+    () => (period ? punchesInPayPeriod(windowPunches, period, { weekStartsOn }) : []),
+    [windowPunches, period, weekStartsOn],
+  );
   const summary = useMemo(
-    () => summarizeTimecard(punches, timecardOptions(overtimeRules)),
-    [punches, overtimeRules],
+    () =>
+      summarizePayPeriod(
+        period ? windowPunches : [],
+        period ?? { startsOn: "", endsOn: "" },
+        timecardOptions(overtimeRules, weekStartsOn),
+      ),
+    [windowPunches, period, overtimeRules, weekStartsOn],
   );
   const segments = useMemo(() => pairPunches(punches), [punches]);
 
@@ -3077,7 +3076,7 @@ function TimeOffTab({
                       </div>
                     )}
                     <div className="hub-form-actions">
-                      {canApprove && r.status === "pending" && decidingId !== r.id && (
+                      {canApprove && r.staffId !== session.userId && r.status === "pending" && decidingId !== r.id && (
                         <button className="hub-btn" onClick={() => openDecide(r)}>
                           Decide
                         </button>
@@ -3199,9 +3198,7 @@ function TeamScheduleTab({
       title: s.title,
       siteId: s.siteId ?? "",
       staffId: s.staffId ?? "",
-      date: s.startsAt.slice(0, 10),
-      start: toLocalInputValue(s.startsAt).slice(11, 16),
-      end: toLocalInputValue(s.endsAt).slice(11, 16),
+      ...shiftFormFromSpan(s.startsAt, s.endsAt),
       notes: s.notes ?? "",
       status: s.status,
     });
@@ -3213,12 +3210,12 @@ function TeamScheduleTab({
       setError("Give the shift a title.");
       return;
     }
-    if (form.end <= form.start) {
-      setError("The end time must be after the start time.");
+    const span = shiftSpanFromForm(form.date, form.start, form.end);
+    if (!span) {
+      setError("Choose a date and two different times.");
       return;
     }
-    const startsAtIso = new Date(`${form.date}T${form.start}:00`).toISOString();
-    const endsAtIso = new Date(`${form.date}T${form.end}:00`).toISOString();
+    const { startsAt: startsAtIso, endsAt: endsAtIso } = span;
     const spanProblem = hrShiftSpanProblem(startsAtIso, endsAtIso);
     if (spanProblem) {
       // The usual cause is a 12-hour time input left on AM for an evening
@@ -3228,7 +3225,7 @@ function TeamScheduleTab({
         (new Date(endsAtIso).getTime() - new Date(startsAtIso).getTime()) / 3_600_000,
       );
       setError(
-        `${spanProblem} This one runs ${hours} hours (${form.start}–${form.end}) — check the start time if it should be PM.`,
+        `${spanProblem} This one runs ${hours} hours (${form.start}–${form.end}) — check the AM and PM on both times.`,
       );
       return;
     }
@@ -3715,7 +3712,7 @@ function TimecardsTab({
   const [periods, setPeriods] = useState<HrPayPeriod[]>([]);
   const [periodId, setPeriodId] = useState("");
   const [staffId, setStaffId] = useState("");
-  const [punches, setPunches] = useState<HrPunch[]>([]);
+  const [windowPunches, setWindowPunches] = useState<HrPunch[]>([]);
   const [shifts, setShifts] = useState<HrShift[]>([]);
   const [approval, setApproval] = useState<HrTimecardApproval | null>(null);
   const [corrections, setCorrections] = useState<HrPunchCorrection[]>([]);
@@ -3724,6 +3721,7 @@ function TimecardsTab({
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const overtimeRules = useOvertimeRules(store);
+  const { weekStartsOn } = useOvertimeLines(session);
 
   useEffect(() => {
     store
@@ -3753,15 +3751,16 @@ function TimecardsTab({
     let cancelled = false;
     setLoading(true);
     setError("");
+    const punchWindow = payPeriodPunchWindow(period, { weekStartsOn });
     Promise.all([
-      store.listPunches(staffId, `${period.startsOn}T00:00:00`, `${period.endsOn}T23:59:59`),
+      store.listPunches(staffId, punchWindow.from, punchWindow.to),
       store.listShifts(`${period.startsOn}T00:00:00`, `${period.endsOn}T23:59:59`),
       store.getTimecardApproval(period.id, staffId),
       store.listPunchCorrections({ staffId }),
     ])
       .then(([p, sh, a, c]) => {
         if (cancelled) return;
-        setPunches(p);
+        setWindowPunches(p);
         setShifts(sh);
         setApproval(a);
         setCorrections(c);
@@ -3775,13 +3774,25 @@ function TimecardsTab({
     return () => {
       cancelled = true;
     };
-  }, [store, period, staffId]);
+  }, [store, period, staffId, weekStartsOn]);
 
+  const punches = useMemo(
+    () => (period ? punchesInPayPeriod(windowPunches, period, { weekStartsOn }) : []),
+    [windowPunches, period, weekStartsOn],
+  );
   const summary = useMemo(
-    () => summarizeTimecard(punches, timecardOptions(overtimeRules)),
-    [punches, overtimeRules],
+    () =>
+      summarizePayPeriod(
+        period ? windowPunches : [],
+        period ?? { startsOn: "", endsOn: "" },
+        timecardOptions(overtimeRules, weekStartsOn),
+      ),
+    [windowPunches, period, overtimeRules, weekStartsOn],
   );
   const pendingCorrections = corrections.filter((c) => c.status === "pending");
+  const isOwn = staffId === session.userId;
+  const exported = period?.status === "exported";
+  const returnsApproved = approval?.status === "approved";
 
   // Scheduled vs actual hours per day, with variance flags at ±15 minutes.
   const variance = useMemo(
@@ -3929,14 +3940,16 @@ function TimecardsTab({
                       </span>
                       <span className="hub-item-sub">{c.reason}</span>
                     </div>
-                    <div className="hub-row">
-                      <button className="hub-btn primary" disabled={busy} onClick={() => decideCorrection(c.id, true)}>
-                        <Check size={16} /> Approve
-                      </button>
-                      <button className="hub-btn danger" disabled={busy} onClick={() => decideCorrection(c.id, false)}>
-                        <X size={16} /> Deny
-                      </button>
-                    </div>
+                    {!isOwn && (
+                      <div className="hub-row">
+                        <button className="hub-btn primary" disabled={busy} onClick={() => decideCorrection(c.id, true)}>
+                          <Check size={16} /> Approve
+                        </button>
+                        <button className="hub-btn danger" disabled={busy} onClick={() => decideCorrection(c.id, false)}>
+                          <X size={16} /> Deny
+                        </button>
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -3944,20 +3957,38 @@ function TimecardsTab({
           )}
           <div className="hub-inline-form">
             <h3>Decision</h3>
-            <div className="hub-form">
-              <label className="hub-form-wide">
-                Note for {staffName(staffList, staffId)} (optional)
-                <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Thanks — approved" />
-              </label>
-            </div>
-            <div className="hub-form-actions">
-              <button className="hub-btn primary" disabled={busy} onClick={() => decideTimecard("approved")}>
-                <Check size={16} /> Approve timecard
-              </button>
-              <button className="hub-btn danger" disabled={busy} onClick={() => decideTimecard("changes_requested")}>
-                Request changes
-              </button>
-            </div>
+            {isOwn ? (
+              <p className="hub-sub">Someone else must decide your own timecard.</p>
+            ) : exported ? (
+              <p className="hub-sub">
+                This pay period was already sent to payroll. Reopen it under Payroll first.
+              </p>
+            ) : (
+              <>
+                <div className="hub-form">
+                  <label className="hub-form-wide">
+                    Note for {staffName(staffList, staffId)}{" "}
+                    {returnsApproved ? "(needed to return an approved timecard)" : "(optional)"}
+                    <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Thanks — approved" />
+                  </label>
+                </div>
+                <div className="hub-form-actions">
+                  <button className="hub-btn primary" disabled={busy} onClick={() => decideTimecard("approved")}>
+                    <Check size={16} /> Approve timecard
+                  </button>
+                  <button
+                    className="hub-btn danger"
+                    disabled={busy || (returnsApproved && (!note.trim() || period.status === "locked"))}
+                    onClick={() => decideTimecard("changes_requested")}
+                  >
+                    Request changes
+                  </button>
+                </div>
+                {returnsApproved && period.status === "locked" && (
+                  <p className="hub-sub">This pay period is locked. Reopen it under Payroll to return this timecard.</p>
+                )}
+              </>
+            )}
             {approval?.note && <p className="hub-sub">Last note: {approval.note}</p>}
           </div>
         </>
@@ -4226,12 +4257,14 @@ function PayrollTab({
   staffList: HubStaffEntry[];
 }) {
   const canManagePaySettings = hasPermission(session, "hub.manage_pay_settings");
+  const [reopeningId, setReopeningId] = useState<string | null>(null);
   const [periods, setPeriods] = useState<HrPayPeriod[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [startsOn, setStartsOn] = useState(dayStamp(addDays(new Date(), -14)));
   const [endsOn, setEndsOn] = useState(dayStamp(addDays(new Date(), -1)));
+  const { weekStartsOn } = useOvertimeLines(session);
   const [overtimeRules, setOvertimeRules] = useState<HrOvertimeRules | null>(null);
 
   const load = () => {
@@ -4284,29 +4317,40 @@ function PayrollTab({
     }
   };
 
+  const reopen = async (id: string) => {
+    setBusy(true);
+    setError("");
+    try {
+      const updated = await store.reopenPayPeriod(id);
+      setPeriods((prev) => prev.map((p) => (p.id === id ? updated : p)));
+      setReopeningId(null);
+    } catch (err) {
+      setError(errMessage(err, "Could not reopen the period."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const exportCsv = async (period: HrPayPeriod) => {
     setBusy(true);
     setError("");
     try {
-      // Approved time-off counts toward the export as PTO or sick hours.
-      // Assumption (documented): 8 hours per approved time-off day.
-      const timeOff = await store.listTimeOffRequests({}).catch(() => [] as HrTimeOffRequest[]);
+      // A leave list that fails to load must stop the export: a file without
+      // it would leave approved paid time off unpaid.
+      const timeOff = await store.listTimeOffRequests({});
+      const punchWindow = payPeriodPunchWindow(period, { weekStartsOn });
       const rows: (PayrollRow & { approvalStatus: string })[] = await Promise.all(
         staffList.map(async (s) => {
           const [punches, approval] = await Promise.all([
-            store.listPunches(s.userId, `${period.startsOn}T00:00:00`, `${period.endsOn}T23:59:59`),
+            store.listPunches(s.userId, punchWindow.from, punchWindow.to),
             store.getTimecardApproval(period.id, s.userId),
           ]);
-          const summary = summarizeTimecard(punches, timecardOptions(overtimeRules));
-          let ptoHours = 0;
-          let sickHours = 0;
-          for (const r of timeOff) {
-            if (r.staffId !== s.userId || r.status !== "approved") continue;
-            const days = overlapDays(period.startsOn, period.endsOn, r.startsOn, r.endsOn);
-            if (days <= 0) continue;
-            if (r.kind === "pto") ptoHours += days * 8;
-            else if (r.kind === "sick") sickHours += days * 8;
-          }
+          const summary = summarizePayPeriod(
+            punches,
+            period,
+            timecardOptions(overtimeRules, weekStartsOn),
+          );
+          const leave = paidLeaveHours(timeOff, s.userId, period);
           return {
             employeeId: s.userId,
             employeeEmail: s.email,
@@ -4315,9 +4359,16 @@ function PayrollTab({
             periodEnd: period.endsOn,
             regularHours: summary.regularMinutes / 60,
             overtimeHours: summary.overtimeMinutes / 60,
-            ptoHours,
-            sickHours,
-            totalHours: (summary.totalMinutes / 60) + ptoHours + sickHours,
+            ptoHours: leave.pto,
+            sickHours: leave.sick,
+            vacationHours: leave.vacation,
+            bereavementHours: leave.bereavement,
+            totalHours:
+              summary.totalMinutes / 60 +
+              leave.pto +
+              leave.sick +
+              leave.vacation +
+              leave.bereavement,
             approvalStatus: approval?.status ?? "pending",
           };
         }),
@@ -4392,12 +4443,32 @@ function PayrollTab({
                     <Lock size={16} /> Lock period
                   </button>
                 )}
-                {p.status !== "open" && (
-                  <button className="hub-btn primary" disabled={busy} onClick={() => exportCsv(p)}>
-                    <Download size={16} /> Export CSV
-                  </button>
+                {p.status !== "open" && reopeningId !== p.id && (
+                  <>
+                    <button className="hub-btn" disabled={busy} onClick={() => setReopeningId(p.id)}>
+                      Reopen period
+                    </button>
+                    <button className="hub-btn primary" disabled={busy} onClick={() => exportCsv(p)}>
+                      <Download size={16} /> Export CSV
+                    </button>
+                  </>
                 )}
               </div>
+              {reopeningId === p.id && (
+                <div className="hub-row">
+                  <span className="hub-item-sub">
+                    {p.status === "exported"
+                      ? "This period was already exported. If payroll was run from that file, changes here will not reach it until you export again."
+                      : "Timecards in this period can change again until you lock it."}
+                  </span>
+                  <button className="hub-btn danger" disabled={busy} onClick={() => reopen(p.id)}>
+                    Yes, reopen
+                  </button>
+                  <button className="hub-btn" disabled={busy} onClick={() => setReopeningId(null)}>
+                    Cancel
+                  </button>
+                </div>
+              )}
             </li>
           ))}
         </ul>

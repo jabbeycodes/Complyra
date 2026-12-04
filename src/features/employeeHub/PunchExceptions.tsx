@@ -146,7 +146,6 @@ export function PunchExceptions({
   const [kindFilter, setKindFilter] = useState<"all" | DisplayKind>("all");
   const [exceptions, setExceptions] = useState<PunchException[]>(initialExceptions ?? []);
   const [punchesByStaff, setPunchesByStaff] = useState<Record<string, HrPunch[]>>({});
-  const [punchById, setPunchById] = useState<Map<string, HrPunch>>(new Map());
   const [shifts, setShifts] = useState<HrShift[]>([]);
   const [rules, setRules] = useState<HrPunchRules | null>(null);
   const [candidates, setCandidates] = useState<
@@ -194,13 +193,10 @@ export function PunchExceptions({
         ]);
         if (cancelled) return;
         const punches = punchLists.flat();
-        const byId = new Map<string, HrPunch>();
         const byStaff: Record<string, HrPunch[]> = {};
         visibleStaff.forEach((s, i) => {
           byStaff[s.userId] = punchLists[i];
         });
-        for (const p of punches) byId.set(p.id, p);
-        setPunchById(byId);
         setPunchesByStaff(byStaff);
         setShifts(dayShifts);
         setRules(punchRules);
@@ -375,22 +371,10 @@ export function PunchExceptions({
    *  leaving the audit trail in Timecard Review. */
   const approveAsIs = async (ex: PunchException) => {
     if (!ex.punchId) return;
-    const punch = punchById.get(ex.punchId);
-    if (!punch) {
-      setError("That punch is no longer available.");
-      return;
-    }
     setBusy(true);
     setError("");
     try {
-      const correction = await store.requestPunchCorrection(ex.punchId, {
-        // Corrections re-target in/out punches only; break/transfer kinds
-        // pass null (kind unchanged).
-        requestedKind: punch.kind === "in" || punch.kind === "out" ? punch.kind : null,
-        requestedAt: punch.punchedAt,
-        reason: `Manager approved as-is: ${ex.detail}`,
-      });
-      await store.decidePunchCorrection(correction.id, true, "Approved as-is from the exceptions dashboard.");
+      await store.approvePunchAsIs(ex.punchId, `Manager approved as-is: ${ex.detail}`);
       setExceptions((prev) => prev.filter((e) => e !== ex));
       onChanged?.();
     } catch (err) {

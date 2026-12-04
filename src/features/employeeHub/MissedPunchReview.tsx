@@ -130,8 +130,6 @@ export function MissedPunchReview({
     );
   }
 
-  void session;
-
   return (
     <section className="hub-card" aria-label="Missed-punch review" style={{ marginTop: 16 }}>
       <h2>Missed-punch review</h2>
@@ -175,6 +173,8 @@ export function MissedPunchReview({
                       <button className="hub-btn" onClick={() => setDecidingId(null)}>Cancel</button>
                     </div>
                   </div>
+                ) : r.staffId === session.userId ? (
+                  <span className="hub-item-sub">Someone else must decide your own missed punch.</span>
                 ) : (
                   <div>
                     <button className="hub-btn" onClick={() => setDecidingId(r.id)}>
