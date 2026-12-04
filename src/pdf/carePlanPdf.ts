@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
 import { contentWidth, drawSectionHeader, drawSignatureRow } from "./layout";
 
@@ -8,10 +9,11 @@ export function buildCarePlanPdf(input: {
   versionLabel: string;
   effectiveOn: string;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc(input.title, {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   }, 54);
   let y = startY;
   doc.setFont("helvetica", "normal");

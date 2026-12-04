@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 import { SERVICE_LOG_KIND_LABELS } from "../data/hmChecklist";
 import type { HmWeeklyChecklist, ServiceLogEntry } from "../data/types";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
@@ -49,11 +50,12 @@ export function buildHmChecklistsPdf(input: {
   scopeLabel: string;
   checklists: HmWeeklyChecklist[];
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   siteLocation?: SiteAddressParts;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("HM Weekly Checklists", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   });
   let y = startY;
   line(doc, "Agency", input.agencyName, margin, y);
@@ -129,11 +131,12 @@ export function buildServiceLogsPdf(input: {
   scopeLabel: string;
   logs: Array<ServiceLogEntry & { weekOf: string }>;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   siteLocation?: SiteAddressParts;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("Weekly Service Logs", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   });
   let y = startY;
   line(doc, "Agency", input.agencyName, margin, y);

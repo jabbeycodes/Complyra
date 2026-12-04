@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 import type { PacketDetail } from "../data/types";
 import { stampRecordMark, startBrandedDoc, PDF_IMAGE_COMPRESSION } from "./brandHeader";
 import { siteLocationFields, type SiteAddressParts } from "../data/siteAddress";
@@ -35,10 +36,11 @@ export function buildAcknowledgmentPdf(
   detail: PacketDetail,
   logoDataUrl?: string | null,
   siteLocation?: SiteAddressParts,
+  agencyIdentity?: AgencyIdentity,
 ) {
   const { doc, margin, y: startY } = startBrandedDoc(
     "Support Plan Staff Acknowledgment",
-    { agencyName, logoDataUrl },
+    { agencyName, logoDataUrl, agencyIdentity },
     54,
   );
   const rows = sortAcknowledgmentRows(detail.rows);

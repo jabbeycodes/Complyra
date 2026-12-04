@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 /**
  * Clinician report. The printed packet follows the Therap table: a program
  * header, then one bordered block per Shift note with begin, end, duration,
@@ -142,6 +143,7 @@ export function buildShiftNotesPdf(input: {
   generatedByName: string;
   generatedAt: string;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   reportDescription?: string;
   timeZone?: string;
   programId?: string;
@@ -158,7 +160,7 @@ export function buildShiftNotesPdf(input: {
   const margin = 36;
   const { doc, y: startY } = startBrandedDoc("Clinician Report", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   }, margin);
   const width = 612 - margin * 2;
   const labelWidth = 148;

@@ -392,6 +392,7 @@ export default function IndividualChart({
       providers: profile.providerContacts,
       generatedByName: chartSession.fullName,
       generatedAt,
+      agencyIdentity: chartSession.agencyIdentity,
       logoDataUrl: workspace.branding.logoUrl ?? null,
     });
     await openPrintable(
@@ -455,6 +456,7 @@ export default function IndividualChart({
       scheduleComment: program?.scheduleComment,
       generatedByName: chartSession.fullName,
       generatedAt,
+      agencyIdentity: chartSession.agencyIdentity,
       logoDataUrl: workspace.branding.logoUrl ?? null,
     });
     await openPrintable(shiftNotesFileName(chartPerson.name, from, to), doc.output("blob") as Blob, mode);

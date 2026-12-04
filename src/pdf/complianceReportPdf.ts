@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 import type { Requirement } from "../domain";
 import { categories, metrics, statusMix } from "../domain";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
@@ -16,6 +17,7 @@ export interface ComplianceReportData {
   requirements: Requirement[];
   demoMode?: boolean;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
 }
 
 const MARGIN = 48;
@@ -86,7 +88,7 @@ function stampDemoWatermark(doc: ReturnType<typeof startBrandedDoc>["doc"]) {
 export function buildComplianceReportPdf(data: ComplianceReportData) {
   const { doc, y: startY } = startBrandedDoc("Compliance Report", {
     agencyName: data.agencyName,
-    logoDataUrl: data.logoDataUrl,
+    agencyIdentity: data.agencyIdentity, logoDataUrl: data.logoDataUrl,
   });
   let y = startY;
   const mix = statusMix(data.requirements);

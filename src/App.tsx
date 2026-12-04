@@ -1,3 +1,4 @@
+import AgencyIdentitySettings from "./features/settings/AgencyIdentityFields";
 import PublicConsentSigning from "./features/consents/PublicConsentSigning";
 import { centralTodayIso } from "./data/menuRecords";
 import Consents from "./features/consents/Consents";
@@ -1059,6 +1060,7 @@ export default function App() {
     const card = metrics(items);
     const pdf = buildComplianceReportPdf({
       agencyName: session.agencyName,
+      agencyIdentity: session.agencyIdentity,
       reportDate: new Date().toLocaleDateString("en-US", {
         year: "numeric",
         month: "long",
@@ -2625,6 +2627,7 @@ export default function App() {
                       </span>
                       <Badge status={session.agencyCode} />
                     </div>
+                        <AgencyIdentitySettings onSaved={notify} />
                         <AgencyLogoSettings onSaved={notify} />
                       </>
                     ),

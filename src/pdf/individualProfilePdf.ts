@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 /**
  * individualProfilePdf.ts — issue #81 "Print profile": an agency-branded
  * Individual face sheet containing the chart Overview content.
@@ -65,10 +66,11 @@ export function buildIndividualProfilePdf(input: {
   generatedByName: string;
   generatedAt: string;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("Individual profile", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   });
   const contentWidth = 504;
   let y = startY;

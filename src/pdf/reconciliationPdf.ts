@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 /**
  * reconciliationPdf.ts — a completed medication reconciliation as an
  * agency-branded, auditable record.
@@ -41,11 +42,12 @@ export function buildReconciliationPdf(input: {
   reconciliation: MedicationReconciliationView;
   generatedAt: string;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
 }) {
   const { reconciliation: recon } = input;
   const { doc, margin, y: startY } = startBrandedDoc("Medication reconciliation", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   });
   const contentWidth = 504;
   let y = startY;
