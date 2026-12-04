@@ -102,7 +102,7 @@
   align-items: center;
   gap: 2px;
   font-size: 13px;
-  color: var(--color-h-5d8354);
+  color: var(--color-link);
 }
 
 .site-grid .location-card .heading-actions {

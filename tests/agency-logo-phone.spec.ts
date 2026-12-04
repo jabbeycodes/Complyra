@@ -1,4 +1,6 @@
-import { test, expect } from "./fixtures";
+// Real clock: the fixtures' fake one hides the browser's navigation entries,
+// which the app reads to tell a reload from a followed link.
+import { test, expect } from "@playwright/test";
 import { COMPLYRER_LOCKUP_PNG_DATA_URL } from "../src/brand/complyrerLockup";
 
 test("phone header shows a wide agency logo clear of the buttons", async ({ page }) => {

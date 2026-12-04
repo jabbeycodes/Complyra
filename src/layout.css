@@ -1,0 +1,550 @@
+/* Shared layout rules (layout pass, 2026-12-03). Fixes that repeat on many
+   pages live here once, instead of as another override per page:
+   1 page frame, 2 cards, 3 tables, 4 form fields, 5 tab strips, 6 quiet text.
+   Class selectors carry one extra element or class so they win over the
+   page sheets that load later with their own chunk. */
+
+/* ---- 1. Page frame ---- */
+.breadcrumb {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.breadcrumb strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.topbar-actions {
+  flex: 0 0 auto;
+}
+.sidebar .brand svg,
+.sidebar .brand img {
+  max-width: 100%;
+}
+/* Between a phone and a small laptop the docked sidebar left the page
+   under 460px wide, cut the top bar off and pushed every table into a
+   sideways scroll. Up to 900px it is the same drawer the phone has. */
+@media (min-width: 721px) and (max-width: 900px) {
+  :root {
+    --sidebar: 0px;
+  }
+  .sidebar {
+    width: min(320px, 88vw);
+    padding: 16px;
+    transform: translateX(-100%);
+    transition: transform 0.2s;
+    overflow-x: hidden;
+  }
+  .sidebar.mobile-open {
+    transform: translateX(0);
+  }
+  .sidebar .brand {
+    padding-right: 48px;
+  }
+  .sidebar-close {
+    display: inline-flex;
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    z-index: 1;
+  }
+  .sidebar .profile {
+    width: 100%;
+    margin-inline: 0;
+  }
+  .mobile-menu {
+    display: inline-flex;
+    flex: none;
+  }
+  .mobile-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 34;
+    background: var(--color-h-5f514540);
+  }
+  .main-shell {
+    margin-left: 0;
+  }
+}
+@media (max-width: 900px) {
+  /* Content scrolled under a see-through bar and read through it. */
+  .topbar {
+    background: var(--color-h-f3ead8);
+  }
+}
+
+/* ---- 2. Cards ---- */
+main .panel + .panel,
+main .form-row + .panel,
+main .hub-card + .hub-card,
+main .obligation-card + .obligation-card,
+main .chart-actions + .obligation-card,
+main .stack-help + .obligation-card,
+main .stack-help + .chart-actions {
+  margin-top: 16px;
+}
+.site-detail-panel .house-card .house-card-screen,
+.site-detail-panel .panel .section-note,
+.site-detail-panel .panel .export-scope,
+.panel > .individual-highlight-grid,
+.panel > .monthly-site-grid,
+.panel > .monthly-people-summary,
+.mileage-page .panel > h2,
+.mileage-page .mileage-form > h2,
+.mileage-page .mileage-sheet-head > h2 {
+  padding-inline: 0;
+}
+.site-detail .status-mix-legend :is(button, span) {
+  text-align: left;
+}
+.site-hero > p {
+  font-size: 14px;
+  line-height: 1.5;
+}
+.site-hero .site-hero-kpis {
+  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+}
+/* Grids space their own cards. */
+main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings) > .panel + .panel {
+  margin-top: 0;
+}
+/* The panel insets its own content; these children inset it a second time. */
+.panel > .fact-list,
+.panel > .record-list,
+.panel > .site-kpi-grid,
+.panel > .site-panel-actions,
+.panel > .site-qa-body,
+.panel > .site-detail-note,
+.panel > .panel-actions,
+.panel > .qa-badge-sections,
+.panel > .panel-heading,
+.site-detail-panel .panel > .panel-heading,
+.site-detail-panel .panel > .qa-badge-sections,
+.mileage-page .panel > .panel-heading {
+  padding-inline: 0;
+}
+.panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.hub-page .hub-panel,
+.hub-page .hub-panel > [data-slot="tabs-panel"] {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  max-width: 100%;
+}
+.hub-page .hub-sub {
+  margin-bottom: 12px;
+}
+.hub-page .hub-row > div > .hub-sub,
+.hub-page .hub-list-item .hub-sub {
+  margin-bottom: 0;
+}
+.hub-page .hub-row + * {
+  margin-top: 12px;
+}
+
+/* ---- 3. Tables ---- */
+/* width:100% cancelled half of the full bleed, so header bands and row
+   hovers stopped short of the card's right edge. */
+.panel > .table-scroll {
+  width: auto;
+  max-width: none;
+}
+.table-note {
+  padding-inline: var(--panel-inline);
+}
+.panel > .table-note {
+  padding: 0 0 12px;
+}
+.table-scroll,
+.hub-table-scroll:not(.is-matrix) {
+  container-type: inline-size;
+}
+/* A table that has less room than its columns need becomes one block per
+   row: the first cell is the title, the others read "label  value". The
+   labels come from the table's own header (narrowLayout.ts). The roles
+   set there keep it a table for assistive technology. */
+@container (max-width: 640px) {
+  table[data-stack] {
+    width: 100%;
+    min-width: 0;
+    white-space: normal;
+    table-layout: auto;
+  }
+  table[data-stack],
+  table[data-stack] > tbody,
+  table[data-stack] > tfoot {
+    display: block;
+  }
+  table[data-stack] > thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  table[data-stack] > thead :is(tr, th) {
+    display: block;
+    width: 1px;
+    height: 1px;
+    min-width: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+  table[data-stack] > :is(tbody, tfoot) > tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 10px;
+    padding: 14px var(--stack-inline, 0px);
+    height: auto;
+    border-bottom: 1px solid var(--color-line);
+  }
+  table[data-stack] > :is(tbody, tfoot) > tr:last-child {
+    border-bottom: 0;
+  }
+  table[data-stack] > :is(tbody, tfoot) > tr > :is(td, th) {
+    display: block;
+    grid-column: 1 / -1;
+    position: static;
+    width: auto;
+    min-width: 0;
+    height: auto;
+    padding: 0;
+    border: 0;
+    background: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+  }
+  table[data-stack] > :is(tbody, tfoot) > tr > [data-label] {
+    display: grid;
+    grid-template-columns: minmax(88px, 34%) minmax(0, 1fr);
+    gap: 2px 10px;
+    align-items: baseline;
+    min-height: 28px;
+  }
+  table[data-stack] > :is(tbody, tfoot) > tr > [data-label]::before {
+    content: attr(data-label);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: normal;
+    text-transform: none;
+    color: var(--color-text-quiet);
+  }
+  table[data-stack] > :is(tbody, tfoot) > tr > [data-label] > * {
+    grid-column: 2;
+    justify-self: start;
+    max-width: 100%;
+  }
+  table[data-stack] > :is(tbody, tfoot) > tr > [data-label] > .badge {
+    margin-left: 0 !important;
+  }
+  /* One closing button or arrow sits beside the title, not on its own line. */
+  table[data-stack] > tbody > tr > :first-child:not(:only-child) {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: center;
+  }
+  table[data-stack] > tbody > tr:not(:has(> :last-child:not([data-label]):has(> :only-child))) > :first-child {
+    grid-column: 1 / -1;
+  }
+  table[data-stack] > tbody > tr > :last-child:not([data-label], :first-child):has(> :only-child) {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: center;
+  }
+  table[data-stack] > :is(tbody, tfoot) > tr > :empty {
+    display: none;
+  }
+}
+.panel > .table-scroll {
+  --stack-inline: var(--panel-inline);
+}
+
+@container (min-width: 640.02px) and (max-width: 760px) {
+  table[data-stack] :is(th, td) {
+    padding-inline: 8px;
+  }
+  table[data-stack] :is(th, td):first-child {
+    padding-left: var(--stack-inline, 8px);
+  }
+}
+/* Staff by requirement is a real grid: it scrolls, with the names held. */
+.hub-table-scroll.is-matrix :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--color-h-fbf7ec);
+}
+
+/* ---- 4. Form fields ---- */
+/* Zero specificity: only a field no page has styled picks these up, in
+   place of the browser's own 2px inset box. */
+:where(main, .modal, [role="dialog"]) :where(select, textarea, input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="color"], [type="hidden"], [type="submit"], [type="button"])) {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--color-rule);
+  border-radius: 8px;
+  background: var(--color-h-ffffff);
+}
+:where(main, .modal, [role="dialog"]) :where(textarea) {
+  min-height: 88px;
+}
+:where(main, .modal, [role="dialog"]) :where(input[type="checkbox"], input[type="radio"]) {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  flex: none;
+  margin: 0;
+}
+
+/* ---- 5. Tab strips ---- */
+/* One row that scrolls sideways; the page brings the selected tab into
+   view. Wrapped onto ten rows, the Hub's tabs filled a phone's first
+   screen and the chart's covered a third of it while reading. */
+@media (max-width: 900px) {
+  .tabs,
+  .chart-section-nav ul,
+  .hub-page .hub-tabs-wrap {
+    flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+    white-space: nowrap;
+  }
+  .tabs::-webkit-scrollbar,
+  .chart-section-nav ul::-webkit-scrollbar,
+  .hub-page .hub-tabs-wrap::-webkit-scrollbar {
+    display: none;
+  }
+  .tabs > button,
+  .chart-section-nav li,
+  .hub-page .hub-tab {
+    flex: none;
+  }
+  .hub-page .hub-tabs-wrap {
+    margin-inline: calc(-1 * var(--page-inline));
+    padding: 2px var(--page-inline);
+    max-width: none;
+  }
+  .chart-section-nav {
+    top: calc(env(safe-area-inset-top, 0px) + 66px);
+  }
+  .chart-section-nav .chart-section-chip {
+    min-height: 44px;
+  }
+}
+
+/* ---- 6. Quiet text ---- */
+.empty-state,
+.empty-state p {
+  color: var(--color-text-quiet);
+}
+:where(input, textarea)::placeholder,
+.input-search input::placeholder,
+.form-label input::placeholder,
+.form-label textarea::placeholder,
+.copilot-input input::placeholder {
+  color: var(--color-text-quiet);
+  opacity: 1;
+}
+.input-search {
+  color: var(--color-text-quiet);
+}
+
+.demo-strip {
+  padding: 12px 16px;
+}
+
+/* ---- 7. Page leftovers ---- */
+.recognition-award {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 12px 16px;
+  align-items: end;
+}
+.recognition-award > label {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.recognition-award > .button,
+.recognition-award > p {
+  justify-self: start;
+}
+.supply-home {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 16px;
+  font-size: 14px;
+}
+.mileage-page .mileage-backfill,
+.mileage-page .mileage-form fieldset label,
+.renewal-upload .checkbox-row,
+.hub-form label:has(> input[type="checkbox"]) {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+main .checkbox-row input[type="checkbox"],
+.individual-chart main .checkbox-row input[type="checkbox"],
+.hub-form label > input[type="checkbox"] {
+  width: 18px;
+  min-height: 0;
+  flex: none;
+}
+.mileage-page .mileage-toolbar label {
+  min-width: 0;
+  max-width: 100%;
+}
+@media (max-width: 720px) {
+  .mileage-page .mileage-toolbar label {
+    flex: 1 1 100%;
+  }
+  .mileage-page .mileage-toolbar :is(select, input) {
+    width: 100%;
+  }
+  .mileage-page .panel > .table-scroll {
+    mask-image: none;
+  }
+}
+.hub-page .app-select-trigger {
+  justify-content: space-between;
+  max-width: 100%;
+  background-color: var(--color-h-ffffff);
+}
+.hub-page .app-select-value-stack {
+  min-width: 0;
+  overflow: hidden;
+}
+.hub-page .app-select-value-stack > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hub-page :is(.hub-form, .hub-inline-form) label {
+  min-width: 0;
+}
+.report-library-tools > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.report-library-search {
+  flex: 0 1 340px;
+  min-width: min(280px, 100%);
+}
+.report-library-search input {
+  min-height: 0;
+  padding: 4px 0;
+}
+.report-library-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
+}
+.report-library-grid > .panel + .panel {
+  margin-top: 0;
+}
+@media (max-width: 720px) {
+  .report-library-search {
+    flex: 1 1 100%;
+  }
+  /* Text links keep their size but answer to a finger-sized area. */
+  .text-button,
+  .link-button,
+  .table-title,
+  .cw-name,
+  .house-compliance-name,
+  .ps-link-button,
+  .hc-link-button {
+    position: relative;
+  }
+  .text-button::after,
+  .link-button::after,
+  .table-title::after,
+  .cw-name::after,
+  .house-compliance-name::after,
+  .ps-link-button::after,
+  .hc-link-button::after {
+    content: "";
+    position: absolute;
+    inset: -11px 0;
+  }
+}
+
+.hub-page .hub-day-chip.on {
+  background: var(--color-moss-deep);
+}
+.hub-page .app-select-trigger,
+.hub-page .hub-form label > *,
+.hub-page label:has(> .app-select-trigger) {
+  min-width: 0;
+  max-width: 100%;
+}
+.hm-muted + .service-log-form {
+  margin-top: 8px;
+}
+.report-card .report-card-controls label:not(.report-card-check) {
+  flex-basis: 170px;
+}
+.hub-page .hub-form label,
+.hub-page label:has(> .app-select-trigger) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.hub-page .hub-form label:has(> input[type="checkbox"]) {
+  grid-template-columns: none;
+}
+.hub-page .hub-tab .hub-badge {
+  background: var(--color-status-missing);
+  color: var(--color-h-ffffff);
+}
+.hub-page .hub-tab.selected .hub-badge {
+  background: var(--band-ink);
+  color: var(--band-bg);
+}
+.panel > :is(.site-review-people, .site-review-toolbar, .site-review-section, .site-review-save, .site-review-facts, .due-items-empty, .doc-form) {
+  padding-inline: 0;
+}
+.site-review fieldset {
+  margin-top: 12px;
+}
+.status-mix-legend li .text-button {
+  justify-content: flex-start;
+  text-align: left;
+}
+.panel-head + :is(.readiness-banner, .clearance-banner) {
+  margin-top: 12px;
+}
+@media (max-width: 720px) {
+  .mileage-page .mileage-totals-row td {
+    background: none;
+  }
+}
+.mileage-table td:first-child {
+  white-space: nowrap;
+}
+.panel > .help-list {
+  padding-left: 20px;
+}
+.readiness-banner strong {
+  color: var(--color-moss-deep);
+}
+.readiness-banner p {
+  color: var(--color-ink-2);
+}
+.menu-entry-actions {
+  flex-wrap: wrap;
+}
+@media (max-width: 720px) {
+  .status-mix-legend li .text-button::after {
+    inset: -6px 0;
+  }
+}

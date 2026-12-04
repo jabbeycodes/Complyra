@@ -234,7 +234,9 @@ const requirementsSource: RiskSource = {
       sourceLabel: "Requirements",
       severity: "critical" as RiskSeverity,
       title: `${row.title} — ${row.status.toLowerCase()}`,
-      detail: `${row.person} · ${row.site}. Record the completion or update the due date.`,
+      // The lists add the person and home after the detail, so the
+      // detail itself doesn't repeat them (page audit, 2026-12-01).
+      detail: "Record the completion or update the due date.",
       personName: row.person === "Site-wide" ? undefined : row.person,
       siteName: row.site,
       deepLink: "/requirements",

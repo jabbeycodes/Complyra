@@ -274,7 +274,7 @@
 
 .notif-time {
   font-size: 12px;
-  color: var(--color-h-8a8178);
+  color: var(--color-text-quiet);
   flex: none;
 }
 

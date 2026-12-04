@@ -78,7 +78,7 @@ export default function MedInventoryPage() {
         description="Projected pills on hand — not a medication administration record."
       />
       {error && <p className="form-error">{error}</p>}
-      <p style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+      <p className="supply-home">
         <label>
           Home{" "}
           <select value={activeSiteId} onChange={(e) => setSiteId(e.target.value)}>

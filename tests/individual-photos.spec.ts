@@ -98,7 +98,7 @@ test.describe("phone", () => {
   test("people without a photo show initials, and intake fits", async ({ page }, testInfo) => {
     await signIn(page, "sarah.mitchell");
     await page.getByRole("button", { name: /Cedar House/ }).first().click();
-    await page.getByRole("button", { name: /Individuals/ }).first().click();
+    await page.getByRole("button", { name: "People", exact: true }).click();
     await expect(page.locator(".msh-avatar-initials").first()).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("people.png") });
   });
