@@ -8,6 +8,7 @@ import {
   consentTalliesFromItems,
   type ConsentScoreInput,
 } from "./features/overview/consentCompliance";
+import { watchLayout } from "./narrowLayout";
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   LayoutDashboard,
@@ -350,6 +351,7 @@ export default function App() {
       window.matchMedia("(max-width: 860px)").matches,
   );
   const [forceDesktop, setForceDesktop] = useState(false);
+  useEffect(() => watchLayout(document.body), []);
   useEffect(() => {
     const query = window.matchMedia("(max-width: 860px)");
     const onChange = (event: MediaQueryListEvent) =>
@@ -1957,8 +1959,9 @@ export default function App() {
                         mark="quiet"
                       />
                     ) : (
-                    <div className="table-scroll">
+                    <>
                     <p className="table-note">Open requirements counts the visible requirement register only. Staff readiness and New Hire Binder completion are separate; zero open requirements is not an all-clear result.</p>
+                    <div className="table-scroll">
                       <table>
                         <thead>
                           <tr>
@@ -2063,6 +2066,7 @@ export default function App() {
                         </tbody>
                       </table>
                     </div>
+                    </>
                     )}
                   </section>
                   {/* LIFEPATH-P4 (certificates): staff-profile certificates section */}
@@ -2471,6 +2475,9 @@ export default function App() {
                 <>
                   <PageHeading title="Activity" />
                   <section className="panel timeline-panel">
+                    {data.activity.length === 0 && (
+                      <Empty title="No activity yet" text="Completed work, documents and alerts appear here." mark="quiet" />
+                    )}
                     {data.activity.map((a) => (
                       <div className="timeline-row" key={a.id}>
                         <span
