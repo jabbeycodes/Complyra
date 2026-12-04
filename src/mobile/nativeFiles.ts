@@ -7,22 +7,59 @@
  * we write the file to the app's cache folder and open the system share sheet,
  * which offers Save to Files, Print, Mail, AirDrop and the rest.
  *
+ * Exports can hold signed acknowledgments, audit reports and HR records, so
+ * the cached copy is deleted as soon as the share sheet settles, whether the
+ * user shared, cancelled or the share failed. The share call only settles
+ * once the chosen target has finished receiving the file, so deleting after
+ * it is safe.
+ *
  * The Capacitor plugins are loaded on demand so the website bundle never
  * pulls them in on its main path.
  */
 
-export function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error ?? new Error("Could not read the file."));
-    reader.onload = () => {
-      const result = String(reader.result ?? "");
-      // result looks like "data:application/pdf;base64,AAAA…"
-      const comma = result.indexOf(",");
-      resolve(comma >= 0 ? result.slice(comma + 1) : result);
-    };
-    reader.readAsDataURL(blob);
-  });
+/** The three device operations the share flow needs. Injected in tests. */
+export type NativeFileApi = {
+  /** Write base64 data to the app cache and return a file URI the share sheet can read. */
+  write(path: string, base64: string): Promise<string>;
+  /** Remove the cached file. */
+  remove(path: string): Promise<void>;
+  /** Open the system share sheet; settles once the user is done with it. */
+  share(title: string, uri: string): Promise<void>;
+};
+
+async function capacitorFileApi(): Promise<NativeFileApi> {
+  const [{ Filesystem, Directory }, { Share }] = await Promise.all([
+    import("@capacitor/filesystem"),
+    import("@capacitor/share"),
+  ]);
+  return {
+    async write(path, data) {
+      const written = await Filesystem.writeFile({
+        path,
+        data,
+        directory: Directory.Cache,
+        recursive: true,
+      });
+      return written.uri;
+    },
+    async remove(path) {
+      await Filesystem.deleteFile({ path, directory: Directory.Cache });
+    },
+    async share(title, uri) {
+      await Share.share({ title, files: [uri] });
+    },
+  };
+}
+
+export async function blobToBase64(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  // Build the binary string in slices so large PDFs don't overflow the call stack.
+  let binary = "";
+  const slice = 0x8000;
+  for (let i = 0; i < bytes.length; i += slice) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + slice));
+  }
+  return btoa(binary);
 }
 
 /** Keep the name readable but safe as a file path in the app's cache folder. */
@@ -41,24 +78,27 @@ export function printFileName(blob: Blob) {
   return "Complyrer file";
 }
 
-export async function shareFileNatively(name: string, blob: Blob) {
-  const [{ Filesystem, Directory }, { Share }] = await Promise.all([
-    import("@capacitor/filesystem"),
-    import("@capacitor/share"),
-  ]);
+/** Closing the share sheet without choosing anything is not an error. */
+export function isShareCancel(err: unknown) {
+  const message = err instanceof Error ? err.message : String(err);
+  return /cancel/i.test(message);
+}
+
+export async function shareFileNatively(name: string, blob: Blob, api?: NativeFileApi) {
+  const files = api ?? (await capacitorFileApi());
   const path = safeShareName(name);
   const data = await blobToBase64(blob);
-  const written = await Filesystem.writeFile({
-    path,
-    data,
-    directory: Directory.Cache,
-    recursive: true,
-  });
+  const uri = await files.write(path, data);
   try {
-    await Share.share({ title: path, files: [written.uri] });
+    await files.share(path, uri);
   } catch (err) {
-    // Closing the share sheet without choosing anything is not an error.
-    const message = err instanceof Error ? err.message : String(err);
-    if (!/cancel/i.test(message)) throw err;
+    if (!isShareCancel(err)) throw err;
+  } finally {
+    try {
+      await files.remove(path);
+    } catch (cleanupErr) {
+      // Never mask the share result. The OS may also clear the cache later.
+      console.warn("Could not remove the temporary export file", cleanupErr);
+    }
   }
 }
