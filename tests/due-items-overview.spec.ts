@@ -54,10 +54,14 @@ test("Overview due items show missing Shift notes + unmarked meds with craft cop
   // the in-window "Due now" row instead of the past-window one).
   await expect(panel).toContainText("Unmarked medication");
   await expect(panel).toContainText("Window ended 9:00 a.m. · still not marked");
-  // Hero "Due items" count mirrors the list length (2 rows).
+  const rows = panel.locator(".due-item-row");
+  await expect(rows.getByText("Weekly checklist", { exact: true }).first()).toBeVisible();
+  await expect(panel.getByText("Loading due items…", { exact: true })).toHaveCount(0);
+  const count = await rows.count();
+  expect(count).toBeGreaterThan(2);
   await expect(
-    page.locator(".site-hero-stat").filter({ hasText: "Due items" }),
-  ).toContainText("2");
+    page.locator(".site-hero-stat").filter({ hasText: "Due items" }).locator("strong"),
+  ).toHaveText(String(count));
   await page.screenshot({ path: shotPath("cedar-overview-due-items.png") });
 });
 
