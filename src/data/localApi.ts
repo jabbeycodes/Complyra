@@ -744,7 +744,6 @@ export interface ComplyraApi {
   deleteMyAccount(): Promise<void>;
   changePassword(currentPassword: string, nextPassword: string): Promise<void>;
   createAgency(input: CreateAgencyInput): Promise<CreateAgencyResult>;
-  inviteMember(input: InviteMemberInput): Promise<InviteMemberResult>;
   assignMemberRole(
     userId: string,
     roleKey: string,
@@ -5048,7 +5047,53 @@ export class LocalApi implements ComplyraApi {
   }
 
   async inviteMember(input: InviteMemberInput): Promise<InviteMemberResult> {
+    return this.createDemoMember(assertSession(this.store), input, true);
+  }
+
+  async reserveDemoEmployee(input: Omit<InviteMemberInput, "tempPassword">) {
+    await hydrate();
     const session = assertSession(this.store);
+    const username = normalizeUsername(input.username);
+    if (!hasPermission(session, "members.invite") || !canGrantRole(session.roleKey, input.roleKey)) {
+      throw new Error("You do not have permission to invite that member.");
+    }
+    if (!USERNAME_PATTERN.test(username) || !input.fullName.trim()) throw new Error("Enter the employee’s name and a valid username.");
+    if (this.store.db.profiles.some((profile) => profile.homeAgencyId === session.agencyId &&
+      normalizeUsername(profile.username) === username)) throw new Error("That username is already used in this agency.");
+    const token = newPacketToken();
+    const hash = await tokenHash(token);
+    const id = crypto.randomUUID();
+    (this.store.db.demoEmployeeInvitations ??= {})[hash] = {
+      id, inviterId: session.userId, expiresAt: Date.now() + 3 * 86400000, input: { ...input, username },
+    };
+    await persistMeta(this.store);
+    return { employeeId: id, token, emailSent: false };
+  }
+
+  async activateDemoEmployee(token: string, password: string) {
+    await hydrate();
+    if (password.length < 12 || new TextEncoder().encode(password).length > 72) {
+      throw new Error("Choose a password with at least 12 characters and at most 72 UTF-8 bytes.");
+    }
+    const hash = await tokenHash(token);
+    const invitations = this.store.db.demoEmployeeInvitations;
+    const invitation = invitations?.[hash];
+    if (!invitation || invitation.expiresAt <= Date.now() || !invitations) {
+      throw new Error("Activation link is expired or already used.");
+    }
+    const inviter = currentSession({ ...this.store, sessionUserId: invitation.inviterId });
+    if (!inviter) throw new Error("The employee invitation is unavailable.");
+    delete invitations[hash];
+    try {
+      await this.createDemoMember(inviter, { ...invitation.input, tempPassword: password }, false, invitation.id);
+    } catch (error) {
+      invitations[hash] = invitation;
+      throw error;
+    }
+  }
+
+  private async createDemoMember(session: SessionUser, input: InviteMemberInput, mustChangePassword: boolean,
+    userId: string = crypto.randomUUID()): Promise<InviteMemberResult> {
     if (!hasPermission(session, "members.invite")) {
       throw new Error("You do not have permission to add members.");
     }
@@ -5078,7 +5123,6 @@ export class LocalApi implements ComplyraApi {
     }
     const agency = this.store.db.agencies.find((row) => row.id === session.agencyId);
     if (!agency) throw new Error("Agency not found.");
-    const userId = crypto.randomUUID();
     const email = `${username}@${agency.agencyCode.toLowerCase()}.complyrer.user`;
     const capability = capabilityForRoleKey(input.roleKey);
     this.store.db.profiles.push({
@@ -5088,7 +5132,7 @@ export class LocalApi implements ComplyraApi {
       jobTitle: input.jobTitle?.trim() || roleLabel(input.roleKey),
       username,
       homeAgencyId: session.agencyId,
-      mustChangePassword: true,
+      mustChangePassword,
       hiredOn: todayIso(),
     });
     this.store.db.memberships.push({

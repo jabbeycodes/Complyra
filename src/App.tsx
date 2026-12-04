@@ -3437,7 +3437,7 @@ export default function App() {
               // closes.
               setSite("All sites");
               setQuery("");
-              notify("Member account created. Share the credentials only once.");
+              notify("Employee invitation prepared.");
             }}
           />
         </Modal>

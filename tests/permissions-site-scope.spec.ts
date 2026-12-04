@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "./fixtures";
+import { activateEmployee } from "./employee-activation";
 
 async function signIn(
   page: Page,
@@ -173,25 +174,20 @@ test("inviting qa.pm then signing in is recognized", async ({ page }) => {
   const dialog = page.getByRole("dialog", { name: "Add a member" });
   await dialog.getByLabel("Full name").fill("QA Program Manager");
   await dialog.getByLabel("Username").fill("qa.pm");
-  await dialog.getByLabel("Temporary password").fill("TempPass!1");
-  await dialog.getByLabel("Role").selectOption("program_manager");
-  await dialog.getByRole("button", { name: "Create member account" }).click();
+  await dialog.getByLabel("Contact email").fill("manager@example.invalid");
+  await dialog.getByLabel("Role", { exact: true }).selectOption("program_manager");
+  await dialog.getByRole("button", { name: "Create activation invitation" }).click();
   await expect(dialog).toContainText("qa.pm");
   await expect(dialog).toContainText("EVERGREEN-MO");
+  const link = await dialog.getByLabel("Activation link").inputValue();
   await dialog.getByRole("button", { name: "Close dialog" }).click();
   await page.getByRole("button", { name: "Your profile" }).click();
   await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
+  await activateEmployee(page, link, "DemoManager!104");
   await page.getByLabel("Provider code").fill("EVERGREEN-MO");
   await page.getByLabel("Username").fill("qa.pm");
-  await page.locator('input[autocomplete="current-password"]').fill("TempPass!1");
+  await page.locator('input[autocomplete="current-password"]').fill("DemoManager!104");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Choose your own password" }),
-  ).toBeVisible();
-  await page.getByLabel("Temporary password").fill("TempPass!1");
-  await page.getByRole("textbox", { name: "New password", exact: true }).fill("QaDpm!own2");
-  await page.getByRole("textbox", { name: "Confirm new password" }).fill("QaDpm!own2");
-  await page.getByRole("button", { name: "Save new password" }).click();
   await expect(page.locator(".topbar")).toBeVisible({ timeout: 15_000 });
   await dismissTour(page);
   await expect(page.getByText("Loading workspace…")).toHaveCount(0);

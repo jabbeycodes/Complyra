@@ -12,6 +12,11 @@ export const intakeFields = [
   { key: "resume", label: "CV or résumé", upload: true },
   { key: "education_certificate", label: "High school or education certificate", upload: true },
   { key: "cpr_certificate", label: "CPR or First Aid certificate", upload: true },
+  { key: "identity_document", label: "Government identification", upload: true, postHire: true },
+  { key: "social_security_document", label: "Social Security documentation", upload: true, postHire: true },
+  { key: "drivers_license", label: "Driver’s license", upload: true, postHire: true },
+  { key: "other_document", label: "Other agency-required document", upload: true, postHire: true },
+  { key: "consent", label: "Agency consent" },
   { key: "declaration", label: "I certify that the information I provided is accurate." },
   { key: "signature", label: "Electronic signature (type your full name)" },
 ] as const;
@@ -28,5 +33,6 @@ export function candidateIntakeToken(hash: string) {
 export interface PublicIntake {
   agency: string;
   followUp: boolean;
+  consentText: string | null;
   fields: FieldSettings;
 }
