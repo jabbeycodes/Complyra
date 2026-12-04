@@ -7,6 +7,7 @@ import { DEMO_ADMIN_USERNAME, DEMO_AGENCY_CODE } from "../data/seed";
 import { DEMO_PASSWORD } from "../data/types";
 import type { CreateAgencyResult } from "../data/types";
 import { normalizeAgencyCode } from "../data/agencyCode";
+import { publicSiteUrl, showsDemoAccess } from "../mobile/native";
 
 export default function LoginScreen({
   onSetup,
@@ -22,6 +23,8 @@ export default function LoginScreen({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [demoBusy, setDemoBusy] = useState(false);
+  // Website only: store builds must not print a shared demo password.
+  const demoAccess = showsDemoAccess();
 
   async function enterDemo() {
     setDemoBusy(true);
@@ -104,6 +107,7 @@ export default function LoginScreen({
             Set up an agency
           </button>
         )}
+        {demoAccess && (
         <div className="login-demo">
           <button
             type="button"
@@ -116,12 +120,14 @@ export default function LoginScreen({
           </button>
           <small>Fictional Evergreen Care data — no sign-up needed.</small>
         </div>
+        )}
         <nav className="login-legal" aria-label="Legal">
-          <a href="/privacy">Privacy</a>
-          <a href="/terms">Terms</a>
-          <a href="/security">Security</a>
-          <a href="/site#contact">Book a demo</a>
+          <a href={publicSiteUrl("/privacy")}>Privacy</a>
+          <a href={publicSiteUrl("/terms")}>Terms</a>
+          <a href={publicSiteUrl("/security")}>Security</a>
+          <a href={publicSiteUrl("/site#contact")}>Book a demo</a>
         </nav>
+        {demoAccess && (
         <div className="login-demo-cred">
           <strong>Demo access</strong>
           <p>
@@ -143,6 +149,7 @@ export default function LoginScreen({
             </div>
           </dl>
         </div>
+        )}
       </div>
     </div>
   );

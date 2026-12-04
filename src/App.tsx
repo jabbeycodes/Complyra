@@ -128,6 +128,7 @@ import AgencyLogoSettings, { AgencyMark } from "./features/AgencyLogoSettings";
 import ProfileSignatureSection from "./features/signatures/ProfileSignatureSection";
 import SignatureSettingsSection from "./features/signatures/SignatureSettingsSection";
 import AiSettingsPage from "./features/documents/AiSettingsPage";
+import AccountDeletion from "./features/settings/AccountDeletion";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
 import {
@@ -211,12 +212,8 @@ function kioskTokenFromHash(hash: string): string | null {
   return decodeURIComponent(hash.slice(KIOSK_HASH_PREFIX.length));
 }
 function download(name: string, body: string, type = "text/csv;charset=utf-8") {
-  const url = URL.createObjectURL(new Blob([body], { type }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  // Shared helper: a normal download on the website, the share sheet in the store app.
+  downloadBlob(name, new Blob([body], { type }));
 }
 /**
  * Recovery card shown when a workspace load stays unsettled past the
@@ -2684,6 +2681,7 @@ export default function App() {
                       </div>
                     ),
                     personal: (
+                      <>
                       <div className="settings-row">
                         <span>
                           <strong>Profile and signature</strong>
@@ -2693,6 +2691,8 @@ export default function App() {
                           Open your account
                         </button>
                       </div>
+                      <AccountDeletion />
+                      </>
                     ),
                   }}
                   footer={!usingHostedBackend && (

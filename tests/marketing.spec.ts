@@ -146,6 +146,12 @@ test.describe("homepage content and layout", () => {
     await expect(p.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(p.locator("[data-score]")).toHaveText("2 of 5");
     expect((await p.locator(".scene").boundingBox())!.height).toBeLessThan(900);
+    // The page sets html{scroll-behavior:smooth}, so Playwright's scroll into
+    // view animates and the click can keep landing "outside of the viewport"
+    // until the test times out on a busy runner. Reduced motion switches the
+    // page to instant scrolling and stops its transitions; the layout checks
+    // above have already run with the default media.
+    await p.emulateMedia({ reducedMotion: "reduce" });
     await p.getByText("See everything it does").click();
     await expect(p.getByText("Payroll export: Paycor, ADP, Gusto")).toBeVisible();
     await expect(p.locator('#contact a[href="mailto:info@complyrer.com"]')).toBeVisible();

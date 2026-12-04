@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { Badge, formatDate } from "../components";
 import { useData } from "../data/DataProvider";
+import { downloadBlob } from "../data/openFile";
 import { can, isPrivileged } from "../data/status";
 import type { PacketDetail } from "../data/types";
 import {
@@ -228,7 +229,7 @@ export default function AcknowledgmentSheet({
                 agencyStateCode(null, session?.agencyCode),
               ),
             );
-            pdf.save(packetFileName(detail));
+            downloadBlob(packetFileName(detail), pdf.output("blob"));
           }}
         >
           <Download size={16} /> Export acknowledgment sheet

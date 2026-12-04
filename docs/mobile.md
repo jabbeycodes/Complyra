@@ -66,3 +66,5 @@ Each plugin is opt-in. The website ignores them.
 ## What this is not
 
 A Flutter rewrite, a second product, or a reason to pause the web sellable loop (PCSP upload → review → acknowledgments). Ship the website first. Use TestFlight when the hosted login and pending-agency queue are stable.
+
+For the App Store checklist, listing copy and assets, see [docs/app-store.md](./app-store.md).

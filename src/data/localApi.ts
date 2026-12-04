@@ -1,3 +1,4 @@
+import { cleanDeletionReason, sortDeletionRequests, type AccountDeletionRequest } from "./accountDeletion";
 import { buildConsentPacketPdf } from '../pdf/consentPacketPdf';
 import { PACKET_ITEMS, PACKET_SECTIONS, PACKET_COPY_VERSION, itemSignature, packetSignedOn, HEALTH_SCOPE, newPacketToken, tokenHash, assertPacketDates, assertPacketTypes, validatePacketSubmission, packetSignerDate, packetFile, packetOutstanding, type ConsentPacket, type PacketCreateInput, type PacketPublicView, type PacketEvidence, type PacketChoices, type PacketSignature } from './consentPackets';
 import { DEFAULT_CONSENT_TYPES, consentOnFile, assertSingleConsentActivation, consentDraftFields, assertConsentRole, canConfigureConsentTypes, canManageConsents, consentAlertEntityIds, consentAlertPairs, consentAlerts, consentStatus, isConsentInForce, isStaleConsentNotification, validateConsentDraft, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
@@ -718,6 +719,14 @@ export interface ComplyraApi {
   signIn(input: LoginInput): Promise<SessionUser>;
   signOut(): Promise<void>;
   changePassword(currentPassword: string, nextPassword: string): Promise<void>;
+  /** The signed-in person's open or finished deletion request, if any. */
+  getMyAccountDeletionRequest(): Promise<AccountDeletionRequest | null>;
+  /** Ask for the signed-in person's account to be deleted. Returns the open request if one exists. */
+  requestAccountDeletion(reason?: string): Promise<AccountDeletionRequest>;
+  /** Complyrer operator only: every deletion request. */
+  listAccountDeletionRequests(): Promise<AccountDeletionRequest[]>;
+  /** Complyrer operator only: record that a request has been carried out. */
+  completeAccountDeletionRequest(id: string): Promise<AccountDeletionRequest>;
   createAgency(input: CreateAgencyInput): Promise<CreateAgencyResult>;
   inviteMember(input: InviteMemberInput): Promise<InviteMemberResult>;
   assignMemberRole(
@@ -4820,6 +4829,84 @@ export class LocalApi implements ComplyraApi {
     const profile = this.store.db.profiles.find((row) => row.id === session.userId);
     if (profile) profile.mustChangePassword = false;
     await persistMeta(this.store);
+  }
+
+  async getMyAccountDeletionRequest(): Promise<AccountDeletionRequest | null> {
+    const session = assertSession(this.store);
+    const mine = (this.store.db.accountDeletionRequests ?? []).filter(
+      (row) => row.userId === session.userId,
+    );
+    return (
+      mine.find((row) => row.status === "pending") ??
+      sortDeletionRequests(mine)[0] ??
+      null
+    );
+  }
+
+  async requestAccountDeletion(reason?: string): Promise<AccountDeletionRequest> {
+    const session = assertSession(this.store);
+    const list = (this.store.db.accountDeletionRequests ??= []);
+    const open = list.find(
+      (row) => row.userId === session.userId && row.status === "pending",
+    );
+    if (open) return { ...open };
+    const request: AccountDeletionRequest = {
+      id: crypto.randomUUID(),
+      userId: session.userId,
+      agencyId: session.agencyId,
+      fullName: session.fullName,
+      email: session.email,
+      agencyName: session.agencyName,
+      reason: cleanDeletionReason(reason),
+      status: "pending",
+      requestedAt: new Date().toISOString(),
+      completedAt: null,
+    };
+    list.push(request);
+    log(
+      this.store,
+      session,
+      "account.deletion_requested",
+      `${session.fullName} asked for their Complyrer account to be deleted.`,
+      "profile",
+      session.userId,
+    );
+    await persistMeta(this.store);
+    return { ...request };
+  }
+
+  async listAccountDeletionRequests(): Promise<AccountDeletionRequest[]> {
+    const session = assertSession(this.store);
+    if (!session.platformAdmin) {
+      throw new Error("Only the Complyrer operator can see account deletion requests.");
+    }
+    return sortDeletionRequests(this.store.db.accountDeletionRequests ?? []).map(
+      (row) => ({ ...row }),
+    );
+  }
+
+  async completeAccountDeletionRequest(id: string): Promise<AccountDeletionRequest> {
+    const session = assertSession(this.store);
+    if (!session.platformAdmin) {
+      throw new Error("Only the Complyrer operator can finish account deletion requests.");
+    }
+    const request = (this.store.db.accountDeletionRequests ?? []).find((row) => row.id === id);
+    if (!request) throw new Error("That deletion request no longer exists.");
+    if (request.status === "completed") {
+      throw new Error("That deletion request is already marked done.");
+    }
+    request.status = "completed";
+    request.completedAt = new Date().toISOString();
+    log(
+      this.store,
+      session,
+      "account.deletion_completed",
+      `Account deletion for ${request.fullName} marked done.`,
+      "profile",
+      request.userId,
+    );
+    await persistMeta(this.store);
+    return { ...request };
   }
 
   async createAgency(input: CreateAgencyInput): Promise<CreateAgencyResult> {
