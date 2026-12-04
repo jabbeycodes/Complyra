@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { FileText, UserPlus } from "lucide-react";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { useData } from "../data/DataProvider";
+import { CHART_DOCUMENT_MAX_BYTES, CHART_DOCUMENT_MAX_LABEL, CHART_DOCUMENT_TOO_LARGE } from "../data/documentLimits";
 import { centralTodayIso } from "../data/menuRecords";
 import { canEditIndividualPhoto, photoConsentGate } from "../data/individualPhotos";
 import { useOperatingRules } from "./employeeHub/useOvertimeLines";
@@ -286,7 +287,7 @@ export default function AddIndividualForm({
           <label className="upload-zone">
             <FileText size={22} />
             <strong>{file ? file.name : "Choose the PCSP PDF"}</strong>
-            <span>PDF up to 10 MB · fictional files only in this preview</span>
+            <span>PDF up to {CHART_DOCUMENT_MAX_LABEL} · fictional files only in this preview</span>
             <input
               aria-label="Choose PCSP PDF"
               type="file"
@@ -296,9 +297,9 @@ export default function AddIndividualForm({
                 if (!chosen) return;
                 if (
                   !chosen.name.toLowerCase().endsWith(".pdf") ||
-                  chosen.size > 10 * 1024 * 1024
+                  chosen.size > CHART_DOCUMENT_MAX_BYTES
                 ) {
-                  setError("Choose a PDF smaller than 10 MB.");
+                  setError(CHART_DOCUMENT_TOO_LARGE);
                   setFile(null);
                   e.target.value = "";
                   return;

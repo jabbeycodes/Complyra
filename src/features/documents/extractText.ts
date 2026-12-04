@@ -15,8 +15,12 @@
 /** Hard cap on bytes accepted for upload (also enforced server-side). */
 export const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
 
-/** Hard cap on characters forwarded to the AI model. */
-export const MAX_EXTRACT_CHARS = 200_000;
+/**
+ * Hard cap on characters forwarded to the AI model. It equals the
+ * extract-pcsp function's own cap (MAX_DOC_CHARS), so the "only the first N
+ * characters were sent" notice is accurate.
+ */
+export const MAX_EXTRACT_CHARS = 120_000;
 
 export type DocumentKind = "pdf" | "docx";
 

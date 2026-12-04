@@ -246,7 +246,7 @@ test("latest SQL RPC and extract-pcsp verify require platform admin", () => {
   );
   assert.ok(edge.includes("platform_admin"));
   assert.ok(
-    edge.includes("Only the Complyrer operator can verify the AI service account."),
+    edge.includes("Only the Complyrer operator can check the AI connection."),
   );
   assert.ok(!edge.includes('r.permissions?.["roles.manage"]'));
 });
