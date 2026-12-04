@@ -16,3 +16,14 @@
 @media (max-width: 640px) {
   .settings-section .settings-row { flex-direction: column; align-items: stretch; gap: 12px; }
 }
+
+#settings-hr .settings-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+#settings-hr .settings-row :is(strong, small) {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
