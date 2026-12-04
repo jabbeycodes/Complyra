@@ -430,7 +430,7 @@ test("edgeErrorFromBody maps reauth_required to the password-sheet error", () =>
   assert.match(other.message, /house managers/);
 });
 
-test("hosted checklist: identity routes to the legacy checklist rules and signature columns", () => {
+test("hosted checklist: identity routes to the legacy checklist rules and update", () => {
   const id = "38f9e154-4454-49bd-9301-820b4f5ec066";
   assert.equal(legacyTrainingDocId(id), `checklist:${id}`);
 
@@ -452,19 +452,14 @@ test("hosted checklist: identity routes to the legacy checklist rules and signat
   assert.match(check, /caller\s+\.from\("training_checklists"\)/);
   assert.match(check, /\.eq\("id", checklistId\)\s+\.eq\("agency_id", agencyId\)/);
   assert.match(check, /signatureKind !== "signature"/);
-  assert.match(check, /user\.id !== checklist\.staff_user_id/);
-  assert.match(check, /!checklist\.items\.length/);
-  assert.match(check, /checklist\.items\.every\(\(line\) => Boolean\(line\?\.initialedAt\)\)/);
-  assert.match(check, /hasRole\(agencyId, HM_ROLE_KEYS\)/);
-  assert.match(check, /user\.id === checklist\.staff_user_id/);
-  assert.match(check, /!checklist\.staff_signed_at/);
+  assert.match(check, /checkLegacyChecklistSigning\(\s*checklist,\s*staff,\s*user\.id,\s*!staff && await hasRole\(agencyId, HM_ROLE_KEYS\),\s*imagePath,\s*\)/);
+  assert.match(check, /if \(rejection\) return fail\(rejection\.message, rejection\.status, rejection\.code\)/);
 
   const transition = edge.slice(
     edge.indexOf("async function applyDomainTransition("),
     edge.indexOf("async function checkDomainRules("),
   );
-  assert.match(transition, /staff_signature_name: fullName,\s+staff_signature_mark: adopted\.signature_path,\s+staff_signed_at: now/);
-  assert.match(transition, /hm_signature_name: fullName,\s+hm_signature_mark: adopted\.signature_path,\s+hm_signed_at: now/);
+  assert.match(transition, /const patch = trainingSignaturePatch\(fieldName, fullName, adopted\.signature_path, now\)/);
   assert.match(transition, /if \(legacyChecklist\)[\s\S]*?\.from\("training_checklists"\)\s+\.update\(patch\)/);
   assert.match(transition, /\.eq\("updated_at", legacyChecklist\.updated_at\)/);
 });

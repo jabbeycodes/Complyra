@@ -6,6 +6,11 @@ import {
   type TrainingLineRow,
   type TrainingSignoffRow,
 } from "./trainingLines.ts";
+import {
+  checkLegacyChecklistSigning,
+  trainingSignaturePatch,
+  type LegacyTrainingChecklist,
+} from "./legacyTrainingChecklist.ts";
 
 /**
  * apply-signature — the server-side authority for the e-signature ceremony.
@@ -695,18 +700,7 @@ Deno.serve(async (req) => {
     if (documentType === "training_checklist") {
       if (fieldName === "staff_sign" || fieldName === "hm_countersign") {
         const fullName = await signerFullName();
-        const patch =
-          fieldName === "staff_sign"
-            ? {
-                staff_signature_name: fullName,
-                staff_signature_mark: adopted.signature_path,
-                staff_signed_at: now,
-              }
-            : {
-                hm_signature_name: fullName,
-                hm_signature_mark: adopted.signature_path,
-                hm_signed_at: now,
-              };
+        const patch = trainingSignaturePatch(fieldName, fullName, adopted.signature_path, now);
         if (legacyChecklist) {
           const signedAt = fieldName === "staff_sign"
             ? legacyChecklist.staff_signed_at
@@ -997,17 +991,6 @@ Deno.serve(async (req) => {
     return fail("Unknown signature field.", 400);
   }
 
-  type LegacyTrainingChecklist = {
-    id: string;
-    staff_user_id: string;
-    items: Array<{ initialedAt?: string } | null>;
-    staff_signed_at: string | null;
-    staff_signature_mark: string | null;
-    hm_signed_at: string | null;
-    hm_signature_mark: string | null;
-    updated_at: string;
-  };
-
   async function checkLegacyTrainingChecklist(checklistId: string): Promise<Response | null> {
     if (!UUID_RE.test(checklistId)) return fail("Unknown document.", 400);
     const staff = fieldName === "staff_sign";
@@ -1030,37 +1013,14 @@ Deno.serve(async (req) => {
     const checklist = data as LegacyTrainingChecklist | null;
     if (!checklist) return fail("Training checklist not found.", 404);
 
-    if (staff) {
-      if (user.id !== checklist.staff_user_id) {
-        return fail("Staff must sign their own training sheet.", 403, "not_line_owner");
-      }
-      if (!Array.isArray(checklist.items) || !checklist.items.length ||
-          !checklist.items.every((line) => Boolean(line?.initialedAt))) {
-        return fail("Check off every training item before you sign.", 409, "lines_open");
-      }
-    } else {
-      if (!(await hasRole(agencyId, HM_ROLE_KEYS))) {
-        return fail("Only a house manager can counter-sign training.", 403, "not_hm");
-      }
-      if (user.id === checklist.staff_user_id) {
-        return fail("You can't countersign your own checklist.", 403, "self_countersign");
-      }
-      if (!checklist.staff_signed_at) {
-        return fail("Staff must sign this sheet before the house manager.", 409, "staff_first");
-      }
-    }
-
-    const signedAt = staff ? checklist.staff_signed_at : checklist.hm_signed_at;
-    const mark = staff ? checklist.staff_signature_mark : checklist.hm_signature_mark;
-    // Only the signer whose adopted mark is already on the row can retry a
-    // failed event insert. The unique event constraint handles completed stamps.
-    if (signedAt && mark !== imagePath) {
-      return fail(
-        staff ? "This sheet is already signed by staff." : "House manager already signed.",
-        409,
-        "already_signed",
-      );
-    }
+    const rejection = checkLegacyChecklistSigning(
+      checklist,
+      staff,
+      user.id,
+      !staff && await hasRole(agencyId, HM_ROLE_KEYS),
+      imagePath,
+    );
+    if (rejection) return fail(rejection.message, rejection.status, rejection.code);
     legacyChecklist = checklist;
     return null;
   }
