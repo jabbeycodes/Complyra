@@ -1922,8 +1922,8 @@ export interface ComplyraApi {
   }): Promise<QaAuditSchedule>;
   /** Program-site ranking by latest QA score, with trend tie-breaks. */
   getQaSiteRanking(): Promise<QaRankedSite[]>;
-  /** Finalized audits for one site, newest first. */
-  getQaSiteHistory(siteId: string): Promise<QaAudit[]>;
+  /** Audits for one site, newest first. Defaults to finalized audits only. */
+  getQaSiteHistory(siteId: string, includeOpen?: boolean): Promise<QaAudit[]>;
   /** Queue due/overdue schedule reminders once per day (qa.schedule). */
   sweepQaScheduleReminders(today?: string): Promise<number>;
   /* ------------------------------------------------------------------ */
@@ -16708,7 +16708,7 @@ export class LocalApi implements ComplyraApi {
     return rankQaSites(inputs);
   }
 
-  async getQaSiteHistory(siteId: string): Promise<QaAudit[]> {
+  async getQaSiteHistory(siteId: string, includeOpen = false): Promise<QaAudit[]> {
     const session = assertSession(this.store);
     assertCan(session, "audit.read");
     this.assertQaSite(session, siteId);
@@ -16718,7 +16718,7 @@ export class LocalApi implements ComplyraApi {
         (a) =>
           a.agencyId === session.agencyId &&
           a.siteId === siteId &&
-          a.status === "finalized",
+          (includeOpen || a.status === "finalized"),
       )
       .sort((a, b) => b.year - a.year || b.quarter - a.quarter);
   }

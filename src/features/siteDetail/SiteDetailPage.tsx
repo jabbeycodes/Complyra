@@ -76,6 +76,7 @@ import {
   MAX_INDIVIDUAL_HIGHLIGHTS,
 } from "./individualHighlights";
 import { siteOperationalDue } from "./siteOperationalDue";
+import { latestSiteQaReviews, siteQaProgress } from "./siteQaSummary";
 import SiteDrillsSchedule from "./SiteDrillsSchedule";
 import GerTab from "../ger/GerTab";
 import SiteQaReview from "../qa/SiteQaReview";
@@ -184,6 +185,8 @@ export default function SiteDetailPage({
 
   const [qaReviews, setQaReviews] = useState<QaAudit[] | null>(null);
   const [qaError, setQaError] = useState(false);
+  const [qaProgress, setQaProgress] = useState("");
+  const [qaVersion, setQaVersion] = useState(0);
   const [overviewError, setOverviewError] = useState("");
   const [checklists, setChecklists] = useState<HmWeeklyChecklist[] | null>(null);
   const [delegations, setDelegations] = useState<SiteDelegationActivation[] | null>(null);
@@ -353,15 +356,15 @@ export default function SiteDetailPage({
   );
 
   const showSafety = canSeeSiteChecklists(session);
-  const showQa = !!session && pageVisible(session, "QA Review");
+  const showQa = !!session && (
+    can(session, "audit.read") || can(session, "qa.audit") || can(session, "audit.export")
+  );
   useEffect(() => {
     if (!hasAccess) return;
     let current = true;
     setDueItems(null);
     setDueItemsError("");
     setOverviewError("");
-    setQaReviews(null);
-    setQaError(false);
     setChecklists(null);
     setTabError((prev) => ({ ...prev, checklists: undefined }));
     void api.getSiteDueItems(siteId).then(
@@ -379,14 +382,31 @@ export default function SiteDetailPage({
         },
       );
     }
-    if (showQa) {
-      void api.listQaAudits({ siteId }).then(
-        (rows) => { if (current) setQaReviews(rows); },
-        () => { if (current) setQaError(true); },
-      );
-    }
     return () => { current = false; };
-  }, [api, hasAccess, showSafety, showQa, siteId, workspace]);
+  }, [api, hasAccess, showSafety, siteId, workspace]);
+
+  useEffect(() => {
+    setQaReviews(null);
+    setQaError(false);
+    setQaProgress("");
+    if (!hasAccess || !showQa) return;
+    let current = true;
+    void api.getQaSiteHistory(siteId, true).then(
+      (rows) => {
+        if (!current) return;
+        setQaReviews(rows);
+        const { open } = latestSiteQaReviews(rows);
+        if (open?.status === "in_progress") {
+          void api.getQaAuditItems(open.id).then(
+            (items) => { if (current) setQaProgress(siteQaProgress(items)); },
+            () => { if (current) setQaProgress("In progress · Progress unavailable"); },
+          );
+        }
+      },
+      () => { if (current) setQaError(true); },
+    );
+    return () => { current = false; };
+  }, [api, hasAccess, showQa, siteId, workspace, qaVersion]);
 
   useEffect(() => {
     if (hasAccess && activeTab !== "overview" && activeTab !== "checklists") void loadTab(activeTab, month);
@@ -412,8 +432,7 @@ export default function SiteDetailPage({
     );
   }
 
-  const latestQa = qaReviews?.find((review) => review.status === "finalized") ?? null;
-  const openQa = qaReviews?.find((review) => review.status !== "finalized");
+  const { open: openQa, finalized: latestQa } = latestSiteQaReviews(showQa ? qaReviews ?? [] : []);
   const operationalDue = siteOperationalDue({
     siteId,
     today: todayIso(),
@@ -421,7 +440,7 @@ export default function SiteDetailPage({
     monthly: workspace.monthly,
     deadlines: workspace.monthlyDue,
     checklists: checklists ?? [],
-    audits: qaReviews ?? [],
+    audits: showQa ? qaReviews ?? [] : [],
     showSafety,
     showDrills: canSeeSiteDrills(session),
   });
@@ -429,6 +448,9 @@ export default function SiteDetailPage({
   const loadingDue = (!dueItems && !dueItemsError) || (showSafety && checklists === null) || (showQa && qaReviews === null && !qaError);
   const latestQaScore = latestQa?.score ?? null;
   const latestQaPct = latestQaScore?.pct;
+  const heroQaStatus = openQa
+    ? openQa.status === "in_progress" ? qaProgress || "In progress" : "Draft"
+    : latestQaPct ?? (qaError ? "Unavailable" : qaReviews ? "None" : "Loading…");
   const siteRequirements = [
     ...(workspace.requirements ?? []).filter((r) => r.site === siteName),
     ...(consentScore.kind === "ready"
@@ -629,7 +651,7 @@ export default function SiteDetailPage({
             </div>
             {showQa && (
               <div className="site-hero-stat">
-                <strong>{openQa ? (openQa.status === "in_progress" ? "In progress" : "Draft") : latestQaPct ?? (qaError ? "Unavailable" : qaReviews ? "None" : "Loading…")}</strong>
+                <strong>{heroQaStatus}</strong>
                 <span>{openQa ? `QA review · ${auditPeriodLabel(openQa)}` : latestQa ? `QA score · ${auditPeriodLabel(latestQa)}` : "QA review"}</span>
               </div>
             )}
@@ -988,7 +1010,11 @@ export default function SiteDetailPage({
           <div className="panel">
             <h2>QA Review</h2>
             <div className="site-qa-body">
-              <SiteQaReview siteId={siteId} siteName={site.name} />
+              <SiteQaReview
+                siteId={siteId}
+                siteName={site.name}
+                onReviewUpdated={() => setQaVersion((version) => version + 1)}
+              />
             </div>
           </div>
         )}

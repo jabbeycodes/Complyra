@@ -97,3 +97,23 @@ test("Individual chart carries the alone-time editor and MAR check-off", async (
   await expect(mar).not.toContainText("Lorazepam"); // PRN never appears
   await mar.screenshot({ path: shotPath("ellis-chart-mar.png") });
 });
+
+test("Site Overview shows the latest in-progress QA review with its decided count", async ({ page }) => {
+  await signIn(page);
+  const sidebar = page.locator(".sidebar");
+  await sidebar.getByRole("button", { name: "QA Review", exact: true }).click();
+  const newReview = page.locator(".qa-new-audit");
+  await newReview.getByRole("combobox").first().selectOption({ label: "Cedar House" });
+  await newReview.getByLabel("Year").fill("2027");
+  await page.getByRole("button", { name: "Start review", exact: true }).click();
+  await page.getByRole("button", { name: /Home environment/ }).click();
+  const yes = page.locator(".qa-item:not(.qa-item--locked)").first().getByRole("button", { name: "Yes", exact: true });
+  await yes.click();
+  await expect(yes).toHaveAttribute("aria-pressed", "true");
+
+  await sidebar.getByRole("button", { name: "Sites & programs", exact: true }).click();
+  await page.locator(".location-card", { hasText: "Cedar" }).first().click();
+  const qaStat = page.locator(".site-hero-stat").filter({ hasText: "QA review" });
+  await expect(qaStat.locator("strong")).toHaveText(/^In progress · [1-9]\d* of \d+ decided$/);
+  await expect(qaStat).toContainText("2027");
+});
