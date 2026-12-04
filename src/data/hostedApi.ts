@@ -96,7 +96,7 @@ import {
 import { generateTempPassword } from "./agencyCode";
 import { canAccessSite, isAgencyWideViewer } from "./dashboard";
 import { trainingRosterEntries } from "./trainingRosterScope";
-import { portraitSrc } from "./personPortrait";
+import type { IndividualPhoto } from "./individualPhotos";
 import {
   assertCalendarDate,
   canActAtSite,
@@ -649,6 +649,9 @@ import { mapReadinessSources, type ReadinessSources } from "./readinessEvidence"
 const BUCKET = "agency-documents";
 const CHART_BUCKET = "care-plan-docs";
 const ASSETS_BUCKET = "agency-assets";
+const PHOTOS_BUCKET = "individual-photos";
+/** Long enough for a shift; a reload signs new links. */
+const PHOTO_LINK_SECONDS = 8 * 60 * 60;
 
 function throwIf(error: { message: string } | null | undefined, fallback: string) {
   if (error) throw new Error(error.message || fallback);
@@ -3371,7 +3374,10 @@ export class HostedApi implements ComplyraApi {
         ),
       ),
     );
-    const logoUrl = await this.hostedLogoDataUrl(agencyId);
+    const [logoUrl, photos] = await Promise.all([
+      this.hostedLogoDataUrl(agencyId),
+      this.currentPhotos(agencyId),
+    ]);
 
     // Pass 3 (simulation Phase D): the session user's own active
     // assignment site ids — site assignments directly, plus the site of
@@ -3424,7 +3430,8 @@ export class HostedApi implements ComplyraApi {
             .join(""),
           color: colors[i % 4],
           profile: individualProfiles.get(person.id) ?? null,
-          photoUrl: person.photoUrl || portraitSrc(person.fullName),
+          photoUrl: photos.get(person.id)?.url ?? null,
+          photoTakenOn: photos.get(person.id)?.takenOn ?? null,
         };
       }),
       staff: memberships.map((membership) => {
@@ -6855,6 +6862,74 @@ export class HostedApi implements ComplyraApi {
       "agency",
       session.agencyId,
     );
+  }
+
+  /** Current photos as short-lived links. Without them the app shows initials. */
+  private async currentPhotos(agencyId: string) {
+    const found = new Map<string, { url: string; takenOn: string }>();
+    const { data: rows, error } = await this.client
+      .from("individual_photos")
+      .select("individual_id, storage_path, taken_on")
+      .eq("agency_id", agencyId)
+      .is("ended_at", null);
+    if (error || !rows?.length) return found;
+    const { data: links } = await this.client.storage
+      .from(PHOTOS_BUCKET)
+      .createSignedUrls(rows.map((row) => row.storage_path as string), PHOTO_LINK_SECONDS);
+    const urlByPath = new Map((links ?? []).map((link) => [link.path, link.signedUrl]));
+    for (const row of rows) {
+      const url = urlByPath.get(row.storage_path as string);
+      if (url) found.set(row.individual_id as string, { url, takenOn: row.taken_on as string });
+    }
+    return found;
+  }
+
+  async listIndividualPhotos(individualId: string): Promise<IndividualPhoto[]> {
+    const session = await this.requireSession();
+    const { data, error } = await this.client
+      .from("individual_photos")
+      .select("*")
+      .eq("agency_id", session.agencyId)
+      .eq("individual_id", individualId)
+      .order("created_at", { ascending: false });
+    throwIf(error, "Could not load the photo record.");
+    return (data ?? []).map((row) => ({
+      id: row.id as string,
+      agencyId: row.agency_id as string,
+      individualId: row.individual_id as string,
+      storagePath: row.storage_path as string,
+      takenOn: row.taken_on as string,
+      uploadedByName: row.uploaded_by_name as string,
+      createdAt: row.created_at as string,
+      endedAt: row.ended_at as string | null,
+      endedByName: row.ended_by_name as string | null,
+      endReason: row.end_reason as string | null,
+    }));
+  }
+
+  async addIndividualPhoto(individualId: string, photo: Blob, takenOn: string) {
+    const session = await this.requireSession();
+    assertCalendarDate(takenOn, "Enter the date the photo was taken.");
+    const id = crypto.randomUUID();
+    const { error: uploadError } = await this.client.storage
+      .from(PHOTOS_BUCKET)
+      .upload(`${session.agencyId}/${individualId}/${id}.jpg`, photo, { contentType: "image/jpeg" });
+    throwIf(uploadError, "Could not upload the photo.");
+    const { error } = await this.client.rpc("add_individual_photo", {
+      p_photo_id: id,
+      p_individual_id: individualId,
+      p_taken_on: takenOn,
+    });
+    throwIf(error, "Could not save the photo.");
+  }
+
+  async removeIndividualPhoto(photoId: string, reason: string) {
+    await this.requireSession();
+    const { error } = await this.client.rpc("remove_individual_photo", {
+      p_photo_id: photoId,
+      p_reason: reason,
+    });
+    throwIf(error, "Could not remove the photo.");
   }
 
   async removeAgencyLogo() {
@@ -16732,10 +16807,6 @@ function mapIndividual(row: Record<string, unknown>): IndividualRecord {
     siteId: row.site_id as string,
     fullName: row.full_name as string,
     dateOfBirth: String(row.date_of_birth).slice(0, 10),
-    photoUrl:
-      typeof row.photo_url === "string" && row.photo_url
-        ? row.photo_url
-        : null,
   };
 }
 

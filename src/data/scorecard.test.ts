@@ -73,7 +73,7 @@ test('hosted workspace rejects null scorecard and propagates the scoped aggregat
   const calls:unknown[]=[];
   const client={
     from:()=>{
-      const q:any={select:()=>q,eq:()=>q,order:()=>q,limit:()=>q,maybeSingle:async()=>({data:null,error:null}),then:(ok:any,bad:any)=>Promise.resolve({data:[],error:null}).then(ok,bad)};
+      const q:any={select:()=>q,eq:()=>q,is:()=>q,order:()=>q,limit:()=>q,maybeSingle:async()=>({data:null,error:null}),then:(ok:any,bad:any)=>Promise.resolve({data:[],error:null}).then(ok,bad)};
       return q;
     },
     rpc:async(name:string,args:unknown)=>{calls.push([name,args]);return {data:aggregate,error:null};},

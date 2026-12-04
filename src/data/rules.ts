@@ -8,6 +8,7 @@
  */
 
 import { DEFAULT_READINESS_SETTINGS, type ReadinessSettings } from "./readinessEvidence";
+import type { PhotoConsentMode, PhotoEditors } from "./individualPhotos";
 
 export type RuleValueType = "number" | "boolean" | "enum" | "number_list";
 export type RuleLock = "operator" | "agency";
@@ -63,6 +64,9 @@ const def = (d: Omit<RuleDefinition, "siteAdjustable"> & { siteAdjustable?: bool
 
 export const RULE_CATALOG: RuleDefinition[] = [
   def({ key: "documentation.note_grace_minutes", category: "documentation", label: "Note grace after shift end", help: "A missing Shift note is counted this many minutes after that person's shift ends.", valueType: "number", unit: "minutes", platformDefault: 5, min: 0, max: 240, defaultLock: "operator", sortOrder: 10 }),
+  def({ key: "documentation.photo_editors", category: "documentation", label: "Who can add or change an Individual's photo", help: "Managers are administrators, program managers and house managers. Staff can only change photos of Individuals they can open.", valueType: "enum", unit: "", platformDefault: "managers_and_nurses", allowedValues: ["managers", "managers_and_nurses", "all_care_staff"], defaultLock: "agency", sortOrder: 20 }),
+  def({ key: "documentation.photo_consent", category: "documentation", label: "Photograph consent for profile photos", help: "Off: not checked. Reminder: staff are told when consent is not on file. Required: no photo without it. A recorded No blocks a photo unless this is off.", valueType: "enum", unit: "", platformDefault: "reminder", allowedValues: ["off", "reminder", "required"], defaultLock: "agency", sortOrder: 30 }),
+  def({ key: "documentation.photo_refresh_months", category: "documentation", label: "Ask for a new photo after", help: "Months since the photo was taken. 0 turns this off.", valueType: "number", unit: "months", platformDefault: 0, min: 0, max: 60, defaultLock: "agency", sortOrder: 40 }),
   def({ key: "medication.window_before_minutes", category: "medication", label: "MAR window before the dose time", help: "A dose may be given this early.", valueType: "number", unit: "minutes", platformDefault: 60, min: 0, max: 180, defaultLock: "operator", sortOrder: 10 }),
   def({ key: "medication.window_after_minutes", category: "medication", label: "MAR window after the dose time", help: "A dose given within this is on time.", valueType: "number", unit: "minutes", platformDefault: 60, min: 0, max: 180, defaultLock: "operator", sortOrder: 20 }),
   def({ key: "medication.block_early_recording", category: "medication", label: "Block recording before the window", help: "Recording a dose earlier than the window is blocked.", valueType: "boolean", unit: "", platformDefault: true, defaultLock: "operator", sortOrder: 30 }),
@@ -273,6 +277,11 @@ export interface OperatingRules {
   consultationRequireFindings: boolean;
   /** When Audit Me scores the DMH checks, and how it treats gaps. */
   readiness: ReadinessSettings;
+  /** Roles that may add or change an Individual's profile photo. */
+  photoEditors: PhotoEditors;
+  photoConsent: PhotoConsentMode;
+  /** Months after which a new profile photo is asked for; 0 is off. */
+  photoRefreshMonths: number;
 }
 
 export const DEFAULT_OPERATING_RULES: OperatingRules = {
@@ -302,6 +311,9 @@ export const DEFAULT_OPERATING_RULES: OperatingRules = {
   consultationSignature: "drawn",
   consultationRequireFindings: true,
   readiness: DEFAULT_READINESS_SETTINGS,
+  photoEditors: "managers_and_nurses",
+  photoConsent: "reminder",
+  photoRefreshMonths: 0,
 };
 
 function ruleNumber(effective: EffectiveRule[] | null | undefined, key: string, fallback: number): number {
@@ -326,10 +338,20 @@ function ruleNumberList(effective: EffectiveRule[] | null | undefined, key: stri
   return value;
 }
 
+/** An enum setting, or the fallback when the saved value is not one of its choices. */
+function ruleChoice<T extends string>(effective: EffectiveRule[] | null | undefined, key: string, fallback: T): T {
+  const value = effective?.find((row) => row.key === key)?.value;
+  const allowed = RULE_BY_KEY.get(key)?.allowedValues ?? [];
+  return typeof value === "string" && allowed.includes(value) ? (value as T) : fallback;
+}
+
 /** Clinical and documentation settings from effective rules. */
 export function operatingRulesFrom(effective: EffectiveRule[] | null | undefined): OperatingRules {
   const defaults = DEFAULT_OPERATING_RULES;
   return {
+    photoEditors: ruleChoice(effective, "documentation.photo_editors", defaults.photoEditors),
+    photoConsent: ruleChoice(effective, "documentation.photo_consent", defaults.photoConsent),
+    photoRefreshMonths: ruleNumber(effective, "documentation.photo_refresh_months", defaults.photoRefreshMonths),
     noteGraceMinutes: ruleNumber(effective, "documentation.note_grace_minutes", defaults.noteGraceMinutes),
     medWindowBeforeMinutes: ruleNumber(effective, "medication.window_before_minutes", defaults.medWindowBeforeMinutes),
     medWindowAfterMinutes: ruleNumber(effective, "medication.window_after_minutes", defaults.medWindowAfterMinutes),

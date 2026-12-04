@@ -1,6 +1,6 @@
 import { buildConsentPacketPdf } from '../pdf/consentPacketPdf';
 import { PACKET_ITEMS, PACKET_COPY_VERSION, HEALTH_SCOPE, newPacketToken, tokenHash, assertPacketDates, assertPacketTypes, validatePacketSubmission, packetSignerDate, packetFile, packetOutstanding, type ConsentPacket, type PacketCreateInput, type PacketPublicView, type PacketEvidence, type PacketChoices, type PacketSignature } from './consentPackets';
-import { DEFAULT_CONSENT_TYPES, assertSingleConsentActivation, consentDraftFields, assertConsentRole, canConfigureConsentTypes, canManageConsents, consentAlertEntityIds, consentAlertPairs, consentAlerts, consentStatus, isConsentInForce, isStaleConsentNotification, validateConsentDraft, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
+import { DEFAULT_CONSENT_TYPES, consentOnFile, assertSingleConsentActivation, consentDraftFields, assertConsentRole, canConfigureConsentTypes, canManageConsents, consentAlertEntityIds, consentAlertPairs, consentAlerts, consentStatus, isConsentInForce, isStaleConsentNotification, validateConsentDraft, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, rightsPacketAlerts, rightsTrackingFor, validateRightsCompletion, validateRightsPacketStart, type RightsPacket, type RightsPacketCompletion } from "./rightsPackets";
 import { emptyCareData, canViewCare, canViewScreening, canManageCare, canApproveCare, canAcknowledgeCare, validateCareDraft, validateScreening, overdueCare, screeningStatus, type CareAction, type CareScreeningData } from "./careScreening";
 import { recheckQaItemForScoring } from "./qaAudit";
@@ -50,7 +50,7 @@ import {
   evergreenDemoLogoDataUrl,
   validateLogoFile,
 } from "./branding";
-import { portraitSrc } from "./personPortrait";
+import { canEditIndividualPhoto, PHOTOGRAPH_CONSENT_TYPE, photoConsentGate, type IndividualPhoto, type PhotographConsent } from "./individualPhotos";
 import { metrics } from "../domain";
 import {
   appointmentChangeDetail,
@@ -1226,6 +1226,11 @@ export interface ComplyraApi {
   downloadPreSurveyPdf(siteId: string): Promise<{ blob: Blob; name: string }>;
   uploadAgencyLogo(file: File): Promise<void>;
   removeAgencyLogo(): Promise<void>;
+  /** The current profile photo and the record of earlier ones, newest first. */
+  listIndividualPhotos(individualId: string): Promise<IndividualPhoto[]>;
+  /** Make `photo` (a square JPEG) the Individual's current profile photo. */
+  addIndividualPhoto(individualId: string, photo: Blob, takenOn: string): Promise<void>;
+  removeIndividualPhoto(photoId: string, reason: string): Promise<void>;
   resetWorkspace(): Promise<void>;
   createSite(input: {
     name: string;
@@ -2078,6 +2083,7 @@ export interface WorkspaceView {
     color: string;
     profile: IndividualProfile | null;
     photoUrl?: string | null;
+    photoTakenOn?: string | null;
   }[];
   staff: {
     id: string;
@@ -3530,7 +3536,8 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
           .join(""),
         color: colors[i % 4],
         profile: normalizeProfile(person, person.profile),
-        photoUrl: person.photoUrl || portraitSrc(person.fullName),
+        photoUrl: null,
+        photoTakenOn: null,
       };
     }),
     staff: memberships.map((membership) => {
@@ -5168,6 +5175,13 @@ export class LocalApi implements ComplyraApi {
     view.branding = {
       logoUrl: await logoDataUrlFor(this.store, session.agencyId),
     };
+    for (const photo of this.store.db.individualPhotos ?? []) {
+      const person = photo.endedAt ? undefined : view.individuals.find((row) => row.id === photo.individualId);
+      const blob = person && (await readStoredFile(this.store, photo.storagePath));
+      if (!person || !blob) continue;
+      person.photoUrl = await blobToDataUrl(blob);
+      person.photoTakenOn = photo.takenOn;
+    }
     return view;
   }
 
@@ -8971,6 +8985,69 @@ export class LocalApi implements ComplyraApi {
     agency.logoPath = path;
     log(this.store, session, "agency.logo_updated", `Logo uploaded for ${agency.name}`, "agency", agency.id);
     await persistMeta(this.store);
+  }
+
+  async listIndividualPhotos(individualId: string) {
+    const session = assertSession(this.store);
+    accessibleIndividual(this.store, session, individualId);
+    return (this.store.db.individualPhotos ?? [])
+      .filter((row) => row.individualId === individualId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async addIndividualPhoto(individualId: string, photo: Blob, takenOn: string) {
+    const session = assertSession(this.store);
+    const person = accessibleIndividual(this.store, session, individualId);
+    const rules = this.agencyOperatingRules();
+    if (!canEditIndividualPhoto(session.roleKey, rules.photoEditors)) {
+      throw new Error("You do not have permission to change this photo.");
+    }
+    const gate = photoConsentGate(rules.photoConsent, this.photographConsent(person.id));
+    if (!gate.allowed) throw new Error(gate.message);
+    assertCalendarDate(takenOn, "Enter the date the photo was taken.");
+    if (takenOn > centralTodayIso()) throw new Error("The photo date cannot be in the future.");
+    const id = crypto.randomUUID();
+    const storagePath = `${session.agencyId}/${person.id}/${id}.jpg`;
+    this.store.files.set(storagePath, { mime: "image/jpeg", bytes: await photo.arrayBuffer() });
+    await persistFile(storagePath, new File([photo], `${id}.jpg`, { type: "image/jpeg" }));
+    const now = new Date().toISOString();
+    this.endCurrentPhoto(person.id, session.fullName, "Replaced by a newer photo", now);
+    (this.store.db.individualPhotos ??= []).push({
+      id, agencyId: session.agencyId, individualId: person.id, storagePath, takenOn,
+      uploadedByName: session.fullName, createdAt: now, endedAt: null, endedByName: null, endReason: null,
+    });
+    log(this.store, session, "individual.photo_added", `Profile photo added for ${person.fullName}, taken ${takenOn}`, "individual", person.id);
+    await persistMeta(this.store);
+  }
+
+  async removeIndividualPhoto(photoId: string, reason: string) {
+    const session = assertSession(this.store);
+    const row = this.store.db.individualPhotos?.find((photo) => photo.id === photoId && !photo.endedAt);
+    if (!row) throw new Error("You do not have permission to change this photo.");
+    const person = accessibleIndividual(this.store, session, row.individualId);
+    if (!canEditIndividualPhoto(session.roleKey, this.agencyOperatingRules().photoEditors)) {
+      throw new Error("You do not have permission to change this photo.");
+    }
+    if (!reason.trim()) throw new Error("Say why the photo is being removed.");
+    this.endCurrentPhoto(person.id, session.fullName, reason.trim().slice(0, 300), new Date().toISOString());
+    log(this.store, session, "individual.photo_removed", `Profile photo removed for ${person.fullName}: ${reason.trim()}`, "individual", person.id);
+    await persistMeta(this.store);
+  }
+
+  private endCurrentPhoto(individualId: string, byName: string, reason: string, at: string) {
+    for (const row of this.store.db.individualPhotos ?? []) {
+      if (row.individualId !== individualId || row.endedAt) continue;
+      Object.assign(row, { endedAt: at, endedByName: byName, endReason: reason });
+    }
+  }
+
+  private photographConsent(individualId: string): PhotographConsent {
+    const { consents: records = [], consentRevocations: revocations = [] } = this.store.db;
+    const { row, status } = consentOnFile(
+      { types: [], individuals: [], records, revocations }, individualId, PHOTOGRAPH_CONSENT_TYPE,
+    );
+    if (!row || !isConsentInForce(status)) return "missing";
+    return status === "Declined" ? "declined" : "given";
   }
 
   async removeAgencyLogo() {
