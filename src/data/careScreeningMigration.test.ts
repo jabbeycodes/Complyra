@@ -27,6 +27,6 @@ test('scheduled reminder sweep targets current home staff and agency Program Man
   assert.match(sweep, /on conflict\(agency_id,dedupe_key\) do nothing/);
   assert.match(sweep, /auth.role\(\)='service_role' or private.has_agency/);
   assert.match(sweep, /s.completed_on is null/);
-  const edge = readFileSync('supabase/functions/sweep-operating-reminders/index.ts', 'utf8');
+  const edge = readFileSync('supabase/functions/sweep-operating-reminders/sweep.ts', 'utf8');
   assert.match(edge, /rpc\("sweep_care_screening"/);
 });
