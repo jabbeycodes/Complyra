@@ -4,7 +4,7 @@ set local search_path = public, extensions;
 select plan(12);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
--- In-app account deletion requests (20261204150000): any member can ask for
+-- In-app account deletion requests (20261204190000): any member can ask for
 -- their own account to be deleted, sees only their own request, cannot write
 -- the table directly, and only the Complyrer operator lists and finishes them.
 
