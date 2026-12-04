@@ -40,11 +40,12 @@ export default function InactivityGuard({
     onSignOut();
   }, [onSignOut]);
 
-  // A sleeping phone or tab pauses the timer below, so activity must not
-  // restart a clock that already ran out.
+  // In the phone app a sleeping phone pauses the timer below, so activity
+  // must not restart a clock that already ran out. The website keeps its
+  // timer-only behaviour.
   const touch = useCallback(() => {
     const now = Date.now();
-    if (inactivityPhase(lastActivityRef.current, now) === "expired") {
+    if (isNativeApp() && inactivityPhase(lastActivityRef.current, now) === "expired") {
       expire();
       return;
     }
