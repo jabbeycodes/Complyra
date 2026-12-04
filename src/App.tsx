@@ -1804,8 +1804,14 @@ export default function App() {
                                 )}
                               </ul>
                             )}
+                            {p.onboardingReadiness !== undefined && (
+                              <div className="person-card-progress">
+                                <span>Onboarding readiness</span>
+                                <strong>{p.onboardingReadiness}%</strong>
+                              </div>
+                            )}
                             <div className="person-card-progress">
-                              <span>Compliance readiness</span>
+                              <span>{consentScore.kind === "excluded" ? "Requirement compliance" : "Requirements and consents"}</span>
                               <strong>
                                 {consentUnknown ? "—" : `${pm.score}%`}
                               </strong>
@@ -3506,10 +3512,11 @@ function CreateForm({
   staff,
   sites,
   preferredSiteName,
+  plans,
 }: {
   upload: boolean;
   onClose: () => void;
-  individuals: { id: string; name: string; site: string; siteId?: string }[];
+  individuals: { id: string; name: string; site: string; siteId?: string; profile?: { enrolledOn: string } | null }[];
   staff: { id: string; name: string; site: string }[];
   sites: { id: string; name: string }[];
   preferredSiteName: string;
@@ -3536,6 +3543,11 @@ function CreateForm({
   const people = individualsAtSite(individuals, selectedSite);
   const [personId, setPersonId] = useState(people[0]?.id ?? "");
   const person = people.find((row) => row.id === personId) ?? people[0];
+  const defaultDueOn = plans.reduce((latest, plan) =>
+    plan.person === person?.name && plan.status !== "Archived" && plan.effective > latest
+      ? plan.effective
+      : latest,
+  [centralTodayIso(), person?.profile?.enrolledOn ?? ""].sort().at(-1)!);
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -3723,7 +3735,8 @@ function CreateForm({
               type="date"
               name="due"
               required
-              defaultValue="2026-09-18"
+              key={person?.id}
+              defaultValue={defaultDueOn}
             />
           </label>
           <label className="form-label">

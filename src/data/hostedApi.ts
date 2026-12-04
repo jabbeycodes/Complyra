@@ -300,6 +300,7 @@ import {
   type PlanStackView,
   type ProviderContact,
 } from "./planStack";
+import { onboardingReadiness } from "./onboardingReadiness";
 import {
   allLinesInitialed,
   canEditDiagnoses,
@@ -3251,12 +3252,18 @@ export class HostedApi implements ComplyraApi {
       session.fullName;
     const colors = ["purple", "green", "peach", "blue"];
 
+    const individualProfiles = new Map<string, IndividualProfile>();
+    for (const row of (indProfilesRes.data ?? []) as Record<string, unknown>[]) {
+      const person = individualById[row.individual_id as string];
+      if (person) individualProfiles.set(person.id, normalizeProfile(person, profileFromRow(person, row)));
+    }
     // Idempotent per-load collection setup (monthly cycles, renewal rows,
     // training rosters), then re-read the tables it may have added rows to.
     if (canViewPeople) {
       await this.ensureHostedCollections(session, {
         sites,
         individuals,
+        individualProfiles,
         equipment: (equipmentRes.data ?? []).map(mapAdaptiveEquipment),
       });
       const [renewalsFresh, checklistsFresh, equipmentLogsFresh, drillsFresh, safetyFresh, reviewsFresh] =
@@ -3286,15 +3293,6 @@ export class HostedApi implements ComplyraApi {
       reviewsRes.data = reviewsFresh.data;
     }
 
-    const individualProfiles = new Map<string, IndividualProfile>();
-    for (const row of (indProfilesRes.data ?? []) as Record<string, unknown>[]) {
-      const person = individualById[row.individual_id as string];
-      if (!person) continue;
-      individualProfiles.set(
-        person.id,
-        normalizeProfile(person, profileFromRow(person, row)),
-      );
-    }
     const versionLabelById = new Map<string, string | null>(
       versions.map((version) => [version.id, version.versionLabel]),
     );
@@ -3348,6 +3346,15 @@ export class HostedApi implements ComplyraApi {
           }),
         )
       : [];
+    const ispGoals = canViewPeople && canConfigureIspTasks(session.roleKey)
+      ? await this.client.from("isp_programs").select("individual_id")
+          .eq("agency_id", agencyId).neq("status", "superseded")
+      : null;
+    const peopleWithGoals = new Set((ispGoals?.data ?? []).map((row) => row.individual_id));
+    const peopleWithPcsp = new Set(versions.flatMap((version) => {
+      const document = documentById[version.documentId];
+      return document?.kind === "pcsp" && version.status !== "archived" ? [document.individualId] : [];
+    }));
     const monthly = {
       equipment: (equipmentRes.data ?? []).map(mapAdaptiveEquipment),
       equipmentLogs: (equipmentLogsRes.data ?? []).map(mapEquipmentMonthLog),
@@ -3434,6 +3441,9 @@ export class HostedApi implements ComplyraApi {
             .join(""),
           color: colors[i % 4],
           profile: individualProfiles.get(person.id) ?? null,
+          onboardingReadiness: ispGoals && !ispGoals.error
+            ? onboardingReadiness(peopleWithPcsp.has(person.id), peopleWithGoals.has(person.id), individualProfiles.get(person.id) ?? null)
+            : undefined,
           photoUrl: photos.get(person.id)?.url ?? null,
           photoTakenOn: photos.get(person.id)?.takenOn ?? null,
         };
@@ -7150,7 +7160,7 @@ export class HostedApi implements ComplyraApi {
       { onConflict: "individual_id" },
     );
     throwIf(profileError, "Individual added, but the cover page could not be created.");
-    await this.ensureClinicalRenewals(session, record.id);
+    await this.ensureClinicalRenewals(session, record.id, enrolledOn);
     await this.ensureTrainingChecklists(session, record.id);
     await this.audit(session, "individual.created", `${fullName} added at ${site.name}`, "individual", record.id);
     if (input.file) {
@@ -7725,7 +7735,12 @@ export class HostedApi implements ComplyraApi {
    */
   private async ensureHostedCollections(
     session: SessionUser,
-    input: { sites: SiteRecord[]; individuals: IndividualRecord[]; equipment: AdaptiveEquipment[] },
+    input: {
+      sites: SiteRecord[];
+      individuals: IndividualRecord[];
+      individualProfiles: Map<string, IndividualProfile>;
+      equipment: AdaptiveEquipment[];
+    },
   ) {
     try {
       await this.writeHostedCollections(session, input);
@@ -7736,7 +7751,12 @@ export class HostedApi implements ComplyraApi {
 
   private async writeHostedCollections(
     session: SessionUser,
-    input: { sites: SiteRecord[]; individuals: IndividualRecord[]; equipment: AdaptiveEquipment[] },
+    input: {
+      sites: SiteRecord[];
+      individuals: IndividualRecord[];
+      individualProfiles: Map<string, IndividualProfile>;
+      equipment: AdaptiveEquipment[];
+    },
   ) {
     // Monthly cycles open on the agency's Central date, never the UTC
     // date — a UTC-month cycle created at 7 p.m. Central would displace
@@ -7820,7 +7840,7 @@ export class HostedApi implements ComplyraApi {
     }
     if (this.canSetupChartRows(session.roleKey)) {
       for (const person of input.individuals) {
-        await this.ensureClinicalRenewals(session, person.id);
+        await this.ensureClinicalRenewals(session, person.id, input.individualProfiles.get(person.id)?.enrolledOn);
         await this.ensureTrainingChecklists(session, person.id);
       }
     }
@@ -8119,13 +8139,13 @@ export class HostedApi implements ComplyraApi {
     return allLinesInitialed(checklist) && Boolean(checklist.staffSignedAt);
   }
 
-  private async ensureClinicalRenewals(session: SessionUser, individualId: string) {
+  private async ensureClinicalRenewals(session: SessionUser, individualId: string, enrolledOn?: string) {
     const { data: existing } = await this.client
       .from("clinical_renewals")
       .select("kind")
       .eq("individual_id", individualId);
     const have = new Set((existing ?? []).map((row) => String(row.kind)));
-    const missing = defaultRenewals(session.agencyId, individualId).filter((row) => !have.has(row.kind));
+    const missing = defaultRenewals(session.agencyId, individualId, enrolledOn || centralTodayIso()).filter((row) => !have.has(row.kind));
     if (!missing.length) return;
     const { error } = await this.client.from("clinical_renewals").upsert(
       missing.map((row) => ({
