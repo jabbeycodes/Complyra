@@ -10588,20 +10588,21 @@ export class HostedApi implements ComplyraApi {
     return rankQaSites(inputs);
   }
 
-  async getQaSiteHistory(siteId: string): Promise<QaAudit[]> {
+  async getQaSiteHistory(siteId: string, includeOpen = false): Promise<QaAudit[]> {
     const session = await this.requireSession();
     this.requirePermission(session, "audit.read");
     if (session.roleKey === "house_manager" && session.siteId && session.siteId !== siteId) {
       throw new Error("You do not have permission to do that.");
     }
-    const { data, error } = await this.client
+    let query = this.client
       .from("qa_audits")
       .select("*")
       .eq("agency_id", session.agencyId)
       .eq("site_id", siteId)
-      .eq("status", "finalized")
       .order("year", { ascending: false })
       .order("quarter", { ascending: false });
+    if (!includeOpen) query = query.eq("status", "finalized");
+    const { data, error } = await query;
     throwIf(error, "Could not load QA audit history.");
     return ((data ?? []) as Record<string, unknown>[]).map(mapQaAuditRow);
   }

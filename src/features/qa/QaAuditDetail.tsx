@@ -457,11 +457,13 @@ export default function QaAuditDetail({
   siteName,
   onBack,
   onChanged,
+  onReviewUpdated,
 }: {
   audit: QaAudit;
   siteName: string;
   onBack: () => void;
   onChanged: (audit: QaAudit) => void;
+  onReviewUpdated?: () => void;
 }) {
   const { api, session, workspace } = useData();
   const [items, setItems] = useState<QaAuditItemState[]>([]);
@@ -511,6 +513,7 @@ export default function QaAuditDetail({
       if ("siteId" in result && "year" in result) {
         onChanged(result as QaAudit);
       }
+      onReviewUpdated?.();
       await load();
     } catch (err) {
       setError((err as Error).message);
@@ -538,6 +541,7 @@ export default function QaAuditDetail({
     setBusy(true);
     try {
       await api.scoreQaItem(audit.id, key, result, itemComment);
+      onReviewUpdated?.();
       await load();
     } catch (err) {
       const blockedErr = asQaBlockedError(err);

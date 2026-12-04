@@ -239,9 +239,12 @@ test("QA audit: schedules, reminders, ranking, and history", async () => {
   }
   await api.finalizeQaAudit(audit.id, { name: "Auditor Ann", mark: "AA" });
 
+  const openAudit = await api.createQaAudit(maple, 2026, 4);
   const history = await api.getQaSiteHistory(maple);
   assert.equal(history.length, 1);
   assert.equal(history[0].score?.pct, 100);
+  const allReviews = await api.getQaSiteHistory(maple, true);
+  assert.deepEqual(allReviews.map((review) => review.id), [openAudit.id, audit.id]);
 
   const ranked = await api.getQaSiteRanking();
   assert.equal(ranked[0].siteId, maple);
