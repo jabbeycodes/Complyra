@@ -7,6 +7,8 @@ import { centralTodayIso } from "../data/menuRecords";
 import { canEditIndividualPhoto, photoConsentGate } from "../data/individualPhotos";
 import { useOperatingRules } from "./employeeHub/useOvertimeLines";
 import PhotoEditor from "./photos/PhotoEditor";
+import AddSiteForm from "./AddSiteForm";
+import { can } from "../data/status";
 import { countIndividualsAtSite, siteAtCapacityMessage, siteIndividualCap } from "../data/siteCapacity";
 import { canUploadDocuments, getDocumentsApi } from "./documents/documents";
 import { runAiDocumentUpload, type AiUploadPhase } from "./documents/aiUpload";
@@ -29,6 +31,9 @@ const PHASE_LABELS: Record<AiUploadPhase, string> = {
   extracting: "Extracting requirements for your review…",
   done: "Extraction ready for review",
 };
+
+/** The Program site choice that opens the new-site fields. */
+const NEW_SITE_VALUE = "__new_site__";
 
 export default function AddIndividualForm({
   initialSiteId,
@@ -53,6 +58,9 @@ export default function AddIndividualForm({
   const [dateOfBirth, setDateOfBirth] = useState("");
   const [dmhId, setDmhId] = useState("");
   const [siteId, setSiteId] = useState(lockedSiteId ?? initialSiteId ?? "");
+  // A house manager is locked to their own home, so never adds one here.
+  const canAddSite = !lockedSiteId && Boolean(session && can(session, "sites.create"));
+  const [addingSite, setAddingSite] = useState(false);
   const [enrolledOn, setEnrolledOn] = useState(centralTodayIso());
   const [file, setFile] = useState<File | null>(null);
   const [pageCount, setPageCount] = useState("12");
@@ -100,6 +108,10 @@ export default function AddIndividualForm({
       className="setup-form"
       onSubmit={async (e) => {
         e.preventDefault();
+        if (addingSite) {
+          setError("Create the new program site or cancel it first.");
+          return;
+        }
         if (atCap) {
           setError(siteAtCapacityMessage(occupancy, cap));
           return;
@@ -241,9 +253,17 @@ export default function AddIndividualForm({
         <label className="form-label">
           Program site
           <select
-            value={siteId}
-            onChange={(e) => setSiteId(e.target.value)}
-            disabled={Boolean(lockedSiteId)}
+            value={addingSite ? NEW_SITE_VALUE : siteId}
+            onChange={(e) => {
+              if (e.target.value === NEW_SITE_VALUE) {
+                setAddingSite(true);
+                setSiteId("");
+                return;
+              }
+              setAddingSite(false);
+              setSiteId(e.target.value);
+            }}
+            disabled={Boolean(lockedSiteId) || busy}
             required
           >
             {!lockedSiteId && <option value="">Select a program site…</option>}
@@ -252,6 +272,7 @@ export default function AddIndividualForm({
                 {site.name}
               </option>
             ))}
+            {canAddSite && <option value={NEW_SITE_VALUE}>+ Add a new program site…</option>}
           </select>
         </label>
         <label className="form-label">
@@ -263,6 +284,16 @@ export default function AddIndividualForm({
           />
         </label>
       </div>
+      {addingSite && (
+        <AddSiteForm
+          embedded
+          onCancel={() => setAddingSite(false)}
+          onCreated={(_name, id) => {
+            setAddingSite(false);
+            setSiteId(id);
+          }}
+        />
+      )}
       <label className="form-label">
         DMH ID (optional)
         <input
