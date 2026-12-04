@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 import type { TrainingChecklist } from "../data/chart";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
 import { siteLocationFields, type SiteAddressParts } from "../data/siteAddress";
@@ -16,13 +17,14 @@ export function buildTrainingChecklistPdf(input: {
   siteName: string;
   checklist: TrainingChecklist;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   /** Actual initials per line (lineId -> initials text, e.g. "TSO"). */
   lineInitials?: Record<string, string>;
   siteLocation?: SiteAddressParts;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("In-Home Staff Training Record", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   }, 54);
   let y = startY;
   doc.setFont("helvetica", "normal");
@@ -154,10 +156,11 @@ export function buildStaffTrainingChecklistPdf(input: {
   lines: StaffTrainingPdfLine[];
   signatures: StaffTrainingPdfSiteSignatures[];
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("In-Home Staff Training Checklist", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   }, 54);
   let y = startY;
   doc.setFont("helvetica", "normal");

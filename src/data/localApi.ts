@@ -1,3 +1,4 @@
+import { normalizeAgencyIdentity, type AgencyIdentity } from "./agencyIdentity";
 import { buildConsentPacketPdf } from '../pdf/consentPacketPdf';
 import { PACKET_ITEMS, PACKET_SECTIONS, PACKET_COPY_VERSION, itemSignature, packetSignedOn, HEALTH_SCOPE, newPacketToken, tokenHash, assertPacketDates, assertPacketTypes, validatePacketSubmission, packetSignerDate, packetFile, packetOutstanding, type ConsentPacket, type PacketCreateInput, type PacketPublicView, type PacketEvidence, type PacketChoices, type PacketSignature } from './consentPackets';
 import { DEFAULT_CONSENT_TYPES, consentOnFile, assertSingleConsentActivation, consentDraftFields, assertConsentRole, canConfigureConsentTypes, canManageConsents, consentAlertEntityIds, consentAlertPairs, consentAlerts, consentStatus, isConsentInForce, isStaleConsentNotification, validateConsentDraft, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
@@ -740,6 +741,7 @@ export interface ComplyraApi {
   listPendingAgencies(): Promise<PendingAgency[]>;
   /** Operator only: every agency, any status (for the Rules console). */
   listAgencies(): Promise<PendingAgency[]>;
+  updateAgencyIdentity(identity: AgencyIdentity): Promise<void>;
   setAgencyStatus(agencyId: string, status: AgencyStatus): Promise<void>;
   loadWorkspace(session: SessionUser): Promise<WorkspaceView>;
   createRequirementDraft(input: {
@@ -2446,6 +2448,7 @@ function currentSession(store: MemoryStore): SessionUser | null {
     roleKey: membership.roleKey ?? membership.role,
     agencyId: agency.id,
     agencyName: agency.name,
+    agencyIdentity: normalizeAgencyIdentity(agency),
     agencyCode: agency.agencyCode,
     siteId: membership.siteId,
     mustChangePassword: profile.mustChangePassword,
@@ -4914,6 +4917,7 @@ export class LocalApi implements ComplyraApi {
       stateCode: input.stateCode.trim().toUpperCase(),
       provisionedBy,
       status,
+      ...normalizeAgencyIdentity(input.agencyIdentity),
       monthlyDue: normalizeMonthlyDue(),
     });
     this.store.db.profiles.push({
@@ -5179,6 +5183,17 @@ export class LocalApi implements ComplyraApi {
         provisionedBy: row.provisionedBy ?? "self",
         status: row.status,
       }));
+  }
+
+  async updateAgencyIdentity(identity: AgencyIdentity) {
+    const session = assertSession(this.store);
+    if (session.role !== "administrator" && session.roleKey !== "compliance_admin") {
+      throw new Error("Only an agency administrator can edit organization details.");
+    }
+    const agency = this.store.db.agencies.find((row) => row.id === session.agencyId);
+    if (!agency) throw new Error("Agency not found.");
+    Object.assign(agency, normalizeAgencyIdentity(identity));
+    await persistMeta(this.store);
   }
 
   async setAgencyStatus(agencyId: string, status: AgencyStatus) {
@@ -7980,6 +7995,7 @@ export class LocalApi implements ComplyraApi {
         individualName: person.fullName,
         siteName: site?.name ?? "",
         checklist,
+        agencyIdentity: session.agencyIdentity,
         logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
         lineInitials,
         siteLocation: siteLocationFrom(site, agencyState(this.store, session.agencyId)),
@@ -8013,6 +8029,7 @@ export class LocalApi implements ComplyraApi {
         title: document?.title ?? "Care plan",
         versionLabel: version.versionLabel,
         effectiveOn: version.effectiveOn,
+        agencyIdentity: session.agencyIdentity,
         logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
       });
       return {
@@ -8725,6 +8742,7 @@ export class LocalApi implements ComplyraApi {
         dmhId: person.profile?.dmhId ?? "",
         monthKey: input.monthKey,
         items: view.items,
+        agencyIdentity: session.agencyIdentity,
         logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
       });
       return {
@@ -8748,6 +8766,7 @@ export class LocalApi implements ComplyraApi {
         siteName: site.name,
         monthKey: input.monthKey,
         drills,
+        agencyIdentity: session.agencyIdentity,
         logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
         siteLocation: siteLocationFrom(site, agencyState(this.store, session.agencyId)),
       });
@@ -8764,6 +8783,7 @@ export class LocalApi implements ComplyraApi {
       siteName: site.name,
       monthKey: input.monthKey,
       report,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
       siteLocation: siteLocationFrom(site, agencyState(this.store, session.agencyId)),
     });
@@ -8794,6 +8814,7 @@ export class LocalApi implements ComplyraApi {
       year: input.year,
       months,
       scopeLabel,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
       siteLocation: siteLocationFrom(site, agencyState(this.store, session.agencyId)),
     });
@@ -8828,6 +8849,7 @@ export class LocalApi implements ComplyraApi {
       siteName: site.name,
       scopeLabel,
       checklists,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
       siteLocation: siteLocationFrom(site, agencyState(this.store, session.agencyId)),
     });
@@ -8860,6 +8882,7 @@ export class LocalApi implements ComplyraApi {
       siteName: site.name,
       scopeLabel,
       logs,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
       siteLocation: siteLocationFrom(site, agencyState(this.store, session.agencyId)),
     });
@@ -8971,6 +8994,7 @@ export class LocalApi implements ComplyraApi {
       residents: people.map((row) => row.fullName),
       review: normalizeSiteReview(applyWellWaterDefault(review, facts)),
       monthlySafetyOnFile: monthlySafetyOnFile(safety),
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
       stateCode: agencyState(this.store, session.agencyId),
     });
@@ -9006,6 +9030,7 @@ export class LocalApi implements ComplyraApi {
       address: site.address,
       facts,
       rows,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
       stateCode: agencyState(this.store, session.agencyId),
     });
@@ -10631,6 +10656,7 @@ export class LocalApi implements ComplyraApi {
       taskTitle: item.title,
       form: item.delegationForm!,
       documentId: input.obligationId,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
     });
     return {
@@ -12434,6 +12460,7 @@ export class LocalApi implements ComplyraApi {
       weekOf: row.weekOf,
       checklist: row,
       hmName: hm?.fullName ?? "",
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
       siteLocation: siteLocationFrom(site, agencyState(this.store, session.agencyId)),
     });
@@ -12456,6 +12483,7 @@ export class LocalApi implements ComplyraApi {
       weekOf: row.weekOf,
       checklist: row,
       hmName: hm?.fullName ?? "",
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
       siteLocation: siteLocationFrom(site, agencyState(this.store, session.agencyId)),
     });

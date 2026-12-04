@@ -1,3 +1,4 @@
+import { agencyIdentityFromRow, normalizeAgencyIdentity, type AgencyIdentity } from "./agencyIdentity";
 import { parseRequirementScorecard } from "./scorecard";
 import { assertChartPdf } from "./documentLimits";
 import { mapOperatorAiSetup, validateAiModel, type AiConnectionCheck, type OperatorAgencyAiInput, type OperatorAiSetup } from "./operatorAi";
@@ -2862,6 +2863,7 @@ export class HostedApi implements ComplyraApi {
     const { data, error } = await this.client.functions.invoke("create-agency", {
       body: {
         name: input.name.trim(),
+        agencyIdentity: normalizeAgencyIdentity(input.agencyIdentity),
         stateCode: input.stateCode,
         slug: input.slug,
         adminFullName: input.adminFullName.trim(),
@@ -3062,6 +3064,15 @@ export class HostedApi implements ComplyraApi {
       provisionedBy: row.provisioned_by === "platform" ? "platform" : "self",
       status: "pending",
     }));
+  }
+
+  async updateAgencyIdentity(identity: AgencyIdentity) {
+    const session = await this.requireSession();
+    const { error } = await this.client.rpc("update_agency_identity", {
+      p_agency_id: session.agencyId,
+      p_identity: normalizeAgencyIdentity(identity),
+    });
+    throwIf(error, "Could not save organization details.");
   }
 
   async setAgencyStatus(agencyId: string, status: AgencyStatus) {
@@ -5693,6 +5704,7 @@ export class HostedApi implements ComplyraApi {
         individualName: person.fullName,
         siteName: await this.siteName(person.siteId),
         checklist,
+        agencyIdentity: session.agencyIdentity,
         logoDataUrl,
         siteLocation: await this.siteLocationParts(person.siteId),
       });
@@ -5732,6 +5744,7 @@ export class HostedApi implements ComplyraApi {
         title: (document?.title as string) ?? "Care plan",
         versionLabel: version.version_label as string,
         effectiveOn: String(version.effective_on).slice(0, 10),
+        agencyIdentity: session.agencyIdentity,
         logoDataUrl,
       });
       return {
@@ -6548,6 +6561,7 @@ export class HostedApi implements ComplyraApi {
         dmhId: profile.dmhId,
         monthKey: input.monthKey,
         items: view.items,
+        agencyIdentity: session.agencyIdentity,
         logoDataUrl,
       });
       return { blob: pdf.output("blob"), name: equipmentFileName(person.fullName, input.monthKey) };
@@ -6571,6 +6585,7 @@ export class HostedApi implements ComplyraApi {
         siteName: site.name,
         monthKey: input.monthKey,
         drills,
+        agencyIdentity: session.agencyIdentity,
         logoDataUrl,
         siteLocation: await this.siteLocationParts(site.id),
       });
@@ -6591,6 +6606,7 @@ export class HostedApi implements ComplyraApi {
       siteName: site.name,
       monthKey: input.monthKey,
       report,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl,
       siteLocation: await this.siteLocationParts(site.id),
     });
@@ -6625,6 +6641,7 @@ export class HostedApi implements ComplyraApi {
       year: input.year,
       months,
       scopeLabel,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await this.hostedLogoDataUrl(session.agencyId),
       siteLocation: await this.siteLocationParts(site.id),
     });
@@ -6669,6 +6686,7 @@ export class HostedApi implements ComplyraApi {
       siteName: site.name,
       scopeLabel,
       checklists,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await this.hostedLogoDataUrl(session.agencyId),
       siteLocation: await this.siteLocationParts(site.id),
     });
@@ -6692,6 +6710,7 @@ export class HostedApi implements ComplyraApi {
       siteName: site.name,
       scopeLabel,
       logs,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await this.hostedLogoDataUrl(session.agencyId),
       siteLocation: await this.siteLocationParts(site.id),
     });
@@ -6788,6 +6807,7 @@ export class HostedApi implements ComplyraApi {
       residents: (personRows ?? []).map((row) => String(row.full_name)),
       review: normalizeSiteReview(applyWellWaterDefault(mapSiteReview(reviewRow), facts)),
       monthlySafetyOnFile: monthlySafetyOnFile(safety),
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await this.hostedLogoDataUrl(session.agencyId),
       stateCode: await this.agencyState(session.agencyId),
     });
@@ -6834,6 +6854,7 @@ export class HostedApi implements ComplyraApi {
       address: site.address,
       facts,
       rows,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await this.hostedLogoDataUrl(session.agencyId),
       stateCode: await this.agencyState(session.agencyId),
     });
@@ -8305,6 +8326,11 @@ export class HostedApi implements ComplyraApi {
           }
         : null;
     }
+    const { data: identity } = await this.client
+      .from("agencies")
+      .select("address, phone, email, provider_type, license_number, timezone")
+      .eq("id", membership.agency_id)
+      .maybeSingle();
     const roleKey = String(membership.role_key ?? membership.role);
     const { data: agencyRole } = await this.client
       .from("agency_roles")
@@ -8322,6 +8348,7 @@ export class HostedApi implements ComplyraApi {
       roleKey,
       agencyId: membership.agency_id,
       agencyName: agency?.name ?? "Agency",
+      agencyIdentity: identity ? agencyIdentityFromRow(identity) : undefined,
       agencyCode: agency?.agency_code ?? "",
       siteId: membership.site_id,
       mustChangePassword: Boolean(profile.must_change_password),
@@ -9568,6 +9595,7 @@ export class HostedApi implements ComplyraApi {
       taskTitle: item.title,
       form,
       documentId: input.obligationId,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl,
     });
     return {
@@ -12721,6 +12749,7 @@ export class HostedApi implements ComplyraApi {
       weekOf: row.weekOf,
       checklist: row,
       hmName,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await this.hostedLogoDataUrl(session.agencyId),
       siteLocation: site ? await this.siteLocationParts(site.id) : { name: "Home" },
     });
@@ -12743,6 +12772,7 @@ export class HostedApi implements ComplyraApi {
       weekOf: row.weekOf,
       checklist: row,
       hmName,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await this.hostedLogoDataUrl(session.agencyId),
       siteLocation: site ? await this.siteLocationParts(site.id) : { name: "Home" },
     });
