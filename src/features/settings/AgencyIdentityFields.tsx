@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useData } from "../../data/DataProvider";
 import { agencyIdentityFields, normalizeAgencyIdentity, type AgencyIdentity } from "../../data/agencyIdentity";
 
@@ -6,6 +6,7 @@ export function AgencyIdentityFields({ value, onChange }: {
   value: AgencyIdentity;
   onChange: (value: AgencyIdentity) => void;
 }) {
+  const timezoneHelpId = useId();
   return (
     <div className="form-two">
       {agencyIdentityFields.map(({ key, label, type }) => (
@@ -16,8 +17,14 @@ export function AgencyIdentityFields({ value, onChange }: {
             value={value[key]}
             maxLength={240}
             placeholder={key === "timezone" ? "e.g. America/Chicago" : undefined}
+            aria-describedby={key === "timezone" ? timezoneHelpId : undefined}
             onChange={(event) => onChange({ ...value, [key]: event.target.value })}
           />
+          {key === "timezone" && (
+            <span className="form-help" id={timezoneHelpId}>
+              Used on documents. Reminders still run on Central time.
+            </span>
+          )}
         </label>
       ))}
     </div>
