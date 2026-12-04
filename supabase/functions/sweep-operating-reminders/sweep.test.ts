@@ -6,12 +6,13 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { sweepAgencies, type SweepClient } from "./sweep.ts";
+import { sweepAgency, sweepAgencies, type SweepClient } from "./sweep.ts";
 
 const LATENCY_MS = 100;
 
 function stubClient(rows: Record<string, unknown[]>) {
   const writes: string[] = [];
+  const notices = new Set<string>();
   let inFlight = 0;
   let peak = 0;
   const respond = async <T>(value: T): Promise<T> => {
@@ -26,6 +27,14 @@ function stubClient(rows: Record<string, unknown[]>) {
     // deno-lint-ignore no-explicit-any
     const q: any = {
       select: () => q,
+      upsert: (values: Array<{ dedupe_key: string }>, options: { onConflict: string; ignoreDuplicates: boolean }) => {
+        assert.equal(table, "notifications");
+        assert.equal(options.onConflict, "agency_id,dedupe_key");
+        assert.equal(options.ignoreDuplicates, true);
+        const prior = notices.size;
+        for (const value of values) notices.add(value.dedupe_key);
+        return respond({ count: notices.size - prior, error: null });
+      },
       eq: (column: string, value: unknown) => ((filters[column] = value), q),
       in: () => q,
       is: () => q,
@@ -50,7 +59,7 @@ function stubClient(rows: Record<string, unknown[]>) {
       return respond({ data: name === "effective_rules" ? [] : 0, error: null });
     },
   };
-  return { client, writes, peak: () => peak };
+  return { client, writes, notices, peak: () => peak };
 }
 
 const AGENCIES = ["a1", "a2", "a3", "a4"];
@@ -89,4 +98,28 @@ test("a failed care sweep still reports the failure", async () => {
       ? Promise.resolve({ data: null, error: { message: "boom" } })
       : rpc(name, args);
   assert.equal(await sweepAgencies(stub.client, AGENCIES), null);
+});
+
+test("an expiry sweep delivers one notice per recipient and band across reruns", async () => {
+  const agency_id = "a1";
+  const stub = stubClient({
+    ...ROWS,
+    staff_certificates: [{ id: "cert", agency_id, user_id: "a1-hm", cert_name: "CPR", expires_on: "2026-12-31" }],
+    medication_orders: [{
+      id: "order", agency_id, individual_id: "a1-person", medication_name: "Example medication",
+      status: "active", end_review_date: "2026-12-31",
+    }],
+  });
+  for (const date of ["2026-12-04", "2026-12-20", "2026-12-26"]) {
+    await sweepAgency(stub.client, agency_id, new Date(`${date}T18:00:00Z`));
+    assert.equal(await sweepAgency(stub.client, agency_id, new Date(`${date}T18:00:00Z`)), 0);
+  }
+  assert.deepEqual(
+    [...stub.notices].filter((key) => key.startsWith("med.order_expiring:nurse:")),
+    [30, 14, 7].map((band) => `med.order_expiring:nurse:order:2026-12-31:${band}`),
+  );
+  assert.deepEqual(
+    [...stub.notices].filter((key) => key.startsWith("certificate.expiring:")),
+    [30, 7].map((band) => `certificate.expiring:cert:2026-12-31:${band}`),
+  );
 });

@@ -345,7 +345,7 @@ import {
   type LatenessWriteup,
   type WriteupDecision,
 } from "./lateness";
-import { agencyClock, dueItemClock, houseManagerRecipientIds, medUnrecordedRowRetired, operatingReminderNotices, prnNoticeKeys, reminderRecipientIds, siteHasOverdueMedDose, unmarkedDoseRefreshes, type ReminderMembership } from "./operatingReminders";
+import { agencyClock, dueItemClock, medUnrecordedRowRetired, operatingReminderNotices, prnNoticeKeys, reminderRecipientIds, siteHasOverdueMedDose, unmarkedDoseRefreshes, type ReminderMembership } from "./operatingReminders";
 import { canRetireStaleMissingNoteNotices, operatingNoticeBlockReason } from "./operatingNoticeGate";
 import { NOTIFICATION_RECENT_WINDOW, windowNotifications } from "../features/notifications/notify";
 import {
@@ -627,6 +627,7 @@ import {
   validateOrderInput,
   validateReconciliationItems,
 } from "./medicationOrders";
+import { medicationOrderReminders } from "./medicationOrderReminders";
 // LIFEPATH-P2: training engine seeds + pure gate logic (supporting import for the P2 markers).
 import {
   TRAINING_TOPICS,
@@ -14144,6 +14145,7 @@ export class HostedApi implements ComplyraApi {
       throw new Error("You cannot view medication orders.");
     }
     const today = todayIso();
+    const thresholds = (await this.loadOperatingRules(session)).orderReminderDays;
     const { data, error } = await this.client
       .from("medication_orders")
       .select("*")
@@ -14157,20 +14159,12 @@ export class HostedApi implements ComplyraApi {
       const order = mapMedicationOrder(row);
       return {
         ...order,
-        expiry: orderExpiry(order, today),
+        expiry: orderExpiry(order, today, Math.max(-1, ...thresholds)),
         daysUntilReview: daysUntilReview(order, today),
         individualName: personName.get(order.individualId) ?? "",
         siteName: personSite.get(order.individualId) ?? "",
       };
     });
-    // No cron: alert the nurse + Program Manager roles and the house
-    // managers of the order's home when a reviewer opens the worklist.
-    // The notice RPC dedupes per recipient + order + review date, so each
-    // audience keeps its own copy (one shared key would dedupe the second
-    // copy away). House managers are addressed personally, scoped to the
-    // Individual's home: a house_manager role broadcast would reach every
-    // home in the agency (simulation wave 4A follow-up: the HM of the home
-    // previously received nothing at all).
     let memberships: ReminderMembership[] = [];
     if (views.some((view) => view.expiry !== "ok")) {
       const { data: membershipRows } = await this.client
@@ -14185,46 +14179,9 @@ export class HostedApi implements ComplyraApi {
       }));
     }
     for (const view of views) {
-      if (view.expiry === "ok") continue;
-      const type =
-        view.expiry === "expired" ? "med.order_expired" : "med.order_expiring";
-      const when = view.endReviewDate ?? "";
-      const phrase =
-        view.expiry === "expired"
-          ? "has passed its review date"
-          : "is approaching its review date";
-      const title =
-        view.expiry === "expired"
-          ? "Medication order expired"
-          : "Medication order expiring";
-      const body = `${view.medicationName} for ${view.individualName} ${phrase} (${when}). Review or renew the order.`;
-      for (const roleKey of ["nurse", "program_manager"]) {
-        await this.queueOperatingNotice(session, {
-          agencyId: session.agencyId,
-          userId: null,
-          roleKey,
-          type,
-          title,
-          body,
-          deepLink: "/medication-orders",
-          entityId: view.id,
-          dedupeKey: `${type}:${roleKey}:${view.id}:${when}`,
-        });
-      }
-      const homeId = personSiteId.get(view.individualId);
-      if (!homeId) continue;
-      for (const userId of houseManagerRecipientIds(memberships, homeId, today)) {
-        await this.queueOperatingNotice(session, {
-          agencyId: session.agencyId,
-          userId,
-          roleKey: null,
-          type,
-          title,
-          body,
-          deepLink: "/medication-orders",
-          entityId: view.id,
-          dedupeKey: `${type}:house_manager:${userId}:${view.id}:${when}`,
-        });
+      const person = { name: view.individualName, siteId: personSiteId.get(view.individualId) ?? null };
+      for (const reminder of medicationOrderReminders(view, person, memberships, today, thresholds)) {
+        await this.queueOperatingNotice(session, reminder);
       }
     }
     return views.sort(
