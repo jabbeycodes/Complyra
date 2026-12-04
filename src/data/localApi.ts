@@ -392,6 +392,8 @@ import {
   validateOrderInput,
   validateReconciliationItems,
 } from "./medicationOrders";
+import { medicationOrderReminders } from "./medicationOrderReminders";
+import { latestCertificateReminders } from "./certificateReminders";
 // LIFEPATH-P2: training engine seeds + pure gate logic (supporting import for the P2 markers).
 import {
   TRAINING_TOPICS,
@@ -471,7 +473,7 @@ import {
   type LatenessKind,
   type RecognitionAward,
 } from "./lateness";
-import { agencyClock, dueItemClock, houseManagerRecipientIds, medUnrecordedRowRetired, operatingReminderNotices, prnNoticeRearmDue, refreshUnmarkedDoseRows, siteHasOverdueMedDose, type ReminderMembership } from "./operatingReminders";
+import { agencyClock, dueItemClock, medUnrecordedRowRetired, operatingReminderNotices, prnNoticeRearmDue, refreshUnmarkedDoseRows, siteHasOverdueMedDose, type ReminderMembership } from "./operatingReminders";
 import {
   accountabilityDates,
   checklistAccountabilityItems,
@@ -4352,6 +4354,7 @@ export class LocalApi implements ComplyraApi {
     await this.sweepConsentAlerts();
     if (canViewCare(session.roleKey)) await this.sweepCareScreening();
     await this.sweepPhysicianOrderReminders();
+    await this.sweepCertificateReminders();
     return (this.store.db.notifications ?? []).filter(row => !row.type.startsWith('consent.') || canManageConsents(session.roleKey))
       // Wave 7M: an "Unmarked medication" row retires once the sweep in
       // this same call verified the site has no overdue unmarked dose.
@@ -7066,10 +7069,10 @@ export class LocalApi implements ComplyraApi {
     return this.store.db.sites.find((site) => site.id === person.siteId)?.name ?? "";
   }
 
-  private medOrderView(order: MedicationOrder, today = todayIso()): MedicationOrderView {
+  private medOrderView(order: MedicationOrder, today = todayIso(), leadDays?: number): MedicationOrderView {
     return {
       ...order,
-      expiry: orderExpiry(order, today),
+      expiry: orderExpiry(order, today, leadDays),
       daysUntilReview: daysUntilReview(order, today),
       individualName: this.individualNameFor(order.individualId),
       siteName: this.siteNameForIndividual(order.individualId),
@@ -7146,68 +7149,6 @@ export class LocalApi implements ComplyraApi {
     });
   }
 
-  private notifyOrderReview(view: MedicationOrderView): void {
-    const type = view.expiry === "expired" ? "med.order_expired" : "med.order_expiring";
-    const when = view.endReviewDate ?? "";
-    const phrase =
-      view.expiry === "expired"
-        ? "has passed its review date"
-        : "is approaching its review date";
-    const title =
-      view.expiry === "expired"
-        ? "Medication order expired"
-        : "Medication order expiring";
-    const body = `${view.medicationName} for ${view.individualName} ${phrase} (${when}). Review or renew the order.`;
-    for (const roleKey of ["nurse", "program_manager"]) {
-      this.notifyRole({
-        userId: null,
-        roleKey,
-        type,
-        title,
-        body,
-        deepLink: "/medication-orders",
-        entityType: "medication_order",
-        entityId: view.id,
-        // Role-scoped: the store dedupes on the key alone, so a key shared
-        // across roles would keep only the first role's copy.
-        dedupeKey: `${type}:${roleKey}:${view.id}:${when}`,
-        agencyId: view.agencyId,
-      });
-    }
-    // The house managers of the order's home get their own copies,
-    // addressed personally and scoped to that home: a house_manager role
-    // broadcast would reach every home in the agency, and previously the
-    // HM of the home received nothing at all (simulation wave 4A
-    // follow-up). Same recipient rule as HostedApi
-    // (houseManagerRecipientIds in operatingReminders).
-    const person = this.store.db.individuals.find(
-      (row) => row.id === view.individualId && row.agencyId === view.agencyId,
-    );
-    if (!person) return;
-    const memberships: ReminderMembership[] = this.store.db.memberships
-      .filter((m) => m.agencyId === view.agencyId)
-      .map((m) => ({
-        userId: m.userId,
-        role: m.roleKey ?? m.role,
-        siteId: m.siteId,
-        expiresOn: m.expiresOn,
-      }));
-    for (const userId of houseManagerRecipientIds(memberships, person.siteId, todayIso())) {
-      this.notifyRole({
-        userId,
-        roleKey: null,
-        type,
-        title,
-        body,
-        deepLink: "/medication-orders",
-        entityType: "medication_order",
-        entityId: view.id,
-        dedupeKey: `${type}:house_manager:${userId}:${view.id}:${when}`,
-        agencyId: view.agencyId,
-      });
-    }
-  }
-
   async listMedicationOrders(individualId: string): Promise<MedicationOrder[]> {
     const session = assertSession(this.store);
     if (!canViewMedicationOrders(session.roleKey)) {
@@ -7229,6 +7170,7 @@ export class LocalApi implements ComplyraApi {
       throw new Error("You cannot view medication orders.");
     }
     const today = todayIso();
+    const thresholds = this.rulesForAgency(session.agencyId).orderReminderDays;
     const accessibleIds = new Set(
       this.store.db.individuals
         .filter(
@@ -7250,13 +7192,8 @@ export class LocalApi implements ComplyraApi {
           (row.status === "draft" || row.status === "active") &&
           accessibleIds.has(row.individualId),
       )
-      .map((row) => this.medOrderView(row, today));
-    // No cron: when a reviewer opens the worklist, raise the expiring / expired
-    // alert for the nurse and Program Manager roles and for the house
-    // managers of each order's home. Deduped per recipient + order + date.
-    for (const view of views) {
-      if (view.expiry !== "ok") this.notifyOrderReview(view);
-    }
+      .map((row) => this.medOrderView(row, today, Math.max(-1, ...thresholds)));
+    for (const view of views) this.queueMedicationOrderReminders(view, today, thresholds);
     await persistMeta(this.store);
     return views.sort(
       (a, b) =>
@@ -17657,6 +17594,41 @@ export class LocalApi implements ComplyraApi {
    * band), overdue, and unsigned-letter follow-up notices to everyone who
    * holds documents.review at the Individual's site. Dedupe keys match.
    */
+  private queueMedicationOrderReminders(order: MedicationOrder, today: string, thresholds: number[]) {
+    const db = this.store.db;
+    const person = db.individuals.find((row) => row.id === order.individualId && row.agencyId === order.agencyId);
+    if (!person) return;
+    const memberships: ReminderMembership[] = db.memberships
+      .filter((row) => row.agencyId === order.agencyId)
+      .map((row) => ({ userId: row.userId, role: row.roleKey ?? row.role, siteId: row.siteId, expiresOn: row.expiresOn }));
+    for (const reminder of medicationOrderReminders(order, { name: person.fullName, siteId: person.siteId }, memberships, today, thresholds)) {
+      this.notifyRole(reminder);
+    }
+  }
+
+  async sweepCertificateReminders(today = centralTodayIso()) {
+    const session = assertSession(this.store);
+    const reminders = latestCertificateReminders(
+      session.agencyId,
+      this.certificatesOf()
+        .filter((cert) => cert.agencyId === session.agencyId && cert.userId === session.userId)
+        .map((cert) => ({ ...cert, certificateId: cert.id })),
+      this.rulesForAgency(session.agencyId).certificationReminderDays,
+      today,
+    );
+    for (const reminder of reminders) {
+      this.pushRecognitionNotification({
+        ...reminder,
+        userId: reminder.userId ?? null,
+        roleKey: null,
+        entityId: reminder.entityId ?? null,
+        entityType: reminder.entityType ?? null,
+        dedupeKey: reminder.dedupeKey!,
+      });
+    }
+    if (reminders.length) await persistMeta(this.store);
+  }
+
   async sweepPhysicianOrderReminders(today = centralTodayIso()) {
     const session = assertSession(this.store);
     ensureDocumentCollections(this.store);

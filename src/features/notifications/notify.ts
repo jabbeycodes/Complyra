@@ -442,6 +442,8 @@ export function certificateExpiringPayload(input: {
   certificateId: string;
   certName: string;
   daysRemaining: number;
+  expiresOn?: string;
+  band?: number;
 }): NotificationPayload {
   return {
     agencyId: input.agencyId,
@@ -452,7 +454,7 @@ export function certificateExpiringPayload(input: {
     deepLink: `/certificates/${input.certificateId}`,
     entityType: "certificate",
     entityId: input.certificateId,
-    dedupeKey: dedupeKeyFor("certificate.expiring", input.certificateId),
+    dedupeKey: dedupeKeyFor("certificate.expiring", input.certificateId, ...[input.expiresOn, input.band].filter((part): part is string | number => part !== undefined)),
   };
 }
 
@@ -461,6 +463,7 @@ export function certificateExpiredPayload(input: {
   userId: string;
   certificateId: string;
   certName: string;
+  expiresOn?: string;
 }): NotificationPayload {
   return {
     agencyId: input.agencyId,
@@ -471,7 +474,7 @@ export function certificateExpiredPayload(input: {
     deepLink: `/certificates/${input.certificateId}`,
     entityType: "certificate",
     entityId: input.certificateId,
-    dedupeKey: dedupeKeyFor("certificate.expired", input.certificateId),
+    dedupeKey: dedupeKeyFor("certificate.expired", input.certificateId, ...(input.expiresOn ? [input.expiresOn] : [])),
   };
 }
 
