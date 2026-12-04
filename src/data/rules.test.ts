@@ -33,7 +33,7 @@ const consultationMigration = readFileSync(
 const graceMigration = readFileSync(join(migrationDir, "20261025130000_note_grace_five_minutes.sql"), "utf8");
 
 const settingsMigration = readFileSync(
-  join(migrationDir, "20261203120000_agency_operational_settings.sql"),
+  join(migrationDir, "20261204160000_agency_operational_settings.sql"),
   "utf8",
 );
 
@@ -64,7 +64,10 @@ function parseDefault(raw: string, valueType: string): RuleValue {
 /** Later migrations that add rule definitions with the same row format. */
 const laterRuleMigrations = [
   "20261201180000_physician_order_reminders.sql",
-  "20261203120000_agency_operational_settings.sql",
+  "20261203150000_points_ledger.sql",
+  "20261203170000_readiness_evidence.sql",
+  "20261204120000_individual_photos.sql",
+  "20261204160000_agency_operational_settings.sql",
 ].map((name) =>
   readFileSync(join(migrationDir, name), "utf8"),
 );

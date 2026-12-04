@@ -30,7 +30,7 @@
 
 .msh-brand {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   min-width: 0;
 }
@@ -1736,23 +1736,26 @@ button.msh-site-chip:active,
   outline-offset: 2px;
 }
 
-/* Slim return bar shown above the desktop layout when a tile deep-linked
- * into a full page from the mobile shell. */
+/* The way back to the phone shell, in the top bar of a desktop page a
+ * tile or task opened (replaces the separate full-width bar). */
 .mobile-return-bar {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 48px;
-  padding: 10px 16px;
-  background: var(--purple);
-  color: var(--white);
-  border: 0;
+  gap: 2px;
+  flex: none;
+  min-height: 44px;
+  padding: 0 12px 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--white);
+  color: var(--purple-dark);
   font: inherit;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
   cursor: pointer;
-  text-align: left;
+}
+.mobile-return-bar:hover {
+  background: var(--sand);
 }
 
 /* Mobile Messages — the staff inbox. Bubbles follow the desktop message
@@ -2449,4 +2452,12 @@ button.msh-site-chip:active,
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+/* Narrow phones: Complyrer shows its mark without the word so the agency logo stays
+   clear of the bell and account buttons. */
+@media (max-width: 380px) {
+  .msh-brand:has(.agency-mark) .complyrer-word {
+    display: none;
+  }
 }

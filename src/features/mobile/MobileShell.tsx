@@ -8,6 +8,7 @@ import {
   ClipboardList,
   Clock,
   HeartPulse,
+  House,
   LibraryBig,
   ListChecks,
   ListTodo,
@@ -18,6 +19,7 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
+import { AgencyMark } from "../AgencyLogoSettings";
 import { ComplyRerWordmark } from "../../brand/ComplyrerBrand";
 import type { ComplyraApi, WorkspaceView } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
@@ -51,7 +53,6 @@ import { centralNowHhmm, formatCentralTime } from "./mar";
 import { useTodayTracking } from "./useTodayTracking";
 import { personMedStatus } from "./people";
 import MobileToday from "./MobileToday";
-import MobileComplianceCard from "./MobileComplianceCard";
 import MobileComplianceBand from "./MobileComplianceBand";
 import type { MobileNav } from "./types";
 import MobileMar from "./MobileMar";
@@ -540,6 +541,14 @@ export default function MobileShell({
       <header className="msh-header">
         <div className="msh-brand">
           <ComplyRerWordmark size={26} />
+          {workspace.branding?.logoUrl && (
+            <AgencyMark
+              name={session.agencyName}
+              logoUrl={workspace.branding.logoUrl}
+              size={30}
+              wide
+            />
+          )}
           {scopedSite && (
             <span className="msh-brand-home">• {scopedSite.name}</span>
           )}
@@ -573,6 +582,7 @@ export default function MobileShell({
               roleLine={`${roleLabel(session.roleKey, session.jobTitle)} · ${session.agencyName}`}
               canSwitchHome={sites.length > 1}
               onSwitchHome={() => setView("sites")}
+              onSettings={() => nav.openPage("Settings")}
               onDesktopView={() =>
                 onDesktopView({ view, siteId: scopedSite?.id ?? null })
               }
@@ -634,17 +644,6 @@ export default function MobileShell({
                 <ChevronDown size={20} aria-hidden="true" />
               </button>
             )}
-            {scopedSite && sites.length <= 1 && (
-              <div className="msh-site-chip" aria-label={`Current home ${scopedSite.name}`}>
-                <span className="msh-row-main">
-                  <strong>{scopedSite.name}</strong>
-                  <small>
-                    {scopedSite.program} · {people.length} Individual
-                    {people.length === 1 ? "" : "s"}
-                  </small>
-                </span>
-              </div>
-            )}
 
             {scopedSite && (
               <MobileToday
@@ -667,21 +666,13 @@ export default function MobileShell({
                     onOpenSite={pickSite}
                   />
                 }
-                complianceCard={
-                  <MobileComplianceCard
-                    session={session}
-                    onOpen={() =>
-                      nav.openMyCompliance
-                        ? nav.openMyCompliance()
-                        : nav.openPage("Employee Hub")
-                    }
-                  />
-                }
               />
             )}
 
+            {/* Tasks and People are already on the bottom bar, so the
+                grid holds only what the bar does not (the More list). */}
             <div className="msh-grid msh-launcher" aria-label="Open a section">
-              {tiles.map((tile) => {
+              {sheetTiles.map((tile) => {
                 const Icon = TILE_ICONS[tile.id];
                 return (
                   <button
@@ -695,9 +686,6 @@ export default function MobileShell({
                     </span>
                     <strong>{tile.label}</strong>
                     <small>{tile.hint}</small>
-                    {tile.id === "myTasks" && queueItems.length > 0 && (
-                      <span className="msh-badge">{queueItems.length}</span>
-                    )}
                   </button>
                 );
               })}
@@ -730,12 +718,8 @@ export default function MobileShell({
                   className="msh-row"
                   onClick={() => pickSite(site.id)}
                 >
-                  <span
-                    className="msh-avatar msh-avatar-initials"
-                    aria-hidden="true"
-                    style={{ background: site.color }}
-                  >
-                    {site.initials}
+                  <span className="msh-tile-icon" aria-hidden="true">
+                    <House size={22} />
                   </span>
                   <span className="msh-row-main">
                     <strong>{site.name}</strong>
@@ -761,6 +745,7 @@ export default function MobileShell({
             api={api}
             session={session}
             people={people}
+            logoDataUrl={workspace.branding?.logoUrl ?? null}
             onOpenChart={nav.openPersonChart}
           />
         )}

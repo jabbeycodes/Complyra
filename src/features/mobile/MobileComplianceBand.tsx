@@ -21,7 +21,11 @@ import { ShieldCheck } from "lucide-react";
 import type { WorkspaceView } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import ReadinessDonut from "../personalCompliance/ReadinessDonut";
-import { personalComplianceSegments } from "../personalCompliance/personalCompliance";
+import {
+  formatDueDate,
+  personalComplianceSegments,
+  readinessStatusLabel,
+} from "../personalCompliance/personalCompliance";
 import {
   usePersonalCompliance,
   type PersonalComplianceState,
@@ -99,6 +103,13 @@ export function MobileComplianceBandPersonal({
                   ? ` · ${summary.attentionCount} need${summary.attentionCount === 1 ? "s" : ""} attention`
                   : " · nothing needs attention"}
               </small>
+              {summary.attention[0] && (
+                <small className="msh-compliance-next">
+                  Next: {summary.attention[0].requirement.label} ·{" "}
+                  {readinessStatusLabel(summary.attention[0].status)}
+                  {summary.attention[0].dueOn ? ` · due ${formatDueDate(summary.attention[0].dueOn)}` : ""}
+                </small>
+              )}
             </>
           )}
         </span>

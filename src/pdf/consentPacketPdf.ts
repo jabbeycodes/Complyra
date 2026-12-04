@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
 import { drawConsentPacket } from '../../supabase/functions/_shared/consentPacketPdf';
-import type { PacketBrand } from '../../supabase/functions/_shared/packetLayout';
+import { PACKET_PAGE, type PacketBrand } from '../../supabase/functions/_shared/packetLayout';
 import type {
   PacketSnapshot,
   PacketChoices,
@@ -19,7 +19,7 @@ export function buildConsentPacketPdf(
   signer?: PacketSignature | null,
   brand?: Pick<PacketBrand, 'logoDataUrl' | 'complyrerLogoDataUrl'> | null,
 ) {
-  const pdf = new jsPDF();
+  const pdf = new jsPDF(PACKET_PAGE);
   drawConsentPacket(pdf, snapshot, choices, signer, brand);
   return pdf;
 }

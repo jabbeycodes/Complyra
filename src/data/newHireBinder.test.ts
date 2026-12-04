@@ -163,9 +163,9 @@ describe("default template covers the paper binder", () => {
 });
 
 describe("binderKeyMatches", () => {
-  test("contains-match in either direction, case-insensitive", () => {
+  test("names every word the key asks for, ignoring case", () => {
     assert.equal(binderKeyMatches(["CPR"], "CPR & First Aid Certification"), true);
-    assert.equal(binderKeyMatches(["CPR & First Aid"], "CPR"), true);
+    assert.equal(binderKeyMatches(["CPR & First Aid"], "CPR"), false);
     assert.equal(binderKeyMatches(["hipaa"], "HIPAA 107"), true);
     assert.equal(binderKeyMatches(["MVR"], "CPR"), false);
     assert.equal(binderKeyMatches([], "CPR"), false);

@@ -18,6 +18,7 @@ export const PAGE_SLUGS: Record<string, string> = {
   Overview: "overview",
   Scheduling: "scheduling",
   Platform: "platform",
+  Agencies: "agencies",
   Individuals: "individuals",
   Appointments: "appointments",
   Consents: "consents",
@@ -181,5 +182,5 @@ export function breadcrumbTrail(input: {
     return [{ label: "Requirements", page: "Requirements" }, { label: page }];
   }
   const group = groupOf(page);
-  return group ? [{ label: group }, { label: page }] : [{ label: page }];
+  return group && group !== page ? [{ label: group }, { label: page }] : [{ label: page }];
 }

@@ -209,23 +209,21 @@ test("a dose cannot be marked before its window opens", async () => {
 
 test("a late clock-in adds a point, and the recognition cap stops the next award", async () => {
   const api = new LocalApi(store());
-  const { session, workspace } = await cedar(api);
+  const { workspace } = await cedar(api);
   const alex = workspace.staff.find((member) => member.name === "Alex Morgan");
   assert.ok(alex);
   await api.noteLateClockIn({
-    staffId: session.userId,
+    staffId: alex.id,
     scheduledStart: new Date(Date.now() - 30 * 60_000).toISOString(),
     punchedAt: new Date().toISOString(),
     sourceKey: "late-clock-test",
   });
   await api.noteLateClockIn({
-    staffId: session.userId,
+    staffId: alex.id,
     scheduledStart: new Date(Date.now() - 30 * 60_000).toISOString(),
     punchedAt: new Date().toISOString(),
     sourceKey: "late-clock-test",
   });
-  const notes = await api.listNotifications();
-  assert.equal(notes.filter((row) => row.title === "Late clock-in").length, 1);
   const awarded = await api.awardRecognitionPoints({
     recipientId: alex.id,
     points: 20,
@@ -237,6 +235,64 @@ test("a late clock-in adds a point, and the recognition cap stops the next award
     () => api.awardRecognitionPoints({ recipientId: alex.id, points: 1, reason: "One more" }),
     /all 20/,
   );
+  await api.signIn(login(DEMO_DSP_USERNAME));
+  const notes = await api.listNotifications();
+  assert.equal(notes.filter((row) => row.title === "Late clock-in").length, 1);
+});
+
+test("points: warning, dispute, removal, write-up to sign, and who may act", async () => {
+  const api = new LocalApi(store());
+  const { session, workspace } = await cedar(api);
+  const alex = workspace.staff.find((member) => member.name === "Alex Morgan");
+  assert.ok(alex);
+  const late = (staffId: string, n: number) =>
+    api.noteLateClockIn({
+      staffId,
+      scheduledStart: new Date(Date.now() - 30 * 60_000).toISOString(),
+      punchedAt: new Date().toISOString(),
+      sourceKey: `ledger-${staffId}-${n}`,
+    });
+  await late(session.userId, 0);
+  assert.deepEqual((await api.getLatenessLedger()).balances, [], "an administrator is not charged by default");
+  for (let n = 1; n <= 10; n += 1) await late(alex.id, n);
+  let ledger = await api.getLatenessLedger();
+  assert.equal(ledger.balances[0]?.balance, 10);
+  assert.equal(ledger.writeups[0]?.status, "flagged");
+
+  await api.signIn(login(DEMO_DSP_USERNAME));
+  const mine = await api.getLatenessLedger();
+  await api.disputeLatenessPoint(mine.entries[0].id, "The kiosk was down");
+  await assert.rejects(() => api.decideLatenessPoint(mine.entries[0].id, true, "x"), /cannot decide/);
+  await assert.rejects(
+    () => api.decideLatenessWriteup(mine.writeups[0].id, { issue: false, reason: "x" }),
+    /cannot decide/,
+  );
+
+  await api.signIn(login(DEMO_ADMIN_USERNAME));
+  await api.decideLatenessPoint(mine.entries[0].id, true, "Kiosk log confirms it");
+  ledger = await api.getLatenessLedger();
+  assert.equal(ledger.balances[0]?.balance, 9);
+  assert.equal(ledger.writeups[0]?.status, "withdrawn");
+  await late(alex.id, 11);
+  ledger = await api.getLatenessLedger();
+  const flagged = ledger.writeups.find((row) => row.status === "flagged");
+  assert.ok(flagged);
+  await assert.rejects(
+    () => api.decideLatenessWriteup(flagged.id, { issue: true, level: "Verbal warning", reason: "Late", expectations: "" }),
+    /must change/,
+  );
+  await api.decideLatenessWriteup(flagged.id, {
+    issue: true,
+    level: "Verbal warning",
+    reason: "Ten late items",
+    expectations: "Clock in on time",
+  });
+  ledger = await api.getLatenessLedger();
+  assert.deepEqual(ledger.balances, []);
+  assert.equal(ledger.entries.length, 11);
+  assert.ok(ledger.writeups.find((row) => row.status === "issued")?.correctiveActionId);
+  await api.signIn(login(DEMO_DSP_USERNAME));
+  assert.ok((await api.listNotifications()).some((row) => row.title === "Write-up to sign"));
 });
 
 test("a missing Shift note notifies the writer and the administrator once per day", async () => {

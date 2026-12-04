@@ -2,7 +2,7 @@ import Packets from "./Packets";
 import RightsPackets from "./RightsPackets";
 import { useEffect, useRef, useState } from 'react';
 import { useData } from '../../data/DataProvider';
-import { canManageConsents, canSeeConsents, consentDisplayText, consentOutcomeLabel, consentGaps, consentStatus, consentStatusFor, scopeConsentRegister, type ConsentDraft, type ConsentRegister, type ConsentType } from '../../data/consents';
+import { canConfigureConsentTypes, canManageConsents, canSeeConsents, consentDisplayText, consentOutcomeLabel, consentGaps, consentStatus, consentStatusFor, scopeConsentRegister, type ConsentDraft, type ConsentRegister, type ConsentType } from '../../data/consents';
 import { consentDeclinedText, consentProblemsText, individualConsentStanding } from '../overview/consentCompliance';
 import { todayStamp } from '../../data/status';
 import { formatDateLong } from '../../components';
@@ -195,7 +195,7 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
     {!data && !error && <p role="status">Loading consents…</p>}
     {data && <>
       {!individualId && <label className="cx-inline-field">Site<select value={site} onChange={e => setSite(e.target.value)}><option value="">All sites in your scope</option>{[...new Set(data.individuals.map(p => p.siteId))].map(id => <option key={id} value={id}>{workspace?.sites.find(s => s.id === id)?.name ?? id}</option>)}</select></label>}
-      {!individualId && role === 'program_manager' && !session?.siteId && <button className="button" disabled={busy} onClick={() => setConfig(structuredClone(data.types))}>Configure consent types</button>}
+      {!individualId && session && canConfigureConsentTypes(session) && <button className="button" disabled={busy} onClick={() => setConfig(structuredClone(data.types))}>Configure consent types</button>}
       {config && <ConsentTypesForm value={config} onChange={setConfig} busy={busy} onSave={() => void run(() => api.saveConsentTypes(config))} onCancel={() => setConfig(null)} />}
       {people.length === 0 && <p>No Individuals in your scope.</p>}
       {people.map(person => {

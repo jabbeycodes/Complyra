@@ -49,7 +49,7 @@ import type { Medication, MedicationDelivery } from "./chart";
 import type { CarePlan, CareScreeningData, Screening, ScreeningType } from "./careScreening";
 import { emptyCareData } from "./careScreening";
 import type { ConsentRecord } from "./consents";
-import { HEALTH_SCOPE, PACKET_COPY_VERSION, PACKET_ITEMS, type ConsentPacket } from "./consentPackets";
+import { HEALTH_SCOPE, PACKET_COPY_VERSION, PACKET_ITEMS, PACKET_SECTIONS, type ConsentPacket } from "./consentPackets";
 import { RIGHTS_PACKET_COPY_VERSION, type RightsPacket } from "./rightsPackets";
 import type { LifeEventRow } from "./lifeEvents";
 import { gerDeadlineStamps, type GerReport } from "./ger";
@@ -2944,6 +2944,7 @@ function addConsentRegister(db: LocalDatabase) {
         copyVersion: PACKET_COPY_VERSION,
         items: structuredClone(PACKET_ITEMS),
         healthScope: [...HEALTH_SCOPE],
+        sections: structuredClone(PACKET_SECTIONS),
       },
       status: "sent",
       generatedAt: hoursAgo(51),

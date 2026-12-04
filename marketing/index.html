@@ -79,7 +79,7 @@
     .brand-copy{display:grid;gap:3px;line-height:1}
     .brand-word{font:800 1.16rem "Manrope",sans-serif;letter-spacing:-.035em}
     .brand-word-main{color:var(--moss)}.brand-word-tail{color:var(--clay)}
-    .brand-tagline{color:var(--muted);font-size:.62rem;font-weight:600;white-space:nowrap}
+    .brand-tagline{color:var(--muted);font-size:.75rem;font-weight:600;white-space:nowrap}
     .nav-links{display:flex;gap:26px;align-items:center;margin-right:auto}
     .nav-links a{text-decoration:none;font-weight:600;font-size:.94rem;color:var(--ink-2)}
     .nav-links a:hover{color:var(--moss)}
@@ -90,14 +90,14 @@
     .button:active{transform:scale(.98)}
     .button.secondary{box-shadow:inset 0 0 0 1.5px var(--ink);background:transparent;color:var(--ink)}
     .button.secondary:hover{background:var(--sheet)}
-    .nav-toggle{display:none;width:46px;height:46px;border:1px solid var(--rule);background:var(--sheet);color:var(--ink);align-items:center;justify-content:center;border-radius:999px}
+    .nav-toggle{display:none;flex:0 0 46px;width:46px;height:46px;border:1px solid var(--rule);background:var(--sheet);color:var(--ink);align-items:center;justify-content:center;border-radius:999px}
 
     /* Hero: the binder files itself */
     .hero{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:40px;align-items:start}
     .hero-copy-col{position:sticky;top:var(--nav-h);height:calc(100vh - var(--nav-h));min-height:560px;display:flex;flex-direction:column;justify-content:center;padding-bottom:24px}
     h1{font-size:clamp(3.1rem,6.4vw,6.4rem);letter-spacing:-.055em;line-height:.95;margin-bottom:28px;max-width:11ch}
     h1 .w{display:inline-block;overflow:hidden;vertical-align:top;padding-bottom:.08em;margin-bottom:-.08em}
-    h1 .w>span{display:inline-block;transform:translateY(105%);animation:wordUp .9s var(--ease) forwards}
+    .motion h1 .w>span{display:inline-block;transform:translateY(105%);animation:wordUp .9s var(--ease) forwards}
     @keyframes wordUp{to{transform:none}}
     .hero-lede{font-size:1.22rem;color:var(--ink-2);max-width:34ch;margin:0 0 32px;line-height:1.5}
     .hero-actions{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:28px}
@@ -107,8 +107,10 @@
     .scroll-cue i{position:relative;width:1.5px;height:38px;background:var(--line);overflow:hidden}
     .scroll-cue i::after{content:"";position:absolute;left:0;right:0;top:-40%;height:40%;background:var(--ink);animation:cue 1.8s var(--ease) infinite}
     @keyframes cue{to{top:100%}}
-    .scene{height:270vh;position:relative}
-    .stage{position:sticky;top:var(--nav-h);height:calc(100vh - var(--nav-h));min-height:560px;perspective:1500px;perspective-origin:50% 35%}
+    .scene{position:relative}
+    .motion .scene{height:170vh}
+    .stage{position:relative;height:600px;perspective:1500px;perspective-origin:50% 35%}
+    .motion .stage{position:sticky;top:var(--nav-h);height:calc(100vh - var(--nav-h));min-height:560px}
 
     /* Evidence wires: thin traces carry pulses toward the record */
     .wires{position:absolute;inset:0;width:100%;height:100%;z-index:0;overflow:visible}
@@ -122,11 +124,11 @@
     .desk{position:absolute;inset:0;transform-style:preserve-3d;z-index:3;pointer-events:none}
     .sheet{position:absolute;left:50%;top:50%;width:min(230px,42%);aspect-ratio:8.5/11;background:var(--sheet);border-radius:3px;padding:18px 18px 16px;box-shadow:0 1px 0 rgba(36,30,24,.08),0 18px 40px -12px rgba(54,38,20,.35);transform-origin:50% 50%;will-change:transform,opacity;display:flex;flex-direction:column;gap:9px}
     .sheet h4{margin:0;font:800 .82rem/1.15 "Manrope",sans-serif;letter-spacing:-.01em;color:var(--ink)}
-    .sheet small{font-size:.62rem;color:var(--muted);line-height:1.3}
+    .sheet small{font-size:.75rem;color:var(--muted);line-height:1.3}
     .sheet .lines{flex:1;background:repeating-linear-gradient(to bottom,transparent 0 9px,#e7dccb 9px 10px);opacity:.9;border-radius:1px}
-    .sheet .sig{display:flex;align-items:end;gap:8px;font-size:.58rem;color:var(--muted)}
+    .sheet .sig{display:flex;align-items:end;gap:8px;font-size:.75rem;color:var(--muted)}
     .sheet .sig span{flex:1;border-bottom:1px solid var(--rule);height:16px}
-    .stamp{align-self:flex-start;font:700 .64rem/1 "DM Sans",sans-serif;padding:6px 8px;border-radius:3px;border:1.5px solid currentColor;transform:rotate(-4deg)}
+    .stamp{align-self:flex-start;font:700 .75rem/1 "DM Sans",sans-serif;padding:6px 8px;border-radius:3px;border:1.5px solid currentColor;transform:rotate(-4deg)}
     .stamp.bad{color:var(--red)}.stamp.due{color:var(--gold)}.stamp.ok{color:var(--moss)}
     .sheet.card-doc{aspect-ratio:1.6/1;width:min(250px,46%)}
     .sheet.card-doc .lines{background:linear-gradient(var(--moss-3),var(--moss-3)) 0 0/38% 100% no-repeat,repeating-linear-gradient(to bottom,transparent 0 9px,#e7dccb 9px 10px) 44% 0/56% 100% no-repeat}
@@ -135,18 +137,18 @@
     .record-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:22px 24px 18px;background:var(--deep);color:var(--sheet)}
     .record-head h3{font-size:1.05rem;margin:0 0 4px;letter-spacing:-.01em}
     .record-head p{margin:0;font-size:.78rem;color:#cfd8c6}
-    .demo-tag{flex:0 0 auto;font-size:.68rem;font-weight:700;padding:5px 9px;border-radius:999px;background:rgba(255,253,248,.14);color:#f1ead9}
+    .demo-tag{flex:0 0 auto;font-size:.75rem;font-weight:700;padding:5px 9px;border-radius:999px;background:rgba(255,253,248,.14);color:#f1ead9}
     .record-score{display:grid;grid-template-columns:auto 1fr;gap:18px;align-items:center;padding:20px 24px;border-bottom:1px solid var(--line)}
-    .record-score strong{font:800 3.4rem/1 "Manrope",sans-serif;letter-spacing:-.05em;font-variant-numeric:tabular-nums;min-width:3.4ch}
+    .record-score strong{font:800 2.6rem/1 "Manrope",sans-serif;letter-spacing:-.05em;font-variant-numeric:tabular-nums;white-space:nowrap}
     .record-score span{font-size:.86rem;color:var(--muted);line-height:1.35}
     .record-score span b{display:block;color:var(--ink);font-size:.95rem}
     .record-rows{list-style:none;margin:0;padding:6px 0}
     .record-rows li{display:grid;grid-template-columns:10px 1fr auto;gap:14px;align-items:center;padding:11px 24px;transition:opacity .45s var(--ease),transform .45s var(--ease)}
     .record-rows li i{width:10px;height:10px;border-radius:50%;background:var(--line);transition:background-color .3s}
     .record-rows li strong{display:block;font-size:.88rem;line-height:1.25}
-    .record-rows li small{display:block;font-size:.74rem;color:var(--muted)}
+    .record-rows li small{display:block;font-size:.75rem;color:var(--muted)}
     .record-rows li small em{font-style:normal;color:var(--clay);font-weight:600}
-    .record-rows li b{font-size:.74rem;font-weight:700;white-space:nowrap}
+    .record-rows li b{font-size:.75rem;font-weight:700;white-space:nowrap}
     .record-rows li.bad b{color:var(--red)}.record-rows li.due b{color:var(--gold)}.record-rows li.ok b{color:var(--moss)}
     .record-rows li.bad i{background:var(--red)}.record-rows li.due i{background:var(--gold)}.record-rows li.ok i{background:var(--moss)}
     /* Before JavaScript runs (or with reduced motion), show the finished record. */
@@ -164,47 +166,30 @@
     .outcome span{color:var(--muted);font-size:.95rem}
 
     /* Sections */
-    .band{padding:120px 0}
-    .band-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.8fr);gap:56px;align-items:end;margin-bottom:56px}
-    .band-head h2,.split h2{font-size:clamp(2.4rem,4.6vw,4.4rem);letter-spacing:-.05em;margin:0}
+    .band{padding:62px 0}
+    .band-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.8fr);gap:56px;align-items:end;margin-bottom:40px}
+    .band-head h2,.split h2{font-size:clamp(2.1rem,4vw,3.5rem);letter-spacing:-.05em;margin:0}
     .band-head p,.split-copy>p{font-size:1.1rem;color:var(--muted);margin:0;max-width:46ch}
 
     /* Film */
     .film{background:var(--deeper);color:var(--sheet)}
     .film .band-head p{color:#cbd4c2}
-    .film-frame{border-radius:20px;overflow:hidden;background:#151f17;box-shadow:0 40px 80px -40px rgba(0,0,0,.6);aspect-ratio:16/9}
-    .film-frame video{display:block;width:100%;height:100%;object-fit:cover;background:#151f17}
+    .film-frame{position:relative;max-width:800px;margin-inline:auto;border-radius:20px;overflow:hidden;background:#151f17;box-shadow:0 40px 80px -40px rgba(0,0,0,.6);aspect-ratio:16/9}
+    .film-frame video[hidden]{visibility:hidden}.film-frame video{display:block;width:100%;height:100%;object-fit:cover;background:#151f17}
+
+    .film-trouble{max-width:800px;margin:14px auto 0;text-align:center}
+    .film-missing{position:absolute;inset:0;display:grid;place-items:center;margin:0;padding:24px;text-align:center}
+    .film-missing[hidden]{display:none}
 
     .readiness{background:var(--paper)}
-    .readiness-visual{background:var(--sheet);border-radius:20px;padding:0 24px 24px;box-shadow:0 30px 60px -40px rgba(54,38,20,.5);overflow:hidden}
-    .frame-bar{padding:16px 24px;margin:0 -24px;background:var(--deep);color:var(--sheet);display:flex;align-items:center;justify-content:space-between;gap:12px}
-    .frame-bar strong{font:700 .95rem "Manrope",sans-serif}
-    .sample-label{font-size:.68rem;font-weight:700;padding:5px 9px;border-radius:999px;background:rgba(255,253,248,.14);color:#f1ead9}
-    .visual-tabs{display:flex;gap:6px;margin:18px 0 22px;padding:5px;background:var(--soft);border-radius:999px;width:max-content;max-width:100%}
-    .visual-tab{border:0;background:transparent;color:var(--muted);font-weight:700;font-size:.9rem;padding:10px 18px;border-radius:999px;min-height:42px;transition:background-color .2s,color .2s}
-    .visual-tab[aria-selected="true"]{background:var(--sheet);color:var(--ink);box-shadow:0 1px 2px rgba(36,30,24,.12)}
-    .visual-panel[hidden]{display:none}
-    .visual-panel.enter{animation:panelIn .35s var(--ease)}
-    @keyframes panelIn{from{opacity:0;transform:translateY(6px)}}
-    .demo-note{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:.76rem;font-weight:600}
-    .demo-note::before{content:"";width:7px;height:7px;background:var(--clay);border-radius:50%;flex:0 0 7px}
-    .meter{height:9px;background:#ece3d3;overflow:hidden;border-radius:9px;display:block}.meter i{display:block;height:100%;background:var(--moss-2);border-radius:9px}
-    .site-bars{display:grid;gap:10px}.site-bar{display:grid;grid-template-columns:96px 1fr 34px;gap:10px;align-items:center;font-size:.74rem;font-weight:700}.site-bar .meter{height:8px}.site-bar.risk .meter i{background:var(--gold)}.site-bar b{text-align:right}
-    .command-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-    .command-card{background:var(--soft);border-radius:14px;padding:20px;min-width:0}
-    .command-card.wide{grid-column:1/-1}
-    .card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:16px}.card-head h3{font-size:.98rem;margin:0 0 3px}.card-head small{font-size:.72rem;color:var(--muted);font-weight:500}
-    .category-bars{display:grid;gap:12px}.category-row{display:grid;grid-template-columns:125px 1fr 34px;gap:10px;align-items:center;font-size:.78rem;font-weight:600}.category-row .meter i.warn{background:var(--gold)}.category-row .meter i.bad{background:var(--red)}.category-row b{text-align:right}
-    .mix-layout{display:grid;grid-template-columns:126px 1fr;gap:18px;align-items:center}.mix-donut{width:122px;height:122px;position:relative;display:grid;place-items:center}.mix-donut svg{position:absolute;inset:0;transform:rotate(-90deg)}.mix-donut strong{font:800 1.8rem "Manrope",sans-serif}.mix-donut span{display:block;font-size:.66rem;color:var(--muted);font-weight:700}.mix-center{text-align:center;position:relative}
-    .legend{display:grid;gap:9px}.legend-row{display:grid;grid-template-columns:10px 1fr auto;gap:8px;align-items:center;font-size:.78rem}.legend-row i{width:10px;height:10px;border-radius:50%}.legend-row b{font-size:.8rem}
-    .annual-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:12px}.annual-card{background:var(--soft);border-radius:14px;padding:18px}.annual-icon{width:36px;height:36px;color:var(--moss);background:var(--moss-3);display:grid;place-items:center;margin-bottom:13px;border-radius:10px}.annual-icon svg{width:19px;height:19px}.annual-card h3{font-size:.9rem;margin:0 0 4px}.annual-card .annual-count{font:800 1.5rem "Manrope",sans-serif}.annual-card p{font-size:.72rem;color:var(--muted);margin:3px 0 11px}
-    .status-row{display:flex;gap:5px;flex-wrap:wrap}.status{display:inline-flex;align-items:center;gap:5px;padding:4px 8px;font-size:.66rem;font-weight:700;border-radius:999px;white-space:nowrap}.status::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}.status.good{color:#2f5a2c;background:#e2ead8}.status.due{color:#76520f;background:var(--gold-soft)}.status.missing{color:#8b302b;background:var(--red-soft)}.status.review{color:#315f79;background:var(--blue-soft)}
-    .orders-row{display:grid;grid-template-columns:1.15fr repeat(4,.72fr);background:var(--soft);border-radius:14px;overflow:hidden}.order-cell{padding:16px;border-left:1px solid var(--line)}.order-cell:first-child{border-left:0}.order-cell span{display:block;font-size:.7rem;color:var(--muted);font-weight:600}.order-cell strong{display:block;font:800 1.25rem "Manrope",sans-serif;margin-top:3px}.order-summary strong{font-size:.92rem}.order-summary p{font-size:.72rem;color:var(--muted);margin:4px 0 0}
-    .operations-grid{display:grid;grid-template-columns:1.05fr .95fr;gap:14px}.readiness-list{display:grid;gap:12px}.person-row{display:grid;grid-template-columns:34px 1fr auto;gap:10px;align-items:center}.avatar{width:34px;height:34px;background:var(--moss-3);color:var(--moss);display:grid;place-items:center;font-size:.7rem;font-weight:800;border-radius:50%}.person-row strong{display:block;font-size:.8rem}.person-row small{display:block;color:var(--muted);font-size:.7rem}
-    .count-stack{display:grid;gap:4px}.count-row{display:grid;grid-template-columns:1fr 50px 86px;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}.count-row:first-child{border-top:0}.count-row strong{font-size:.8rem}.count-row small{display:block;color:var(--muted);font-size:.7rem}.count-number{font:800 1.2rem "Manrope",sans-serif;text-align:center;background:var(--sheet);padding:6px;border-radius:8px}.count-state{font-size:.66rem;font-weight:700;text-align:center;padding:6px 4px;border-radius:999px}.count-state.good{background:#e2ead8;color:#2f5a2c}.count-state.missing{background:var(--red-soft);color:#8b302b}.count-state.review{background:var(--gold-soft);color:#76520f}
-    .ack-summary{display:grid;grid-template-columns:100px 1fr;gap:18px;align-items:center}.ack-ring{width:96px;height:96px;display:grid;place-items:center;position:relative}.ack-ring svg{position:absolute;inset:0;transform:rotate(-90deg)}.ack-ring strong{font:800 1.35rem "Manrope",sans-serif;position:relative}.ack-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.ack-stat{padding:10px 12px;background:var(--sheet);border-radius:10px}.ack-stat b{display:block;font-size:.95rem}.ack-stat span{font-size:.7rem;color:var(--muted)}
-    .timeline{display:grid;grid-template-columns:repeat(4,1fr);gap:0;padding:0;overflow:hidden}.timeline-item{padding:18px;border-left:1px solid var(--line)}.timeline-item:first-child{border-left:0}.timeline-item time{font-size:.72rem;font-weight:700;color:var(--clay)}.timeline-item strong{display:block;font-size:.82rem;margin-top:6px;line-height:1.25}.timeline-item span{display:block;color:var(--muted);font-size:.7rem;margin-top:4px}
-
+    .shots{display:grid;grid-template-columns:repeat(12,1fr);gap:32px 24px}
+    .shot{margin:0;grid-column:span 6}.shot.lead{grid-column:span 8}.shot.phone{grid-column:span 4}
+    .shot img{display:block;width:100%;height:auto}
+    .shot-frame{overflow:hidden;aspect-ratio:8/5;border-radius:16px;background:var(--soft);box-shadow:0 0 0 1px var(--line)}
+    .shot.phone .shot-frame{aspect-ratio:780/1028}
+    .shot figcaption{padding-top:14px;font-size:.95rem;color:var(--muted);line-height:1.45}
+    .shot figcaption b{display:block;color:var(--ink);font-family:"Manrope",sans-serif}
+    .shot-label{display:inline-block;margin:0 0 18px;padding:6px 12px;border-radius:999px;background:var(--sheet);font-size:.82rem;font-weight:700}
     /* Document to proof: a real five-step sequence */
     .paperless{background:var(--paper-2)}
     .steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,1fr);border-top:1.5px solid var(--ink)}
@@ -213,11 +198,6 @@
     .steps .step-no{display:block;font:800 2.6rem/1 "Manrope",sans-serif;letter-spacing:-.05em;color:var(--clay);margin-bottom:22px;font-variant-numeric:tabular-nums}
     .steps strong{display:block;font:800 1.08rem/1.2 "Manrope",sans-serif;margin-bottom:8px}
     .steps span{display:block;color:var(--muted);font-size:.92rem;line-height:1.5}
-    .tracks{margin-top:72px;display:grid;grid-template-columns:minmax(0,.7fr) minmax(0,1.3fr);gap:56px;align-items:start}
-    .tracks h3{font-size:1.5rem;letter-spacing:-.03em;margin:0}
-    .tracks p{color:var(--muted);margin:10px 0 0;font-size:.98rem}
-    .capability-list{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:10px}
-    .capability-list li{padding:10px 16px;border-radius:999px;background:var(--sheet);font-weight:600;font-size:.94rem;box-shadow:inset 0 0 0 1px var(--line)}
 
     /* Missouri proof */
     .proof{background:var(--deep);color:var(--sheet)}
@@ -225,14 +205,23 @@
     .proof .split-copy>p{color:#d4dccb}
     .proof h2{margin-bottom:24px}
     .proof-list{margin:0;display:grid}
-    .proof-list div{display:grid;grid-template-columns:120px 1fr;gap:24px;padding:24px 0;border-top:1px solid rgba(255,253,248,.18)}
+    .proof-list div{display:grid;grid-template-columns:130px 1fr;gap:24px;padding:18px 0;border-top:1px solid rgba(255,253,248,.18)}
     .proof-list div:last-child{border-bottom:1px solid rgba(255,253,248,.18)}
     .proof-list dt{font:800 1.6rem/1.1 "Manrope",sans-serif;letter-spacing:-.04em;color:#e4c9a8}
     .proof-list dd{margin:0}
     .proof-list strong{display:block;font-size:1.02rem;margin-bottom:4px}
     .proof-list span{display:block;color:#cbd4c2;font-size:.92rem}
     .honesty{margin-top:32px;padding:18px 20px;border-radius:12px;background:rgba(255,253,248,.08);font-size:.88rem;color:#e6ddcb}.honesty strong{display:block;margin-bottom:3px;color:var(--sheet)}
-    .selfcheck{margin-top:80px;padding:32px;border-radius:20px;background:var(--sheet);color:var(--ink)}
+    .selfcheck{margin-top:44px;padding:26px 32px;border-radius:20px;background:var(--sheet);color:var(--ink)}
+    .selfcheck summary,.more summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center;gap:12px;list-style:none}
+    summary::-webkit-details-marker{display:none}
+    .selfcheck summary::after,.more summary::after{content:"+";font:800 1.4rem/1 "Manrope",sans-serif;color:var(--moss)}
+    details[open]>summary::after{content:"\2212"!important}
+    .selfcheck summary{font:800 1.4rem/1.2 "Manrope",sans-serif;justify-content:space-between;letter-spacing:-.03em}
+    .more{margin-top:28px}.more summary{width:max-content;max-width:100%;padding:0 22px;border-radius:999px;box-shadow:inset 0 0 0 1.5px var(--ink)}
+    .more[open] summary{margin-bottom:28px}
+    .platform-lines{display:grid;grid-template-columns:repeat(4,1fr);gap:24px;margin:0}
+    .platform-lines dt{font:800 1.15rem "Manrope",sans-serif}.platform-lines dd{margin:4px 0 0;color:var(--muted);font-size:.95rem;line-height:1.45}
     .selfcheck-head{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;margin-bottom:18px}
     .selfcheck-head h3{font-size:1.6rem;letter-spacing:-.03em;margin:0 0 6px}
     .selfcheck-head p{margin:0;color:var(--muted);max-width:52ch}
@@ -260,13 +249,18 @@
 
     /* Contact */
     .cta{background:var(--paper)}
-    .cta h2{font-size:clamp(2.6rem,5vw,4.8rem)}
+    .cta h2{font-size:clamp(2.3rem,4.4vw,4rem)}
     .cta .split-copy>p{margin-top:22px}
     .contact-form{background:var(--sheet);color:var(--ink);padding:32px;border-radius:20px;box-shadow:0 30px 60px -40px rgba(54,38,20,.5)}
-    .field-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.field{display:grid;gap:7px;margin-bottom:18px}.field label{font-size:.88rem;font-weight:700}.field input,.field select{width:100%;border:1px solid var(--rule);background:var(--sheet);color:var(--ink);min-height:50px;padding:12px 14px;border-radius:10px}
+    .field-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.field{display:grid;gap:7px;margin-bottom:18px}.field label{font-size:.88rem;font-weight:700}.field input,.field select{min-width:0;width:100%;border:1px solid var(--rule);background:var(--sheet);color:var(--ink);min-height:50px;padding:12px 14px;border-radius:10px}
     .field input:focus,.field select:focus{outline:2px solid var(--moss);outline-offset:1px;border-color:var(--moss)}
-    .form-note{font-size:.82rem;color:var(--muted);margin:0 0 18px}.form-status{min-height:23px;color:var(--moss);font-size:.86rem;font-weight:700;margin-top:12px}
+    .form-note{font-size:.82rem;color:var(--muted);margin:0 0 18px}.form-status{color:var(--moss);font-size:.86rem;font-weight:700}.form-status:not(:empty){margin-top:12px}
     .contact-form .button{width:100%}
+    .prepared[hidden]{display:none}
+    .prepared{margin-top:18px;padding-top:18px;border-top:1px solid var(--line)}
+    .prepared p{margin:0 0 10px;font-size:.92rem}
+    .prepared textarea{width:100%;min-height:200px;padding:12px 14px;border:1px solid var(--rule);border-radius:10px;background:var(--soft);color:var(--ink);font-size:.92rem;line-height:1.5;resize:vertical;margin-bottom:10px}
+    .direct-email{margin:18px 0 0;font-size:.95rem}
 
     .footer{padding:48px 0 36px;background:var(--deeper);color:var(--sheet)}.footer-grid{display:flex;justify-content:space-between;gap:35px;align-items:flex-start}.footer-copy{display:grid;gap:14px}.footer-brand{width:max-content;background:var(--sheet);padding:8px 12px 8px 9px;border-radius:12px}.footer p{margin:0;color:#c9d2c0;font-size:.9rem;max-width:46ch}.footer-links{display:flex;gap:22px;flex-wrap:wrap;justify-content:flex-end}.footer-links a{text-decoration:none;font-size:.88rem;font-weight:600;color:#ece5d6}.footer-links a:hover{color:#fff}.footer-bottom{display:flex;justify-content:space-between;gap:24px;margin-top:32px;padding-top:20px;border-top:1px solid rgba(255,253,248,.14);color:#aeb8a5;font-size:.8rem}
     .footer-bottom nav{display:flex;gap:18px}.footer-bottom a{color:#ece5d6;text-decoration:none;font-weight:600}
@@ -278,51 +272,46 @@
       .platform-grid{grid-template-columns:1fr 1fr}.platform-col:nth-child(3){padding-left:0;border-left:0}.platform-col{padding-bottom:32px}
     }
     @media(max-width:900px){
+      .platform-lines{grid-template-columns:1fr 1fr}
       :root{--nav-h:64px}
       .hero{grid-template-columns:1fr;gap:0}
-      .hero-copy-col{position:static;height:auto;min-height:0;padding:56px 0 8px}
-      .scroll-cue{margin-top:28px}
-      .scene{height:220vh}
-      .stage{height:min(640px,calc(100svh - var(--nav-h)));min-height:460px}
-      .band{padding:88px 0}
-      .band-head,.split,.tracks{grid-template-columns:1fr;gap:20px}
-      .split{gap:48px}
-      .tracks{margin-top:56px}
-      .outcome-grid{grid-template-columns:1fr}.outcome,.outcome+.outcome{padding:20px 0;border-left:0}.outcome+.outcome{border-top:1px solid var(--line)}
-      .selfcheck{margin-top:56px}
+      .hero-copy-col{position:static;height:auto;min-height:0;padding:36px 0 8px}
+      .scroll-cue{display:none}
+      .motion .scene{height:130vh}
+      .motion .stage{height:min(560px,calc(100svh - var(--nav-h)));min-height:460px}
+      .band{padding:48px 0}
+      .band-head,.split{grid-template-columns:1fr;gap:14px}
+      .band-head{margin-bottom:24px}.band-head p,.split-copy>p{font-size:1rem}
+      .split{gap:28px}
+      .outcome-grid{grid-template-columns:1fr}.outcome,.outcome+.outcome{padding:13px 0;border-left:0}.outcome+.outcome{border-top:1px solid var(--line)}
+      .selfcheck{margin-top:40px}
     }
     @media(max-width:760px){
       .wrap{width:min(var(--max),calc(100% - 32px))}
       h1{font-size:clamp(2.9rem,14vw,4.4rem)}.hero-lede{font-size:1.08rem}.hero-actions .button{flex:1 1 220px}
-      .sheet{width:44%;padding:12px;gap:6px}.sheet h4{font-size:.7rem}.sheet small{display:none}.stamp{font-size:.56rem;padding:4px 6px}
+      .sheet{width:44%;padding:12px;gap:6px}.sheet h4{font-size:.75rem}.sheet small{display:none}.stamp{font-size:.75rem;padding:4px 6px}
       .sheet.card-doc{width:48%}
-      .record-head{padding:16px 18px 14px}.record-score{padding:16px 18px}.record-score strong{font-size:2.7rem}.record-rows li{padding:9px 18px;gap:10px}.record-rows li strong{font-size:.8rem}.record-rows li small{font-size:.68rem}
-      .steps{grid-template-columns:1fr}.steps li,.steps li+li{padding:20px 0;border-left:0;border-bottom:1px solid var(--line);display:grid;grid-template-columns:60px 1fr;gap:0 12px}.steps .step-no{margin:0;font-size:2rem;grid-row:span 2}
-      .readiness-visual{padding:0 14px 14px;border-radius:16px}.frame-bar{margin:0 -14px;padding:14px}
-      .visual-tabs{width:100%;overflow-x:auto}.visual-tab{flex:0 0 auto;padding:10px 14px}
-      .command-grid,.operations-grid{grid-template-columns:1fr}.command-card.wide{grid-column:auto}.annual-grid{grid-template-columns:1fr}
-      .orders-row{grid-template-columns:1fr 1fr}.order-cell{border-top:1px solid var(--line)}.order-cell:nth-child(odd){border-left:0}.order-summary{grid-column:1/-1;border-top:0}
-      .timeline{grid-template-columns:1fr 1fr}.timeline-item:nth-child(3){border-left:0;border-top:1px solid var(--line)}.timeline-item:nth-child(4){border-top:1px solid var(--line)}
-      .proof-list div{grid-template-columns:1fr;gap:6px}
+      .record-head{padding:16px 18px 14px}.record-score{padding:16px 18px}.record-score strong{font-size:2.1rem}.record-rows li{padding:9px 18px;gap:10px}.record-rows li strong{font-size:.8rem}.record-rows li small{font-size:.75rem}
+      .steps{grid-template-columns:1fr}.steps li,.steps li+li{padding:13px 0;border-left:0;border-bottom:1px solid var(--line);display:grid;grid-template-columns:60px 1fr;gap:0 12px}.steps .step-no{margin:0;font-size:2rem;grid-row:span 2}
+      .shots{gap:26px}.shot,.shot.lead,.shot.phone{grid-column:1/-1}
+      /* Show the readable left part of each desktop screen. */
+      .shot-frame{aspect-ratio:3/2}.shot img{width:150%;max-width:none}
+      .shot.phone .shot-frame{width:72%;margin-inline:auto}.shot.phone img{width:100%}
+      .proof-list div{grid-template-columns:92px 1fr;gap:14px;padding:14px 0}.proof-list dt{font-size:1.15rem}
       .selfcheck{padding:22px 18px}.selfcheck-head{flex-direction:column;align-items:flex-start}.selfcheck-score{text-align:left}.selfcheck-grid{grid-template-columns:1fr}
-      .platform-grid{grid-template-columns:1fr}.platform-col,.platform-col+.platform-col{padding:24px 0;border-left:0}.platform-col+.platform-col{border-top:1px solid var(--line)}
-      .field-grid{grid-template-columns:1fr;gap:0}.contact-form{padding:24px 18px}
+      .platform-lines{gap:16px}.platform-grid{grid-template-columns:1fr}.platform-col,.platform-col+.platform-col{padding:24px 0;border-left:0}.platform-col+.platform-col{border-top:1px solid var(--line)}
+      .field-grid{grid-template-columns:1fr;gap:0}.contact-form{padding:20px 18px}.field{margin-bottom:12px}
       .footer-grid,.footer-bottom{flex-direction:column}.footer-links{justify-content:flex-start}
     }
     @media(max-width:520px){
-      .nav-action{display:none}.brand-tagline{font-size:.58rem}.hero-actions .button{width:100%}
-      .mix-layout,.ack-summary{grid-template-columns:1fr}.mix-donut,.ack-ring{margin-inline:auto}.category-row{grid-template-columns:100px 1fr 30px}
-      .timeline{grid-template-columns:1fr}.timeline-item,.timeline-item:nth-child(3),.timeline-item:nth-child(4){border-left:0;border-top:1px solid var(--line)}.timeline-item:first-child{border-top:0}
-      .count-row{grid-template-columns:1fr 46px}.count-state{grid-column:1/-1}
+      .nav-action{display:none}.brand-tagline{font-size:.75rem}.hero-actions .button{width:100%}
       .mobile-cta{display:flex;position:fixed;z-index:45;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));min-height:50px;align-items:center;justify-content:center;text-decoration:none;background:var(--moss);color:var(--sheet);font-weight:700;border-radius:999px;box-shadow:0 12px 28px rgba(36,30,24,.3);transition:transform .3s var(--ease)}
-      .mobile-cta.away{transform:translateY(140%)}
-      body{padding-bottom:76px}
+      .mobile-cta.away{transform:translateY(140%);visibility:hidden}
     }
+    @media(max-width:359px){.nav .brand-tagline{display:none}}
     @media(prefers-reduced-motion:reduce){
       html{scroll-behavior:auto}
       *,*::before,*::after{transition:none!important;animation:none!important}
-      h1 .w>span{transform:none}
-      .scene{height:auto}.stage{position:relative;top:0;height:640px}
       .scroll-cue{display:none}
     }
   </style>
@@ -346,7 +335,7 @@
         <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
       </button>
       <nav class="nav-links" id="nav-links" aria-label="Primary navigation">
-        <a href="#readiness">Audit readiness</a>
+        <a href="#readiness">See it working</a>
         <a href="#paperless">How it works</a>
         <a href="#platform">Platform</a>
         <a href="#missouri">Missouri DMH</a>
@@ -370,7 +359,7 @@
       </div>
 
       <div class="scene">
-        <div class="stage" role="img" aria-label="Illustration with demo data: loose paperwork files itself into one readiness record for Cedar House, scoring 87 percent with three items to fix before the visit. Each item names the document it came from.">
+        <div class="stage" role="img" aria-label="Illustration with demo data: loose paperwork files itself into one readiness record for Cedar House, with 2 of 5 items complete and three things to fix. Each item names the document it came from.">
           <svg class="wires" aria-hidden="true" viewBox="0 0 600 600" preserveAspectRatio="none">
             <path d="M0 140 H90 Q104 140 104 154 V250 Q104 264 118 264 H230"/>
             <path d="M0 470 H70 Q84 470 84 456 V360 Q84 346 98 346 H230"/>
@@ -391,7 +380,7 @@
           </div>
           <div class="record" aria-hidden="true">
             <div class="record-head"><div><h3>Cedar House readiness</h3><p>Every item shows its source</p></div><span class="demo-tag">Demo data</span></div>
-            <div class="record-score"><strong data-score>87%</strong><span><b>Audit-ready</b><span data-fixes>3 things to fix before the visit</span></span></div>
+            <div class="record-score"><strong data-score>2 of 5</strong><span><b>complete</b><span data-fixes>3 things to fix</span></span></div>
             <ol class="record-rows">
               <li class="bad in"><i></i><div><strong>PCSP acknowledgments</strong><small><em>Sign-off sheet</em>: 3 staff haven't signed</small></div><b>Missing</b></li>
               <li class="ok in"><i></i><div><strong>Delegation, Willow House</strong><small><em>Delegation record</em>: RN and staff signed</small></div><b>Complete</b></li>
@@ -412,112 +401,30 @@
       </div>
     </div>
 
-    <section class="band film" id="film">
-      <div class="wrap">
-        <div class="band-head">
-          <h2>Two minutes. The whole product.</h2>
-          <p>From paperwork chaos to audit-ready. See how ComplyRer turns scattered compliance work into one paperless system.</p>
-        </div>
-        <div class="film-frame">
-          <video controls preload="metadata" playsinline poster="/film-poster.jpg" src="/film.mp4" aria-label="ComplyRer product film: from paperwork chaos to audit-ready">
-            Your browser can't play embedded video. Watch it at <a href="/film.mp4">complyrer.com/film.mp4</a>.
-          </video>
-        </div>
-      </div>
-    </section>
-
     <section class="band readiness" id="readiness">
       <div class="wrap">
         <div class="band-head">
-          <h2>One view of agency health.</h2>
-          <p>See what is compliant, what is missing, what is due next, and exactly where management needs to act.</p>
+          <h2>See it working.</h2>
+          <p>See what is complete, what is missing, what is due next, and where a manager needs to act.</p>
         </div>
-        <div class="readiness-visual" aria-label="Interactive illustrative ComplyRer dashboard preview">
-          <div class="frame-bar"><strong>Compliance workspace</strong><span class="sample-label">Illustrative demo data</span></div>
-          <div class="visual-tabs" role="tablist" aria-label="Dashboard views">
-            <button class="visual-tab" type="button" role="tab" aria-selected="true" aria-controls="panel-agency" id="tab-agency">Agency health</button>
-            <button class="visual-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-annual" id="tab-annual" tabindex="-1">Annual requirements</button>
-            <button class="visual-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-operations" id="tab-operations" tabindex="-1">Staff &amp; medication</button>
-          </div>
-
-          <div class="visual-panel" id="panel-agency" role="tabpanel" aria-labelledby="tab-agency">
-            <div class="command-grid">
-              <article class="command-card">
-                <div class="card-head"><div><h3>Audit readiness</h3><small>Evidence-backed requirements</small></div><span class="status due">7 risks</span></div>
-                <div class="mix-layout">
-                  <div class="mix-donut"><svg viewBox="0 0 122 122" aria-hidden="true"><circle cx="61" cy="61" r="48" fill="none" stroke="#ece3d3" stroke-width="15"/><circle cx="61" cy="61" r="48" fill="none" stroke="#4f7049" stroke-width="15" pathLength="100" stroke-dasharray="87 13"/></svg><div class="mix-center"><strong>87%</strong><span>ready</span></div></div>
-                  <div class="legend"><div class="legend-row"><i style="background:#4f7049"></i><span>Compliant</span><b>142</b></div><div class="legend-row"><i style="background:#9a6b17"></i><span>Due soon</span><b>9</b></div><div class="legend-row"><i style="background:#a43e36"></i><span>Missing</span><b>6</b></div></div>
-                </div>
-              </article>
-              <article class="command-card">
-                <div class="card-head"><div><h3>Compliance by category</h3><small>Weighted agency score</small></div><strong>91%</strong></div>
-                <div class="category-bars">
-                  <div class="category-row"><span>PCSP / ISP</span><span class="meter"><i style="width:96%"></i></span><b>96</b></div>
-                  <div class="category-row"><span>Staff readiness</span><span class="meter"><i style="width:94%"></i></span><b>94</b></div>
-                  <div class="category-row"><span>Annual health</span><span class="meter"><i class="warn" style="width:84%"></i></span><b>84</b></div>
-                  <div class="category-row"><span>Delegations</span><span class="meter"><i class="warn" style="width:81%"></i></span><b>81</b></div>
-                  <div class="category-row"><span>Physician orders</span><span class="meter"><i class="bad" style="width:76%"></i></span><b>76</b></div>
-                </div>
-              </article>
-              <article class="command-card wide">
-                <div class="card-head"><div><h3>Site readiness comparison</h3><small>Lowest-scoring sites surface first</small></div><span class="status review">2 need attention</span></div>
-                <div class="site-bars">
-                  <div class="site-bar"><span>Cedar House</span><span class="meter"><i style="width:96%"></i></span><b>96</b></div>
-                  <div class="site-bar"><span>Willow House</span><span class="meter"><i style="width:92%"></i></span><b>92</b></div>
-                  <div class="site-bar risk"><span>Pine House</span><span class="meter"><i style="width:78%"></i></span><b>78</b></div>
-                  <div class="site-bar risk"><span>Ridgeview</span><span class="meter"><i style="width:72%"></i></span><b>72</b></div>
-                </div>
-              </article>
-              <div class="timeline command-card wide" aria-label="Upcoming requirements timeline">
-                <div class="timeline-item"><time>Sep 16</time><strong>HM checklist review</strong><span>2 sites, Program Manager</span></div>
-                <div class="timeline-item"><time>Sep 19</time><strong>Abuse &amp; neglect training</strong><span>4 staff, HR</span></div>
-                <div class="timeline-item"><time>Sep 24</time><strong>Annual physical</strong><span>1 Individual, House Manager</span></div>
-                <div class="timeline-item"><time>Oct 2</time><strong>Physician order update</strong><span>2 Individuals, DPM</span></div>
-              </div>
-            </div>
-          </div>
-
-          <div class="visual-panel" id="panel-annual" role="tabpanel" aria-labelledby="tab-annual" hidden>
-            <div class="annual-grid">
-              <article class="annual-card"><div class="annual-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s7-4.4 7-11V5l-7-3-7 3v5c0 6.6 7 11 7 11Z"/><path d="M9 11h6M12 8v6"/></svg></div><h3>Annual physical</h3><div class="annual-count">22 / 25</div><p>Individuals current</p><div class="status-row"><span class="status good">22 current</span><span class="status due">2 due</span><span class="status missing">1 missing</span></div></article>
-              <article class="annual-card"><div class="annual-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4c2-2 7-1 7 4 0 6-3 12-7 12S5 14 5 8c0-5 5-6 7-4Z"/><path d="M12 4c0 3-2 4-4 4"/></svg></div><h3>Annual dental</h3><div class="annual-count">23 / 25</div><p>Individuals current</p><div class="status-row"><span class="status good">23 current</span><span class="status due">1 due</span><span class="status missing">1 missing</span></div></article>
-              <article class="annual-card"><div class="annual-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></div><h3>Annual vision</h3><div class="annual-count">21 / 25</div><p>Individuals current</p><div class="status-row"><span class="status good">21 current</span><span class="status due">3 due</span><span class="status missing">1 missing</span></div></article>
-            </div>
-            <div class="orders-row" aria-label="Annual physician orders status">
-              <div class="order-cell order-summary"><strong>Annual physician orders</strong><p>Renewal and update dates tracked separately from delegations.</p></div>
-              <div class="order-cell"><span>Current</span><strong style="color:#2f5a2c">19</strong></div>
-              <div class="order-cell"><span>Due soon</span><strong style="color:#76520f">3</strong></div>
-              <div class="order-cell"><span>Missing</span><strong style="color:#8b302b">2</strong></div>
-              <div class="order-cell"><span>Expired</span><strong style="color:#8b302b">1</strong></div>
-            </div>
-            <p class="demo-note" style="margin-top:14px">Delegations do not expire. ComplyRer tracks completed, missing, unsigned, and staff-not-trained states instead.</p>
-          </div>
-
-          <div class="visual-panel" id="panel-operations" role="tabpanel" aria-labelledby="tab-operations" hidden>
-            <div class="operations-grid">
-              <article class="command-card">
-                <div class="card-head"><div><h3>Staff readiness</h3><small>Cleared for assigned Individuals</small></div><strong>94%</strong></div>
-                <div class="readiness-list">
-                  <div class="person-row"><span class="avatar">AM</span><div><strong>Alex Morgan</strong><small>Training, CPR, CPI, L1MA current</small></div><span class="status good">Ready</span></div>
-                  <div class="person-row"><span class="avatar">JT</span><div><strong>Jordan Taylor</strong><small>Choking protocol unsigned</small></div><span class="status missing">Blocked</span></div>
-                  <div class="person-row"><span class="avatar">RS</span><div><strong>Riley Smith</strong><small>CPI due in 12 days</small></div><span class="status due">Due</span></div>
-                </div>
-              </article>
-              <article class="command-card">
-                <div class="card-head"><div><h3>Medication count completion</h3><small>Current week, by program site</small></div><strong>18 / 21</strong></div>
-                <div class="count-stack">
-                  <div class="count-row"><div><strong>Cedar House</strong><small>All counts entered</small></div><span class="count-number">8</span><span class="count-state good">Completed</span></div>
-                  <div class="count-row"><div><strong>Willow House</strong><small>Evening count absent</small></div><span class="count-number">6</span><span class="count-state missing">Missing</span></div>
-                  <div class="count-row"><div><strong>Pine House</strong><small>Variance flagged</small></div><span class="count-number">4</span><span class="count-state review">Review</span></div>
-                </div>
-              </article>
-              <article class="command-card wide">
-                <div class="card-head"><div><h3>PCSP acknowledgment completion</h3><small>Required staff signatures</small></div><span class="status missing">3 missing</span></div>
-                <div class="ack-summary"><div class="ack-ring"><svg viewBox="0 0 96 96" aria-hidden="true"><circle cx="48" cy="48" r="37" fill="none" stroke="#ece3d3" stroke-width="12"/><circle cx="48" cy="48" r="37" fill="none" stroke="#4f7049" stroke-width="12" pathLength="100" stroke-dasharray="88 12"/></svg><strong>88%</strong></div><div class="ack-stats"><div class="ack-stat"><b>22</b><span>signed</span></div><div class="ack-stat"><b>3</b><span>missing</span></div><div class="ack-stat"><b>2</b><span>due today</span></div></div></div>
-              </article>
-            </div>
-          </div>
-          <p class="demo-note" style="margin-top:18px">All figures are illustrative sample data, not customer results.</p>
+        <p class="shot-label">Evergreen demo data: fictional people and homes</p>
+        <div class="shots">
+          <figure class="shot lead">
+            <div class="shot-frame"><img src="/img/dashboard.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="Manager dashboard: a Your work list for Cedar House with items marked Waiting on you and Due soon." /></div>
+            <figcaption><b>Manager dashboard</b>Start the day with what is waiting on you and what is due soon.</figcaption>
+          </figure>
+          <figure class="shot phone">
+            <div class="shot-frame"><img src="/img/mar-phone.webp" width="780" height="1028" loading="lazy" decoding="async" alt="Phone medication screen for one Individual: allergy warning, the week's dates and an 8 AM dose due now." /></div>
+            <figcaption><b>Medications on the phone</b>Staff see allergies first, then which doses are due now.</figcaption>
+          </figure>
+          <figure class="shot">
+            <div class="shot-frame"><img src="/img/chart.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="Individual chart on its Medications tab: how many levetiracetam tablets are on hand and how many days are left, with tabs for care plans, health and consents." /></div>
+            <figcaption><b>Individual chart</b>See how many days of medication are left, beside care plans, health and consents.</figcaption>
+          </figure>
+          <figure class="shot">
+            <div class="shot-frame"><img src="/img/scheduling.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="Scheduling for Cedar House: a warning that the overnight staff member is not cleared to work alone, and one person who has not arrived." /></div>
+            <figcaption><b>Scheduling</b>Spot a late arrival, or staff not cleared to work alone.</figcaption>
+          </figure>
         </div>
       </div>
     </section>
@@ -535,21 +442,6 @@
           <li><span class="step-no">4</span><strong>Activate the work</strong><span>Create deadlines, training material, delegations, and acknowledgments.</span></li>
           <li><span class="step-no">5</span><strong>Preserve evidence</strong><span>Keep initials, signatures, timestamps, source references, and prior versions together.</span></li>
         </ol>
-        <div class="tracks">
-          <div><h3>What it tracks</h3><p>The records an auditor asks for, kept current as staff work.</p></div>
-          <ul class="capability-list">
-            <li>PCSP / ISP and delegations</li>
-            <li>Staff training</li>
-            <li>Certifications and expiry alerts</li>
-            <li>CPR, CPI, and L1MA</li>
-            <li>Abuse &amp; neglect training</li>
-            <li>Medication inventory countdown</li>
-            <li>MAR check-off &amp; PRN marks</li>
-            <li>Shift notes / ISP Data</li>
-            <li>Mileage tracking</li>
-            <li>Audit-ready exports</li>
-          </ul>
-        </div>
       </div>
     </section>
 
@@ -558,19 +450,20 @@
         <div class="split">
           <div class="split-copy">
             <h2>Walk into your audit already knowing the answer.</h2>
-            <p>DMH doesn't grade your intentions. It grades your proof. ComplyRer maps your agency against a 14-point Missouri DMH readiness checklist and ties requirements to live evidence: staff training and certificates, delegations, drill logs, med counts, signed checklists. When something's missing or expiring, you see it with time to fix it, not when the auditor is already in the building.</p>
+            <p>DMH doesn't grade your intentions. It grades your proof. ComplyRer keeps training, certificates, delegations, drill logs, medication counts and signed checklists in one place, so you can see what's missing or expiring while there's still time to fix it.</p>
             <div class="honesty"><strong>Readiness, not a guarantee</strong>Agencies remain responsible for compliance decisions. ComplyRer does not claim HIPAA compliance until required agreements, safeguards, and operating procedures are validated.</div>
           </div>
           <dl class="proof-list">
-            <div><dt>14-point</dt><dd><strong>DMH readiness checklist</strong><span>Mapped to 9 CSR 45-5.060. Every requirement shows its evidence, or its gap.</span></dd></div>
+            <div><dt>DMH checklist</dt><dd><strong>Based on 9 CSR 45-5.060</strong><span>See which items have been evaluated and which haven't.</span></dd></div>
             <div><dt>Live</dt><dd><strong>Evidence, not binders</strong><span>Certificates, signatures, and logs update as work happens. Pull records in seconds.</span></dd></div>
             <div><dt>Early</dt><dd><strong>Gaps before deficiencies</strong><span>Missing or expiring items flag while there's still time to correct them.</span></dd></div>
-            <div><dt>Closed</dt><dd><strong>Corrections to closure</strong><span>Deficiency to correction plan to proof, tracked on the DMH clock.</span></dd></div>
+            <div><dt>Closed</dt><dd><strong>Corrections to closure</strong><span>Deficiency to correction plan to proof, tracked to closure.</span></dd></div>
           </dl>
         </div>
-        <div class="selfcheck" aria-label="Sample readiness self-check">
+        <details class="selfcheck">
+          <summary>Try a sample self-check</summary>
           <div class="selfcheck-head">
-            <div><h3>Try a sample self-check</h3><p>Eight of the areas ComplyRer tracks against live evidence. Tick what your agency could prove today.</p></div>
+            <div><p>Eight of the areas ComplyRer tracks. Tick what your agency could prove today.</p></div>
             <div class="selfcheck-score" aria-live="polite"><strong id="selfcheck-score">0 of 8</strong><span>sample areas checked</span></div>
           </div>
           <div class="selfcheck-meter" aria-hidden="true"><i></i></div>
@@ -585,7 +478,7 @@
             <label class="selfcheck-item"><input type="checkbox" />Event reports filed, guardians notified within 24 hours</label>
           </div>
           <p class="source-note" id="selfcheck-note">Tick the areas your agency can prove today.</p>
-        </div>
+        </details>
       </div>
     </section>
 
@@ -593,8 +486,16 @@
       <div class="wrap">
         <div class="band-head">
           <h2>Everything your agency runs on, in one place.</h2>
-          <p>ComplyRer covers the whole house (programs, people, and proof), not just the audit binder. Here is the platform, group by group.</p>
+          <p>ComplyRer covers the whole house (programs, people, and proof), not just the audit binder.</p>
         </div>
+        <dl class="platform-lines">
+          <div><dt>Programs</dt><dd>Charts, notes, medications, health and house checks.</dd></div>
+          <div><dt>HR &amp; workforce</dt><dd>Training, certificates, schedules, time and pay.</dd></div>
+          <div><dt>Agency &amp; reporting</dt><dd>House dashboards, gap scans, exports and permissions.</dd></div>
+          <div><dt>Mobile</dt><dd>Notes, health logs and the MAR, built for the homes.</dd></div>
+        </dl>
+        <details class="more">
+        <summary>See everything it does</summary>
         <div class="platform-grid">
           <div class="platform-col">
             <h3>Programs</h3>
@@ -662,6 +563,24 @@
             </ul>
           </div>
         </div>
+        </details>
+      </div>
+    </section>
+
+    <section class="band film" id="film">
+      <div class="wrap">
+        <div class="band-head">
+          <h2>Two minutes. The whole product.</h2>
+          <p>From paperwork chaos to audit-ready. See how ComplyRer turns scattered compliance work into one paperless system.</p>
+        </div>
+        <div class="film-frame">
+          <video controls preload="none" playsinline poster="/film-poster.jpg" src="/film.mp4" aria-label="ComplyRer product film: from paperwork chaos to audit-ready">
+            <track kind="captions" srclang="en" label="English" src="/film.vtt" />
+            Your browser can't play embedded video. Watch it at <a href="https://complyrer.com/film.mp4">complyrer.com/film.mp4</a>.
+          </video>
+          <p class="film-missing" hidden><a href="https://complyrer.com/#film">Watch the film on complyrer.com</a></p>
+        </div>
+        <p class="film-trouble" hidden>Trouble playing it here? <a href="/film.mp4">Open the film directly</a>.</p>
       </div>
     </section>
 
@@ -671,13 +590,19 @@
           <h2>See your next action clearly.</h2>
           <p>Bring one difficult workflow. We'll show you a simpler path from deadline to proof.</p>
         </div>
-        <form class="contact-form" id="demo-form">
+        <form class="contact-form" id="demo-form" action="mailto:info@complyrer.com" method="post" enctype="text/plain">
           <div class="field-grid"><div class="field"><label for="name">Your name</label><input id="name" name="name" autocomplete="name" required placeholder="Full name" /></div><div class="field"><label for="email">Work email</label><input id="email" name="email" type="email" autocomplete="email" required placeholder="name@agency.org" /></div></div>
           <div class="field"><label for="agency">Agency</label><input id="agency" name="agency" autocomplete="organization" required placeholder="Agency name" /></div>
           <div class="field"><label for="interest">What should we look at first?</label><select id="interest" name="interest"><option>Audit readiness</option><option>Staff compliance and training</option><option>Delegations and signatures</option><option>House Manager workflows</option><option>Paperless operations</option></select></div>
           <p class="form-note">Opens a prepared email for you to review and send.</p>
           <button class="button primary" type="submit">Book a demo</button>
+          <div class="prepared" id="form-prepared" hidden>
+            <p><label for="prepared-text">No email app? Copy this request and email it to <b>info@complyrer.com</b>.</label></p>
+            <textarea id="prepared-text" readonly rows="8"></textarea>
+            <button class="button secondary" type="button" id="copy-request">Copy request</button>
+          </div>
           <div class="form-status" id="form-status" role="status" aria-live="polite"></div>
+          <p class="direct-email">Or email us at <a href="mailto:info@complyrer.com">info@complyrer.com</a>.</p>
         </form>
       </div>
     </section>
@@ -700,12 +625,12 @@
           </a>
           <p>Compliance visibility, paperless workflows, and audit readiness for care providers.</p>
         </div>
-        <nav class="footer-links" aria-label="Footer navigation"><a href="#readiness">Audit readiness</a><a href="#paperless">How it works</a><a href="#platform">Platform</a><a href="#missouri">Missouri DMH</a><a href="https://secure.complyrer.com">Sign in</a><a href="#contact">Book a demo</a></nav>
+        <nav class="footer-links" aria-label="Footer navigation"><a href="#readiness">See it working</a><a href="#paperless">How it works</a><a href="#platform">Platform</a><a href="#missouri">Missouri DMH</a><a href="https://secure.complyrer.com">Sign in</a><a href="#contact">Book a demo</a></nav>
       </div>
       <div class="footer-bottom"><span>© 2026 ComplyRer</span><nav aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/security">Security</a></nav></div>
     </div>
   </footer>
-  <a class="mobile-cta" href="#contact">Book a demo</a>
+  <a class="mobile-cta away" href="#contact">Book a demo</a>
 
   <script>
     // Navigation
@@ -727,31 +652,23 @@
     navLinks.querySelectorAll('a').forEach(link => link.addEventListener('click', closeNav));
     document.addEventListener('keydown', event => { if (event.key === 'Escape') closeNav(); });
 
-    // Dashboard tabs
-    const tabs = [...document.querySelectorAll('.visual-tab')];
-    const panels = [...document.querySelectorAll('.visual-panel')];
-    function selectDashboardTab(tab) {
-      tabs.forEach(item => {
-        const on = item === tab;
-        item.setAttribute('aria-selected', String(on));
-        item.tabIndex = on ? 0 : -1;
-      });
-      panels.forEach(panel => {
-        const on = panel.id === tab.getAttribute('aria-controls');
-        panel.hidden = !on;
-        panel.classList.toggle('enter', on);
-      });
-    }
-    tabs.forEach((tab, index) => {
-      tab.addEventListener('click', () => selectDashboardTab(tab));
-      tab.addEventListener('keydown', event => {
-        if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
-        event.preventDefault();
-        const nextIndex = event.key === 'ArrowRight' ? (index + 1) % tabs.length : (index - 1 + tabs.length) % tabs.length;
-        tabs[nextIndex].focus();
-        selectDashboardTab(tabs[nextIndex]);
-      });
+    // The app host serves this page at /site without the film, so it links to
+    // the public page. Anywhere else, keep the player and offer the file.
+    const film = document.querySelector('.film-frame video');
+    film.addEventListener('error', () => {
+      if (!/^\/site\b/.test(location.pathname)) {
+        document.querySelector('.film-trouble').hidden = false;
+        return;
+      }
+      const hadFocus = document.activeElement === film;
+      const missing = document.querySelector('.film-missing');
+      film.hidden = true;
+      missing.hidden = false;
+      if (hadFocus) missing.querySelector('a').focus();
     });
+
+    // Room for the self-check on larger screens; phones open it on request.
+    document.querySelector('.selfcheck').open = window.matchMedia('(min-width: 761px)').matches;
 
     // Sample self-check: live score
     const checks = [...document.querySelectorAll('.selfcheck-item input[type="checkbox"]')];
@@ -764,7 +681,7 @@
         scoreEl.textContent = `${n} of ${checks.length}`;
         meterEl.style.width = `${n / checks.length * 100}%`;
         noteEl.textContent = n === checks.length
-          ? 'That is the view ComplyRer keeps current for you, evidence behind every point.'
+          ? 'That is the view ComplyRer helps you keep current.'
           : 'Tick the areas your agency can prove today.';
       };
       checks.forEach(c => c.addEventListener('change', update));
@@ -774,6 +691,24 @@
     // Demo request form
     const form = document.getElementById('demo-form');
     const status = document.getElementById('form-status');
+    const prepared = document.getElementById('form-prepared');
+    const preparedText = document.getElementById('prepared-text');
+    // An edited form makes the prepared text out of date.
+    form.addEventListener('input', event => {
+      if (event.target === preparedText) return;
+      prepared.hidden = true;
+      status.textContent = '';
+    });
+    document.getElementById('copy-request').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(preparedText.value);
+        status.textContent = 'Request copied. Paste it into an email to info@complyrer.com.';
+      } catch {
+        preparedText.focus();
+        preparedText.select();
+        status.textContent = 'Select the text above and copy it.';
+      }
+    });
     form.addEventListener('submit', event => {
       event.preventDefault();
       if (!form.reportValidity()) return;
@@ -785,16 +720,19 @@
         `Agency: ${values.get('agency')}`,
         `Priority: ${values.get('interest')}`
       ].join('\n');
+      preparedText.value = `To: info@complyrer.com\nSubject: ${subject}\n\n${body}`;
+      prepared.hidden = false;
       status.textContent = 'Opening your email app with the request prepared. Review it there before sending.';
       window.location.href = `mailto:info@complyrer.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
     });
 
     // Nav edge and the floating mobile button react to scroll whatever the motion setting.
     const mobileCta = document.querySelector('.mobile-cta');
+    const heroCta = document.querySelector('.hero-actions .primary');
     const contactSection = document.getElementById('contact');
     function onChromeScroll() {
       nav.classList.toggle('scrolled', window.scrollY > 8);
-      mobileCta.classList.toggle('away', contactSection.getBoundingClientRect().top < window.innerHeight);
+      mobileCta.classList.toggle('away', heroCta.getBoundingClientRect().bottom > 0 || contactSection.getBoundingClientRect().top < window.innerHeight);
     }
     window.addEventListener('scroll', onChromeScroll, { passive: true });
     onChromeScroll();
@@ -804,7 +742,9 @@
       const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
       reduce.addEventListener('change', () => location.reload());
       if (reduce.matches) return;
-      document.documentElement.classList.add('motion');
+      // A short screen (a phone on its side) has no room to animate.
+      const short = window.matchMedia('(max-height: 559px)');
+      document.documentElement.classList.toggle('motion', !short.matches);
 
       // Headline rises word by word on load.
       const h1 = document.querySelector('h1');
@@ -830,8 +770,8 @@
         { x:  0.26, y:  0.25, z: 20,  rz: -7 },
         { x:  0.01, y:  0.00, z: 110, rz:  3 }
       ];
-      const scoreSteps = [0, 22, 41, 58, 73, 87];
-      const fixesSteps = ['Reading the binder', '1 thing to fix so far', '1 thing to fix so far', '2 things to fix so far', '3 things to fix so far', '3 things to fix before the visit'];
+      const completeSteps = [0, 0, 1, 1, 1, 2];
+      const fixesSteps = ['Reading the binder', '1 thing to fix so far', '1 thing to fix so far', '2 things to fix so far', '3 things to fix so far', '3 things to fix'];
 
       const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
       const ease = t => 1 - Math.pow(1 - t, 3);
@@ -854,6 +794,13 @@
 
       function render() {
         frame = 0;
+        if (short.matches) {
+          record.style.opacity = record.style.transform = '';
+          rows.forEach(row => row.classList.add('in'));
+          scoreEl.textContent = `${completeSteps.at(-1)} of 5`;
+          fixesEl.textContent = fixesSteps.at(-1);
+          return;
+        }
         const rect = scene.getBoundingClientRect();
         const top = parseFloat(getComputedStyle(stage).top) || 0;
         const travel = rect.height - stage.offsetHeight;
@@ -883,7 +830,7 @@
           if (arrived) landed++;
         });
 
-        scoreEl.textContent = `${scoreSteps[landed]}%`;
+        scoreEl.textContent = `${completeSteps[landed]} of 5`;
         fixesEl.textContent = fixesSteps[landed];
         cue.style.opacity = String(1 - clamp(p / .08));
 
@@ -893,6 +840,10 @@
 
       window.addEventListener('scroll', kick, { passive: true });
       window.addEventListener('resize', kick);
+      short.addEventListener('change', () => {
+        document.documentElement.classList.toggle('motion', !short.matches);
+        kick();
+      });
       render();
     })();
   </script>

@@ -8,7 +8,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Pill } from "lucide-react";
-import { Empty } from "../components";
+import { Avatar, Empty } from "../components";
 import { useData } from "../data/DataProvider";
 import { canLogDoseException } from "../data/chart";
 import { MED_ADMIN_CLEARANCE_MESSAGE } from "../data/medClearance";
@@ -64,6 +64,8 @@ export default function MarCard({
   siteName,
   logoDataUrl,
   onMarksChanged,
+  photoUrl,
+  color,
 }: {
   individualId: string;
   /** Printed on the month grid's audit header. */
@@ -73,6 +75,9 @@ export default function MarCard({
   /** Called after a mark lands (or a refusal reveals one) so the chart
    * can refresh its own med data — the countdown reads separate state. */
   onMarksChanged?: () => void;
+  /** Shown beside the name so staff can check who they are giving to. */
+  photoUrl?: string | null;
+  color?: string;
 }) {
   const { api, session } = useData();
   // Wave 7M: the MAR day is the agency (Central) day — the same day the
@@ -277,6 +282,15 @@ export default function MarCard({
           {dateIso === today ? "today" : marDayHeading(dateIso, today)}
         </h2>
       </div>
+      {individualName && (
+        <div className="mar-person">
+          <Avatar name={individualName} color={color} src={photoUrl} />
+          <span>
+            <strong>{individualName}</strong>
+            {siteName && <small>{siteName}</small>}
+          </span>
+        </div>
+      )}
       <MarViewSwitch value={view} onChange={setView} />
       <p className="muted mar-help">
         {dateIso === today ? (

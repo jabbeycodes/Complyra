@@ -1,7 +1,7 @@
 import { parseRequirementScorecard } from "./scorecard";
 import { assertPacketDates, packetOutstanding, validatePacketSubmission, packetFile, type ConsentPacket, type PacketCreateInput, type PacketEvidence, type PacketChoices, type PacketSignature, type PacketPublicView } from "./consentPackets";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, validateRightsCompletion, validateRightsPacketStart } from "./rightsPackets";
-import { DEFAULT_CONSENT_TYPES, assertConsentRole, canManageConsents, canSeeConsents, consentAlertPairs, isStaleConsentNotification, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
+import { DEFAULT_CONSENT_TYPES, assertConsentRole, canConfigureConsentTypes, canManageConsents, canSeeConsents, consentAlertPairs, isStaleConsentNotification, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
 import type { CareAction, CareScreeningData } from "./careScreening";
 import { recheckQaItemForScoring } from "./qaAudit";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -96,7 +96,7 @@ import {
 import { generateTempPassword } from "./agencyCode";
 import { canAccessSite, isAgencyWideViewer } from "./dashboard";
 import { trainingRosterEntries } from "./trainingRosterScope";
-import { portraitSrc } from "./personPortrait";
+import type { IndividualPhoto } from "./individualPhotos";
 import {
   assertCalendarDate,
   canActAtSite,
@@ -332,11 +332,17 @@ import {
   alreadyMarkedDoseMessage,
   marLateRecording,
   marRecordingProblem,
-  recordingCostsAPoint,
   type ScheduledDose,
   type ShiftBlockId,
 } from "./dueItems";
-import { clockInIsLate, prnFollowupStillOpen, recognitionAwardProblem } from "./lateness";
+import {
+  prnFollowupStillOpen,
+  recognitionAwardProblem,
+  type LatenessEntry,
+  type LatenessLedger,
+  type LatenessWriteup,
+  type WriteupDecision,
+} from "./lateness";
 import { agencyClock, dueItemClock, houseManagerRecipientIds, medUnrecordedRowRetired, operatingReminderNotices, prnNoticeKeys, reminderRecipientIds, siteHasOverdueMedDose, unmarkedDoseRefreshes, type ReminderMembership } from "./operatingReminders";
 import { canRetireStaleMissingNoteNotices, operatingNoticeBlockReason } from "./operatingNoticeGate";
 import { NOTIFICATION_RECENT_WINDOW, windowNotifications } from "../features/notifications/notify";
@@ -638,9 +644,14 @@ import {
   validateTrainingLineInput,
 } from "../features/training/gate";
 
+import { mapReadinessSources, type ReadinessSources } from "./readinessEvidence";
+
 const BUCKET = "agency-documents";
 const CHART_BUCKET = "care-plan-docs";
 const ASSETS_BUCKET = "agency-assets";
+const PHOTOS_BUCKET = "individual-photos";
+/** Long enough for a shift; a reload signs new links. */
+const PHOTO_LINK_SECONDS = 8 * 60 * 60;
 
 function throwIf(error: { message: string } | null | undefined, fallback: string) {
   if (error) throw new Error(error.message || fallback);
@@ -1869,7 +1880,9 @@ export class HostedApi implements ComplyraApi {
     }
     async filePaperConsentPacket(id: string, choices: PacketChoices, signer: PacketSignature, file: File) {
         assertConsentRole(await this.requireSession(), true);
-        validatePacketSubmission(choices, signer);
+        // The database checks every section against the packet's own frozen sections.
+        if (!signer.sections)
+            validatePacketSubmission(choices, signer);
         const evidence = await packetFile(file);
         const { error } = await this.client.rpc('file_paper_consent_packet', { p_id: id, p_choices: choices, p_signer: signer, p_evidence: evidence });
         throwIf(error, 'Could not file packet.');
@@ -2011,10 +2024,9 @@ export class HostedApi implements ComplyraApi {
     }
     async saveConsentTypes(types: ConsentType[]) {
         const session = await this.requireSession();
-        assertConsentRole(session, true);
         validateConsentTypes(types);
-        if (session.roleKey !== 'program_manager' || session.siteId)
-            throw new Error('An agency-wide Program Manager configures consent types.');
+        if (!canConfigureConsentTypes(session))
+            throw new Error('An administrator or agency-wide program manager configures consent types.');
         const { error } = await this.client.rpc('save_consent_types', { p_agency_id: session.agencyId, p_types: types });
         throwIf(error, 'Could not save consent types.');
     }
@@ -3364,7 +3376,10 @@ export class HostedApi implements ComplyraApi {
         ),
       ),
     );
-    const logoUrl = await this.hostedLogoDataUrl(agencyId);
+    const [logoUrl, photos] = await Promise.all([
+      this.hostedLogoDataUrl(agencyId),
+      this.currentPhotos(agencyId),
+    ]);
 
     // Pass 3 (simulation Phase D): the session user's own active
     // assignment site ids — site assignments directly, plus the site of
@@ -3417,7 +3432,8 @@ export class HostedApi implements ComplyraApi {
             .join(""),
           color: colors[i % 4],
           profile: individualProfiles.get(person.id) ?? null,
-          photoUrl: person.photoUrl || portraitSrc(person.fullName),
+          photoUrl: photos.get(person.id)?.url ?? null,
+          photoTakenOn: photos.get(person.id)?.takenOn ?? null,
         };
       }),
       staff: memberships.map((membership) => {
@@ -5878,6 +5894,33 @@ export class HostedApi implements ComplyraApi {
       entityId: med.id,
       dedupeKey: `med.prn_followup:${med.id}:${givenAt}`,
     });
+    await this.raisePrnFrequencyReview(session, med, rules.prnFrequencyReviewCount);
+  }
+
+  /** Tell the nurse when uses in the last 7 days reach the agency's line. The dose is already saved, so a failed count is skipped. */
+  private async raisePrnFrequencyReview(
+    session: SessionUser,
+    med: { id: string; agencyId: string; name: string },
+    line: number,
+  ) {
+    const { count, error } = await this.client
+      .from("prn_dose_logs")
+      .select("id", { count: "exact", head: true })
+      .eq("agency_id", med.agencyId)
+      .eq("medication_id", med.id)
+      .gte("logged_at", new Date(Date.now() - 7 * 86_400_000).toISOString());
+    if (error || count === null || count < line) return;
+    await this.queueOperatingNotice(session, {
+      agencyId: med.agencyId,
+      userId: null,
+      roleKey: "nurse",
+      type: "med.prn_frequency",
+      title: "PRN frequency review",
+      body: `${med.name} has been given ${count} times in the last 7 days. The nurse review line is ${line}.`,
+      deepLink: "/meds",
+      entityId: med.id,
+      dedupeKey: `med.prn_frequency:${med.id}:${centralTodayIso()}`,
+    });
   }
 
   async recordPrnFollowup(
@@ -5956,38 +5999,96 @@ export class HostedApi implements ComplyraApi {
     }));
   }
 
-  async noteLateClockIn(input: {
-    staffId: string;
-    scheduledStart: string;
-    punchedAt: string;
-    sourceKey: string;
-  }) {
+  /** The database adds the point when the punch is saved. */
+  async noteLateClockIn() {}
+
+  async getLatenessLedger(): Promise<LatenessLedger> {
     const session = await this.requireSession();
-    if (input.staffId !== session.userId && !hasHubTeamPermission(session, "hub.view_team")) {
-      throw new Error("You cannot record a clock-in point for someone else.");
-    }
-    const rules = await this.loadOperatingRules(session);
-    if (!clockInIsLate(input.scheduledStart, input.punchedAt, rules.lateClockInMinutes)) return;
-    const sourceKey = input.sourceKey.trim();
-    if (!sourceKey) throw new Error("A clock-in point needs a source.");
-    await this.audit(
-      session,
-      "accountability.point",
-      `Late clock-in costs ${rules.pointsPerLateItem} point. source=${sourceKey}`,
-      "profile",
-      input.staffId,
-    );
-    await this.queueOperatingNotice(session, {
-      agencyId: session.agencyId,
-      userId: input.staffId,
-      roleKey: null,
-      type: "accountability.warning",
-      title: "Late clock-in",
-      body: `Clocking in more than ${rules.lateClockInMinutes} minutes late costs ${rules.pointsPerLateItem} point.`,
-      deepLink: "/hub",
-      entityId: sourceKey,
-      dedupeKey: sourceKey,
+    const [rules, balances, events, writeups] = await Promise.all([
+      this.loadOperatingRules(session),
+      this.client.rpc("lateness_balances", { p_agency_id: session.agencyId }),
+      this.client
+        .from("lateness_events")
+        .select("*")
+        .eq("agency_id", session.agencyId)
+        .order("occurred_at", { ascending: false }),
+      this.client
+        .from("lateness_writeups")
+        .select("*")
+        .eq("agency_id", session.agencyId)
+        .order("flagged_at", { ascending: false }),
+    ]);
+    throwIf(balances.error ?? events.error ?? writeups.error, "Could not load points.");
+    type Row = Record<string, unknown>;
+    const text = (value: unknown) => (value == null ? null : String(value));
+    return {
+      writeupThreshold: rules.writeupThreshold,
+      resetAfterWriteup: rules.resetAfterWriteup,
+      balances: ((balances.data ?? []) as Row[]).map((row) => ({
+        userId: String(row.user_id),
+        name: String(row.full_name),
+        balance: Number(row.balance),
+      })),
+      entries: ((events.data ?? []) as Row[]).map((row) => ({
+        id: String(row.id),
+        agencyId: String(row.agency_id),
+        userId: String(row.user_id),
+        kind: row.kind as LatenessEntry["kind"],
+        points: Number(row.points),
+        occurredAt: String(row.occurred_at),
+        sourceKey: String(row.source_key),
+        disputeUntil: String(row.dispute_until),
+        disputedAt: text(row.disputed_at),
+        disputeReason: text(row.dispute_reason),
+        decision: (row.decision ?? null) as LatenessEntry["decision"],
+        decisionReason: text(row.decision_reason),
+        decidedByName: text(row.decided_by_name),
+        writeupId: text(row.writeup_id),
+        cleared: row.cleared === true,
+      })),
+      writeups: ((writeups.data ?? []) as Row[]).map((row) => ({
+        id: String(row.id),
+        agencyId: String(row.agency_id),
+        userId: String(row.user_id),
+        status: row.status as LatenessWriteup["status"],
+        balance: Number(row.balance),
+        level: text(row.level),
+        reason: text(row.reason),
+        decidedByName: text(row.decided_by_name),
+        decidedAt: text(row.decided_at),
+        correctiveActionId: text(row.corrective_action_id),
+        flaggedAt: String(row.flagged_at),
+      })),
+    };
+  }
+
+  async disputeLatenessPoint(entryId: string, reason: string) {
+    await this.requireSession();
+    const { error } = await this.client.rpc("dispute_lateness_event", { p_event_id: entryId, p_reason: reason });
+    throwIf(error, "Could not send the dispute.");
+  }
+
+  async decideLatenessPoint(entryId: string, remove: boolean, reason: string) {
+    await this.requireSession();
+    const { error } = await this.client.rpc("decide_lateness_event", {
+      p_event_id: entryId,
+      p_remove: remove,
+      p_reason: reason,
     });
+    throwIf(error, "Could not save the decision.");
+  }
+
+  async decideLatenessWriteup(writeupId: string, decision: WriteupDecision) {
+    await this.requireSession();
+    const { error } = await this.client.rpc("decide_lateness_writeup", {
+      p_writeup_id: writeupId,
+      p_issue: decision.issue,
+      p_level: decision.issue ? decision.level : null,
+      p_reason: decision.reason,
+      p_expectations: decision.issue ? decision.expectations ?? "" : "",
+      p_follow_up_date: (decision.issue && decision.followUpDate) || null,
+    });
+    throwIf(error, "Could not save the decision.");
   }
 
   async awardRecognitionPoints(input: {
@@ -6763,6 +6864,74 @@ export class HostedApi implements ComplyraApi {
       "agency",
       session.agencyId,
     );
+  }
+
+  /** Current photos as short-lived links. Without them the app shows initials. */
+  private async currentPhotos(agencyId: string) {
+    const found = new Map<string, { url: string; takenOn: string }>();
+    const { data: rows, error } = await this.client
+      .from("individual_photos")
+      .select("individual_id, storage_path, taken_on")
+      .eq("agency_id", agencyId)
+      .is("ended_at", null);
+    if (error || !rows?.length) return found;
+    const { data: links } = await this.client.storage
+      .from(PHOTOS_BUCKET)
+      .createSignedUrls(rows.map((row) => row.storage_path as string), PHOTO_LINK_SECONDS);
+    const urlByPath = new Map((links ?? []).map((link) => [link.path, link.signedUrl]));
+    for (const row of rows) {
+      const url = urlByPath.get(row.storage_path as string);
+      if (url) found.set(row.individual_id as string, { url, takenOn: row.taken_on as string });
+    }
+    return found;
+  }
+
+  async listIndividualPhotos(individualId: string): Promise<IndividualPhoto[]> {
+    const session = await this.requireSession();
+    const { data, error } = await this.client
+      .from("individual_photos")
+      .select("*")
+      .eq("agency_id", session.agencyId)
+      .eq("individual_id", individualId)
+      .order("created_at", { ascending: false });
+    throwIf(error, "Could not load the photo record.");
+    return (data ?? []).map((row) => ({
+      id: row.id as string,
+      agencyId: row.agency_id as string,
+      individualId: row.individual_id as string,
+      storagePath: row.storage_path as string,
+      takenOn: row.taken_on as string,
+      uploadedByName: row.uploaded_by_name as string,
+      createdAt: row.created_at as string,
+      endedAt: row.ended_at as string | null,
+      endedByName: row.ended_by_name as string | null,
+      endReason: row.end_reason as string | null,
+    }));
+  }
+
+  async addIndividualPhoto(individualId: string, photo: Blob, takenOn: string) {
+    const session = await this.requireSession();
+    assertCalendarDate(takenOn, "Enter the date the photo was taken.");
+    const id = crypto.randomUUID();
+    const { error: uploadError } = await this.client.storage
+      .from(PHOTOS_BUCKET)
+      .upload(`${session.agencyId}/${individualId}/${id}.jpg`, photo, { contentType: "image/jpeg" });
+    throwIf(uploadError, "Could not upload the photo.");
+    const { error } = await this.client.rpc("add_individual_photo", {
+      p_photo_id: id,
+      p_individual_id: individualId,
+      p_taken_on: takenOn,
+    });
+    throwIf(error, "Could not save the photo.");
+  }
+
+  async removeIndividualPhoto(photoId: string, reason: string) {
+    await this.requireSession();
+    const { error } = await this.client.rpc("remove_individual_photo", {
+      p_photo_id: photoId,
+      p_reason: reason,
+    });
+    throwIf(error, "Could not remove the photo.");
   }
 
   async removeAgencyLogo() {
@@ -10990,6 +11159,16 @@ export class HostedApi implements ComplyraApi {
     return row;
   }
 
+  async getReadinessSources(): Promise<ReadinessSources> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "audit.read");
+    const { data, error } = await this.client.rpc("readiness_evidence", {
+      p_agency_id: session.agencyId,
+    });
+    throwIf(error, "Could not load readiness evidence.");
+    return mapReadinessSources(data);
+  }
+
   async listCorrectiveActions(input?: {
     status?: "open" | "in_progress" | "resolved" | "overdue";
     assignedToUserId?: string;
@@ -13840,26 +14019,6 @@ export class HostedApi implements ComplyraApi {
       }
       throwIf(error, "Could not mark the dose.");
     }
-    const late = !existingMark && recordingCostsAPoint({
-      doseDate: input.doseDate.slice(0, 10),
-      doseTime: input.doseTime,
-      now: new Date(),
-      windowAfterMinutes: rules.medWindowAfterMinutes,
-      lateAfterHours: rules.lateRecordingAfterHours,
-    });
-    if (late) {
-      await this.queueOperatingNotice(session, {
-        agencyId: session.agencyId,
-        userId: session.userId,
-        roleKey: null,
-        type: "med.late_recording",
-        title: "Late medication recording",
-        body: `Recording ${med.name} at ${input.doseTime} after the window costs ${rules.pointsPerLateItem} point. You can dispute it for ${rules.disputeWindowDays} days.`,
-        deepLink: "/meds",
-        entityId: med.id,
-        dedupeKey: `med.late_recording:${med.id}:${input.doseDate.slice(0, 10)}:${input.doseTime}`,
-      });
-    }
     await this.audit(
       session,
       "medication.dose_marked",
@@ -16650,10 +16809,6 @@ function mapIndividual(row: Record<string, unknown>): IndividualRecord {
     siteId: row.site_id as string,
     fullName: row.full_name as string,
     dateOfBirth: String(row.date_of_birth).slice(0, 10),
-    photoUrl:
-      typeof row.photo_url === "string" && row.photo_url
-        ? row.photo_url
-        : null,
   };
 }
 

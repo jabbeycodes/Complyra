@@ -120,6 +120,7 @@ const hrDeniedTemplateSession = makeSession({
     "hub.view_team": false,
     "hub.review_timecards": false,
     "hub.approve_payroll": false,
+    "hub.manage_schedule": false,
   },
 });
 
@@ -291,6 +292,12 @@ function makeStubStore(): HrStore {
       if (!p) throw new Error("not found");
       return { ...p, status: "exported" };
     },
+    reopenPayPeriod: async (id) => {
+      const p = periods.find((x) => x.id === id);
+      if (!p) throw new Error("not found");
+      return { ...p, status: "open" };
+    },
+    approvePunchAsIs: async () => { throw new Error("not used"); },
     getTimecardApproval: async () => null as HrTimecardApproval | null,
     submitTimecard: async (periodId) => ({ id: "a1", agencyId: "agency-1", payPeriodId: periodId, staffId: "user-alex", status: "submitted", submittedAt: new Date().toISOString(), decidedBy: null, decidedAt: null, note: null }),
     decideTimecard: async (periodId, staffId, status) => ({ id: "a1", agencyId: "agency-1", payPeriodId: periodId, staffId, status, submittedAt: new Date().toISOString(), decidedBy: "user-pat", decidedAt: new Date().toISOString(), note: null }),
@@ -882,10 +889,10 @@ describe("coverage posting gates (wave 7T, simulation batch 157)", () => {
     permissions: defaultPermissions("administrator"),
   });
 
-  it("HR no longer gets the Post coverage / Post shift form", () => {
+  it("HR posts coverage (founder decision 2026-12-02)", () => {
     const html = render(hrSession, "open-shifts");
-    assert.ok(!html.includes("Post coverage"), "no post-coverage form for HR");
-    assert.ok(!html.includes("Post shift"), "no post-shift button for HR");
+    assert.ok(html.includes("Post coverage"), "post-coverage form for HR");
+    assert.ok(html.includes("Post shift"), "post-shift button for HR");
   });
 
   it("a program manager keeps site coverage posting", () => {

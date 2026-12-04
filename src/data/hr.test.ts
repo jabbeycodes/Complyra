@@ -750,7 +750,9 @@ function payrollRow(overrides: Partial<PayrollRow> = {}): PayrollRow {
     overtimeHours: 5,
     ptoHours: 8,
     sickHours: 0,
-    totalHours: 53,
+    vacationHours: 6,
+    bereavementHours: 2,
+    totalHours: 61,
     ...overrides,
   };
 }
@@ -759,7 +761,7 @@ test("buildPayrollCsvExport writes the exact header row", () => {
   const csv = buildPayrollCsvExport([]);
   assert.equal(
     csv,
-    "employee_id,employee_email,employee_name,period_start,period_end,regular_hours,overtime_hours,pto_hours,sick_hours,total_hours",
+    "employee_id,employee_email,employee_name,period_start,period_end,regular_hours,overtime_hours,pto_hours,sick_hours,vacation_hours,bereavement_hours,total_hours",
   );
 });
 
@@ -769,7 +771,7 @@ test("buildPayrollCsvExport serializes hour buckets with totals math intact", ()
   assert.equal(lines.length, 2);
   assert.equal(
     lines[1],
-    "emp-test-1,test.staff@example.com,Test Staff,2026-09-01,2026-09-15,40,5,8,0,53",
+    "emp-test-1,test.staff@example.com,Test Staff,2026-09-01,2026-09-15,40,5,8,0,6,2,61",
   );
 });
 
@@ -783,10 +785,10 @@ test("buildPayrollCsvExport escapes commas and quotes in text fields", () => {
 
 test("buildPayrollCsvExport trims hour decimals instead of forcing .00", () => {
   const csv = buildPayrollCsvExport([
-    payrollRow({ regularHours: 37.5, overtimeHours: 0, ptoHours: 0, totalHours: 37.5 }),
+    payrollRow({ regularHours: 37.5, overtimeHours: 0, ptoHours: 0, vacationHours: 0, bereavementHours: 0, totalHours: 37.5 }),
   ]);
   const line = csv.split("\n")[1];
-  assert.ok(line.includes(",37.5,0,0,0,37.5"), line);
+  assert.ok(line.includes(",37.5,0,0,0,0,0,37.5"), line);
 });
 
 test("buildPayrollCsvExport carries summarizeTimecard hours end to end", () => {
@@ -799,11 +801,13 @@ test("buildPayrollCsvExport carries summarizeTimecard hours end to end", () => {
       overtimeHours,
       ptoHours: 0,
       sickHours: 0,
+      vacationHours: 0,
+      bereavementHours: 0,
       totalHours: regularHours + overtimeHours,
     }),
   ]);
   const line = csv.split("\n")[1];
-  assert.ok(line.endsWith(",40,5,0,0,45"), line);
+  assert.ok(line.endsWith(",40,5,0,0,0,0,45"), line);
 });
 
 // ---------------------------------------------------------------------------
@@ -860,13 +864,13 @@ test("HR-HUB: hub.access defaults on for all 8 roles", () => {
   }
 });
 
-test("HR-HUB: scheduling/time-off grants for managers only; timecard/team-view also HR's", () => {
-  // Managers-only keys (HR does not gain scheduling or time-off approval).
+test("HR-HUB: scheduling, time-off, timecard and team-view grants for managers and HR", () => {
+  // Founder decision 2026-12-02: HR schedules and decides time off too.
   for (const key of ["hub.manage_schedule", "hub.approve_time_off"] as const) {
-    for (const role of ["administrator", "program_manager", "house_manager"]) {
+    for (const role of ["administrator", "program_manager", "house_manager", "hr"]) {
       assert.equal(defaultPermissions(role)[key], true, `${role}.${key}`);
     }
-    for (const role of ["dsp", "nurse", "hr", "auditor"]) {
+    for (const role of ["dsp", "nurse", "auditor"]) {
       assert.equal(defaultPermissions(role)[key], false, `${role}.${key}`);
     }
   }
@@ -883,7 +887,7 @@ test("HR-HUB: scheduling/time-off grants for managers only; timecard/team-view a
   }
 });
 
-test("HR-HUB: payroll for administrator/PM/HR; HR documents for administrator/PM only", () => {
+test("HR-HUB: payroll for administrator/PM/HR; HR documents for administrator/PM/HR", () => {
   // HR owns Payroll (founder decision 2026-10-31) — hub.approve_payroll
   // is HR's as well as administrator/PM.
   assert.equal(defaultPermissions("administrator")["hub.approve_payroll"], true);
@@ -892,14 +896,14 @@ test("HR-HUB: payroll for administrator/PM/HR; HR documents for administrator/PM
   for (const role of ["house_manager", "dsp", "nurse", "auditor"]) {
     assert.equal(defaultPermissions(role)["hub.approve_payroll"], false, `${role}.hub.approve_payroll`);
   }
-  // HR documents stay administrator/PM only.
+  // HR keeps the HR documents (founder decision 2026-12-02).
   assert.equal(defaultPermissions("administrator")["hub.manage_documents"], true);
   assert.equal(defaultPermissions("program_manager")["hub.manage_documents"], true);
+  assert.equal(defaultPermissions("hr")["hub.manage_documents"], true);
   for (const role of [
     "house_manager",
     "dsp",
     "nurse",
-    "hr",
     "auditor",
   ]) {
     assert.equal(defaultPermissions(role)["hub.manage_documents"], false, `${role}.hub.manage_documents`);
@@ -2015,4 +2019,16 @@ test("KIOSK: DEFAULT_PUNCH_RULES carries the documented defaults", () => {
     autoClockoutBufferMinutes: 30,
     autoApprovalScoreThreshold: 90,
   });
+});
+
+test("rollupCompliance does not accept look-alike evidence and says what to review", () => {
+  const results = rollupCompliance(
+    "staff-test-1",
+    "dsp",
+    [requirement({ key: "cpr & first aid", label: "CPR & First Aid" })],
+    { ...EMPTY_EVIDENCE, certs: [{ key: "cpr", name: "CPR", expiresOn: "2027-06-01" }] },
+    NOW,
+  );
+  assert.equal(results[0].status, "missing_or_expired");
+  assert.match(results[0].evidenceNote ?? "", /Review "CPR"/);
 });

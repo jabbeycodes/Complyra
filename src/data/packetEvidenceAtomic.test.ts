@@ -12,7 +12,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { LocalApi, MemoryStore, packetEvidenceWriter } from './localApi';
 import { createEvergreenSeed } from './seed';
-import { PACKET_ITEMS, type PacketChoices, type PacketSignature } from './consentPackets';
+import { PACKET_ITEMS, paperSigner, type PacketChoices, type PacketSignature } from './consentPackets';
 import { centralTodayIso } from './menuRecords';
 import { todayStamp } from './status';
 import { buildConsentPacketPdf } from '../pdf/consentPacketPdf';
@@ -33,6 +33,7 @@ function failWrites() {
 
 const choices: PacketChoices = Object.fromEntries(PACKET_ITEMS.map(i => [i.key, i.key === 'media' ? 'group' : 'yes']));
 const consentSigner: PacketSignature = { printedName: 'Jordan Lee', signature: 'Jordan Lee', authority: 'Guardian', authorityOther: '', witness: 'Taylor Witness', signedOn: todayStamp(), accepted: true };
+const paperConsentSigner = paperSigner({ booklet: { outcome: 'signed', printedName: 'Individual', signature: 'Individual', reviewedBy: 'Staff', reason: '', witness: '', signedOn: todayStamp(), checked: true }, ...Object.fromEntries(['rights', 'information', 'services', 'media'].map(k => [k, { printedName: 'Jordan Lee', signature: 'Jordan Lee', authority: 'Guardian', authorityOther: '', witness: 'Taylor Witness', signedOn: todayStamp(), checked: true }])) });
 const rightsSigner = { printedName: 'Dana Hart', authority: 'Guardian', authorityOther: '', signature: 'Dana Hart', witness: 'Casey Adams', accepted: true };
 
 function fixture() {
@@ -88,11 +89,11 @@ test('consent paper filing: a failed evidence write leaves the packet open and r
     const file = new File([pdf.output('arraybuffer')], 'paper.pdf', { type: 'application/pdf' });
     const before = consentState(f.db, id);
     failWrites();
-    await assert.rejects(() => f.api.filePaperConsentPacket(id, choices, consentSigner, file), /file store is full/);
+    await assert.rejects(() => f.api.filePaperConsentPacket(id, choices, paperConsentSigner, file), /file store is full/);
     assert.deepEqual(consentState(f.db, id), before, 'nothing about the packet changed');
     assert.notEqual(before.status, 'filed');
     packetEvidenceWriter.write = realWrite;
-    await f.api.filePaperConsentPacket(id, choices, consentSigner, file);
+    await f.api.filePaperConsentPacket(id, choices, paperConsentSigner, file);
     assert.equal(consentState(f.db, id).status, 'filed');
     assert.equal((await f.api.getConsentPacketEvidence(id)).name, 'paper.pdf');
 });
@@ -166,10 +167,10 @@ test('two packets for one Individual interleaved across the write: one active ve
     const a = await make();
     const b = await make();
     const releaseA = deferredFirstWrite();
-    const pendingA = f.api.filePaperConsentPacket(a.id, choices, consentSigner, a.file);
+    const pendingA = f.api.filePaperConsentPacket(a.id, choices, paperConsentSigner, a.file);
     // Let A run up to its (blocked) evidence write.
     await new Promise(resolve => setTimeout(resolve, 0));
-    await f.api.filePaperConsentPacket(b.id, choices, consentSigner, b.file);
+    await f.api.filePaperConsentPacket(b.id, choices, paperConsentSigner, b.file);
     releaseA();
     await pendingA;
     for (const item of PACKET_ITEMS) {

@@ -41,12 +41,17 @@ test("mobile shell: home picker, role tiles, and the MAR pass flow", async ({
 
   // Role-correct tiles for an administrator; surfaces with no home tile
   // (Event Reports; Time Off, which lives in My Hub) render no tile.
+  // Tasks and People live on the bottom bar only, not twice.
+  const bottomBar = page.getByRole("navigation", { name: "Mobile" });
+  await expect(bottomBar.getByRole("button", { name: "Tasks", exact: true })).toBeVisible();
+  await expect(bottomBar.getByRole("button", { name: "People", exact: true })).toBeVisible();
+  const grid = page.locator(".msh-launcher");
+  await expect(grid.getByRole("button", { name: /My Tasks/ })).toHaveCount(0);
+  await expect(grid.getByRole("button", { name: /^Individuals/ })).toHaveCount(0);
   for (const label of [
     "Medications",
     "ISP Data",
     "Time Clock",
-    "My Tasks",
-    "Individuals",
     "Checklists",
   ]) {
     await expect(

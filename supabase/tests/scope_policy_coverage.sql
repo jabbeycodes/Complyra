@@ -16,6 +16,7 @@ create temp table scope_exempt (table_name text primary key, reason text not nul
 insert into scope_exempt values
   ('hr_kiosk_audit',  'Kiosk PIN audit; readable only with hub.manage_pay_settings (HR/PM/admin).'),
   ('hr_kiosk_tokens', 'Stores token hashes only; staff need the site list to use a kiosk.'),
+  ('lateness_events', 'Staff points; readable only by the staff member and their performance chain. Not a care record.'),
   ('hr_shifts',       'Staff schedule, visible agency-wide by design for swaps and open shifts. Not a care record.'),
   ('rule_values',     'Agency rule settings, not care records.');
 

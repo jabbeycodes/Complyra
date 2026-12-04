@@ -5,8 +5,9 @@
  *
  * Each requirement names a checkRule; CHECK_RULES maps rule names to pure
  * checker functions. Unknown rule names evaluate to "unknown" — never
- * "met". "unknown" items are EXCLUDED from the readiness % so missing
- * evidence can never inflate or deflate the score.
+ * "met". "unknown" items (shown as "Not evaluated") are left out of the
+ * readiness %, so the % only shows once enough checks were evaluated
+ * (readinessSummary): one healthy record must never read as 100%.
  */
 
 import {
@@ -18,7 +19,16 @@ import type { CorrectiveAction } from "./correctiveActions";
 import { deriveCorrectiveActionStatus } from "./correctiveActions";
 import { centralTodayIso } from "./menuRecords";
 
-export type ReadinessItemStatus = "met" | "at-risk" | "unmet" | "unknown";
+import {
+  DEFAULT_READINESS_SETTINGS,
+  evaluateStaffCheck,
+  sourceStateDetail,
+  type ReadinessItemStatus,
+  type ReadinessSettings,
+  type ReadinessSources,
+} from "./readinessEvidence";
+
+export type { ReadinessItemStatus };
 
 export const READINESS_STATUS_META: Record<
   ReadinessItemStatus,
@@ -32,9 +42,9 @@ export const READINESS_STATUS_META: Record<
   },
   unmet: { label: "Unmet", icon: "✕", description: "Evidence shows the requirement is not met." },
   unknown: {
-    label: "Unknown",
+    label: "Not evaluated",
     icon: "?",
-    description: "No evidence available yet — not counted in the readiness %.",
+    description: "The evidence needed is missing — not counted in the readiness %.",
   },
 };
 
@@ -42,33 +52,30 @@ export const READINESS_STATUS_META: Record<
 /* Evidence bundle                                                     */
 /* ------------------------------------------------------------------ */
 
-export interface StaffTrainingEvidence {
+export interface BackgroundCheckEvidence {
   userId: string;
   name: string;
   hireDate: string;
-  abuseNeglectOn: string | null;
-  hipaaOn: string | null;
-  eventReportingOn: string | null;
-  firstAidCprExpiresOn: string | null;
   fcsrAppliedOn: string | null;
-  personnelEligibilityOnFile: boolean;
-  trainingDocsComplete: boolean;
 }
 
-export interface MedAideEvidence {
+export interface PersonnelRecordEvidence {
   userId: string;
   name: string;
-  courseCompletedOn: string | null;
-  /** DD Medication Aide Certificate via the regional center. */
-  certificateOn: string | null;
-  retrainingDueOn: string | null;
+  eligibilityOnFile: boolean | null;
+  trainingDocsComplete: boolean | null;
+}
+
+export interface MedAideScopeEvidence {
+  userId: string;
+  name: string;
   /**
-   * True when the aide administers insulin or tube-feeding medications.
-   * The verified rule (9 CSR 45-3.070(1)) does not permit this for
-   * medication aides; no RN-delegation exception is tracked here because
-   * that exception was not verified against a published source.
+   * True when the aide administers insulin or tube-feeding medications; null
+   * when nobody recorded it. The verified rule (9 CSR 45-3.070(1)) does not
+   * permit this for medication aides; no RN-delegation exception is tracked
+   * because it was not verified against a published source.
    */
-  administersInsulinOrTubeFeeds: boolean;
+  administersInsulinOrTubeFeeds: boolean | null;
 }
 
 export interface IncidentEvidence {
@@ -80,8 +87,10 @@ export interface IncidentEvidence {
   followupOn: string | null;
 }
 
+/** null means the input is not connected: its checks are not evaluated. */
 export interface ReadinessEvidence {
   providerCertificate: {
+    issuedOn: string | null;
     expiresOn: string | null;
     recertificationSubmittedOn: string | null;
   } | null;
@@ -90,15 +99,30 @@ export interface ReadinessEvidence {
     ddSupervisoryYears: number;
     qmrpBackupNamed: boolean;
   } | null;
-  staffTraining: StaffTrainingEvidence[];
-  medAides: MedAideEvidence[];
-  incidents: IncidentEvidence[];
+  staffSources: ReadinessSources | null;
+  backgroundChecks: BackgroundCheckEvidence[] | null;
+  personnelRecords: PersonnelRecordEvidence[] | null;
+  medAideScope: MedAideScopeEvidence[] | null;
+  incidents: IncidentEvidence[] | null;
   correctiveActions: CorrectiveAction[];
   /** Survey exit date when a plan of correction is in flight (else null). */
   pocSurveyExitOn: string | null;
   pocSubmittedOn: string | null;
   pocFinalCorrectionOn: string | null;
 }
+
+/** Inputs the app stores no records for yet. */
+export const UNCONNECTED_EVIDENCE = {
+  providerCertificate: null,
+  administrator: null,
+  backgroundChecks: null,
+  personnelRecords: null,
+  medAideScope: null,
+  incidents: null,
+  pocSurveyExitOn: null,
+  pocSubmittedOn: null,
+  pocFinalCorrectionOn: null,
+} satisfies Partial<ReadinessEvidence>;
 
 /* ------------------------------------------------------------------ */
 /* Date helpers                                                        */
@@ -129,12 +153,6 @@ function nextBusinessDayIso(dateIso: string): string {
   return day.toISOString().slice(0, 10);
 }
 
-function withinLast(dateIso: string | null, days: number, now: Date): boolean {
-  if (!dateIso) return false;
-  const age = daysBetween(dateIso, centralTodayIso(now));
-  return age >= 0 && age <= days;
-}
-
 /* ------------------------------------------------------------------ */
 /* Check rules                                                         */
 /* ------------------------------------------------------------------ */
@@ -142,26 +160,17 @@ function withinLast(dateIso: string | null, days: number, now: Date): boolean {
 export type CheckRule = (
   evidence: ReadinessEvidence,
   now: Date,
+  settings: ReadinessSettings,
 ) => { status: ReadinessItemStatus; detail: string };
 
-function allOrNothing(
-  items: Array<{ ok: boolean; atRisk: boolean; name: string }>,
-  what: string,
-): { status: ReadinessItemStatus; detail: string } {
-  if (items.length === 0) return { status: "unknown", detail: `No ${what} records available yet.` };
-  const bad = items.filter((item) => !item.ok && !item.atRisk);
-  const risky = items.filter((item) => item.atRisk);
-  if (bad.length === 0 && risky.length === 0)
-    return { status: "met", detail: `All ${items.length} ${what} current.` };
-  if (bad.length === 0)
-    return {
-      status: "at-risk",
-      detail: `${risky.length} of ${items.length} ${what} need renewal soon: ${risky.map((r) => r.name).join(", ")}.`,
-    };
-  return {
-    status: "unmet",
-    detail: `${bad.length} of ${items.length} ${what} not current: ${bad.map((r) => r.name).join(", ")}.`,
-  };
+const notConnected = {
+  status: "unknown" as ReadinessItemStatus,
+  detail: sourceStateDetail("not_connected"),
+};
+
+function staffCheck(requirementId: string): CheckRule {
+  return (evidence, now, settings) =>
+    evaluateStaffCheck(requirementId, evidence.staffSources, settings, centralTodayIso(now));
 }
 
 export const CHECK_RULES: Record<string, CheckRule> = {
@@ -199,85 +208,53 @@ export const CHECK_RULES: Record<string, CheckRule> = {
     };
   },
 
-  certificationPeriodTwoYears(evidence, now) {
-    // Informational: confirms the certificate spans the 2-year period.
-    return CHECK_RULES.providerCertificateCurrent(evidence, now);
+  certificationPeriodTwoYears(evidence) {
+    const cert = evidence.providerCertificate;
+    if (!cert?.issuedOn || !cert.expiresOn)
+      return { status: "unknown", detail: "Certificate issue and expiry dates are not both on file." };
+    const days = daysBetween(cert.issuedOn, cert.expiresOn);
+    // Two calendar years, whether the last day is counted or not.
+    if (days >= 729 && days <= 731)
+      return { status: "met", detail: "The certificate spans 2 years." };
+    return { status: "unmet", detail: `The certificate spans ${days} days, not 2 years.` };
   },
 
-  abuseNeglectTrainingCurrent(evidence, now) {
-    const today = centralTodayIso(now);
-    return allOrNothing(
-      evidence.staffTraining.map((row) => {
-        if (!row.abuseNeglectOn) return { ok: false, atRisk: false, name: row.name };
-        const age = daysBetween(row.abuseNeglectOn, today);
-        const beforeFirstContact =
-          !row.hireDate || row.abuseNeglectOn <= row.hireDate;
-        if (age <= 365 && beforeFirstContact)
-          return { ok: true, atRisk: false, name: row.name };
-        if (age <= 395) return { ok: false, atRisk: true, name: row.name };
-        return { ok: false, atRisk: false, name: row.name };
-      }),
-      "staff abuse/neglect training records",
-    );
-  },
+  abuseNeglectTrainingCurrent: staffCheck("abuse-neglect-training-annual"),
 
-  firstAidCprCurrent(evidence, now) {
-    return allOrNothing(
-      evidence.staffTraining.map((row) => {
-        const remaining = daysUntil(row.firstAidCprExpiresOn, now);
-        return {
-          ok: remaining != null && remaining > 30,
-          atRisk: remaining != null && remaining >= 0 && remaining <= 30,
-          name: row.name,
-        };
-      }),
-      "staff First Aid/CPR certifications",
-    );
-  },
+  firstAidCprCurrent: staffCheck("first-aid-cpr-biennial"),
 
   fcsrCheckComplete(evidence) {
     const cutoff = "2009-01-01";
-    const inScope = evidence.staffTraining.filter((row) => row.hireDate >= cutoff);
+    if (!evidence.backgroundChecks) return notConnected;
+    const inScope = evidence.backgroundChecks.filter((row) => row.hireDate >= cutoff);
     if (inScope.length === 0)
       return { status: "unknown", detail: "No staff hired on/after 2009-01-01 on file." };
-    const missing = inScope.filter((row) => {
-      if (!row.fcsrAppliedOn) return true;
-      return daysBetween(row.hireDate, row.fcsrAppliedOn) > 15;
-    });
-    if (missing.length === 0)
+    const late = inScope.filter(
+      (row) => row.fcsrAppliedOn && daysBetween(row.hireDate, row.fcsrAppliedOn) > 15,
+    );
+    if (late.length === 0 && inScope.some((row) => !row.fcsrAppliedOn))
+      return { status: "unknown", detail: "FCSR application dates are not on file for all staff." };
+    if (late.length === 0)
       return { status: "met", detail: `FCSR registration on file for all ${inScope.length} staff in scope.` };
     return {
       status: "unmet",
-      detail: `${missing.length} staff missing timely FCSR registration: ${missing.map((r) => r.name).join(", ")}.`,
+      detail: `${late.length} staff with late FCSR registration: ${late.map((r) => r.name).join(", ")}.`,
     };
   },
 
-  medAideTrainingCurrent(evidence, now) {
-    return allOrNothing(
-      evidence.medAides.map((row) => {
-        const hasCourse = row.courseCompletedOn != null && row.certificateOn != null;
-        const retrainingRemaining = daysUntil(row.retrainingDueOn, now);
-        return {
-          ok: hasCourse && retrainingRemaining != null && retrainingRemaining > 60,
-          atRisk:
-            hasCourse &&
-            (retrainingRemaining == null || (retrainingRemaining >= 0 && retrainingRemaining <= 60)),
-          name: row.name,
-        };
-      }),
-      "medication aide training records",
-    );
-  },
+  medAideTrainingCurrent: staffCheck("med-aide-16-hour-course"),
 
   medAideScopeRespected(evidence) {
     // Verified rule (9 CSR 45-3.070(1)): medication aides do NOT administer
     // insulin or tube-feeding medications. Any aide who does is a violation —
     // RN delegation was NOT verified as an exception and is not considered.
-    const violations = evidence.medAides.filter(
-      (row) => row.administersInsulinOrTubeFeeds,
-    );
-    if (evidence.medAides.length === 0)
+    const aides = evidence.medAideScope;
+    if (!aides) return notConnected;
+    if (aides.length === 0)
       return { status: "unknown", detail: "No medication aide records available yet." };
+    const violations = aides.filter((row) => row.administersInsulinOrTubeFeeds === true);
+    if (violations.length === 0 && aides.some((row) => row.administersInsulinOrTubeFeeds === null))
+      return { status: "unknown", detail: "Who administers insulin and tube feeds is not recorded for all aides." };
     if (violations.length === 0)
       return { status: "met", detail: "No medication aide administers insulin or tube-feeding medications." };
     return {
@@ -286,7 +263,16 @@ export const CHECK_RULES: Record<string, CheckRule> = {
     };
   },
 
-  eventReportingTimely(evidence, now) {
+  eventReportingTimely(evidence) {
+    if (!evidence.incidents) {
+      const reports = evidence.staffSources?.eventReports;
+      if (!reports) return notConnected;
+      if (reports.state !== "ok") return { status: "unknown", detail: sourceStateDetail(reports.state) };
+      return {
+        status: "unknown",
+        detail: `${reports.count} event report${reports.count === 1 ? "" : "s"} on file; state filing time is not recorded.`,
+      };
+    }
     if (evidence.incidents.length === 0)
       return { status: "unknown", detail: "No incidents on file to evaluate." };
     const late = evidence.incidents.filter((row) => {
@@ -333,27 +319,9 @@ export const CHECK_RULES: Record<string, CheckRule> = {
     return { status: "met", detail: `Plan of correction on track (${sinceExit}d since exit).` };
   },
 
-  hipaaTrainingCurrent(evidence, now) {
-    return allOrNothing(
-      evidence.staffTraining.map((row) => ({
-        ok: withinLast(row.hipaaOn, 365, now),
-        atRisk: false,
-        name: row.name,
-      })),
-      "staff HIPAA training records",
-    );
-  },
+  hipaaTrainingCurrent: staffCheck("hipaa-training-annual"),
 
-  eventReportingTrainingCurrent(evidence, now) {
-    return allOrNothing(
-      evidence.staffTraining.map((row) => ({
-        ok: withinLast(row.eventReportingOn, 365, now),
-        atRisk: false,
-        name: row.name,
-      })),
-      "staff event-reporting training records",
-    );
-  },
+  eventReportingTrainingCurrent: staffCheck("event-reporting-training"),
 
   administratorQualified(evidence) {
     const admin = evidence.administrator;
@@ -368,14 +336,15 @@ export const CHECK_RULES: Record<string, CheckRule> = {
   },
 
   personnelRecordsComplete(evidence) {
-    return allOrNothing(
-      evidence.staffTraining.map((row) => ({
-        ok: row.personnelEligibilityOnFile && row.trainingDocsComplete,
-        atRisk: false,
-        name: row.name,
-      })),
-      "personnel records",
-    );
+    const rows = evidence.personnelRecords;
+    if (!rows) return notConnected;
+    if (rows.length === 0) return { status: "unknown", detail: "No personnel records available yet." };
+    const bad = rows.filter((row) => row.eligibilityOnFile === false || row.trainingDocsComplete === false);
+    if (bad.length > 0)
+      return { status: "unmet", detail: `Personnel records incomplete for ${bad.map((row) => row.name).join(", ")}.` };
+    if (rows.some((row) => row.eligibilityOnFile === null || row.trainingDocsComplete === null))
+      return { status: "unknown", detail: "Personnel records are not recorded for all staff." };
+    return { status: "met", detail: `All ${rows.length} personnel records complete.` };
   },
 
   correctiveActionsOnTrack(evidence, now) {
@@ -388,22 +357,24 @@ export const CHECK_RULES: Record<string, CheckRule> = {
       return { status: "unknown", detail: "No corrective actions recorded yet." };
     }
     if (open.length === 0)
-      return { status: "met", detail: "No open corrective actions." };
+      return { status: "met", detail: "No open corrective actions. Monitoring plans are not checked." };
     const overdue = open.filter(
       (action) => deriveCorrectiveActionStatus(action, now) === "overdue",
     );
     const unowned = open.filter((action) => !action.assignedToUserId);
-    if (overdue.length === 0 && unowned.length === 0)
-      return { status: "met", detail: `All ${open.length} corrective actions owned and on schedule.` };
+    const undated = open.filter((action) => !action.dueOn);
+    if (overdue.length === 0 && unowned.length === 0 && undated.length === 0)
+      return { status: "met", detail: `All ${open.length} corrective actions owned and on schedule. Monitoring plans are not checked.` };
     const parts: string[] = [];
     if (overdue.length > 0) parts.push(`${overdue.length} overdue`);
     if (unowned.length > 0) parts.push(`${unowned.length} with no owner`);
+    if (undated.length > 0) parts.push(`${undated.length} with no due date`);
     return { status: "unmet", detail: `${open.length} open corrective actions: ${parts.join(", ")}.` };
   },
 
-  incidentReportsTimely(evidence, now) {
+  incidentReportsTimely(evidence, now, settings) {
     // Same timelines as eventReportingTimely, scoped to the filing log.
-    return CHECK_RULES.eventReportingTimely(evidence, now);
+    return CHECK_RULES.eventReportingTimely(evidence, now, settings);
   },
 };
 
@@ -421,6 +392,7 @@ export function evaluateReadiness(
   evidence: ReadinessEvidence,
   requirements: DmhRequirement[] = DMH_REQUIREMENTS,
   now: Date = new Date(),
+  settings: ReadinessSettings = DEFAULT_READINESS_SETTINGS,
 ): ReadinessItemResult[] {
   return requirements.map((requirement) => {
     const rule = CHECK_RULES[requirement.checkRule];
@@ -432,7 +404,7 @@ export function evaluateReadiness(
       };
     }
     try {
-      const { status, detail } = rule(evidence, now);
+      const { status, detail } = rule(evidence, now, settings);
       return { requirement, status, detail };
     } catch {
       return {
@@ -444,15 +416,29 @@ export function evaluateReadiness(
   });
 }
 
-/**
- * Readiness %: met / counted * 100, where counted excludes "unknown".
- * Returns null when nothing can be evaluated yet (never a fake 0%).
- */
-export function readinessPercent(results: ReadinessItemResult[]): number | null {
-  const counted = results.filter((row) => row.status !== "unknown");
-  if (counted.length === 0) return null;
-  const met = counted.filter((row) => row.status === "met").length;
-  return Math.round((100 * met) / counted.length);
+export interface ReadinessSummary {
+  /** Met / evaluated, or null while coverage is below the agency's threshold. */
+  percent: number | null;
+  evaluated: number;
+  total: number;
+  coveragePercent: number;
+}
+
+/** Score plus how much of the checklist the evidence could answer. */
+export function readinessSummary(
+  results: ReadinessItemResult[],
+  coverageThresholdPercent: number,
+): ReadinessSummary {
+  const counts = readinessCounts(results);
+  const total = results.length;
+  const evaluated = total - counts.unknown;
+  const enough = evaluated > 0 && (evaluated / total) * 100 >= coverageThresholdPercent;
+  return {
+    percent: enough ? Math.round((100 * counts.met) / evaluated) : null,
+    evaluated,
+    total,
+    coveragePercent: total === 0 ? 0 : Math.round((100 * evaluated) / total),
+  };
 }
 
 export function readinessCounts(

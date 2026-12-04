@@ -1,0 +1,160 @@
+import { test, expect, type Page } from "./fixtures";
+import { RULE_CATALOG } from "../src/data/rules";
+
+async function signIn(page: Page, code: string, user: string) {
+  await page.goto("/");
+  await page.getByLabel("Provider code").fill(code);
+  await page.getByLabel("Username").fill(user);
+  await page.locator('input[autocomplete="current-password"]').fill("Evergreen!demo1");
+  await page.getByRole("button", { name: "Sign in" }).click();
+}
+const noOverflow = async (page: Page, width: number) =>
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+
+for (const width of [320, 390, 768, 1024, 1440]) {
+  test(`platform owner reaches every operator page at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 820 });
+    await signIn(page, "COMPLYRER-MO", "platform.owner");
+    await expect(page.getByRole("heading", { name: "Platform", exact: true })).toBeVisible({ timeout: 10_000 });
+    for (const care of ["Time Clock", "Quick log", "ISP Data"])
+      await expect(page.getByRole("button", { name: care })).toHaveCount(0);
+    for (const slug of ["platform", "agencies", "settings", "ai-settings", "staff", "roles", "activity"]) {
+      await page.goto(`/#/${slug}`);
+      await expect(page).toHaveURL(new RegExp(`#/${slug}$`));
+      await expect(page.locator("main h1").first()).toBeVisible();
+      await noOverflow(page, width);
+      if (process.env.OP_SHOTS) await page.screenshot({ path: `${process.env.OP_SHOTS}/${slug}-${width}.png` });
+    }
+    await page.goto("/#/individuals");
+    await expect(page).toHaveURL(/#\/platform$/);
+  });
+}
+
+test("phone: search an agency, open its settings, change a rule", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, "COMPLYRER-MO", "platform.owner");
+  const bar = page.getByRole("navigation", { name: "Mobile" });
+  await bar.getByRole("button", { name: "Agencies" }).click();
+  await page.getByLabel("Search agencies").fill("evergreen");
+  await page.getByRole("button", { name: /^Settings for Evergreen/ }).click();
+  await expect(page.locator("#rules-agency option:checked")).toContainText("EVERGREEN-MO");
+  await page.getByLabel("Category").selectOption({ label: "Hours & overtime" });
+  await page.getByRole("button", { name: /^Weekly hours limit/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("New value").fill("45");
+  await dialog.getByLabel("Reason").fill("Contract allows 45 hours");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Weekly hours limit.*45 hours.*Default 40 hours/s })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: /^Show/ })).toContainText("Changed (1)");
+  await noOverflow(page, 390);
+  if (process.env.OP_SHOTS) await page.screenshot({ path: `${process.env.OP_SHOTS}/rules-390.png` });
+  await bar.getByRole("button", { name: "More" }).click();
+  await expect(page.locator(".sidebar").getByRole("button", { name: "Activity log" })).toBeVisible();
+});
+
+test("phone: agency staff reach Settings from the account menu", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, "EVERGREEN-MO", "sarah.mitchell");
+  await page.getByRole("button", { name: /Account menu/ }).waitFor({ timeout: 10_000 });
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /Account menu/ }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+});
+
+async function openRules(page: Page, width = 1440) {
+  await page.setViewportSize({ width, height: 900 });
+  await signIn(page, "COMPLYRER-MO", "platform.owner");
+  await expect(page.getByRole("heading", { name: "Platform", exact: true })).toBeVisible({ timeout: 10_000 });
+  await page.goto("/#/settings");
+  await expect(page.getByRole("button", { name: /^Note grace/ })).toBeVisible();
+}
+const shot = async (page: Page, name: string) => {
+  if (process.env.OP_SHOTS) await page.screenshot({ path: `${process.env.OP_SHOTS}/${name}.png` });
+};
+
+test("settings: search, filter, schedule a change and cancel it", async ({ page }) => {
+  await openRules(page);
+  await shot(page, "rules-list-1440");
+  await page.getByLabel("Find a setting").fill("prn reminder");
+  await expect(page.locator(".rule-row")).toHaveCount(1);
+  await page.getByLabel("Find a setting").fill("zzz");
+  await page.getByRole("button", { name: "Show all settings" }).click();
+  await expect(page.locator(".rule-row")).toHaveCount(RULE_CATALOG.length);
+  await page.getByRole("button", { name: /^Delegations expire/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("On", { exact: true }).check();
+  await dialog.getByLabel("Later", { exact: true }).check();
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Add a reason for the change.");
+  await dialog.getByLabel("Reason").fill("New nurse policy");
+  await shot(page, "rules-editor-1440");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("button", { name: "Scheduled 1" }).click();
+  await expect(page.locator(".rule-row")).toHaveCount(1);
+  await page.locator(".rule-row").click();
+  await dialog.getByRole("button", { name: "Cancel this change" }).click();
+  await expect(dialog.getByRole("button", { name: "Cancel this change" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Scheduled 0" })).toBeVisible();
+});
+
+test("settings: one change for several agencies, then copy settings across", async ({ page }) => {
+  await openRules(page, 390);
+  await page.locator("#rules-agency").selectOption({ label: "Evergreen Care · EVERGREEN-MO" });
+  await page.getByRole("button", { name: /^Warn staff at/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Remove 9" }).click();
+  await dialog.getByLabel("Add a number").fill("12");
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(dialog.getByText(/write-up point would come too late/)).toBeVisible();
+  await noOverflow(page, 390);
+  await shot(page, "rules-editor-390");
+  await page.keyboard.press("Escape");
+  await expect(dialog.getByText("Discard your changes?")).toBeVisible();
+  await dialog.getByRole("button", { name: "Discard" }).click();
+
+  await page.getByRole("button", { name: /^Days to dispute/ }).click();
+  await dialog.getByLabel("New value").fill("10");
+  await dialog.getByText("Also apply to other agencies").click();
+  await dialog.getByLabel("All agencies").check();
+  await dialog.getByLabel("Reason").fill("Agreed policy");
+  await dialog.getByRole("button", { name: "Save to 2 agencies" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await page.getByRole("button", { name: /^Days to finish CPI/ }).click();
+  await dialog.getByLabel("New value").fill("45");
+  await dialog.getByLabel("Reason").fill("State allows 45");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.locator("#rules-agency").selectOption({ label: "Complyrer · COMPLYRER-MO" });
+  await expect(page.getByRole("button", { name: /^Days to dispute.*10 days/s })).toBeVisible();
+  await page.getByRole("button", { name: "Copy from another agency" }).click();
+  await dialog.getByLabel("Copy from").selectOption({ label: "Evergreen Care · EVERGREEN-MO" });
+  await expect(dialog.getByText("30 days → 45 days")).toBeVisible();
+  await dialog.getByLabel("Reason").fill("Match Evergreen");
+  await page.waitForTimeout(400);
+  await shot(page, "rules-copy-390");
+  await dialog.getByRole("button", { name: "Copy 1 setting" }).click();
+  await expect(page.getByRole("button", { name: /^Days to finish CPI.*45 days/s })).toBeVisible();
+});
+
+test("settings: an agency administrator can change open settings only", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page, "EVERGREEN-MO", "sarah.mitchell");
+  await expect(page.locator(".sidebar")).toBeVisible({ timeout: 10_000 });
+  await page.goto("/#/settings");
+  await page.getByRole("button", { name: /^Agency rules.*Whole agency/s }).click();
+  await page.getByRole("button", { name: /^Weekly hours limit/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Locked. Only Complyrer can change this.")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /^PRN follow-up due after/ }).click();
+  await expect(dialog.getByRole("group", { name: "Who can change it" })).toHaveCount(0);
+  await dialog.getByLabel("New value").fill("45");
+  await dialog.getByLabel("Reason").fill("RN request");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("button", { name: /^PRN follow-up due after.*45 minutes/s })).toBeVisible();
+});

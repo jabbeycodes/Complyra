@@ -24,7 +24,7 @@ async function openSettings(page: Page) {
 test('administrator: Pay settings and Punch/Clock links land on the Payroll tab editors', async ({ page }) => {
   await signIn(page);
   await openSettings(page);
-  await expect(page.getByText('Agency configuration')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'HR, scheduling and pay' })).toBeVisible();
   await page.getByRole('button', { name: 'Open Pay settings' }).click();
   await expect(page.getByRole('heading', { name: 'Employee Hub' })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Payroll' })).toHaveAttribute('aria-selected', 'true');
@@ -81,7 +81,7 @@ test('administrator: Delegation templates link lands on the library', async ({ p
 test('administrator: Agency rules carry the overtime and accountability ownership notes', async ({ page }) => {
   await signIn(page);
   await openSettings(page);
-  await page.getByRole("button", { name: "Staff & shifts" }).click();
+  await page.getByRole('button', { name: /^Agency rules.*Whole agency/s }).click();
   await expect(page.getByText(/These overtime rules are the operational ones/)).toBeVisible();
   await expect(page.getByText(/The late clock-in rule here is an accountability rule/)).toBeVisible();
 });
@@ -96,7 +96,8 @@ test('program manager: Consent types link lands on the Consents page configurati
 test('DSP: no discovery section on Settings', async ({ page }) => {
   await signIn(page, 'alex.morgan');
   await openSettings(page);
-  await expect(page.getByText('Agency configuration')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'HR, scheduling and pay' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Agency rules' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Open (Pay settings|Binder templates|Consent types)/ })).toHaveCount(0);
 });
 
@@ -104,13 +105,58 @@ test('Settings discovery rows hold up at phone width', async ({ page }) => {
   await signIn(page);
   await openSettings(page);
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByText('Agency configuration')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'HR, scheduling and pay' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('administrator: Consent types can be configured, and the change survives a reload', async ({ page }) => {
+  await signIn(page);
+  await openSettings(page);
+  await page.getByRole('button', { name: 'Open Consent types' }).click();
+  await page.getByRole('button', { name: 'Configure consent types' }).click();
+  const label = page.getByRole('dialog').getByRole('textbox').last();
+  await label.fill('Photo release (agency)');
+  await page.getByRole('dialog').getByRole('button', { name: /^Save/ }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.reload();
+  await page.getByRole('button', { name: 'Configure consent types' }).click();
+  await expect(page.getByRole('dialog').locator('input[value="Photo release (agency)"]')).toBeVisible();
+});
+
+test('Settings sections fold, and the section list opens a folded one', async ({ page }) => {
+  await signIn(page);
+  await openSettings(page);
+  const trigger = page.getByRole('region', { name: 'Signatures', exact: true }).getByRole('button', { name: /^Signatures/ });
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Signatures' }).click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('Roles & access: search, unsaved guard, and a saved change reaches that role', async ({ page }) => {
+  await signIn(page);
+  await page.locator('.sidebar').getByRole('button', { name: 'Roles & access', exact: true }).click();
+  await page.getByRole('button', { name: /DSP Direct support/ }).click();
+  await page.getByLabel('Find a permission').fill('staff messaging');
+  await page.getByRole('checkbox', { name: /Use staff messaging/ }).uncheck();
+  await expect(page.getByText('0 added, 1 removed. Not saved yet.')).toBeVisible();
+  await page.getByRole('button', { name: /HM House manager/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Keep editing' }).click();
+  await page.getByRole('button', { name: 'Save access levels' }).click();
+  await expect(page.getByText('No unsaved changes.')).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: /DSP Direct support/ }).click();
+  await page.getByLabel('Find a permission').fill('staff messaging');
+  await expect(page.getByRole('checkbox', { name: /Use staff messaging/ })).not.toBeChecked();
+  await page.getByRole('button', { name: /ADM|Administrator/ }).first().click();
+  await page.getByLabel('Find a permission').fill('role access');
+  await expect(page.getByRole('checkbox', { name: /Edit role access levels/ })).toBeDisabled();
 });
 
 test("administrator: changes an event deadline, with a reason, and sees what is not in use yet", async ({ page }) => {
   await signIn(page);
   await openSettings(page);
+  await page.getByRole("button", { name: /^Agency rules.*Whole agency/s }).click();
   const rules = page.getByRole("region", { name: "Agency rules" });
   await rules.getByRole("button", { name: "Change High deadlines" }).click();
   await rules.getByLabel("Approve (hours)").fill("8");
@@ -123,11 +169,14 @@ test("administrator: changes an event deadline, with a reason, and sees what is 
   await rules.getByLabel("Close (days)").fill("5");
   await rules.getByRole("button", { name: "Save", exact: true }).click();
   await expect(rules.getByRole("row", { name: /^High/ })).toContainText("8 hours");
-  await rules.getByLabel("Changed only").check();
-  await expect(rules.getByText("High: approve")).toBeVisible();
-  await expect(rules.getByText("Low: approve")).toHaveCount(0);
-  await rules.getByRole("button", { name: "Records" }).click();
+  await rules.getByRole("group", { name: "Show" }).getByRole("button", { name: /^Changed/ }).click();
+  await expect(rules.locator(".rule-row", { hasText: "High: approve" })).toBeVisible();
+  await expect(rules.locator(".rule-row", { hasText: "Low: approve" })).toHaveCount(0);
+  await rules.getByRole("group", { name: "Show" }).getByRole("button", { name: /^All/ }).click();
+  await rules.getByRole("navigation", { name: "Categories" }).getByRole("button", { name: /^Monthly records/ }).click();
   await expect(rules.getByText("Provider summary due day")).toBeVisible();
   await expect(rules.getByText("Not in use yet").first()).toBeVisible();
-  await expect(rules.getByRole("button", { name: "Change Note grace after shift end" })).toBeVisible();
+  await rules.getByRole("navigation", { name: "Categories" }).getByRole("button", { name: /^Documentation/ }).click();
+  await rules.getByRole("button", { name: /Note grace after shift end/ }).click();
+  await expect(page.getByRole("dialog", { name: "Note grace after shift end" }).getByText("0 to 60 minutes")).toBeVisible();
 });

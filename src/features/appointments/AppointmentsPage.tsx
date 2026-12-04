@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { PageHeading } from "../../components";
@@ -15,7 +15,7 @@ import {
   caseloadAppointmentsFromWorkspace,
   filterCaseloadAppointments,
   formatAppointmentDate,
-  formatAppointmentWhen,
+  formatClock,
   hasActiveCaseloadFilters,
   monthCells,
   monthLabel,
@@ -54,7 +54,12 @@ export default function AppointmentsPage({
   const [programName, setProgramName] = useState("");
   const [createdBy, setCreatedBy] = useState("");
   const [month, setMonth] = useState(monthStart(today));
-  const [selectedDay, setSelectedDay] = useState(today);
+  // null = the agenda of every visit in range (page audit 2026-12-01: the
+  // page used to open on today's empty day while the range held visits).
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [filtersOpenByDefault] = useState(
+    () => typeof window === "undefined" || !window.matchMedia?.("(max-width: 760px)").matches,
+  );
   const [addingAppointment, setAddingAppointment] = useState(false);
 
   const caseload = useMemo(
@@ -103,7 +108,9 @@ export default function AppointmentsPage({
 
   if (!session || !workspace || !canSeeAppointments(session.roleKey)) return null;
 
-  const dayRows = filtered.filter((row) => row.startsOn === selectedDay);
+  const dayRows = selectedDay
+    ? filtered.filter((row) => row.startsOn === selectedDay)
+    : [...filtered].sort((a, b) => a.startsOn.localeCompare(b.startsOn));
   const cells = monthCells(month);
   const canComplete = canCompleteAppointments(session.roleKey);
   const canAdd = canManageAppointments(session.roleKey);
@@ -196,6 +203,12 @@ export default function AppointmentsPage({
       />
       {error && <p className="form-error">{error}</p>}
 
+      <Disclosure
+        className="appointments-filters-disclosure"
+        label="Filters"
+        defaultOpen={filtersOpenByDefault}
+        summary={`${formatAppointmentDate(from)} – ${formatAppointmentDate(to)}${status === "all" ? "" : ` · ${status}`}${secondaryFilterCount ? ` · ${secondaryFilterCount} more` : ""}`}
+      >
       <section className="panel appointments-filters" aria-label="Appointment filters">
         <div className="appointments-filters-primary">
           <div className="appointments-filter-group">
@@ -304,7 +317,9 @@ export default function AppointmentsPage({
           </div>
         </Disclosure>
       </section>
+      </Disclosure>
 
+      <div className="appointments-layout">
       <section className="panel appointments-calendar" aria-label="Appointment calendar">
         <header className="appointments-calendar-nav">
           <button
@@ -360,12 +375,25 @@ export default function AppointmentsPage({
         </div>
         <p className="stack-help">
           {filtered.length} appointment{filtered.length === 1 ? "" : "s"} in this range.
-          Click a day to see that day's visits.
+          Pick a day to see only its visits.
         </p>
       </section>
 
       <section className="panel appointments-day" aria-labelledby="appointments-day-heading">
-        <h2 id="appointments-day-heading">{formatAppointmentDate(selectedDay)}</h2>
+        <div className="appointments-day-head">
+          <h2 id="appointments-day-heading">
+            {selectedDay ? formatAppointmentDate(selectedDay) : "Upcoming visits"}
+          </h2>
+          {selectedDay ? (
+            <button className="button ghost" type="button" onClick={() => setSelectedDay(null)}>
+              Show all upcoming
+            </button>
+          ) : (
+            <span className="appointments-day-sub">
+              {formatAppointmentDate(from)} – {formatAppointmentDate(to)}
+            </span>
+          )}
+        </div>
         {canAdd && !addingAppointment && (
           <div className="chart-actions">
             <button
@@ -380,7 +408,7 @@ export default function AppointmentsPage({
         {canAdd && addingAppointment && (
           <AddAppointmentForm
             individuals={individuals}
-            defaultDate={selectedDay}
+            defaultDate={selectedDay ?? today}
             onCancel={() => setAddingAppointment(false)}
             onSave={async (individualId, draft) => {
               await run(() =>
@@ -394,13 +422,19 @@ export default function AppointmentsPage({
           <p>
             {filtersActive
               ? "No appointments match these filters."
-              : "No caseload appointments on this day."}
+              : selectedDay
+                ? "No caseload appointments on this day."
+                : "No caseload appointments in this range."}
           </p>
         ) : (
-          dayRows.map((row) => (
+          dayRows.map((row, index) => (
+            <Fragment key={row.id}>
+            {!selectedDay && row.startsOn !== dayRows[index - 1]?.startsOn && (
+              <h3 className="appointments-agenda-date">{formatAppointmentDate(row.startsOn)}</h3>
+            )}
             <DayAppointmentCard
-              key={row.id}
               row={row}
+              showDate={false}
               canComplete={canComplete}
               onOpenPerson={onOpenPerson}
               onGenerate={(appointment, mode) => generate(appointment, mode)}
@@ -423,9 +457,11 @@ export default function AppointmentsPage({
                 })
               }
             />
+            </Fragment>
           ))
         )}
       </section>
+      </div>
     </div>
   );
 }
@@ -438,8 +474,11 @@ function DayAppointmentCard({
   onComplete,
   onOpenFile,
   buildPacketFile,
+  showDate = true,
 }: {
   row: CaseloadAppointment;
+  /** False under an agenda date heading, where the date would repeat. */
+  showDate?: boolean;
   buildPacketFile: (appointment: Appointment, visit: ConsultationForm | null) => Promise<File>;
   canComplete: boolean;
   onOpenPerson: (name: string) => void;
@@ -448,20 +487,25 @@ function DayAppointmentCard({
   onOpenFile: (fileId: string) => Promise<void>;
 }) {
   return (
-    <article className="obligation-card appointment-card">
+    <article className="obligation-card appointment-card is-agenda">
       <header>
+        <p className="appointment-time" title={row.timezone}>
+          {showDate ? `${formatAppointmentDate(row.startsOn)} · ` : ""}
+          {formatClock(row.startTime)}–{formatClock(row.endTime)}
+        </p>
         <AppointmentStatusPill appointment={row} />
-        <h3>{row.consultant}</h3>
       </header>
-      <p>
+      <h3>
+        {row.consultant}
+        {row.specialty ? <span className="appointment-specialty"> · {row.specialty}</span> : null}
+      </h3>
+      <p className="appointment-who">
         <button className="link-button" type="button" onClick={() => onOpenPerson(row.individualName)}>
           {row.individualName}
         </button>
         {` · ${row.siteName}`}
+        {row.reason ? ` · ${row.reason}` : ""}
       </p>
-      <p>{formatAppointmentWhen(row)}</p>
-      {row.specialty ? <p>{row.specialty}</p> : null}
-      {row.reason ? <p>{row.reason}</p> : null}
       <AppointmentActions
         appointment={row}
         canManage={false}

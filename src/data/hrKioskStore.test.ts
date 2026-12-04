@@ -651,3 +651,81 @@ describe("suggestKioskShift", () => {
     assert.equal(suggestion?.startsAt, startsAt);
   });
 });
+
+describe("settled time stays settled, and nobody decides their own", () => {
+  let store: HrStore;
+  beforeEach(() => {
+    store = makeStore();
+  });
+
+  const period = () => store.createPayPeriod(todayStamp(), todayStamp());
+  const staffPunch = async () => {
+    const report = await store.reportMissedPunch({
+      staffId: SEED.staffId, siteId: SEED.siteId, workDate: todayStamp(),
+      claimedInAt: todayAt(8), claimedOutAt: null, reason: "Forgot",
+    });
+    await store.decideMissedPunchReport(report.id, true);
+    const [punch] = await store.listPunches(
+      SEED.staffId, `${todayStamp()}T00:00:00`, `${todayStamp()}T23:59:59.999`);
+    return punch!;
+  };
+  const readPunch = async () =>
+    (await store.listPunches(SEED.staffId, `${todayStamp()}T00:00:00`, `${todayStamp()}T23:59:59.999`))[0]!;
+
+  test("a listed set of pay periods does not grow when another is created", async () => {
+    await period();
+    const listed = await store.listPayPeriods();
+    const before = listed.length;
+    await period();
+    assert.equal(listed.length, before);
+  });
+
+  test("an approved correction changes the punch", async () => {
+    const punch = await staffPunch();
+    const c = await store.requestPunchCorrection(punch.id, {
+      requestedKind: "in", requestedAt: todayAt(7, 45), reason: "Kiosk was busy" });
+    assert.equal(c.staffId, SEED.staffId);
+    await store.decidePunchCorrection(c.id, true);
+    assert.equal((await readPunch()).punchedAt, todayAt(7, 45));
+    await assert.rejects(() => store.decidePunchCorrection(c.id, false), /already decided/);
+  });
+
+  test("approving as-is records the review and leaves the punch", async () => {
+    const punch = await staffPunch();
+    const c = await store.approvePunchAsIs(punch.id, "Looked right");
+    assert.equal(c.status, "approved");
+    assert.equal((await readPunch()).punchedAt, todayAt(8));
+  });
+
+  test("a locked period refuses corrections, missed punches and submissions until reopened", async () => {
+    const punch = await staffPunch();
+    const p = await period();
+    const c = await store.requestPunchCorrection(punch.id, {
+      requestedKind: "in", requestedAt: todayAt(7), reason: "Earlier" });
+    await store.lockPayPeriod(p.id);
+    await assert.rejects(() => store.decidePunchCorrection(c.id, true), /locked/);
+    await assert.rejects(() => store.submitTimecard(p.id), /locked/);
+    const reopened = await store.reopenPayPeriod(p.id);
+    assert.equal(reopened.status, "open");
+    assert.equal(reopened.lockedAt, null);
+    await store.decidePunchCorrection(c.id, true);
+    assert.equal((await readPunch()).punchedAt, todayAt(7));
+  });
+
+  test("an approved timecard needs a reason to go back, and an exported one is final", async () => {
+    const p = await period();
+    await store.decideTimecard(p.id, SEED.staffId, "approved");
+    await assert.rejects(() => store.decideTimecard(p.id, SEED.staffId, "changes_requested"), /Say why/);
+    await store.markPayPeriodExported(p.id);
+    await assert.rejects(() => store.decideTimecard(p.id, SEED.staffId, "changes_requested", "x"), /sent to payroll/);
+  });
+
+  test("a reviewer cannot decide their own timecard or missed punch", async () => {
+    const p = await period();
+    await assert.rejects(() => store.decideTimecard(p.id, MANAGER, "approved"), /your own timecard/);
+    const r = await store.reportMissedPunch({
+      staffId: MANAGER, siteId: null, workDate: todayStamp(),
+      claimedInAt: todayAt(8), claimedOutAt: null, reason: "Mine" });
+    await assert.rejects(() => store.decideMissedPunchReport(r.id, true), /your own missed punch/);
+  });
+});

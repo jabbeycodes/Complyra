@@ -2,7 +2,7 @@ import { test, expect, type Page } from "./fixtures";
 
 // Phone-width responsive pass for the desktop pages the mobile shell's
 // tiles deep-link into (PR #134's shell opens these in the desktop layout
-// under a "‹ Mobile home" return bar). The MAR and ISP tiles keep their
+// under the top bar's "Home" return). The MAR and ISP tiles keep their
 // dedicated mobile flows — those are covered by mobile-shell.spec.ts and
 // are not walked here.
 //
@@ -137,9 +137,12 @@ test("deep-linked pages lay out at phone width", async ({ page }) => {
   });
   await backHome(page);
 
-  // Individuals tile -> person -> desktop chart; the shift-note score
+  // People (bottom bar) -> person -> desktop chart; the shift-note score
   // table must fit the screen (it was clipped at ~1280px before the pass).
-  await page.getByRole("button", { name: /Individuals/ }).first().click();
+  await page
+    .getByRole("navigation", { name: "Mobile" })
+    .getByRole("button", { name: "People", exact: true })
+    .click();
   await page.getByRole("button", { name: /Ellis Hart/ }).click();
   await expect(page.locator(".mobile-return-bar")).toBeVisible({
     timeout: 30_000,
@@ -168,7 +171,10 @@ test("deep-linked pages lay out at phone width", async ({ page }) => {
   await backHome(page);
 
   // My Tasks: a queue item lands on the chart or the Overview dashboard.
-  await page.getByRole("button", { name: /My Tasks/ }).first().click();
+  await page
+    .getByRole("navigation", { name: "Mobile" })
+    .getByRole("button", { name: "Tasks", exact: true })
+    .click();
   await page.waitForTimeout(500);
   await page.locator(".msh-list .msh-row").first().click();
   await page.waitForTimeout(800);
