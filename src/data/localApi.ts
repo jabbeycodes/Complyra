@@ -1,3 +1,8 @@
+import {
+  canChangeHousePhoneClock,
+  seesHousePhoneClock,
+  type HousePhoneClock,
+} from "./housePhoneClock";
 import { buildConsentPacketPdf } from '../pdf/consentPacketPdf';
 import { PACKET_ITEMS, PACKET_SECTIONS, PACKET_COPY_VERSION, itemSignature, packetSignedOn, HEALTH_SCOPE, newPacketToken, tokenHash, assertPacketDates, assertPacketTypes, validatePacketSubmission, packetSignerDate, packetFile, packetOutstanding, type ConsentPacket, type PacketCreateInput, type PacketPublicView, type PacketEvidence, type PacketChoices, type PacketSignature } from './consentPackets';
 import { DEFAULT_CONSENT_TYPES, consentOnFile, assertSingleConsentActivation, consentDraftFields, assertConsentRole, canConfigureConsentTypes, canManageConsents, consentAlertEntityIds, consentAlertPairs, consentAlerts, consentStatus, isConsentInForce, isStaleConsentNotification, validateConsentDraft, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
@@ -1211,6 +1216,11 @@ export interface ComplyraApi {
     monthKey: string | null;
   }): Promise<{ blob: Blob; name: string }>;
   saveSiteFacts(siteId: string, facts: Partial<SiteFacts>): Promise<void>;
+  /** House phone clock: may the signed-in person clock in from their phone? */
+  phoneClockAllowed(): Promise<boolean>;
+  /** House phone clock switches, for Settings → Homes. */
+  listHousePhoneClock(): Promise<HousePhoneClock[]>;
+  setHousePhoneClock(siteId: string, enabled: boolean): Promise<void>;
   saveSiteReview(input: {
     id: string;
     reviewerName: string;
@@ -8824,6 +8834,53 @@ export class LocalApi implements ComplyraApi {
       siteLocation: siteLocationFrom(site, agencyState(this.store, session.agencyId)),
     });
     return { blob: doc.output("blob"), name: serviceLogsFileName(site.name, scopeLabel) };
+  }
+
+  async phoneClockAllowed() {
+    const session = assertSession(this.store);
+    if (!session.siteId) return true;
+    const site = this.store.db.sites.find((row) => row.id === session.siteId);
+    return site?.phoneClockEnabled !== false;
+  }
+
+  async listHousePhoneClock(): Promise<HousePhoneClock[]> {
+    const session = assertSession(this.store);
+    if (!seesHousePhoneClock(session)) return [];
+    return this.store.db.sites
+      .filter((row) => row.agencyId === session.agencyId)
+      .map((row) => ({
+        siteId: row.id,
+        name: row.name,
+        enabled: row.phoneClockEnabled !== false,
+        canChange: canChangeHousePhoneClock(session, row.id),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async setHousePhoneClock(siteId: string, enabled: boolean) {
+    const session = assertSession(this.store);
+    const site = this.store.db.sites.find(
+      (row) => row.id === siteId && row.agencyId === session.agencyId,
+    );
+    if (!site) throw new Error("Home not found.");
+    if (!canChangeHousePhoneClock(session, site.id)) {
+      throw new Error(
+        session.roleKey === "house_manager"
+          ? "House managers can change their own home only."
+          : "Only an administrator or a manager can change phone clock-in.",
+      );
+    }
+    if ((site.phoneClockEnabled !== false) === enabled) return;
+    site.phoneClockEnabled = enabled;
+    log(
+      this.store,
+      session,
+      "site.phone_clock_changed",
+      `Phone clock-in turned ${enabled ? "on" : "off"} for ${site.name}`,
+      "site",
+      site.id,
+    );
+    await persistMeta(this.store);
   }
 
   async saveSiteFacts(siteId: string, facts: Partial<SiteFacts>) {

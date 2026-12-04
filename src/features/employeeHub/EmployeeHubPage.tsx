@@ -167,7 +167,9 @@ import { scheduledVsActual } from "./punchInsights";
 import {
   adaptRemotePunchStore,
   isRemotePunchAvailable,
+  resolvePunchAccess,
 } from "./kioskContracts";
+import { PHONE_CLOCK_OFF_MESSAGE } from "../../data/housePhoneClock";
 import "./employeeHub.css";
 
 export interface HubStaffEntry {
@@ -587,6 +589,10 @@ export function EmployeeHubShell({
   onLateClockIn,
 }: EmployeeHubShellProps) {
   const can = (key: PermissionKey) => hasPermission(session, key);
+  const phoneClockCheck = useMemo(
+    () => (api ? () => api.phoneClockAllowed() : undefined),
+    [api],
+  );
   // HR owns Attendance / Timecards / Payroll by role (founder decision
   // 2026-10-31), independent of stored template keys — the render and
   // badge gates below use the same helper as the tab registry's roleAny.
@@ -790,6 +796,7 @@ export function EmployeeHubShell({
             session={session}
             store={store}
             onChanged={refresh}
+            phoneClockAllowed={phoneClockCheck}
             onLateClockIn={onLateClockIn}
           />
         </TabsPanel>
@@ -1555,13 +1562,16 @@ export function TimeClockTab({
   store,
   onChanged,
   initialGrant,
+  phoneClockAllowed,
   onLateClockIn,
 }: {
   session: SessionUser;
   store: HrStore;
   onChanged: () => void;
   /** Test/SSR seed for the remote-punch grant check. */
-  initialGrant?: "allowed" | "denied";
+  initialGrant?: "allowed" | "denied" | "house_off";
+  /** House phone clock: false when the person's home has it turned off. */
+  phoneClockAllowed?: () => Promise<boolean>;
   onLateClockIn?: (input: {
     staffId: string;
     scheduledStart: string;
@@ -1588,32 +1598,26 @@ export function TimeClockTab({
    * grant is being checked; "allowed" when they hold a hub.remote_punch
    * grant (or the store predates the grant surface — legacy behavior keeps
    * punching available); "denied" replaces the punch buttons with the
-   * kiosk message.
+   * kiosk message. "house_off" means the home turned phone clock-in off.
    */
-  const [grant, setGrant] = useState<"unknown" | "allowed" | "denied">(
-    () => initialGrant ?? (isRemotePunchAvailable(store) ? "unknown" : "allowed"),
+  const [grant, setGrant] = useState<"unknown" | "allowed" | "denied" | "house_off">(
+    () =>
+      initialGrant ??
+      (phoneClockAllowed || isRemotePunchAvailable(store) ? "unknown" : "allowed"),
   );
 
   const stamp = centralTodayIso();
 
   useEffect(() => {
     let cancelled = false;
-    if (initialGrant || !isRemotePunchAvailable(store)) {
-      if (!initialGrant) setGrant("allowed");
-      return;
-    }
-    adaptRemotePunchStore(store)
-      .hasRemotePunch(session.userId)
-      .then((ok) => {
-        if (!cancelled) setGrant(ok ? "allowed" : "denied");
-      })
-      .catch(() => {
-        if (!cancelled) setGrant("allowed");
-      });
+    if (initialGrant) return;
+    resolvePunchAccess(store, session.userId, phoneClockAllowed).then((next) => {
+      if (!cancelled) setGrant(next);
+    });
     return () => {
       cancelled = true;
     };
-  }, [store, session.userId, initialGrant]);
+  }, [store, session.userId, initialGrant, phoneClockAllowed]);
 
   const load = () => {
     setLoading(true);
@@ -1684,7 +1688,13 @@ export function TimeClockTab({
         Today: {fmtDate(stamp)}
       </p>
       {error && <div className="hub-error" role="alert">{error}</div>}
-      {grant === "denied" ? (
+      {grant === "house_off" ? (
+        <div className="hub-inline-form" role="note">
+          <p className="hub-sub" style={{ margin: 0 }}>
+            {PHONE_CLOCK_OFF_MESSAGE}
+          </p>
+        </div>
+      ) : grant === "denied" ? (
         <div className="hub-inline-form" role="note">
           <p className="hub-sub" style={{ margin: 0 }}>
             Clock in on the house kiosk laptop

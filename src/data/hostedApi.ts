@@ -1,3 +1,8 @@
+import {
+  canChangeHousePhoneClock,
+  seesHousePhoneClock,
+  type HousePhoneClock,
+} from "./housePhoneClock";
 import { parseRequirementScorecard } from "./scorecard";
 import { assertPacketDates, packetOutstanding, validatePacketSubmission, packetFile, type ConsentPacket, type PacketCreateInput, type PacketEvidence, type PacketChoices, type PacketSignature, type PacketPublicView } from "./consentPackets";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, validateRightsCompletion, validateRightsPacketStart } from "./rightsPackets";
@@ -6698,6 +6703,49 @@ export class HostedApi implements ComplyraApi {
     return { blob: pdf.output("blob"), name: serviceLogsFileName(site.name, scopeLabel) };
   }
   // ---- Site reviews / branding ----
+
+  async phoneClockAllowed() {
+    const session = await this.requireSession();
+    const { data, error } = await this.client.rpc("phone_clock_allowed", {
+      p_agency_id: session.agencyId,
+    });
+    throwIf(error, "Could not check phone clock-in.");
+    return data !== false;
+  }
+
+  async listHousePhoneClock(): Promise<HousePhoneClock[]> {
+    const session = await this.requireSession();
+    if (!seesHousePhoneClock(session)) return [];
+    const { data, error } = await this.client
+      .from("sites")
+      .select("id, name, phone_clock_enabled")
+      .eq("agency_id", session.agencyId)
+      .order("name");
+    throwIf(error, "Could not load the homes.");
+    return ((data ?? []) as Record<string, unknown>[]).map((row) => ({
+      siteId: row.id as string,
+      name: row.name as string,
+      enabled: row.phone_clock_enabled !== false,
+      canChange: canChangeHousePhoneClock(session, row.id as string),
+    }));
+  }
+
+  async setHousePhoneClock(siteId: string, enabled: boolean) {
+    const session = await this.requireSession();
+    if (!canChangeHousePhoneClock(session, siteId)) {
+      throw new Error(
+        session.roleKey === "house_manager"
+          ? "House managers can change their own home only."
+          : "Only an administrator or a manager can change phone clock-in.",
+      );
+    }
+    // The database checks the role again and writes the audit row.
+    const { error } = await this.client.rpc("set_site_phone_clock", {
+      p_site_id: siteId,
+      p_enabled: enabled,
+    });
+    throwIf(error, "Could not change phone clock-in.");
+  }
 
   async saveSiteFacts(siteId: string, facts: Partial<SiteFacts>) {
     const session = await this.requireSession();
@@ -16799,6 +16847,7 @@ function mapSite(row: Record<string, unknown>): SiteRecord {
     programId: row.program_id as string,
     name: row.name as string,
     address: (row.address as string) ?? "",
+    ...(row.phone_clock_enabled === false ? { phoneClockEnabled: false } : {}),
   };
 }
 

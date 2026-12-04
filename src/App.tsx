@@ -127,6 +127,7 @@ import BrandLoader from "./components/BrandLoader";
 import AgencyLogoSettings, { AgencyMark } from "./features/AgencyLogoSettings";
 import ProfileSignatureSection from "./features/signatures/ProfileSignatureSection";
 import SignatureSettingsSection from "./features/signatures/SignatureSettingsSection";
+import HousePhoneClockSettings from "./features/settings/HousePhoneClockSettings";
 import AiSettingsPage from "./features/documents/AiSettingsPage";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
@@ -2673,15 +2674,18 @@ export default function App() {
                     hr: <SettingsDiscoverySection session={session} area="hr" onOpen={openSettingsTarget} />,
                     signatures: <SignatureSettingsSection onSaved={notify} />,
                     homes: (
-                      <div className="settings-row">
-                        <span>
-                          <strong>Shift times and home facts</strong>
-                          <small>Set on each home’s own page. Agency rules apply to every home.</small>
-                        </span>
-                        <button className="button" onClick={() => navigate("Sites & programs")}>
-                          Open homes
-                        </button>
-                      </div>
+                      <>
+                        <div className="settings-row">
+                          <span>
+                            <strong>Shift times and home facts</strong>
+                            <small>Set on each home’s own page. Agency rules apply to every home.</small>
+                          </span>
+                          <button className="button" onClick={() => navigate("Sites & programs")}>
+                            Open homes
+                          </button>
+                        </div>
+                        <HousePhoneClockSettings onSaved={notify} />
+                      </>
                     ),
                     personal: (
                       <div className="settings-row">
