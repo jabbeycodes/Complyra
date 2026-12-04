@@ -7,6 +7,7 @@ import {
   VertexGenerateError,
   type ServiceAccount,
 } from "./vertex.ts";
+import { checkResultRow, chooseModel } from "./aiSettings.ts";
 
 /**
  * extract-pcsp — AI document-ingestion for PCSPs and annual physician
@@ -520,30 +521,57 @@ Deno.serve(async (req) => {
   // service account works. Platform-operator only — agency admins and
   // roles.manage must not reach this path. No credential material is returned.
   if (body.action === "verify") {
+    const { data: profile } = await admin
+      .from("profiles")
+      .select("platform_admin, active, must_change_password")
+      .eq("id", user.id)
+      .maybeSingle();
+    const operator = profile as
+      | { platform_admin?: boolean; active?: boolean; must_change_password?: boolean }
+      | null;
+    if (!operator?.platform_admin || operator.active === false || operator.must_change_password) {
+      return json(
+        { error: "Only the Complyrer operator can check the AI connection." },
+        403,
+      );
+    }
     let vertex: { sa: ServiceAccount; projectId: string; location: string };
     try {
       vertex = loadVertexConfig();
     } catch (resp) {
       return resp as Response;
     }
-    const { data: profile } = await admin
-      .from("profiles")
-      .select("platform_admin")
-      .eq("id", user.id)
+    const { data: platform } = await admin
+      .from("platform_ai_settings")
+      .select("default_model")
       .maybeSingle();
-    if (!profile?.platform_admin) {
-      return json(
-        { error: "Only the Complyrer operator can verify the AI service account." },
-        403,
-      );
+    const model = chooseModel(
+      null,
+      (platform as { default_model?: string } | null)?.default_model,
+      Deno.env.get("GEMINI_MODEL"),
+    );
+    // The result (never a credential) is kept for the operator AI screen.
+    async function record(ok: boolean, error?: string) {
+      await admin
+        .from("platform_ai_settings")
+        .update(
+          checkResultRow({
+            ok,
+            model,
+            projectId: vertex.projectId,
+            location: vertex.location,
+            at: new Date(),
+            error,
+          }),
+        )
+        .eq("id", true);
     }
     try {
       const result = await callVertexGenerate({
         sa: vertex.sa,
         projectId: vertex.projectId,
         location: vertex.location,
-        model:
-          Deno.env.get("GEMINI_MODEL") || "gemini-2.5-flash",
+        model,
         body: {
           contents: [
             {
@@ -555,35 +583,22 @@ Deno.serve(async (req) => {
         },
       });
       if (!result.ok) {
-        return json(
-          {
-            ok: false,
-            error: `Vertex AI returned HTTP ${result.status}. Check the service account, project, and region.`,
-          },
-          502,
-        );
+        const error = `Vertex AI returned HTTP ${result.status} for model ${model}. Check the service account, project, region and model.`;
+        await record(false, error);
+        return json({ ok: false, error }, 502);
       }
-      // Record the verification timestamp + project — the settings row
-      // carries no credential material.
-      if (body.agency_id && typeof body.agency_id === "string") {
-        await admin
-          .from("agency_ai_settings")
-          .upsert(
-            {
-              agency_id: body.agency_id,
-              service_account_verified_at: new Date().toISOString(),
-              vertex_project_id: vertex.projectId,
-            },
-            { onConflict: "agency_id" },
-          );
-      }
-      return json({ ok: true, project_id: vertex.projectId });
+      await record(true);
+      return json({
+        ok: true,
+        project_id: vertex.projectId,
+        location: vertex.location,
+        model,
+      });
     } catch (e) {
       // VertexAuthError / VertexGenerateError carry status-only messages.
-      return json(
-        { ok: false, error: `Verification failed: ${(e as Error).message}` },
-        502,
-      );
+      const error = `Check failed: ${(e as Error).message}`;
+      await record(false, error);
+      return json({ ok: false, error }, 502);
     }
   }
 
@@ -650,7 +665,7 @@ Deno.serve(async (req) => {
     return json(
       {
         error:
-          "AI processing is not enabled for this agency. An administrator must enable it after a BAA with Google is in place.",
+          "AI processing is not enabled for this agency. The Complyrer operator turns it on once the Google Cloud BAA and the agency's authorization are confirmed.",
         baa_required: true,
       },
       403,
@@ -663,12 +678,17 @@ Deno.serve(async (req) => {
   } catch (resp) {
     return resp as Response;
   }
-  // Agency-selected model takes precedence; GEMINI_MODEL is a fallback for
-  // environments where the agency settings row was never saved.
-  const model =
-    (settings as { model?: string } | null)?.model ||
-    Deno.env.get("GEMINI_MODEL") ||
-    "gemini-2.5-flash";
+  // The agency's model, else the operator's platform default, else
+  // GEMINI_MODEL.
+  const { data: platform } = await admin
+    .from("platform_ai_settings")
+    .select("default_model")
+    .maybeSingle();
+  const model = chooseModel(
+    (settings as { model?: string | null } | null)?.model,
+    (platform as { default_model?: string } | null)?.default_model,
+    Deno.env.get("GEMINI_MODEL"),
+  );
 
   // PHI minimization: truncate server-side before the Vertex AI call.
   const truncated = documentText.slice(0, MAX_DOC_CHARS);

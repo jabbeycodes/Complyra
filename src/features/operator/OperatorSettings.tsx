@@ -1,5 +1,7 @@
 /** Platform owner settings: every configurable rule for a chosen agency, and who sets the rest. */
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useData } from "../../data/DataProvider";
+import type { OperatorAgencyAi } from "../../data/operatorAi";
 import { Badge, PageHeading } from "../../components";
 import { createRulesStore } from "../../data/rulesStore";
 import type { SessionUser } from "../../data/types";
@@ -20,15 +22,31 @@ export default function OperatorSettings({
   hosted,
   initialAgencyId,
   onNavigate,
+  onOpenAi,
   onSaved,
 }: {
   session: SessionUser;
   hosted: boolean;
   initialAgencyId: string | null;
   onNavigate: (page: string) => void;
+  onOpenAi: (agencyId: string) => void;
   onSaved: (message: string) => void;
 }) {
+  const { api } = useData();
   const { agencies, error, load } = useAgencies(onSaved);
+  const [chosenId, setChosenId] = useState<string | null>(initialAgencyId);
+  const [ai, setAi] = useState<OperatorAgencyAi[] | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .operatorAiSetup()
+      .then((setup) => !cancelled && setAi(setup.agencies))
+      .catch(() => !cancelled && setAi([]));
+    return () => {
+      cancelled = true;
+    };
+  }, [api]);
+  const chosenAi = ai?.find((a) => a.agencyId === chosenId) ?? null;
   const store = useMemo(
     () =>
       createRulesStore({
@@ -55,9 +73,32 @@ export default function OperatorSettings({
           key={initialAgencyId ?? "first"}
           agencies={active}
           initialAgencyId={initialAgencyId ?? undefined}
+          onAgencyChange={setChosenId}
           store={store}
           onSaved={onSaved}
         />
+      )}
+      {chosenId && (
+        <section className="panel" aria-label="AI extraction">
+          <h2>AI extraction</h2>
+          <ul className="op-list">
+            <li className="op-row">
+              <span className="op-row-main">
+                <strong>{chosenAi ? chosenAi.name : "This agency"}</strong>
+                <small>
+                  {chosenAi
+                    ? chosenAi.enabled
+                      ? `On · model ${chosenAi.effectiveModel}`
+                      : "Off. Turn it on once the Google Cloud BAA and the agency's authorization are in place."
+                    : "Loading…"}
+                </small>
+              </span>
+              <button className="button" type="button" onClick={() => onOpenAi(chosenId)}>
+                Open AI setup
+              </button>
+            </li>
+          </ul>
+        </section>
       )}
       <section className="panel" aria-label="Set by each agency">
         <h2>Set by each agency</h2>
@@ -75,8 +116,8 @@ export default function OperatorSettings({
         <ul className="op-list">
           <li className="op-row">
             <span className="op-row-main">
-              <strong>AI document reading</strong>
-              <small>Service account, and the model for the Complyrer workspace</small>
+              <strong>AI settings</strong>
+              <small>Connection, default model, and AI extraction for every agency</small>
             </span>
             <button className="button" type="button" onClick={() => onNavigate("AI settings")}>Open</button>
           </li>
