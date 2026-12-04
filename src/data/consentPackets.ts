@@ -1,7 +1,7 @@
 import { todayStamp } from './status';
 import type { ConsentType } from './consents';
-export { PACKET_ITEMS, PACKET_COPY_VERSION, AUTHORITY_OPTIONS, HEALTH_SCOPE, validatePacketSubmission } from '../../supabase/functions/_shared/consentPacketContent';
-export type { PacketSignature, PacketChoices, PacketSnapshot } from '../../supabase/functions/_shared/consentPacketContent';
+export { PACKET_ITEMS, PACKET_SECTIONS, PACKET_COPY_VERSION, AUTHORITY_OPTIONS, HEALTH_SCOPE, validatePacketSubmission, emptyDecisionSignature, emptyReceiptSignature, isReceipt, paperSigner, packetSignedOn, itemSignature } from '../../supabase/functions/_shared/consentPacketContent';
+export type { PacketSignature, PacketChoices, PacketSnapshot, PacketSection, SectionSignatures, DecisionSignature, ReceiptSignature } from '../../supabase/functions/_shared/consentPacketContent';
 import type { PacketSnapshot, PacketSignature, PacketChoices } from '../../supabase/functions/_shared/consentPacketContent';
 export interface ConsentPacket {
     audit?: {

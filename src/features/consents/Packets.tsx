@@ -6,6 +6,7 @@ import { buildConsentPacketPdf } from '../../pdf/consentPacketPdf';
 import { openPrintable, downloadBlob } from '../../data/openFile';
 import { todayStamp } from '../../data/status';
 import PacketForm from './PacketForm';
+import { PacketSigners, blankPaperSigner } from './PacketSections';
 import { Download, Printer } from 'lucide-react';
 import { REQUEST_STEPS, requestStep } from './consentsView';
 import { formatConsentTimestamp } from './consentFormat';
@@ -68,12 +69,12 @@ export default function Packets({ individualId, attentionOnly = false, siteId, o
    {!individualId && <><dt>Expected signer</dt><dd>{p.snapshot.signerName}</dd></>}
    <dt>Link sent</dt><dd>{fmt(p.sentAt)}{p.linkExpiresAt && !p.signedAt ? ` · expires ${fmt(p.linkExpiresAt)}` : ''}</dd>
    {p.openedAt && <><dt>Opened</dt><dd>{fmt(p.openedAt)}</dd></>}
-   {p.signer && <><dt>Signed by</dt><dd>{p.signer.printedName} ({p.signer.authority}{p.signer.authorityOther ? ` ${p.signer.authorityOther}` : ''}) · witness {p.signer.witness} · {p.signer.signedOn}</dd></>}
    {p.filedAt && <><dt>Filed</dt><dd>{fmt(p.filedAt)}</dd></>}
  </dl>
+  {p.signer && <PacketSigners snapshot={p.snapshot} signer={p.signer}/>}
  <div className="cx-buttons">
  {manage && p.status === 'draft' && <button className="button primary" disabled={busy} onClick={() => void run(() => api.generateConsentPacket(p.id))}>Generate packet</button>}
- {manage && p.generatedAt && !p.signedAt && <><button className="button primary" disabled={busy} onClick={() => void run(async () => { const token = await api.sendConsentPacket(p.id, expiry); setLink(`${window.location.origin}${window.location.pathname}#/consent-sign/${token}`); })}>{p.sentAt ? 'Issue a replacement link' : 'Issue secure link for sharing'}</button><button className="button" disabled={busy} onClick={() => { setPaper(p); setChoices({}); setFile(undefined); }}>File signed paper copy</button></>}
+ {manage && p.generatedAt && !p.signedAt && <><button className="button primary" disabled={busy} onClick={() => void run(async () => { const token = await api.sendConsentPacket(p.id, expiry); setLink(`${window.location.origin}${window.location.pathname}#/consent-sign/${token}`); })}>{p.sentAt ? 'Issue a replacement link' : 'Issue secure link for sharing'}</button><button className="button" disabled={busy} onClick={() => { setPaper(p); setChoices({}); setSigner(blankPaperSigner(p.snapshot)); setFile(undefined); }}>File signed paper copy</button></>}
  {p.generatedAt && <><button className="button ghost" aria-label="Download packet" onClick={() => downloadBlob('Consent packet.pdf', pdf(p))}><Download size={16} aria-hidden="true"/>Download</button><button className="button ghost" aria-label="Print packet" onClick={() => void openPrintable('Consent packet.pdf', pdf(p), 'print')}><Printer size={16} aria-hidden="true"/>Print</button></>}
  {p.signedAt && <button className="button ghost" disabled={busy} onClick={() => void run(async () => { const evidence = await api.getConsentPacketEvidence(p.id); downloadBlob(evidence.name, evidenceBlob(evidence)); })}>Download filed signed evidence</button>}
  </div>

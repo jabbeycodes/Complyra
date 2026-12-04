@@ -75,7 +75,9 @@ select is((select status from consent_packets where id=(select second_id from pa
 -- migration 20261031300000). repeat('QUJD',1398102) decodes to 4,194,306 bytes.
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7000000-0000-0000-0000-000000000001"}',true);
-select throws_ok($$select file_paper_consent_packet(second_id,choices,signer,jsonb_build_object('name','big.pdf','mime','application/pdf','base64',repeat('QUJD',1398102))) from packet_values$$,'P0001','Attach signed evidence up to 4 MB.','Oversized packet evidence refused at 4 MB');
+select throws_ok($$select file_paper_consent_packet(second_id,choices,signer||jsonb_build_object('sections',(select jsonb_build_object('booklet',jsonb_build_object('outcome','signed','printedName','Individual One','signature','Individual One','reviewedBy','Staff One','reason','','witness','','signedOn',d,'checked',true))
+ ||(select jsonb_object_agg(k,jsonb_build_object('printedName','Jordan Lee','authority','Guardian','authorityOther','','signature','Jordan Lee','witness','Taylor Witness','signedOn',d,'checked',true)) from unnest(array['rights','information','services','media']) k)
+ from (select (now() at time zone 'America/Chicago')::date::text d) x)),jsonb_build_object('name','big.pdf','mime','application/pdf','base64',repeat('QUJD',1398102))) from packet_values$$,'P0001','Attach signed evidence up to 4 MB.','Oversized packet evidence refused at 4 MB');
 select is((select status from consent_packets where id=(select second_id from packet_values)),'sent','Refused oversized filing leaves packet untouched');
 reset role;
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
