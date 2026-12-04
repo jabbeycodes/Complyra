@@ -1,3 +1,4 @@
+import { DEFAULT_READINESS_SETTINGS } from "./readinessEvidence";
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { todayIso } from "./chart";
@@ -178,12 +179,18 @@ test("7Q: the deadline timeline's 'today' urgency uses the Central day", () => {
 test("7Q: Audit Me readiness rules judge ages and windows on the Central day", () => {
   const evening = new Date(EVENING_A);
   const trainingEvidence = {
-    staffTraining: [{ name: "Sam Staff", abuseNeglectOn: "2025-11-01", hireDate: null }],
+    staffSources: {
+      staff: [{ userId: "u1", name: "Sam Staff", roleKey: "dsp" }],
+      requirements: [{ id: "r1", label: "Abuse", kind: "training", key: "abuse", recordKeys: [], dmhRequirementId: "abuse-neglect-training-annual", dueEveryDays: 365, requiredRoleKeys: [] }],
+      certificates: { state: "ok", records: [] },
+      trainings: { state: "ok", records: [{ userId: "u1", recordKey: "abuse", recordedOn: "2025-11-01", expiresOn: null }] },
+      eventReports: { state: "ok", count: 0 },
+    },
   } as unknown as ReadinessEvidence;
   assert.equal(
-    CHECK_RULES.abuseNeglectTrainingCurrent(trainingEvidence, evening).status,
-    "met",
-    "365 days old at the Central day is current; the UTC day aged it to 366",
+    CHECK_RULES.abuseNeglectTrainingCurrent(trainingEvidence, evening, { ...DEFAULT_READINESS_SETTINGS, atRiskDays: 0 }).status,
+    "at-risk",
+    "365 days old at the Central day is its last current day; the UTC day aged it to 366",
   );
   const pocEvidence = {
     pocSurveyExitOn: "2026-05-05",
@@ -191,7 +198,7 @@ test("7Q: Audit Me readiness rules judge ages and windows on the Central day", (
     pocFinalCorrectionOn: null,
   } as unknown as ReadinessEvidence;
   assert.equal(
-    CHECK_RULES.planOfCorrectionOnTrack(pocEvidence, evening).status,
+    CHECK_RULES.planOfCorrectionOnTrack(pocEvidence, evening, DEFAULT_READINESS_SETTINGS).status,
     "at-risk",
     "180 days since exit at the Central day is inside the window; the UTC day made it 181 and unmet",
   );
