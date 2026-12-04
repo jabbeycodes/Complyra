@@ -35,6 +35,7 @@ create policy account_deletion_requests_select
   using (user_id = auth.uid() or private.is_platform_admin());
 
 revoke insert, update, delete on public.account_deletion_requests from authenticated, anon;
+grant select on public.account_deletion_requests to authenticated;
 
 -- Shape every function below returns.
 create or replace function private.account_deletion_request_row(p_id uuid)
