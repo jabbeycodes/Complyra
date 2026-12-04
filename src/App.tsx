@@ -98,6 +98,8 @@ import {
 import { siteFilterForCreatedRecord } from "./data/siteFilterReveal";
 import AuthEntry from "./auth/AuthEntry";
 import { ComplyRerWordmark } from "./brand/ComplyrerBrand";
+import AgencyLogoStep from "./auth/AgencyLogoStep";
+import { logoStepSkipped, needsLogoStep, rememberLogoStepSkipped } from "./auth/logoStep";
 import ChangePasswordScreen from "./auth/ChangePasswordScreen";
 import PendingAgencyScreen from "./auth/PendingAgencyScreen";
 import AcknowledgmentSheet from "./features/AcknowledgmentSheet";
@@ -114,6 +116,8 @@ import SiteReviewPanel from "./features/SiteReviewPanel";
 import MonthlyDueSettings from "./features/MonthlyDueSettings";
 import { AgencyAdminRules } from "./features/AgencyRulesPanel";
 import { SettingsDiscoverySection } from "./features/SettingsDiscovery";
+import type { SettingsDiscoveryTarget } from "./features/settingsDiscoveryLinks";
+import AgencySettings from "./features/settings/AgencySettings";
 import RecognitionPage from "./features/recognition/RecognitionPage";
 import Disclosure from "./components/Disclosure";
 import { ConfirmDialogHost } from "./components/ConfirmDialog";
@@ -126,7 +130,6 @@ import AiSettingsPage from "./features/documents/AiSettingsPage";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
 import {
-  canManageAiSettings,
   canReviewDocuments,
 } from "./features/documents/documents";
 import { downloadBlob } from "./data/openFile";
@@ -172,7 +175,11 @@ import InactivityGuard from "./security/InactivityGuard";
 import HelpPage from "./features/help/HelpPage";
 import AssignRoleControl from "./features/AssignRoleControl";
 import InviteMemberForm from "./features/InviteMemberForm";
-import PlatformConsole from "./features/PlatformConsole";
+import OperatorHome from "./features/operator/OperatorHome";
+import OperatorAgencies from "./features/operator/OperatorAgencies";
+import OperatorSettings from "./features/operator/OperatorSettings";
+import OperatorBottomNav from "./features/operator/OperatorBottomNav";
+import { OPERATOR_NAV } from "./features/operator/operatorNav";
 import ResetPasswordControl from "./features/ResetPasswordControl";
 import RolesAccessPage from "./features/RolesAccessPage";
 import { useData } from "./data/DataProvider";
@@ -319,6 +326,7 @@ export default function App() {
   // pages) until the query was manually cleared (batch 13).
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [logoStepDoneFor, setLogoStepDoneFor] = useState<string | null>(null);
   // Mobile shell view mode: "auto" follows the viewport width, "mobile" and
   // "desktop" are the user's explicit picks (persisted). forceDesktop covers
   // a single deep-link out of the shell into a full desktop page.
@@ -354,7 +362,10 @@ export default function App() {
       // Storage unavailable — the pick still applies for this session.
     }
   };
+  // The platform owner has no homes or shifts: the operator pages are
+  // responsive, so a phone gets those instead of the care-staff shell.
   const mobileActive =
+    !session?.platformAdmin &&
     !forceDesktop &&
     (viewMode === "mobile" || (viewMode === "auto" && narrowViewport));
   // The desktop layout is showing in a mobile context when it deep-links
@@ -386,6 +397,7 @@ export default function App() {
     if (viewMode === "desktop") pickViewMode("mobile");
     else setForceDesktop(false);
   };
+  const [operatorAgencyId, setOperatorAgencyId] = useState<string | null>(null);
   const [tourOpen, setTourOpen] = useState(false);
   const demoMode = isDemoSession(session);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -699,6 +711,20 @@ export default function App() {
     }
     return <BrandLoader status="Loading workspace…" />;
   }
+  if (
+    needsLogoStep(session, workspace) &&
+    logoStepDoneFor !== session.userId &&
+    !logoStepSkipped(session.agencyId, session.userId)
+  ) {
+    return (
+      <AgencyLogoStep
+        onDone={() => {
+          rememberLogoStepSkipped(session.agencyId, session.userId);
+          setLogoStepDoneFor(session.userId);
+        }}
+      />
+    );
+  }
   const sites = sitesVisibleTo(session, workspace.sites, workspace.staff, workspace.assignmentSiteIds);
   const consentScore: ConsentScoreInput =
     consentRegisterState.kind === "ready"
@@ -966,6 +992,15 @@ export default function App() {
   function notify(message: string) {
     showToast(message);
   }
+  function openSettingsTarget(target: SettingsDiscoveryTarget) {
+    if (target.kind === "hub-tab") {
+      setHubFocusTab(target.tab);
+      setHubFocusSubview(target.subview ?? null);
+      navigate("Employee Hub");
+    } else {
+      navigate(target.page);
+    }
+  }
   function exportComplianceReport(items: Requirement[] = scoped) {
     if (!session || !workspace) return;
     const asOf = centralTodayIso();
@@ -1099,13 +1134,12 @@ export default function App() {
           },
     );
   }
-  const navItems = [
+  const agencyNavItems = [
     {
       title: "Programs",
       items: [
         ["Overview", LayoutDashboard],
         ["Scheduling", CalendarClock],
-        ["Platform", ShieldCheck],
         ["Individuals", Users],
         ["Appointments", CalendarDays],
         ["Consents", FileText],
@@ -1166,6 +1200,19 @@ export default function App() {
       ],
     },
   ] as const;
+  const operatorIcons: Record<string, typeof ShieldCheck> = {
+    Platform: ShieldCheck, Agencies: Building2, "AI settings": ServerCog,
+    Staff: Users, "Roles & access": KeyRound, "Activity log": History,
+  };
+  const navItems: ReadonlyArray<{
+    title: string;
+    items: ReadonlyArray<readonly [string, typeof ShieldCheck | typeof MedInventoryNavIcon]>;
+  }> = session.platformAdmin
+    ? OPERATOR_NAV.map((group) => ({
+        title: group.title,
+        items: group.pages.map((name) => [name, operatorIcons[name]] as const),
+      }))
+    : agencyNavItems;
   if (mobileActive) {
     return (
       <InactivityGuard onSignOut={() => void signOut()}>
@@ -1250,7 +1297,7 @@ export default function App() {
         </button>
         <button
           className="brand"
-          onClick={() => navigate("Overview")}
+          onClick={() => navigate(session.platformAdmin ? "Platform" : "Overview")}
           aria-label="Complyrer home"
         >
           <ComplyRerWordmark size={33} />
@@ -1315,6 +1362,7 @@ export default function App() {
           })}
         </nav>
         <div className="sidebar-bottom">
+          {!session.platformAdmin && (
           <button
             className="assistant-card"
             onClick={() => setModal("copilot")}
@@ -1327,6 +1375,7 @@ export default function App() {
               Ask Complyrer <ArrowUpRight size={15} />
             </b>
           </button>
+          )}
           <button
             className="nav-item"
             onClick={() => pickViewMode("mobile")}
@@ -1357,7 +1406,7 @@ export default function App() {
             <Avatar name={session.fullName} color="peach" />
             <span>
               <strong>{session.fullName}</strong>
-              <small>{roleLabel(session.roleKey, session.jobTitle)}</small>
+              <small>{session.platformAdmin ? "Platform operator" : roleLabel(session.roleKey, session.jobTitle)}</small>
             </span>
             <ChevronDown size={14} />
           </button>
@@ -2363,7 +2412,25 @@ export default function App() {
                 </>
               )}
               {page === "Platform" && (
-                <PlatformConsole onSaved={notify} />
+                <OperatorHome session={session} onNavigate={navigate} onSaved={notify} />
+              )}
+              {page === "Agencies" && (
+                <OperatorAgencies
+                  onSaved={notify}
+                  onOpenSettings={(id) => {
+                    setOperatorAgencyId(id);
+                    navigate("Settings");
+                  }}
+                />
+              )}
+              {page === "Settings" && session.platformAdmin && (
+                <OperatorSettings
+                  session={session}
+                  hosted={usingHostedBackend}
+                  initialAgencyId={operatorAgencyId}
+                  onNavigate={navigate}
+                  onSaved={notify}
+                />
               )}
               {page === "Roles & access" && (
                 <RolesAccessPage onSaved={notify} />
@@ -2429,16 +2496,12 @@ export default function App() {
               {page === "Report Library" && (
                 <ReportLibraryPage presetSiteId={reportSitePreset} />
               )}
-              {page === "Settings" && (
-                <>
-                  <PageHeading title="Settings" />
-                  <section className="panel settings-panel">
-                    <h2>{session.agencyName}</h2>
-                    <p>
-                      Provider code {session.agencyCode}. {sites.length} sites.{" "}
-                      {individuals.length} individuals. {staff.length} staff.{" "}
-                      {session.jobTitle}
-                    </p>
+              {page === "Settings" && !session.platformAdmin && (
+                <AgencySettings
+                  session={session}
+                  content={{
+                    organization: (
+                      <>
                     <div className="settings-row">
                       <span>
                         <strong>Provider code</strong>
@@ -2449,28 +2512,15 @@ export default function App() {
                       </span>
                       <Badge status={session.agencyCode} />
                     </div>
-                    <div className="settings-row">
-                      <span>
-                        <strong>Workspace mode</strong>
-                        <small>
-                          {usingHostedBackend
-                            ? "Hosted Supabase Auth, RLS, and private storage."
-                            : "Schema-faithful local workspace. Add VITE_SUPABASE_URL to connect hosted backend."}
-                        </small>
-                      </span>
-                      <Badge
-                        status={
-                          usingHostedBackend ? "Hosted backend" : "Local workspace"
-                        }
-                      />
-                    </div>
+                        <AgencyLogoSettings onSaved={notify} />
+                      </>
+                    ),
+                    access: (
                     <div className="settings-row">
                       <span>
                         <strong>Access and permissions</strong>
                         <small>
-                          Signed in as {session.fullName} ({session.username}).
-                          Template roles can be assigned and their access levels
-                          adjusted by an administrator.
+                          What each role can see and do.
                         </small>
                       </span>
                       {canManageRoles ? (
@@ -2491,6 +2541,11 @@ export default function App() {
                         <LockKeyhole size={20} />
                       )}
                     </div>
+                    ),
+                    compliance: (
+                      <>
+                        <MonthlyDueSettings onSaved={notify} />
+                        <SettingsDiscoverySection session={session} area="compliance" onOpen={openSettingsTarget} />
                     {canExportAudit && (
                       <div className="settings-row">
                         <span>
@@ -2509,24 +2564,36 @@ export default function App() {
                         </button>
                       </div>
                     )}
-                    <SettingsDiscoverySection
-                      session={session}
-                      onOpen={(target) => {
-                        if (target.kind === "hub-tab") {
-                          setHubFocusTab(target.tab);
-                          setHubFocusSubview(target.subview ?? null);
-                          navigate("Employee Hub");
-                        } else {
-                          navigate(target.page);
-                        }
-                      }}
-                    />
-                    <AgencyLogoSettings onSaved={notify} />
-                    <MonthlyDueSettings onSaved={notify} />
-                    {session.roleKey === "administrator" && (
-                      <AgencyAdminRules session={session} onSaved={notify} />
-                    )}
-                    <SignatureSettingsSection onSaved={notify} />
+                      </>
+                    ),
+                    rules: <AgencyAdminRules session={session} onSaved={notify} />,
+                    hr: <SettingsDiscoverySection session={session} area="hr" onOpen={openSettingsTarget} />,
+                    signatures: <SignatureSettingsSection onSaved={notify} />,
+                    homes: (
+                      <div className="settings-row">
+                        <span>
+                          <strong>Shift times and home facts</strong>
+                          <small>Set on each home’s own page. Agency rules apply to every home.</small>
+                        </span>
+                        <button className="button" onClick={() => navigate("Sites & programs")}>
+                          Open homes
+                        </button>
+                      </div>
+                    ),
+                    personal: (
+                      <div className="settings-row">
+                        <span>
+                          <strong>Profile and signature</strong>
+                          <small>Signed in as {session.fullName} ({session.username}).</small>
+                        </span>
+                        <button className="button" onClick={() => setModal("profile")}>
+                          Open your account
+                        </button>
+                      </div>
+                    ),
+                  }}
+                  footer={!usingHostedBackend && (
+                    <section className="panel settings-section" aria-label="Advanced">
                     {/* Secondary/destructive chrome collapses by default so
                         Settings reads as sections, not one long list (#110 Cut A).
                         Wave 7N (batches 76/78): this section carries the
@@ -2564,9 +2631,9 @@ export default function App() {
                         )}
                       </Disclosure>
                     )}
-                  </section>
-                  {canManageAiSettings(session) && <AiSettingsPage />}
-                </>
+                    </section>
+                  )}
+                />
               )}
               {page === "Help" && (
                 <HelpPage
@@ -3288,7 +3355,11 @@ export default function App() {
           Hidden on the Weekly checklist — its own sticky sign-&-submit
           bar owns the bottom there — and whenever a dialog is open, so
           it can never cover a save action. */}
+      {inMobileContext && session.platformAdmin && modal === null && confirm === null && !mobileOpen && (
+        <OperatorBottomNav page={page} onNavigate={navigate} onMore={() => setMobileOpen(true)} />
+      )}
       {inMobileContext &&
+        !session.platformAdmin &&
         page !== "Weekly checklist" &&
         modal === null &&
         confirm === null &&

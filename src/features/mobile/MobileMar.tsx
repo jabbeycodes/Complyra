@@ -673,11 +673,14 @@ export default function MobileMar({
   api,
   session,
   people,
+  logoDataUrl,
   onOpenChart,
 }: {
   api: ComplyraApi;
   session: SessionUser;
   people: WorkspaceIndividual[];
+  /** Agency logo for the printed month. */
+  logoDataUrl?: string | null;
   onOpenChart: (name: string, sectionId?: string) => void;
 }) {
   const todayIso = centralTodayIso();
@@ -1226,6 +1229,7 @@ export default function MobileMar({
           individualId={person.id}
           individualName={person.name}
           siteName={person.site}
+          logoDataUrl={logoDataUrl}
           initialMonth={dateIso.slice(0, 7)}
         />
       )}

@@ -54,7 +54,8 @@ function parseDefault(raw: string, valueType: string): RuleValue {
 /** Later migrations that add rule definitions with the same row format. */
 const laterRuleMigrations = [
   "20261201180000_physician_order_reminders.sql",
-  "20261203120000_readiness_evidence.sql",
+  "20261203150000_points_ledger.sql",
+  "20261203170000_readiness_evidence.sql",
 ].map((name) =>
   readFileSync(join(migrationDir, name), "utf8"),
 );

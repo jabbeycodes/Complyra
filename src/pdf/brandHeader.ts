@@ -83,24 +83,30 @@ export function drawBrandHeader(
   const logo = brand.logoDataUrl;
   if (logo) {
     try {
+      // Fit the logo inside 120 x 40 without changing its shape.
+      const props = doc.getImageProperties(logo);
+      const scale = Math.min(120 / props.width, 40 / props.height);
+      const width = props.width * scale;
+      const height = props.height * scale;
+      const textX = margin + width + 12;
       doc.addImage(
         logo,
         imageFormatFromDataUrl(logo),
         margin,
-        y - 8,
-        40,
-        40,
+        y - 8 + (40 - height) / 2,
+        width,
+        height,
         undefined,
         PDF_IMAGE_COMPRESSION,
       );
       doc.setFont("helvetica", "bold");
       doc.setFontSize(13);
       doc.setTextColor(36, 30, 24);
-      doc.text(brand.agencyName, margin + 52, y + 8, { maxWidth: 460 });
+      doc.text(brand.agencyName, textX, y + 8, { maxWidth: doc.internal.pageSize.getWidth() - margin - 96 - textX });
       doc.setFont("helvetica", "normal");
       doc.setFontSize(8);
       doc.setTextColor(95, 81, 69);
-      doc.text("Prepared with Complyrer", margin + 52, y + 24);
+      doc.text("Prepared with Complyrer", textX, y + 24);
       doc.setTextColor(36, 30, 24);
       drawComplyrerLockup(doc, margin, y - 8, 26);
       return y + 48;

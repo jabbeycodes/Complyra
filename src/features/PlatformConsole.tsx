@@ -1,12 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
-import { Building2, Check, X } from "lucide-react";
-import { PageHeading } from "../components";
+import { useMemo, useState } from "react";
+import { Building2 } from "lucide-react";
 import { useData } from "../data/DataProvider";
 import { buildAgencyCode, suggestAgencySlug } from "../data/agencyCode";
 import { US_STATES } from "../data/usStates";
-import type { PendingAgency } from "../data/types";
-import { createRulesStore } from "../data/rulesStore";
-import { AgencyRulesPanel } from "./AgencyRulesPanel";
 import PasswordField from "../components/PasswordField";
 import OneTimeSecret from "../components/OneTimeSecret";
 
@@ -59,25 +55,8 @@ export function PlatformCreatedAgencyView({
   );
 }
 
-export default function PlatformConsole({
-  onSaved,
-}: {
-  onSaved: (message: string) => void;
-}) {
-  const { api, refresh, session } = useData();
-  const [pending, setPending] = useState<PendingAgency[]>([]);
-  const [allAgencies, setAllAgencies] = useState<PendingAgency[]>([]);
-  const rulesStore = useMemo(
-    () =>
-      createRulesStore({
-        userId: session?.userId ?? "",
-        fullName: session?.fullName ?? "",
-        isOperator: Boolean(session?.platformAdmin),
-        adminOfAgencyId: null,
-        memberOfAgencyIds: session ? [session.agencyId] : [],
-      }),
-    [session],
-  );
+export function AgencySetupForm({ onSaved }: { onSaved: (message: string) => void }) {
+  const { api } = useData();
   const [error, setError] = useState("");
   const [name, setName] = useState("");
   const [stateCode, setStateCode] = useState("MO");
@@ -95,90 +74,16 @@ export default function PlatformConsole({
     [slug, stateCode],
   );
 
-  async function load() {
-    const [pendingRows, everyAgency] = await Promise.all([
-      api.listPendingAgencies(),
-      api.listAgencies().catch(() => [] as PendingAgency[]),
-    ]);
-    setPending(pendingRows);
-    setAllAgencies(everyAgency.filter((a) => a.status === "active"));
-  }
-
-  useEffect(() => {
-    void load().catch((err) => setError((err as Error).message));
-  }, [api]);
-
   return (
     <>
-      <PageHeading
-        title="Agencies"
-        description="Provider codes are always ALL CAPS."
-      />
+      <p className="form-help">
+        This path is Complyrer-operated, so the agency is active immediately.
+      </p>
       {error && (
         <p className="inline-error" role="alert">
           {error}
         </p>
       )}
-      <section className="panel">
-        <h2>Pending agencies</h2>
-        {pending.length === 0 ? (
-          <p className="muted">No agencies are waiting.</p>
-        ) : (
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Agency</th>
-                  <th>Provider code</th>
-                  <th>State</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {pending.map((agency) => (
-                  <tr key={agency.id}>
-                    <td>{agency.name}</td>
-                    <td>
-                      <strong>{agency.agencyCode}</strong>
-                    </td>
-                    <td>{agency.stateCode}</td>
-                    <td>
-                      <button
-                        className="button primary"
-                        type="button"
-                        onClick={async () => {
-                          await api.setAgencyStatus(agency.id, "active");
-                          await load();
-                          await refresh();
-                          onSaved(`${agency.agencyCode} is active.`);
-                        }}
-                      >
-                        <Check size={16} /> Approve
-                      </button>
-                      <button
-                        className="button"
-                        type="button"
-                        onClick={async () => {
-                          await api.setAgencyStatus(agency.id, "rejected");
-                          await load();
-                          onSaved(`${agency.agencyCode} was rejected.`);
-                        }}
-                      >
-                        <X size={16} /> Reject
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-      <section className="panel">
-        <h2>Set up an agency for a provider</h2>
-        <p className="form-help">
-          This path is Complyrer-operated, so the agency is active immediately.
-        </p>
         {created ? (
           <PlatformCreatedAgencyView
             created={created}
@@ -291,8 +196,6 @@ export default function PlatformConsole({
             </button>
           </form>
         )}
-      </section>
-      <AgencyRulesPanel agencies={allAgencies} store={rulesStore} onSaved={onSaved} />
     </>
   );
 }

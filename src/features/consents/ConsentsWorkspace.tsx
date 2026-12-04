@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ChevronRight, Search, Settings2 } from 'lucide-react';
 import { useData } from '../../data/DataProvider';
-import { canManageConsents, canSeeConsents, type ConsentType } from '../../data/consents';
+import { canConfigureConsentTypes, canManageConsents, canSeeConsents, type ConsentType } from '../../data/consents';
 import { formatDateLong, Modal, PageHeading } from '../../components';
 import StatusBadge from '../../components/StatusBadge';
 import Consents from './Consents';
@@ -44,7 +44,7 @@ export default function ConsentsWorkspace() {
     const shown = filter === 'action' ? needing : inScope;
     const fullyCurrent = inScope.filter(r => r.currentCount === r.requiredCount && r.rightsBadge?.status === 'compliant').length;
     const openRow = rows.find(r => r.id === openId) ?? null;
-    const canConfigure = role === 'program_manager' && !session?.siteId;
+    const canConfigure = Boolean(session && canConfigureConsentTypes(session));
 
     async function saveTypes(types: ConsentType[]) {
         setBusy(true);
