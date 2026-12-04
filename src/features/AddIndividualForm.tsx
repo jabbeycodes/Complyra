@@ -65,8 +65,9 @@ export default function AddIndividualForm({
   const [addingSite, setAddingSite] = useState(false);
   const [enrolledOn, setEnrolledOn] = useState(centralTodayIso());
   const [file, setFile] = useState<File | null>(null);
-  const [pageCount, setPageCount] = useState("12");
-  const [effectiveOn, setEffectiveOn] = useState("2026-09-12");
+  const [pageCount, setPageCount] = useState("");
+  const [planEffectiveOn, setEffectiveOn] = useState("");
+  const effectiveOn = planEffectiveOn || enrolledOn || centralTodayIso();
   const rules = useOperatingRules(session);
   const canAddPhoto = Boolean(session && canEditIndividualPhoto(session.roleKey, rules.photoEditors));
   // A new Individual has no consent recorded yet.

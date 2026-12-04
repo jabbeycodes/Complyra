@@ -346,6 +346,7 @@ import {
   type PlanStackView,
   type ProviderContact,
 } from "./planStack";
+import { onboardingReadiness } from "./onboardingReadiness";
 import {
   DIGITAL_RECORD_MARK,
   acknowledgmentDueAt,
@@ -2103,6 +2104,7 @@ export interface WorkspaceView {
     initials: string;
     color: string;
     profile: IndividualProfile | null;
+    onboardingReadiness?: number;
     photoUrl?: string | null;
     photoTakenOn?: string | null;
   }[];
@@ -3069,9 +3071,18 @@ function ensureClinicalRenewals(store: MemoryStore) {
     store.db.clinicalRenewals.map((row) => `${row.individualId}:${row.kind}`),
   );
   for (const person of store.db.individuals) {
-    for (const row of defaultRenewals(person.agencyId, person.id)) {
+    for (const row of defaultRenewals(person.agencyId, person.id, person.profile?.enrolledOn || centralTodayIso())) {
       if (!existing.has(`${row.individualId}:${row.kind}`)) {
         store.db.clinicalRenewals.push(row);
+      } else if (person.profile?.enrolledOn) {
+        const prior = store.db.clinicalRenewals.find(
+          (renewal) => renewal.individualId === person.id && renewal.kind === row.kind,
+        );
+        if (prior && prior.nextDueOn < person.profile.enrolledOn &&
+          !prior.fileId && !prior.lastDocumentTitle && !prior.lastEvidenceKind) {
+          prior.nextDueOn = row.nextDueOn;
+          prior.lastUploadedOn = null;
+        }
       }
     }
   }
@@ -3570,6 +3581,11 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
     })),
     individuals: individuals.map((person, i) => {
       const site = sites.find((s) => s.id === person.siteId)!;
+      const profile = normalizeProfile(person, person.profile);
+      const pcspFiled = store.db.documents.some((doc) => doc.individualId === person.id && doc.kind === "pcsp" &&
+        versions.some((version) => version.documentId === doc.id && version.status !== "archived"));
+      const ispGoalRecorded = store.db.ispPrograms.some((program) =>
+        program.individualId === person.id && program.status !== "superseded");
       return {
         id: person.id,
         name: person.fullName,
@@ -3582,7 +3598,10 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
           .map((part) => part[0])
           .join(""),
         color: colors[i % 4],
-        profile: normalizeProfile(person, person.profile),
+        profile,
+        onboardingReadiness: canConfigureIspTasks(session.roleKey)
+          ? onboardingReadiness(pcspFiled, ispGoalRecorded, profile)
+          : undefined,
         photoUrl: null,
         photoTakenOn: null,
       };
@@ -9206,7 +9225,7 @@ export class LocalApi implements ComplyraApi {
     };
     this.store.db.individuals.push(person);
     this.store.db.clinicalRenewals.push(
-      ...defaultRenewals(session.agencyId, person.id),
+      ...defaultRenewals(session.agencyId, person.id, enrolledOn),
     );
     log(
       this.store,

@@ -33,7 +33,7 @@ import type {
   ObligationSignature,
   PacketSubmission,
 } from "./planStack";
-import { defaultRenewals } from "./planStack";
+import { addMonths, defaultRenewals } from "./planStack";
 import {
   defaultEllisMedications,
   mergeTrainingLines,
@@ -762,7 +762,10 @@ export function createEvergreenSeed(): LocalDatabase {
     clinicalRenewals: individuals.flatMap((person) =>
       // Vary the reference date per person so annual physical, vision,
       // dental, and physician-order cards don't show identical dates.
-      defaultRenewals(AGENCY_ID, person.id, renewalSeedToday(person.fullName)),
+      defaultRenewals(AGENCY_ID, person.id, renewalSeedToday(person.fullName)).map((row) => {
+        const nextDueOn = row.kind === "vision" ? addMonths(row.nextDueOn, -12) : row.nextDueOn;
+        return { ...row, nextDueOn, lastUploadedOn: addMonths(nextDueOn, -12) };
+      }),
     ),
     appointments: [
       {
