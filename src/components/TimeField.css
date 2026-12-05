@@ -1,0 +1,32 @@
+/* Typed time field with a spinner (X9b). The input keeps the host
+   form's own input styles; only room for the up/down steppers is added. */
+.time-field {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+.time-field input {
+  width: 100%;
+  box-sizing: border-box;
+  padding-right: 30px;
+}
+.time-field-spin {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: flex;
+  flex-direction: column;
+  transform: translateY(-50%);
+}
+.time-field-spin button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 16px;
+  padding: 0;
+  border-radius: 4px;
+  color: var(--color-h-4a4036);
+}
+.time-field-spin button:hover {
+  background: var(--color-h-f3e6dc);
+}
