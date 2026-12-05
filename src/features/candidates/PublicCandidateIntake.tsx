@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import SignaturePad from "../signatures/SignaturePad";
 import { intakeFields, type Answers, type PublicIntake } from "./intake";
 import "./candidateIntake.css";
 
@@ -48,6 +49,7 @@ export default function PublicCandidateIntake({ token }: { token: string }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [signature, setSignature] = useState<string | null>(null);
   const [logo, setLogo] = useState<string | null>(null);
 
   useEffect(() => {
@@ -87,10 +89,16 @@ export default function PublicCandidateIntake({ token }: { token: string }) {
         <form onSubmit={async (event) => {
           event.preventDefault();
           const form = event.currentTarget;
+          if (intake.fields.signature === "required" && !signature) {
+            setError("Draw your declaration signature before submitting.");
+            return;
+          }
           setBusy(true);
           setError("");
           try {
-            await requestIntake(token, await applicationAnswers(form));
+            const answers = await applicationAnswers(form);
+            if (signature) answers.signature = signature;
+            await requestIntake(token, answers);
             setSubmitted(true);
             window.history.replaceState(null, "", window.location.pathname + window.location.search);
           } catch (failure) {
@@ -117,6 +125,10 @@ export default function PublicCandidateIntake({ token }: { token: string }) {
                 <input type="checkbox" name={field.key} value="accepted" required={required} /> {field.label}
               </label>;
             }
+            if (field.key === "signature") return <fieldset key={field.key}>
+              <legend>{field.label}{required ? " (required)" : ""}</legend>
+              <SignaturePad onChange={setSignature} />
+            </fieldset>;
             return <label key={field.key}>
               {field.label}{required ? " (required)" : ""}
               {"upload" in field

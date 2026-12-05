@@ -4,6 +4,7 @@ import { createSupabaseBrowserClient, isSupabaseConfigured } from "../../data";
 import { TRAINING_TOPICS } from "../training/topics";
 import type { HrDocument } from "../../data/hr";
 import type { HrStore } from "../../data/hrStore";
+import { notifyReadinessChanged } from "../../data/readinessSignal";
 
 export const onboardingLabels = {
   hired: "Approved / Hired",
@@ -109,6 +110,7 @@ export default function EmployeeOnboardingPanel({
               p_key: form.get("requirement"), p_due: form.get("due") || null,
             });
             if (error) throw new Error(error.message);
+            if (assignmentKind === "training") notifyReadinessChanged();
             setDetails(data);
             onSummaryChanged(data);
             setNotice("Requirement is assigned.");

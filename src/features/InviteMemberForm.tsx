@@ -45,6 +45,8 @@ export default function InviteMemberForm({ onCreated, candidate }: {
   const { workspace, refresh, session } = useData();
   const client = useMemo(() => createSupabaseBrowserClient(), []);
   const [role, setRole] = useState("dsp");
+  const [employmentType, setEmploymentType] = useState("");
+  const needsStandingPattern = Boolean(candidate) && employmentType !== "prn";
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<CreatedInvitation | null>(null);
@@ -62,7 +64,7 @@ export default function InviteMemberForm({ onCreated, candidate }: {
       return;
     }
     const days = form.getAll("days").map(Number);
-    if (candidate && !days.length) { setError("Choose at least one scheduled day."); return; }
+    if (needsStandingPattern && !days.length) { setError("Choose at least one scheduled day."); return; }
     const emailRequested = form.get("sendEmail") === "on";
     setBusy(true);
     setError("");
@@ -75,10 +77,10 @@ export default function InviteMemberForm({ onCreated, candidate }: {
       const invite = client ? await provisionEmployee(client, {
         ...input, agencyId: session.agencyId, candidateId: candidate?.id,
         email: form.get("email"), supervisorId: form.get("supervisorId") || null,
-        employmentType: form.get("employmentType") || null, startDate: form.get("startDate"),
+        employmentType: employmentType || null, startDate: form.get("startDate"),
         shift: form.get("shift"), sendEmail: emailRequested, days,
-        startMinute: candidate ? toMinutes(String(form.get("shiftStart"))) : null,
-        endMinute: candidate ? toMinutes(String(form.get("shiftEnd"))) : null,
+        startMinute: needsStandingPattern ? toMinutes(String(form.get("shiftStart"))) : null,
+        endMinute: needsStandingPattern ? toMinutes(String(form.get("shiftEnd"))) : null,
       }) : await new LocalApi().reserveDemoEmployee(input);
       const result = { ...invite, username, emailRequested };
       if (!candidate) setCreated(result);
@@ -108,14 +110,16 @@ export default function InviteMemberForm({ onCreated, candidate }: {
       {workspace?.staff.map((staff) =>
         <option key={staff.id} value={staff.id}>{staff.name}</option>)}
     </select></label>
-    <label>Employment type <select name="employmentType" required={Boolean(candidate)} defaultValue="">
+    <label>Employment type <select name="employmentType" required={Boolean(candidate)} value={employmentType}
+      onChange={(event) => setEmploymentType(event.target.value)}>
       <option value="">Choose employment type</option>
       <option value="full_time">Full time</option><option value="part_time">Part time</option>
       <option value="temporary">Temporary</option><option value="contract">Contract</option>
+      <option value="prn">PRN (as needed)</option>
     </select></label>
     <label>Start date <input type="date" name="startDate" defaultValue={centralTodayIso()} required /></label>
     {role === "auditor" && <label>Access ends <input name="expiresOn" type="date" required /></label>}
-    {candidate && <fieldset>
+    {needsStandingPattern && <fieldset>
       <legend>Standing assignment</legend>
       <label>Shift period <input name="shift" maxLength={80} placeholder="Day shift" required /></label>
       <label>Shift starts <input name="shiftStart" type="time" required /></label>

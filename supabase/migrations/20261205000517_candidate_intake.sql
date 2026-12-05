@@ -203,7 +203,7 @@ begin
     return jsonb_build_object('agency', (select name from public.agencies where id = link.agency_id),
       'fields', link.configuration, 'consentText', link.consent_text, 'followUp', link.application_id is not null);
   end if;
-  if jsonb_typeof(p_answers) <> 'object' or octet_length(p_answers::text) > 2900000 then
+  if jsonb_typeof(p_answers) <> 'object' or octet_length(p_answers::text) > 3300000 then
     raise exception 'Application is too large or invalid.';
   end if;
 
@@ -233,6 +233,17 @@ begin
       end if;
       incoming_uploads := incoming_uploads || jsonb_build_object(field.key,
         encode(extensions.pgp_sym_encrypt_bytea(file_bytes, secret, 'cipher-algo=aes256'), 'base64'));
+      continue;
+    end if;
+    if field.key = 'signature' and answer is not null then
+      if length(answer) > 400000 or answer !~ '^data:image/png;base64,[A-Za-z0-9+/]+={0,2}$' then
+        raise exception 'Draw a valid declaration signature.';
+      end if;
+      if substring(decode(substring(answer from 23), 'base64') from 1 for 16)
+        <> decode('89504e470d0a1a0a0000000d49484452', 'hex') then
+        raise exception 'Draw a valid declaration signature.';
+      end if;
+      clean_answers := clean_answers || jsonb_build_object(field.key, answer);
       continue;
     end if;
     if (field.value = 'required' and answer is null) or length(answer) > 4000 then

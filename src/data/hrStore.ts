@@ -2013,6 +2013,7 @@ export class SupabaseHrStore implements HrStore {
       .select()
       .single();
     throwIf(insertError, "Could not open the binder");
+    notifyReadinessChanged();
     return mapBinder(created as Record<string, unknown>);
   }
 

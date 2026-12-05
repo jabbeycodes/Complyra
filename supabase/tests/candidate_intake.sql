@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(16);
+select plan(19);
 
 insert into agencies (id, name, agency_code, state_code, status) values
  ('ac000000-0000-0000-0000-000000000001','Candidate intake test agency','INTAKETEST-MO','MO','active'),
@@ -81,6 +81,27 @@ select ok(not exists (select 1 from private.candidate_applications
   where id = (current_setting('test.candidate_link')::jsonb->>'id')::uuid), 'Retention purges the application');
 select ok(not exists (select 1 from vault.secrets where id = current_setting('test.upload_key')::uuid),
   'Retention deletes the encryption key');
+
+set local role authenticated;
+do $$ begin
+  perform set_config('test.signature_link',
+    candidate_intake_manage('ac000000-0000-0000-0000-000000000001','create',null,
+      '{"days":3,"retention_days":30,"fields":{"name":"required","declaration":"required","signature":"required"}}')::text, true);
+  perform set_config('test.signature_png',
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jL1sAAAAASUVORK5CYII=', true);
+end $$;
+set local role anon;
+select throws_ok(
+  $$select candidate_intake_public(current_setting('test.signature_link')::jsonb->>'token',
+    '{"name":"Applicant","declaration":"accepted"}')$$,
+  'P0001', 'Complete every required field and keep entries under 4,000 characters.', 'Require the declaration signature');
+select throws_ok(
+  $$select candidate_intake_public(current_setting('test.signature_link')::jsonb->>'token',
+    '{"name":"Applicant","declaration":"accepted","signature":"Applicant"}')$$,
+  'P0001', 'Draw a valid declaration signature.', 'Reject a typed declaration signature');
+select is(candidate_intake_public(current_setting('test.signature_link')::jsonb->>'token',
+  jsonb_build_object('name','Applicant','declaration','accepted','signature',current_setting('test.signature_png')))->>'submitted',
+  'true','Accept the PNG signature captured for an accepted declaration');
 
 select * from finish();
 rollback;

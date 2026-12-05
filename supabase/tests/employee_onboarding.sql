@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(19);
+select plan(24);
 
 insert into agencies (id,name,agency_code,state_code,status) values
  ('aa000000-0000-0000-0000-000000000001','Activation test agency','ACTIVATE-MO','MO','active'),
@@ -14,7 +14,8 @@ insert into sites (id,agency_id,program_id,name) values
  ('cc000000-0000-0000-0000-000000000002','aa000000-0000-0000-0000-000000000002','bb000000-0000-0000-0000-000000000002','Other site');
 insert into auth.users (id,email) values
  ('dd000000-0000-0000-0000-000000000001','test-hr@example.invalid'),
- ('dd000000-0000-0000-0000-000000000002','applicant@activate-mo.complyrer.user');
+ ('dd000000-0000-0000-0000-000000000002','applicant@activate-mo.complyrer.user'),
+ ('dd000000-0000-0000-0000-000000000003','prn.applicant@activate-mo.complyrer.user');
 update profiles set home_agency_id='aa000000-0000-0000-0000-000000000001'
 where id='dd000000-0000-0000-0000-000000000001';
 insert into memberships (agency_id,user_id,role,role_key) values
@@ -118,6 +119,38 @@ select is(employee_onboarding('aa000000-0000-0000-0000-000000000001','dd000000-0
   'A signed document and documented authorized exception satisfy the full gate');
 select is(employee_onboarding('aa000000-0000-0000-0000-000000000001','dd000000-0000-0000-0000-000000000002',
   'revoke_exception','binder:resume')->>'status','partial','Revoking the exception reopens the requirement');
+
+-- Exercise the review panel's transition before provisioning a second candidate.
+do $$ begin
+  perform set_config('request.jwt.claims','{"role":"authenticated","sub":"dd000000-0000-0000-0000-000000000001"}',true);
+  perform set_config('testing.prn_intake', candidate_intake_manage('aa000000-0000-0000-0000-000000000001',
+    'create',null,'{"days":4,"retention_days":30,"fields":{"name":"required","email":"required"}}')::text,true);
+  perform candidate_intake_public(current_setting('testing.prn_intake')::jsonb->>'token',
+    '{"name":"PRN applicant","email":"prn@example.invalid"}');
+  perform candidate_intake_manage('aa000000-0000-0000-0000-000000000001','review',
+    (current_setting('testing.prn_intake')::jsonb->>'id')::uuid);
+end $$;
+select is((select status from private.candidate_applications
+  where id=(current_setting('testing.prn_intake')::jsonb->>'id')::uuid),
+  'review','Start review puts the application Under Review');
+
+do $$ begin
+  perform set_config('request.jwt.claims','{"role":"service_role"}',true);
+  perform employee_provision('dd000000-0000-0000-0000-000000000001',
+    'aa000000-0000-0000-0000-000000000001','dd000000-0000-0000-0000-000000000003',
+    (current_setting('testing.prn_intake')::jsonb->>'id')::uuid,
+    (current_setting('testing.hire')::jsonb - array['shift','days','startMinute','endMinute'])
+      || '{"username":"prn.applicant","employmentType":"prn"}');
+end $$;
+select is((select status from private.candidate_applications
+  where id=(current_setting('testing.prn_intake')::jsonb->>'id')::uuid),
+  'hired','Approve and hire succeeds from Under Review');
+select is((select employment_type from profiles where id='dd000000-0000-0000-0000-000000000003'),
+  'prn','Provisioning records PRN employment');
+select ok(exists(select 1 from staff_assignments where user_id='dd000000-0000-0000-0000-000000000003'
+  and site_id='cc000000-0000-0000-0000-000000000001'),'PRN hire retains its site assignment');
+select ok(not exists(select 1 from hr_staffing_patterns
+  where staff_id='dd000000-0000-0000-0000-000000000003'),'PRN hire has no standing pattern');
 
 select * from finish();
 rollback;

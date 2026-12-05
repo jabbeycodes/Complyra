@@ -21,7 +21,7 @@ export const intakeFields = [
   { key: "other_document", label: "Other agency-required document", upload: true, postHire: true },
   { key: "consent", label: "Agency consent" },
   { key: "declaration", label: "I certify that the information I provided is accurate." },
-  { key: "signature", label: "Electronic signature (type your full name)" },
+  { key: "signature", label: "Declaration signature" },
 ] as const;
 
 export type FieldKey = typeof intakeFields[number]["key"];

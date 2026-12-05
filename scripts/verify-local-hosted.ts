@@ -127,6 +127,16 @@ assert.equal(candidate.data.submitted, true);
 assert.equal((await anonymous.rpc('candidate_intake_public', { p_token: intake.data.token })).data, null);
 assert.ok((await anonymous.rpc('candidate_intake_manage', { p_agency: hiringManager.agencyId, p_action: 'list' })).error);
 
+const review = await client.rpc('candidate_intake_manage', {
+  p_agency: hiringManager.agencyId, p_action: 'review', p_id: intake.data.id,
+});
+assert.ifError(review.error);
+const reviewed = await client.rpc('candidate_intake_manage', {
+  p_agency: hiringManager.agencyId, p_action: 'detail', p_id: intake.data.id,
+});
+assert.ifError(reviewed.error);
+assert.equal(reviewed.data.status, 'review');
+
 const employeeUsername = `onboarding.${suffix}`;
 const employeePassword = `Local-only!${crypto.randomUUID()}`;
 const invite = await client.functions.invoke('invite-member', { body: {

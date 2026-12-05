@@ -297,7 +297,11 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
           }}>{selected === row.id ? "Close application" : "Open application"}</button>}
           {selected === row.id && detail && <>
             <dl>{intakeFields.filter(({ key }) => detail.answers[key]).map(({ key, label }) =>
-              <div key={key}><dt>{label}</dt><dd>{detail.answers[key]}</dd></div>)}</dl>
+              <div key={key}><dt>{label}</dt><dd>{
+                key === "signature" && detail.answers[key]?.startsWith("data:image/png;base64,")
+                  ? <img className="candidate-signature" src={detail.answers[key]} alt="Drawn declaration signature" />
+                  : detail.answers[key]
+              }</dd></div>)}</dl>
             {detail.answers.consent === "accepted" && detail.consent_text && <details>
               <summary>Accepted consent text</summary>
               <p style={{ whiteSpace: "pre-wrap" }}>{detail.consent_text}</p>

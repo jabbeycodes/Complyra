@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { notifyReadinessChanged } from "../../data/readinessSignal";
 
 export interface ActivationInvitation {
   employeeId: string;
@@ -21,5 +22,6 @@ export async function provisionEmployee(client: SupabaseClient, body: Record<str
     throw new Error(response?.error ?? "Could not create the employee invitation.");
   }
   if (!data?.token) throw new Error("Could not confirm the employee invitation.");
+  if (body.candidateId) notifyReadinessChanged();
   return data;
 }

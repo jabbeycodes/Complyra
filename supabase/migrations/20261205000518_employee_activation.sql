@@ -1,7 +1,7 @@
 -- Employees use the existing profile, membership, site assignment and staffing records.
 alter table public.profiles
   add column supervisor_id uuid references public.profiles on delete set null,
-  add column employment_type text check (employment_type in ('full_time','part_time','temporary','contract'));
+  add column employment_type text check (employment_type in ('full_time','part_time','temporary','contract','prn'));
 
 alter table private.candidate_applications
   drop constraint candidate_applications_status_check,
@@ -44,6 +44,7 @@ declare
   site uuid := nullif(p_input->>'siteId', '')::uuid;
   supervisor uuid := nullif(p_input->>'supervisorId', '')::uuid;
   expiry date := (p_input->>'expiresOn')::date;
+  employment_type text := p_input->>'employmentType';
   shift text := nullif(btrim(p_input->>'shift'), '');
   starts_min integer := (p_input->>'startMinute')::integer;
   ends_min integer := (p_input->>'endMinute')::integer;
@@ -96,11 +97,15 @@ begin
       raise exception 'The application is no longer available to hire.';
     end if;
     applicant_name := nullif(btrim(candidate.answers->>'name'), '');
-    if site is null or supervisor is null or shift is null or p_input->>'employmentType' is null
-      or p_input->>'startDate' is null then
-      raise exception 'Choose a site, supervisor, employment type, start date, and shift.';
+    if site is null or supervisor is null or employment_type is null or p_input->>'startDate' is null then
+      raise exception 'Choose a site, supervisor, employment type, and start date.';
+    end if;
+    if employment_type <> 'prn' and shift is null then
+      raise exception 'Choose a standing shift.';
     end if;
   end if;
+
+  if employment_type = 'prn' then shift := null; end if;
 
   name := coalesce(applicant_name, nullif(btrim(p_input->>'fullName'), ''));
   email := coalesce(nullif(btrim(p_input->>'email'), ''), candidate.answers->>'email');
