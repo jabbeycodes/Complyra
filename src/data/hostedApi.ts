@@ -3,6 +3,7 @@ import {
   seesHousePhoneClock,
   type HousePhoneClock,
 } from "./housePhoneClock";
+import { notifyReadinessChanged } from "./readinessSignal";
 import { agencyIdentityFromRow, normalizeAgencyIdentity, type AgencyIdentity } from "./agencyIdentity";
 import { parseRequirementScorecard } from "./scorecard";
 import { assertChartPdf } from "./documentLimits";
@@ -10937,7 +10938,10 @@ export class HostedApi implements ComplyraApi {
 
   async listCertificates(userId: string): Promise<StaffCertificate[]> {
     const session = await this.requireSession();
-    this.requireCertificateRead(session);
+    // H-19 (HR P0, 2026-12-05): a staff member always reads their OWN
+    // certificate records (RLS: staff_certificates_select_self), so the
+    // self-view shows exactly the record HR entered.
+    if (userId !== session.userId) this.requireCertificateRead(session);
     const { data, error } = await this.client
       .from("staff_certificates")
       .select("*")
@@ -10982,6 +10986,7 @@ export class HostedApi implements ComplyraApi {
       "certificate",
       cert.id,
     );
+    notifyReadinessChanged();
     return cert;
   }
 
@@ -11054,6 +11059,7 @@ export class HostedApi implements ComplyraApi {
       "certificate",
       updated.id,
     );
+    notifyReadinessChanged();
     return updated;
   }
 
@@ -11074,6 +11080,7 @@ export class HostedApi implements ComplyraApi {
       "certificate",
       cert.id,
     );
+    notifyReadinessChanged();
   }
 
   async certificatesExpiringSoon(days: number): Promise<ExpiringCertificate[]> {

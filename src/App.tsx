@@ -202,6 +202,7 @@ import DemoTour from "./demo/DemoTour";
 import { DEMO_TOUR_SEEN_KEY, isDemoSession } from "./demo/tourSteps";
 // KIOSK-TIME-CLOCK (2026-09-16): standalone punch-only page, no app shell.
 import KioskClockPage from "./features/kiosk/KioskClockPage";
+import { StaffReadinessLoaderCell } from "./features/readiness/ReadinessVerdict";
 
 const KIOSK_HASH_PREFIX = "#/clock/k/";
 
@@ -1971,13 +1972,14 @@ export default function App() {
                       />
                     ) : (
                     <>
-                    <p className="table-note">Open requirements counts the visible requirement register only. Staff readiness and New Hire Binder completion are separate; zero open requirements is not an all-clear result.</p>
+                    <p className="table-note">Readiness is the one READY / NOT READY verdict, read from each staff member's readiness requirements and New Hire Binder — the same verdict Team Compliance, My Compliance and the schedule show. Open requirements counts the visible requirement register only; zero open requirements is not an all-clear result.</p>
                     <div className="table-scroll">
                       <table>
                         <thead>
                           <tr>
                             <th>Team member</th>
                             <th>Role and home</th>
+                            <th>Readiness</th>
                             <th>Open requirements</th>
                             {/* LIFEPATH-P4 (certificates) */}
                             {canViewCerts && <th>Certificates</th>}
@@ -2012,6 +2014,9 @@ export default function App() {
                                       s.site
                                     )}
                                   </span>
+                                </td>
+                                <td className="cell-wrap readiness-cell">
+                                  <StaffReadinessLoaderCell staffId={s.id} roleKey={s.roleKey} compact />
                                 </td>
                                 <td className="cell-wrap">
                                   {can(session, "individuals.view") ? (

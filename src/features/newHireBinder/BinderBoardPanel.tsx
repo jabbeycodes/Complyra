@@ -41,26 +41,29 @@ import { ChevronDown, ChevronRight, FolderOpen, Settings2 } from "lucide-react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { useData } from "../../data/DataProvider";
 import { todayIso } from "../../data/chart";
-import type { ComplianceEvidence } from "../../data/hr";
 import type { HrStore } from "../../data/hrStore";
 import {
   canEditBinderTemplates,
   canViewBinderTemplates,
   ROLE_TEMPLATE_BY_KEY,
 } from "../../data/permissions";
-import { documentHasReadableContent } from "../../data/starterDocuments";
+import {
+  assembleReadinessEvidence,
+  readinessSharedReads,
+  type ReadinessApi,
+} from "../../data/staffReadiness";
 import type { SessionUser } from "../../data/types";
 import {
   BINDER_STATUS_LABELS,
   binderGaps,
   deriveBinder,
   mostUrgentBinderGap,
-  type BinderEvidence,
   type DerivedBinder,
   type DerivedBinderItem,
 } from "../../data/newHireBinder";
 import type { HubSite, HubStaffEntry } from "../employeeHub/EmployeeHubPage";
 import { BinderTemplateEditor } from "./BinderTemplateEditor";
+import { useReadinessRevision } from "../readiness/useStaffReadiness";
 import { BinderTemplateViewer } from "./BinderTemplateViewer";
 import BinderDonut from "./BinderDonut";
 import {
@@ -133,54 +136,32 @@ export function BinderBoardTab({
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<BoardFilter>("all");
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  // Re-derive when readiness evidence changes in this session (HR P0).
+  const readinessRevision = useReadinessRevision();
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const [docs, acks] = await Promise.all([
-          store.listDocuments().catch(() => []),
-          store.listDocumentAcks().catch(() => []),
-        ]);
-        const titleById = new Map(docs.map((d) => [d.id, d.title]));
+        // HR P0: the board derives through the readiness engine's shared
+        // evidence assembly — the same records the READY / NOT READY
+        // verdict reads (certificate records HR entered included).
+        const shared = readinessSharedReads(store);
         const deriveFor = async (
           staffId: string,
           binderRow: Parameters<typeof deriveBinder>[0],
         ): Promise<DerivedBinder> => {
-          const [wallet, contactRow, evidence, profile] = await Promise.all([
-            store.listBinderDocuments(staffId),
-            store.getEmergencyContact(staffId),
-            store.getComplianceEvidence(staffId).catch(
-              (): ComplianceEvidence => ({
-                certs: [],
-                trainings: [],
-                delegations: [],
-                docAcks: [],
-              }),
-            ),
-            api.getStaffTrainingProfile(staffId).catch(() => null),
-          ]);
-          const bundle: BinderEvidence = {
-            certificates: evidence.certs.map((c) => ({
-              certName: c.name,
-              expiresOn: c.expiresOn,
-            })),
-            trainingProfile: profile,
-            documentAcks: acks
-              .filter((a) => a.staffId === staffId)
-              .map((a) => ({
-                docKey: titleById.get(a.docId) ?? a.docId,
-                ackedAt: a.ackedAt,
-              })),
-            libraryDocuments: docs.map((d) => ({
-              title: d.title,
-              hasContent: documentHasReadableContent(d),
-              active: d.active,
-            })),
-            walletDocuments: wallet,
-            emergencyContact: contactRow,
-          };
-          return deriveBinder(binderRow, bundle, todayIso());
+          const roleKey =
+            staffList.find((entry) => entry.userId === staffId)?.roleKey ?? "";
+          const assembled = await assembleReadinessEvidence(
+            store,
+            api as unknown as ReadinessApi,
+            staffId,
+            roleKey,
+            shared,
+            { binder: binderRow },
+          );
+          return deriveBinder(binderRow, assembled.binderEvidence, todayIso());
         };
         const loaded = await Promise.all(
           staffList.map(async (entry) => {
@@ -236,7 +217,7 @@ export function BinderBoardTab({
     return () => {
       cancelled = true;
     };
-  }, [store, api, staffList]);
+  }, [store, api, staffList, readinessRevision]);
 
   const visible = useMemo(() => {
     if (!rows) return [];

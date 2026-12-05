@@ -19,6 +19,10 @@ import {
   usePersonalCompliance,
   type PersonalComplianceState,
 } from "../personalCompliance/usePersonalCompliance";
+import {
+  READINESS_VERDICT_LABELS,
+  readinessReasonText,
+} from "../../data/staffReadiness";
 
 export function MobileComplianceCardView({
   state,
@@ -48,6 +52,19 @@ export function MobileComplianceCardView({
           ›
         </span>
       </span>
+      {state.readiness && !error && (
+        // The one readiness verdict (HR P0) — plain text inside the button.
+        <small className="msh-readiness" data-verdict={state.readiness.verdict}>
+          Ready to work: {READINESS_VERDICT_LABELS[state.readiness.verdict]}
+          {state.readiness.reasons[0]
+            ? ` — ${readinessReasonText(state.readiness.reasons[0])}${
+                state.readiness.reasons.length > 1
+                  ? ` · +${state.readiness.reasons.length - 1} more`
+                  : ""
+              }`
+            : ""}
+        </small>
+      )}
       {error ? (
         <small role="alert">{error}</small>
       ) : loading ? (
