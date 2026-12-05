@@ -84,6 +84,7 @@ describe("HmWeeklyChecklistPage load failure rendering", () => {
       signIn: async () => {},
       changePassword: async () => {},
       signOut: async () => {},
+      deleteAccount: async () => {},
       refresh: async () => {},
     };
     await act(async () => {

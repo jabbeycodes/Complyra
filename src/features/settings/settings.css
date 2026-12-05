@@ -23,6 +23,12 @@
 .house-phone-clock-list input[type="checkbox"]:disabled + span { color: var(--muted); }
 .house-phone-clock-list label:has(input:disabled) { cursor: default; }
 .house-phone-clock-list small { display: block; margin-top: 0; font-weight: 400; }
+.delete-account-confirm { display: grid; gap: 10px; max-width: 34rem; min-width: 0; }
+.delete-account-confirm ul { margin: 0; padding-left: 1.2rem; display: grid; gap: 6px; color: var(--text); font-size: 0.9375rem; line-height: 1.5; }
+.delete-account-confirm label { font-weight: 600; color: var(--text); }
+.delete-account-confirm input { min-height: 44px; font: inherit; font-size: 1rem; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; max-width: 16rem; }
+.delete-account-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.delete-account-actions .button { min-height: 44px; }
 
 #settings-hr .settings-row > span {
   min-width: 0;

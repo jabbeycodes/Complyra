@@ -1,3 +1,4 @@
+import { openExternal } from "../../mobile/native";
 import { useEffect, useState } from "react";
 import { Download, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { Modal, PageHeading } from "../../components";
@@ -151,7 +152,7 @@ export default function CertificateManager() {
   async function downloadFile(cert: StaffCertificate) {
     try {
       const url = await api.certificateFileUrl(cert.id);
-      window.open(url, "_blank", "noopener");
+      await openExternal(url);
     } catch (err) {
       setError((err as Error).message);
     }

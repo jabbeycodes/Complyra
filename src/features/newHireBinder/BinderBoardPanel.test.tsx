@@ -172,6 +172,7 @@ describe("BinderBoardTab", () => {
       signIn: async () => {},
       changePassword: async () => {},
       signOut: async () => {},
+      deleteAccount: async () => {},
       refresh: async () => {},
     };
     await act(async () => {

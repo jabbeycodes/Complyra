@@ -13,6 +13,7 @@
  *
  * `initialTokens` / `initialCredentials` seed the first render (tests / SSR).
  */
+import { publicAppOrigin } from "../../mobile/native";
 import { useEffect, useMemo, useState } from "react";
 import { Ban, Check, Copy, KeyRound, Plus, RefreshCw } from "lucide-react";
 import { Empty } from "../../components";
@@ -46,7 +47,7 @@ function randomPin(): string {
 }
 
 function kioskUrlFor(rawToken: string): string {
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const origin = typeof window !== "undefined" ? publicAppOrigin() : "";
   return `${origin}/#/clock/k/${rawToken}`;
 }
 

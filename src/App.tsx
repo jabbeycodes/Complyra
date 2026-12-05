@@ -130,6 +130,7 @@ import AgencyLogoSettings, { AgencyMark } from "./features/AgencyLogoSettings";
 import ProfileSignatureSection from "./features/signatures/ProfileSignatureSection";
 import SignatureSettingsSection from "./features/signatures/SignatureSettingsSection";
 import HousePhoneClockSettings from "./features/settings/HousePhoneClockSettings";
+import { DeleteAccountSection } from "./features/settings/DeleteAccountSection";
 import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
@@ -214,12 +215,7 @@ function kioskTokenFromHash(hash: string): string | null {
   return decodeURIComponent(hash.slice(KIOSK_HASH_PREFIX.length));
 }
 function download(name: string, body: string, type = "text/csv;charset=utf-8") {
-  const url = URL.createObjectURL(new Blob([body], { type }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadBlob(name, new Blob([body], { type }));
 }
 /**
  * Recovery card shown when a workspace load stays unsettled past the
@@ -267,6 +263,7 @@ export default function App() {
     api,
     refresh,
     signOut,
+    deleteAccount,
     usingHostedBackend,
   } = useData();
   const operating = useOperatingRules(session);
@@ -2708,15 +2705,18 @@ export default function App() {
                       </>
                     ),
                     personal: (
-                      <div className="settings-row">
-                        <span>
-                          <strong>Profile and signature</strong>
-                          <small>Signed in as {session.fullName} ({session.username}).</small>
-                        </span>
-                        <button className="button" onClick={() => setModal("profile")}>
-                          Open your account
-                        </button>
-                      </div>
+                      <>
+                        <div className="settings-row">
+                          <span>
+                            <strong>Profile and signature</strong>
+                            <small>Signed in as {session.fullName} ({session.username}).</small>
+                          </span>
+                          <button className="button" onClick={() => setModal("profile")}>
+                            Open your account
+                          </button>
+                        </div>
+                        <DeleteAccountSection onDelete={deleteAccount} />
+                      </>
                     ),
                   }}
                   footer={!usingHostedBackend && (

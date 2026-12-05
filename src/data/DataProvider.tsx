@@ -15,6 +15,8 @@ export interface DataContextValue {
   signIn: (input: LoginInput) => Promise<void>;
   changePassword: (currentPassword: string, nextPassword: string) => Promise<void>;
   signOut: () => Promise<void>;
+  /** Delete the signed-in person's account, then show the sign-in screen. */
+  deleteAccount: () => Promise<void>;
   refresh: () => Promise<void>;
 }
 
@@ -151,6 +153,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
           requestId.current++;
           setWorkspace(null);
           await api.signOut();
+          setSession(null);
+          setWorkspace(null);
+          setError("");
+        },
+        deleteAccount: async () => {
+          await api.deleteMyAccount();
+          requestId.current++;
           setSession(null);
           setWorkspace(null);
           setError("");
