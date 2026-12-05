@@ -9,7 +9,7 @@ const session = (roleKey: RoleKey, siteId: string | null = null) =>
 const ids = (s: SessionUser) => settingsSections(s).map((x) => x.id);
 
 test("an administrator sees every agency section, then home and personal", () => {
-  assert.deepEqual(ids(session("administrator")), ["organization", "access", "compliance", "rules", "hr", "signatures", "homes", "personal"]);
+  assert.deepEqual(ids(session("administrator")), ["organization", "access", "compliance", "rules", "hr", "offboarding", "signatures", "homes", "personal"]);
 });
 
 test("a DSP is not shown agency controls they cannot use", () => {
@@ -21,4 +21,14 @@ test("each section says whose setting it is", () => {
   assert.equal(scope.rules, "Whole agency");
   assert.equal(scope.homes, "One home");
   assert.equal(scope.personal, "Only you");
+});
+
+test("offboarding is limited to permitted Admin and HR roles", () => {
+  const hr = session("hr");
+  assert.ok(ids(hr).includes("offboarding"));
+  assert.ok(!ids({
+    ...hr,
+    permissions: { ...hr.permissions, "members.manage_employment": false },
+  }).includes("offboarding"));
+  assert.ok(!ids(session("program_manager")).includes("offboarding"));
 });
