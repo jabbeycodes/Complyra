@@ -47,8 +47,6 @@ import type {
   AgencyStatus,
   CreateAgencyInput,
   CreateAgencyResult,
-  InviteMemberInput,
-  InviteMemberResult,
   LegacyLineSignoffInput,
   LoginInput,
   MedDoseException,
@@ -98,7 +96,6 @@ import {
   LOGIN_FAILED_MESSAGE,
   LOGIN_RETRY_MESSAGE,
   LOGIN_NO_MEMBERSHIP_MESSAGE,
-  USERNAME_PATTERN,
   normalizeAgencyCode,
   normalizeUsername,
 } from "./types";
@@ -2907,47 +2904,6 @@ export class HostedApi implements ComplyraApi {
       username: result.username,
       fullName: result.fullName,
       status: result.status ?? "pending",
-    };
-  }
-
-  async inviteMember(input: InviteMemberInput): Promise<InviteMemberResult> {
-    const session = await this.requireSession();
-    if (!session.permissions["members.invite"]) {
-      throw new Error("You do not have permission to add members.");
-    }
-    // HR-ROLES (2026-09-13): HR may invite staff, but only an administrator
-    // may invite another administrator (mirror of the edge-function guard).
-    if (!canGrantRole(session.roleKey, input.roleKey)) {
-      throw new Error("Only an administrator can invite someone to that role.");
-    }
-    const username = normalizeUsername(input.username);
-    if (!USERNAME_PATTERN.test(username)) {
-      throw new Error("Username must be 3–40 characters: letters, numbers, or dots.");
-    }
-    const { data, error } = await this.client.functions.invoke("invite-member", {
-      body: {
-        username,
-        tempPassword: input.tempPassword,
-        fullName: input.fullName.trim(),
-        roleKey: input.roleKey,
-        jobTitle: input.jobTitle,
-        siteId: input.siteId ?? null,
-        expiresOn: input.expiresOn ?? null,
-      },
-    });
-    if (error) {
-      const body = (data as { error?: string } | null)?.error;
-      throw new Error(body || error.message || "Could not add that member.");
-    }
-    if ((data as { error?: string } | null)?.error) {
-      throw new Error((data as { error: string }).error);
-    }
-    const result = data as InviteMemberResult;
-    return {
-      username: result.username ?? username,
-      agencyCode: result.agencyCode ?? session.agencyCode,
-      fullName: result.fullName ?? input.fullName.trim(),
-      role: result.role ?? capabilityForRoleKey(input.roleKey),
     };
   }
 

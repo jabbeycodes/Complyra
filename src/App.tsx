@@ -3323,6 +3323,10 @@ export default function App() {
                 if (hash) scrollWhenPresent(hash);
                 return;
               }
+              if (target.page === "Employee Hub") {
+                const hubSection = /^\/hub\/(candidates|binder|documents)$/.exec(link)?.[1];
+                if (hubSection) setHubFocusTab(hubSection);
+              }
               navigate(target.page);
             }} />
           {alertItems.length > 0 && <h3>Open priorities</h3>}
@@ -3437,7 +3441,7 @@ export default function App() {
               // closes.
               setSite("All sites");
               setQuery("");
-              notify("Member account created. Share the credentials only once.");
+              notify("Employee invitation prepared.");
             }}
           />
         </Modal>

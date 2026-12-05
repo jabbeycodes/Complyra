@@ -170,6 +170,8 @@ import { READINESS_VERDICT_LABELS } from "../../data/staffReadiness";
 import type { ReadinessApi, ReadinessStore } from "../../data/staffReadiness";
 import { PerformanceTab } from "./PerformanceTab";
 import { PointsPanel } from "./PointsPanel";
+import { MyEmployeeOnboarding } from "../candidates/EmployeeOnboardingPanel";
+import CandidateIntakePanel, { canManageCandidateIntake } from "../candidates/CandidateIntakePanel";
 import { BinderBoardTab } from "../newHireBinder/BinderBoardPanel";
 import { WhosHereNow } from "./WhosHereNow";
 import { PunchExceptions } from "./PunchExceptions";
@@ -641,6 +643,9 @@ export function EmployeeHubShell({
       ...(session.roleKey === "auditor"
         ? EMPLOYEE_TABS.filter((t) => t.id !== "timeoff")
         : EMPLOYEE_TABS),
+      ...(canManageCandidateIntake(session)
+        ? [{ id: "candidates", label: "Candidates", icon: Users }]
+        : []),
       ...MANAGER_TABS.filter(
         (t) =>
           // A manager tab opens when at least one of its SPECIFIED gates
@@ -752,6 +757,10 @@ export function EmployeeHubShell({
         title="Employee Hub"
         description="Schedules, time clock, timecards, compliance, and HR documents — one place."
       />
+      <MyEmployeeOnboarding key={session.userId} agencyId={session.agencyId} onOpenBinder={() => {
+        setBinderFocusId(null);
+        setTab("binder");
+      }} />
       <Tabs value={tab} onValueChange={(value) => { if (value !== null) { setTab(value); setTabTouched(true); } }}>
       <TabsList className="hub-tabs-wrap" aria-label="Employee Hub sections">
         {tabs.map((t) => {
@@ -850,6 +859,10 @@ export function EmployeeHubShell({
             />
           
         }</TabsPanel>
+        <TabsPanel value="candidates">
+          {canManageCandidateIntake(session) && <CandidateIntakePanel key={session.agencyId} session={session} store={store}
+            onOpenBinder={(staffId) => { setBinderFocusId(staffId); setTab("binder"); }} />}
+        </TabsPanel>
         <TabsPanel value="documents">
           <DocumentsTab
             session={session}

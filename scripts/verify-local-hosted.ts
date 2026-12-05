@@ -109,3 +109,67 @@ const { data: logs } = await client.from('prn_dose_logs').select('id').eq('medic
 assert.ok(logs && logs.length >= 2, 'each successful dose has an audit log');
 console.log('PASS hosted medication count, concurrent PRN doses, overdraw rejection, evidence logs');
 await client.auth.signOut();
+
+// Candidate intake and activation exercise the public RPCs and real Auth
+// service on the disposable local project. No invite is sent externally.
+const anonymous = createClient(config.API_URL, config.ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+const hiringManager = await api.signIn({ agencyCode: 'EVERGREEN-MO', username: usernames[0], password: 'Evergreen!demo1' });
+const intake = await client.rpc('candidate_intake_manage', {
+  p_agency: hiringManager.agencyId, p_action: 'create',
+  p_payload: { days: 3, retention_days: 30, fields: { name: 'required', email: 'required', resume: 'required' } },
+});
+assert.ifError(intake.error);
+const candidate = await anonymous.rpc('candidate_intake_public', { p_token: intake.data.token, p_answers: {
+  name: 'Fictional applicant', email: 'employee@example.invalid', resume: Buffer.from('%PDF-1.4\n').toString('base64'),
+} });
+assert.ifError(candidate.error);
+assert.equal(candidate.data.submitted, true);
+assert.equal((await anonymous.rpc('candidate_intake_public', { p_token: intake.data.token })).data, null);
+assert.ok((await anonymous.rpc('candidate_intake_manage', { p_agency: hiringManager.agencyId, p_action: 'list' })).error);
+
+const review = await client.rpc('candidate_intake_manage', {
+  p_agency: hiringManager.agencyId, p_action: 'review', p_id: intake.data.id,
+});
+assert.ifError(review.error);
+const reviewed = await client.rpc('candidate_intake_manage', {
+  p_agency: hiringManager.agencyId, p_action: 'detail', p_id: intake.data.id,
+});
+assert.ifError(reviewed.error);
+assert.equal(reviewed.data.status, 'review');
+
+const employeeUsername = `onboarding.${suffix}`;
+const employeePassword = `Local-only!${crypto.randomUUID()}`;
+const invite = await client.functions.invoke('invite-member', { body: {
+  agencyId: hiringManager.agencyId, candidateId: intake.data.id,
+  username: employeeUsername, roleKey: 'dsp', siteId: site.id, supervisorId: hiringManager.userId,
+  employmentType: 'full_time', startDate: '2026-12-01',
+  shift: 'Day', startMinute: 480, endMinute: 960, days: [1, 2, 3, 4, 5],
+} });
+if (invite.error) {
+  const detail = invite.error.context instanceof Response ? await invite.error.context.json().catch(() => null) : null;
+  assert.fail(detail?.error ?? invite.error.message);
+}
+assert.ok(invite.data?.token);
+const pending = await service.from('profiles').select('active').eq('id', invite.data.employeeId).single();
+assert.ifError(pending.error);
+assert.equal(pending.data.active, false);
+const activate = await anonymous.functions.invoke('invite-member', { body: {
+  action: 'activate', token: invite.data.token, password: employeePassword,
+} });
+assert.ifError(activate.error);
+assert.equal(activate.data?.activated, true);
+const replay = await anonymous.functions.invoke('invite-member', { body: {
+  action: 'activate', token: invite.data.token, password: employeePassword,
+} });
+assert.ok(replay.error);
+const employeeApi = new HostedApi(anonymous);
+const employee = await employeeApi.signIn({ agencyCode: hiringManager.agencyCode, username: employeeUsername, password: employeePassword });
+assert.equal(employee.siteId, site.id);
+assert.equal(employee.mustChangePassword, false);
+const onboarding = await anonymous.rpc('my_employee_onboarding', { p_agency: employee.agencyId });
+assert.ifError(onboarding.error);
+assert.equal(onboarding.data.status, 'partial');
+assert.ok(onboarding.data.pending.length > 0);
+await anonymous.auth.signOut();
+await client.auth.signOut();
+console.log('PASS hosted candidate submission, hire, recurring assignment, one-use activation and employee onboarding status');
