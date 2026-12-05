@@ -9,6 +9,7 @@ import {
 } from "./openShifts";
 import { LocalOpenShiftStore } from "./openShiftStore";
 import { createHrStore } from "./hrStore";
+import { readLocalCoverage } from "./localSchedule";
 import { rankBids, temporaryWindow } from "../features/employeeHub/OpenShiftsTab";
 
 const NOW = new Date("2026-09-25T12:00:00");
@@ -136,6 +137,40 @@ test("local store: post, pick up, the slot fills, and a second pickup is refused
   assert.equal(onTheSchedule.some((shift) => shift.staffId === "dsp1"), true);
   const second = new LocalOpenShiftStore({ agencyId: "demo-a", userId: "dsp2", fullName: "Sam DSP", canManageSchedule: false, canPostAgencyWide: false }, clock);
   await assert.rejects(second.respond(id, "pick_up"), /no longer open/);
+});
+
+test("taking a claimed overnight shift off removes it from both days of local coverage", async () => {
+  const agencyId = "overnight-claim";
+  const manager = new LocalOpenShiftStore({
+    agencyId, userId: "manager", fullName: "Test manager", canManageSchedule: true, canPostAgencyWide: false,
+  }, () => NOW);
+  const times = temporaryWindow("2026-10-02", "22:00", "06:00")!;
+  const siteId = "house";
+  const posting = await manager.postOpenShift({
+    siteId, kind: "temporary", audience: "site", title: "Overnight coverage",
+    ...times, pickupMode: "first_come", slots: 1,
+  });
+  const staff = new LocalOpenShiftStore({
+    agencyId, userId: "staff", fullName: "Test staff member", canManageSchedule: false, canPostAgencyWide: false,
+  }, () => NOW);
+  assert.equal(await staff.respond(posting, "pick_up"), "picked_up");
+
+  const store = createHrStore({ agencyId, userId: "manager" });
+  const [shift] = await store.listShifts(times.startsAt, times.endsAt, siteId);
+  assert.ok(shift);
+  for (const date of ["2026-10-02", "2026-10-03"]) {
+    assert.ok(readLocalCoverage(agencyId, siteId, date).some((row) => row.id === shift.id));
+  }
+
+  await store.updateShift(shift.id, { status: "cancelled" });
+  const [cancelled] = await store.listShifts(times.startsAt, times.endsAt, siteId);
+  assert.equal(cancelled?.status, "cancelled");
+  for (const date of ["2026-10-02", "2026-10-03"]) {
+    assert.deepEqual(readLocalCoverage(agencyId, siteId, date), []);
+  }
+
+  await store.deleteShift(shift.id);
+  assert.deepEqual(await store.listShifts(times.startsAt, times.endsAt, siteId), []);
 });
 
 test("local store: permanent postings are bids the manager approves", async () => {

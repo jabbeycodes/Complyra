@@ -17,6 +17,7 @@ import {
   coverageQueryWindow,
   currentWeekStart,
   dayHeading,
+  shiftTimeOnDate,
   weekDates,
 } from "../coverage/coverageWeek";
 import { centralTodayIso, formatCentralTime } from "./mar";
@@ -270,7 +271,7 @@ export default function MobileScheduling({
                     <strong>{assignee ?? "Open shift"}</strong>
                     <small>
                       {shift.title ? `${shift.title} · ` : ""}
-                      {shiftTimeLabel(shift.startsAt, shift.endsAt)}
+                      {shiftTimeOnDate(shift.startsAt, shift.endsAt, day.date)}
                     </small>
                     {acc ? (
                       <p className="msh-sched-acc">

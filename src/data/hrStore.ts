@@ -20,7 +20,7 @@ import { PHONE_CLOCK_OFF_MESSAGE } from "./housePhoneClock";
 import { scheduledStartIso } from "./lateness";
 import { centralTodayIso } from "./menuRecords";
 import { zonedWallTimeMs } from "./dueItems";
-import { claimedCoverageShifts } from "./localSchedule";
+import { claimedCoverageShifts, forgetClaimedShift, rememberClaimedShift } from "./localSchedule";
 import { staffVisibleTo, type StaffSiteRef } from "./dashboard";
 import { createSupabaseBrowserClient } from "./index";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -5051,8 +5051,7 @@ class LocalHrStore implements HrStore {
     }
     for (const shift of own) byId.set(shift.id, shift);
     for (const shift of claimedCoverageShifts(this.agencyId)) {
-      if (!shift.id || !shift.startsAt || !shift.endsAt || byId.has(shift.id)) continue;
-      byId.set(shift.id, shift as HrShift);
+      if (!byId.has(shift.id)) byId.set(shift.id, shift);
     }
     return [...byId.values()];
   }
@@ -5084,25 +5083,36 @@ class LocalHrStore implements HrStore {
   }
 
   async updateShift(id: string, patch: Partial<HrShiftInput>): Promise<HrShift> {
-    return this.mutate((b) => {
-      const shift = b.shifts.find((s) => s.id === id);
-      if (!shift) throw new Error("Shift not found.");
-      if (patch.startsAt !== undefined || patch.endsAt !== undefined) {
-        const spanProblem = hrShiftSpanProblem(
-          patch.startsAt ?? shift.startsAt,
-          patch.endsAt ?? shift.endsAt,
-        );
-        if (spanProblem) throw new Error(spanProblem);
-      }
-      Object.assign(shift, patch);
-      return shift;
-    });
+    const buckets = this.loadAllBuckets();
+    const claimed = claimedCoverageShifts(this.agencyId).find((shift) => shift.id === id);
+    const current = buckets[this.userId]?.shifts?.find((shift) => shift.id === id)
+      ?? Object.values(buckets).flatMap((bucket) => bucket.shifts ?? []).find((shift) => shift.id === id)
+      ?? claimed;
+    if (!current) throw new Error("Shift not found.");
+
+    const updated = { ...current, ...patch };
+    if (patch.startsAt !== undefined || patch.endsAt !== undefined) {
+      const spanProblem = hrShiftSpanProblem(updated.startsAt, updated.endsAt);
+      if (spanProblem) throw new Error(spanProblem);
+    }
+    // The agency schedule can show rows created in another local user's
+    // bucket. Update the persisted copies and any in-memory pickup fallback.
+    for (const [owner, bucket] of Object.entries(buckets)) {
+      if (!bucket.shifts?.some((shift) => shift.id === id)) continue;
+      bucket.shifts = bucket.shifts.map((shift) => shift.id === id ? updated : shift);
+      this.saveBucketFor(owner, bucket);
+    }
+    if (claimed) rememberClaimedShift(this.agencyId, updated);
+    return updated;
   }
 
   async deleteShift(id: string): Promise<void> {
-    this.mutate((b) => {
-      b.shifts = b.shifts.filter((s) => s.id !== id);
-    });
+    for (const [owner, bucket] of Object.entries(this.loadAllBuckets())) {
+      if (!bucket.shifts?.some((shift) => shift.id === id)) continue;
+      bucket.shifts = bucket.shifts.filter((shift) => shift.id !== id);
+      this.saveBucketFor(owner, bucket);
+    }
+    forgetClaimedShift(this.agencyId, id);
   }
 
   async listPunches(staffId: string, fromIso: string, toIso: string): Promise<HrPunch[]> {

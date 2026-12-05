@@ -1,4 +1,5 @@
 import { shiftSpanOnServiceDate } from "./dueItems";
+import type { HrShift } from "./hr";
 
 const HR_KEY = "complyrer.hr.v1";
 const OPEN_KEY = "complyra.openShifts.v1";
@@ -21,15 +22,20 @@ type StoredShift = {
 };
 
 /** Shifts created from an open-shift pickup in this page, including when storage is off. */
-const claimed = new Map<string, StoredShift[]>();
+const claimed = new Map<string, HrShift[]>();
 
-export function rememberClaimedShift(agencyId: string, shift: StoredShift): void {
+export function rememberClaimedShift(agencyId: string, shift: HrShift): void {
   const rows = claimed.get(agencyId) ?? [];
-  if (!rows.some((row) => row.id === shift.id)) rows.push(shift);
-  claimed.set(agencyId, rows);
+  claimed.set(agencyId, [...rows.filter((row) => row.id !== shift.id), shift]);
 }
 
-export function claimedCoverageShifts(agencyId: string): StoredShift[] {
+export function forgetClaimedShift(agencyId: string, shiftId: string): void {
+  const remaining = claimedCoverageShifts(agencyId).filter((row) => row.id !== shiftId);
+  if (remaining.length) claimed.set(agencyId, remaining);
+  else claimed.delete(agencyId);
+}
+
+export function claimedCoverageShifts(agencyId: string): HrShift[] {
   return claimed.get(agencyId) ?? [];
 }
 
@@ -60,6 +66,7 @@ export function readLocalCoverage(
   const byId = new Map<string, LocalCoverageShift>();
   const add = (shift: StoredShift, staffName = "Staff") => {
     if (!shift.id || !shift.startsAt || !shift.endsAt) return;
+    byId.delete(shift.id);
     if (shift.siteId && shift.siteId !== siteId) return;
     if (shift.status === "cancelled") return;
     if (!touches(shift.startsAt, shift.endsAt, serviceDate)) return;
@@ -72,6 +79,7 @@ export function readLocalCoverage(
     });
   };
 
+  for (const shift of claimedCoverageShifts(agencyId)) add(shift);
   const hr = readJson(HR_KEY);
   const agency = hr?.[agencyId];
   if (agency && typeof agency === "object") {
@@ -79,8 +87,6 @@ export function readLocalCoverage(
       for (const shift of bucket?.shifts ?? []) add(shift);
     }
   }
-  for (const shift of claimed.get(agencyId) ?? []) add(shift);
-
   const openRoot = readJson(OPEN_KEY);
   const openBucket = openRoot?.[agencyId] as { shifts?: Array<StoredShift & { kind?: string }> } | undefined;
   for (const shift of openBucket?.shifts ?? []) {
