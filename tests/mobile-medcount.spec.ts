@@ -1,4 +1,5 @@
 import { test, expect, type Page, openMobileMar } from "./fixtures";
+import { DEMO_ADMIN_USERNAME } from "../src/data/seed";
 
 // Med count under Medications: every medication row in the mobile MAR
 // carries its own supply countdown (no separate Med Count tile). A
@@ -11,8 +12,8 @@ test.setTimeout(180_000);
 const SHOT_DIR = "mobile-screenshots";
 const shot = (name: string) => `${SHOT_DIR}/${name}`;
 
-async function signIn(page: Page, username: string) {
-  await page.clock.setFixedTime(new Date("2026-09-12T13:30:00.000Z"));
+async function signIn(page: Page, username: string, at = "2026-09-12T13:30:00.000Z") {
+  await page.clock.setFixedTime(new Date(at));
   await page.goto("/");
   await page.getByLabel("Provider code").fill("EVERGREEN-MO");
   await page.getByLabel("Username").fill(username);
@@ -42,13 +43,17 @@ async function toPersonMar(page: Page, personName: string) {
 test("no Med Count tile; a refill count becomes the baseline and Given doses burn it down", async ({
   page,
 }) => {
-  await signIn(page, "sarah.mitchell");
-  await toShellHome(page, "Cedar House");
+  const signInAndOpenHome = async (at?: string) => {
+    await signIn(page, DEMO_ADMIN_USERNAME, at);
+    await toShellHome(page, "Cedar House");
+  };
+  const openMedicationRecord = () => toPersonMar(page, "Ellis Hart");
+  await signInAndOpenHome();
 
   // The tile is gone from the grid (the shell spec covers the More sheet).
   await expect(page.getByRole("button", { name: /Med Count/ })).toHaveCount(0);
 
-  await toPersonMar(page, "Ellis Hart");
+  await openMedicationRecord();
   await page.getByRole("button", { name: /8:00 AM/ }).click();
 
   // Levetiracetam's countdown sits on its own row. The seeded med has no
@@ -67,10 +72,13 @@ test("no Med Count tile; a refill count becomes the baseline and Given doses bur
   ).toBeVisible({ timeout: 10_000 });
   await page.screenshot({ path: shot("mar-countdown.png"), fullPage: true });
 
-  // Move to the next Central day: the countdown still reads the full
-  // baseline (nothing recorded since the count).
-  await page.clock.setFixedTime(new Date("2026-09-13T13:30:00.000Z"));
-  await page.getByRole("button", { name: /^Tomorrow \u00b7/ }).click();
+  // An overnight clock jump expires the idle session. Sign back in on
+  // the next Central day and verify the saved refill is still the baseline.
+  const nextMorning = "2026-09-13T13:30:00.000Z";
+  await page.clock.setFixedTime(new Date(nextMorning));
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await signInAndOpenHome(nextMorning);
+  await openMedicationRecord();
   await page.getByRole("button", { name: /8:00 AM/ }).click();
   await expect(
     page.getByRole("button", { name: /28 pills left/ }),
