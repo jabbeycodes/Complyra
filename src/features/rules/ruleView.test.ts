@@ -7,7 +7,7 @@ import { applyToAgencies, diffRules, filterRules, isChanged, ruleAdvice, upcomin
 const LIMIT = "overtime.weekly_limit_hours";
 const limit = RULE_BY_KEY.get(LIMIT)!;
 const row = (over: Partial<RuleValueRow>): RuleValueRow => ({
-  id: "r", agencyId: "a", siteId: null, key: LIMIT, value: 45, clearsValue: false, lock: null, effectiveFrom: "2026-01-01T00:00:00Z",
+  id: "r", seq: 0, agencyId: "a", siteId: null, key: LIMIT, value: 45, clearsValue: false, lock: null, effectiveFrom: "2026-01-01T00:00:00Z",
   reason: "x", setByName: "Op", setAsOperator: true, createdAt: "2026-01-01T00:00:00Z", ...over,
 });
 const now = new Date("2026-06-01T00:00:00Z");

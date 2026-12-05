@@ -19,6 +19,15 @@ alter table public.rule_values
   add constraint rule_values_value_or_lock_or_clear
   check (value is not null or lock is not null or clears_value);
 
+-- Deterministic event order. now() is constant inside a transaction, so
+-- effective_from and created_at can tie between rows written together;
+-- seq is assigned in insertion order and never ties.
+alter table public.rule_values
+  add column seq bigint generated always as identity;
+
+create index rule_values_event_idx
+  on public.rule_values (agency_id, key, site_id, effective_from desc, seq desc);
+
 -- ---------------------------------------------------------------------------
 -- Resolver: the latest set/clear event at one scope. Null means "no value in
 -- force at this scope" (never set, or cleared); the caller falls through.
@@ -34,8 +43,20 @@ language sql stable security definer set search_path = public as $$
     and (v.value is not null or v.clears_value)
     and v.site_id is not distinct from p_site_id
     and v.effective_from <= p_at
-  order by v.effective_from desc, v.created_at desc
+  order by v.effective_from desc, v.seq desc
   limit 1;
+$$;
+
+-- The lock has the same tie problem; resolve it by seq too.
+create or replace function private.rule_lock(p_agency_id uuid, p_key text)
+returns text
+language sql stable security definer set search_path = public as $$
+  select coalesce(
+    (select v.lock from rule_values v
+      where v.agency_id = p_agency_id and v.key = p_key and v.lock is not null
+      order by v.seq desc limit 1),
+    (select d.default_lock from rule_definitions d where d.key = p_key)
+  );
 $$;
 
 create or replace function private.rule_value(

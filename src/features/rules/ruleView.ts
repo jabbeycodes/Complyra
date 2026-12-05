@@ -62,7 +62,7 @@ export interface UpcomingChange {
 export function upcomingChanges(def: RuleDefinition, history: RuleValueRow[], now: Date): UpcomingChange[] {
   const rows = history
     .filter((r) => r.key === def.key && r.siteId === null && (r.value !== null || r.clearsValue))
-    .sort((a, b) => Date.parse(a.effectiveFrom) - Date.parse(b.effectiveFrom) || Date.parse(a.createdAt) - Date.parse(b.createdAt));
+    .sort((a, b) => Date.parse(a.effectiveFrom) - Date.parse(b.effectiveFrom) || Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.seq - b.seq);
   let value: RuleValue = def.platformDefault;
   let overridden = false;
   const out: UpcomingChange[] = [];

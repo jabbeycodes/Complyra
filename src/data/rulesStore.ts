@@ -45,6 +45,7 @@ function fail(error: { message: string } | null): void {
 function mapRow(row: Record<string, unknown>): RuleValueRow {
   return {
     id: String(row.id),
+    seq: Number(row.seq ?? 0),
     agencyId: String(row.agency_id),
     siteId: (row.site_id as string | null) ?? null,
     key: String(row.key),
@@ -82,6 +83,7 @@ class SupabaseRulesStore implements RulesStore {
       .select("*")
       .eq("agency_id", agencyId)
       .order("created_at", { ascending: false })
+      .order("seq", { ascending: false })
       .limit(500);
     fail(error);
     return (data ?? []).map((r) => mapRow(r as Record<string, unknown>));
@@ -168,7 +170,7 @@ export class LocalRulesStore implements RulesStore {
     if (!this.canRead(agencyId)) throw new Error("You can only read settings for your own agency.");
     return this.load()
       .filter((r) => r.agencyId === agencyId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.seq - a.seq);
   }
 
   async setRule(input: SetRuleInput): Promise<void> {
@@ -203,6 +205,7 @@ export class LocalRulesStore implements RulesStore {
     }
     rows.push({
       id: `rv-${crypto.randomUUID().slice(0, 8)}`,
+      seq: rows.reduce((max, r) => Math.max(max, r.seq ?? 0), 0) + 1,
       agencyId: input.agencyId,
       siteId: input.siteId ?? null,
       key: input.key,

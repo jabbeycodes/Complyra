@@ -93,6 +93,7 @@ function seedRowsIn(sqlText: string): SeedRow[] {
 function row(partial: Partial<RuleValueRow> & Pick<RuleValueRow, "key" | "value">): RuleValueRow {
   return {
     id: partial.id ?? "rv-1",
+    seq: partial.seq ?? 0,
     agencyId: partial.agencyId ?? "agency-1",
     siteId: partial.siteId ?? null,
     key: partial.key,
