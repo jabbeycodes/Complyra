@@ -15,7 +15,7 @@ export default function LoginScreen({
   onSetup?: () => void;
   prefill?: CreateAgencyResult | null;
 }) {
-  const { signIn } = useData();
+  const { signIn, error: sessionError } = useData();
   const [agencyCode, setAgencyCode] = useState(prefill?.agencyCode ?? "");
   const [username, setUsername] = useState(prefill?.username ?? "");
   const [password, setPassword] = useState("");
@@ -90,9 +90,9 @@ export default function LoginScreen({
             autoComplete="current-password"
             required
           />
-          {error && (
+          {(error || sessionError) && (
             <p className="inline-error" role="alert">
-              {error}
+              {error || sessionError}
             </p>
           )}
           <button className="button primary full" type="submit" disabled={busy || demoBusy}>

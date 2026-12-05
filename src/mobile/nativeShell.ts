@@ -1,15 +1,22 @@
 import { isNativeApp } from "./native";
-import { inactivityPhase } from "../security/inactivity";
+const LAST_ACTIVITY_KEY = "complyrer.lastActivity";
 
-export const LAST_ACTIVITY_KEY = "complyrer.lastActivity";
+/** A missing or invalid timestamp on a restored session counts as expired. */
+export function readLastActivity() {
+  try {
+    const time = Number(window.localStorage.getItem(LAST_ACTIVITY_KEY));
+    return Number.isFinite(time) && time <= Date.now() ? time : 0;
+  } catch {
+    return 0;
+  }
+}
 
-/** Automatic logoff also holds across closing the app: the in-page timer dies with it. */
-export function expireStaleSession(storage: Storage, now: number) {
-  const at = Number(storage.getItem(LAST_ACTIVITY_KEY) ?? NaN);
-  if (Number.isFinite(at) && at <= now && inactivityPhase(at, now) !== "expired") return;
-  const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i) ?? "");
-  for (const key of keys) if (/^sb-.*-auth-token/.test(key)) storage.removeItem(key);
-  storage.removeItem(LAST_ACTIVITY_KEY);
+export function writeLastActivity(time: number) {
+  try {
+    window.localStorage.setItem(LAST_ACTIVITY_KEY, String(time));
+  } catch {
+    // In-memory timing continues when device storage is unavailable.
+  }
 }
 
 export function onHardwareBack(
@@ -24,7 +31,6 @@ export function onHardwareBack(
 /** Phone-app wiring. Does nothing on the website. Call before React starts. */
 export function startNativeShell() {
   if (!isNativeApp()) return;
-  expireStaleSession(window.localStorage, Date.now());
   void wire();
 }
 

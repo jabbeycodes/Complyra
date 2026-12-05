@@ -1,3 +1,4 @@
+import { DEFAULT_IDLE_TIMEOUT_MINUTES, validIdleTimeout } from "../security/inactivity";
 import {
   canChangeHousePhoneClock,
   seesHousePhoneClock,
@@ -2841,10 +2842,18 @@ export class HostedApi implements ComplyraApi {
     return session;
   }
 
-  async signOut() {
+  onAuthLoss(onLoss: () => void) {
+    const { data: { subscription } } = this.client.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_OUT") onLoss();
+    });
+    return () => subscription.unsubscribe();
+  }
+
+  async signOut(scope: "local" | "global" = "global") {
     // 13 CSR 65-3.050: track user log-out before the session is destroyed.
     await this.logSignatureAudit({ action: "logout" });
-    await this.client.auth.signOut();
+    const { error } = await this.client.auth.signOut({ scope });
+    throwIf(error, "Could not complete sign-out.");
   }
 
   async deleteMyAccount() {
@@ -3090,6 +3099,20 @@ export class HostedApi implements ComplyraApi {
       provisionedBy: row.provisioned_by === "platform" ? "platform" : "self",
       status: "pending",
     }));
+  }
+
+  async getIdleTimeout(agencyId: string) {
+    const { data, error } = await this.client.from("agency_idle_timeout")
+      .select("timeout_minutes").eq("agency_id", agencyId).maybeSingle();
+    throwIf(error, "Could not load the idle timeout.");
+    return data ? data.timeout_minutes as number | null : DEFAULT_IDLE_TIMEOUT_MINUTES;
+  }
+
+  async setIdleTimeout(agencyId: string, minutes: number | null) {
+    if (!validIdleTimeout(minutes)) throw new Error("Enter a valid idle timeout.");
+    const { error } = await this.client.from("agency_idle_timeout")
+      .upsert({ agency_id: agencyId, timeout_minutes: minutes });
+    throwIf(error, "Could not save the idle timeout.");
   }
 
   async updateAgencyIdentity(identity: AgencyIdentity) {
