@@ -160,6 +160,20 @@ Spelling: the README and films use **Complyrer**; the homepage title uses **Comp
   - Identifiers: user ID
   - Purpose for all: App Functionality
 
+### Other App Store Connect fields
+
+- **Marketing URL**: https://complyrer.com
+- **Support URL**: https://complyrer.com/#contact goes straight to the contact form. A short support page with an email address would be stronger, because Apple checks that the support link leads to a way to reach you.
+- **Copyright**: `2026 [legal name of the seller]`. Use the same name that shows as the seller (§4, step 1).
+- **Primary language**: English (U.S.). **SKU**: `complyrer-ios` (only you see it).
+- **Price**: Free. Agencies pay you outside the app for their workspace, and there is nothing to buy in the app, so in-app purchase rules don't apply. Keep it that way: no prices, plans or "upgrade" links anywhere inside the store build.
+- **Availability**: United States only to start, since the content is built around Missouri DMH rules.
+- **Content rights**: answer "No, it doesn't contain, show or access third-party content".
+- **Sign-in required**: yes. Add the reviewer login from §4a under App Review Information, plus your own name, phone and email as the review contact.
+- **Age rating answers**: None for every violence, sexual content, profanity, horror, alcohol or drug, gambling and contest question. Unrestricted web access: No. Advertising: No. Messaging between users: No (shift notes and comments are records, not chat). **Medical or treatment information**: answer Infrequent. The app shows medication schedules and health records for the people agencies serve. It's record keeping, not medical advice, but Infrequent is the honest answer and may raise the age rating. That's fine for a business app used by adult staff.
+- **iPad**: Capacitor builds run on iPad by default. Keep iPad on and upload the 13-inch set, or switch the target to iPhone only in Xcode (§4, step 6) and skip that set.
+- **App icon**: `store/AppIcon-1024.png` is the hexagon check mark on paper `#E8DCC8`, 1024 × 1024, square corners, no transparency. Drop it into `Assets.xcassets/AppIcon` in Xcode.
+
 ### Review notes template
 
 > Complyrer is a compliance workspace for care agencies. Accounts are created by an agency administrator. Use this fictional agency:
@@ -172,7 +186,7 @@ Spelling: the README and films use **Complyrer**; the homepage title uses **Comp
 
 | Asset | Spec | Notes |
 |---|---|---|
-| App icon | 1024 × 1024 PNG, no transparency, no rounded corners | Hexagon check mark on moss `#3F5C3B` |
+| App icon | 1024 × 1024 PNG, no transparency, no rounded corners | Done: `store/AppIcon-1024.png`, hexagon check mark on paper `#E8DCC8` |
 | iPhone screenshots | 6.9" display: 1320 × 2868 portrait, 3 to 10 images | Apple scales these to smaller iPhones |
 | iPad screenshots | 13" display: 2064 × 2752 portrait | Only if the app supports iPad |
 | Splash screen | Paper `#E8DCC8` background with the lockup | Optional but helps 4.2 |
