@@ -74,6 +74,8 @@ import MobileIsp from "./MobileIsp";
 import MobilePeopleList from "./MobilePeopleList";
 import "./mobile.css";
 import { useOperatingRules } from "../employeeHub/useOvertimeLines";
+import { normalizeSiteFacts } from "../../data/siteReview";
+import { shiftClockFromFacts } from "../../data/dueItems";
 
 export type ShellView =
   | "home"
@@ -880,7 +882,10 @@ export default function MobileShell({
           <MobileScheduling
             api={api}
             session={session}
-            sites={schedSites.map((site) => ({ id: site.id, name: site.name }))}
+            sites={schedSites.map((site) => {
+              const clock = shiftClockFromFacts(normalizeSiteFacts(site));
+              return { id: site.id, name: site.name, dayStart: clock.dayStart, dayEnd: clock.dayEnd };
+            })}
             staff={workspace.staff}
             initialSiteId={scopedSite?.id ?? null}
           />

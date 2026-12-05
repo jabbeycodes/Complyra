@@ -1,0 +1,337 @@
+import { describe, it, before, after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+import type { ComplyraApi, WorkspaceView } from "../../data/localApi";
+import type { SessionUser } from "../../data/types";
+
+/**
+ * X7 regression (scheduling publish / save, seen in a live test of the
+ * hosted app). The real SiteCoverageBoard renders over the real local HR
+ * store; the api is a recording stand-in for the parts the board reads.
+ */
+
+const AGENCY = "agency-x7";
+const SITE = "site-x7";
+
+const MANAGER = {
+  userId: "house-manager",
+  fullName: "House manager",
+  role: "house_manager",
+  roleKey: "house_manager",
+  agencyId: AGENCY,
+  siteId: SITE,
+  platformAdmin: false,
+  mustChangePassword: false,
+} as unknown as SessionUser;
+
+const WORKSPACE = {
+  sites: [{ id: SITE, name: "Test house" }],
+  staff: [
+    {
+      id: "dsp-1",
+      name: "A DSP",
+      role: "DSP",
+      roleKey: "dsp",
+      siteId: SITE,
+      site: "Test house",
+      expiresOn: null,
+    },
+  ],
+} as unknown as WorkspaceView;
+
+describe("SiteCoverageBoard (X7)", () => {
+  let dom: JSDOM;
+  let React: typeof import("react");
+  let createRoot: typeof import("react-dom/client").createRoot;
+  let DataContext: typeof import("../../data/DataProvider").DataContext;
+  let Board: typeof import("./SiteCoverageBoard").default;
+  let createHrStore: typeof import("../../data/hrStore").createHrStore;
+
+  before(async () => {
+    dom = new JSDOM("<!doctype html><html><body></body></html>", {
+      pretendToBeVisual: true,
+      url: "http://localhost/",
+    });
+    const setGlobal = (name: string, value: unknown) => {
+      Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+    };
+    setGlobal("window", dom.window);
+    setGlobal("document", dom.window.document);
+    setGlobal("navigator", dom.window.navigator);
+    setGlobal("localStorage", dom.window.localStorage);
+    for (const name of [
+      "HTMLElement",
+      "Element",
+      "Node",
+      "ShadowRoot",
+      "DocumentFragment",
+      "HTMLInputElement",
+      "HTMLButtonElement",
+      "HTMLSelectElement",
+      "HTMLTextAreaElement",
+      "HTMLFormElement",
+      "HTMLLabelElement",
+      "HTMLOptionElement",
+      "MutationObserver",
+      "CustomEvent",
+      "Event",
+      "MouseEvent",
+      "KeyboardEvent",
+      "FocusEvent",
+      "NodeFilter",
+    ]) {
+      setGlobal(name, (dom.window as unknown as Record<string, unknown>)[name]);
+    }
+    setGlobal("requestAnimationFrame", dom.window.requestAnimationFrame.bind(dom.window));
+    setGlobal("cancelAnimationFrame", dom.window.cancelAnimationFrame.bind(dom.window));
+    dom.window.Element.prototype.getAnimations = () => [];
+    setGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+
+    React = await import("react");
+    ({ createRoot } = await import("react-dom/client"));
+    ({ DataContext } = await import("../../data/DataProvider"));
+    Board = (await import("./SiteCoverageBoard")).default;
+    ({ createHrStore } = await import("../../data/hrStore"));
+  });
+
+  after(() => {
+    dom.window.close();
+  });
+
+  beforeEach(() => {
+    dom.window.localStorage.clear();
+  });
+
+  function recordingApi() {
+    const activity: Array<{ action: string; detail: string; shiftId: string | null }> = [];
+    const api = {
+      listStaffNeedingClearance: async () => [],
+      getShiftAccountability: async () => [],
+      getStaffTrainingProfile: async () => null,
+      saveSiteFacts: async () => {},
+      recordScheduleActivity: async (input: { action: string; detail: string; shiftId?: string | null }) => {
+        activity.push({ action: input.action, detail: input.detail, shiftId: input.shiftId ?? null });
+      },
+    } as unknown as ComplyraApi;
+    return { api, activity };
+  }
+
+  async function settle() {
+    for (let i = 0; i < 8; i += 1) {
+      await React.act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+    }
+  }
+
+  async function mount(api: ComplyraApi) {
+    let refreshes = 0;
+    const value = {
+      api,
+      session: MANAGER,
+      workspace: WORKSPACE,
+      loading: false,
+      error: "",
+      usingHostedBackend: false,
+      loadStalled: false,
+      signIn: async () => {},
+      changePassword: async () => {},
+      signOut: async () => {},
+      deleteAccount: async () => {},
+      refresh: async () => {
+        refreshes += 1;
+      },
+    };
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await React.act(async () => {
+      root.render(
+        React.createElement(
+          DataContext.Provider,
+          { value: value as never },
+          React.createElement(Board, { siteId: SITE }),
+        ),
+      );
+    });
+    await settle();
+    const cleanup = async () => {
+      await React.act(async () => root.unmount());
+      container.remove();
+    };
+    return { container, cleanup, refreshes: () => refreshes };
+  }
+
+  function buttonByText(root: ParentNode, text: string): HTMLButtonElement {
+    const found = Array.from(root.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === text,
+    );
+    assert.ok(found, `button "${text}" should be on the page`);
+    return found as HTMLButtonElement;
+  }
+
+  async function click(element: HTMLElement) {
+    await React.act(async () => {
+      element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+    });
+    await settle();
+  }
+
+  async function choose(select: HTMLSelectElement, value: string) {
+    await React.act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLSelectElement.prototype, "value")!.set!;
+      setter.call(select, value);
+      select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    await settle();
+  }
+
+  /** Watches the open dialog for the double-booking blocker while a save runs. */
+  function watchForSelfOverlap() {
+    let seen = false;
+    const observer = new dom.window.MutationObserver(() => {
+      if (document.querySelector("form.coverage-draft")?.textContent?.includes("cannot work two shifts at once")) {
+        seen = true;
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    return () => {
+      observer.disconnect();
+      return seen;
+    };
+  }
+
+  async function addSomeoneAndSave() {
+    const add = Array.from(document.querySelectorAll<HTMLButtonElement>("button.coverage-add"))[1];
+    assert.ok(add, "an Add someone button per day");
+    await click(add);
+    const who = document.querySelector<HTMLSelectElement>('select[aria-label="Who is working"]');
+    assert.ok(who, "the add dialog opened");
+    await choose(who!, "dsp-1");
+    const form = document.querySelector<HTMLFormElement>("form.coverage-draft")!;
+    const stop = watchForSelfOverlap();
+    await React.act(async () => {
+      form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await settle();
+    assert.equal(stop(), false, "the dialog never showed the saved shift as an overlap with itself");
+  }
+
+  function allShifts() {
+    const store = createHrStore({ agencyId: AGENCY, userId: MANAGER.userId });
+    return store.listShifts("2000-01-01T00:00:00Z", "2100-01-01T00:00:00Z");
+  }
+
+  it("(a) offers Publish week on an empty week, and it publishes nothing without failing", async () => {
+    const { api, activity } = recordingApi();
+    const board = await mount(api);
+    try {
+      const publish = buttonByText(document, "Publish week");
+      assert.equal(publish.disabled, false, "an empty week can still be published");
+      await click(publish);
+      const status = document.querySelector(".coverage-notice")?.textContent ?? "";
+      assert.match(status, /nothing to publish/i);
+      assert.equal(activity.length, 0, "no change, no entry");
+    } finally {
+      await board.cleanup();
+    }
+  });
+
+  it("(a) keeps Publish week after shifts save, and publishes the week's draft shifts", async () => {
+    const { api, activity } = recordingApi();
+    const board = await mount(api);
+    try {
+      await addSomeoneAndSave();
+      const publish = buttonByText(document, "Publish week");
+      assert.equal(publish.disabled, false, "still available after a save");
+      // A draft ("scheduled") shift from the Employee Hub sits on the same week.
+      const [saved] = await allShifts();
+      const store = createHrStore({ agencyId: AGENCY, userId: MANAGER.userId });
+      await store.createShift({
+        siteId: SITE,
+        staffId: null,
+        title: "Draft",
+        startsAt: new Date(Date.parse(saved.endsAt) + 3_600_000).toISOString(),
+        endsAt: new Date(Date.parse(saved.endsAt) + 5 * 3_600_000).toISOString(),
+        status: "scheduled",
+        notes: null,
+      });
+      await click(buttonByText(document, "This week"));
+      await click(buttonByText(document, "Previous week"));
+      await click(buttonByText(document, "This week"));
+      assert.ok(document.body.textContent?.includes("Not published yet"), "the draft is marked");
+      await click(buttonByText(document, "Publish week"));
+      const rows = await allShifts();
+      assert.ok(rows.every((row) => row.status === "published"), "every shift on the week is published");
+      assert.match(document.querySelector(".coverage-notice")?.textContent ?? "", /Published 1 shift/);
+      assert.ok(activity.some((row) => row.action === "schedule.published"), "publishing is in the Activity log");
+      assert.ok(buttonByText(document, "Publish week"), "the control stays");
+    } finally {
+      await board.cleanup();
+    }
+  });
+
+  it("(b) closes the save dialog cleanly once the shift saves, with no overlap warning against itself", async () => {
+    const { api } = recordingApi();
+    const board = await mount(api);
+    try {
+      await addSomeoneAndSave();
+      assert.equal(document.querySelector("form.coverage-draft"), null, "the dialog closed");
+      assert.ok(!document.body.textContent?.includes("cannot work two shifts at once"));
+      assert.equal((await allShifts()).length, 1, "exactly one shift saved");
+    } finally {
+      await board.cleanup();
+    }
+  });
+
+  it("(b) a double submit in one turn saves once and still closes without a self-overlap", async () => {
+    const { api } = recordingApi();
+    const board = await mount(api);
+    try {
+      const add = Array.from(document.querySelectorAll<HTMLButtonElement>("button.coverage-add"))[2];
+      await click(add);
+      await choose(document.querySelector<HTMLSelectElement>('select[aria-label="Who is working"]')!, "dsp-1");
+      const form = document.querySelector<HTMLFormElement>("form.coverage-draft")!;
+      const stop = watchForSelfOverlap();
+      await React.act(async () => {
+        form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+        form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+      });
+      await settle();
+      assert.equal(stop(), false, "no self-overlap while saving");
+      assert.equal(document.querySelector("form.coverage-draft"), null, "the dialog closed");
+      assert.ok(!document.body.textContent?.includes("cannot work two shifts at once"));
+      assert.equal((await allShifts()).length, 1, "saved once");
+    } finally {
+      await board.cleanup();
+    }
+  });
+
+  it("(d) writes an Activity log entry for a saved shift and reloads the workspace", async () => {
+    const { api, activity } = recordingApi();
+    const board = await mount(api);
+    try {
+      await addSomeoneAndSave();
+      const [saved] = await allShifts();
+      assert.equal(activity.length, 1);
+      assert.equal(activity[0].action, "shift.created");
+      assert.equal(activity[0].shiftId, saved.id);
+      assert.match(activity[0].detail, /A DSP · Test house · /);
+      assert.ok(board.refreshes() >= 1, "the Activity log is reloaded");
+
+      const change = buttonByText(document, "Change");
+      await click(change);
+      const form = document.querySelector<HTMLFormElement>("form.coverage-draft")!;
+      await React.act(async () => {
+        form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+      });
+      await settle();
+      assert.equal(activity[1]?.action, "shift.updated");
+
+      await click(buttonByText(document, "Take off"));
+      assert.equal(activity[2]?.action, "shift.cancelled");
+    } finally {
+      await board.cleanup();
+    }
+  });
+});

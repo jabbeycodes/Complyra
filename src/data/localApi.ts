@@ -1,4 +1,9 @@
 import {
+  canRecordScheduleActivity,
+  scheduleActivityProblem,
+  type ScheduleActivityInput,
+} from "./scheduleActivity";
+import {
   canChangeHousePhoneClock,
   seesHousePhoneClock,
   type HousePhoneClock,
@@ -1300,6 +1305,12 @@ export interface ComplyraApi {
   }): Promise<void>;
   updateIndividualAllergies(individualId: string, allergies: Allergy[]): Promise<void>;
   recordConsultationPacketGenerated(appointmentId: string): Promise<void>;
+  /**
+   * X7: one Activity log entry for a scheduling change (a shift added,
+   * changed, taken off, or a week published). The shift itself is saved
+   * through the HR store; this writes the agency's audit row for it.
+   */
+  recordScheduleActivity(input: import("./scheduleActivity").ScheduleActivityInput): Promise<void>;
   /** The filled consultation packet for an appointment; null when not started. */
   getConsultationForm(appointmentId: string): Promise<ConsultationForm | null>;
   /** Save a draft, or sign (final). Signing checks the agency's consultation rules. */
@@ -9633,6 +9644,17 @@ export class LocalApi implements ComplyraApi {
     );
     await persistMeta(this.store);
     return next;
+  }
+
+  async recordScheduleActivity(input: ScheduleActivityInput) {
+    const session = assertSession(this.store);
+    if (!canRecordScheduleActivity(session)) {
+      throw new Error("You cannot change the schedule.");
+    }
+    const problem = scheduleActivityProblem(input);
+    if (problem) throw new Error(problem);
+    log(this.store, session, input.action, input.detail.trim(), "shift", input.shiftId ?? undefined);
+    await persistMeta(this.store);
   }
 
   async recordConsultationPacketGenerated(appointmentId: string) {

@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Radio, RadioGroup } from "@ui-sdk/react/radio";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
-import type { HrShift, HrTimeOffRequest } from "../../data/hr";
+import { hrShiftSpanProblem, type HrShift, type HrTimeOffRequest } from "../../data/hr";
 import { createHrStore } from "../../data/hrStore";
+import { DataContext } from "../../data/DataProvider";
+import { shiftSpanFromForm } from "../../data/shiftForm";
+import { recordScheduleChange, shiftActivityDetail } from "../coverage/scheduleActivityLog";
 import { AppSelect } from "../../components/AppSelect";
 import { can } from "../../data/status";
 import { canEditSiteReview } from "../../data/siteReview";
@@ -40,8 +43,11 @@ import {
  * (features/coverage/SiteCoverageBoard): shifts load through the HR
  * store, assignments write the assignee of record with updateShift,
  * "Take off" cancels the shift row exactly as the desktop button does,
- * and there is no publish step because the desktop board writes rows
- * directly as published. The accountability line on every card is the
+ * "Add shift" on every day puts a new published shift on the house exactly
+ * as the desktop board's "Add someone" does (X7 c: the phone board used
+ * to offer no way to add coverage at all), and there is no publish step
+ * because this board writes rows directly as published. Every change
+ * writes its Activity log entry (X7 d). The accountability line on every card is the
  * Phase 2 engine's rollup (getShiftAccountability) printed in words —
  * the state never rides on color alone.
  *
@@ -58,7 +64,8 @@ export default function MobileScheduling({
 }: {
   api: ComplyraApi;
   session: SessionUser;
-  sites: { id: string; name: string }[];
+  /** dayStart/dayEnd: the house's usual day hours, the add sheet's default. */
+  sites: { id: string; name: string; dayStart?: string; dayEnd?: string }[];
   staff: SchedStaffChoice[];
   initialSiteId: string | null;
 }) {
@@ -79,7 +86,11 @@ export default function MobileScheduling({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [assignShift, setAssignShift] = useState<HrShift | null>(null);
+  const [addDate, setAddDate] = useState<string | null>(null);
   const loadTicket = useRef(0);
+  // X7 (d): reload the workspace after an Activity log entry so the log
+  // shows it; absent outside the DataProvider (tests).
+  const refreshWorkspace = useContext(DataContext)?.refresh ?? null;
 
   const canManage =
     canEditSiteReview(session.roleKey) || can(session, "hub.manage_schedule");
@@ -155,6 +166,20 @@ export default function MobileScheduling({
       await store.updateShift(shift.id, { status: "cancelled" });
       setNotice("Shift taken off the board.");
       await load(siteId, weekStart);
+      await recordScheduleChange(
+        api,
+        {
+          action: "shift.cancelled",
+          detail: shiftActivityDetail({
+            who: shift.staffId ? (nameById.get(shift.staffId) ?? "Staff member") : null,
+            siteName: site?.name,
+            startsAt: shift.startsAt,
+            endsAt: shift.endsAt,
+          }),
+          shiftId: shift.id,
+        },
+        refreshWorkspace,
+      );
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Could not take this shift off.",
@@ -178,8 +203,75 @@ export default function MobileScheduling({
       setAssignShift(null);
       setNotice(`${nameById.get(staffId) ?? "Staff member"} is on the shift now.`);
       await load(siteId, weekStart);
+      await recordScheduleChange(
+        api,
+        {
+          action: "shift.updated",
+          detail: shiftActivityDetail({
+            who: nameById.get(staffId) ?? "Staff member",
+            siteName: site?.name,
+            startsAt: shift.startsAt,
+            endsAt: shift.endsAt,
+          }),
+          shiftId: shift.id,
+        },
+        refreshWorkspace,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the assignment.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addShift(input: { date: string; start: string; end: string; staffId: string }): Promise<boolean> {
+    if (!siteId) return false;
+    const span = shiftSpanFromForm(input.date, input.start, input.end);
+    const problem = span ? hrShiftSpanProblem(span.startsAt, span.endsAt) : "Choose two different shift times.";
+    if (!span || problem) {
+      setError(problem ?? "Choose two different shift times.");
+      return false;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const store = createHrStore({
+        agencyId: session.agencyId,
+        userId: session.userId,
+        roleKey: session.roleKey,
+      });
+      // The desktop board's own "Add someone" row: published as it saves.
+      const saved = await store.createShift({
+        siteId,
+        staffId: input.staffId,
+        title: "Coverage",
+        startsAt: span.startsAt,
+        endsAt: span.endsAt,
+        status: "published",
+        notes: null,
+      });
+      setAddDate(null);
+      setNotice(`${nameById.get(input.staffId) ?? "Staff member"} is on the shift now.`);
+      await load(siteId, weekStart);
+      await recordScheduleChange(
+        api,
+        {
+          action: "shift.created",
+          detail: shiftActivityDetail({
+            who: nameById.get(input.staffId) ?? "Staff member",
+            siteName: site?.name,
+            startsAt: span.startsAt,
+            endsAt: span.endsAt,
+          }),
+          shiftId: saved.id,
+        },
+        refreshWorkspace,
+      );
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not add the shift.");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -262,6 +354,19 @@ export default function MobileScheduling({
             {day.rows.length === 0 && (
               <p className="msh-section-note">No shifts published.</p>
             )}
+            {canManage && (
+              <button
+                type="button"
+                className="msh-chip-button msh-sched-add"
+                disabled={busy}
+                onClick={() => {
+                  setError("");
+                  setAddDate(day.date);
+                }}
+              >
+                Add shift
+              </button>
+            )}
             <div className="msh-list">
               {day.rows.map(({ shift, acc }) => {
                 const assignee = shift.staffId
@@ -329,6 +434,27 @@ export default function MobileScheduling({
           }
           onClose={() => setAssignShift(null)}
           onSave={(staffId) => void saveAssignment(assignShift, staffId)}
+        />
+      )}
+
+      {addDate && site && (
+        <AddShiftSheet
+          api={api}
+          date={addDate}
+          siteId={site.id}
+          defaultStart={site.dayStart || "06:00"}
+          defaultEnd={site.dayEnd || "14:00"}
+          staff={staff}
+          todayIso={todayIso}
+          timeOff={timeOff}
+          allShifts={shifts}
+          busy={busy}
+          error={error}
+          onClose={() => {
+            setAddDate(null);
+            setError("");
+          }}
+          onSave={(input) => void addShift({ date: addDate, ...input })}
         />
       )}
     </div>
@@ -444,6 +570,147 @@ function AssignSheet({
             onClick={() => onSave(picked)}
           >
             {busy ? "Saving…" : "Save assignment"}
+          </button>
+        </div>
+    </MobileSheet>
+  );
+}
+
+/**
+ * Add a shift on one day (X7 c): the desktop board's "Add someone" on a
+ * phone. Times default to the house's usual day hours; the staff picker
+ * is the Assign sheet's own (approved time off excluded, an overlapping
+ * shift stated in text).
+ */
+function AddShiftSheet({
+  api,
+  date,
+  siteId,
+  defaultStart,
+  defaultEnd,
+  staff,
+  todayIso,
+  timeOff,
+  allShifts,
+  busy,
+  error,
+  onClose,
+  onSave,
+}: {
+  api: ComplyraApi;
+  date: string;
+  siteId: string;
+  defaultStart: string;
+  defaultEnd: string;
+  staff: SchedStaffChoice[];
+  todayIso: string;
+  timeOff: HrTimeOffRequest[];
+  allShifts: HrShift[];
+  busy: boolean;
+  error: string;
+  onClose: () => void;
+  onSave: (input: { start: string; end: string; staffId: string }) => void;
+}) {
+  const [start, setStart] = useState(defaultStart);
+  const [end, setEnd] = useState(defaultEnd);
+  const [picked, setPicked] = useState("");
+  const span = shiftSpanFromForm(date, start, end);
+  const spanProblem = span ? hrShiftSpanProblem(span.startsAt, span.endsAt) : "Choose two different shift times.";
+  const picks = useMemo(() => {
+    if (!span) return [];
+    const draft = {
+      id: "",
+      agencyId: "",
+      siteId,
+      staffId: null,
+      title: "Coverage",
+      startsAt: span.startsAt,
+      endsAt: span.endsAt,
+      status: "published",
+      notes: null,
+      createdBy: "",
+    } as HrShift;
+    return staffPicksForShift({ staff, todayIso, shift: draft, timeOff, allShifts });
+  }, [span?.startsAt, span?.endsAt, siteId, staff, todayIso, timeOff, allShifts]);
+  const pickedStaff = staff.find((s) => s.id === picked);
+  const clearanceWarning = useAssigneeClearanceWarning(api, pickedStaff?.id ?? null, pickedStaff?.roleKey ?? null);
+
+  return (
+    <MobileSheet
+      title={`Add a shift, ${dayHeading(date)}`}
+      backdropLabel="Close add shift"
+      onClose={onClose}
+    >
+        <label className="msh-field">
+          <span>Starts</span>
+          <input aria-label="Shift starts" type="time" value={start} onChange={(e) => setStart(e.target.value)} />
+        </label>
+        <label className="msh-field">
+          <span>Ends</span>
+          <input aria-label="Shift ends" type="time" value={end} onChange={(e) => setEnd(e.target.value)} />
+        </label>
+        {spanProblem && <p className="msh-alert" role="alert">{spanProblem}</p>}
+        {picks.length === 0 ? (
+          <p className="msh-empty">
+            Nobody can be offered this shift right now — everyone eligible
+            is on approved time off.
+          </p>
+        ) : (
+          <RadioGroup
+            className="msh-list"
+            aria-label="Who is working"
+            value={picked === "" ? null : picked}
+            onValueChange={(v) => setPicked(v ?? "")}
+          >
+            {picks.map((pick) => (
+              <Radio
+                key={pick.id}
+                value={pick.id}
+                className={({ checked }) =>
+                  `msh-row msh-sched-pick${checked ? " selected" : ""}`
+                }
+              >
+                <span className="msh-row-main">
+                  <strong>{pick.label}</strong>
+                  {pick.overlapWarning && (
+                    <small className="msh-sched-warn">{pick.overlapWarning}</small>
+                  )}
+                </span>
+                {picked === pick.id && <span className="msh-current">Selected</span>}
+              </Radio>
+            ))}
+          </RadioGroup>
+        )}
+        <p className="msh-section-note">
+          Staff on approved time off for this shift are not listed. The
+          shift is published as it saves.
+        </p>
+        {clearanceWarning && (
+          <p className="msh-sched-warn" role="alert">
+            {clearanceWarning}
+          </p>
+        )}
+        <AssigneeReadinessFlag
+          staffId={pickedStaff?.id ?? null}
+          roleKey={pickedStaff?.roleKey ?? null}
+          className="msh-sched-warn readiness-flag"
+        />
+        {error && (
+          <p className="msh-alert" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="msh-form-actions">
+          <button type="button" className="msh-button secondary" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="msh-button primary"
+            disabled={busy || !picked || Boolean(spanProblem)}
+            onClick={() => onSave({ start, end, staffId: picked })}
+          >
+            {busy ? "Saving…" : "Save shift"}
           </button>
         </div>
     </MobileSheet>
