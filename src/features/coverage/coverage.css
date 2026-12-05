@@ -221,13 +221,15 @@
   color: var(--color-ink-2);
 }
 .coverage-accountability,
-.coverage-override {
+.coverage-override,
+.coverage-unpublished {
   margin: 0;
   font-size: 0.72rem;
   line-height: 1.4;
   color: var(--color-muted);
 }
-.coverage-override {
+.coverage-override,
+.coverage-unpublished {
   color: var(--color-status-due);
   font-weight: 600;
 }

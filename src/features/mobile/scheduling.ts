@@ -17,9 +17,10 @@
  *   row (updateShift with status "cancelled"). It does NOT return the
  *   shift to open — the desktop board has no unassign-to-open action,
  *   and this view does not invent one.
- * - There is no publish step: the desktop board writes rows directly in
- *   "published" status, so a phone assignment is published the moment
- *   it saves. No separate publish action exists to mirror.
+ * - There is no publish step here: the desktop board writes rows directly
+ *   in "published" status, so a phone assignment (or a phone "Add shift")
+ *   is published the moment it saves. The desktop "Publish week" only
+ *   flips Employee Hub drafts, which this phone board never writes.
  * - The staff list follows the board's rule (active staff — an expired
  *   record drops off — sorted by name), narrowed by one phone-first
  *   guard the task adds: a person with APPROVED time off overlapping

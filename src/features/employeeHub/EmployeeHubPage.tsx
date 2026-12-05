@@ -11,7 +11,7 @@
  * push-notification API for these, so the counts live on the tabs themselves.
  */
 import { downloadBlob } from "../../data/openFile";
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import {
   ArrowLeftRight,
@@ -51,7 +51,7 @@ import {
   requirementInputFromDraft,
   type RequirementDraft,
 } from "./readinessRequirementDraft";
-import { useData } from "../../data/DataProvider";
+import { DataContext, useData } from "../../data/DataProvider";
 import { addDaysIso, centralTodayIso } from "../../data/menuRecords";
 import { createSupabaseBrowserClient } from "../../data/index";
 import {
@@ -115,6 +115,8 @@ import { useOperatingRules, useOvertimeLines } from "./useOvertimeLines";
 import { shiftFormFromSpan, shiftSpanFromForm } from "../../data/shiftForm";
 import { addIsoDays, coverageQueryWindow, currentWeekStart, dayHeading, shiftTimeOnDate, shiftTouchesDate, weekDates } from "../coverage/coverageWeek";
 import { shiftNotesForDisplay } from "../coverage/scheduleChecks";
+import { recordScheduleChange, shiftActivityDetail } from "../coverage/scheduleActivityLog";
+import { draftShiftsToPublish, publishWeekNotice } from "../coverage/publishWeek";
 import {
   paidLeaveHours,
   payPeriodPunchWindow,
@@ -3140,11 +3142,15 @@ function TeamScheduleTab({
 }) {
   const assignableStaff = formStaffList ?? staffList;
   const formSiteOptions = formSites ?? sites;
+  // X7 (d): reload the workspace after a scheduling entry so the Activity
+  // log shows it; absent outside the DataProvider (tests).
+  const refreshWorkspace = useContext(DataContext)?.refresh ?? null;
   const [weekOffset, setWeekOffset] = useState(0);
   const [siteFilter, setSiteFilter] = useState("");
   const [shifts, setShifts] = useState<HrShift[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<HrShift | null>(null);
@@ -3260,11 +3266,24 @@ function TeamScheduleTab({
         status: form.status,
         notes: form.notes.trim() ? form.notes.trim() : null,
       };
-      if (editing) await store.updateShift(editing.id, input);
-      else await store.createShift(input);
+      const saved = editing ? await store.updateShift(editing.id, input) : await store.createShift(input);
       setShowForm(false);
       setEditing(null);
       load();
+      await recordScheduleChange(
+        api,
+        {
+          action: editing ? "shift.updated" : "shift.created",
+          detail: shiftActivityDetail({
+            who: input.staffId ? staffName(staffList, input.staffId) : null,
+            siteName: input.siteId ? siteName(sites, input.siteId) : null,
+            startsAt: input.startsAt,
+            endsAt: input.endsAt,
+          }),
+          shiftId: saved.id,
+        },
+        refreshWorkspace,
+      );
     } catch (err) {
       setError(errMessage(err, "Could not save the shift."));
     } finally {
@@ -3275,10 +3294,65 @@ function TeamScheduleTab({
   const remove = async (id: string) => {
     setBusy(true);
     try {
+      const removed = shifts.find((s) => s.id === id);
       await store.deleteShift(id);
       load();
+      if (removed) {
+        await recordScheduleChange(
+          api,
+          {
+            action: "shift.deleted",
+            detail: shiftActivityDetail({
+              who: removed.staffId ? staffName(staffList, removed.staffId) : null,
+              siteName: removed.siteId ? siteName(sites, removed.siteId) : null,
+              startsAt: removed.startsAt,
+              endsAt: removed.endsAt,
+            }),
+            shiftId: removed.id,
+          },
+          refreshWorkspace,
+        );
+      }
     } catch (err) {
       setError(errMessage(err, "Could not delete the shift."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /**
+   * X7 (a): publish the shown week — every draft ("scheduled") shift the
+   * viewer may act on becomes published. Always offered; an empty or
+   * already-published week answers with a notice.
+   */
+  const publishWeek = async () => {
+    if (busy) return;
+    const drafts = draftShiftsToPublish(
+      shifts.filter((s) => rowActionAllowed(rowActionScope ?? null, s.siteId)),
+      days,
+    );
+    setError("");
+    if (drafts.length === 0) {
+      setNotice(publishWeekNotice({ published: 0, weekHasShifts: shifts.length > 0 }));
+      return;
+    }
+    setBusy(true);
+    setNotice("");
+    try {
+      for (const row of drafts) await store.updateShift(row.id, { status: "published" });
+      load();
+      setNotice(publishWeekNotice({ published: drafts.length, weekHasShifts: true }));
+      const where = siteFilter ? siteName(sites, siteFilter) : "all sites";
+      await recordScheduleChange(
+        api,
+        {
+          action: "schedule.published",
+          detail: `${drafts.length} ${drafts.length === 1 ? "shift" : "shifts"} published at ${where} for the week of ${fmtDate(weekStart)}`,
+        },
+        refreshWorkspace,
+      );
+    } catch (err) {
+      setError(errMessage(err, "Could not publish this week."));
     } finally {
       setBusy(false);
     }
@@ -3291,11 +3365,17 @@ function TeamScheduleTab({
           <h2>Team Schedule</h2>
           <p className="hub-sub">Week of {fmtDate(weekStart)}. Create, assign, and publish shifts — including open shifts.</p>
         </div>
-        <button className="hub-btn primary" onClick={openCreate}>
-          <Plus size={18} /> Add shift
-        </button>
+        <div className="hub-row">
+          <button className="hub-btn" disabled={busy} onClick={() => void publishWeek()}>
+            <Check size={18} /> Publish week
+          </button>
+          <button className="hub-btn primary" onClick={openCreate}>
+            <Plus size={18} /> Add shift
+          </button>
+        </div>
       </div>
       {error && <div className="hub-error" role="alert">{error}</div>}
+      {notice && <p className="hub-sub" role="status">{notice}</p>}
       <div className="hub-form" style={{ marginBottom: 16 }}>
         <div className="hub-row">
           <button className="hub-btn" onClick={() => setWeekOffset((o) => o - 1)} aria-label="Previous week">

@@ -1,4 +1,10 @@
 import {
+  canRecordScheduleActivity,
+  scheduleActivityProblem,
+  scheduleActivityTargetId,
+  type ScheduleActivityInput,
+} from "./scheduleActivity";
+import {
   canChangeHousePhoneClock,
   seesHousePhoneClock,
   type HousePhoneClock,
@@ -7524,6 +7530,22 @@ export class HostedApi implements ComplyraApi {
       appointment.id,
     );
     return mapConsultationForm(data!);
+  }
+
+  async recordScheduleActivity(input: ScheduleActivityInput) {
+    const session = await this.requireSession();
+    if (!canRecordScheduleActivity(session)) {
+      throw new Error("You cannot change the schedule.");
+    }
+    const problem = scheduleActivityProblem(input);
+    if (problem) throw new Error(problem);
+    await this.audit(
+      session,
+      input.action,
+      input.detail.trim(),
+      "shift",
+      scheduleActivityTargetId(input.shiftId) ?? undefined,
+    );
   }
 
   async recordConsultationPacketGenerated(appointmentId: string) {

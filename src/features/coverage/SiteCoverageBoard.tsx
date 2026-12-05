@@ -3,6 +3,7 @@ import "./coverage.css";
 import { can } from "../../data/status";
 import { useData } from "../../data/DataProvider";
 import { createHrStore, type HrShiftInput } from "../../data/hrStore";
+import type { ScheduleActivityInput } from "../../data/scheduleActivity";
 import { hrShiftSpanProblem, type HrShift } from "../../data/hr";
 import { shiftFormFromSpan, shiftSpanFromForm } from "../../data/shiftForm";
 import { createOpenShiftStore } from "../../data/openShiftStore";
@@ -43,6 +44,8 @@ import {
   shiftTimeOnDate,
   weekDates,
 } from "./coverageWeek";
+import { recordScheduleChange, shiftActivityDetail } from "./scheduleActivityLog";
+import { draftShiftsToPublish, publishWeekNotice } from "./publishWeek";
 
 type StaffChoice = {
   id: string;
@@ -389,6 +392,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
     setBusy(true);
     setError("");
     setNotice("");
+    let logged: ScheduleActivityInput | null = null;
     try {
       const times = draftTimes;
       if (draft.staffId === "__open__") {
@@ -413,6 +417,10 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
           notes: "Posted from the house dashboard.",
         });
         setNotice("Posted. A PRN takes it from Open Shifts, and then that person owes the note.");
+        logged = {
+          action: "open_shift.posted",
+          detail: shiftActivityDetail({ who: "Open for a PRN", siteName: site?.name, ...times }),
+        };
       } else {
         const store = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
         const input: HrShiftInput = {
@@ -427,11 +435,18 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
               ? overrideNote(draftCheck.needsReason.map((row) => row.kind), draft.reason)
               : null,
         };
-        if (draft.shiftId) await store.updateShift(draft.shiftId, input);
-        else await store.createShift(input);
+        const saved = draft.shiftId
+          ? await store.updateShift(draft.shiftId, input)
+          : await store.createShift(input);
+        logged = {
+          action: draft.shiftId ? "shift.updated" : "shift.created",
+          detail: shiftActivityDetail({ who: nameOf(draft.staffId), siteName: site?.name, ...times }),
+          shiftId: saved.id,
+        };
       }
       setDraft(null);
       await loadWeek(weekStart).catch(() => setError("Shift saved. Could not reload this week's coverage."));
+      if (logged) await recordScheduleChange(api, logged, refresh);
     } catch (err) {
       setError((err as Error).message || "Could not save the shift.");
     } finally {
@@ -449,6 +464,20 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       const store = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
       await store.updateShift(shift.id, { status: "cancelled" });
       await loadWeek(weekStart);
+      await recordScheduleChange(
+        api,
+        {
+          action: "shift.cancelled",
+          detail: shiftActivityDetail({
+            who: shift.staffId ? nameOf(shift.staffId) : null,
+            siteName: site?.name,
+            startsAt: shift.startsAt,
+            endsAt: shift.endsAt,
+          }),
+          shiftId: shift.id,
+        },
+        refresh,
+      );
     } catch (err) {
       setError((err as Error).message || "Could not take this person off the shift.");
     } finally {
@@ -525,6 +554,16 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         ? ` Left ${plan.skipped.length} open: ${skippedSummary(plan.skipped.map((row) => row.why))}. Add someone else, or open those for a PRN.`
         : "";
       setNotice(`Put ${plan.keep.length} shifts on this week from the usual house hours.${left}`);
+      if (plan.keep.length > 0) {
+        await recordScheduleChange(
+          api,
+          {
+            action: "schedule.filled",
+            detail: `${plan.keep.length} shifts put on ${site?.name ?? "the house"} for the week of ${dayHeading(dates[0])} from the usual house hours`,
+          },
+          refresh,
+        );
+      }
     } catch (err) {
       setError((err as Error).message || "Could not fill this week.");
     } finally {
@@ -582,8 +621,55 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         ? ` Left ${plan.skipped.length} open: ${skippedSummary(plan.skipped.map((row) => row.why))}.`
         : "";
       setNotice(`Copied ${plan.keep.length} shifts from last week. Change any row a PRN is covering.${left}`);
+      if (plan.keep.length > 0) {
+        await recordScheduleChange(
+          api,
+          {
+            action: "schedule.copied",
+            detail: `${plan.keep.length} shifts copied from last week to ${site?.name ?? "the house"} for the week of ${dayHeading(dates[0])}`,
+          },
+          refresh,
+        );
+      }
     } catch (err) {
       setError((err as Error).message || "Could not copy last week.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /**
+   * X7 (a): publish the week. Rows this board writes are published as
+   * they save; a draft ("scheduled") row comes from the Employee Hub's
+   * Team Schedule. Publishing flips every draft on this house's week to
+   * published so staff see it. An empty or already-published week is
+   * not an error: the board says there is nothing to publish.
+   */
+  async function publishWeek() {
+    if (!session || !siteId || busy) return;
+    const drafts = draftShiftsToPublish(shifts, dates);
+    setError("");
+    if (drafts.length === 0) {
+      setNotice(publishWeekNotice({ published: 0, weekHasShifts: live.length > 0 }));
+      return;
+    }
+    setBusy(true);
+    setNotice("");
+    try {
+      const store = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
+      for (const row of drafts) await store.updateShift(row.id, { status: "published" });
+      await loadWeek(weekStart);
+      setNotice(publishWeekNotice({ published: drafts.length, weekHasShifts: true }));
+      await recordScheduleChange(
+        api,
+        {
+          action: "schedule.published",
+          detail: `${drafts.length} ${drafts.length === 1 ? "shift" : "shifts"} published at ${site?.name ?? "the house"} for the week of ${dayHeading(dates[0])}`,
+        },
+        refresh,
+      );
+    } catch (err) {
+      setError((err as Error).message || "Could not publish this week.");
     } finally {
       setBusy(false);
     }
@@ -641,6 +727,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
             <div className="coverage-bulk">
               <button type="button" className="button" disabled={busy} onClick={() => void fillWeek()}>Fill open hours</button>
               <button type="button" className="button" disabled={busy} onClick={() => void copyLastWeek()}>Use last week</button>
+              <button type="button" className="button primary" disabled={busy} onClick={() => void publishWeek()}>Publish week</button>
             </div>
           </div>
           <p className="coverage-hours">{shiftScheduleSummary(shiftClockFromFacts(facts))}</p>
@@ -726,6 +813,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                         <strong>{row.staffId ? nameOf(row.staffId) : "Open shift"}</strong>
                         <span>{shiftTimeOnDate(row.startsAt, row.endsAt, day.date)}</span>
                       </div>
+                      {row.status === "scheduled" && <p className="coverage-unpublished">Not published yet</p>}
                       {acc && <p className="coverage-accountability">{accountabilityLine(acc)}</p>}
                       {override && <p className="coverage-override">{override}</p>}
                       <span className="coverage-shift-actions">

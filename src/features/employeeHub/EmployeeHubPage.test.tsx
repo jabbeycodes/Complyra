@@ -1434,6 +1434,14 @@ describe("phase-2 pay settings", () => {
     const html = renderWith(pmSession, makeStubStore(), "team-schedule");
     assert.ok(html.includes("Shift swap approvals"), "approvals section");
   });
+
+  it("X7 (a): offers an enabled Publish week on the team schedule, even before any shift exists", () => {
+    const html = renderWith(pmSession, makeStubStore(), "team-schedule");
+    const button = /<button[^>]*>(?:(?!<\/button>).)*Publish week(?:(?!<\/button>).)*<\/button>/s.exec(html)?.[0];
+    assert.ok(button, "Publish week is on the team schedule");
+    assert.ok(!/\sdisabled=""/.test(button!), "an empty week can still be published");
+    assert.ok(html.includes("Add shift"), "Add shift stays beside it");
+  });
 });
 
 /* ------------------------- wave 6: HR hub + auditor ------------------------ */
