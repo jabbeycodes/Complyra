@@ -9,7 +9,7 @@
 import type { ComplianceStatus } from '../../data/complianceStatus';
 import { centralTodayIso } from '../../data/menuRecords';
 import { consentDisplayText, consentStatusFor, inReviewWindow, type ConsentRegister, type ConsentStatusResult, type ConsentType } from '../../data/consents';
-import { packetOutstanding, packetStatus, type ConsentPacket } from '../../data/consentPackets';
+import { packetOutstanding, packetReceiptPending, packetStatus, type ConsentPacket } from '../../data/consentPackets';
 import { rightsPacketNeedsAttention, rightsPacketStatusFor, type RightsPacket, type RightsPacketStatus } from '../../data/rightsPackets';
 
 export interface BadgeView {
@@ -77,6 +77,8 @@ export interface CoverageRow {
     nextRenewal: string | null;
     openRequests: ConsentPacket[];
     outstandingRequests: number;
+    /** Filed packets still missing the Individual's booklet receipt. */
+    receiptPendingRequests: number;
     needsAction: boolean;
 }
 
@@ -117,8 +119,11 @@ export function coverageRows(input: {
         const mineRequests = (consentPackets ?? []).filter(p => p.individualId === person.id);
         const openRequests = mineRequests.filter(p => p.status !== 'signed' && p.status !== 'filed');
         const outstandingRequests = openRequests.filter(p => packetOutstanding(p, input.now)).length;
+        // A packet the link filed without the booklet receipt is not done:
+        // it needs the receipt recorded before it reads as complete.
+        const receiptPendingRequests = mineRequests.filter(p => packetReceiptPending(p)).length;
         const nextRenewal = reviewDates.sort()[0] ?? null;
-        const needsAction = problems.some(p => p.badge.status !== 'pending') || rightsPacketNeedsAttention(rights) || outstandingRequests > 0;
+        const needsAction = problems.some(p => p.badge.status !== 'pending') || rightsPacketNeedsAttention(rights) || outstandingRequests > 0 || receiptPendingRequests > 0;
         return {
             id: person.id,
             name: person.fullName,
@@ -132,6 +137,7 @@ export function coverageRows(input: {
             nextRenewal,
             openRequests,
             outstandingRequests,
+            receiptPendingRequests,
             needsAction,
         };
     });
@@ -143,7 +149,8 @@ export const REQUEST_STEPS = ['Prepared', 'Generated', 'Link sent', 'Opened', 'S
 export function requestStep(packet: ConsentPacket, now = new Date()): { reached: number; label: string; late: boolean } {
     const status = packetStatus(packet, now);
     const late = packetOutstanding(packet, now);
-    if (packet.status === 'filed') return { reached: 4, label: 'Signed paper copy filed', late: false };
+    if (packet.status === 'filed' && packetReceiptPending(packet)) return { reached: 4, label: 'Filed — Rights booklet receipt pending · corrective action required', late: true };
+    if (packet.status === 'filed') return { reached: 4, label: packet.signer?.sections ? 'Signed paper copy filed' : 'Signed and filed', late: false };
     if (packet.status === 'signed') return { reached: 4, label: 'Signed', late: false };
     if (status === 'expired') return { reached: packet.openedAt ? 3 : 2, label: 'Signing link expired', late: true };
     if (packet.openedAt) return { reached: 3, label: late ? 'Opened, not signed — follow up' : 'Opened by signer', late };

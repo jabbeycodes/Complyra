@@ -7,7 +7,7 @@ import { agencyIdentityFromRow, normalizeAgencyIdentity, type AgencyIdentity } f
 import { parseRequirementScorecard } from "./scorecard";
 import { assertChartPdf } from "./documentLimits";
 import { mapOperatorAiSetup, validateAiModel, type AiConnectionCheck, type OperatorAgencyAiInput, type OperatorAiSetup } from "./operatorAi";
-import { assertPacketDates, packetOutstanding, validatePacketSubmission, packetFile, type ConsentPacket, type PacketCreateInput, type PacketEvidence, type PacketChoices, type PacketSignature, type PacketPublicView } from "./consentPackets";
+import { assertPacketDates, packetOutstanding, validatePacketSubmission, validatePacketReceipt, packetFile, type ConsentPacket, type PacketCreateInput, type PacketEvidence, type PacketChoices, type PacketSignature, type PacketPublicView, type ReceiptSignature } from "./consentPackets";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, validateRightsCompletion, validateRightsPacketStart } from "./rightsPackets";
 import { DEFAULT_CONSENT_TYPES, assertConsentRole, canConfigureConsentTypes, canManageConsents, canSeeConsents, consentAlertPairs, isStaleConsentNotification, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
 import type { CareAction, CareScreeningData } from "./careScreening";
@@ -1866,9 +1866,9 @@ export class HostedApi implements ComplyraApi {
         assertConsentRole(session);
         if (session.roleKey === 'dsp')
             return [];
-        const { data, error } = await this.client.from('consent_packets').select('*,consent_packet_audit(*)').eq('agency_id', session.agencyId);
+        const { data, error } = await this.client.from('consent_packets').select('*,consent_packet_audit(*),consent_packet_receipts(*)').eq('agency_id', session.agencyId);
         throwIf(error, 'Could not load packets.');
-        return (data ?? []).map(r => ({ id: r.id, agencyId: r.agency_id, individualId: r.individual_id, createdBy: r.created_by, createdAt: r.created_at, snapshot: r.snapshot, status: r.status, generatedAt: r.generated_at, sentAt: r.sent_at, openedAt: r.opened_at, signedAt: r.signed_at, filedAt: r.filed_at, linkExpiresAt: r.link_expires_at, outstandingAfterDays: r.outstanding_after_days, choices: r.choices, signer: r.signer, evidenceName: r.evidence_name, audit: (r.consent_packet_audit ?? []).map((a: Record<string, string>) => ({ event: a.event, at: a.at, signerName: a.signer_name, authority: a.authority })) }));
+        return (data ?? []).map(r => ({ id: r.id, agencyId: r.agency_id, individualId: r.individual_id, createdBy: r.created_by, createdAt: r.created_at, snapshot: r.snapshot, status: r.status, generatedAt: r.generated_at, sentAt: r.sent_at, openedAt: r.opened_at, signedAt: r.signed_at, filedAt: r.filed_at, linkExpiresAt: r.link_expires_at, outstandingAfterDays: r.outstanding_after_days, choices: r.choices, signer: r.signer, evidenceName: r.evidence_name, rightsReceipt: r.consent_packet_receipts?.[0]?.receipt ?? null, rightsReceiptRecordedAt: r.consent_packet_receipts?.[0]?.recorded_at ?? null, audit: (r.consent_packet_audit ?? []).map((a: Record<string, string>) => ({ event: a.event, at: a.at, signerName: a.signer_name, authority: a.authority })) }));
     }
     async createConsentPacket(input: PacketCreateInput): Promise<string> {
         assertConsentRole(await this.requireSession(), true);
@@ -1902,6 +1902,13 @@ export class HostedApi implements ComplyraApi {
         const { data, error } = await this.client.rpc('get_consent_packet_evidence', { p_id: id });
         throwIf(error, 'Could not load packet evidence.');
         return data;
+    }
+    async recordConsentPacketRightsReceipt(id: string, receipt: ReceiptSignature) {
+        assertConsentRole(await this.requireSession(), true);
+        // The database holds the recorded receipt to the paper route's rules.
+        validatePacketReceipt(receipt);
+        const { error } = await this.client.rpc('record_consent_packet_rights_receipt', { p_id: id, p_receipt: receipt });
+        throwIf(error, 'Could not record the booklet receipt.');
     }
     async listRightsPackets(): Promise<import("./rightsPackets").RightsPacket[]> {
         const session = await this.requireSession();
