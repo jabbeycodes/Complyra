@@ -799,6 +799,16 @@ export interface ComplianceEvidence {
   trainings: TrainingEvidence[];
   delegations: DelegationEvidence[];
   docAcks: { docKey: string; ackedAt: string }[];
+  /**
+   * HR-VERIFIED New Hire Binder wallet documents (H-18, 2026-12-05): the
+   * binder item key + label of each wallet file HR has verified. A
+   * "document" requirement is satisfied by a verified binder document
+   * whose key or label it names, so verification on the Binder Board
+   * reaches every readiness surface. Optional: bundles assembled without
+   * the binder simply carry none. Files that are only uploaded (awaiting
+   * verification) or returned never appear here.
+   */
+  binderDocuments?: { itemKey: string; label: string; verifiedAt: string }[];
 }
 
 interface CandidateEvidence {
@@ -850,6 +860,18 @@ function candidatesForRequirement(
         dueOn = addDaysIso(ack.ackedAt, requirement.dueEveryDays);
       }
       out.push({ label: ack.docKey, dueOn, note: ack.docKey });
+    }
+    if (requirement.kind === "document") {
+      // A wallet document HR verified in the New Hire Binder is the
+      // agency's own record of that document (H-18).
+      for (const doc of evidence.binderDocuments ?? []) {
+        if (!evidenceNames(key, doc.itemKey) && !evidenceNames(key, doc.label)) continue;
+        let dueOn: string | null = null;
+        if (requirement.dueEveryDays !== null) {
+          dueOn = addDaysIso(doc.verifiedAt, requirement.dueEveryDays);
+        }
+        out.push({ label: doc.label, dueOn, note: `${doc.label} (verified by HR)` });
+      }
     }
   }
   return out;

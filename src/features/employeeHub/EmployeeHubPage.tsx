@@ -154,6 +154,18 @@ import {
   StaffingPatternRow,
 } from "./StaffingBoard";
 import { BinderTab } from "../newHireBinder/BinderPanel";
+import {
+  useOwnReadiness,
+  useReadinessRevision,
+  useStaffReadiness,
+} from "../readiness/useStaffReadiness";
+import {
+  AssigneeReadinessFlag,
+  ReadinessVerdictBlock,
+  StaffReadinessCell,
+} from "../readiness/ReadinessVerdict";
+import { READINESS_VERDICT_LABELS } from "../../data/staffReadiness";
+import type { ReadinessApi, ReadinessStore } from "../../data/staffReadiness";
 import { PerformanceTab } from "./PerformanceTab";
 import { PointsPanel } from "./PointsPanel";
 import { BinderBoardTab } from "../newHireBinder/BinderBoardPanel";
@@ -2015,45 +2027,24 @@ function MyTimecardTab({
 
 /* ------------------------------ My Compliance ----------------------------- */
 
-function MyComplianceTab({ session, store }: { session: SessionUser; store: HrStore }) {
-  const [requirements, setRequirements] = useState<HrReadinessRequirement[]>([]);
-  const [evidence, setEvidence] = useState<ComplianceEvidence | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    Promise.all([store.listReadinessRequirements(), store.getComplianceEvidence(session.userId)])
-      .then(([reqs, ev]) => {
-        if (cancelled) return;
-        setRequirements(reqs);
-        setEvidence(ev);
-        setLoading(false);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setError(errMessage(err, "Could not load your compliance status."));
-        setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [store, session.userId]);
-
-  const items: ReadinessResult[] = useMemo(
-    () =>
-      evidence
-        ? rollupCompliance(
-            session.userId,
-            session.roleKey,
-            requirements,
-            evidence,
-            new Date().toISOString(),
-          )
-        : [],
-    [requirements, evidence, session.userId, session.roleKey],
-  );
+export function MyComplianceTab({
+  session,
+  store,
+  readinessDeps,
+}: {
+  session: SessionUser;
+  store: HrStore;
+  /** Test seam: inject the readiness store/API. */
+  readinessDeps?: { store?: ReadinessStore; api?: ReadinessApi | null };
+}) {
+  // HR P0 (H-17/H-19): the self-view reads the ONE readiness engine — the
+  // same records, the same verdict HR sees on the Staff list and Team
+  // Compliance — instead of its own roll-up.
+  const own = useOwnReadiness(session, readinessDeps ?? { store });
+  const loading = own.loading && !own.readiness;
+  const error = own.error;
+  const items: ReadinessResult[] = own.readiness?.requirements ?? [];
+  const evidence = own.readiness;
   const attention = items.filter(
     (i) => i.status === "missing_or_expired" || i.status === "due_soon",
   );
@@ -2066,10 +2057,16 @@ function MyComplianceTab({ session, store }: { session: SessionUser; store: HrSt
         within {DUE_SOON_DAYS} days are flagged.
       </p>
       {error && <div className="hub-error" role="alert">{error}</div>}
+      {!loading && evidence && (
+        <div className="readiness-self" aria-label="My readiness">
+          <span className="readiness-self-label">Ready to work:</span>{" "}
+          <ReadinessVerdictBlock readiness={evidence} />
+        </div>
+      )}
       {loading || !evidence ? (
-        <p>Loading…</p>
+        error ? null : <p>Loading…</p>
       ) : items.length === 0 ? (
-        <Empty title="No requirements assigned" text="Readiness is not assessed. No readiness requirements are assigned to your role; New Hire Binder completion is separate." mark="quiet" />
+        <Empty title="No requirements assigned" text="No readiness requirements are assigned to your role. Your readiness verdict above also reads your New Hire Binder." mark="quiet" />
       ) : (
         <>
           {attention.length > 0 && (
@@ -3151,6 +3148,15 @@ function TeamScheduleTab({
   // not training-cleared yet.
   const assignee = staffList.find((s) => s.userId === form.staffId);
   const clearanceWarning = useAssigneeClearanceWarning(api, assignee?.userId ?? null, assignee?.roleKey ?? null);
+  // HR P0 (H-17): the scheduling gate — every assignable staff member's
+  // ONE readiness verdict, so an unready staff member is visibly flagged
+  // in the picker and beside it (flag, never block). Loaded only while
+  // the form is open.
+  const assigneeReadiness = useStaffReadiness(
+    showForm ? session : null,
+    assignableStaff.map((s) => ({ userId: s.userId, roleKey: s.roleKey })),
+    { store },
+  );
 
   const weekStart = useMemo(() => addDays(startOfWeek(new Date()), weekOffset * 7), [weekOffset]);
   const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
@@ -3323,7 +3329,13 @@ function TeamScheduleTab({
                 onChange={(next) => setForm({ ...form, staffId: next })}
                 options={[
                   { value: "", label: "Open shift (unassigned)" },
-                  ...assignableStaff.map((s) => ({ value: s.userId, label: s.fullName })),
+                  ...assignableStaff.map((s) => ({
+                    value: s.userId,
+                    label:
+                      assigneeReadiness.byStaff.get(s.userId)?.verdict === "not_ready"
+                        ? `${s.fullName} — ${READINESS_VERDICT_LABELS.not_ready}`
+                        : s.fullName,
+                  })),
                 ]}
               />
             </label>
@@ -3332,6 +3344,13 @@ function TeamScheduleTab({
                 {clearanceWarning}
               </p>
             )}
+            <AssigneeReadinessFlag
+              staffId={assignee?.userId ?? null}
+              roleKey={assignee?.roleKey ?? null}
+              className="hub-clearance-warning readiness-flag"
+              session={session}
+              deps={{ store }}
+            />
             <label>
               Site
               <AppSelect
@@ -4002,69 +4021,68 @@ function TimecardsTab({
 
 /* ----------------------------- Team Compliance ---------------------------- */
 
-function TeamComplianceTab({
+export function TeamComplianceTab({
   session,
   store,
   staffList,
   canManage,
+  readinessDeps,
 }: {
   session: SessionUser;
   store: HrStore;
   staffList: HubStaffEntry[];
   canManage: boolean;
+  /** Test seam: inject the readiness store/API. */
+  readinessDeps?: { store?: ReadinessStore; api?: ReadinessApi | null };
 }) {
   const [requirements, setRequirements] = useState<HrReadinessRequirement[]>([]);
-  const [evidenceByStaff, setEvidenceByStaff] = useState<Record<string, ComplianceEvidence>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [showReqForm, setShowReqForm] = useState(false);
   const [draft, setDraft] = useState<RequirementDraft>(emptyRequirementDraft);
   const patchDraft = (patch: Partial<RequirementDraft>) => setDraft((prev) => ({ ...prev, ...patch }));
   const [busy, setBusy] = useState(false);
+  const revision = useReadinessRevision();
 
+  // The requirement columns (and the editor's picker).
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError("");
-    (async () => {
-      try {
-        const reqs = await store.listReadinessRequirements();
-        const entries = await Promise.all(
-          staffList.map(async (s) => {
-            const ev = await store.getComplianceEvidence(s.userId).catch(
-              (): ComplianceEvidence => ({ certs: [], trainings: [], delegations: [], docAcks: [] }),
-            );
-            return [s.userId, ev] as const;
-          }),
-        );
+    store
+      .listReadinessRequirements()
+      .then((reqs) => {
         if (cancelled) return;
         setRequirements(reqs);
-        setEvidenceByStaff(Object.fromEntries(entries));
         setLoading(false);
-      } catch (err) {
+      })
+      .catch((err) => {
         if (cancelled) return;
         setError(errMessage(err, "Could not load team compliance."));
         setLoading(false);
-      }
-    })();
+      });
     return () => {
       cancelled = true;
     };
-  }, [store, staffList]);
+  }, [store, revision]);
+
+  // HR P0 (H-17/H-18): every cell and the verdict column come from the
+  // ONE readiness engine, so this matrix, the Staff list, My Compliance
+  // and the Overview can never disagree — and an HR verification
+  // re-derives the row in place.
+  const readiness = useStaffReadiness(
+    session,
+    staffList.map((s) => ({ userId: s.userId, roleKey: s.roleKey })),
+    readinessDeps ?? { store },
+  );
 
   const rows = useMemo(
     () =>
       staffList.map((s) => ({
         staff: s,
-        items: rollupCompliance(
-          s.userId,
-          s.roleKey,
-          requirements,
-          evidenceByStaff[s.userId] ?? { certs: [], trainings: [], delegations: [], docAcks: [] },
-          new Date().toISOString(),
-        ),
+        items: readiness.byStaff.get(s.userId)?.requirements ?? [],
       })),
-    [staffList, requirements, evidenceByStaff],
+    [staffList, readiness.byStaff],
   );
 
   const attentionCount = rows.filter((r) =>
@@ -4093,7 +4111,9 @@ function TeamComplianceTab({
     }
   };
 
-  void session;
+  const notReadyCount = staffList.filter(
+    (s) => readiness.byStaff.get(s.userId)?.verdict === "not_ready",
+  ).length;
 
   return (
     <section className="hub-card" aria-label="Team compliance">
@@ -4105,6 +4125,9 @@ function TeamComplianceTab({
             acknowledgments per staff member.
             {attentionCount > 0 && (
               <> <strong>{attentionCount}</strong> staff member{attentionCount === 1 ? "" : "s"} need{attentionCount === 1 ? "s" : ""} attention.</>
+            )}
+            {readiness.byStaff.size > 0 && (
+              <> <strong>{notReadyCount}</strong> of {staffList.length} NOT READY to work.</>
             )}
           </p>
         </div>
@@ -4207,7 +4230,7 @@ function TeamComplianceTab({
       )}
       {loading ? (
         <p>Loading team compliance…</p>
-      ) : requirements.length === 0 ? (
+      ) : requirements.length === 0 && staffList.length === 0 ? (
         <Empty title="No readiness requirements" text="Add the first requirement to start tracking the team." mark="quiet" />
       ) : (
         <div className="hub-table-scroll is-matrix" tabIndex={0} role="region" aria-label="Team readiness by requirement">
@@ -4215,6 +4238,7 @@ function TeamComplianceTab({
             <thead>
               <tr>
                 <th>Staff</th>
+                <th>Readiness</th>
                 {requirements.map((r) => (
                   <th key={r.id} title={r.label}>
                     {r.label.length > 18 ? `${r.label.slice(0, 18)}…` : r.label}
@@ -4224,8 +4248,11 @@ function TeamComplianceTab({
             </thead>
             <tbody>
               {rows.map(({ staff, items }) => (
-                <tr key={staff.userId}>
+                <tr key={staff.userId} data-staff-id={staff.userId}>
                   <td><strong>{staff.fullName}</strong></td>
+                  <td className="readiness-cell">
+                    <StaffReadinessCell state={readiness} staffId={staff.userId} />
+                  </td>
                   {requirements.map((r) => {
                     const item = items.find((i) => i.requirement.id === r.id);
                     return (

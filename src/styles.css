@@ -9242,3 +9242,24 @@ button.qa-row:hover {
     flex-direction: column;
   }
 }
+
+/* HR P0 (2026-12-05): the one READY / NOT READY readiness verdict. The
+   badge reuses .badge.on-track / .badge.overdue; reasons are plain text. */
+.readiness-verdict-block { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+/* Dense tables keep the verdict to ONE line (the phone's stacked Staff row
+   included): badge + the first unmet requirement's name, ellipsized; the
+   cell's tooltip carries every reason in full. */
+.readiness-verdict-block.is-compact { flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 6px; max-width: 100%; }
+.readiness-verdict-block.is-compact > .badge { flex: none; }
+.readiness-verdict-block.is-compact .readiness-reasons-inline { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.readiness-verdict { font-weight: 700; letter-spacing: 0.02em; }
+.readiness-reasons { margin: 0; padding-left: 18px; font-size: var(--text-sm, 0.875rem); line-height: 1.35; overflow-wrap: anywhere; }
+.readiness-reasons li + li { margin-top: 2px; }
+.readiness-reasons-more { list-style: none; margin-left: -18px; color: var(--muted, #5f6b5a); }
+.readiness-reasons-inline { font-size: var(--text-sm, 0.875rem); line-height: 1.35; overflow-wrap: anywhere; }
+.readiness-verdict-note { font-size: var(--text-sm, 0.875rem); color: var(--muted, #5f6b5a); }
+.readiness-self { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin: 8px 0 12px; }
+.readiness-self-label { font-weight: 600; }
+.readiness-cell { min-width: 160px; max-width: 320px; }
+.readiness-flag p { margin: 0 0 4px; }
+.msh-readiness { display: block; font-weight: 600; }

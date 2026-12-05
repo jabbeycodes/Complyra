@@ -3,6 +3,7 @@ import {
   seesHousePhoneClock,
   type HousePhoneClock,
 } from "./housePhoneClock";
+import { notifyReadinessChanged } from "./readinessSignal";
 import { normalizeAgencyIdentity, type AgencyIdentity } from "./agencyIdentity";
 import { buildConsentPacketPdf } from '../pdf/consentPacketPdf';
 import { PACKET_ITEMS, PACKET_SECTIONS, PACKET_COPY_VERSION, itemSignature, packetSignedOn, HEALTH_SCOPE, newPacketToken, tokenHash, assertPacketDates, assertPacketTypes, validatePacketSubmission, packetSignerDate, packetFile, packetOutstanding, type ConsentPacket, type PacketCreateInput, type PacketPublicView, type PacketEvidence, type PacketChoices, type PacketSignature } from './consentPackets';
@@ -10774,7 +10775,10 @@ export class LocalApi implements ComplyraApi {
 
   async listCertificates(userId: string): Promise<StaffCertificate[]> {
     const session = assertSession(this.store);
-    this.assertCertificateRead(session);
+    // H-19 (HR P0, 2026-12-05): a staff member always reads their OWN
+    // certificate records — the self-view must show exactly the record
+    // HR entered (mirrors the staff_certificates_select_self RLS policy).
+    if (userId !== session.userId) this.assertCertificateRead(session);
     return this.certificatesOf()
       .filter((row) => row.userId === userId && row.agencyId === session.agencyId)
       .slice()
@@ -10810,6 +10814,7 @@ export class LocalApi implements ComplyraApi {
       cert.id,
     );
     await persistMeta(this.store);
+    notifyReadinessChanged();
     return cert;
   }
 
@@ -10866,6 +10871,7 @@ export class LocalApi implements ComplyraApi {
       cert.id,
     );
     await persistMeta(this.store);
+    notifyReadinessChanged();
     return cert;
   }
 
@@ -10885,6 +10891,7 @@ export class LocalApi implements ComplyraApi {
       cert.id,
     );
     await persistMeta(this.store);
+    notifyReadinessChanged();
   }
 
   async certificatesExpiringSoon(days: number): Promise<ExpiringCertificate[]> {

@@ -23,6 +23,7 @@ import type { HrStaffingPattern, StaffingWindow } from "../../data/hr";
 import type { HrStaffingPatternInput } from "../../data/hrStore";
 import type { HubSite, HubStaffEntry } from "./EmployeeHubPage";
 import { useAssigneeClearanceWarning } from "../training/clearanceWarning";
+import { AssigneeReadinessFlag } from "../readiness/ReadinessVerdict";
 
 const SERVICE_TAG_SUGGESTIONS = ["In-Home Respite", "Community Networking", "Residential"];
 
@@ -378,6 +379,12 @@ export function StaffingConfigForm({
           {clearanceWarning}
         </p>
       )}
+      {/* HR P0 (H-17): the one readiness verdict, flagged where staff are assigned. */}
+      <AssigneeReadinessFlag
+        staffId={chosenStaff?.userId ?? null}
+        roleKey={chosenStaff?.roleKey ?? null}
+        className="hub-clearance-warning hub-form-wide readiness-flag"
+      />
       <label>
         Shift label
         <input

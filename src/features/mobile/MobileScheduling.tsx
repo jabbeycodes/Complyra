@@ -22,6 +22,7 @@ import {
 import { centralTodayIso, formatCentralTime } from "./mar";
 import MobileSheet from "./MobileSheet";
 import { useAssigneeClearanceWarning } from "../training/clearanceWarning";
+import { AssigneeReadinessFlag } from "../readiness/ReadinessVerdict";
 import {
   accountabilityLine,
   shiftTimeLabel,
@@ -426,6 +427,11 @@ function AssignSheet({
             {clearanceWarning}
           </p>
         )}
+        <AssigneeReadinessFlag
+          staffId={pickedStaff?.id ?? null}
+          roleKey={pickedStaff?.roleKey ?? null}
+          className="msh-sched-warn readiness-flag"
+        />
         <div className="msh-form-actions">
           <button type="button" className="msh-button secondary" onClick={onClose}>
             Cancel

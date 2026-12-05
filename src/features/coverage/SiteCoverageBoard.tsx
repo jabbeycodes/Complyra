@@ -19,6 +19,7 @@ import {
   type CheckShift,
 } from "./scheduleChecks";
 import { useAssigneeClearanceWarning } from "../training/clearanceWarning";
+import { AssigneeReadinessFlag } from "../readiness/ReadinessVerdict";
 import {
   shiftBlocksForSite,
   shiftClockFromFacts,
@@ -807,6 +808,11 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                     {clearanceWarning}
                   </p>
                 )}
+                <AssigneeReadinessFlag
+                  staffId={draftPerson?.id ?? null}
+                  roleKey={draftPerson?.roleKey ?? null}
+                  className="coverage-clearance-warning readiness-flag"
+                />
                 <div className="coverage-presets">
                   {(["day", "evening", "overnight"] as const).map((block) => (
                     <button
