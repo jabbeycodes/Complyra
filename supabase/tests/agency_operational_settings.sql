@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(21);
+select plan(25);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -72,6 +72,30 @@ select set_config('request.jwt.claims','{"role":"authenticated","sub":"d3100000-
 select set_rule_value('a3100000-0000-0000-0000-000000000001','events.high_approve_hours','100','Later change');
 select is((select approve_due_at - submitted_at from ger_reports where id='f3100000-0000-0000-0000-000000000001'), interval '8 hours',
   'A later change leaves submitted reports alone');
+
+-- Severity cannot change once submitted, so its clocks cannot go stale.
+select throws_ok($$update ger_reports set severity='Low' where id='f3100000-0000-0000-0000-000000000001'$$,
+  '23514','A submitted event report can no longer be edited.','A submitted report keeps its severity');
+
+-- Returned, re-graded and resubmitted: new severity, first submission time.
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d3100000-0000-0000-0000-000000000002"}',true);
+insert into ger_reports(id,agency_id,site_id,individual_id,event_date,event_type,severity,description,reporter_name,reporter_signature,reporter_date,created_by_user_id)
+ values ('f3100000-0000-0000-0000-000000000002','a3100000-0000-0000-0000-000000000001','c3100000-0000-0000-0000-000000000001','e3100000-0000-0000-0000-000000000001','2026-12-01','Fall','High','Slipped.','D','D','2026-12-01','d3100000-0000-0000-0000-000000000002');
+update ger_reports set status='submitted' where id='f3100000-0000-0000-0000-000000000002';
+create temp table first_submit as select submitted_at from ger_reports where id='f3100000-0000-0000-0000-000000000002';
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d3100000-0000-0000-0000-000000000003"}',true);
+update ger_reports set status='returned', reviewed_by_user_id='d3100000-0000-0000-0000-000000000003', reviewed_at=now(), review_note='Re-grade'
+ where id='f3100000-0000-0000-0000-000000000002';
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d3100000-0000-0000-0000-000000000002"}',true);
+update ger_reports set severity='Critical' where id='f3100000-0000-0000-0000-000000000002';
+select is((select approve_due_at - submitted_at from ger_reports where id='f3100000-0000-0000-0000-000000000002'), interval '12 hours',
+  'Changing severity on a returned report recalculates its clocks');
+update ger_reports set status='submitted' where id='f3100000-0000-0000-0000-000000000002';
+select is((select submitted_at from ger_reports where id='f3100000-0000-0000-0000-000000000002'), (select submitted_at from first_submit),
+  'Resubmitting keeps the first submission time');
+select is((select extract(epoch from close_due_at - submitted_at)/86400 from ger_reports where id='f3100000-0000-0000-0000-000000000002'),
+  (select (platform_default #>> '{}')::numeric from rule_definitions where key='events.critical_close_days'),
+  'The new severity sets every clock');
 
 reset role;
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);

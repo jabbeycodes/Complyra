@@ -201,7 +201,12 @@ begin
     new.follow_up_started_at := old.follow_up_started_at;
   end if;
 
-  if new.status = 'submitted' and (tg_op = 'INSERT' or old.status <> 'submitted') then
+  -- Recalculate at first submission, at resubmission, and whenever the
+  -- severity of a report that has clocks changes (the workflow guard locks
+  -- severity once submitted; this keeps the clocks right if that ever moves).
+  if (new.status = 'submitted' and (tg_op = 'INSERT' or old.status <> 'submitted'))
+     or (tg_op = 'UPDATE' and new.submitted_at is not null
+         and new.severity is distinct from old.severity) then
     new.submitted_at := coalesce(new.submitted_at, now());
     new.approve_due_at := new.submitted_at + make_interval(secs =>
         (private.rule_number(new.agency_id, null, v_prefix || '_approve_hours', new.submitted_at) * 3600)::double precision);
