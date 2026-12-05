@@ -176,7 +176,7 @@ import MessagesPage from "./features/messaging/MessagesPage";
 import { useMessageUnread } from "./features/messaging/useMessageUnread";
 import SiteDetailPage from "./features/siteDetail/SiteDetailPage";
 import SitesList, { programSiteCountLabel } from "./features/sites/SitesList";
-import InactivityGuard from "./security/InactivityGuard";
+import IdleTimeoutSettings from "./features/settings/IdleTimeoutSettings";
 import HelpPage from "./features/help/HelpPage";
 import AssignRoleControl from "./features/AssignRoleControl";
 import InviteMemberForm from "./features/InviteMemberForm";
@@ -564,21 +564,6 @@ export default function App() {
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, [session, viewMode, narrowViewport]);
-  // Audit S7: on sign-out, forget the page. Otherwise the next person to sign
-  // in on a shared device opens on whatever the previous user had open.
-  // A link followed while signed out (e.g. from a notice) still works, because
-  // only a signed-in -> signed-out change clears it.
-  const signedInUserId = useRef<string | null>(null);
-  useEffect(() => {
-    const current = session?.userId ?? null;
-    if (signedInUserId.current && !current) {
-      setPage("Overview");
-      if (window.location.hash && !window.location.hash.startsWith(KIOSK_HASH_PREFIX)) {
-        window.history.replaceState(null, "", window.location.pathname + window.location.search);
-      }
-    }
-    signedInUserId.current = current;
-  }, [session?.userId]);
   // NAV-AUDIT (2026-12-01): the address bar is the source of truth for the
   // page. Back/Forward (popstate), pasted links and old label bookmarks all
   // resolve through parseRouteHash; a hash that is not a route (an in-page
@@ -1267,7 +1252,7 @@ export default function App() {
     : agencyNavItems;
   if (mobileActive) {
     return (
-      <InactivityGuard onSignOut={() => void signOut()}>
+      <>
         <ConfirmDialogHost />
         <ToastHost />
         <MobileShell
@@ -1324,11 +1309,11 @@ export default function App() {
             },
           }}
         />
-      </InactivityGuard>
+      </>
     );
   }
   return (
-    <InactivityGuard onSignOut={() => void signOut()}>
+    <>
     <ConfirmDialogHost />
     <ToastHost />
     <div className={`app-shell${inMobileContext ? " mobile-context" : ""}`}>
@@ -2635,6 +2620,7 @@ export default function App() {
                         <AgencyLogoSettings onSaved={notify} />
                       </>
                     ),
+                    session: <IdleTimeoutSettings canEdit={session.roleKey === "administrator"} onSaved={notify} />,
                     access: (
                     <div className="settings-row">
                       <span>
@@ -3509,7 +3495,7 @@ export default function App() {
           />
         )}
     </div>
-    </InactivityGuard>
+    </>
   );
 }
 function CreateForm({

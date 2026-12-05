@@ -1,7 +1,9 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createApi, isSupabaseConfigured, type ComplyraApi, type WorkspaceView } from "./index";
 import { LoadStallWatchdog, workspaceLoadPending } from "./loadWatchdog";
+import { isStandaloneHash } from "../navigation/routes";
+import IdleSession from "../security/IdleSession";
 import type { LoginInput, SessionUser } from "./types";
 
 export interface DataContextValue {
@@ -36,6 +38,41 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [loadStalled, setLoadStalled] = useState(false);
   const [error, setError] = useState("");
   const requestId = useRef(0);
+  const ended = useRef(false);
+  const signingOut = useRef<Promise<void> | null>(null);
+  const [restored, setRestored] = useState(true);
+  const previousUser = useRef<string | undefined>(undefined);
+
+  // A route opened while signed out still works. Drop a departing user's
+  // private route so the next user on this device starts from their landing page.
+  useLayoutEffect(() => {
+    const { hash, pathname, search } = window.location;
+    if (previousUser.current && !session && hash && !isStandaloneHash(hash)) {
+      window.history.replaceState(null, "", pathname + search);
+    }
+    previousUser.current = session?.userId;
+  }, [session?.userId]);
+
+  const clearSession = useCallback(() => {
+    ended.current = true;
+    requestId.current++;
+    setSession(null);
+    setWorkspace(null);
+    setError("");
+    setLoading(false);
+  }, []);
+
+  const signOut = useCallback((scope: "local" | "global" = "global") => {
+    if (signingOut.current) return signingOut.current;
+    clearSession();
+    const pending = api.signOut(scope)
+      .catch((err) => setError(asErrorMessage(err, "Could not complete sign-out.")))
+      .finally(() => { signingOut.current = null; });
+    signingOut.current = pending;
+    return pending;
+  }, [api, clearSession]);
+
+  const expireSession = useCallback(() => { void signOut("local"); }, [signOut]);
   const watchdog = useRef<LoadStallWatchdog | null>(null);
   if (!watchdog.current) {
     watchdog.current = new LoadStallWatchdog(setLoadStalled);
@@ -51,19 +88,21 @@ export function DataProvider({ children }: { children: ReactNode }) {
   useEffect(() => () => watchdog.current?.dispose(), []);
 
   async function refresh(nextSession?: SessionUser | null) {
+    if (ended.current) return;
     const request = ++requestId.current;
     try {
-    const active = nextSession === undefined ? await api.getSession() : nextSession;
-    if (request !== requestId.current) return;
-    setSession(active);
-    if (!active || active.mustChangePassword) {
-      setWorkspace(null);
-      return;
-    }
-    if (!active.platformAdmin && active.agencyStatus !== "active") {
-      setWorkspace(null);
-      return;
-    }
+      const active = nextSession === undefined ? await api.getSession() : nextSession;
+      if (request !== requestId.current) return;
+      if (!active) {
+        clearSession();
+        return;
+      }
+      if (session?.userId !== active.userId || session?.agencyId !== active.agencyId) setWorkspace(null);
+      setSession(active);
+      if (active.mustChangePassword || (!active.platformAdmin && active.agencyStatus !== "active")) {
+        setWorkspace(null);
+        return;
+      }
       const view = await api.loadWorkspace(active);
       if (request !== requestId.current) return;
       setWorkspace(view);
@@ -77,6 +116,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }
 
   useEffect(() => {
+    const unsubscribe = api.onAuthLoss?.(clearSession);
     let cancelled = false;
     const request = ++requestId.current;
     (async () => {
@@ -103,8 +143,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
       requestId.current++;
+      unsubscribe?.();
     };
-  }, [api]);
+  }, [api, clearSession]);
 
   return (
     <DataContext.Provider
@@ -117,57 +158,52 @@ export function DataProvider({ children }: { children: ReactNode }) {
         error,
         usingHostedBackend,
         signIn: async (input) => {
+          await signingOut.current;
           const request = ++requestId.current;
           setError("");
           setWorkspace(null);
           const next = await api.signIn(input);
           if (request !== requestId.current) return;
+          ended.current = false;
+          setRestored(false);
           setSession(next);
           await refresh(next);
         },
         changePassword: async (currentPassword, nextPassword) => {
+          const request = requestId.current;
           setError("");
           await api.changePassword(currentPassword, nextPassword);
-          const next =
-            (await api.getSession()) ??
-            (session ? { ...session, mustChangePassword: false } : null);
-          const ready = next ? { ...next, mustChangePassword: false } : null;
-          if (!ready) {
-            setSession(null);
-            setWorkspace(null);
+          const next = await api.getSession();
+          if (request !== requestId.current) return;
+          if (!next) {
+            clearSession();
             return;
           }
-          // Load the workspace before flipping mustChangePassword in UI so a
-          // failed bootstrap cannot unmount the password form into an infinite
-          // "Loading workspace…" spinner.
-          try {
-            await refresh(ready);
-          } catch {
-            // Password already changed. Surface the load error on the
-            // workspace screen instead of trapping the user on the form.
-          } finally {
-            setSession(ready);
-          }
+          // The password has already changed. Surface load failures on the
+          // workspace screen instead of leaving the password form open.
+          await refresh({ ...next, mustChangePassword: false }).catch(() => {});
         },
-        signOut: async () => {
-          requestId.current++;
-          setWorkspace(null);
-          await api.signOut();
-          setSession(null);
-          setWorkspace(null);
-          setError("");
-        },
+        signOut,
         deleteAccount: async () => {
           await api.deleteMyAccount();
-          requestId.current++;
-          setSession(null);
-          setWorkspace(null);
-          setError("");
+          clearSession();
         },
         refresh: () => refresh(),
       }}
     >
-      {children}
+      {session ? (
+        <IdleSession
+          key={`${session.agencyId}:${session.userId}`}
+          api={api}
+          agencyId={session.agencyId}
+          restored={restored}
+          onSignOut={expireSession}
+        >
+          {children}
+        </IdleSession>
+      ) : (
+        <Fragment key="signed-out">{children}</Fragment>
+      )}
     </DataContext.Provider>
   );
 }

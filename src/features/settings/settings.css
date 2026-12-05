@@ -40,3 +40,8 @@
   overflow: visible;
   text-overflow: clip;
 }
+
+.idle-timeout-form { display: grid; justify-items: start; gap: 8px; }
+.idle-timeout-form label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.idle-timeout-form input[type="number"] { width: 6rem; min-height: 44px; }
+#settings-session .settings-row :is(strong, small) { white-space: normal; }

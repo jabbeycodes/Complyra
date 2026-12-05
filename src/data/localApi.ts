@@ -1,3 +1,4 @@
+import { DEFAULT_IDLE_TIMEOUT_MINUTES, validIdleTimeout } from "../security/inactivity";
 import {
   canChangeHousePhoneClock,
   seesHousePhoneClock,
@@ -712,7 +713,7 @@ export interface ComplyraApi {
   ): Promise<import("./lifeEvents").LifeEventView>;
   getSession(): Promise<SessionUser | null>;
   signIn(input: LoginInput): Promise<SessionUser>;
-  signOut(): Promise<void>;
+  signOut(scope?: "local" | "global"): Promise<void>;
   // MESSAGING — staff-to-staff internal messaging (participants only;
   // auditors have no access — see src/data/messaging.ts).
   listMessageThreads(): Promise<import("./messaging").MessageThreadView[]>;
@@ -734,7 +735,7 @@ export interface ComplyraApi {
   getMessageUnreadTotal(): Promise<number>;
   getSession(): Promise<SessionUser | null>;
   signIn(input: LoginInput): Promise<SessionUser>;
-  signOut(): Promise<void>;
+  signOut(scope?: "local" | "global"): Promise<void>;
   /**
    * The signed-in person deletes their own account (Apple 5.1.1(v)): signed
    * out, sign-in removed, memberships end, contact details and saved
@@ -756,6 +757,9 @@ export interface ComplyraApi {
   /** Operator only: every agency, any status (for the Rules console). */
   listAgencies(): Promise<PendingAgency[]>;
   updateAgencyIdentity(identity: AgencyIdentity): Promise<void>;
+  getIdleTimeout(agencyId: string): Promise<number | null>;
+  setIdleTimeout(agencyId: string, minutes: number | null): Promise<void>;
+  onAuthLoss?(onLoss: () => void): () => void;
   setAgencyStatus(agencyId: string, status: AgencyStatus): Promise<void>;
   loadWorkspace(session: SessionUser): Promise<WorkspaceView>;
   createRequirementDraft(input: {
@@ -5272,6 +5276,25 @@ export class LocalApi implements ComplyraApi {
         provisionedBy: row.provisionedBy ?? "self",
         status: row.status,
       }));
+  }
+
+  async getIdleTimeout(agencyId: string) {
+    const session = assertSession(this.store);
+    if (session.agencyId !== agencyId) throw new Error("Agency not found.");
+    const minutes = this.store.db.agencies.find((row) => row.id === agencyId)?.idleTimeoutMinutes;
+    return minutes === undefined || !validIdleTimeout(minutes) ? DEFAULT_IDLE_TIMEOUT_MINUTES : minutes;
+  }
+
+  async setIdleTimeout(agencyId: string, minutes: number | null) {
+    const session = assertSession(this.store);
+    if (session.agencyId !== agencyId || session.roleKey !== "administrator") {
+      throw new Error("Only an agency administrator can change the idle timeout.");
+    }
+    if (!validIdleTimeout(minutes)) throw new Error("Enter a valid idle timeout.");
+    const agency = this.store.db.agencies.find((row) => row.id === agencyId);
+    if (!agency) throw new Error("Agency not found.");
+    agency.idleTimeoutMinutes = minutes;
+    await persistMeta(this.store);
   }
 
   async updateAgencyIdentity(identity: AgencyIdentity) {

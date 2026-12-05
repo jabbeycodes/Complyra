@@ -9,11 +9,11 @@ const session = (roleKey: RoleKey, siteId: string | null = null) =>
 const ids = (s: SessionUser) => settingsSections(s).map((x) => x.id);
 
 test("an administrator sees every agency section, then home and personal", () => {
-  assert.deepEqual(ids(session("administrator")), ["organization", "access", "compliance", "rules", "hr", "signatures", "homes", "personal"]);
+  assert.deepEqual(ids(session("administrator")), ["organization", "session", "access", "compliance", "rules", "hr", "signatures", "homes", "personal"]);
 });
 
-test("a DSP is not shown agency controls they cannot use", () => {
-  assert.deepEqual(ids(session("dsp")), ["organization", "compliance", "signatures", "personal"]);
+test("a DSP can see session policy alongside their available agency sections", () => {
+  assert.deepEqual(ids(session("dsp")), ["organization", "session", "compliance", "signatures", "personal"]);
 });
 
 test("each section says whose setting it is", () => {

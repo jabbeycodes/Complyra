@@ -1,148 +1,134 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Modal } from "../components";
-import { isNativeApp } from "../mobile/native";
-import { LAST_ACTIVITY_KEY } from "../mobile/nativeShell";
-import {
-  INACTIVITY_TIMEOUT_MS,
-  INACTIVITY_WARNING_MS,
-  inactivityPhase,
-  logoffCountdownSeconds,
-  type InactivityPhase,
-} from "./inactivity";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { inactivityPhase, logoffCountdownSeconds } from "./inactivity";
+import "./inactivity.css";
 
-/**
- * HIPAA §164.312(a)(2)(iii) — automatic logoff after 15 minutes of
- * inactivity.
- *
- * Wraps the authenticated workspace. Mouse (clicks and throttled pointer
- * movement), keyboard, touch, and scroll activity reset the clock. During
- * the final 60 seconds a warning modal counts down; "Stay signed in"
- * resets the clock, "Sign out now" (or the countdown reaching zero) ends
- * the session via onSignOut.
- */
 export default function InactivityGuard({
+  minutes,
+  initialActivity,
+  onActivity,
   onSignOut,
   children,
 }: {
+  minutes: number | null;
+  initialActivity: number;
+  onActivity: (time: number) => void;
   onSignOut: () => void;
-  children: React.ReactNode;
+  children: ReactNode;
 }) {
-  const lastActivityRef = useRef<number>(Date.now());
-  const signedOutRef = useRef(false);
-  const [phase, setPhase] = useState<InactivityPhase>("active");
-  const [countdown, setCountdown] = useState(
-    Math.ceil(INACTIVITY_WARNING_MS / 1000),
-  );
+  const lastActivity = useRef(initialActivity);
+  const signedOut = useRef(false);
+  const warning = useRef<HTMLDialogElement>(null);
+  const stayButton = useRef<HTMLButtonElement>(null);
+  const [countdown, setCountdown] = useState(0);
+  const timeoutMs = minutes === null ? null : minutes * 60_000;
+  const expired = timeoutMs !== null &&
+    inactivityPhase(lastActivity.current, Date.now(), timeoutMs) === "expired";
 
-  const expire = useCallback(() => {
-    if (signedOutRef.current) return;
-    signedOutRef.current = true;
+  function expire() {
+    if (signedOut.current) return;
+    signedOut.current = true;
     onSignOut();
-  }, [onSignOut]);
+  }
 
-  // In the phone app a sleeping phone pauses the timer below, so activity
-  // must not restart a clock that already ran out. The website keeps its
-  // timer-only behaviour.
-  const touch = useCallback(() => {
-    const now = Date.now();
-    if (isNativeApp() && inactivityPhase(lastActivityRef.current, now) === "expired") {
-      expire();
-      return;
-    }
-    lastActivityRef.current = now;
-    setPhase((p) => (p === "active" ? p : "active"));
-  }, [expire]);
+  function registerActivity() {
+    lastActivity.current = Date.now();
+    onActivity(lastActivity.current);
+    setCountdown(0);
+  }
 
-  // Pointer movement fires constantly; throttle it so the clock resets on
-  // real mouse activity without churning on every pixel.
-  const lastMoveRef = useRef(0);
-  const touchMove = useCallback(() => {
-    const now = Date.now();
-    if (now - lastMoveRef.current < 2000) return;
-    lastMoveRef.current = now;
-    touch();
-  }, [touch]);
-
-  useEffect(() => {
-    const events: Array<keyof WindowEventMap> = [
-      "mousedown",
-      "keydown",
-      "touchstart",
-      "scroll",
-    ];
-    for (const name of events) {
-      window.addEventListener(name, touch, { passive: true, capture: true });
-    }
-    window.addEventListener("mousemove", touchMove, {
-      passive: true,
-      capture: true,
-    });
-    const tick = window.setInterval(() => {
+  useLayoutEffect(() => {
+    function checkDeadline(showCountdown = true): boolean {
+      if (signedOut.current) return true;
       const now = Date.now();
-      const next = inactivityPhase(lastActivityRef.current, now);
-      if (next === "expired") {
+      if (timeoutMs === null) {
+        if (showCountdown) setCountdown(0);
+        return false;
+      }
+      const phase = inactivityPhase(lastActivity.current, now, timeoutMs);
+      if (phase === "expired") {
         expire();
+        return true;
+      }
+      if (showCountdown) {
+        setCountdown(phase === "warning" ? logoffCountdownSeconds(lastActivity.current, now, timeoutMs) : 0);
+      }
+      return false;
+    }
+
+    function interact(event: Event) {
+      // Script-driven events, focus changes and scrolling a record into view
+      // cannot keep a signed-in session alive.
+      if (!event.isTrusted) return;
+      if (checkDeadline(false)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
         return;
       }
-      if (isNativeApp()) {
-        window.localStorage.setItem(LAST_ACTIVITY_KEY, String(lastActivityRef.current));
-      }
-      setPhase(next);
-      if (next === "warning") {
-        setCountdown(logoffCountdownSeconds(lastActivityRef.current, now));
-      }
-    }, 1000);
+      // Interaction with the prompt itself must leave both buttons usable.
+      if (event.target instanceof Node && warning.current?.contains(event.target)) return;
+      registerActivity();
+    }
+
+    const events = ["pointerdown", "pointermove", "keydown", "touchstart", "wheel", "click"] as const;
+    for (const event of events) window.addEventListener(event, interact, { capture: true, passive: false });
+    const checkOnResume = () => { checkDeadline(); };
+    document.addEventListener("visibilitychange", checkOnResume);
+    window.addEventListener("pageshow", checkOnResume);
+    const timer = timeoutMs === null ? undefined : window.setInterval(checkDeadline, 1000);
+    if (!checkDeadline()) onActivity(lastActivity.current);
     return () => {
-      window.clearInterval(tick);
-      for (const name of events) {
-        window.removeEventListener(name, touch, true);
-      }
-      window.removeEventListener("mousemove", touchMove, true);
+      for (const event of events) window.removeEventListener(event, interact, true);
+      document.removeEventListener("visibilitychange", checkOnResume);
+      window.removeEventListener("pageshow", checkOnResume);
+      window.clearInterval(timer);
     };
-  }, [expire, touch, touchMove]);
+  }, [timeoutMs, onActivity, onSignOut]);
 
-  const staySignedIn = useCallback(() => {
-    lastActivityRef.current = Date.now();
-    setPhase("active");
-  }, []);
+  const showWarning = timeoutMs !== null && countdown > 0 && !expired;
+  useLayoutEffect(() => {
+    if (!showWarning || !warning.current || warning.current.open) return;
+    warning.current.showModal();
+    stayButton.current?.focus();
+  }, [showWarning]);
 
-  const signOutNow = useCallback(() => {
-    expire();
-  }, [expire]);
+  if (expired || signedOut.current) return null;
 
   return (
     <>
       {children}
-      {phase !== "active" && (
-        <Modal title="Still there?" onClose={staySignedIn}>
-          <div className="reauth-body">
-            <p className="muted">
-              You’ll be signed out for inactivity in{" "}
-              <strong aria-live="polite">{countdown} seconds</strong> to protect
-              the records on this device.
+      {showWarning && (
+        <dialog
+          ref={warning}
+          className="modal idle-warning"
+          aria-labelledby="idle-warning-title"
+          aria-describedby="idle-warning-description"
+          onCancel={(event) => event.preventDefault()}
+        >
+          <div className="modal-head">
+            <h2 id="idle-warning-title">You’ll be signed out soon</h2>
+          </div>
+          <div className="modal-body">
+            <p id="idle-warning-description">
+              This session will end in <strong>{countdown} seconds</strong> to protect the records on this device.
             </p>
             <div className="modal-actions">
+              <button type="button" className="button" onClick={expire}>Sign out now</button>
               <button
+                ref={stayButton}
                 type="button"
-                className="button reauth-button"
-                onClick={signOutNow}
-              >
-                Sign out now
-              </button>
-              <button
-                type="button"
-                className="button primary reauth-button"
-                onClick={staySignedIn}
-                autoFocus
+                className="button primary"
+                onClick={(event) => {
+                  if (!event.isTrusted) return;
+                  warning.current?.close();
+                  registerActivity();
+                }}
               >
                 Stay signed in
               </button>
             </div>
           </div>
-        </Modal>
+        </dialog>
       )}
     </>
   );
 }
-
-export { INACTIVITY_TIMEOUT_MS };
