@@ -13,7 +13,11 @@
  *    flags — the bowel tracking log), urination, and emesis.
  *  - Vitals: temperature, blood pressure, pulse, respirations, oxygen
  *    saturation, weight, height.
- *  - Seizures: date/time, duration, type/description, triggers, state after.
+ *  - Weight: a weigh-in of its own (weight, time, how it was taken), so a
+ *    weight trend does not have to ride a full vitals check.
+ *  - Seizures: a seizure (date/time, duration, type/description, triggers,
+ *    state after) or a "no seizure activity" observation — the same
+ *    entry-type model as intake (meal/fluid) and elimination.
  *  - Menses: start/end dates, flow, symptoms.
  *  - Skin monitoring: body location, observation, size, follow-up date.
  *  - Blood glucose: reading, time, meal context, symptoms.
@@ -39,6 +43,7 @@ export const HEALTH_TRACK_KINDS = [
   "intake",
   "elimination",
   "vitals",
+  "weight",
   "seizure",
   "menses",
   "skin",
@@ -55,6 +60,7 @@ export const HEALTH_TRACK_KIND_LABELS: Record<HealthTrackKind, string> = {
   intake: "Intake — meals & fluids",
   elimination: "Elimination",
   vitals: "Vitals",
+  weight: "Weight",
   seizure: "Seizures",
   menses: "Menses",
   skin: "Skin monitoring",
@@ -88,6 +94,14 @@ export type EliminationAmount = (typeof ELIMINATION_AMOUNTS)[number];
 
 export const CONTINENCE_STATES = ["Continent", "Incontinent"] as const;
 export type ContinenceState = (typeof CONTINENCE_STATES)[number];
+
+/**
+ * A seizure-log entry is a seizure, or an observation that no seizure
+ * activity was seen (a shift or overnight check). Rows written before the
+ * entry type existed carry none and read as seizures.
+ */
+export const SEIZURE_ENTRY_TYPES = ["seizure", "no activity"] as const;
+export type SeizureEntryType = (typeof SEIZURE_ENTRY_TYPES)[number];
 
 export const MENSES_FLOWS = ["Light", "Moderate", "Heavy"] as const;
 export type MensesFlow = (typeof MENSES_FLOWS)[number];
@@ -215,7 +229,15 @@ export interface VitalsDetails {
   heightIn: string;
 }
 
+export interface WeightDetails {
+  timeOfDay: string;
+  weightLb: string;
+  /** How the weight was taken (e.g. standing scale, wheelchair scale). */
+  method: string;
+}
+
 export interface SeizureDetails {
+  entryType: SeizureEntryType | "";
   timeOfDay: string;
   seizureType: string;
   durationMinutes: string;
@@ -307,6 +329,22 @@ export function canCorrectHealthTrackEntry(roleKey: string | null | undefined): 
   );
 }
 
+/**
+ * Who may edit a health entry in place (the shift-note edit rule, with the
+ * health oversight roles): the author always; a house manager, program
+ * manager, nurse, or administrator for any entry at a home in their
+ * access scope (scope itself is enforced by the API layer and RLS). An
+ * edit keeps the replaced version in the entry's history.
+ */
+export function canEditHealthTrackEntry(
+  roleKey: string | null | undefined,
+  sessionUserId: string | null | undefined,
+  entry: Pick<HealthTrackEntry, "recordedByUserId">,
+): boolean {
+  if (sessionUserId && entry.recordedByUserId === sessionUserId) return true;
+  return canCorrectHealthTrackEntry(roleKey);
+}
+
 /** Read access rides the chart gates; auditors see everything, read-only. */
 export function canViewHealthTrack(session: SessionUser | null): boolean {
   if (!session) return false;
@@ -337,6 +375,13 @@ export function eliminationEntryType(
   return (ELIMINATION_TYPES as readonly string[]).includes(details.entryType)
     ? (details.entryType as EliminationType)
     : "bowel";
+}
+
+/** A seizure-log entry defaults to a seizure (rows from before the type). */
+export function seizureEntryType(
+  details: Record<string, string>,
+): SeizureEntryType {
+  return details.entryType === "no activity" ? "no activity" : "seizure";
 }
 
 export function healthTrackTitle(
@@ -411,7 +456,14 @@ export function healthTrackTitle(
       }
       return parts.length ? parts.join(" · ") : "Vitals check";
     }
+    case "weight": {
+      const weight = details.weightLb?.trim();
+      return weight ? `Weight ${weight} lb` : "Weight check";
+    }
     case "seizure": {
+      if (seizureEntryType(details) === "no activity") {
+        return "No seizure activity observed";
+      }
       const type = details.seizureType?.trim() || "Seizure";
       const minutes = details.durationMinutes?.trim();
       return minutes ? `${type} — ${minutes} min` : type;
@@ -574,12 +626,25 @@ export function validateHealthTrackDraft(draft: HealthTrackEntryDraft): string[]
     badNumber(d.weightLb, "Weight", 30, 1500);
     badNumber(d.heightIn, "Height", 24, 96);
   }
+  if (draft.kind === "weight") {
+    badTime(d.timeOfDay);
+    if (!d.weightLb?.trim()) errors.push("Enter the weight.");
+    badNumber(d.weightLb, "Weight", 30, 1500);
+  }
   if (draft.kind === "seizure") {
-    if (!d.seizureType?.trim()) {
-      errors.push("Describe the seizure type.");
+    if (
+      d.entryType &&
+      !(SEIZURE_ENTRY_TYPES as readonly string[]).includes(d.entryType)
+    ) {
+      errors.push("Choose whether this was a seizure or no seizure activity.");
+    }
+    if (seizureEntryType(d) === "seizure") {
+      if (!d.seizureType?.trim()) {
+        errors.push("Describe the seizure type.");
+      }
+      badNumber(d.durationMinutes, "Duration", 0, 1440);
     }
     badTime(d.timeOfDay);
-    badNumber(d.durationMinutes, "Duration", 0, 1440);
   }
   if (draft.kind === "menses") {
     if (d.flow && !(MENSES_FLOWS as readonly string[]).includes(d.flow)) {
@@ -710,7 +775,7 @@ export function isRefusedMeal(details: Record<string, string>): boolean {
 /**
  * Whether recording this entry should alert the responsible managers right
  * away: a staff abnormal flag on any kind, a confirmed infection, every
- * seizure, a refused meal, blood in the stool, out-of-range vitals or
+ * seizure (not a "no seizure activity" observation), a refused meal, blood in the stool, out-of-range vitals or
  * glucose, and skin breakdown or a skin area getting worse.
  * (Time-based alerts — immunization overdue, very-low daily fluid intake —
  * are handled by the sweeps in the API layer.)
@@ -726,7 +791,7 @@ export function healthEntryNeedsAlert(entry: {
     case "infection":
       return d.confirmedPositive === "yes";
     case "seizure":
-      return true;
+      return seizureEntryType(d) === "seizure";
     case "intake":
       return isRefusedMeal(d);
     case "elimination":

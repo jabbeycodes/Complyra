@@ -581,3 +581,160 @@ test("health api: a correction needs a rationale and preserves the original", as
     "Result value verified against the lab portal.",
   );
 });
+
+// ───────────────────────────── X8 ─────────────────────────────
+
+test("X8: a weight entry is recorded and listed under its own tracker", async () => {
+  const store = makeStore();
+  const api = new LocalApi(store);
+  const dsp = await api.signIn(login(DEMO_DSP_USERNAME));
+  const person = personAtHmSite(store, dsp.siteId);
+  const weight = await api.addHealthTrackEntry(person.id, {
+    kind: "weight",
+    occurredOn: "2026-10-26",
+    details: { weightLb: "151.2", timeOfDay: "07:10", method: "Standing scale" },
+  });
+  assert.equal(weight.kind, "weight");
+  assert.equal(weight.title, "Weight 151.2 lb");
+  const listed = await api.listHealthTrackEntries({ individualId: person.id, kind: "weight" });
+  assert.deepEqual(listed.map((e) => e.id), [weight.id]);
+  assert.equal(listed[0].details.method, "Standing scale");
+  const vitals = await api.listHealthTrackEntries({ individualId: person.id, kind: "vitals" });
+  assert.ok(!vitals.some((e) => e.id === weight.id), "weight is not filed under vitals");
+});
+
+test("X8: a no-seizure-activity check is recorded without alerting", async () => {
+  const store = makeStore();
+  const api = new LocalApi(store);
+  const dsp = await api.signIn(login(DEMO_DSP_USERNAME));
+  const person = personAtHmSite(store, dsp.siteId);
+  const check = await api.addHealthTrackEntry(person.id, {
+    kind: "seizure",
+    occurredOn: "2026-10-26",
+    details: { entryType: "no activity", timeOfDay: "22:00" },
+  });
+  assert.equal(check.title, "No seizure activity observed");
+  assert.equal(
+    store.db.notifications.filter((n) =>
+      n.dedupeKey.startsWith(`incident.followup:health:${check.id}:`),
+    ).length,
+    0,
+  );
+});
+
+test("X8: the author edits their own health entry; the prior version is kept", async () => {
+  const store = makeStore();
+  const api = new LocalApi(store);
+  const dsp = await api.signIn(login(DEMO_DSP_USERNAME));
+  const person = personAtHmSite(store, dsp.siteId);
+  const vitals = await api.addHealthTrackEntry(person.id, {
+    kind: "vitals",
+    occurredOn: "2026-10-26",
+    details: { pulse: "72", respirations: "16" },
+    note: "Morning check",
+  });
+
+  const edited = await api.updateHealthTrackEntry(vitals.id, {
+    kind: "vitals",
+    occurredOn: "2026-10-26",
+    details: { pulse: "74", respirations: "16", weightLb: "150" },
+    note: "Morning check",
+  });
+  assert.equal(edited.id, vitals.id);
+  assert.equal(edited.details.pulse, "74");
+  assert.equal(edited.details.weightLb, "150");
+  assert.equal(edited.recordedByUserId, vitals.recordedByUserId);
+  assert.equal(edited.createdAt, vitals.createdAt);
+
+  const listed = await api.listHealthTrackEntries({ individualId: person.id, kind: "vitals" });
+  assert.equal(listed.find((e) => e.id === vitals.id)?.details.pulse, "74");
+
+  // Audit trail: the replaced version is preserved, marked as an edit
+  // (not a correction), with who changed it.
+  const history = store.db.healthTrackEntryHistory.filter((row) => row.entryId === vitals.id);
+  assert.equal(history.length, 1);
+  assert.equal(history[0].details.pulse, "72");
+  assert.equal(history[0].isCorrection, false);
+  assert.equal(history[0].correctionRationale, null);
+  assert.equal(history[0].replacedByUserId, dsp.userId);
+
+  // A no-change edit and a kind change are refused.
+  await assert.rejects(
+    () =>
+      api.updateHealthTrackEntry(vitals.id, {
+        kind: "vitals",
+        occurredOn: "2026-10-26",
+        details: { pulse: "74", respirations: "16", weightLb: "150" },
+        note: "Morning check",
+      }),
+    /does not change the record/,
+  );
+  await assert.rejects(
+    () =>
+      api.updateHealthTrackEntry(vitals.id, {
+        kind: "weight",
+        occurredOn: "2026-10-26",
+        details: { weightLb: "150" },
+      }),
+    /cannot be moved to another tracker/,
+  );
+  // Validation still applies on an edit.
+  await assert.rejects(
+    () =>
+      api.updateHealthTrackEntry(vitals.id, {
+        kind: "vitals",
+        occurredOn: "2026-10-26",
+        details: { pulse: "900" },
+      }),
+    /Pulse must be between/,
+  );
+});
+
+test("X8: edit scope — a DSP cannot edit another's entry; a manager role can", async () => {
+  const store = makeStore();
+  const api = new LocalApi(store);
+  const dspSession = await api.signIn(login(DEMO_DSP_USERNAME));
+  const person = personAtHmSite(store, dspSession.siteId);
+  await api.signOut();
+  await api.signIn(login(DEMO_ADMIN_USERNAME));
+  const sleep = await api.addHealthTrackEntry(person.id, {
+    kind: "sleep",
+    occurredOn: "2026-10-26",
+    details: { hoursSlept: "7", quality: "Good" },
+  });
+  await api.signOut();
+
+  const dsp = await api.signIn(login(DEMO_DSP_USERNAME));
+  assert.notEqual(dsp.userId, sleep.recordedByUserId);
+  await assert.rejects(
+    () =>
+      api.updateHealthTrackEntry(sleep.id, {
+        kind: "sleep",
+        occurredOn: "2026-10-26",
+        details: { hoursSlept: "5", quality: "Poor" },
+      }),
+    /only edit health records you recorded/,
+  );
+
+  // A DSP-authored entry: an administrator may edit it, and an alert
+  // fires when the edit makes the entry clinically significant.
+  const seizure = await api.addHealthTrackEntry(person.id, {
+    kind: "seizure",
+    occurredOn: "2026-10-26",
+    details: { entryType: "no activity" },
+  });
+  await api.signOut();
+  await api.signIn(login(DEMO_ADMIN_USERNAME));
+  const edited = await api.updateHealthTrackEntry(seizure.id, {
+    kind: "seizure",
+    occurredOn: "2026-10-26",
+    details: { entryType: "seizure", seizureType: "Absence", durationMinutes: "1" },
+  });
+  assert.equal(edited.title, "Absence — 1 min");
+  assert.ok(
+    store.db.notifications.some((n) =>
+      n.dedupeKey.startsWith(`incident.followup:health:${seizure.id}:`),
+    ),
+    "the edited-in seizure alerts managers",
+  );
+});

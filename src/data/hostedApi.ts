@@ -481,6 +481,7 @@ import {
 import {
   buildHealthTrackRow,
   canCorrectHealthTrackEntry,
+  canEditHealthTrackEntry,
   canRecordHealthEntry,
   canViewHealthTrack,
   healthAlertTargets,
@@ -12196,6 +12197,79 @@ export class HostedApi implements ComplyraApi {
       .delete()
       .eq("id", id);
     throwIf(deleteError, "Could not delete the health record.");
+  }
+
+  async updateHealthTrackEntry(
+    id: string,
+    draft: HealthTrackEntryDraft,
+  ): Promise<HealthTrackEntry> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "health.record");
+    const { data, error } = await this.client
+      .from("health_track_entries")
+      .select("*")
+      .eq("id", id)
+      .maybeSingle();
+    throwIf(error, "Could not load the health record.");
+    if (!data || (data as Record<string, unknown>).agency_id !== session.agencyId) {
+      throw new Error("Health record not found.");
+    }
+    const existing = healthTrackEntryFromRow(data as Record<string, unknown>);
+    if (!canEditHealthTrackEntry(session.roleKey, session.userId, existing)) {
+      throw new Error("You can only edit health records you recorded.");
+    }
+    if (draft.kind !== existing.kind) {
+      throw new Error("An entry cannot be moved to another tracker.");
+    }
+    // Same home scope as recording; a cross-home change is a correction.
+    await this.assertBehaviorIndividual(session, existing.individualId);
+    const errors = validateHealthTrackDraft(draft);
+    if (errors.length > 0) throw new Error(errors[0]);
+    const row = buildHealthTrackRow({
+      agencyId: existing.agencyId,
+      individualId: existing.individualId,
+      recordedByUserId: existing.recordedByUserId,
+      draft: { ...draft, kind: existing.kind },
+    });
+    const patch = {
+      occurred_on: row.occurred_on,
+      title: row.title,
+      details: row.details,
+      flagged_abnormal: row.flagged_abnormal,
+      note: row.note,
+    };
+    if (
+      patch.occurred_on === existing.occurredOn &&
+      patch.title === existing.title &&
+      JSON.stringify(patch.details) === JSON.stringify(existing.details) &&
+      patch.flagged_abnormal === existing.flaggedAbnormal &&
+      patch.note === existing.note
+    ) {
+      throw new Error("The edit does not change the record.");
+    }
+    // In-place UPDATE of the clinical columns only. RLS
+    // (health_track_entries_update + the home-scope restrictive policy)
+    // allows the author with health.record or a manager/nurse role, the
+    // ownership guard keeps author/Individual/agency fixed, and the
+    // keep-history trigger (20261027202000) preserves the replaced
+    // version with who changed it — the audit trail for an edit.
+    const { data: updated, error: updateError } = await this.client
+      .from("health_track_entries")
+      .update(patch)
+      .eq("id", id)
+      .eq("agency_id", session.agencyId)
+      .select("*")
+      .maybeSingle();
+    throwIf(updateError, "Could not save the change.");
+    if (!updated) {
+      throw new Error("You can only edit health records you recorded.");
+    }
+    const entry = healthTrackEntryFromRow(updated as Record<string, unknown>);
+    if (healthEntryNeedsAlert(entry)) await this.emitHealthAlert(session, entry);
+    if (entry.kind === "intake") {
+      await this.emitLowFluidAlerts(session, entry.individualId);
+    }
+    return entry;
   }
 
   async correctHealthTrackEntry(
