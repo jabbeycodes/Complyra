@@ -51,7 +51,10 @@ grant execute on function private.employment_session_valid() to authenticated;
 create function public.enforce_employment_session() returns void
 language plpgsql set search_path = '' as $$
 begin
-  if current_user = 'authenticated' and not private.employment_session_valid() then
+  if current_user <> 'authenticated' then
+    return;
+  end if;
+  if not private.employment_session_valid() then
     raise exception 'This session was revoked. Sign in again.' using errcode = '42501';
   end if;
 end;
