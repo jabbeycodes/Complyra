@@ -147,6 +147,11 @@ export interface RequirementRecord {
   completedAt?: string;
 }
 
+export interface PcspAcknowledgmentApproval {
+  approvedBy: string | null;
+  approvedAt: string;
+}
+
 export interface AcknowledgmentPacket {
   id: string;
   agencyId: string;
