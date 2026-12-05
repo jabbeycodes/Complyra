@@ -3,7 +3,8 @@ import "./coverage.css";
 import { can } from "../../data/status";
 import { useData } from "../../data/DataProvider";
 import { createHrStore, type HrShiftInput } from "../../data/hrStore";
-import type { HrShift } from "../../data/hr";
+import { hrShiftSpanProblem, type HrShift } from "../../data/hr";
+import { shiftFormFromSpan, shiftSpanFromForm } from "../../data/shiftForm";
 import { createOpenShiftStore } from "../../data/openShiftStore";
 import type { HrOpenShift } from "../../data/openShifts";
 import { useOperatingRules, useOvertimeLines } from "../employeeHub/useOvertimeLines";
@@ -12,6 +13,7 @@ import {
   checkAssignment,
   formatHours,
   overrideNote,
+  shiftNotesForDisplay,
   planBulkRows,
   weekHoursSummary,
   workWeekStart,
@@ -33,11 +35,11 @@ import {
 } from "../../data/shiftAccountability";
 import {
   chicagoShiftInstants,
-  chicagoWallClock,
   coverageQueryWindow,
   currentWeekStart,
   dayHeading,
   shiftTouchesDate,
+  shiftTimeOnDate,
   weekDates,
 } from "./coverageWeek";
 
@@ -182,6 +184,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
     draftPerson?.roleKey ?? null,
   );
   const loadTicket = useRef(0);
+  const savingDraft = useRef(false);
 
   async function loadWeek(start: string) {
     if (!session || !siteId) return;
@@ -196,23 +199,20 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       readOnly: session.roleKey === "auditor",
       canPostAgencyWide: false,
     });
-    const [rows, openings] = await Promise.all([
-      store.listShifts(range.fromIso, range.toIso, siteId),
-      posted.listOpenShifts(),
-    ]);
-    const dates = weekDates(start);
-    if (ticket !== loadTicket.current) return;
-    setShifts(rows.filter((row) => row.status !== "cancelled"));
     // A week either side covers a Monday work week and overnights.
     const wide = {
       fromIso: coverageQueryWindow(addWeek(start, -1)).fromIso,
       toIso: coverageQueryWindow(addWeek(start, 1)).toIso,
     };
-    const [everyHouse, leave] = await Promise.all([
+    const [rows, openings, everyHouse, leave] = await Promise.all([
+      store.listShifts(range.fromIso, range.toIso, siteId),
+      posted.listOpenShifts(),
       store.listShifts(wide.fromIso, wide.toIso).catch(() => null),
       store.listTimeOffRequests({}).catch(() => null),
     ]);
     if (ticket !== loadTicket.current) return;
+    const dates = weekDates(start);
+    setShifts(rows.filter((row) => row.status !== "cancelled"));
     const siteNameOf = (id: string | null) => workspace?.sites.find((row) => row.id === id)?.name;
     setAgencyShifts(
       everyHouse
@@ -283,7 +283,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
   const dates = weekDates(weekStart);
   const planShifts: PlanShift[] = [
     ...shifts
-      .filter((row) => row.staffId && dates.some((date) => shiftTouchesDate(row.startsAt, row.endsAt, date)))
+      .filter((row) => dates.some((date) => shiftTouchesDate(row.startsAt, row.endsAt, date)))
       .map((row) => ({
         id: row.id,
         staffId: row.staffId,
@@ -306,10 +306,9 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
     agencyShifts ??
     shifts.map((row) => ({ id: row.id, staffId: row.staffId, startsAt: row.startsAt, endsAt: row.endsAt, siteName: site?.name }));
   const nameOf = (id: string) => people.find((person) => person.id === id)?.name ?? "Staff";
-  const draftTimes = draft && draft.staffId && draft.staffId !== "__open__"
-    ? chicagoShiftInstants(draft.date, draft.start, draft.end)
-    : null;
-  const draftCheck = draft && draftTimes
+  const draftTimes = draft ? shiftSpanFromForm(draft.date, draft.start, draft.end) : null;
+  const draftSpanProblem = draftTimes ? hrShiftSpanProblem(draftTimes.startsAt, draftTimes.endsAt) : null;
+  const draftCheck = draft && draftTimes && draft.staffId && draft.staffId !== "__open__"
     ? checkAssignment({
         shiftId: draft.shiftId,
         staffId: draft.staffId,
@@ -344,29 +343,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
           unclearedStaffIds: unclearedIds,
         })
       : [],
-    shifts: shifts
-      .filter((row) => row.staffId && shiftTouchesDate(row.startsAt, row.endsAt, date))
-      .map((row) => {
-        const person = people.find((choice) => choice.id === row.staffId);
-        const start = chicagoWallClock(row.startsAt);
-        const end = chicagoWallClock(row.endsAt);
-        return {
-          id: row.id,
-          who: person?.name ?? "Staff",
-          when: `${start.hhmm} to ${end.hhmm}`,
-        };
-      }),
-    unassigned: shifts
-      .filter((row) => !row.staffId && shiftTouchesDate(row.startsAt, row.endsAt, date))
-      .map((row) => {
-        const start = chicagoWallClock(row.startsAt);
-        const end = chicagoWallClock(row.endsAt);
-        return {
-          id: row.id,
-          who: "Open shift",
-          when: `${start.hhmm} to ${end.hhmm}`,
-        };
-      }),
+    shifts: shifts.filter((row) => shiftTouchesDate(row.startsAt, row.endsAt, date)),
     openings: openShifts.filter(
       (row) => row.startsAt && row.endsAt && shiftTouchesDate(row.startsAt, row.endsAt, date),
     ),
@@ -377,21 +354,24 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
 
   function openDraft(date: string, shift?: HrShift) {
     const clock = facts ? shiftClockFromFacts(facts) : null;
-    const start = shift ? chicagoWallClock(shift.startsAt).hhmm : clock?.dayStart ?? "06:00";
-    const end = shift ? chicagoWallClock(shift.endsAt).hhmm : clock?.dayEnd ?? "14:00";
+    const span = shift
+      ? shiftFormFromSpan(shift.startsAt, shift.endsAt)
+      : { date, start: clock?.dayStart ?? "06:00", end: clock?.dayEnd ?? "14:00" };
     setDraft({
       shiftId: shift?.id ?? null,
-      date,
+      ...span,
       staffId: shift?.staffId ?? "",
-      start,
-      end,
       reason: "",
     });
     setError("");
   }
 
   async function saveDraft() {
-    if (!session || !siteId || !draft) return;
+    if (!session || !siteId || !draft || busy || savingDraft.current) return;
+    if (!draftTimes || draftSpanProblem) {
+      setError(draftSpanProblem ?? "Choose two different shift times.");
+      return;
+    }
     if (!draft.staffId) {
       setError("Choose who is working, or leave it open for a PRN.");
       return;
@@ -404,11 +384,12 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       setError("Add the reason before saving: it is kept with the shift.");
       return;
     }
+    savingDraft.current = true;
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const times = chicagoShiftInstants(draft.date, draft.start, draft.end);
+      const times = draftTimes;
       if (draft.staffId === "__open__") {
         if (draft.shiftId) throw new Error("Take this person off before posting the shift as open.");
         const posted = createOpenShiftStore({
@@ -448,11 +429,12 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         if (draft.shiftId) await store.updateShift(draft.shiftId, input);
         else await store.createShift(input);
       }
-      await loadWeek(weekStart);
       setDraft(null);
+      await loadWeek(weekStart).catch(() => setError("Shift saved. Could not reload this week's coverage."));
     } catch (err) {
       setError((err as Error).message || "Could not save the shift.");
     } finally {
+      savingDraft.current = false;
       setBusy(false);
     }
   }
@@ -716,7 +698,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                   ) : (
                     day.owed.map((line) => (
                       <p
-                        key={line.blockId}
+                        key={`${line.blockId}-${line.carryover}`}
                         className={`coverage-owed${
                           /Not covered|nobody assigned|still open|Open for a PRN/.test(line.text)
                             ? " is-gap"
@@ -730,27 +712,25 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                     ))
                   )}
                 </div>
-                {!day.summary && day.shifts.length === 0 && day.unassigned.length === 0 && day.openings.length === 0 && (
+                {!day.summary && day.shifts.length === 0 && day.openings.length === 0 && (
                   <p className="coverage-open-day">Open</p>
                 )}
-                {[...day.shifts, ...day.unassigned].map((shift) => {
-                  const row = shifts.find((item) => item.id === shift.id);
-                  const acc = accountability.get(shift.id);
-                  const override = row?.notes && /approved|override|time off/i.test(row.notes) ? row.notes : null;
+                {day.shifts.map((row) => {
+                  const acc = accountability.get(row.id);
+                  const notes = shiftNotesForDisplay(row.notes);
+                  const override = notes && /overtime reason|override|time off/i.test(notes) ? notes : null;
                   return (
-                    <div key={shift.id} className={`coverage-shift${row?.staffId ? "" : " is-open"}`}>
+                    <div key={row.id} className={`coverage-shift${row.staffId ? "" : " is-open"}`}>
                       <div className="coverage-shift-head">
-                        <strong>{shift.who}</strong>
-                        <span>{shift.when}</span>
+                        <strong>{row.staffId ? nameOf(row.staffId) : "Open shift"}</strong>
+                        <span>{shiftTimeOnDate(row.startsAt, row.endsAt, day.date)}</span>
                       </div>
                       {acc && <p className="coverage-accountability">{accountabilityLine(acc)}</p>}
                       {override && <p className="coverage-override">{override}</p>}
-                      {row && (
-                        <span className="coverage-shift-actions">
-                          <button type="button" className="text-button" onClick={() => openDraft(day.date, row)}>Change</button>
-                          <button type="button" className="text-button" onClick={() => void removeShift(row)}>Take off</button>
-                        </span>
-                      )}
+                      <span className="coverage-shift-actions">
+                        <button type="button" className="text-button" onClick={() => openDraft(day.date, row)}>Change</button>
+                        <button type="button" className="text-button" onClick={() => void removeShift(row)}>Take off</button>
+                      </span>
                     </div>
                   );
                 })}
@@ -760,7 +740,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                       <strong>Open for a PRN</strong>
                       <span>
                         {opening.startsAt && opening.endsAt
-                          ? `${chicagoWallClock(opening.startsAt).hhmm} to ${chicagoWallClock(opening.endsAt).hhmm}`
+                          ? shiftTimeOnDate(opening.startsAt, opening.endsAt, day.date)
                           : opening.title}
                       </span>
                     </div>
@@ -777,6 +757,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
             <Modal
               title={draft.shiftId ? "Change this shift" : `Add coverage, ${dayHeading(draft.date)}`}
               onClose={() => {
+                if (savingDraft.current) return;
                 setDraft(null);
                 setError("");
               }}
@@ -861,16 +842,16 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                     )}
                   </div>
                 )}
-                {error && <p className="form-error" role="alert">{error}</p>}
+                {(error || draftSpanProblem) && <p className="form-error" role="alert">{error || draftSpanProblem}</p>}
                 <div className="coverage-draft-actions">
                   <button
                     type="submit"
                     className="button primary"
-                    disabled={busy || Boolean(draftCheck && draftCheck.blockers.length > 0)}
+                    disabled={busy || !draftTimes || Boolean(draftSpanProblem) || Boolean(draftCheck && draftCheck.blockers.length > 0)}
                   >
                     Save coverage
                   </button>
-                  <button type="button" className="button" onClick={() => { setDraft(null); setError(""); }}>Cancel</button>
+                  <button type="button" className="button" disabled={busy} onClick={() => { setDraft(null); setError(""); }}>Cancel</button>
                 </div>
               </form>
             </Modal>

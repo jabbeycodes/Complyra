@@ -113,6 +113,8 @@ import {
 import { agencyFileSlug } from "../../domain";
 import { useOperatingRules, useOvertimeLines } from "./useOvertimeLines";
 import { shiftFormFromSpan, shiftSpanFromForm } from "../../data/shiftForm";
+import { addIsoDays, coverageQueryWindow, currentWeekStart, dayHeading, shiftTimeOnDate, shiftTouchesDate, weekDates } from "../coverage/coverageWeek";
+import { shiftNotesForDisplay } from "../coverage/scheduleChecks";
 import {
   paidLeaveHours,
   payPeriodPunchWindow,
@@ -229,15 +231,6 @@ function dayStamp(d: Date): string {
   const m = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
   return `${y}-${m}-${day}`;
-}
-
-/** Whole days of overlap between two inclusive "YYYY-MM-DD" ranges. */
-/** The agency work week runs Sunday through Saturday. */
-function startOfWeek(d: Date): Date {
-  const x = new Date(d);
-  x.setHours(0, 0, 0, 0);
-  x.setDate(x.getDate() - x.getDay());
-  return x;
 }
 
 function addDays(d: Date, n: number): Date {
@@ -921,23 +914,24 @@ function MyScheduleTab({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const weekStart = useMemo(() => addDays(startOfWeek(new Date()), weekOffset * 7), [weekOffset]);
-  const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
+  const weekStart = addIsoDays(currentWeekStart(), weekOffset * 7);
+  const days = useMemo(() => weekDates(weekStart), [weekStart]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError("");
-    const from = weekStart.toISOString();
-    const to = addDays(weekStart, 7).toISOString();
+    const { fromIso, toIso } = coverageQueryWindow(weekStart);
     store
-      .listShifts(from, to)
+      .listShifts(fromIso, toIso)
       .then((all) => {
         if (cancelled) return;
         // My shifts plus open shifts I could pick up.
         setShifts(
           all.filter(
-            (s) => s.status === "published" && (s.staffId === session.userId || s.staffId === null),
+            (s) => s.status === "published" &&
+              (s.staffId === session.userId || s.staffId === null) &&
+              days.some((date) => shiftTouchesDate(s.startsAt, s.endsAt, date)),
           ),
         );
         setLoading(false);
@@ -950,7 +944,7 @@ function MyScheduleTab({
     return () => {
       cancelled = true;
     };
-  }, [store, weekStart, session.userId]);
+  }, [store, weekStart, days, session.userId]);
 
   // Read-only recurring patterns for this staff member.
   const [patterns, setPatterns] = useState<HrStaffingPattern[]>([]);
@@ -975,7 +969,7 @@ function MyScheduleTab({
         <div>
           <h2>My Schedule</h2>
           <p className="hub-sub">
-            Week of {fmtDate(weekStart.toISOString())} — your shifts and open shifts.
+            Week of {fmtDate(weekStart)} — your shifts and open shifts.
           </p>
         </div>
         <div className="hub-row">
@@ -994,24 +988,23 @@ function MyScheduleTab({
       ) : shifts.length === 0 ? (
         <Empty title="No shifts this week" text="Nothing scheduled for you this week." mark="quiet" />
       ) : (
-        days.map((day) => {
-          const stamp = dayStamp(day);
-          const dayShifts = shifts.filter((s) => s.startsAt.slice(0, 10) === stamp);
+        days.map((stamp) => {
+          const dayShifts = shifts.filter((s) => shiftTouchesDate(s.startsAt, s.endsAt, stamp));
           if (!dayShifts.length) return null;
           return (
             <div className="hub-day-group" key={stamp}>
-              <h3>{day.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" })}</h3>
+              <h3>{dayHeading(stamp)}</h3>
               <ul className="hub-list">
                 {dayShifts.map((s) => (
                   <li className="hub-list-item" key={s.id}>
                     <div className="hub-item-main">
                       <span className="hub-item-title">
-                        {fmtTime(s.startsAt)} – {fmtTime(s.endsAt)} · {s.title}
+                        {shiftTimeOnDate(s.startsAt, s.endsAt, stamp)} · {s.title}
                       </span>
                       <span className="hub-item-sub">
                         {siteName(sites, s.siteId)}
                         {s.staffId === null ? " · Open shift" : ""}
-                        {s.notes ? ` · ${s.notes}` : ""}
+                        {s.notes ? ` · ${shiftNotesForDisplay(s.notes)}` : ""}
                       </span>
                     </div>
                     {s.staffId === null && <span className={statusClass("open")}>Open</span>}
@@ -3152,16 +3145,20 @@ function TeamScheduleTab({
   const assignee = staffList.find((s) => s.userId === form.staffId);
   const clearanceWarning = useAssigneeClearanceWarning(api, assignee?.userId ?? null, assignee?.roleKey ?? null);
 
-  const weekStart = useMemo(() => addDays(startOfWeek(new Date()), weekOffset * 7), [weekOffset]);
-  const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
+  const weekStart = addIsoDays(currentWeekStart(), weekOffset * 7);
+  const days = useMemo(() => weekDates(weekStart), [weekStart]);
+  const recurringWeekStart = useMemo(() => new Date(`${weekStart}T12:00:00`), [weekStart]);
 
   const load = () => {
     setLoading(true);
     setError("");
+    const { fromIso, toIso } = coverageQueryWindow(weekStart);
     store
-      .listShifts(weekStart.toISOString(), addDays(weekStart, 7).toISOString(), siteFilter || undefined)
-      .then((s) => {
-        setShifts(s);
+      .listShifts(fromIso, toIso, siteFilter || undefined)
+      .then((rows) => {
+        setShifts(rows.filter((shift) =>
+          shift.status !== "cancelled" && days.some((date) => shiftTouchesDate(shift.startsAt, shift.endsAt, date)),
+        ));
         setLoading(false);
       })
       .catch((err) => {
@@ -3170,7 +3167,7 @@ function TeamScheduleTab({
       });
   };
 
-  useEffect(load, [store, weekStart, siteFilter]);
+  useEffect(load, [store, weekStart, days, siteFilter]);
 
   // Recurring coverage comes from staffing patterns, shown alongside the
   // dated one-off shifts.
@@ -3191,7 +3188,7 @@ function TeamScheduleTab({
 
   const openCreate = () => {
     setEditing(null);
-    setForm({ title: "Shift", siteId: siteFilter, staffId: "", date: dayStamp(weekStart), start: "08:00", end: "16:00", notes: "", status: "published" });
+    setForm({ title: "Shift", siteId: siteFilter, staffId: "", date: weekStart, start: "08:00", end: "16:00", notes: "", status: "published" });
     setShowForm(true);
   };
 
@@ -3202,7 +3199,7 @@ function TeamScheduleTab({
       siteId: s.siteId ?? "",
       staffId: s.staffId ?? "",
       ...shiftFormFromSpan(s.startsAt, s.endsAt),
-      notes: s.notes ?? "",
+      notes: shiftNotesForDisplay(s.notes) ?? "",
       status: s.status,
     });
     setShowForm(true);
@@ -3273,7 +3270,7 @@ function TeamScheduleTab({
       <div className="hub-row">
         <div>
           <h2>Team Schedule</h2>
-          <p className="hub-sub">Week of {fmtDate(weekStart.toISOString())}. Create, assign, and publish shifts — including open shifts.</p>
+          <p className="hub-sub">Week of {fmtDate(weekStart)}. Create, assign, and publish shifts — including open shifts.</p>
         </div>
         <button className="hub-btn primary" onClick={openCreate}>
           <Plus size={18} /> Add shift
@@ -3307,7 +3304,7 @@ function TeamScheduleTab({
         The recurring plan (from staffing patterns) next to the one-off shifts
         below. Dated shifts remain the source of truth for actual coverage.
       </p>
-      <RecurringCoverageStrip patterns={patterns} staffList={staffList} weekStart={weekStart} />
+      <RecurringCoverageStrip patterns={patterns} staffList={staffList} weekStart={recurringWeekStart} />
       {showForm && (
         <div className="hub-inline-form" style={{ marginBottom: 20 }}>
           <h3>{editing ? "Edit shift" : "Add shift"}</h3>
@@ -3385,23 +3382,22 @@ function TeamScheduleTab({
       ) : shifts.length === 0 ? (
         <Empty title="No shifts this week" text="Add the first shift to get the week scheduled." mark="quiet" />
       ) : (
-        days.map((day) => {
-          const stamp = dayStamp(day);
-          const dayShifts = shifts.filter((s) => s.startsAt.slice(0, 10) === stamp);
+        days.map((stamp) => {
+          const dayShifts = shifts.filter((s) => shiftTouchesDate(s.startsAt, s.endsAt, stamp));
           if (!dayShifts.length) return null;
           return (
             <div className="hub-day-group" key={stamp}>
-              <h3>{day.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" })}</h3>
+              <h3>{dayHeading(stamp)}</h3>
               <ul className="hub-list">
                 {dayShifts.map((s) => (
                   <li className="hub-list-item" key={s.id}>
                     <div className="hub-item-main">
                       <span className="hub-item-title">
-                        {fmtTime(s.startsAt)} – {fmtTime(s.endsAt)} · {s.title}
+                        {shiftTimeOnDate(s.startsAt, s.endsAt, stamp)} · {s.title}
                       </span>
                       <span className="hub-item-sub">
                         {staffName(staffList, s.staffId)} · {siteName(sites, s.siteId)}
-                        {s.notes ? ` · ${s.notes}` : ""}
+                        {s.notes ? ` · ${shiftNotesForDisplay(s.notes)}` : ""}
                       </span>
                     </div>
                     <div className="hub-row">
