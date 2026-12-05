@@ -2456,63 +2456,23 @@ export class SupabaseHrStore implements HrStore {
     return (data ?? []).map(mapTimeOffEvent);
   }
 
-  /**
-   * Throws a user-facing error when a paid request would exceed the staff
-   * member's available balance: the accrual ledger balance minus the hours
-   * already pending. Unpaid requests skip the check; so does a leave type
-   * with no active accrual policy (nothing to check against).
-   */
-  private async assertTimeOffBalance(
-    kind: HrTimeOffRequest["kind"],
-    totalHours: number,
-    staffId: string,
-  ): Promise<void> {
-    if (!leaveTypeDebitsBalance(kind)) return;
-    const policies = await this.listAccrualPolicies();
-    const policy = policies.find((p) => p.leaveType === kind && p.active);
-    if (!policy) return;
-    const ledger = await this.listLedgerEntries(staffId, { leaveType: kind });
-    const balance = currentLeaveBalance(ledger, kind);
-    const mine = await this.listTimeOffRequests({ staffId });
-    const available = balance - pendingTimeOffHours(mine, staffId, kind);
-    const check = validateTimeOffBalance(totalHours, available, kind);
-    if (!check.ok) throw new Error(check.errors.join(" "));
-  }
-
   async createTimeOffRequest(input: HrTimeOffRequestInput): Promise<HrTimeOffRequest> {
     const problems = validateTimeOffRequest(input);
     if (problems.length > 0) throw new Error(problems.join(" "));
-    const totalHours = sumRequestDayHours(input.days);
-    await this.assertTimeOffBalance(input.kind, totalHours, this.userId);
     const siteId = input.siteId ?? (await this.ownSiteId());
     const { data, error } = await this.client
-      .from("hr_time_off_requests")
-      .insert({
-        agency_id: this.agencyId,
-        site_id: siteId,
-        staff_id: this.userId,
-        kind: input.kind,
-        starts_on: input.startsOn,
-        ends_on: input.endsOn,
-        status: "pending",
-        reason: input.reason,
-        total_hours: totalHours,
+      .rpc("submit_time_off_request", {
+        p_agency_id: this.agencyId,
+        p_site_id: siteId,
+        p_kind: input.kind,
+        p_starts_on: input.startsOn,
+        p_ends_on: input.endsOn,
+        p_reason: input.reason,
+        p_days: input.days.map((day) => ({ day_date: day.date, hours: day.hours })),
       })
-      .select()
       .single();
-    throwIf(error, "Could not create the time-off request");
-    const created = mapTimeOff(data as Record<string, unknown>, input.days);
-    const { error: dayError } = await this.client.from("hr_time_off_request_days").insert(
-      input.days.map((d) => ({
-        agency_id: this.agencyId,
-        request_id: created.id,
-        day_date: d.date,
-        hours: d.hours,
-      })),
-    );
-    throwIf(dayError, "Could not save the time-off days");
-    await this.appendTimeOffEvent(created, "submitted", null);
-    return (await this.fetchTimeOffRequest(created.id)) ?? created;
+    throwIf(error, "Could not submit the time-off request");
+    return mapTimeOff(data as Record<string, unknown>, input.days);
   }
 
   async decideTimeOffRequest(
@@ -6063,8 +6023,6 @@ class LocalHrStore implements HrStore {
     staffId: string,
   ): void {
     if (!leaveTypeDebitsBalance(kind)) return;
-    const policy = b.policies.find((p) => p.leaveType === kind && p.active);
-    if (!policy) return;
     const balance = currentLeaveBalance(b.ledger.filter((e) => e.staffId === staffId), kind);
     const pending = pendingTimeOffHours(
       b.timeOff.map((r) => this.normalizeLocalTimeOff(r)),
@@ -6110,6 +6068,23 @@ class LocalHrStore implements HrStore {
     if (problems.length > 0) throw new Error(problems.join(" "));
     return this.mutate((b) => {
       const totalHours = sumRequestDayHours(input.days);
+      const duplicate = b.timeOff.map((request) => this.normalizeLocalTimeOff(request)).find(
+        (request) =>
+          request.staffId === this.userId &&
+          request.kind === input.kind &&
+          (request.status === "pending" || request.status === "approved") &&
+          request.startsOn === input.startsOn &&
+          request.endsOn === input.endsOn &&
+          request.days.length === input.days.length &&
+          input.days.every((day) =>
+            request.days.some((existing) => existing.date === day.date && existing.hours === day.hours),
+          ),
+      );
+      if (duplicate) {
+        throw new Error(
+          `A matching ${duplicate.status} time-off request already exists for ${duplicate.startsOn} to ${duplicate.endsOn} (${totalHours}h, request ${duplicate.id}).`,
+        );
+      }
       this.assertTimeOffBalanceLocal(b, input.kind, totalHours, this.userId);
       const now = nowIso();
       const req: HrTimeOffRequest = {
