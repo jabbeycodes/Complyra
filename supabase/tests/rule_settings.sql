@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(18);
+select plan(26);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -74,6 +74,27 @@ select throws_ok($$select set_rule_value('a3000000-0000-0000-0000-000000000001',
   'P0001',null,'Changes cannot be backdated');
 select lives_ok($$select set_rule_value('a3000000-0000-0000-0000-000000000001','overtime.weekly_limit_hours',null,'Let the agency decide',null,now(),'agency')$$,
   'Operator unlocks a setting for the agency');
+
+-- ---------------- Reset to the platform default ----------------
+select lives_ok($$select set_rule_value(p_agency_id => 'a3000000-0000-0000-0000-000000000001'::uuid, p_key => 'overtime.weekly_limit_hours', p_value => null, p_reason => 'Back to the platform default', p_clear_value => true)$$,
+  'Operator resets a setting to the platform default');
+select is((select (value #>> '{}')::numeric from effective_rules('a3000000-0000-0000-0000-000000000001') where key='overtime.weekly_limit_hours'), 40::numeric,
+  'The reset restores the platform default');
+select is((select source from effective_rules('a3000000-0000-0000-0000-000000000001') where key='overtime.weekly_limit_hours'), 'default',
+  'The setting reports the default as its source after a reset');
+select is((select lock from effective_rules('a3000000-0000-0000-0000-000000000001') where key='overtime.weekly_limit_hours'), 'agency',
+  'The reset leaves the lock alone');
+select throws_ok($$select set_rule_value('a3000000-0000-0000-0000-000000000001','overtime.weekly_limit_hours','45','Both at once',null,now(),null,true)$$,
+  'P0001',null,'A reset cannot also set a value');
+select throws_ok($$select set_rule_value('a3000000-0000-0000-0000-000000000001','overtime.weekly_limit_hours',null,'No-op')$$,
+  'P0001','Nothing to change.','A change with no value, lock or reset is rejected');
+
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+select lives_ok($$update rule_definitions set platform_default = '50'::jsonb where key = 'overtime.weekly_limit_hours'$$,
+  'The platform default itself can move');
+select is((select (value #>> '{}')::numeric from effective_rules('a3000000-0000-0000-0000-000000000001') where key='overtime.weekly_limit_hours'), 50::numeric,
+  'After a reset, a later platform-default change becomes effective');
 
 select * from finish();
 rollback;
