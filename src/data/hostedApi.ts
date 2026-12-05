@@ -3419,6 +3419,7 @@ export class HostedApi implements ComplyraApi {
             ? String(membership.expires_on).slice(0, 10)
             : null,
           hiredOn: profile?.hiredOn ?? null,
+          active: profile?.active ?? true,
         };
       }),
       requirements: requirements.map((row) => {
@@ -16839,6 +16840,7 @@ function mapProfile(row: Record<string, unknown>) {
     jobTitle: (row.job_title as string) ?? "DSP",
     username: (row.username as string) ?? "",
     hiredOn: row.hired_on ? String(row.hired_on).slice(0, 10) : null,
+    active: row.active !== false,
   };
 }
 

@@ -44,6 +44,7 @@ import { formatDoseTime } from "./mar";
 
 /** The board's staff-choice shape; workspace staff rows satisfy it. */
 export interface SchedStaffChoice {
+  active?: boolean;
   id: string;
   name: string;
   role: string;
@@ -121,7 +122,7 @@ export function staffPicksForShift(input: {
 }): StaffPick[] {
   const span = shiftCentralDateSpan(input.shift.startsAt, input.shift.endsAt);
   return input.staff
-    .filter((person) => !person.expiresOn || person.expiresOn >= input.todayIso)
+    .filter((person) => person.active !== false && (!person.expiresOn || person.expiresOn >= input.todayIso))
     .filter(
       (person) =>
         !approvedTimeOffCovering(input.timeOff, person.id, span.from, span.to),

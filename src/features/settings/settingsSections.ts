@@ -1,10 +1,11 @@
 /** Which parts of Settings a person sees, and whose setting each one is. */
 import { hasPermission } from "../../data/permissions";
 import type { SessionUser } from "../../data/types";
+import { canManageEmployment } from "../newHireBinder/OffboardingPanel";
 import { settingsDiscoveryLinks } from "../settingsDiscoveryLinks";
 
 export type SettingsScope = "Whole agency" | "One home" | "Only you";
-export type SettingsSectionId = "organization" | "access" | "compliance" | "rules" | "hr" | "signatures" | "homes" | "personal";
+export type SettingsSectionId = "organization" | "access" | "compliance" | "rules" | "hr" | "offboarding" | "signatures" | "homes" | "personal";
 
 export interface SettingsSection {
   id: SettingsSectionId;
@@ -25,6 +26,7 @@ export function settingsSections(session: SessionUser): SettingsSection[] {
       section("rules", "Agency rules", "Documentation, medication, hours and reminders", "Whole agency")],
     [settingsDiscoveryLinks(session).some((l) => l.area === "hr"),
       section("hr", "HR, scheduling and pay", "Overtime pay, time off and the clock", "Whole agency")],
+    [canManageEmployment(session), section("offboarding", "Offboarding", "Review termination history and complete separation checklists in Staff.", "Whole agency")],
     [true, section("signatures", "Signatures", "How staff may sign", "Whole agency")],
     [["administrator", "program_manager", "house_manager"].includes(session.roleKey),
       section("homes", "Homes", "Shift times and home facts", "One home")],

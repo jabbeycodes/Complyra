@@ -27,6 +27,7 @@ import type { AppRole } from "./types";
 export const PERMISSION_KEYS = [
   "members.invite",
   "members.assign_roles",
+  "members.manage_employment",
   "members.reset_password",
   "roles.manage",
   "hr.view_staff",
@@ -341,6 +342,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
     permissions: pack([
       "members.invite",
       "members.assign_roles",
+      "members.manage_employment",
       "hr.view_staff",
       "certificates.manage",
       "mileage.manage",
@@ -449,6 +451,7 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   // HR-ROLES (2026-09-13): assigning roles to people is separate from editing
   // the role templates themselves (roles.manage).
   "members.assign_roles": "Assign roles to staff",
+  "members.manage_employment": "Deactivate and reactivate staff accounts",
   "members.reset_password": "Reset staff passwords",
   "roles.manage": "Edit role access levels",
   "hr.view_staff": "View staff records",

@@ -18,7 +18,7 @@
  *
  * Totals grammar (pass 16 fix): the card grid renders the staff list
  * the hub passed in (house-scoped for house-scoped viewers), but the
- * headline totals pool over EVERY issued binder in the agency
+ * headline totals pool over every issued binder for active staff in the agency
  * (store.listBinders), so the board's denominator is one population
  * computed identically for every viewer — never a function of which
  * houses the current viewer happens to see.
@@ -63,6 +63,7 @@ import type { HubSite, HubStaffEntry } from "../employeeHub/EmployeeHubPage";
 import { BinderTemplateEditor } from "./BinderTemplateEditor";
 import { BinderTemplateViewer } from "./BinderTemplateViewer";
 import BinderDonut from "./BinderDonut";
+import OffboardingPanel, { canManageEmployment } from "./OffboardingPanel";
 import {
   binderDonutSegments,
   binderGapBreakdown,
@@ -98,7 +99,7 @@ type BoardFilter = "all" | "incomplete" | "awaiting";
 export function BinderBoardTab({
   session,
   store,
-  staffList,
+  staffList: directory,
   sites,
   initialView,
   onOpenBinder,
@@ -117,12 +118,16 @@ export function BinderBoardTab({
   initialView?: "board" | "templates";
   onOpenBinder: (staffId: string) => void;
 }) {
-  const { api } = useData();
+  const { api, refresh, usingHostedBackend, workspace } = useData();
+  const canOffboard = usingHostedBackend && canManageEmployment(session);
+  const staffList = useMemo(() => directory.filter((entry) => entry.active !== false), [directory]);
+  const inactiveStaff = useMemo(() => directory.filter((entry) => entry.active === false), [directory]);
   const isAuditor = session.roleKey === "auditor";
   const canEditTemplates = canEditBinderTemplates(session.roleKey);
   const canViewTemplates = canViewBinderTemplates(session.roleKey);
 
-  const [view, setView] = useState<"board" | "templates">(initialView ?? "board");
+  const [offboardingId, setOffboardingId] = useState("");
+  const [view, setView] = useState<"board" | "templates" | "offboarding">(initialView ?? "board");
   const [rows, setRows] = useState<BoardRow[] | null>(null);
   // Derived binders for agency staff NOT in the card rows (the totals
   // population — see the load effect). Cards never render for these;
@@ -206,14 +211,17 @@ export function BinderBoardTab({
         // rows below stay scoped exactly as before; only the totals
         // grammar is population-wide. (Test doubles that predate
         // listBinders simply contribute no extras.)
-        const rowIds = new Set(staffList.map((e) => e.userId));
+        const excludedIds = new Set(directory.map((e) => e.userId));
+        for (const member of workspace?.staff ?? []) {
+          if (member.active === false) excludedIds.add(member.id);
+        }
         const issued =
           typeof store.listBinders === "function"
             ? await store.listBinders()
             : [];
         const extras = await Promise.all(
           issued
-            .filter((binderRow) => !rowIds.has(binderRow.staffId))
+            .filter((binderRow) => !excludedIds.has(binderRow.staffId))
             .map(async (binderRow) => {
               const derived = await deriveFor(binderRow.staffId, binderRow);
               return { derived, gaps: binderGaps(derived) };
@@ -236,7 +244,7 @@ export function BinderBoardTab({
     return () => {
       cancelled = true;
     };
-  }, [store, api, staffList]);
+  }, [store, api, staffList, directory, workspace?.staff]);
 
   const visible = useMemo(() => {
     if (!rows) return [];
@@ -322,7 +330,7 @@ export function BinderBoardTab({
             {isAuditor ? " Read-only — auditor view." : ""}
           </p>
         </div>
-        {canViewTemplates && (
+        {(canViewTemplates || canOffboard) && (
           <div className="binder-board-views" role="group" aria-label="Board views">
             <button
               className={`hub-btn${view === "board" ? " primary" : ""}`}
@@ -330,17 +338,32 @@ export function BinderBoardTab({
             >
               Board
             </button>
-            <button
+            {canViewTemplates && <button
               className={`hub-btn${view === "templates" ? " primary" : ""}`}
               onClick={() => setView("templates")}
             >
               <Settings2 size={15} /> Templates
-            </button>
+            </button>}
+            {canOffboard && <button type="button" className={`hub-btn${view === "offboarding" ? " primary" : ""}`}
+              onClick={() => setView("offboarding")}>Offboarding</button>}
           </div>
         )}
       </div>
 
-      {view === "templates" && canViewTemplates ? (
+      {view === "offboarding" && canOffboard ? (
+        <section aria-label="Offboarding checklists">
+          {inactiveStaff.length === 0 ? <p>No inactive staff.</p> : <label>
+            Inactive staff
+            <select value={offboardingId} onChange={(event) => setOffboardingId(event.target.value)}>
+              <option value="">Choose a staff member</option>
+              {inactiveStaff.map((entry) => <option key={entry.userId} value={entry.userId}>{entry.fullName}</option>)}
+            </select>
+          </label>}
+          {inactiveStaff.some((entry) => entry.userId === offboardingId) && <OffboardingPanel
+            key={offboardingId} session={session} employeeId={offboardingId}
+            canChangeAccess={false} onChanged={refresh} />}
+        </section>
+      ) : view === "templates" && canViewTemplates ? (
         canEditTemplates ? (
           <BinderTemplateEditor store={store} />
         ) : (

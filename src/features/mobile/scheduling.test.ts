@@ -314,3 +314,12 @@ test("the strip text caps the still-to-do names and counts the rest", () => {
   );
   assert.match(upcoming.detail, /^0 of 2 done · Due on this shift: /);
 });
+
+test("offboarded staff stay attributable on prior shifts and leave the assignment picker", () => {
+  const previous = shift({ staffId: "former" });
+  const staff = [person({ id: "current" }), person({ id: "former", active: false })];
+  const picks = staffPicksForShift({ staff, todayIso: "2026-10-30",
+    shift: shift({ id: "next" }), timeOff: [], allShifts: [previous] });
+  assert.deepEqual(picks.map((entry) => entry.id), ["current"]);
+  assert.equal(previous.staffId, "former");
+});
