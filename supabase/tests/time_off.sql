@@ -122,7 +122,13 @@ select is((select total_hours from hr_time_off_requests where id=current_setting
   'The stored total is recomputed from the day rows (8 + 4 = 12), never trusted from the client');
 select throws_ok($$insert into hr_time_off_requests(agency_id,site_id,staff_id,kind,starts_on,ends_on,reason)
   values ('a3000000-0000-0000-0000-000000000001','c3000000-0000-0000-0000-000000000002','d3000000-0000-0000-0000-000000000002','pto','2027-04-05','2027-04-06','Forged')$$,
-  '42501', null, 'An employee cannot create a request for someone else');
+  '42501', null, 'Direct request inserts cannot bypass the submission checks');
+select throws_ok($$update hr_time_off_requests set total_hours=1
+  where id=current_setting('test.time_off_id')::uuid$$,
+  '42501', null, 'The requester cannot change the hours reserved by a submission');
+select throws_ok($$update hr_time_off_request_days set hours=1
+  where request_id=current_setting('test.time_off_id')::uuid$$,
+  '42501', null, 'The requester cannot bypass the checks by editing the day rows');
 select throws_ok($$select public.submit_time_off_request('a3000000-0000-0000-0000-000000000001','c3000000-0000-0000-0000-000000000001','pto','2027-04-05','2027-04-06','','[{"day_date":"2027-04-05","hours":0}]')$$,
   '23514', null, 'A day at 0 hours is rejected');
 select throws_ok($$select public.submit_time_off_request('a3000000-0000-0000-0000-000000000001','c3000000-0000-0000-0000-000000000001','pto','2027-04-05','2027-04-06','','[{"day_date":"2027-04-05","hours":25}]')$$,
