@@ -73,6 +73,8 @@ export interface Profile {
   platformAdmin?: boolean;
   /** First day with the agency. CPI and PBS are due this many days later. */
   hiredOn?: string | null;
+  /** Set when the person deleted their account (Apple 5.1.1(v)). */
+  deletedAt?: string | null;
 }
 
 export interface Membership {

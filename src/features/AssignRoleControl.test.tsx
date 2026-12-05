@@ -64,6 +64,7 @@ function renderControl(session: SessionUser, memberRoleKey: string, memberUserId
     signIn: async () => {},
     changePassword: async () => {},
     signOut: async () => {},
+    deleteAccount: async () => {},
     refresh: async () => {},
   };
   return renderToStaticMarkup(

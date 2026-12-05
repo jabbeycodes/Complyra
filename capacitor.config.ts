@@ -22,6 +22,10 @@ const config: CapacitorConfig = {
     : {
         androidScheme: "https",
       },
+  plugins: {
+    // The app's CSS already pads for the notch and system bars with env().
+    SystemBars: { insetsHandling: "native" },
+  },
 };
 
 export default config;
