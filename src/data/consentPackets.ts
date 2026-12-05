@@ -62,7 +62,7 @@ export type PacketRightsReceiptStatus = 'recorded' | 'pending' | 'not_required';
  * records the receipt from the paper copy.
  */
 export function packetRightsReceiptStatus(packet: ConsentPacket): PacketRightsReceiptStatus {
-    const section = packet.snapshot.sections?.find(s => s.kind === 'receipt');
+    const section = packet.snapshot?.sections?.find(s => s.kind === 'receipt');
     if (!section)
         return 'not_required';
     const own = packet.signer?.sections?.[section.key];
@@ -80,7 +80,7 @@ export function packetReceiptPending(packet: ConsentPacket): boolean {
 export function packetDisplaySigner(packet: ConsentPacket): PacketSignature | null {
     if (!packet.signer || !packet.rightsReceipt)
         return packet.signer;
-    const key = packet.snapshot.sections?.find(s => s.kind === 'receipt')?.key;
+    const key = packet.snapshot?.sections?.find(s => s.kind === 'receipt')?.key;
     if (!key || isReceipt(packet.signer.sections?.[key]))
         return packet.signer;
     return { ...packet.signer, sections: { ...(packet.signer.sections ?? {}), [key]: packet.rightsReceipt } };
