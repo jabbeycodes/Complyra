@@ -143,6 +143,9 @@ function NextStep({ row, manage }: { row: CoverageRow; manage: boolean }) {
     if (row.rights.kind === 'signed_overdue' || row.rights.kind === 'signed_renewal_due') steps.push('Start the Rights packet renewal.');
     if (gaps.length && row.openRequests.length === 0) steps.push(`${gaps.length} required consent${gaps.length === 1 ? ' is' : 's are'} not current. One consent packet covers all of them \u2014 prepare it and send the signing link.`);
     if (gaps.length && row.openRequests.length > 0) steps.push(`A consent packet is open${row.outstandingRequests ? ' and overdue \u2014 follow up with the signer or issue a replacement link' : ' \u2014 waiting for the signer'}.`);
+    if (row.receiptPendingRequests > 0) steps.push(row.receiptPendingRequests === 1
+        ? 'A filed consent packet is missing the Individual\u2019s Rights booklet receipt \u2014 the signing link cannot collect it. Record the receipt on the packet to complete the record.'
+        : `${row.receiptPendingRequests} filed consent packets are missing the Individual\u2019s Rights booklet receipt \u2014 the signing link cannot collect it. Record each receipt on its packet to complete the record.`);
     if (!gaps.length && expiring.length) steps.push(`${expiring.length} consent${expiring.length === 1 ? ' expires' : 's expire'} soon. Renew in the table below, or include ${expiring.length === 1 ? 'it' : 'them'} in this year\u2019s packet.`);
     const openCreate = () => {
         const el = document.getElementById(`cx-create-${row.id}`) as HTMLDetailsElement | null;
@@ -152,7 +155,7 @@ function NextStep({ row, manage }: { row: CoverageRow; manage: boolean }) {
         el.querySelector('input')?.focus({ preventScroll: true });
     };
     if (!steps.length) return <div className="cx-next"><h3>Everything is current</h3>{row.declined.length > 0 && <p>Declined: {row.declined.join(', ')}.</p>}<p>Next renewal {row.nextRenewal ? formatDateLong(row.nextRenewal) : 'not scheduled'}.</p></div>;
-    return <div className={`cx-next ${gaps.length || row.rights.kind !== 'signed_current' ? 'is-gap' : ''}`}>
+    return <div className={`cx-next ${gaps.length || row.receiptPendingRequests > 0 || row.rights.kind !== 'signed_current' ? 'is-gap' : ''}`}>
       <h3>Next step</h3>
       {steps.map(s => <p key={s}>{s}</p>)}
       {manage && gaps.length > 0 && row.openRequests.length === 0 && <div><button className="button primary" onClick={openCreate}>Prepare consent packet</button></div>}
@@ -187,9 +190,12 @@ function CoverageTableRow({ row, site, seesPackets, onOpen }: { row: CoverageRow
         </ul>}
       </td>
       <td data-label="Next renewal" className="cw-col-renewal">{row.nextRenewal ? formatDateLong(row.nextRenewal) : '—'}</td>
-      {seesPackets && <td data-label="Signature requests">{row.openRequests.length === 0
+      {seesPackets && <td data-label="Signature requests">{row.openRequests.length === 0 && row.receiptPendingRequests === 0
         ? <span className="cw-muted">None open</span>
-        : <span className={row.outstandingRequests ? 'cw-late' : ''}>{row.openRequests.length} open{row.outstandingRequests ? ` · ${row.outstandingRequests} overdue` : ''}</span>}</td>}
+        : <span className={row.outstandingRequests || row.receiptPendingRequests ? 'cw-late' : ''}>{[
+            row.openRequests.length ? `${row.openRequests.length} open${row.outstandingRequests ? ` · ${row.outstandingRequests} overdue` : ''}` : '',
+            row.receiptPendingRequests ? `${row.receiptPendingRequests} booklet receipt${row.receiptPendingRequests === 1 ? '' : 's'} to record` : '',
+        ].filter(Boolean).join(' · ')}</span>}</td>}
       <td className="cw-chevron" aria-hidden="true"><ChevronRight size={18} /></td>
     </tr>;
 }
