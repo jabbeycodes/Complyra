@@ -574,6 +574,40 @@ describe("Hub selects migration (slice 11b)", () => {
     await unmount(root, container);
   });
 
+  it("flags both legacy overlaps and shows only uncovered payroll dates", async () => {
+    const periods: HrPayPeriod[] = [
+      { ...period("open"), id: "later", startsOn: "2026-12-28", endsOn: "2027-01-10" },
+      { ...period("open"), id: "overlap", startsOn: "2026-12-10", endsOn: "2026-12-23" },
+      { ...period("exported"), id: "original", startsOn: "2026-12-04", endsOn: "2026-12-17" },
+      { ...period("locked"), id: "nested", startsOn: "2026-12-12", endsOn: "2026-12-13" },
+    ];
+    const { container, root } = await mountHub("payroll", {
+      listPayPeriods: async () => periods,
+      getOvertimeRules: async () => null,
+    }, reviewer);
+    const row = (id: string) => container.querySelectorAll(".hub-list-item")[periods.findIndex((p) => p.id === id)];
+    assert.match(row("later").textContent ?? "", /Payroll coverage gap.*Dec 24, 2026.*Dec 27, 2026/);
+    assert.doesNotMatch(row("later").textContent ?? "", /Overlapping period/);
+    for (const id of ["overlap", "original", "nested"]) {
+      assert.match(row(id).textContent ?? "", /Overlapping period/);
+      assert.doesNotMatch(row(id).textContent ?? "", /Payroll coverage gap/);
+    }
+    await unmount(root, container);
+  });
+
+  it("shows no payroll coverage warning for a contiguous sequence", async () => {
+    const { container, root } = await mountHub("payroll", {
+      listPayPeriods: async () => [
+        { ...period("open"), id: "later", startsOn: "2027-01-01", endsOn: "2027-01-14" },
+        { ...period("locked"), id: "earlier", startsOn: "2026-12-18", endsOn: "2026-12-31" },
+      ],
+      getOvertimeRules: async () => null,
+    }, reviewer);
+    assert.equal(container.querySelectorAll(".hub-list-item").length, 2);
+    assert.doesNotMatch(container.textContent ?? "", /Payroll coverage gap|Overlapping period/);
+    await unmount(root, container);
+  });
+
   it("E: a reviewer cannot decide their own timecard", async () => {
     const { container, root } = await mountHub("timecards", {
       listPayPeriods: async () => [period("open")],
