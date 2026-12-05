@@ -48,24 +48,41 @@ export interface UpcomingChange {
   id: string;
   /** Passed back unchanged when cancelling, so the new row lands on the same instant. */
   effectiveFrom: string;
+  /** The value in force from that time (the platform default for a reset). */
   value: RuleValue;
+  /** True when this change is a reset back to the platform default. */
+  clears: boolean;
+  /** The value in force just before this change. */
   before: RuleValue;
+  /** True when "just before" was no override at all: cancelling must clear, not set. */
+  beforeClears: boolean;
 }
 
 /** Future agency-wide changes that will really change the value, soonest first. */
 export function upcomingChanges(def: RuleDefinition, history: RuleValueRow[], now: Date): UpcomingChange[] {
   const rows = history
-    .filter((r) => r.key === def.key && r.siteId === null && r.value !== null)
+    .filter((r) => r.key === def.key && r.siteId === null && (r.value !== null || r.clearsValue))
     .sort((a, b) => Date.parse(a.effectiveFrom) - Date.parse(b.effectiveFrom) || Date.parse(a.createdAt) - Date.parse(b.createdAt));
   let value: RuleValue = def.platformDefault;
+  let overridden = false;
   const out: UpcomingChange[] = [];
   rows.forEach((r, i) => {
     const at = Date.parse(r.effectiveFrom);
     const next = rows[i + 1];
     if (next && Date.parse(next.effectiveFrom) === at) return; // superseded at the same instant
-    if (at > now.getTime() && !sameValue(r.value, value))
-      out.push({ id: r.id, effectiveFrom: r.effectiveFrom, value: r.value!, before: value });
-    value = r.value!;
+    const nextValue = r.clearsValue ? def.platformDefault : r.value!;
+    const nextOverridden = !r.clearsValue;
+    if (at > now.getTime() && (!sameValue(nextValue, value) || nextOverridden !== overridden))
+      out.push({
+        id: r.id,
+        effectiveFrom: r.effectiveFrom,
+        value: nextValue,
+        clears: r.clearsValue,
+        before: value,
+        beforeClears: !overridden,
+      });
+    value = nextValue;
+    overridden = nextOverridden;
   });
   return out;
 }

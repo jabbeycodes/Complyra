@@ -20,8 +20,10 @@ import {
 export interface SetRuleInput {
   agencyId: string;
   key: string;
-  /** null = change only the lock. */
+  /** null = change only the lock (or clear the value, when clearValue is set). */
   value: RuleValue | null;
+  /** True reset: clear the override at this scope so the platform default is inherited again. */
+  clearValue?: boolean;
   reason: string;
   siteId?: string | null;
   /** ISO time the change takes effect (now or later). */
@@ -47,6 +49,7 @@ function mapRow(row: Record<string, unknown>): RuleValueRow {
     siteId: (row.site_id as string | null) ?? null,
     key: String(row.key),
     value: (row.value as RuleValue | null) ?? null,
+    clearsValue: Boolean(row.clears_value),
     lock: (row.lock as RuleLock | null) ?? null,
     effectiveFrom: String(row.effective_from),
     reason: String(row.reason ?? ""),
@@ -87,6 +90,9 @@ class SupabaseRulesStore implements RulesStore {
   async setRule(input: SetRuleInput): Promise<void> {
     const definition = RULE_BY_KEY.get(input.key);
     if (!definition) throw new Error("Unknown setting.");
+    if (input.clearValue && input.value !== null) {
+      throw new Error("A reset to the platform default can't also set a value.");
+    }
     if (input.value !== null) {
       const problem = validateRuleValue(definition, input.value);
       if (problem) throw new Error(problem);
@@ -99,6 +105,7 @@ class SupabaseRulesStore implements RulesStore {
       p_site_id: input.siteId ?? null,
       p_effective_from: input.effectiveFrom ?? null,
       p_lock: input.lock ?? null,
+      p_clear_value: input.clearValue ?? false,
     });
     fail(error);
   }
@@ -186,7 +193,10 @@ export class LocalRulesStore implements RulesStore {
     if (input.siteId && !definition.siteAdjustable) {
       throw new Error("This setting applies to the whole agency, not one site.");
     }
-    if (input.value === null && !input.lock) throw new Error("Nothing to change.");
+    if (input.clearValue && input.value !== null) {
+      throw new Error("A reset to the platform default can't also set a value.");
+    }
+    if (input.value === null && !input.lock && !input.clearValue) throw new Error("Nothing to change.");
     if (input.value !== null) {
       const problem = validateRuleValue(definition, input.value);
       if (problem) throw new Error(problem);
@@ -197,6 +207,7 @@ export class LocalRulesStore implements RulesStore {
       siteId: input.siteId ?? null,
       key: input.key,
       value: input.value,
+      clearsValue: Boolean(input.clearValue),
       lock: input.lock ?? null,
       effectiveFrom: new Date(Math.max(effective.getTime(), now.getTime())).toISOString(),
       reason: input.reason.trim(),

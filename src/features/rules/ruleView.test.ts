@@ -7,7 +7,7 @@ import { applyToAgencies, diffRules, filterRules, isChanged, ruleAdvice, upcomin
 const LIMIT = "overtime.weekly_limit_hours";
 const limit = RULE_BY_KEY.get(LIMIT)!;
 const row = (over: Partial<RuleValueRow>): RuleValueRow => ({
-  id: "r", agencyId: "a", siteId: null, key: LIMIT, value: 45, lock: null, effectiveFrom: "2026-01-01T00:00:00Z",
+  id: "r", agencyId: "a", siteId: null, key: LIMIT, value: 45, clearsValue: false, lock: null, effectiveFrom: "2026-01-01T00:00:00Z",
   reason: "x", setByName: "Op", setAsOperator: true, createdAt: "2026-01-01T00:00:00Z", ...over,
 });
 const now = new Date("2026-06-01T00:00:00Z");
@@ -47,6 +47,27 @@ test("a scheduled change is listed until a later row at the same time cancels it
   assert.equal(resolveRule([scheduled, row({}), cancel], LIMIT, { agencyId: "a", at: new Date("2026-08-01") }).value, 45);
 });
 
+test("a scheduled reset is listed as a return to the platform default", () => {
+  const at = "2026-07-01T00:00:00Z";
+  const clear = row({ id: "clr", value: null, clearsValue: true, effectiveFrom: at, createdAt: "2026-05-01T00:00:00Z" });
+  const found = upcomingChanges(limit, [clear, row({})], now);
+  assert.deepEqual(
+    found.map((c) => [c.value, c.before, c.clears, c.beforeClears, c.effectiveFrom]),
+    [[40, 45, true, false, at]],
+  );
+  // Cancelling the reset restores the override, and the resolver agrees.
+  const undo = row({ id: "u", value: 45, effectiveFrom: at, createdAt: "2026-05-02T00:00:00Z" });
+  assert.deepEqual(upcomingChanges(limit, [undo, clear, row({})], now), []);
+  assert.equal(resolveRule([row({}), clear, undo], LIMIT, { agencyId: "a", at: new Date("2026-08-01") }).value, 45);
+});
+
+test("cancelling a change back to no override is a reset, not a pin", () => {
+  const at = "2026-07-01T00:00:00Z";
+  const scheduled = row({ id: "s", value: 50, effectiveFrom: at, createdAt: "2026-05-01T00:00:00Z" });
+  const found = upcomingChanges(limit, [scheduled], now);
+  assert.deepEqual(found.map((c) => [c.value, c.before, c.beforeClears]), [[50, 40, true]]);
+});
+
 test("settings that contradict each other are explained", () => {
   const with_ = (key: string, value: number | number[]) => (k: string) => (k === key ? value : RULE_BY_KEY.get(k)!.platformDefault);
   assert.equal(ruleAdvice(limit, with_("", 0)), null);
@@ -60,6 +81,20 @@ test("copying lists only settings whose value or lock differs", () => {
   const to = resolveAllRules([], "b", null, now);
   const diff = diffRules(from, to);
   assert.deepEqual(diff.map((d) => [d.def.key, d.valueDiffers, d.lockDiffers]), [["prn.followup_minutes", false, true], [LIMIT, true, false]]);
+});
+
+test("applying a reset clears the override instead of pinning the default", async () => {
+  let tick = Date.parse("2026-06-01T00:00:00Z");
+  const store = new LocalRulesStore(
+    { userId: "u", fullName: "Op", isOperator: true, adminOfAgencyId: null, memberOfAgencyIds: ["z"] },
+    () => new Date((tick += 60_000)),
+  );
+  await store.setRule({ agencyId: "z", key: LIMIT, value: 44, reason: "Contract" });
+  const result = await applyToAgencies(store, ["z"], { key: LIMIT, value: null, clearValue: true, reason: "Reset" });
+  assert.deepEqual(result, { saved: ["z"], failed: [] });
+  const eff = (await store.effectiveRules("z")).find((r) => r.key === LIMIT)!;
+  assert.equal(eff.value, 40);
+  assert.equal(eff.source, "default");
 });
 
 test("applying to several agencies reports the ones that failed and keeps the rest", async () => {
