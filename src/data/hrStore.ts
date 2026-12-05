@@ -1649,13 +1649,21 @@ export class SupabaseHrStore implements HrStore {
   }
 
   async listPayPeriods(): Promise<HrPayPeriod[]> {
-    const { data, error } = await this.client
-      .from("hr_pay_periods")
-      .select("*")
-      .eq("agency_id", this.agencyId)
-      .order("starts_on", { ascending: false });
-    throwIf(error, "Could not load pay periods");
-    return (data ?? []).map(mapPeriod);
+    const periods: HrPayPeriod[] = [];
+    const pageSize = 1000;
+    for (let offset = 0; ; offset += pageSize) {
+      const { data, error } = await this.client
+        .from("hr_pay_periods")
+        .select("*")
+        .eq("agency_id", this.agencyId)
+        .order("starts_on", { ascending: false })
+        .order("id")
+        .range(offset, offset + pageSize - 1);
+      throwIf(error, "Could not load pay periods");
+      const page = data ?? [];
+      periods.push(...page.map(mapPeriod));
+      if (page.length < pageSize) return periods;
+    }
   }
 
   async createPayPeriod(startsOn: string, endsOn: string): Promise<HrPayPeriod> {
@@ -1669,6 +1677,7 @@ export class SupabaseHrStore implements HrStore {
       })
       .select()
       .single();
+    if (error?.code === "23P01") throw new Error(error.message);
     throwIf(error, "Could not create pay period");
     return mapPeriod(data as Record<string, unknown>);
   }
@@ -5278,7 +5287,12 @@ class LocalHrStore implements HrStore {
   }
 
   async createPayPeriod(startsOn: string, endsOn: string): Promise<HrPayPeriod> {
+    if (endsOn < startsOn) throw new Error("The end date can't be before the start date.");
     return this.mutate((b) => {
+      const conflict = b.periods.find((p) => p.startsOn <= endsOn && p.endsOn >= startsOn);
+      if (conflict) {
+        throw new Error(`This range overlaps the ${conflict.status} pay period (${conflict.startsOn} to ${conflict.endsOn}).`);
+      }
       const period: HrPayPeriod = {
         id: newId(),
         agencyId: this.agencyId,

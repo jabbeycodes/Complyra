@@ -328,6 +328,7 @@
 }
 
 .hub-status.denied,
+.hub-status.overlap,
 .hub-status.changes_requested,
 .hub-status.draft {
   background: var(--color-h-f0d3c2);
