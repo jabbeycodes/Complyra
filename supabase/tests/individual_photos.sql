@@ -4,6 +4,9 @@ create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 select plan(35);
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
+-- Newer storage builds refuse direct SQL deletes from storage.objects unless
+-- this setting is on; the RLS policy under test still decides every row.
+select set_config('storage.allow_delete_query', 'true', true);
 insert into agencies(id,name,agency_code,state_code,status) values
  ('a9100000-0000-0000-0000-000000000001','Photo agency','PHOTO-MO','MO','active'),
  ('a9100000-0000-0000-0000-000000000002','Other agency','PHOTOB-MO','MO','active');
