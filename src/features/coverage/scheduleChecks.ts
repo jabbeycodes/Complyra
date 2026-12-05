@@ -159,14 +159,27 @@ export function checkAssignment(input: {
   return { blockers, needsReason, warnings, weekHours };
 }
 
+const OVERRIDE_LABELS: Record<CheckReasonKind, string> = {
+  overtime: "Overtime reason",
+  uncleared: "Not-cleared override",
+  time_off: "Working approved time off",
+};
+
 /** What a shift's notes carry when a scheduler overrode a check. */
 export function overrideNote(kinds: readonly CheckReasonKind[], reason: string): string {
-  const label: Record<CheckReasonKind, string> = {
-    overtime: "Overtime reason",
-    uncleared: "Not-cleared override",
-    time_off: "Working approved time off",
-  };
-  return `${kinds.map((kind) => label[kind]).join(" · ")}: ${reason.trim()}`;
+  return `${kinds.map((kind) => OVERRIDE_LABELS[kind]).join(" · ")}: ${reason.trim()}`;
+}
+
+export function splitShiftReason(notes: string | null | undefined): { prefix: string; reason: string } {
+  const text = notes ?? "";
+  const separator = text.indexOf(": ");
+  if (separator !== -1) {
+    const labels = text.slice(0, separator).split(" · ");
+    if (labels.every((label) => label === "Overtime approved" || Object.values(OVERRIDE_LABELS).includes(label))) {
+      return { prefix: text.slice(0, separator + 2), reason: text.slice(separator + 2) };
+    }
+  }
+  return { prefix: "", reason: text };
 }
 
 /** Older coverage saves wrote this prefix after collecting only a reason. */
