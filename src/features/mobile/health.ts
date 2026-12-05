@@ -1,7 +1,7 @@
 /**
  * Mobile Health — the seven day-to-day trackers on a phone.
  *
- * The chart's Trackers-and-logs section carries twelve kinds; the mobile
+ * The chart's Trackers-and-logs section carries thirteen kinds; the mobile
  * Health home carries the SEVEN observational logs staff record during a
  * shift — intake, elimination, vitals, blood glucose, skin monitoring,
  * seizures, and menses. (Immunizations, labs, infections, sleep, and
