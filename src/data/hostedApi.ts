@@ -2043,7 +2043,10 @@ export class HostedApi implements ComplyraApi {
 
   async listNotifications(): Promise<import("../features/notifications/notify").NotificationRow[]> {
     const session = await this.requireSession();
-    const medClearSiteIds = await this.sweepOperatingReminders(session);
+    const [medClearSiteIds] = await Promise.all([
+      this.sweepOperatingReminders(session),
+      this.sweepMyCertificateReminders(session),
+    ]);
     if (canManageConsents(session.roleKey)) {
       const { error } = await this.client.rpc('sweep_consent_alerts', { p_agency_id: session.agencyId });
       throwIf(error, 'Could not check consent alerts.');
@@ -2068,6 +2071,19 @@ export class HostedApi implements ComplyraApi {
         medClearSiteIds,
       ));
     return this.filterStaleConsentNotifications(session, mapped);
+  }
+
+  private async sweepMyCertificateReminders(session: SessionUser): Promise<void> {
+    if (session.mustChangePassword) return;
+    try {
+      const { error } = await this.client.rpc("sweep_my_certificate_reminders", {
+        p_agency_id: session.agencyId,
+      });
+      if (error) throw error;
+    } catch (error) {
+      // Keep existing bell notices available during a reminder sweep outage.
+      console.warn("Could not check certificate reminders.", error);
+    }
   }
 
   /** Page size and page cap for the unread pass of the bell fetch. */
