@@ -60,6 +60,8 @@ export interface SiteRecord {
   city?: string;
   county?: string;
   zip?: string;
+  /** House phone clock: staff whose home this is may clock in from their phone. Missing = on. */
+  phoneClockEnabled?: boolean;
 }
 
 export interface Profile {

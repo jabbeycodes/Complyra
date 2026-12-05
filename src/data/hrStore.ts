@@ -16,6 +16,7 @@
  * Entity types and pure logic (validateClockIn/validateClockOut, the punch
  * guards) come from ./hr, owned by the domain workstream.
  */
+import { PHONE_CLOCK_OFF_MESSAGE } from "./housePhoneClock";
 import { scheduledStartIso } from "./lateness";
 import { centralTodayIso } from "./menuRecords";
 import { zonedWallTimeMs } from "./dueItems";
@@ -1528,6 +1529,13 @@ export class SupabaseHrStore implements HrStore {
    * surfaces the plain-language reason before the insert fails.
    */
   private async requireRemotePunchGrant(action: "in" | "out"): Promise<void> {
+    // House phone clock: the home can turn phone punching off. The database
+    // refuses the insert either way; this gives the plain message first. A
+    // failed check falls through to that database rule.
+    const { data: houseAllows, error: houseError } = await this.client.rpc("phone_clock_allowed", {
+      p_agency_id: this.agencyId,
+    });
+    if (!houseError && houseAllows === false) throw new Error(PHONE_CLOCK_OFF_MESSAGE);
     if (await this.hasRemotePunch(this.userId)) return;
     throw new Error(
       action === "in"
