@@ -15,7 +15,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(62);
+select plan(67);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -55,7 +55,8 @@ insert into memberships(agency_id,user_id,role,role_key,site_id) values
 insert into hr_accrual_policies(agency_id,leave_type,tenure_bands,carryover_cap_hours,carryover_basis,effective_from,created_by)
 values ('a3000000-0000-0000-0000-000000000001','pto','[]'::jsonb,40,'calendar_year','2026-01-01','d3000000-0000-0000-0000-000000000005');
 insert into hr_accrual_ledger(agency_id,staff_id,period_start,leave_type,accrued,used,adjustment,balance,note)
-values ('a3000000-0000-0000-0000-000000000001','d3000000-0000-0000-0000-000000000001','2026-01-05','pto',80,0,0,80,'Opening balance');
+values ('a3000000-0000-0000-0000-000000000001','d3000000-0000-0000-0000-000000000001','2026-01-05','pto',80,0,0,80,'Opening balance'),
+ ('a3000000-0000-0000-0000-000000000001','d3000000-0000-0000-0000-000000000001','2026-01-05','vacation',0,2,0,-2,'Negative balance');
 
 -- Seeded requests in decided/pending states. The transition guards are
 -- disabled while fixtures are built (a decided request's day rows and
@@ -103,55 +104,57 @@ select is((select (permissions->>'hub.manage_pay_settings')::boolean from agency
 -- ── The employee builds a request with per-day hours ──
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d3000000-0000-0000-0000-000000000001"}',true);
-select lives_ok($$insert into hr_time_off_requests(id,agency_id,site_id,staff_id,kind,starts_on,ends_on,reason)
-  values ('f3000000-0000-0000-0000-000000000101','a3000000-0000-0000-0000-000000000001','c3000000-0000-0000-0000-000000000001','d3000000-0000-0000-0000-000000000001','pto','2027-04-05','2027-04-06','Family trip')$$,
-  'An employee creates their own request');
-select lives_ok($$insert into hr_time_off_request_days(agency_id,request_id,day_date,hours)
-  values ('a3000000-0000-0000-0000-000000000001','f3000000-0000-0000-0000-000000000101','2027-04-05',8)$$,
-  'Day one at 8h');
-select lives_ok($$insert into hr_time_off_request_days(agency_id,request_id,day_date,hours)
-  values ('a3000000-0000-0000-0000-000000000001','f3000000-0000-0000-0000-000000000101','2027-04-06',4)$$,
-  'Day two as a partial day at 4h');
-select is((select total_hours from hr_time_off_requests where id='f3000000-0000-0000-0000-000000000101'), 12::numeric,
+select lives_ok($$select set_config('test.time_off_id', (public.submit_time_off_request('a3000000-0000-0000-0000-000000000001','c3000000-0000-0000-0000-000000000001','pto','2027-04-05','2027-04-06','','[{"day_date":"2027-04-05","hours":8},{"day_date":"2027-04-06","hours":4}]')).id::text, true)$$,
+  'An employee submits a legitimate request within balance');
+select throws_ok($$select public.submit_time_off_request('a3000000-0000-0000-0000-000000000001','c3000000-0000-0000-0000-000000000001','pto','2027-04-05','2027-04-06','Different note','[{"day_date":"2027-04-06","hours":4.0},{"day_date":"2027-04-05","hours":8}]')$$,
+  '23505', format('A matching pending time-off request already exists for 2027-04-05 to 2027-04-06 (12h, request %s).', current_setting('test.time_off_id')),
+  'The same days and hours are a duplicate even in reverse order and with a different note');
+select throws_ok($$select public.submit_time_off_request('a3000000-0000-0000-0000-000000000001','c3000000-0000-0000-0000-000000000001','pto','2027-03-08','2027-03-08','','[{"day_date":"2027-03-08","hours":8}]')$$,
+  '23505', 'A matching approved time-off request already exists for 2027-03-08 to 2027-03-08 (8h, request f3000000-0000-0000-0000-000000000107).',
+  'An existing approved request blocks an identical submission');
+select throws_ok($$select public.submit_time_off_request('a3000000-0000-0000-0000-000000000001','c3000000-0000-0000-0000-000000000001','pto','2027-04-19','2027-04-21','','[{"day_date":"2027-04-19","hours":24},{"day_date":"2027-04-20","hours":24},{"day_date":"2027-04-21","hours":8}]')$$,
+  '23514', 'Not enough pto balance. Available: 52h. Requested: 56h.',
+  'Pending hours reduce available balance');
+select throws_ok($$select public.submit_time_off_request('a3000000-0000-0000-0000-000000000001','c3000000-0000-0000-0000-000000000001','vacation','2027-04-19','2027-04-19','','[{"day_date":"2027-04-19","hours":1}]')$$,
+  '23514', 'Not enough vacation balance. Available: -2h. Requested: 1h.',
+  'A negative balance blocks even without an active accrual policy');
+select is((select total_hours from hr_time_off_requests where id=current_setting('test.time_off_id')::uuid), 12::numeric,
   'The stored total is recomputed from the day rows (8 + 4 = 12), never trusted from the client');
 select throws_ok($$insert into hr_time_off_requests(agency_id,site_id,staff_id,kind,starts_on,ends_on,reason)
   values ('a3000000-0000-0000-0000-000000000001','c3000000-0000-0000-0000-000000000002','d3000000-0000-0000-0000-000000000002','pto','2027-04-05','2027-04-06','Forged')$$,
   '42501', null, 'An employee cannot create a request for someone else');
-select throws_ok($$insert into hr_time_off_request_days(agency_id,request_id,day_date,hours)
-  values ('a3000000-0000-0000-0000-000000000001','f3000000-0000-0000-0000-000000000101','2027-04-05',0)$$,
+select throws_ok($$select public.submit_time_off_request('a3000000-0000-0000-0000-000000000001','c3000000-0000-0000-0000-000000000001','pto','2027-04-05','2027-04-06','','[{"day_date":"2027-04-05","hours":0}]')$$,
   '23514', null, 'A day at 0 hours is rejected');
-select throws_ok($$insert into hr_time_off_request_days(agency_id,request_id,day_date,hours)
-  values ('a3000000-0000-0000-0000-000000000001','f3000000-0000-0000-0000-000000000101','2027-04-05',25)$$,
+select throws_ok($$select public.submit_time_off_request('a3000000-0000-0000-0000-000000000001','c3000000-0000-0000-0000-000000000001','pto','2027-04-05','2027-04-06','','[{"day_date":"2027-04-05","hours":25}]')$$,
   '23514', null, 'A day over 24 hours is rejected');
-select throws_ok($$insert into hr_time_off_request_days(agency_id,request_id,day_date,hours)
-  values ('a3000000-0000-0000-0000-000000000001','f3000000-0000-0000-0000-000000000101','2027-04-09',8)$$,
+select throws_ok($$select public.submit_time_off_request('a3000000-0000-0000-0000-000000000001','c3000000-0000-0000-0000-000000000001','pto','2027-04-05','2027-04-06','','[{"day_date":"2027-04-09","hours":8}]')$$,
   '23514', null, 'A day outside the requested range is rejected');
-select is((select count(*)::int from hr_time_off_requests where id='f3000000-0000-0000-0000-000000000101'), 1,
+select is((select count(*)::int from hr_time_off_requests where id=current_setting('test.time_off_id')::uuid), 1,
   'The employee reads their own request');
 select is((select count(*)::int from hr_time_off_requests where id='f3000000-0000-0000-0000-000000000102'), 0,
   'The employee cannot read a colleague''s request');
 select lives_ok($$update hr_time_off_requests set reason='Family trip (updated)'
-  where id='f3000000-0000-0000-0000-000000000101'$$,
+  where id=current_setting('test.time_off_id')::uuid$$,
   'The employee can still edit their pending request');
 select throws_ok($$update hr_time_off_requests
   set status='approved', decided_by='d3000000-0000-0000-0000-000000000001', decided_at=now()
-  where id='f3000000-0000-0000-0000-000000000101'$$,
+  where id=current_setting('test.time_off_id')::uuid$$,
   '42501', null, 'An employee cannot approve their own request');
-select lives_ok($$insert into hr_time_off_events(agency_id,request_id,actor_id,event)
-  values ('a3000000-0000-0000-0000-000000000001','f3000000-0000-0000-0000-000000000101','d3000000-0000-0000-0000-000000000001','submitted')$$,
-  'The submission lands in the request history');
+select is((select count(*)::int from hr_time_off_events
+  where request_id = current_setting('test.time_off_id')::uuid and event = 'submitted'), 1,
+  'Submission records exactly one history event');
 select throws_ok($$delete from hr_time_off_request_days
-  where request_id='f3000000-0000-0000-0000-000000000101'$$,
+  where request_id=current_setting('test.time_off_id')::uuid$$,
   '42501', null, 'Day rows cannot be deleted at all (no DELETE grant, no policy)');
-select is((select count(*)::int from hr_time_off_request_days where request_id='f3000000-0000-0000-0000-000000000101'), 2,
+select is((select count(*)::int from hr_time_off_request_days where request_id=current_setting('test.time_off_id')::uuid), 2,
   'Both day rows survive the delete attempt');
 select throws_ok($$insert into hr_time_off_events(agency_id,request_id,actor_id,event)
-  values ('a3000000-0000-0000-0000-000000000001','f3000000-0000-0000-0000-000000000101','d3000000-0000-0000-0000-000000000003','submitted')$$,
+  values ('a3000000-0000-0000-0000-000000000001',current_setting('test.time_off_id')::uuid,'d3000000-0000-0000-0000-000000000003','submitted')$$,
   '42501', null, 'History entries cannot be forged under another actor');
 
 -- ── The second employee: isolation, and the owner-cancel path ──
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d3000000-0000-0000-0000-000000000002"}',true);
-select is((select count(*)::int from hr_time_off_requests where id='f3000000-0000-0000-0000-000000000101'), 0,
+select is((select count(*)::int from hr_time_off_requests where id=current_setting('test.time_off_id')::uuid), 0,
   'A colleague cannot read the first employee''s request');
 select lives_ok($$update hr_time_off_requests
   set status='cancelled', cancelled_by='d3000000-0000-0000-0000-000000000002', cancelled_at=now(), cancel_reason='Plans changed'
@@ -162,32 +165,38 @@ select is((select status from hr_time_off_requests where id='f3000000-0000-0000-
 
 -- ── The other site's house manager: no sight, no decision ──
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d3000000-0000-0000-0000-000000000004"}',true);
-select is((select count(*)::int from hr_time_off_requests where id='f3000000-0000-0000-0000-000000000101'), 0,
+select is((select count(*)::int from hr_time_off_requests where id=current_setting('test.time_off_id')::uuid), 0,
   'A house manager of another site cannot see the request');
 select lives_ok($$update hr_time_off_requests
   set status='approved', decided_by='d3000000-0000-0000-0000-000000000004', decided_at=now()
-  where id='f3000000-0000-0000-0000-000000000101'$$,
+  where id=current_setting('test.time_off_id')::uuid$$,
   'The other site''s HM approve attempt runs without error but must touch no row');
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d3000000-0000-0000-0000-000000000001"}',true);
-select is((select status from hr_time_off_requests where id='f3000000-0000-0000-0000-000000000101'), 'pending',
+select is((select status from hr_time_off_requests where id=current_setting('test.time_off_id')::uuid), 'pending',
   'The request is still pending after the cross-site attempt (verified as its owner)');
 
 -- ── The home site's house manager: decide, finality, manager cancels ──
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d3000000-0000-0000-0000-000000000003"}',true);
-select is((select count(*)::int from hr_time_off_requests where id='f3000000-0000-0000-0000-000000000101'), 1,
+select is((select count(*)::int from hr_time_off_requests where id=current_setting('test.time_off_id')::uuid), 1,
   'The home site''s house manager sees the request');
+select results_eq($$select starts_on, status, total_hours from hr_time_off_requests
+  where staff_id = 'd3000000-0000-0000-0000-000000000001'
+    and starts_on in ('2027-04-05', '2027-04-19')
+  order by starts_on$$,
+  $$values ('2027-04-05'::date, 'pending'::text, 12::numeric)$$,
+  'The approver sees the original pending submission and no rejected attempts');
 select lives_ok($$update hr_time_off_requests
   set status='approved', decided_by='d3000000-0000-0000-0000-000000000003', decided_at=now(), decision_note='Coverage arranged'
-  where id='f3000000-0000-0000-0000-000000000101'$$,
+  where id=current_setting('test.time_off_id')::uuid$$,
   'The home site''s house manager approves');
-select is((select status from hr_time_off_requests where id='f3000000-0000-0000-0000-000000000101'), 'approved',
+select is((select status from hr_time_off_requests where id=current_setting('test.time_off_id')::uuid), 'approved',
   'The approval landed');
 select lives_ok($$insert into hr_time_off_events(agency_id,request_id,actor_id,event,note)
-  values ('a3000000-0000-0000-0000-000000000001','f3000000-0000-0000-0000-000000000101','d3000000-0000-0000-0000-000000000003','approved','Coverage arranged')$$,
+  values ('a3000000-0000-0000-0000-000000000001',current_setting('test.time_off_id')::uuid,'d3000000-0000-0000-0000-000000000003','approved','Coverage arranged')$$,
   'The decision lands in the request history');
 select throws_ok($$update hr_time_off_requests
   set status='denied', decided_by='d3000000-0000-0000-0000-000000000003', decided_at=now()
-  where id='f3000000-0000-0000-0000-000000000101'$$,
+  where id=current_setting('test.time_off_id')::uuid$$,
   '23514', null, 'Decisions are final: an approved request cannot be flipped to denied');
 select throws_ok($$update hr_time_off_requests set decision_note='Rewriting history'
   where id='f3000000-0000-0000-0000-000000000103'$$,
@@ -236,40 +245,37 @@ select throws_ok($$update hr_time_off_requests set reason='Rewriting a closed re
 
 -- ── HR: agency-wide read + decisions + adjustments, never their own ──
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d3000000-0000-0000-0000-000000000006"}',true);
-select is((select count(*)::int from hr_time_off_requests where id='f3000000-0000-0000-0000-000000000101'), 1,
+select is((select count(*)::int from hr_time_off_requests where id=current_setting('test.time_off_id')::uuid), 1,
   'HR reads requests agency-wide');
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d3000000-0000-0000-0000-000000000001"}',true);
-insert into hr_time_off_requests(id,agency_id,site_id,staff_id,kind,starts_on,ends_on,reason) values
-  ('f3000000-0000-0000-0000-000000000198','a3000000-0000-0000-0000-000000000001','c3000000-0000-0000-0000-000000000001','d3000000-0000-0000-0000-000000000001','pto','2027-08-01','2027-08-02','For HR');
+select public.submit_time_off_request('a3000000-0000-0000-0000-000000000001','c3000000-0000-0000-0000-000000000001','pto','2027-08-01','2027-08-01','','[{"day_date":"2027-08-01","hours":8}]');
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d3000000-0000-0000-0000-000000000006"}',true);
 select lives_ok($$update hr_time_off_requests
   set status='denied', decided_by='d3000000-0000-0000-0000-000000000006', decided_at=now()
-  where id='f3000000-0000-0000-0000-000000000198'$$,
+  where starts_on='2027-08-01'$$,
   'HR decides a request');
-select is((select status from hr_time_off_requests where id='f3000000-0000-0000-0000-000000000198'), 'denied',
+select is((select status from hr_time_off_requests where starts_on='2027-08-01'), 'denied',
   'and the decision lands');
-insert into hr_time_off_requests(id,agency_id,site_id,staff_id,kind,starts_on,ends_on,reason) values
-  ('f3000000-0000-0000-0000-000000000199','a3000000-0000-0000-0000-000000000001',null,'d3000000-0000-0000-0000-000000000006','pto','2027-07-01','2027-07-02','Mine');
+select public.submit_time_off_request('a3000000-0000-0000-0000-000000000001',null,'unpaid','2027-07-01','2027-07-01','','[{"day_date":"2027-07-01","hours":8}]');
 select throws_ok($$update hr_time_off_requests
   set status='approved', decided_by='d3000000-0000-0000-0000-000000000006', decided_at=now()
-  where id='f3000000-0000-0000-0000-000000000199'$$,
+  where starts_on='2027-07-01'$$,
   '42501', null, 'but not their own');
 select lives_ok($$insert into hr_accrual_ledger(agency_id,staff_id,period_start,leave_type,accrued,used,adjustment,balance,note)
   values ('a3000000-0000-0000-0000-000000000001','d3000000-0000-0000-0000-000000000001','2026-02-02','pto',0,0,8,88,'Annual allowance correction')$$,
   'HR posts a balance adjustment to the ledger (hub.manage_pay_settings)');
-select ok((select count(*)::int from hr_time_off_events where request_id='f3000000-0000-0000-0000-000000000101') >= 1,
+select ok((select count(*)::int from hr_time_off_events where request_id=current_setting('test.time_off_id')::uuid) >= 1,
   'HR reads the request history');
 
 -- ── The auditor: no path at all ──
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d3000000-0000-0000-0000-000000000007"}',true);
 select is((select count(*)::int from hr_time_off_requests where agency_id='a3000000-0000-0000-0000-000000000001'), 0,
   'The auditor sees no time-off requests');
-select throws_ok($$insert into hr_time_off_requests(agency_id,site_id,staff_id,kind,starts_on,ends_on,reason)
-  values ('a3000000-0000-0000-0000-000000000001',null,'d3000000-0000-0000-0000-000000000007','pto','2027-06-01','2027-06-02','Auditor request')$$,
+select throws_ok($$select public.submit_time_off_request('a3000000-0000-0000-0000-000000000001',null,'unpaid','2027-06-01','2027-06-01','','[{"day_date":"2027-06-01","hours":8}]')$$,
   '42501', null, 'The auditor cannot create even their own request');
-select is((select count(*)::int from hr_time_off_request_days where request_id='f3000000-0000-0000-0000-000000000101'), 0,
+select is((select count(*)::int from hr_time_off_request_days where request_id=current_setting('test.time_off_id')::uuid), 0,
   'The auditor sees no day rows');
-select is((select count(*)::int from hr_time_off_events where request_id='f3000000-0000-0000-0000-000000000101'), 0,
+select is((select count(*)::int from hr_time_off_events where request_id=current_setting('test.time_off_id')::uuid), 0,
   'The auditor sees no history');
 select lives_ok($$update hr_time_off_requests
   set status='approved', decided_by='d3000000-0000-0000-0000-000000000007', decided_at=now()
@@ -278,13 +284,11 @@ select lives_ok($$update hr_time_off_requests
 
 -- ── Cross-agency isolation ──
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d3000000-0000-0000-0000-000000000008"}',true);
-select is((select count(*)::int from hr_time_off_requests where id='f3000000-0000-0000-0000-000000000101'), 0,
+select is((select count(*)::int from hr_time_off_requests where id=current_setting('test.time_off_id')::uuid), 0,
   'A member of another agency sees nothing here');
-select throws_ok($$insert into hr_time_off_requests(agency_id,site_id,staff_id,kind,starts_on,ends_on,reason)
-  values ('a3000000-0000-0000-0000-000000000001',null,'d3000000-0000-0000-0000-000000000008','pto','2027-06-01','2027-06-02','Cross-tenant')$$,
-  '23503', null, 'A request cannot be planted in another agency');
-select lives_ok($$insert into hr_time_off_requests(agency_id,site_id,staff_id,kind,starts_on,ends_on,reason)
-  values ('a3000000-0000-0000-0000-000000000002',null,'d3000000-0000-0000-0000-000000000008','unpaid','2027-06-01','2027-06-02','Own agency')$$,
+select throws_ok($$select public.submit_time_off_request('a3000000-0000-0000-0000-000000000001',null,'unpaid','2027-06-01','2027-06-01','','[{"day_date":"2027-06-01","hours":8}]')$$,
+  '42501', null, 'A request cannot be planted in another agency');
+select lives_ok($$select public.submit_time_off_request('a3000000-0000-0000-0000-000000000002',null,'unpaid','2027-06-01','2027-06-01','','[{"day_date":"2027-06-01","hours":8}]')$$,
   'The same employee can request in their own agency (new unpaid type works)');
 
 -- ── Balance math at the database level ──
