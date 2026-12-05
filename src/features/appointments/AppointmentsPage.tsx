@@ -173,26 +173,22 @@ export default function AppointmentsPage({
     return file;
   }
 
+  // Errors propagate: the Generate button reports them beside itself (X10).
   async function generate(appointment: Appointment, mode: "download" | "print") {
-    setError("");
-    try {
-      const person = activeWorkspace.individuals.find((row) => row.id === appointment.individualId);
-      const stack = activeWorkspace.planStacks.find((row) => row.individualId === appointment.individualId);
-      const profile = stack?.profile ?? person?.profile;
-      if (!person || !profile) throw new Error("Individual not found.");
-      await generateConsultationPacket({
-        recordGenerated: (id) => api.recordConsultationPacketGenerated(id),
-        session: activeSession,
-        workspace: activeWorkspace,
-        person,
-        profile,
-        appointment,
-        medications: stack?.medications ?? [],
-        mode,
-      });
-    } catch (err) {
-      setError((err as Error).message);
-    }
+    const person = activeWorkspace.individuals.find((row) => row.id === appointment.individualId);
+    const stack = activeWorkspace.planStacks.find((row) => row.individualId === appointment.individualId);
+    const profile = stack?.profile ?? person?.profile;
+    if (!person || !profile) throw new Error("Individual not found.");
+    await generateConsultationPacket({
+      recordGenerated: (id) => api.recordConsultationPacketGenerated(id),
+      session: activeSession,
+      workspace: activeWorkspace,
+      person,
+      profile,
+      appointment,
+      medications: stack?.medications ?? [],
+      mode,
+    });
   }
 
   return (
