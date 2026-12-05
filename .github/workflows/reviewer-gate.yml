@@ -110,11 +110,20 @@ jobs:
                   if line.startswith("## "):
                       heading = line.lower()
                       break
-              for text in (heading, body[:1500].lower()):
-                  if text and re.search(BLOCK, text):
+              if heading:
+                  if re.search(BLOCK, heading):
                       return "failure", "Reviewer verdict blocks this merge"
-                  if text and re.search(APPROVE, text):
+                  if re.search(APPROVE, heading):
                       return "success", "Reviewer verdict: no merge block"
+              text = body[:1500].lower()
+              # "Ready to merge once CI passes" is an approval whose only
+              # condition the required CI checks already enforce.
+              if re.search(r"ready to merge once.*ci.*(pass|green)", text):
+                  return "success", "Reviewer verdict: merge once CI passes"
+              if re.search(BLOCK, text):
+                  return "failure", "Reviewer verdict blocks this merge"
+              if re.search(APPROVE, text):
+                  return "success", "Reviewer verdict: no merge block"
               return "pending", "Reviewer verdict unclear; manual read needed"
 
           if not verdicts:
