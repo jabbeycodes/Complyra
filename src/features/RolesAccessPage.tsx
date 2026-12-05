@@ -95,7 +95,7 @@ export default function RolesAccessPage({
             <div>
               <p className="eyebrow">{role.shortCode}</p>
               <h2>{role.name}</h2>
-              <p>{role.description}</p>
+              <p>{role.key === "administrator" ? ROLE_TEMPLATE_BY_KEY.administrator.description : role.description}</p>
             </div>
             <button
               className="button"

@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "./agencyIdentity";
 import type { Category, Status } from "../domain";
 import { centralTodayIso } from "./menuRecords";
 
@@ -23,7 +24,7 @@ export type PacketStatus = "open" | "archived";
 export type AgencyProvisionedBy = "self" | "platform";
 export type AgencyStatus = "pending" | "active" | "rejected";
 
-export interface Agency {
+export interface Agency extends Partial<AgencyIdentity> {
   id: string;
   name: string;
   agencyCode: string;
@@ -190,6 +191,7 @@ export interface SessionUser {
   roleKey: string;
   agencyId: string;
   agencyName: string;
+  agencyIdentity?: AgencyIdentity;
   agencyCode: string;
   siteId: string | null;
   mustChangePassword: boolean;
@@ -223,6 +225,7 @@ export interface InviteMemberResult {
 }
 
 export interface CreateAgencyInput {
+  agencyIdentity?: Partial<AgencyIdentity>;
   name: string;
   stateCode: string;
   slug: string;

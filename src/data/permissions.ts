@@ -133,7 +133,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
     key: "administrator",
     name: "Agency administrator",
     shortCode: "ADMIN",
-    description: "Creates the agency workspace, assigns roles, and can do every operational action.",
+    description: "Creates the agency workspace, assigns roles, and manages agency operations. Certificate management is a separate permission.",
     defaultScope: "agency",
     capability: "administrator",
     // LIFEPATH-P4 (certificates): certificates.manage is NOT in the

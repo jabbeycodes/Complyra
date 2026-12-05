@@ -152,3 +152,15 @@ test('Roles & access: search, unsaved guard, and a saved change reaches that rol
   await page.getByLabel('Find a permission').fill('role access');
   await expect(page.getByRole('checkbox', { name: /Edit role access levels/ })).toBeDisabled();
 });
+
+test('Settings Homes and Sites & programs show the same program site count', async ({ page }) => {
+  await signIn(page);
+  await openSettings(page);
+  await page.getByRole('button', { name: /^Homes.*Per site/s }).click();
+  const settingsCount = page.getByText(/^\d+ program sites?$/);
+  await expect(settingsCount).toBeVisible();
+  const label = await settingsCount.innerText();
+
+  await page.locator('.sidebar').getByRole('button', { name: 'Sites & programs', exact: true }).click();
+  await expect(page.locator('.list-controls > span')).toHaveText(new RegExp(`^${label} · `));
+});

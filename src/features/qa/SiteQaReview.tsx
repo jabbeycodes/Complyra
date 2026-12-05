@@ -17,9 +17,11 @@ import QaAuditDetail from "./QaAuditDetail";
 export default function SiteQaReview({
   siteId,
   siteName,
+  onReviewUpdated,
 }: {
   siteId: string;
   siteName: string;
+  onReviewUpdated: () => void;
 }) {
   const { api, session } = useData();
   const [audits, setAudits] = useState<QaAudit[] | null>(null);
@@ -69,6 +71,7 @@ export default function SiteQaReview({
         audit={openAudit}
         siteName={siteName}
         onBack={() => setOpenAudit(null)}
+        onReviewUpdated={onReviewUpdated}
         onChanged={(updated) => {
           setOpenAudit(updated);
           void load();
@@ -88,6 +91,7 @@ export default function SiteQaReview({
         (Math.min(4, Math.floor(now.getUTCMonth() / 3) + 1) as 1 | 2 | 3 | 4),
       );
       setOpenAudit(audit);
+      onReviewUpdated();
       await load();
     } catch (err) {
       setError((err as Error).message);

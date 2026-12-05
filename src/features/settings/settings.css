@@ -22,3 +22,14 @@
 .delete-account-confirm input { min-height: 44px; font: inherit; font-size: 1rem; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; max-width: 16rem; }
 .delete-account-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .delete-account-actions .button { min-height: 44px; }
+
+#settings-hr .settings-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+#settings-hr .settings-row :is(strong, small) {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}

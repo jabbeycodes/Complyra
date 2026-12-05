@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 import {
   formatGeneratedBy,
   formatHealthDateTime,
@@ -75,6 +76,7 @@ export function buildConsultationPacketPdf(input: {
   generatedByName: string;
   generatedAt: string;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   /**
    * A form filled in the app. When present the write-in sections print the
    * recorded answers and the provider's signature instead of blank lines.
@@ -84,7 +86,7 @@ export function buildConsultationPacketPdf(input: {
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("Consultation", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   }, 54);
   let y = startY;
 

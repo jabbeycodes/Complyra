@@ -1,3 +1,4 @@
+import AgencyIdentitySettings from "./features/settings/AgencyIdentityFields";
 import PublicConsentSigning from "./features/consents/PublicConsentSigning";
 import { centralTodayIso } from "./data/menuRecords";
 import Consents from "./features/consents/Consents";
@@ -173,7 +174,7 @@ import { MessageSquare } from "lucide-react";
 import MessagesPage from "./features/messaging/MessagesPage";
 import { useMessageUnread } from "./features/messaging/useMessageUnread";
 import SiteDetailPage from "./features/siteDetail/SiteDetailPage";
-import SitesList from "./features/sites/SitesList";
+import SitesList, { programSiteCountLabel } from "./features/sites/SitesList";
 import InactivityGuard from "./security/InactivityGuard";
 import HelpPage from "./features/help/HelpPage";
 import AssignRoleControl from "./features/AssignRoleControl";
@@ -1056,6 +1057,7 @@ export default function App() {
     const card = metrics(items);
     const pdf = buildComplianceReportPdf({
       agencyName: session.agencyName,
+      agencyIdentity: session.agencyIdentity,
       reportDate: new Date().toLocaleDateString("en-US", {
         year: "numeric",
         month: "long",
@@ -1801,8 +1803,14 @@ export default function App() {
                                 )}
                               </ul>
                             )}
+                            {p.onboardingReadiness !== undefined && (
+                              <div className="person-card-progress">
+                                <span>Onboarding readiness</span>
+                                <strong>{p.onboardingReadiness}%</strong>
+                              </div>
+                            )}
                             <div className="person-card-progress">
-                              <span>Compliance readiness</span>
+                              <span>{consentScore.kind === "excluded" ? "Requirement compliance" : "Requirements and consents"}</span>
                               <strong>
                                 {consentUnknown ? "—" : `${pm.score}%`}
                               </strong>
@@ -2622,6 +2630,7 @@ export default function App() {
                       </span>
                       <Badge status={session.agencyCode} />
                     </div>
+                        <AgencyIdentitySettings onSaved={notify} />
                         <AgencyLogoSettings onSaved={notify} />
                       </>
                     ),
@@ -2683,6 +2692,7 @@ export default function App() {
                       <div className="settings-row">
                         <span>
                           <strong>Shift times and home facts</strong>
+                          <small>{programSiteCountLabel(sites.length)}</small>
                           <small>Set on each home’s own page. Agency rules apply to every home.</small>
                         </span>
                         <button className="button" onClick={() => navigate("Sites & programs")}>
@@ -3351,7 +3361,7 @@ export default function App() {
             <Check size={20} />
           </div>
           <div className="agency-details">
-            <span>{sites.length} program sites</span>
+            <span>{programSiteCountLabel(sites.length)}</span>
             <span>{individuals.length} individuals</span>
             <span>{staff.length} team members</span>
           </div>
@@ -3506,10 +3516,11 @@ function CreateForm({
   staff,
   sites,
   preferredSiteName,
+  plans,
 }: {
   upload: boolean;
   onClose: () => void;
-  individuals: { id: string; name: string; site: string; siteId?: string }[];
+  individuals: { id: string; name: string; site: string; siteId?: string; profile?: { enrolledOn: string } | null }[];
   staff: { id: string; name: string; site: string }[];
   sites: { id: string; name: string }[];
   preferredSiteName: string;
@@ -3536,6 +3547,11 @@ function CreateForm({
   const people = individualsAtSite(individuals, selectedSite);
   const [personId, setPersonId] = useState(people[0]?.id ?? "");
   const person = people.find((row) => row.id === personId) ?? people[0];
+  const defaultDueOn = plans.reduce((latest, plan) =>
+    plan.person === person?.name && plan.status !== "Archived" && plan.effective > latest
+      ? plan.effective
+      : latest,
+  [centralTodayIso(), person?.profile?.enrolledOn ?? ""].sort().at(-1)!);
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -3723,7 +3739,8 @@ function CreateForm({
               type="date"
               name="due"
               required
-              defaultValue="2026-09-18"
+              key={person?.id}
+              defaultValue={defaultDueOn}
             />
           </label>
           <label className="form-label">

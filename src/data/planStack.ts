@@ -746,14 +746,14 @@ function addDays(isoDate: string, days: number): string {
 export function defaultRenewals(
   agencyId: string,
   individualId: string,
-  today = "2026-09-12",
+  enrolledOn = centralTodayIso(),
 ): ClinicalRenewal[] {
   const specs: [ClinicalRenewalKind, string, string][] = [
-    ["annual_physical", "Annual physical", addMonths(today, 1)],
-    ["vision", "Vision exam", addMonths(today, -6)],
-    ["dental", "Dental exam", addMonths(today, 4)],
-    ["flu_shot", "Flu shot", addMonths(today, 2)],
-    ["physician_orders", "Physician orders / equipment", addMonths(today, 0)],
+    ["annual_physical", "Annual physical", addMonths(enrolledOn, 1)],
+    ["vision", "Vision exam", addMonths(enrolledOn, 6)],
+    ["dental", "Dental exam", addMonths(enrolledOn, 4)],
+    ["flu_shot", "Flu shot", addMonths(enrolledOn, 2)],
+    ["physician_orders", "Physician orders / equipment", addMonths(enrolledOn, 0)],
   ];
   return specs.map(([kind, title, nextDueOn]) => ({
     id: `${individualId}-${kind}`,
@@ -762,7 +762,7 @@ export function defaultRenewals(
     kind,
     title,
     intervalMonths: 12,
-    lastUploadedOn: addMonths(nextDueOn, -12),
+    lastUploadedOn: null,
     nextDueOn,
     lastDocumentTitle: null,
     lastEvidenceKind: null,
