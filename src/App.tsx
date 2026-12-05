@@ -128,6 +128,7 @@ import BrandLoader from "./components/BrandLoader";
 import AgencyLogoSettings, { AgencyMark } from "./features/AgencyLogoSettings";
 import ProfileSignatureSection from "./features/signatures/ProfileSignatureSection";
 import SignatureSettingsSection from "./features/signatures/SignatureSettingsSection";
+import { DeleteAccountSection } from "./features/settings/DeleteAccountSection";
 import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
@@ -260,6 +261,7 @@ export default function App() {
     api,
     refresh,
     signOut,
+    deleteAccount,
     usingHostedBackend,
   } = useData();
   const operating = useOperatingRules(session);
@@ -2689,15 +2691,18 @@ export default function App() {
                       </div>
                     ),
                     personal: (
-                      <div className="settings-row">
-                        <span>
-                          <strong>Profile and signature</strong>
-                          <small>Signed in as {session.fullName} ({session.username}).</small>
-                        </span>
-                        <button className="button" onClick={() => setModal("profile")}>
-                          Open your account
-                        </button>
-                      </div>
+                      <>
+                        <div className="settings-row">
+                          <span>
+                            <strong>Profile and signature</strong>
+                            <small>Signed in as {session.fullName} ({session.username}).</small>
+                          </span>
+                          <button className="button" onClick={() => setModal("profile")}>
+                            Open your account
+                          </button>
+                        </div>
+                        <DeleteAccountSection onDelete={deleteAccount} />
+                      </>
                     ),
                   }}
                   footer={!usingHostedBackend && (

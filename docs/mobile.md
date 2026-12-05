@@ -55,9 +55,16 @@ After changing `public/favicon.svg`, run `npm run mobile:icons`.
 
 **Google:** Play Console account. Android Studio → Build → Generate Signed App Bundle (keep the upload key out of the repo; `*.jks` and `*.keystore` are ignored), upload to an internal testing track, fill in the Data safety form.
 
-## Before the first store submission
+## Apple requirements already built
 
-- **Account deletion:** Apple requires a way to request it from inside the app. Not built yet.
-- **Review sign-in:** reviewers need a working provider code, username and password that do not expose real records.
-- No HIPAA-certified or "compliant" claims in store text.
+- **Delete my account:** Settings → Your account (phone: avatar → Settings). Signs the person out everywhere, removes their sign-in (Supabase soft delete in the `delete-account` function), ends their memberships and clears their email, username and saved signature. Records they signed stay with the agency under their name. Refused for an agency's only administrator, the platform owner and the shared demo agency.
+- **Privacy manifest:** `ios/App/App/PrivacyInfo.xcprivacy` (no tracking; name, email, phone, health records, photos and other content, all for app functionality). Answer App Store Connect's privacy questions the same way.
+- **Encryption:** `ITSAppUsesNonExemptEncryption` is false (HTTPS only), so uploads skip the export question.
+- **iPhone only** for now (`TARGETED_DEVICE_FAMILY = 1`): no iPad review or iPad screenshots.
 - Camera and photo prompts are worded in `ios/App/App/Info.plist`.
+
+## Before the first store submission (owner steps)
+
+- **Deploy first:** the `20261204230000_account_deletion.sql` migration and the `delete-account` function must be live before the app build goes to review.
+- **Reviewer sign-in:** "Explore the interactive demo" opens the fictional Evergreen agency. Also make one throwaway account in a separate test agency, with a second administrator, so the reviewer can try Delete my account; put its provider code, username and password in the review notes.
+- No HIPAA-certified or "compliant" claims in store text.

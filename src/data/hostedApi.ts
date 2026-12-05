@@ -2839,6 +2839,25 @@ export class HostedApi implements ComplyraApi {
     await this.client.auth.signOut();
   }
 
+  async deleteMyAccount() {
+    await this.requireSession();
+    const { data, error } = await this.client.functions.invoke("delete-account", { body: {} });
+    if (error) {
+      // A refusal (409) carries a message written for the person.
+      let message = (data as { error?: string } | null)?.error;
+      const context = (error as { context?: Response }).context;
+      if (!message && context && typeof context.json === "function") {
+        message = await context
+          .json()
+          .then((body: { error?: string }) => body?.error)
+          .catch(() => undefined);
+      }
+      throw new Error(message || "Could not delete your account. Please try again.");
+    }
+    // The server already ended every session; clear this device's copy.
+    await this.client.auth.signOut({ scope: "local" });
+  }
+
   async changePassword(currentPassword: string, nextPassword: string) {
     const session = await this.requireSession();
     if (nextPassword.length < 8) {

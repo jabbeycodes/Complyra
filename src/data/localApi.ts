@@ -6,7 +6,7 @@ import { emptyCareData, canViewCare, canViewScreening, canManageCare, canApprove
 import { recheckQaItemForScoring } from "./qaAudit";
 import type { Activity, Plan, Requirement } from "../domain";
 import { addMarMonthHistory, SHOWCASE_REVISION } from "./demoShowcase";
-import { AGENCY_ID, createEvergreenSeed, type LocalDatabase } from "./seed";
+import { AGENCY_ID, createEvergreenSeed, DEMO_AGENCY_CODE, type LocalDatabase } from "./seed";
 import { assertChartPdf } from "./documentLimits";
 import {
   AI_CONFIRM_REQUIRED,
@@ -726,6 +726,12 @@ export interface ComplyraApi {
   getSession(): Promise<SessionUser | null>;
   signIn(input: LoginInput): Promise<SessionUser>;
   signOut(): Promise<void>;
+  /**
+   * The signed-in person deletes their own account (Apple 5.1.1(v)): signed
+   * out, sign-in removed, memberships end, contact details and saved
+   * signature cleared. Records they signed are kept.
+   */
+  deleteMyAccount(): Promise<void>;
   changePassword(currentPassword: string, nextPassword: string): Promise<void>;
   createAgency(input: CreateAgencyInput): Promise<CreateAgencyResult>;
   inviteMember(input: InviteMemberInput): Promise<InviteMemberResult>;
@@ -4828,6 +4834,57 @@ export class LocalApi implements ComplyraApi {
     this.pushSignatureAudit(session, "login", {});
     await persistMeta(this.store);
     return session;
+  }
+
+  async deleteMyAccount() {
+    const session = assertSession(this.store);
+    const profile = this.store.db.profiles.find((p) => p.id === session.userId);
+    if (!profile) throw new Error("Account not found.");
+    if (profile.platformAdmin) {
+      throw new Error("The platform owner account can't be deleted from the app.");
+    }
+    const mine = this.store.db.memberships.filter((m) => m.userId === session.userId);
+    const today = todayIso();
+    for (const membership of mine) {
+      const agency = this.store.db.agencies.find((a) => a.id === membership.agencyId);
+      if (agency?.agencyCode.toUpperCase() === DEMO_AGENCY_CODE) {
+        throw new Error("This is the shared demo account, so it can't be deleted.");
+      }
+      const otherAdmin = this.store.db.memberships.some(
+        (m) =>
+          m.agencyId === membership.agencyId &&
+          m.userId !== session.userId &&
+          m.roleKey === "administrator" &&
+          (!m.expiresOn || m.expiresOn >= today),
+      );
+      if (membership.roleKey === "administrator" && !otherAdmin) {
+        throw new Error(
+          "You're your agency's only administrator. Give another person the administrator role first.",
+        );
+      }
+    }
+    for (const membership of mine) {
+      log(
+        this.store,
+        { ...session, agencyId: membership.agencyId },
+        "account.deleted",
+        `${profile.fullName} deleted their account from the app`,
+        "profile",
+        profile.id,
+      );
+    }
+    this.store.db.memberships = this.store.db.memberships.filter(
+      (m) => m.userId !== session.userId,
+    );
+    for (const assignment of this.store.db.assignments) {
+      if (assignment.userId === session.userId && (!assignment.endsOn || assignment.endsOn > today)) {
+        assignment.endsOn = today;
+      }
+    }
+    profile.email = `deleted-${profile.id}@deleted.invalid`;
+    profile.username = "";
+    profile.deletedAt = new Date().toISOString();
+    await this.signOut();
   }
 
   async signOut() {

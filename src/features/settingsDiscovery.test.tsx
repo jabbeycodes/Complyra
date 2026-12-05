@@ -447,6 +447,7 @@ test("BinderBoardTab honors the templates initial view and defaults to the board
         signIn: async () => {},
         changePassword: async () => {},
         signOut: async () => {},
+        deleteAccount: async () => {},
         refresh: async () => {},
       };
       await act(async () => {
