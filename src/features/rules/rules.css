@@ -106,3 +106,4 @@
   .rule-actions .button { flex: 1; }
 }
 .rules .rule-effect, .rule-editor .rule-effect { color: #7a4a0c; font-weight: 600; }
+.rules .rule-waits, .rule-editor .rule-waits { color: var(--muted, #5f5145); }
