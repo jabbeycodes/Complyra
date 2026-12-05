@@ -33,6 +33,13 @@ import {
   buildRequestDays,
   computePatternWeeklyHours,
   currentLeaveBalance,
+  buildLedgerReversal,
+  compareLedgerEntries,
+  ledgerDuplicateError,
+  validateLedgerReversal,
+  LEDGER_ALREADY_REVERSED_ERROR,
+  LEDGER_DUPLICATE_ERROR,
+  LEDGER_ENTRY_NOT_FOUND_ERROR,
   leaveTypeDebitsBalance,
   normalizeLeaveKind,
   pendingTimeOffHours,
@@ -438,6 +445,13 @@ export interface HrStore {
     opts?: { leaveType?: LeaveType },
   ): Promise<HrAccrualLedgerEntry[]>;
   postLedgerEntry(input: LedgerEntryInput): Promise<HrAccrualLedgerEntry>;
+  /**
+   * H-04: correct a mistaken entry by posting its REVERSING entry (linked
+   * to the original, the poster as actor, now as timestamp, `reason` as
+   * its note). The original is never edited or deleted. Refused when the
+   * entry is itself a reversal, is already reversed, or no reason is given.
+   */
+  reverseLedgerEntry(entryId: string, reason: string): Promise<HrAccrualLedgerEntry>;
   /* Overtime rules (HR-PHASE2) */
   getOvertimeRules(): Promise<HrOvertimeRules>;
   saveOvertimeRules(input: OvertimeRulesInput): Promise<HrOvertimeRules>;
@@ -916,6 +930,9 @@ function mapLedgerEntry(r: Record<string, unknown>): HrAccrualLedgerEntry {
     balance: Number(r.balance ?? 0),
     note: r.note == null ? null : String(r.note),
     createdAt: String(r.created_at),
+    reversesEntryId: r.reverses_entry_id == null ? null : String(r.reverses_entry_id),
+    createdBy: r.created_by == null ? null : String(r.created_by),
+    submissionKey: r.submission_key == null ? null : String(r.submission_key),
   };
 }
 
@@ -2570,6 +2587,7 @@ export class SupabaseHrStore implements HrStore {
         leaveType: prev.kind,
         used: prev.totalHours,
         note: `time-off ${prev.id}`,
+        submissionKey: `time-off:${prev.id}:debit`,
       });
     }
     return (await this.fetchTimeOffRequest(id)) ?? decided;
@@ -2609,6 +2627,7 @@ export class SupabaseHrStore implements HrStore {
         leaveType: prev.kind,
         adjustment: prev.totalHours,
         note: `time-off restored ${prev.id}`,
+        submissionKey: `time-off:${prev.id}:restore`,
       });
     }
     return (await this.fetchTimeOffRequest(id)) ?? cancelled;
@@ -2991,6 +3010,11 @@ export class SupabaseHrStore implements HrStore {
     const existing = await this.listLedgerEntries(input.staffId, {
       leaveType: input.leaveType,
     });
+    // H-04: a genuine duplicate (same submission key, or a second reversal
+    // of one original) is refused; a correction is a new submission.
+    const duplicate = ledgerDuplicateError(existing, input);
+    if (duplicate) throw new Error(duplicate);
+    // Balances come from the full chain (originals + reversals).
     const balance =
       currentLeaveBalance(existing, input.leaveType) +
       (input.accrued ?? 0) -
@@ -3009,11 +3033,39 @@ export class SupabaseHrStore implements HrStore {
         adjustment: input.adjustment ?? 0,
         balance,
         note: input.note ?? null,
+        // created_by defaults to auth.uid() in the database (the actor).
+        ...(input.reversesEntryId ? { reverses_entry_id: input.reversesEntryId } : {}),
+        ...(input.submissionKey ? { submission_key: input.submissionKey } : {}),
       })
       .select()
       .single();
+    if (error && (error as { code?: string }).code === "23505") {
+      // The database's own duplicate guards (unique submission key / one
+      // reversal per original) — the race the pre-check cannot see.
+      throw new Error(
+        input.reversesEntryId ? LEDGER_ALREADY_REVERSED_ERROR : LEDGER_DUPLICATE_ERROR,
+      );
+    }
     throwIf(error, "Could not post the ledger entry");
     return mapLedgerEntry(data as Record<string, unknown>);
+  }
+
+  async reverseLedgerEntry(entryId: string, reason: string): Promise<HrAccrualLedgerEntry> {
+    const { data, error } = await this.client
+      .from("hr_accrual_ledger")
+      .select("*")
+      .eq("id", entryId)
+      .eq("agency_id", this.agencyId)
+      .maybeSingle();
+    throwIf(error, "Could not load the ledger entry");
+    if (!data) throw new Error(LEDGER_ENTRY_NOT_FOUND_ERROR);
+    const original = mapLedgerEntry(data as Record<string, unknown>);
+    const chain = await this.listLedgerEntries(original.staffId, {
+      leaveType: original.leaveType,
+    });
+    const problems = validateLedgerReversal(chain, original, reason);
+    if (problems.length > 0) throw new Error(problems.join(" "));
+    return this.postLedgerEntry(buildLedgerReversal(original, reason));
   }
 
   /* ----------------------------- Overtime rules --------------------------- */
@@ -6102,7 +6154,10 @@ class LocalHrStore implements HrStore {
     if (!leaveTypeDebitsBalance(kind)) return;
     const policy = b.policies.find((p) => p.leaveType === kind && p.active);
     if (!policy) return;
-    const balance = currentLeaveBalance(b.ledger.filter((e) => e.staffId === staffId), kind);
+    const balance = currentLeaveBalance(
+      this.mergedLedger(b).filter((e) => e.staffId === staffId),
+      kind,
+    );
     const pending = pendingTimeOffHours(
       b.timeOff.map((r) => this.normalizeLocalTimeOff(r)),
       staffId,
@@ -6112,15 +6167,35 @@ class LocalHrStore implements HrStore {
     if (!check.ok) throw new Error(check.errors.join(" "));
   }
 
+  /**
+   * The agency's ledger across every local bucket (H-04): HR posts an
+   * adjustment into HR's own bucket, a time-off debit lands in the
+   * requester's — one ledger, so every surface reads every entry (the
+   * same merge binders use). Deduped by id; `extra` is the bucket being
+   * mutated (its unsaved rows count too).
+   */
+  private mergedLedger(extra?: LocalBucket): HrAccrualLedgerEntry[] {
+    const byId = new Map<string, HrAccrualLedgerEntry>();
+    for (const bucket of [...this.allAgencyBuckets(), ...(extra ? [extra] : [])]) {
+      for (const entry of bucket.ledger ?? []) {
+        if (entry.agencyId === this.agencyId) byId.set(entry.id, entry);
+      }
+    }
+    return [...byId.values()];
+  }
+
   private postLedgerEntryLocal(
     b: LocalBucket,
     input: LedgerEntryInput,
   ): HrAccrualLedgerEntry {
+    const chain = this.mergedLedger(b).filter(
+      (e) => e.staffId === input.staffId && e.leaveType === input.leaveType,
+    );
+    // H-04: genuine duplicates are refused; a correction is a reversal.
+    const duplicate = ledgerDuplicateError(this.mergedLedger(b), input);
+    if (duplicate) throw new Error(duplicate);
     const balance =
-      currentLeaveBalance(
-        b.ledger.filter((e) => e.staffId === input.staffId),
-        input.leaveType,
-      ) +
+      currentLeaveBalance(chain, input.leaveType) +
       (input.accrued ?? 0) -
       (input.used ?? 0) +
       (input.adjustment ?? 0);
@@ -6137,6 +6212,9 @@ class LocalHrStore implements HrStore {
       balance,
       note: input.note ?? null,
       createdAt: nowIso(),
+      reversesEntryId: input.reversesEntryId ?? null,
+      createdBy: this.userId,
+      submissionKey: input.submissionKey ?? null,
     };
     b.ledger.push(entry);
     return entry;
@@ -6203,6 +6281,7 @@ class LocalHrStore implements HrStore {
         leaveType: request.kind,
         used: request.totalHours,
         note: `time-off ${request.id}`,
+        submissionKey: `time-off:${request.id}:debit`,
       });
     }
     this.saveBucketFor(ownerKey, bucket);
@@ -6236,6 +6315,7 @@ class LocalHrStore implements HrStore {
         leaveType: request.kind,
         adjustment: request.totalHours,
         note: `time-off restored ${request.id}`,
+        submissionKey: `time-off:${request.id}:restore`,
       });
     }
     this.saveBucketFor(ownerKey, bucket);
@@ -6415,26 +6495,25 @@ class LocalHrStore implements HrStore {
     staffId: string,
     opts: { leaveType?: LeaveType } = {},
   ): Promise<HrAccrualLedgerEntry[]> {
-    return this.load()
-      .ledger.filter(
+    return this.mergedLedger(this.load())
+      .filter(
         (e) =>
           e.staffId === staffId &&
           (!opts.leaveType || e.leaveType === opts.leaveType),
       )
-      .sort(
-        (a, b) =>
-          a.periodStart < b.periodStart
-            ? -1
-            : a.periodStart > b.periodStart
-              ? 1
-              : a.createdAt < b.createdAt
-                ? -1
-                : 1,
-      );
+      .sort(compareLedgerEntries);
   }
 
   async postLedgerEntry(input: LedgerEntryInput): Promise<HrAccrualLedgerEntry> {
     return this.mutate((b) => this.postLedgerEntryLocal(b, input));
+  }
+
+  async reverseLedgerEntry(entryId: string, reason: string): Promise<HrAccrualLedgerEntry> {
+    const ledger = this.mergedLedger(this.load());
+    const original = ledger.find((e) => e.id === entryId) ?? null;
+    const problems = validateLedgerReversal(ledger, original, reason);
+    if (problems.length > 0 || !original) throw new Error(problems.join(" "));
+    return this.mutate((b) => this.postLedgerEntryLocal(b, buildLedgerReversal(original, reason)));
   }
 
   /* ----------------------------- Overtime rules --------------------------- */
