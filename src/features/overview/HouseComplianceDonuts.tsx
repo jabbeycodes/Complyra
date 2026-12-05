@@ -13,14 +13,9 @@ import { requirementPopulation } from "./requirementPopulation";
  * much needs attention, so nothing rides on color alone. Tapping a house
  * focuses the Overview on it, like the site compliance cards below.
  *
- * Audience: the manager roles — house managers (their home), program
- * managers and agency administrators (the homes they can see, narrowed by
- * the Overview's site filter). Other roles keep the Overview they had;
- * the panel renders nothing for them.
- *
- * Under each house's donut, a team compliance line rolls up the house
- * staff's own readiness (teamCompliance.ts): how many are fully current
- * and how many need attention — the manager lever beside the house score.
+ * House managers, program managers and agency administrators see the
+ * requirement register and staff readiness for each house in scope.
+ * HR sees only the staff readiness roll-up for each house.
  */
 import { ShieldCheck } from "lucide-react";
 import { useData } from "../../data/DataProvider";
@@ -58,103 +53,111 @@ export default function HouseComplianceDonuts({
 }: Props) {
   const { session, workspace } = useData();
   const isManager = Boolean(session && MANAGER_ROLES.has(session.roleKey));
-  const rows = isManager
-    ? houseComplianceRows(sites, allItems, focusSite, consentScore)
+  const isHr = session?.roleKey === "hr";
+  const scopedSites =
+    focusSite && focusSite !== "All sites"
+      ? sites.filter((site) => site.name === focusSite)
+      : sites;
+  const registerRows = isManager
+    ? houseComplianceRows(scopedSites, allItems, "All sites", consentScore)
     : [];
-  // Team compliance per house (the manager lever): each staff member's own
-  // readiness roll-up, counted for the houses on screen. Loaded for the
-  // same narrowed set of houses the donuts show.
   const teamBySite = useTeamComplianceBySite(
-    isManager ? session : null,
+    isManager || isHr ? session : null,
     (workspace?.staff ?? []).map((s) => ({
       userId: s.id,
       roleKey: s.roleKey,
       siteId: s.siteId,
     })),
-    rows.map((row) => ({ id: row.siteId, name: row.siteName })),
+    isManager || isHr ? scopedSites : [],
   );
-  if (!isManager || !rows.length) return null;
+  if ((!isManager && !isHr) || !scopedSites.length) return null;
+
+  const heading = isManager ? "House compliance" : "House team readiness";
 
   return (
-    <section className="panel house-compliance" aria-label="House compliance">
+    <section className="panel house-compliance" aria-label={heading}>
       <div className="panel-heading">
         <div>
           <h2>
-            <ShieldCheck size={16} /> House compliance
+            <ShieldCheck size={16} /> {heading}
           </h2>
-          <p>
-            Compliance first —{" "}
-            {rows.length === 1
-              ? "how your house stands today."
-              : "how each of your houses stands today."}
-          </p>
+          {isManager && (
+            <p>
+              Compliance first —{" "}
+              {scopedSites.length === 1
+                ? "how your house stands today."
+                : "how each of your houses stands today."}
+            </p>
+          )}
         </div>
       </div>
       <div className="house-compliance-grid">
-        {rows.map((row) => (
-          <div className="house-compliance-card" key={row.siteId || row.siteName}>
-            <div className="house-compliance-head">
-              <button
-                type="button"
-                className="house-compliance-name"
-                onClick={() => onSite(row.siteName)}
-                aria-label={`Focus the overview on ${row.siteName}`}
-              >
-                {row.siteName}
-              </button>
-              {!row.consentUnknown && row.total + row.review > 0 && (
-                <Badge status={requirementPopulation(row.items).status} />
-              )}
-            </div>
-            {row.consentUnknown ? (
-              <p className="house-compliance-empty">
-                Consent records are still loading — this house's score is
-                not final yet.
-              </p>
-            ) : row.total + row.review > 0 ? (
-              <>
-                <p className="house-compliance-score">
-                  <strong>{row.score}%</strong> current · {row.done} of{" "}
-                  {row.total} complete
-                  {row.overdue > 0
-                    ? ` · ${row.overdue} need${row.overdue === 1 ? "s" : ""} attention`
-                    : " · nothing overdue"}
-                  {row.dueSoon > 0 ? ` · ${row.dueSoon} due soon` : ""}
-                </p>
-                <StatusMixDonut
-                  items={row.items}
-                  includesConsents={requirementPopulation(row.items).includesConsents}
-                />
-                {row.consentTotal > 0 && (
-                  <p className="house-compliance-team">
-                    Consents: {row.consentCurrent} of {row.consentTotal}{" "}
-                    current
-                    {row.consentNotCurrent > 0
-                      ? ` · ${row.consentNotCurrent} not current`
-                      : ""}
-                  </p>
+        {scopedSites.map(({ id, name }, index) => {
+          const row = registerRows[index];
+          const team = teamBySite.get(id);
+          return (
+            <div className="house-compliance-card" key={id || name}>
+              <div className="house-compliance-head">
+                <button
+                  type="button"
+                  className="house-compliance-name"
+                  onClick={() => onSite(name)}
+                  aria-label={`Focus the overview on ${name}`}
+                >
+                  {name}
+                </button>
+                {row && !row.consentUnknown && row.total + row.review > 0 && (
+                  <Badge status={requirementPopulation(row.items).status} />
                 )}
-              </>
-            ) : (
-              // #179 follow-up: an untracked house never claims 100%.
-              <p className="house-compliance-empty">
-                No requirements are tracked for this house yet. Consents, monthly checks, binders and DMH readiness are assessed separately.
-              </p>
-            )}
-            {(() => {
-              const team = teamBySite.get(row.siteId);
-              if (!team || team.total === 0) return <p>Team readiness unavailable or no staff population in this scope.</p>;
-              return (
+              </div>
+              {row && (row.consentUnknown ? (
+                <p className="house-compliance-empty">
+                  Consent records are still loading — this house's score is
+                  not final yet.
+                </p>
+              ) : row.total + row.review > 0 ? (
+                <>
+                  <p className="house-compliance-score">
+                    <strong>{row.score}%</strong> current · {row.done} of{" "}
+                    {row.total} complete
+                    {row.overdue > 0
+                      ? ` · ${row.overdue} need${row.overdue === 1 ? "s" : ""} attention`
+                      : " · nothing overdue"}
+                    {row.dueSoon > 0 ? ` · ${row.dueSoon} due soon` : ""}
+                  </p>
+                  <StatusMixDonut
+                    items={row.items}
+                    includesConsents={requirementPopulation(row.items).includesConsents}
+                  />
+                  {row.consentTotal > 0 && (
+                    <p className="house-compliance-team">
+                      Consents: {row.consentCurrent} of {row.consentTotal}{" "}
+                      current
+                      {row.consentNotCurrent > 0
+                        ? ` · ${row.consentNotCurrent} not current`
+                        : ""}
+                    </p>
+                  )}
+                </>
+              ) : (
+                // #179 follow-up: an untracked house never claims 100%.
+                <p className="house-compliance-empty">
+                  No requirements are tracked for this house yet. Consents, monthly checks, binders and DMH readiness are assessed separately.
+                </p>
+              ))}
+              {team && team.total > 0 ? (
                 <p className="house-compliance-team">
                   Team readiness: <strong>{team.ready}</strong> of {team.total} staff READY ·{" "}
                   <strong>{team.notReady}</strong> NOT READY · {team.fullyCurrent} current in
                   assigned readiness checks · {team.needAttention} need
                   {team.needAttention === 1 ? "s" : ""} attention · {team.unassessed} not assessed
                 </p>
-              );
-            })()}
-          </div>
-        ))}
+              ) : (
+                <p>Team readiness unavailable or no staff population in this scope.</p>
+              )}
+            </div>
+          );
+        })}
       </div>
     </section>
   );
