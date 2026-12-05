@@ -154,7 +154,7 @@ test.describe("chart tracker tabs — desktop", () => {
       "aria-labelledby",
       "health-track-tab-intake",
     );
-    await expect(panel.getByText("Meal or fluid")).toBeVisible();
+    await expect(panel.getByRole("combobox", { name: "Meal or fluid", exact: true })).toBeVisible();
     // No residue of the previously open panel stacked underneath.
     await expect(panel.getByText("Treatment", { exact: true })).toHaveCount(0);
   });
