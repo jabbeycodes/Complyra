@@ -718,7 +718,7 @@ Deno.serve(async (req) => {
             .maybeSingle();
           if (error) {
             console.error("apply-signature: training checklist transition failed", error.message);
-            return fail("Could not record the signature.", 500);
+            return fail("Could not save the signature on the training checklist. Try again.", 500);
           }
           if (!updated) {
             return fail("The checklist changed. Refresh it and try again.", 409, "checklist_changed");
@@ -957,13 +957,17 @@ Deno.serve(async (req) => {
           "self_countersign",
         );
       }
-      const { data: staffEvent } = await admin
+      const { data: staffEvent, error: staffEventError } = await admin
         .from("signature_events")
         .select("id")
         .eq("document_type", documentType)
         .eq("document_id", documentId)
         .eq("field_name", "staff_sign")
         .limit(1);
+      if (staffEventError) {
+        console.error("apply-signature: staff signature lookup failed", staffEventError.message);
+        return fail("Could not verify the staff signature. Try again.", 500);
+      }
       if ((staffEvent?.length ?? 0) === 0) {
         return fail(
           "Staff must sign this sheet before the house manager.",
@@ -992,7 +996,9 @@ Deno.serve(async (req) => {
   }
 
   async function checkLegacyTrainingChecklist(checklistId: string): Promise<Response | null> {
-    if (!UUID_RE.test(checklistId)) return fail("Unknown document.", 400);
+    if (!UUID_RE.test(checklistId)) {
+      return fail("The training checklist ID is invalid. Refresh and reopen the checklist.", 400);
+    }
     const staff = fieldName === "staff_sign";
     if (!staff && fieldName !== "hm_countersign") {
       return fail("Unknown signature field.", 400);
