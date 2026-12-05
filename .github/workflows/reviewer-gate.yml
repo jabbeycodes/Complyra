@@ -1,0 +1,139 @@
+name: Reviewer Gate
+
+# Posts the PR reviewer's latest verdict (comments by the repo owner headed
+# "## Review" / "## Re-review" / "## Post-merge review") as a "reviewer-gate"
+# commit status on the PR head. Branch protection on main requires this
+# status, so a blocked / held PR cannot merge until the reviewer clears it.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  issue_comment:
+    types: [created, edited]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "PR number to evaluate"
+        required: true
+        type: string
+
+permissions:
+  statuses: write
+  pull-requests: read
+  issues: read
+
+concurrency:
+  group: reviewer-gate-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    if: github.event_name != 'issue_comment' || github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Post reviewer verdict as a commit status
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          INPUT_PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, re, sys, urllib.request
+
+          token = os.environ["GH_TOKEN"]
+          repo = os.environ["GH_REPO"]
+          event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+          with open(os.environ["GITHUB_EVENT_PATH"]) as fh:
+              event = json.load(fh)
+
+          pr_number = None
+          if os.environ.get("INPUT_PR_NUMBER"):
+              pr_number = int(os.environ["INPUT_PR_NUMBER"])
+          elif event_name == "pull_request":
+              pr_number = event["pull_request"]["number"]
+          elif event_name == "issue_comment":
+              if "pull_request" not in event.get("issue", {}):
+                  print("comment is not on a PR; skipping")
+                  sys.exit(0)
+              pr_number = event["issue"]["number"]
+          if not pr_number:
+              print("no PR number resolved; skipping")
+              sys.exit(0)
+
+          def api(method, path, body=None):
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(
+                  "https://api.github.com" + path, data=data, method=method,
+                  headers={"Authorization": "Bearer " + token,
+                           "Accept": "application/vnd.github+json",
+                           "Content-Type": "application/json"})
+              with urllib.request.urlopen(req, timeout=60) as resp:
+                  raw = resp.read().decode()
+                  return json.loads(raw) if raw else {}
+
+          pr = api("GET", "/repos/%s/pulls/%d" % (repo, pr_number))
+          if pr.get("state") != "open":
+              print("PR #%d is not open; skipping" % pr_number)
+              sys.exit(0)
+          head_sha = pr["head"]["sha"]
+
+          comments = []
+          page = 1
+          while page <= 5:
+              batch = api("GET", "/repos/%s/issues/%d/comments?per_page=100&page=%d"
+                          % (repo, pr_number, page))
+              comments.extend(batch)
+              if len(batch) < 100:
+                  break
+              page += 1
+
+          HEAD_RE = re.compile(r"^##\s+(Re-review|Review|Post-merge review)\b", re.M)
+          verdicts = []
+          for c in comments:
+              body = c.get("body") or ""
+              if c.get("user", {}).get("login") != "jabbeycodes":
+                  continue
+              if body.lstrip().startswith("## Status from Anert"):
+                  continue
+              if HEAD_RE.search(body):
+                  verdicts.append(c)
+
+          BLOCK = r"\bblocked\b|\bblock\b|\bhold\b|do not merge|changes requested"
+          APPROVE = (r"conditional approval|conditional pass|\bapprove\b|"
+                     r"\bapproved\b|\bapproval\b|safe to merge")
+
+          def classify(c):
+              body = c.get("body") or ""
+              heading = ""
+              for line in body.splitlines():
+                  if line.startswith("## "):
+                      heading = line.lower()
+                      break
+              for text in (heading, body[:1500].lower()):
+                  if text and re.search(BLOCK, text):
+                      return "failure", "Reviewer verdict blocks this merge"
+                  if text and re.search(APPROVE, text):
+                      return "success", "Reviewer verdict: no merge block"
+              return "pending", "Reviewer verdict unclear; manual read needed"
+
+          if not verdicts:
+              state, desc = "pending", "Awaiting reviewer verdict"
+              url = pr["html_url"]
+          else:
+              v = verdicts[-1]
+              state, desc = classify(v)
+              url = v.get("html_url") or pr["html_url"]
+              m = re.search(r"Reviewed (?:head )?`([0-9a-f]{7,40})`", v.get("body") or "")
+              if m and not head_sha.startswith(m.group(1)):
+                  state = "pending"
+                  desc = "Verdict was for an earlier head; awaiting re-review"
+
+          api("POST", "/repos/%s/statuses/%s" % (repo, head_sha), {
+              "state": state,
+              "context": "reviewer-gate",
+              "description": desc[:140],
+              "target_url": url,
+          })
+          print("PR #%d head %s -> %s: %s" % (pr_number, head_sha[:8], state, desc))
+          PYEOF
