@@ -163,6 +163,7 @@ import MileagePage from "./features/mileage/MileagePage";
 import ReportLibraryPage from "./features/reports/ReportLibraryPage";
 // HR-EMPLOYEE-HUB (2026-09-16)
 import { Briefcase } from "lucide-react";
+import OffboardingPanel, { canManageEmployment } from "./features/newHireBinder/OffboardingPanel";
 import EmployeeHubPage from "./features/employeeHub/EmployeeHubPage";
 // SCHEDULING-TAB (2026-10-28): manager Scheduling page — Right Now + coverage.
 import { CalendarClock } from "lucide-react";
@@ -308,6 +309,7 @@ export default function App() {
   // per-staff expiring-soon badges on the Staff page.
   // Page audit 2026-12-01: role and password controls open per person
   // from the Staff table's Access column instead of sitting in every row.
+  const [showInactiveStaff, setShowInactiveStaff] = useState(false);
   const [accessStaffId, setAccessStaffId] = useState<string | null>(null);
   const [certStaff, setCertStaff] = useState<{ id: string; name: string } | null>(
     null,
@@ -790,10 +792,12 @@ export default function App() {
   // Wave 6 item 4: the Staff directory follows the same site scoping as
   // every other staff list (staffVisibleTo) — a house manager sees the
   // staff of her homes, not the whole agency.
-  const staff = staffVisibleTo(session, workspace.staff, workspace.assignmentSiteIds);
+  const directory = staffVisibleTo(session, workspace.staff, workspace.assignmentSiteIds);
+  const staff = directory.filter((member) => member.active !== false);
+  const manageEmployment = usingHostedBackend && canManageEmployment(session);
   // One visible-staff collection drives BOTH the header count and the table
   // rows, so the two can never disagree when a site or search filter is set.
-  const visibleStaff = staff.filter(
+  const visibleStaff = (manageEmployment && showInactiveStaff ? directory.filter((member) => member.active === false) : staff).filter(
     (s) =>
       s.name.toLowerCase().includes(query.toLowerCase()) &&
       (site === "All sites" || s.site === site),
@@ -1111,7 +1115,7 @@ export default function App() {
     setFormError("");
     setEditDraft({
       title: selected.title,
-      ownerUserId: staff.find((s) => s.name === selected.owner)?.id ?? "",
+      ownerUserId: directory.find((s) => s.name === selected.owner)?.id ?? "",
       due: selected.due.slice(0, 10),
       frequency: selected.frequency,
     });
@@ -1955,6 +1959,14 @@ export default function App() {
                           onChange={(e) => setQuery(e.target.value)}
                         />
                       </div>
+                      {manageEmployment && <label>
+                        Employment status
+                        <select value={showInactiveStaff ? "inactive" : "active"}
+                          onChange={(event) => setShowInactiveStaff(event.target.value === "inactive")}>
+                          <option value="active">Active</option>
+                          <option value="inactive">Inactive</option>
+                        </select>
+                      </label>}
                       <span className="muted">{visibleStaff.length} team members</span>
                     </div>
                     {visibleStaff.length === 0 ? (
@@ -1975,7 +1987,7 @@ export default function App() {
                             <th>Open requirements</th>
                             {/* LIFEPATH-P4 (certificates) */}
                             {canViewCerts && <th>Certificates</th>}
-                            {(canAssign || canResetPassword) && <th>Access</th>}
+                            {(canAssign || canResetPassword || manageEmployment) && <th>Access</th>}
                             <th />
                           </tr>
                         </thead>
@@ -2041,7 +2053,7 @@ export default function App() {
                                     )}
                                   </td>
                                 )}
-                                {(canAssign || canResetPassword) && (
+                                {(canAssign || canResetPassword || manageEmployment) && (
                                   <td>
                                     <button
                                       type="button"
@@ -2077,7 +2089,7 @@ export default function App() {
                   {/* LIFEPATH-P4 (certificates): staff-profile certificates section */}
                   {(() => {
                     const member = accessStaffId
-                      ? visibleStaff.find((m) => m.id === accessStaffId)
+                      ? directory.find((m) => m.id === accessStaffId)
                       : undefined;
                     if (!member) return null;
                     return (
@@ -2103,7 +2115,7 @@ export default function App() {
                               />
                             </section>
                           )}
-                          {canResetPassword && (
+                          {canResetPassword && member.active !== false && (
                             <section>
                               <h3>Password</h3>
                               <ResetPasswordControl
@@ -2113,6 +2125,14 @@ export default function App() {
                               />
                             </section>
                           )}
+                          {manageEmployment && <OffboardingPanel
+                            key={member.id}
+                            session={session}
+                            employeeId={member.id}
+                            canChangeAccess={member.id !== session.userId &&
+                              (session.roleKey === "administrator" || !["administrator", "compliance_admin"].includes(member.roleKey))}
+                            onChanged={refresh}
+                          />}
                         </div>
                       </Modal>
                     );
@@ -2680,6 +2700,10 @@ export default function App() {
                       </>
                     ),
                     rules: <AgencyAdminRules session={session} onSaved={notify} />,
+                    offboarding: usingHostedBackend && <button type="button" className="button" onClick={() => {
+                      setShowInactiveStaff(true);
+                      navigate("Staff");
+                    }}>Open inactive staff and offboarding checklists</button>,
                     hr: <SettingsDiscoverySection session={session} area="hr" onOpen={openSettingsTarget} />,
                     signatures: <SignatureSettingsSection onSaved={notify} />,
                     homes: (
@@ -2840,7 +2864,7 @@ export default function App() {
                     Assign responsibility
                     <select
                       value={
-                        staff.find((s) => s.name === selected.owner)?.id ?? ""
+                        directory.find((s) => s.name === selected.owner)?.id ?? ""
                       }
                       onChange={async (e) => {
                         try {

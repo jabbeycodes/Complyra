@@ -198,6 +198,21 @@ describe("BinderBoardTab", () => {
     return text;
   }
 
+  it("excludes an inactive staff member and their retained binder from the active board", async () => {
+    const current: HubStaffEntry = {
+      userId: "current", fullName: "Current staff", email: "", roleKey: "dsp", siteId: null,
+    };
+    const former: HubStaffEntry = {
+      ...current, userId: "former", fullName: "Former staff", active: false,
+    };
+    const issued = [binderFor(current.userId), binderFor(former.userId)];
+    const text = await renderBoard([current, former], [], issued);
+    assert.match(text, /Current staff/);
+    assert.doesNotMatch(text, /Former staff/);
+    assert.match(text, /1 staff · 1 incomplete/);
+    assert.equal(issued[1].staffId, former.userId);
+  });
+
   it("pools the headline totals over every issued binder, not the viewer's row list", async () => {
     // The viewer's hub handed the board ONE row (their own house's
     // slice); the agency has three issued binders of 2 required items.

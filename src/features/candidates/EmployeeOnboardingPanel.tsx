@@ -4,18 +4,17 @@ import { createSupabaseBrowserClient, isSupabaseConfigured } from "../../data";
 import { TRAINING_TOPICS } from "../training/topics";
 import type { HrDocument } from "../../data/hr";
 import type { HrStore } from "../../data/hrStore";
+import BinderChecklist, { type BinderCheck } from "../newHireBinder/BinderChecklist";
 
 export const onboardingLabels = {
   hired: "Approved / Hired",
   partial: "Partially Onboarded",
   complete: "Fully Onboarded",
+  terminated: "Terminated",
 };
 
 export type OnboardingStatus = keyof typeof onboardingLabels;
-type OnboardingItem = {
-  key: string;
-  label: string;
-  satisfied: boolean;
+type OnboardingItem = BinderCheck & {
   reason: string | null;
   exceptionAt: string | null;
 };
@@ -89,7 +88,8 @@ export default function EmployeeOnboardingPanel({
   return <section>
     <h4>Employee onboarding</h4>
     {error && <p role="alert">{error}</p>}
-    {details && <>
+    {details?.status === "terminated" && <p>Terminated</p>}
+    {details && details.status !== "terminated" && <>
       <p><strong>{onboardingLabels[details.status]}</strong> · {details.remaining} outstanding</p>
       <button type="button" disabled={busy} onClick={() => void change("view")}>Refresh requirements</button>
       {details.items.some((item) => item.key === "binder:setup")
@@ -137,10 +137,8 @@ export default function EmployeeOnboardingPanel({
           {notice && <p role="status">{notice}</p>}
         </form>
       </details>}
-      <ul>
-        {details.items.filter((item) => !item.satisfied || item.reason).map((item) => <li key={item.key}>
-          <strong>{item.label}</strong>
-          {item.reason ? <>
+      <BinderChecklist items={details.items.filter((item) => !item.satisfied || item.reason)} renderStatus={(item) =>
+          item.reason ? <>
             <p>Authorized exception · {item.reason}</p>
             {item.exceptionAt && <time dateTime={item.exceptionAt}>{new Date(item.exceptionAt).toLocaleDateString()}</time>}
             <button type="button" disabled={busy} onClick={() => void change("revoke_exception", item.key)}>Revoke exception</button>
@@ -156,9 +154,7 @@ export default function EmployeeOnboardingPanel({
                 <button type="button" onClick={() => setExceptionKey(null)}>Cancel</button>
               </form>
               : <button type="button" onClick={() => setExceptionKey(item.key)}>Document exception</button>}
-          </>}
-        </li>)}
-      </ul>
+          </>} />
     </>}
   </section>;
 }

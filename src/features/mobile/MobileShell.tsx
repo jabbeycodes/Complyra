@@ -929,6 +929,7 @@ export default function MobileShell({
                 person={person}
                 siteName={personSite?.name ?? ""}
                 staffOptions={workspace.staff.map((member) => ({
+                  active: member.active,
                   id: member.id,
                   name: member.name,
                 }))}

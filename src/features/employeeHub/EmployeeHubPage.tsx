@@ -175,6 +175,7 @@ import "./employeeHub.css";
 export interface HubStaffEntry {
   userId: string;
   fullName: string;
+  active?: boolean;
   email: string;
   roleKey: string;
   siteId: string | null;
@@ -611,11 +612,12 @@ export function EmployeeHubShell({
   // Wave 7T item 5: scope the scheduling forms' staff/site options for
   // site-scoped viewers (see hubSchedulingFormScope). Display lists and
   // every other tab keep the full lists.
+  const activeStaff = useMemo(() => staffList.filter((member) => member.active !== false), [staffList]);
   const formScope = useMemo(
-    () => hubSchedulingFormScope(session, staffList, sites, assignmentSiteIds ?? []),
-    [session, staffList, sites, assignmentSiteIds],
+    () => hubSchedulingFormScope(session, activeStaff, sites, assignmentSiteIds ?? []),
+    [session, activeStaff, sites, assignmentSiteIds],
   );
-  const formStaffList = formScope?.staffList ?? staffList;
+  const formStaffList = formScope?.staffList ?? activeStaff;
   const formSites = formScope?.sites ?? sites;
   const shiftStore = useMemo(
     () =>
@@ -894,7 +896,7 @@ export function EmployeeHubShell({
           <TeamComplianceTab
             session={session}
             store={store}
-            staffList={staffList}
+            staffList={activeStaff}
             canManage={can("hub.manage_documents")}
           />
         
@@ -3725,6 +3727,11 @@ function TimecardsTab({
   const [periods, setPeriods] = useState<HrPayPeriod[]>([]);
   const [periodId, setPeriodId] = useState("");
   const [staffId, setStaffId] = useState("");
+  const [formerStaff, setFormerStaff] = useState(false);
+  const staffOptions = useMemo(
+    () => staffList.filter((member) => (member.active === false) === formerStaff),
+    [staffList, formerStaff],
+  );
   const [windowPunches, setWindowPunches] = useState<HrPunch[]>([]);
   const [shifts, setShifts] = useState<HrShift[]>([]);
   const [approval, setApproval] = useState<HrTimecardApproval | null>(null);
@@ -3751,11 +3758,9 @@ function TimecardsTab({
   // silently to the first roster row — see defaultTimecardStaffId. An
   // existing selection that is still on the roster is left alone.
   useEffect(() => {
-    if (!staffList.length) return;
-    if (staffId && staffList.some((s) => s.userId === staffId)) return;
-    setStaffId(defaultTimecardStaffId(session, staffList));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [staffList]);
+    if (staffOptions.some((member) => member.userId === staffId)) return;
+    setStaffId(defaultTimecardStaffId(session, staffOptions));
+  }, [staffId, staffOptions, session]);
 
   const period = periods.find((p) => p.id === periodId);
 
@@ -3867,17 +3872,23 @@ function TimecardsTab({
             }))}
           />
         </label>
+        {staffList.some((member) => member.active === false) && <label>
+          <input type="checkbox" checked={formerStaff} onChange={(event) => setFormerStaff(event.target.checked)} />
+          View inactive staff timecards
+        </label>}
         <label>
           Staff
           <AppSelect
             value={staffId}
             onChange={setStaffId}
-            options={staffList.map((s) => ({ value: s.userId, label: s.fullName }))}
+            options={staffOptions.map((s) => ({ value: s.userId, label: s.fullName }))}
           />
         </label>
       </div>
       {!period ? (
         <Empty title="No pay periods yet" text="Create one under Payroll." mark="quiet" />
+      ) : !staffId ? (
+        <p>Select a staff member to view their timecard.</p>
       ) : loading ? (
         <p>Loading timecard…</p>
       ) : (
@@ -4981,7 +4992,7 @@ export default function EmployeeHubPage({
       ),
     );
     return (workspace.staff ?? [])
-      .filter((s) => visibleIds.has(s.id))
+      .filter((s) => visibleIds.has(s.id) && s.active !== false)
       .map((s) => ({
         userId: s.id,
         fullName: s.name,
@@ -5013,6 +5024,7 @@ export default function EmployeeHubPage({
         roleKey: s.roleKey,
         siteId: s.siteId,
         siteName: s.siteName,
+        active: s.active,
       })),
     [workspace, session],
   );

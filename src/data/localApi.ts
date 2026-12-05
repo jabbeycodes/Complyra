@@ -2121,6 +2121,7 @@ export interface WorkspaceView {
     roleKey: string;
     expiresOn: string | null;
     hiredOn: string | null;
+    active?: boolean;
   }[];
   roles: AgencyRole[];
   requirements: Requirement[];

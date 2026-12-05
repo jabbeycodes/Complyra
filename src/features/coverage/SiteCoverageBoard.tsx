@@ -49,6 +49,7 @@ type StaffChoice = {
   siteId: string | null;
   site: string;
   expiresOn: string | null;
+  active?: boolean;
 };
 
 type Draft = {
@@ -89,7 +90,7 @@ const HOUR_FIELDS: Array<{ key: keyof SiteFacts; label: string }> = [
 
 function staffChoices(staff: StaffChoice[], today: string): StaffChoice[] {
   return staff
-    .filter((person) => !person.expiresOn || person.expiresOn >= today)
+    .filter((person) => person.active !== false && (!person.expiresOn || person.expiresOn >= today))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -287,7 +288,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       .map((row) => ({
         id: row.id,
         staffId: row.staffId,
-        staffName: people.find((choice) => choice.id === row.staffId)?.name ?? "Staff",
+        staffName: workspace?.staff.find((choice) => choice.id === row.staffId)?.name ?? "Staff",
         startsAt: row.startsAt,
         endsAt: row.endsAt,
       })),
@@ -305,7 +306,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
   const checkShifts: CheckShift[] =
     agencyShifts ??
     shifts.map((row) => ({ id: row.id, staffId: row.staffId, startsAt: row.startsAt, endsAt: row.endsAt, siteName: site?.name }));
-  const nameOf = (id: string) => people.find((person) => person.id === id)?.name ?? "Staff";
+  const nameOf = (id: string) => workspace?.staff.find((person) => person.id === id)?.name ?? "Staff";
   const draftTimes = draft && draft.staffId && draft.staffId !== "__open__"
     ? chicagoShiftInstants(draft.date, draft.start, draft.end)
     : null;
@@ -563,7 +564,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         previous: previous.map((row) => ({
           id: row.id,
           staffId: row.staffId,
-          staffName: people.find((choice) => choice.id === row.staffId)?.name ?? "Staff",
+          staffName: workspace?.staff.find((choice) => choice.id === row.staffId)?.name ?? "Staff",
           startsAt: row.startsAt,
           endsAt: row.endsAt,
         })),

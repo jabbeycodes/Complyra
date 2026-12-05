@@ -273,7 +273,7 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
       <div className="candidate-summary">
         <span>{rows.filter((row) => row.status === "submitted" || row.status === "review").length} pending review</span>
         <span>{rows.filter((row) => row.status === "additional_info").length} awaiting information</span>
-        {(["hired", "partial", "complete"] as const).map((status) =>
+        {(["hired", "partial", "complete", "terminated"] as const).map((status) =>
           <span key={status}>{employees.filter((employee) => employee.onboarding.status === status).length} {onboardingLabels[status]}</span>)}
       </div>
       {rows.map((row) => {
@@ -358,7 +358,7 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
       <h3>Employee onboarding</h3>
       {employees.map((employee) => <article key={employee.employeeId}>
         <strong>{employee.name}</strong>
-        <p>{onboardingLabels[employee.onboarding.status]}{employee.activatedAt && ` · ${employee.onboarding.remaining} outstanding`}</p>
+        <p>{onboardingLabels[employee.onboarding.status]}{employee.activatedAt && employee.onboarding.status !== "terminated" && ` · ${employee.onboarding.remaining} outstanding`}</p>
         {employee.activatedAt ? <>
           <button type="button" onClick={() => setEmployeeId(employeeId === employee.employeeId ? null : employee.employeeId)}>
             {employeeId === employee.employeeId ? "Hide requirements" : "Review requirements"}

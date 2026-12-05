@@ -160,6 +160,79 @@ const onboarding = await anonymous.rpc('my_employee_onboarding', { p_agency: emp
 assert.ifError(onboarding.error);
 assert.equal(onboarding.data.status, 'partial');
 assert.ok(onboarding.data.pending.length > 0);
-await anonymous.auth.signOut();
-await client.auth.signOut();
 console.log('PASS hosted candidate submission, hire, recurring assignment, one-use activation and employee onboarding status');
+
+// Offboarding uses the activated account above and preserves records under its ID.
+const authSession = await anonymous.auth.getSession();
+assert.ifError(authSession.error);
+const credentials = { email: authSession.data.session!.user.email!, password: employeePassword };
+const oldToken = authSession.data.session!.access_token;
+const oldRefresh = authSession.data.session!.refresh_token;
+const staleClient = createClient(config.API_URL, config.ANON_KEY, {
+  auth: { persistSession: false, autoRefreshToken: false },
+  global: { headers: { Authorization: `Bearer ${oldToken}` } },
+});
+const offboardingArgs = { p_agency: hiringManager.agencyId, p_employee: employee.userId };
+const unauthorised = await anonymous.rpc('employee_offboarding', offboardingArgs);
+assert.equal(unauthorised.error?.code, '42501');
+
+const punch = { id: crypto.randomUUID(), agency_id: employee.agencyId, site_id: site.id,
+  staff_id: employee.userId, created_by: employee.userId, kind: 'in' };
+const document = { id: crypto.randomUUID(), agency_id: employee.agencyId,
+  title: 'Historical acknowledgment', created_by: hiringManager.userId, requires_ack: true };
+const signature = { doc_id: document.id, staff_id: employee.userId, signature_name: employee.fullName };
+const program = { id: crypto.randomUUID(), agency_id: employee.agencyId, individual_id: person.id,
+  name: 'Historical note program', plan_year: '2026', effective_on: '2026-01-01', expires_on: '2026-12-31' };
+const note = { id: crypto.randomUUID(), agency_id: employee.agencyId, individual_id: person.id,
+  program_id: program.id, note_date: '2026-12-02', shift: 'Day',
+  staff_user_id: employee.userId, staff_name: employee.fullName, summary: 'Historical observation' };
+assert.ifError((await service.from('hr_punches').insert(punch)).error);
+assert.ifError((await service.from('hr_documents').insert(document)).error);
+assert.ifError((await service.from('hr_document_acks').insert(signature)).error);
+assert.ifError((await service.from('isp_programs').insert(program)).error);
+assert.ifError((await service.from('shift_notes').insert(note)).error);
+
+const separation = await client.rpc('employee_offboarding', {
+  ...offboardingArgs, p_action: 'deactivate', p_date: '2026-12-02', p_reason: 'Regression test separation',
+});
+assert.ifError(separation.error);
+assert.equal(separation.data.status, 'terminated');
+assert.equal(separation.data.history[0].items.find((item: { key: string }) => item.key === 'access').satisfied, true);
+assert.equal((await staleClient.from('profiles').select('id').eq('id', employee.userId)).error?.code, '42501');
+const retryClient = createClient(config.API_URL, config.ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+assert.ok((await retryClient.auth.refreshSession({ refresh_token: oldRefresh })).error);
+assert.equal((await retryClient.auth.signInWithPassword(credentials)).error?.code, 'user_banned');
+await assert.rejects(() => employeeApi.signIn({
+  agencyCode: hiringManager.agencyCode, username: employeeUsername, password: employeePassword,
+}));
+const dormant = (await api.loadWorkspace(hiringManager)).staff.find((row) => row.id === employee.userId);
+assert.equal(dormant?.active, false);
+assert.equal(dormant?.name, employee.fullName);
+for (const [table, column, filterColumn, id] of [
+  ['hr_punches', 'staff_id', 'id', punch.id],
+  ['hr_document_acks', 'staff_id', 'doc_id', signature.doc_id],
+  ['shift_notes', 'staff_user_id', 'id', note.id],
+]) {
+  const record = await client.from(table).select(column).eq(filterColumn, id).single();
+  assert.ifError(record.error);
+  assert.equal((record.data as unknown as Record<string, unknown>)[column], employee.userId);
+}
+for (const key of ['final-timecard', 'property', 'exit-items']) {
+  const done = await client.rpc('employee_offboarding', { ...offboardingArgs, p_action: 'complete', p_key: key });
+  assert.ifError(done.error);
+  assert.equal(done.data.history[0].items.find((item: { key: string }) => item.key === key).satisfied, true);
+}
+const rehire = await client.rpc('employee_offboarding', { ...offboardingArgs, p_action: 'reactivate' });
+assert.ifError(rehire.error);
+assert.equal(rehire.data.status, 'active');
+assert.ok(rehire.data.history[0].rehiredAt);
+assert.ok(rehire.data.history[0].items.every((item: { satisfied: boolean }) => item.satisfied));
+assert.equal((await staleClient.from('profiles').select('id').eq('id', employee.userId)).error?.code, '42501');
+const rehired = await new HostedApi(retryClient).signIn({
+  agencyCode: hiringManager.agencyCode, username: employeeUsername, password: employeePassword,
+});
+assert.equal(rehired.userId, employee.userId);
+assert.equal((await api.loadWorkspace(hiringManager)).staff.find((row) => row.id === employee.userId)?.active, true);
+await retryClient.auth.signOut();
+await client.auth.signOut();
+console.log('PASS hosted immediate session revocation, blocked sign-in, retained records, completed offboarding, and rehire');
