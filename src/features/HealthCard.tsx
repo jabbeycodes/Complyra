@@ -4,13 +4,14 @@ import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import {
   APPOINTMENT_TIMEZONES,
   DEFAULT_APPOINTMENT_TIMEZONE,
+  formatAppointmentDate,
   formatAppointmentWhen,
   isAppointmentRemoved,
   type Appointment,
   type AppointmentDraft,
 } from "../data/appointments";
 import { centralTodayIso } from "../data/menuRecords";
-import type { ConsultationForm } from "../data/consultationForms";
+import type { AppointmentFollowUp, ConsultationForm } from "../data/consultationForms";
 import type { Allergy, AllergiesStamp, IndividualProfile } from "../data/planStack";
 import {
   AppointmentActions,
@@ -22,6 +23,7 @@ export default function HealthCard({
   individualName,
   defaultVisitAddress,
   appointments,
+  followUps = [],
   profile,
   canManage,
   canComplete,
@@ -37,6 +39,8 @@ export default function HealthCard({
   individualName: string;
   defaultVisitAddress: string;
   appointments: Appointment[];
+  /** Follow-ups recorded on this Individual's visits and not booked yet. */
+  followUps?: AppointmentFollowUp[];
   profile: IndividualProfile;
   canManage: boolean;
   canComplete: boolean;
@@ -94,6 +98,7 @@ export default function HealthCard({
               setEditingAllergies(false);
             }}
           />
+          <FollowUpsBlock followUps={followUps} />
       </TabsPanel>
 
       <TabsPanel id="health-panel-appointments" value="appointments">
@@ -171,6 +176,37 @@ export default function HealthCard({
       </TabsPanel>
       </Tabs>
     </section>
+  );
+}
+
+/** Follow-ups from signed consultation forms, until the visit is booked. */
+function FollowUpsBlock({ followUps }: { followUps: AppointmentFollowUp[] }) {
+  const today = centralTodayIso();
+  const overdue = followUps.some((row) => row.followUpOn < today);
+  return (
+    <article className="obligation-card follow-up-card">
+      <header>
+        <span className={`kind-pill renewal ${overdue ? "overdue" : "current"}`}>
+          {overdue ? "Overdue" : "Follow-ups"}
+        </span>
+        <h3>Follow-ups</h3>
+      </header>
+      {followUps.length === 0 ? (
+        <p>No follow-ups waiting to be booked.</p>
+      ) : (
+        <ul className="allergy-list">
+          {followUps.map((row) => (
+            <li key={row.id}>
+              <strong>{row.consultant}</strong>
+              {` — by ${formatAppointmentDate(row.followUpOn)}`}
+              {row.followUpOn < today ? " (overdue)" : ""}
+              {row.details ? ` · ${row.details}` : ""}
+              {` · from the ${formatAppointmentDate(row.visitOn)} visit`}
+            </li>
+          ))}
+        </ul>
+      )}
+    </article>
   );
 }
 

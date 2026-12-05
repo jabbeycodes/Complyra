@@ -107,6 +107,8 @@ export interface CommandCenterData {
   rightsPackets?: import("../data/rightsPackets").RightsPacket[];
   /** Printed physician order letters still awaiting signature. */
   physicianOrderLetters?: import("../data/physicianOrderLetter").OpenPhysicianOrderLetter[];
+  /** Follow-ups recorded on visits and not booked yet. */
+  appointmentFollowUps?: import("../data/consultationForms").AppointmentFollowUp[];
 }
 
 export interface AddActionInput {
@@ -399,6 +401,12 @@ export function CommandCenterView({
         const person = (data.individuals ?? []).find((row) => row.id === letter.individualId);
         return person
           ? [{ ...letter, individualName: person.name, siteName: person.site }]
+          : [];
+      }),
+      appointmentFollowUps: (data.appointmentFollowUps ?? []).flatMap((followUp) => {
+        const person = (data.individuals ?? []).find((row) => row.id === followUp.individualId);
+        return person
+          ? [{ ...followUp, individualName: person.name, siteName: person.site }]
           : [];
       }),
       rightsRenewals: (data.individuals ?? []).flatMap((person): NonNullable<TimelineFacts["rightsRenewals"]> => {
@@ -1046,7 +1054,7 @@ export default function CommandCenter() {
       const optional = async <T,>(label: string, request: Promise<T>, fallback: T): Promise<T> => {
         try { return await request; } catch { unavailable.push(label); return fallback; }
       };
-      const [actions, certs, clearance, checklists, snapshots, medicationGroups, rightsPackets, dueItemGroups, physicianOrderLetters, readinessSources] = await Promise.all([
+      const [actions, certs, clearance, checklists, snapshots, medicationGroups, rightsPackets, dueItemGroups, physicianOrderLetters, appointmentFollowUps, readinessSources] = await Promise.all([
         api.listCorrectiveActions(),
         optional("Certificates", api.certificatesExpiringSoon(36500), []),
         optional("Staff training", api.listStaffNeedingClearance(), [] as StaffClearanceRow[]),
@@ -1058,6 +1066,7 @@ export default function CommandCenter() {
         // knows them by name per site — surface them in the feed.
         optional("Missing shift notes", Promise.all((workspace?.sites ?? []).map((site) => api.getSiteDueItems(site.id))), [] as import("../data/dueItems").SiteDueItemsResult[]),
         optional("Physician order letters", api.listOpenPhysicianOrderLetters(), [] as import("../data/physicianOrderLetter").OpenPhysicianOrderLetter[]),
+        optional("Appointment follow-ups", api.listAppointmentFollowUps(), [] as import("../data/consultationForms").AppointmentFollowUp[]),
         // Not in `unavailable`: each readiness check reports its own failed read.
         api.getReadinessSources().catch(failedReadinessSources),
       ]);
@@ -1097,6 +1106,7 @@ export default function CommandCenter() {
         rightsPackets,
         missingShiftNotes,
         physicianOrderLetters,
+        appointmentFollowUps,
         readinessSources,
       });
     } catch (err) {
