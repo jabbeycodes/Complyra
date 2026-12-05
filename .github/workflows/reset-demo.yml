@@ -1,0 +1,65 @@
+# Put the public Evergreen demo back every night.
+#
+# The website shows the demo login (EVERGREEN-MO, demo password), so anyone
+# can sign in as an Evergreen administrator and change things: edit records,
+# deactivate staff, or change the demo password and lock everyone else out.
+# This re-runs the hosted seed, which restores the seeded Evergreen records,
+# the house roster and every demo account's password. It never touches the
+# operator login (COMPLYRER-MO / platform.owner) or any real agency.
+#
+# Setup, once (repo Settings -> Environments -> New environment "demo-reset"):
+#   SUPABASE_URL               the hosted project URL
+#   SUPABASE_SERVICE_ROLE_KEY  the project's service role key
+# Restrict the environment's deployments to the main branch. Until the secrets
+# exist, each run skips with a warning and changes nothing.
+#
+# Run it by hand any time from Actions -> "Reset demo data" -> Run workflow.
+name: Reset demo data
+
+on:
+  schedule:
+    - cron: "0 8 * * *" # 08:00 UTC = 2 AM Central (3 AM during daylight time)
+  workflow_dispatch:
+
+concurrency:
+  group: reset-demo
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  reset:
+    name: Reset Evergreen demo
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: demo-reset
+    timeout-minutes: 15
+    steps:
+      - name: Check the secrets are set
+        id: secrets
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "::warning::Skipped: add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY to the demo-reset environment."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.secrets.outputs.ready == 'true'
+        run: npm ci
+      - name: Restore Evergreen demo data and passwords
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: npm run seed:evergreen
