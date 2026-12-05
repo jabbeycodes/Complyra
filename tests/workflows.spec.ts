@@ -160,13 +160,18 @@ test("sample plan upload retains its PDF separately and creates an indexed draft
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Program site").selectOption({ label: "Cedar House" });
   await dialog.getByLabel("Individual", { exact: true }).selectOption({ label: "Ellis Hart" });
-  await dialog
-    .getByLabel("Choose sample PDF")
-    .setInputFiles({
-      name: "fictional-plan.pdf",
-      mimeType: "application/pdf",
-      buffer: Buffer.from("%PDF-1.4 fictional-data-for-test"),
-    });
+  const fileInput = dialog.getByLabel("Choose sample PDF");
+  await fileInput.setInputFiles({
+    name: "wrong-type.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("sample"),
+  });
+  await expect(dialog.getByRole("alert")).toHaveText("wrong-type.txt — Choose a PDF file.");
+  await fileInput.setInputFiles({
+    name: "fictional-plan.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4 fictional-data-for-test"),
+  });
   await dialog
     .getByLabel("Requirement", { exact: true })
     .fill("Review sample transport instructions");

@@ -1962,6 +1962,7 @@ export interface ComplyraApi {
     originalFilename: string;
     mimeType?: string;
     file?: Blob | null;
+    fileOnly?: boolean;
   }): Promise<DocumentUpload>;
   /** Uploads visible to the session user (reviewers: agency; staff: approved/activated at own sites). */
   listDocumentUploads(filter?: {
@@ -2213,7 +2214,7 @@ async function persistMeta(store: MemoryStore) {
   );
 }
 
-async function persistFile(path: string, file: File) {
+async function persistFile(path: string, file: Blob) {
   if (typeof indexedDB === "undefined") {
     browserStore.files.set(path, {
       mime: file.type || "application/pdf",
@@ -16838,6 +16839,7 @@ export class LocalApi implements ComplyraApi {
     originalFilename: string;
     mimeType?: string;
     file?: Blob | null;
+    fileOnly?: boolean;
   }): Promise<DocumentUpload> {
     const session = assertSession(this.store);
     assertCan(session, "documents.upload");
@@ -16873,8 +16875,9 @@ export class LocalApi implements ComplyraApi {
       storagePath: `${session.agencyId}/${site.id}/${crypto.randomUUID()}/${input.originalFilename.trim()}`,
       uploadedBy: session.userId,
       uploadedAt: now,
-      status: "uploaded",
+      status: input.fileOnly ? "filed" : "uploaded",
     };
+    if (input.fileOnly && input.file) await persistFile(upload.storagePath, input.file);
     db.documentUploads.unshift(upload);
     logDocumentAudit(this.store, {
       agencyId: session.agencyId,

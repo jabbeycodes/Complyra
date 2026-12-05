@@ -16434,6 +16434,7 @@ export class HostedApi implements ComplyraApi {
     originalFilename: string;
     mimeType?: string;
     file?: Blob | null;
+    fileOnly?: boolean;
   }): Promise<DocumentUpload> {
     const session = await this.requireSession();
     this.requirePermission(session, "documents.upload");
@@ -16454,7 +16455,7 @@ export class HostedApi implements ComplyraApi {
     }
     // The migration ships no INSERT policy on document_uploads: writes go
     // through this SECURITY DEFINER RPC, which re-checks documents.upload.
-    const { data, error } = await this.client.rpc("register_document_upload", {
+    const { data, error } = await this.client.rpc(input.fileOnly ? "register_filed_document" : "register_document_upload", {
       p_agency_id: session.agencyId,
       p_individual_id: input.individualId,
       p_site_id: input.siteId ?? null,

@@ -107,7 +107,7 @@ import PendingAgencyScreen from "./auth/PendingAgencyScreen";
 import AcknowledgmentSheet from "./features/AcknowledgmentSheet";
 import AddIndividualForm from "./features/AddIndividualForm";
 import AddSiteForm from "./features/AddSiteForm";
-import { CHART_DOCUMENT_MAX_BYTES, CHART_DOCUMENT_MAX_LABEL, CHART_DOCUMENT_TOO_LARGE } from "./data/documentLimits";
+import { assertChartPdf, CHART_DOCUMENT_MAX_LABEL } from "./data/documentLimits";
 import IndividualChart from "./features/IndividualChart";
 import {
   defaultOverviewSiteFilter,
@@ -3557,6 +3557,7 @@ function CreateForm({
       : latest,
   [centralTodayIso(), person?.profile?.enrolledOn ?? ""].sort().at(-1)!);
   const [file, setFile] = useState<File | null>(null);
+  const [fileError, setFileError] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [category, setCategory] = useState<Requirement["category"]>(
@@ -3580,6 +3581,7 @@ function CreateForm({
       <form
         onSubmit={async (e) => {
           e.preventDefault();
+          if (fileError) return;
           const f = new FormData(e.currentTarget);
           if (upload && !file) {
             setError("Choose a PDF document first.");
@@ -3634,23 +3636,22 @@ function CreateForm({
               accept="application/pdf,.pdf"
               onChange={(e) => {
                 const chosen = e.target.files?.[0];
-                if (chosen) {
-                  if (
-                    !chosen.name.toLowerCase().endsWith(".pdf") ||
-                    chosen.size > CHART_DOCUMENT_MAX_BYTES
-                  ) {
-                    setError(CHART_DOCUMENT_TOO_LARGE);
-                    setFile(null);
-                    e.target.value = "";
-                  } else {
-                    setFile(chosen);
-                    setError("");
-                  }
+                setFile(null);
+                setFileError("");
+                setError("");
+                if (!chosen) return;
+                try {
+                  assertChartPdf(chosen);
+                  setFile(chosen);
+                } catch (err) {
+                  setFileError(`${chosen.name} — ${(err as Error).message}`);
+                  e.currentTarget.value = "";
                 }
               }}
             />
           </label>
         )}
+        {fileError && <p className="inline-error" role="alert">{fileError}</p>}
         <div className="form-two">
           <label className="form-label">
             Program site
@@ -3790,7 +3791,7 @@ function CreateForm({
             {error}
           </p>
         )}
-        <button className="button primary full" type="submit" disabled={busy}>
+        <button className="button primary full" type="submit" disabled={busy || !!fileError}>
           <ClipboardCheck size={17} /> Save draft for review
         </button>
       </form>

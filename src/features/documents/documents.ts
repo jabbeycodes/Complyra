@@ -83,6 +83,7 @@ export function documentTypeLabel(type: DocumentType): string {
 /* ------------------------------------------------------------------ */
 
 export type UploadStatus =
+  | "filed"
   | "uploading"
   | "extracting"
   | "ready_for_review"
@@ -90,6 +91,7 @@ export type UploadStatus =
   | "rejected";
 
 export const UPLOAD_STATUS_LABELS: Record<UploadStatus, string> = {
+  filed: "Filed without AI",
   uploading: "Uploading",
   extracting: "Extracting",
   ready_for_review: "Ready for review",
@@ -107,6 +109,7 @@ export function uploadStatusLabel(status: UploadStatus): string {
  * rejected` is the human review decision. Terminal states have no exits.
  */
 const UPLOAD_TRANSITIONS: Record<UploadStatus, UploadStatus[]> = {
+  filed: [],
   uploading: ["extracting"],
   extracting: ["ready_for_review", "rejected"],
   ready_for_review: ["approved", "rejected"],
@@ -499,6 +502,8 @@ export interface DocumentsAdapterOptions {
 
 function mapUploadStatus(status: DocumentStatus): UploadStatus {
   switch (status) {
+    case "filed":
+      return "filed";
     case "uploaded":
       return "uploading";
     case "extracting":

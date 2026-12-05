@@ -25,6 +25,7 @@ export type DocumentType = (typeof DOCUMENT_TYPES)[number];
 
 export const DOCUMENT_STATUSES = [
   "uploaded",
+  "filed",
   "extracting",
   "extracted",
   "in_review",
@@ -184,6 +185,7 @@ export function canTransitionTrackableItem(
 
 /** Upload lifecycle transitions (client-side mirror of the SQL RPCs). */
 const UPLOAD_TRANSITIONS: Record<DocumentStatus, DocumentStatus[]> = {
+  filed: [],
   uploaded: ["extracting", "rejected"],
   extracting: ["extracted", "rejected"],
   extracted: ["in_review", "approved", "rejected"],

@@ -499,9 +499,11 @@ export default function ExtractionReviewPage({
                   </p>
                 </div>
                 {statusBadge(row.status)}
-                <button className="button small" onClick={() => onSelectUpload(row.uploadId)}>
-                  {row.status === "ready_for_review" ? "Review" : "Open"}
-                </button>
+                {row.status !== "filed" && (
+                  <button className="button small" onClick={() => onSelectUpload(row.uploadId)}>
+                    {row.status === "ready_for_review" ? "Review" : "Open"}
+                  </button>
+                )}
               </div>
             ))
           )}
