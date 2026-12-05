@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 import {
   DRILL_LABELS,
   SAFETY_LINE_DEFS,
@@ -67,10 +68,11 @@ export function buildEquipmentMonthPdf(input: {
   monthKey: string;
   items: Array<AdaptiveEquipment & { log?: EquipmentMonthLog }>;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("Adaptive Equipment Log", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   });
   let y = startY;
   line(doc, "Agency", input.agencyName, margin, y);
@@ -120,11 +122,12 @@ export function buildDrillsMonthPdf(input: {
   monthKey: string;
   drills: EmergencyDrill[];
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   siteLocation?: SiteAddressParts;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("Emergency Drills", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   });
   let y = startY;
   line(doc, "Agency", input.agencyName, margin, y);
@@ -183,11 +186,12 @@ export function buildSafetyMonthPdf(input: {
   monthKey: string;
   report: HomeSafetyReport;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   siteLocation?: SiteAddressParts;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("Monthly Home Safety Report", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   });
   let y = startY;
   line(doc, "Agency", input.agencyName, margin, y);

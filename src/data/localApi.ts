@@ -3,6 +3,7 @@ import {
   seesHousePhoneClock,
   type HousePhoneClock,
 } from "./housePhoneClock";
+import { normalizeAgencyIdentity, type AgencyIdentity } from "./agencyIdentity";
 import { buildConsentPacketPdf } from '../pdf/consentPacketPdf';
 import { PACKET_ITEMS, PACKET_SECTIONS, PACKET_COPY_VERSION, itemSignature, packetSignedOn, HEALTH_SCOPE, newPacketToken, tokenHash, assertPacketDates, assertPacketTypes, validatePacketSubmission, packetSignerDate, packetFile, packetOutstanding, type ConsentPacket, type PacketCreateInput, type PacketPublicView, type PacketEvidence, type PacketChoices, type PacketSignature } from './consentPackets';
 import { DEFAULT_CONSENT_TYPES, consentOnFile, assertSingleConsentActivation, consentDraftFields, assertConsentRole, canConfigureConsentTypes, canManageConsents, consentAlertEntityIds, consentAlertPairs, consentAlerts, consentStatus, isConsentInForce, isStaleConsentNotification, validateConsentDraft, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
@@ -12,7 +13,7 @@ import { recheckQaItemForScoring } from "./qaAudit";
 import type { Activity, Plan, Requirement } from "../domain";
 import { addMarMonthHistory, SHOWCASE_REVISION } from "./demoShowcase";
 import { AGENCY_ID, createEvergreenSeed, type LocalDatabase } from "./seed";
-import { CHART_DOCUMENT_MAX_BYTES, CHART_DOCUMENT_TOO_LARGE } from "./documentLimits";
+import { assertChartPdf } from "./documentLimits";
 import {
   AI_CONFIRM_REQUIRED,
   DEFAULT_AI_MODEL,
@@ -350,6 +351,7 @@ import {
   type PlanStackView,
   type ProviderContact,
 } from "./planStack";
+import { onboardingReadiness } from "./onboardingReadiness";
 import {
   DIGITAL_RECORD_MARK,
   acknowledgmentDueAt,
@@ -397,6 +399,8 @@ import {
   validateOrderInput,
   validateReconciliationItems,
 } from "./medicationOrders";
+import { medicationOrderReminders } from "./medicationOrderReminders";
+import { latestCertificateReminders } from "./certificateReminders";
 // LIFEPATH-P2: training engine seeds + pure gate logic (supporting import for the P2 markers).
 import {
   TRAINING_TOPICS,
@@ -476,7 +480,7 @@ import {
   type LatenessKind,
   type RecognitionAward,
 } from "./lateness";
-import { agencyClock, dueItemClock, houseManagerRecipientIds, medUnrecordedRowRetired, operatingReminderNotices, prnNoticeRearmDue, refreshUnmarkedDoseRows, siteHasOverdueMedDose, type ReminderMembership } from "./operatingReminders";
+import { agencyClock, dueItemClock, medUnrecordedRowRetired, operatingReminderNotices, prnNoticeRearmDue, refreshUnmarkedDoseRows, siteHasOverdueMedDose, type ReminderMembership } from "./operatingReminders";
 import {
   accountabilityDates,
   checklistAccountabilityItems,
@@ -745,6 +749,7 @@ export interface ComplyraApi {
   listPendingAgencies(): Promise<PendingAgency[]>;
   /** Operator only: every agency, any status (for the Rules console). */
   listAgencies(): Promise<PendingAgency[]>;
+  updateAgencyIdentity(identity: AgencyIdentity): Promise<void>;
   setAgencyStatus(agencyId: string, status: AgencyStatus): Promise<void>;
   loadWorkspace(session: SessionUser): Promise<WorkspaceView>;
   createRequirementDraft(input: {
@@ -1932,8 +1937,8 @@ export interface ComplyraApi {
   }): Promise<QaAuditSchedule>;
   /** Program-site ranking by latest QA score, with trend tie-breaks. */
   getQaSiteRanking(): Promise<QaRankedSite[]>;
-  /** Finalized audits for one site, newest first. */
-  getQaSiteHistory(siteId: string): Promise<QaAudit[]>;
+  /** Audits for one site, newest first. Defaults to finalized audits only. */
+  getQaSiteHistory(siteId: string, includeOpen?: boolean): Promise<QaAudit[]>;
   /** Queue due/overdue schedule reminders once per day (qa.schedule). */
   sweepQaScheduleReminders(today?: string): Promise<number>;
   /* ------------------------------------------------------------------ */
@@ -2109,6 +2114,7 @@ export interface WorkspaceView {
     initials: string;
     color: string;
     profile: IndividualProfile | null;
+    onboardingReadiness?: number;
     photoUrl?: string | null;
     photoTakenOn?: string | null;
   }[];
@@ -2456,6 +2462,7 @@ function currentSession(store: MemoryStore): SessionUser | null {
     roleKey: membership.roleKey ?? membership.role,
     agencyId: agency.id,
     agencyName: agency.name,
+    agencyIdentity: normalizeAgencyIdentity(agency),
     agencyCode: agency.agencyCode,
     siteId: membership.siteId,
     mustChangePassword: profile.mustChangePassword,
@@ -3074,9 +3081,18 @@ function ensureClinicalRenewals(store: MemoryStore) {
     store.db.clinicalRenewals.map((row) => `${row.individualId}:${row.kind}`),
   );
   for (const person of store.db.individuals) {
-    for (const row of defaultRenewals(person.agencyId, person.id)) {
+    for (const row of defaultRenewals(person.agencyId, person.id, person.profile?.enrolledOn || centralTodayIso())) {
       if (!existing.has(`${row.individualId}:${row.kind}`)) {
         store.db.clinicalRenewals.push(row);
+      } else if (person.profile?.enrolledOn) {
+        const prior = store.db.clinicalRenewals.find(
+          (renewal) => renewal.individualId === person.id && renewal.kind === row.kind,
+        );
+        if (prior && prior.nextDueOn < person.profile.enrolledOn &&
+          !prior.fileId && !prior.lastDocumentTitle && !prior.lastEvidenceKind) {
+          prior.nextDueOn = row.nextDueOn;
+          prior.lastUploadedOn = null;
+        }
       }
     }
   }
@@ -3575,6 +3591,11 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
     })),
     individuals: individuals.map((person, i) => {
       const site = sites.find((s) => s.id === person.siteId)!;
+      const profile = normalizeProfile(person, person.profile);
+      const pcspFiled = store.db.documents.some((doc) => doc.individualId === person.id && doc.kind === "pcsp" &&
+        versions.some((version) => version.documentId === doc.id && version.status !== "archived"));
+      const ispGoalRecorded = store.db.ispPrograms.some((program) =>
+        program.individualId === person.id && program.status !== "superseded");
       return {
         id: person.id,
         name: person.fullName,
@@ -3587,7 +3608,10 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
           .map((part) => part[0])
           .join(""),
         color: colors[i % 4],
-        profile: normalizeProfile(person, person.profile),
+        profile,
+        onboardingReadiness: canConfigureIspTasks(session.roleKey)
+          ? onboardingReadiness(pcspFiled, ispGoalRecorded, profile)
+          : undefined,
         photoUrl: null,
         photoTakenOn: null,
       };
@@ -4362,6 +4386,7 @@ export class LocalApi implements ComplyraApi {
     await this.sweepConsentAlerts();
     if (canViewCare(session.roleKey)) await this.sweepCareScreening();
     await this.sweepPhysicianOrderReminders();
+    await this.sweepCertificateReminders();
     return (this.store.db.notifications ?? []).filter(row => !row.type.startsWith('consent.') || canManageConsents(session.roleKey))
       // Wave 7M: an "Unmarked medication" row retires once the sweep in
       // this same call verified the site has no overdue unmarked dose.
@@ -4924,6 +4949,7 @@ export class LocalApi implements ComplyraApi {
       stateCode: input.stateCode.trim().toUpperCase(),
       provisionedBy,
       status,
+      ...normalizeAgencyIdentity(input.agencyIdentity),
       monthlyDue: normalizeMonthlyDue(),
     });
     this.store.db.profiles.push({
@@ -5191,6 +5217,17 @@ export class LocalApi implements ComplyraApi {
       }));
   }
 
+  async updateAgencyIdentity(identity: AgencyIdentity) {
+    const session = assertSession(this.store);
+    if (session.role !== "administrator" && session.roleKey !== "compliance_admin") {
+      throw new Error("Only an agency administrator can edit organization details.");
+    }
+    const agency = this.store.db.agencies.find((row) => row.id === session.agencyId);
+    if (!agency) throw new Error("Agency not found.");
+    Object.assign(agency, normalizeAgencyIdentity(identity));
+    await persistMeta(this.store);
+  }
+
   async setAgencyStatus(agencyId: string, status: AgencyStatus) {
     const session = assertSession(this.store);
     if (!session.platformAdmin) {
@@ -5409,9 +5446,7 @@ export class LocalApi implements ComplyraApi {
   async uploadDocument(input: UploadDocumentInput) {
     const session = assertSession(this.store);
     assertCan(session, "documents.upload");
-    if (!input.file.name.toLowerCase().endsWith(".pdf") || input.file.size > CHART_DOCUMENT_MAX_BYTES) {
-      throw new Error(CHART_DOCUMENT_TOO_LARGE);
-    }
+    assertChartPdf(input.file);
     const individual = this.store.db.individuals.find((p) => p.id === input.individualId);
     if (!individual) throw new Error("Individual not found.");
     accessibleIndividual(this.store, session, individual.id);
@@ -7078,10 +7113,10 @@ export class LocalApi implements ComplyraApi {
     return this.store.db.sites.find((site) => site.id === person.siteId)?.name ?? "";
   }
 
-  private medOrderView(order: MedicationOrder, today = todayIso()): MedicationOrderView {
+  private medOrderView(order: MedicationOrder, today = todayIso(), leadDays?: number): MedicationOrderView {
     return {
       ...order,
-      expiry: orderExpiry(order, today),
+      expiry: orderExpiry(order, today, leadDays),
       daysUntilReview: daysUntilReview(order, today),
       individualName: this.individualNameFor(order.individualId),
       siteName: this.siteNameForIndividual(order.individualId),
@@ -7158,68 +7193,6 @@ export class LocalApi implements ComplyraApi {
     });
   }
 
-  private notifyOrderReview(view: MedicationOrderView): void {
-    const type = view.expiry === "expired" ? "med.order_expired" : "med.order_expiring";
-    const when = view.endReviewDate ?? "";
-    const phrase =
-      view.expiry === "expired"
-        ? "has passed its review date"
-        : "is approaching its review date";
-    const title =
-      view.expiry === "expired"
-        ? "Medication order expired"
-        : "Medication order expiring";
-    const body = `${view.medicationName} for ${view.individualName} ${phrase} (${when}). Review or renew the order.`;
-    for (const roleKey of ["nurse", "program_manager"]) {
-      this.notifyRole({
-        userId: null,
-        roleKey,
-        type,
-        title,
-        body,
-        deepLink: "/medication-orders",
-        entityType: "medication_order",
-        entityId: view.id,
-        // Role-scoped: the store dedupes on the key alone, so a key shared
-        // across roles would keep only the first role's copy.
-        dedupeKey: `${type}:${roleKey}:${view.id}:${when}`,
-        agencyId: view.agencyId,
-      });
-    }
-    // The house managers of the order's home get their own copies,
-    // addressed personally and scoped to that home: a house_manager role
-    // broadcast would reach every home in the agency, and previously the
-    // HM of the home received nothing at all (simulation wave 4A
-    // follow-up). Same recipient rule as HostedApi
-    // (houseManagerRecipientIds in operatingReminders).
-    const person = this.store.db.individuals.find(
-      (row) => row.id === view.individualId && row.agencyId === view.agencyId,
-    );
-    if (!person) return;
-    const memberships: ReminderMembership[] = this.store.db.memberships
-      .filter((m) => m.agencyId === view.agencyId)
-      .map((m) => ({
-        userId: m.userId,
-        role: m.roleKey ?? m.role,
-        siteId: m.siteId,
-        expiresOn: m.expiresOn,
-      }));
-    for (const userId of houseManagerRecipientIds(memberships, person.siteId, todayIso())) {
-      this.notifyRole({
-        userId,
-        roleKey: null,
-        type,
-        title,
-        body,
-        deepLink: "/medication-orders",
-        entityType: "medication_order",
-        entityId: view.id,
-        dedupeKey: `${type}:house_manager:${userId}:${view.id}:${when}`,
-        agencyId: view.agencyId,
-      });
-    }
-  }
-
   async listMedicationOrders(individualId: string): Promise<MedicationOrder[]> {
     const session = assertSession(this.store);
     if (!canViewMedicationOrders(session.roleKey)) {
@@ -7241,6 +7214,7 @@ export class LocalApi implements ComplyraApi {
       throw new Error("You cannot view medication orders.");
     }
     const today = todayIso();
+    const thresholds = this.rulesForAgency(session.agencyId).orderReminderDays;
     const accessibleIds = new Set(
       this.store.db.individuals
         .filter(
@@ -7262,13 +7236,8 @@ export class LocalApi implements ComplyraApi {
           (row.status === "draft" || row.status === "active") &&
           accessibleIds.has(row.individualId),
       )
-      .map((row) => this.medOrderView(row, today));
-    // No cron: when a reviewer opens the worklist, raise the expiring / expired
-    // alert for the nurse and Program Manager roles and for the house
-    // managers of each order's home. Deduped per recipient + order + date.
-    for (const view of views) {
-      if (view.expiry !== "ok") this.notifyOrderReview(view);
-    }
+      .map((row) => this.medOrderView(row, today, Math.max(-1, ...thresholds)));
+    for (const view of views) this.queueMedicationOrderReminders(view, today, thresholds);
     await persistMeta(this.store);
     return views.sort(
       (a, b) =>
@@ -7992,6 +7961,7 @@ export class LocalApi implements ComplyraApi {
         individualName: person.fullName,
         siteName: site?.name ?? "",
         checklist,
+        agencyIdentity: session.agencyIdentity,
         logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
         lineInitials,
         siteLocation: siteLocationFrom(site, agencyState(this.store, session.agencyId)),
@@ -8025,6 +7995,7 @@ export class LocalApi implements ComplyraApi {
         title: document?.title ?? "Care plan",
         versionLabel: version.versionLabel,
         effectiveOn: version.effectiveOn,
+        agencyIdentity: session.agencyIdentity,
         logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
       });
       return {
@@ -8737,6 +8708,7 @@ export class LocalApi implements ComplyraApi {
         dmhId: person.profile?.dmhId ?? "",
         monthKey: input.monthKey,
         items: view.items,
+        agencyIdentity: session.agencyIdentity,
         logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
       });
       return {
@@ -8760,6 +8732,7 @@ export class LocalApi implements ComplyraApi {
         siteName: site.name,
         monthKey: input.monthKey,
         drills,
+        agencyIdentity: session.agencyIdentity,
         logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
         siteLocation: siteLocationFrom(site, agencyState(this.store, session.agencyId)),
       });
@@ -8776,6 +8749,7 @@ export class LocalApi implements ComplyraApi {
       siteName: site.name,
       monthKey: input.monthKey,
       report,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
       siteLocation: siteLocationFrom(site, agencyState(this.store, session.agencyId)),
     });
@@ -8806,6 +8780,7 @@ export class LocalApi implements ComplyraApi {
       year: input.year,
       months,
       scopeLabel,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
       siteLocation: siteLocationFrom(site, agencyState(this.store, session.agencyId)),
     });
@@ -8840,6 +8815,7 @@ export class LocalApi implements ComplyraApi {
       siteName: site.name,
       scopeLabel,
       checklists,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
       siteLocation: siteLocationFrom(site, agencyState(this.store, session.agencyId)),
     });
@@ -8872,6 +8848,7 @@ export class LocalApi implements ComplyraApi {
       siteName: site.name,
       scopeLabel,
       logs,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
       siteLocation: siteLocationFrom(site, agencyState(this.store, session.agencyId)),
     });
@@ -9030,6 +9007,7 @@ export class LocalApi implements ComplyraApi {
       residents: people.map((row) => row.fullName),
       review: normalizeSiteReview(applyWellWaterDefault(review, facts)),
       monthlySafetyOnFile: monthlySafetyOnFile(safety),
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
       stateCode: agencyState(this.store, session.agencyId),
     });
@@ -9065,6 +9043,7 @@ export class LocalApi implements ComplyraApi {
       address: site.address,
       facts,
       rows,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
       stateCode: agencyState(this.store, session.agencyId),
     });
@@ -9251,6 +9230,10 @@ export class LocalApi implements ComplyraApi {
     if (!canCreateIndividual(session.roleKey)) {
       throw new Error("Only a PM, nurse, or house manager can add an individual.");
     }
+    if (input.file) {
+      assertCan(session, "documents.upload");
+      assertChartPdf(input.file);
+    }
     const fullName = input.fullName.trim();
     if (!fullName) throw new Error("Enter the individual’s legal name.");
     assertCalendarDate(input.dateOfBirth, "Enter a valid date of birth.");
@@ -9274,7 +9257,7 @@ export class LocalApi implements ComplyraApi {
           row.fullName.toLowerCase() === fullName.toLowerCase(),
       )
     ) {
-      throw new Error("An Individual with that name is already on the roster.");
+      throw new Error("An Individual with that name is already on the roster. To add their PCSP, use “File for an existing Individual” in Intake.");
     }
     const enrolledOn = input.enrolledOn?.trim() || todayIso();
     assertCalendarDate(enrolledOn, "Enter a valid enrollment date.");
@@ -9299,7 +9282,7 @@ export class LocalApi implements ComplyraApi {
     };
     this.store.db.individuals.push(person);
     this.store.db.clinicalRenewals.push(
-      ...defaultRenewals(session.agencyId, person.id),
+      ...defaultRenewals(session.agencyId, person.id, enrolledOn),
     );
     log(
       this.store,
@@ -9312,20 +9295,27 @@ export class LocalApi implements ComplyraApi {
     ensureTrainingChecklists(this.store);
     await persistMeta(this.store);
     if (input.file) {
-      await this.uploadDocument({
-        individualId: person.id,
-        file: input.file,
-        title: `${fullName} · PCSP`,
-        kind: "pcsp",
-        pageCount: input.pageCount || 1,
-        effectiveOn: input.effectiveOn || centralTodayIso(),
-        requirementTitle: `Acknowledge PCSP for ${fullName}`,
-        category: "PCSP acknowledgments",
-        ownerUserId: session.userId,
-        dueOn: input.effectiveOn || centralTodayIso(),
-        frequency: "On plan update",
-        sourcePage: 1,
-      });
+      try {
+        await this.uploadDocument({
+          individualId: person.id,
+          file: input.file,
+          title: `${fullName} · PCSP`,
+          kind: "pcsp",
+          pageCount: input.pageCount || 1,
+          effectiveOn: input.effectiveOn || centralTodayIso(),
+          requirementTitle: `Acknowledge PCSP for ${fullName}`,
+          category: "PCSP acknowledgments",
+          ownerUserId: session.userId,
+          dueOn: input.effectiveOn || centralTodayIso(),
+          frequency: "On plan update",
+          sourcePage: 1,
+        });
+      } catch (error) {
+        throw new Error(
+          `Individual added, but PCSP filing did not finish. Check the chart, then use “File for an existing Individual” in Intake if the PCSP is missing. ${(error as Error).message}`,
+          { cause: error },
+        );
+      }
     }
     return { id: person.id, name: fullName };
   }
@@ -10679,6 +10669,7 @@ export class LocalApi implements ComplyraApi {
       taskTitle: item.title,
       form: item.delegationForm!,
       documentId: input.obligationId,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
     });
     return {
@@ -12482,6 +12473,7 @@ export class LocalApi implements ComplyraApi {
       weekOf: row.weekOf,
       checklist: row,
       hmName: hm?.fullName ?? "",
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
       siteLocation: siteLocationFrom(site, agencyState(this.store, session.agencyId)),
     });
@@ -12504,6 +12496,7 @@ export class LocalApi implements ComplyraApi {
       weekOf: row.weekOf,
       checklist: row,
       hmName: hm?.fullName ?? "",
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await logoDataUrlFor(this.store, session.agencyId),
       siteLocation: siteLocationFrom(site, agencyState(this.store, session.agencyId)),
     });
@@ -16756,7 +16749,7 @@ export class LocalApi implements ComplyraApi {
     return rankQaSites(inputs);
   }
 
-  async getQaSiteHistory(siteId: string): Promise<QaAudit[]> {
+  async getQaSiteHistory(siteId: string, includeOpen = false): Promise<QaAudit[]> {
     const session = assertSession(this.store);
     assertCan(session, "audit.read");
     this.assertQaSite(session, siteId);
@@ -16766,7 +16759,7 @@ export class LocalApi implements ComplyraApi {
         (a) =>
           a.agencyId === session.agencyId &&
           a.siteId === siteId &&
-          a.status === "finalized",
+          (includeOpen || a.status === "finalized"),
       )
       .sort((a, b) => b.year - a.year || b.quarter - a.quarter);
   }
@@ -17705,6 +17698,41 @@ export class LocalApi implements ComplyraApi {
    * band), overdue, and unsigned-letter follow-up notices to everyone who
    * holds documents.review at the Individual's site. Dedupe keys match.
    */
+  private queueMedicationOrderReminders(order: MedicationOrder, today: string, thresholds: number[]) {
+    const db = this.store.db;
+    const person = db.individuals.find((row) => row.id === order.individualId && row.agencyId === order.agencyId);
+    if (!person) return;
+    const memberships: ReminderMembership[] = db.memberships
+      .filter((row) => row.agencyId === order.agencyId)
+      .map((row) => ({ userId: row.userId, role: row.roleKey ?? row.role, siteId: row.siteId, expiresOn: row.expiresOn }));
+    for (const reminder of medicationOrderReminders(order, { name: person.fullName, siteId: person.siteId }, memberships, today, thresholds)) {
+      this.notifyRole(reminder);
+    }
+  }
+
+  async sweepCertificateReminders(today = centralTodayIso()) {
+    const session = assertSession(this.store);
+    const reminders = latestCertificateReminders(
+      session.agencyId,
+      this.certificatesOf()
+        .filter((cert) => cert.agencyId === session.agencyId && cert.userId === session.userId)
+        .map((cert) => ({ ...cert, certificateId: cert.id })),
+      this.rulesForAgency(session.agencyId).certificationReminderDays,
+      today,
+    );
+    for (const reminder of reminders) {
+      this.pushRecognitionNotification({
+        ...reminder,
+        userId: reminder.userId ?? null,
+        roleKey: null,
+        entityId: reminder.entityId ?? null,
+        entityType: reminder.entityType ?? null,
+        dedupeKey: reminder.dedupeKey!,
+      });
+    }
+    if (reminders.length) await persistMeta(this.store);
+  }
+
   async sweepPhysicianOrderReminders(today = centralTodayIso()) {
     const session = assertSession(this.store);
     ensureDocumentCollections(this.store);

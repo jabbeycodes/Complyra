@@ -54,10 +54,14 @@ test("Overview due items show missing Shift notes + unmarked meds with craft cop
   // the in-window "Due now" row instead of the past-window one).
   await expect(panel).toContainText("Unmarked medication");
   await expect(panel).toContainText("Window ended 9:00 a.m. · still not marked");
-  // Hero "Due items" count mirrors the list length (2 rows).
+  const rows = panel.locator(".due-item-row");
+  await expect(rows.getByText("Weekly checklist", { exact: true }).first()).toBeVisible();
+  await expect(panel.getByText("Loading due items…", { exact: true })).toHaveCount(0);
+  const count = await rows.count();
+  expect(count).toBeGreaterThan(2);
   await expect(
-    page.locator(".site-hero-stat").filter({ hasText: "Due items" }),
-  ).toContainText("2");
+    page.locator(".site-hero-stat").filter({ hasText: "Due items" }).locator("strong"),
+  ).toHaveText(String(count));
   await page.screenshot({ path: shotPath("cedar-overview-due-items.png") });
 });
 
@@ -92,4 +96,24 @@ test("Individual chart carries the alone-time editor and MAR check-off", async (
   await expect(mar.getByRole("button", { name: "On hold" }).first()).toBeVisible();
   await expect(mar).not.toContainText("Lorazepam"); // PRN never appears
   await mar.screenshot({ path: shotPath("ellis-chart-mar.png") });
+});
+
+test("Site Overview shows the latest in-progress QA review with its decided count", async ({ page }) => {
+  await signIn(page);
+  const sidebar = page.locator(".sidebar");
+  await sidebar.getByRole("button", { name: "QA Review", exact: true }).click();
+  const newReview = page.locator(".qa-new-audit");
+  await newReview.getByRole("combobox").first().selectOption({ label: "Cedar House" });
+  await newReview.getByLabel("Year").fill("2027");
+  await page.getByRole("button", { name: "Start review", exact: true }).click();
+  await page.getByRole("button", { name: /Home environment/ }).click();
+  const yes = page.locator(".qa-item:not(.qa-item--locked)").first().getByRole("button", { name: "Yes", exact: true });
+  await yes.click();
+  await expect(yes).toHaveAttribute("aria-pressed", "true");
+
+  await sidebar.getByRole("button", { name: "Sites & programs", exact: true }).click();
+  await page.locator(".location-card", { hasText: "Cedar" }).first().click();
+  const qaStat = page.locator(".site-hero-stat").filter({ hasText: "QA review" });
+  await expect(qaStat.locator("strong")).toHaveText(/^In progress · [1-9]\d* of \d+ decided$/);
+  await expect(qaStat).toContainText("2027");
 });

@@ -23,3 +23,14 @@
 .house-phone-clock-list input[type="checkbox"]:disabled + span { color: var(--muted); }
 .house-phone-clock-list label:has(input:disabled) { cursor: default; }
 .house-phone-clock-list small { display: block; margin-top: 0; font-weight: 400; }
+
+#settings-hr .settings-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+#settings-hr .settings-row :is(strong, small) {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}

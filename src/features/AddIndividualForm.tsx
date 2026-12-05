@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { FileText, UserPlus } from "lucide-react";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { useData } from "../data/DataProvider";
-import { CHART_DOCUMENT_MAX_BYTES, CHART_DOCUMENT_MAX_LABEL, CHART_DOCUMENT_TOO_LARGE } from "../data/documentLimits";
+import { assertChartPdf, CHART_DOCUMENT_MAX_LABEL } from "../data/documentLimits";
 import { centralTodayIso } from "../data/menuRecords";
 import { canEditIndividualPhoto, photoConsentGate } from "../data/individualPhotos";
 import { useOperatingRules } from "./employeeHub/useOvertimeLines";
@@ -13,10 +13,11 @@ import { countIndividualsAtSite, siteAtCapacityMessage, siteIndividualCap } from
 import { canUploadDocuments, getDocumentsApi } from "./documents/documents";
 import { runAiDocumentUpload, type AiUploadPhase } from "./documents/aiUpload";
 
-type Mode = "pcsp" | "manual";
+type Mode = "pcsp" | "manual" | "existing";
 
 /** What happened to the PCSP after the Individual was created. */
 export interface IntakeFollowUp {
+  filedForExisting?: boolean;
   /** AI extraction finished: open Extraction review on this upload. */
   uploadId?: string;
   /** The Individual exists, but AI extraction did not finish. */
@@ -53,6 +54,7 @@ export default function AddIndividualForm({
     session?.roleKey === "house_manager" ? session.siteId : null;
   const sites = workspace?.sites ?? [];
   const [mode, setMode] = useState<Mode>("pcsp");
+  const [existingId, setExistingId] = useState("");
   const [fullName, setFullName] = useState("");
   const [goesBy, setGoesBy] = useState("");
   const [dateOfBirth, setDateOfBirth] = useState("");
@@ -63,8 +65,9 @@ export default function AddIndividualForm({
   const [addingSite, setAddingSite] = useState(false);
   const [enrolledOn, setEnrolledOn] = useState(centralTodayIso());
   const [file, setFile] = useState<File | null>(null);
-  const [pageCount, setPageCount] = useState("12");
-  const [effectiveOn, setEffectiveOn] = useState("2026-09-12");
+  const [pageCount, setPageCount] = useState("");
+  const [planEffectiveOn, setEffectiveOn] = useState("");
+  const effectiveOn = planEffectiveOn || enrolledOn || centralTodayIso();
   const rules = useOperatingRules(session);
   const canAddPhoto = Boolean(session && canEditIndividualPhoto(session.roleKey, rules.photoEditors));
   // A new Individual has no consent recorded yet.
@@ -101,18 +104,32 @@ export default function AddIndividualForm({
     };
   }, [docs, canExtract]);
 
-  const runAi = mode === "pcsp" && canExtract && aiAvailable === true && extractWithAi;
+  const existing = mode === "existing";
+  const people = (workspace?.individuals ?? []).filter(
+    (person) => !lockedSiteId || person.siteId === lockedSiteId,
+  );
+  const selectedPerson = people.find((person) => person.id === existingId);
+  const runAi = mode !== "manual" && canExtract && aiAvailable === true && extractWithAi;
 
   return (
     <form
       className="setup-form"
       onSubmit={async (e) => {
         e.preventDefault();
-        if (addingSite) {
+        if (busy) return;
+        if (mode !== "manual" && !file) {
+          setError("Choose a valid PCSP PDF before continuing.");
+          return;
+        }
+        if (existing && !selectedPerson) {
+          setError("Choose the Individual whose chart should receive the PCSP.");
+          return;
+        }
+        if (!existing && addingSite) {
           setError("Create the new program site or cancel it first.");
           return;
         }
-        if (atCap) {
+        if (!existing && atCap) {
           setError(siteAtCapacityMessage(occupancy, cap));
           return;
         }
@@ -120,7 +137,9 @@ export default function AddIndividualForm({
         setError("");
         setPhase("creating");
         try {
-          const created = await api.createIndividual({
+          const created = selectedPerson && existing && file
+            ? { id: selectedPerson.id, name: selectedPerson.name }
+            : await api.createIndividual({
             fullName,
             dateOfBirth,
             siteId,
@@ -131,10 +150,25 @@ export default function AddIndividualForm({
             pageCount: Number(pageCount) || 1,
             effectiveOn,
           });
+          if (existing && file) {
+            await api.uploadDocument({
+              individualId: created.id,
+              file,
+              title: `${created.name} · PCSP`,
+              kind: "pcsp",
+              pageCount: Number(pageCount),
+              effectiveOn,
+              requirementTitle: `Acknowledge PCSP for ${created.name}`,
+              category: "PCSP acknowledgments",
+              dueOn: effectiveOn,
+              frequency: "On plan update",
+              sourcePage: 1,
+            });
+          }
           // The Individual now exists, so a photo or AI failure must not send
           // the manager back to a form whose resubmit would add them twice.
-          let followUp: IntakeFollowUp | undefined;
-          if (photo && canAddPhoto && photoGate.allowed) {
+          let followUp: IntakeFollowUp | undefined = existing ? { filedForExisting: true } : undefined;
+          if (!existing && photo && canAddPhoto && photoGate.allowed) {
             try {
               await api.addIndividualPhoto(created.id, photo, photoTakenOn);
             } catch (err) {
@@ -161,12 +195,13 @@ export default function AddIndividualForm({
           }
           onCreated?.(
             created.name,
-            mode === "pcsp",
-            selectedSite?.name ?? "this site",
+            mode !== "manual",
+            (existing ? selectedPerson?.site : selectedSite?.name) ?? "this site",
             followUp,
           );
         } catch (err) {
           setError((err as Error).message);
+          if (mode === "pcsp") await refresh().catch(() => undefined);
           setBusy(false);
           setPhase(null);
         }
@@ -176,10 +211,14 @@ export default function AddIndividualForm({
         Start from a PCSP when you have one. Or add the Individual now and
         attach the plan later.
       </p>
-      <Tabs value={mode} onValueChange={(value) => setMode(value as Mode)}>
+      <Tabs value={mode} onValueChange={(value) => {
+        setMode(value as Mode);
+        setError("");
+      }}>
         <TabsList className="choice-row" aria-label="How to add this Individual">
           <TabsTab
             value="pcsp"
+            disabled={busy}
             className={({ selected }) => `choice-card${selected ? " active" : ""}`}
           >
             <FileText size={20} />
@@ -188,132 +227,158 @@ export default function AddIndividualForm({
           </TabsTab>
           <TabsTab
             value="manual"
+            disabled={busy}
             className={({ selected }) => `choice-card${selected ? " active" : ""}`}
           >
             <UserPlus size={20} />
             <strong>Add by hand</strong>
             <span>Name, date of birth, and site. No file required.</span>
           </TabsTab>
+          {session && can(session, "documents.upload") && (
+            <TabsTab
+              value="existing"
+              disabled={busy}
+              className={({ selected }) => `choice-card${selected ? " active" : ""}`}
+            >
+              <FileText size={20} />
+              <strong>File for an existing Individual</strong>
+              <span>Add a PCSP draft to an existing chart.</span>
+            </TabsTab>
+          )}
         </TabsList>
       </Tabs>
-      {canAddPhoto && (
-        <fieldset className="intake-photo">
-          <legend className="form-label">Photo (optional)</legend>
-          {photoGate.message && (
-            <p className="quiet-note">
-              {photoGate.allowed
-                ? "Record photograph consent in Rights & consents after adding the Individual."
-                : "Your agency asks for photograph consent first. Add the photo from the chart once it is recorded."}
-            </p>
+      {existing ? (
+        <label className="form-label">
+          Individual
+          <select value={existingId} onChange={(e) => setExistingId(e.target.value)} required disabled={busy}>
+            <option value="">Select an Individual…</option>
+            {people.map((person) => (
+              <option key={person.id} value={person.id}>{person.name} · {person.site}</option>
+            ))}
+          </select>
+        </label>
+      ) : (
+        <>
+          {canAddPhoto && (
+            <fieldset className="intake-photo">
+              <legend className="form-label">Photo (optional)</legend>
+              {photoGate.message && (
+                <p className="quiet-note">
+                  {photoGate.allowed
+                    ? "Record photograph consent in Rights & consents after adding the Individual."
+                    : "Your agency asks for photograph consent first. Add the photo from the chart once it is recorded."}
+                </p>
+              )}
+              {photoGate.allowed && <PhotoEditor onChange={setPhoto} disabled={busy} />}
+              {photo && (
+                <label className="form-label">
+                  Photo taken on
+                  <input
+                    type="date"
+                    value={photoTakenOn}
+                    max={centralTodayIso()}
+                    onChange={(e) => setPhotoTakenOn(e.target.value)}
+                    required
+                  />
+                </label>
+              )}
+            </fieldset>
           )}
-          {photoGate.allowed && <PhotoEditor onChange={setPhoto} disabled={busy} />}
-          {photo && (
+          <label className="form-label">
+            Legal name
+            <input
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              placeholder="e.g. Ellis Hart"
+              required
+            />
+          </label>
+          <div className="form-two">
             <label className="form-label">
-              Photo taken on
+              Goes by
+              <input
+                value={goesBy}
+                onChange={(e) => setGoesBy(e.target.value)}
+                placeholder="Preferred name"
+              />
+            </label>
+            <label className="form-label">
+              Date of birth
               <input
                 type="date"
-                value={photoTakenOn}
-                max={centralTodayIso()}
-                onChange={(e) => setPhotoTakenOn(e.target.value)}
+                value={dateOfBirth}
+                onChange={(e) => setDateOfBirth(e.target.value)}
                 required
               />
             </label>
+          </div>
+          <div className="form-two">
+            <label className="form-label">
+              Program site
+              <select
+                value={addingSite ? NEW_SITE_VALUE : siteId}
+                onChange={(e) => {
+                  if (e.target.value === NEW_SITE_VALUE) {
+                    setAddingSite(true);
+                    setSiteId("");
+                    return;
+                  }
+                  setAddingSite(false);
+                  setSiteId(e.target.value);
+                }}
+                disabled={Boolean(lockedSiteId) || busy}
+                required
+              >
+                {!lockedSiteId && <option value="">Select a program site…</option>}
+                {sites.map((site) => (
+                  <option key={site.id} value={site.id}>
+                    {site.name}
+                  </option>
+                ))}
+                {canAddSite && <option value={NEW_SITE_VALUE}>+ Add a new program site…</option>}
+              </select>
+            </label>
+            <label className="form-label">
+              Enrollment date (optional)
+              <input
+                type="date"
+                value={enrolledOn}
+                onChange={(e) => setEnrolledOn(e.target.value)}
+              />
+            </label>
+          </div>
+          {addingSite && (
+            <AddSiteForm
+              embedded
+              onCancel={() => setAddingSite(false)}
+              onCreated={(_name, id) => {
+                setAddingSite(false);
+                setSiteId(id);
+              }}
+            />
           )}
-        </fieldset>
+          <label className="form-label">
+            DMH ID (optional)
+            <input
+              value={dmhId}
+              onChange={(e) => setDmhId(e.target.value)}
+              placeholder="If known"
+            />
+          </label>
+          {selectedSite && (
+            <p className="quiet-note">
+              {selectedSite.name} · {selectedSite.program || "Program site"} · {occupancy} of {cap}{" "}
+              Individuals
+            </p>
+          )}
+          {atCap && (
+            <p className="inline-error" role="alert">
+              {siteAtCapacityMessage(occupancy, cap)}
+            </p>
+          )}
+        </>
       )}
-      <label className="form-label">
-        Legal name
-        <input
-          value={fullName}
-          onChange={(e) => setFullName(e.target.value)}
-          placeholder="e.g. Ellis Hart"
-          required
-        />
-      </label>
-      <div className="form-two">
-        <label className="form-label">
-          Goes by
-          <input
-            value={goesBy}
-            onChange={(e) => setGoesBy(e.target.value)}
-            placeholder="Preferred name"
-          />
-        </label>
-        <label className="form-label">
-          Date of birth
-          <input
-            type="date"
-            value={dateOfBirth}
-            onChange={(e) => setDateOfBirth(e.target.value)}
-            required
-          />
-        </label>
-      </div>
-      <div className="form-two">
-        <label className="form-label">
-          Program site
-          <select
-            value={addingSite ? NEW_SITE_VALUE : siteId}
-            onChange={(e) => {
-              if (e.target.value === NEW_SITE_VALUE) {
-                setAddingSite(true);
-                setSiteId("");
-                return;
-              }
-              setAddingSite(false);
-              setSiteId(e.target.value);
-            }}
-            disabled={Boolean(lockedSiteId) || busy}
-            required
-          >
-            {!lockedSiteId && <option value="">Select a program site…</option>}
-            {sites.map((site) => (
-              <option key={site.id} value={site.id}>
-                {site.name}
-              </option>
-            ))}
-            {canAddSite && <option value={NEW_SITE_VALUE}>+ Add a new program site…</option>}
-          </select>
-        </label>
-        <label className="form-label">
-          Enrollment date (optional)
-          <input
-            type="date"
-            value={enrolledOn}
-            onChange={(e) => setEnrolledOn(e.target.value)}
-          />
-        </label>
-      </div>
-      {addingSite && (
-        <AddSiteForm
-          embedded
-          onCancel={() => setAddingSite(false)}
-          onCreated={(_name, id) => {
-            setAddingSite(false);
-            setSiteId(id);
-          }}
-        />
-      )}
-      <label className="form-label">
-        DMH ID (optional)
-        <input
-          value={dmhId}
-          onChange={(e) => setDmhId(e.target.value)}
-          placeholder="If known"
-        />
-      </label>
-      {selectedSite && (
-        <p className="quiet-note">
-          {selectedSite.name} · {selectedSite.program || "Program site"} · {occupancy} of {cap}{" "}
-          Individuals
-        </p>
-      )}
-      {atCap && (
-        <p className="inline-error" role="alert">
-          {siteAtCapacityMessage(occupancy, cap)}
-        </p>
-      )}
-      {mode === "pcsp" && (
+      {mode !== "manual" && (
         <>
           <label className="upload-zone">
             <FileText size={22} />
@@ -323,20 +388,19 @@ export default function AddIndividualForm({
               aria-label="Choose PCSP PDF"
               type="file"
               accept="application/pdf,.pdf"
+              disabled={busy}
               onChange={(e) => {
                 const chosen = e.target.files?.[0];
+                setFile(null);
                 if (!chosen) return;
-                if (
-                  !chosen.name.toLowerCase().endsWith(".pdf") ||
-                  chosen.size > CHART_DOCUMENT_MAX_BYTES
-                ) {
-                  setError(CHART_DOCUMENT_TOO_LARGE);
-                  setFile(null);
+                try {
+                  assertChartPdf(chosen);
+                  setFile(chosen);
+                  setError("");
+                } catch (err) {
+                  setError((err as Error).message);
                   e.target.value = "";
-                  return;
                 }
-                setFile(chosen);
-                setError("");
               }}
             />
           </label>
@@ -398,12 +462,14 @@ export default function AddIndividualForm({
           {PHASE_LABELS[phase]}
         </p>
       )}
-      <button className="button primary full" type="submit" disabled={busy || atCap}>
+      <button className="button primary full" type="submit" disabled={busy || (!existing && atCap)}>
         {busy && phase === "creating"
-          ? "Adding…"
+          ? existing ? "Filing…" : "Adding…"
           : busy
             ? "Extracting…"
-            : runAi
+            : existing
+              ? "File PCSP for review"
+              : runAi
               ? "Add Individual and extract requirements"
               : mode === "pcsp"
                 ? "Add Individual and send plan for review"

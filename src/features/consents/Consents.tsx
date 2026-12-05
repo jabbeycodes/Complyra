@@ -204,7 +204,7 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
         <div className="cx-person-head">
           {!individualId && <h3>{person.fullName}</h3>}
           <p role="status" className={`cx-standing ${standing.ok ? 'is-ok' : 'is-gap'}`}>{standing.text}</p>
-          <button className="button ghost cx-print" onClick={() => printSummary(data, person.id, { agencyName: session?.agencyName ?? 'Agency', logoDataUrl: workspace?.branding.logoUrl ?? null })}><Printer size={16} aria-hidden="true"/>Print consent summary</button>
+          <button className="button ghost cx-print" onClick={() => printSummary(data, person.id, { agencyName: session?.agencyName ?? 'Agency', agencyIdentity: session?.agencyIdentity, logoDataUrl: workspace?.branding.logoUrl ?? null })}><Printer size={16} aria-hidden="true"/>Print consent summary</button>
         </div>
         {draftFor(person.id) && draftForm}
         {revokingFor(person.id) && revokeForm}

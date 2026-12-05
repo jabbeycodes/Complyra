@@ -24,7 +24,7 @@ import { useData } from "../../data/DataProvider";
 import { can, pageVisible } from "../../data/status";
 import { canAccessSite, individualsAtSite } from "../../data/dashboard";
 import { canEnterShiftNotes } from "../../data/permissions";
-import { DUE_ITEMS_EMPTY_COPY, shiftClockFromFacts, shiftScheduleSummary, type SiteDueItem, type SiteDueItemsResult } from "../../data/dueItems";
+import { shiftClockFromFacts, shiftScheduleSummary, type SiteDueItem, type SiteDueItemsResult } from "../../data/dueItems";
 import { metrics } from "../../domain";
 import { QA_SECTIONS, type QaAudit } from "../../data/qaAudit";
 import {
@@ -75,6 +75,8 @@ import {
   individualHighlights,
   MAX_INDIVIDUAL_HIGHLIGHTS,
 } from "./individualHighlights";
+import { siteOperationalDue } from "./siteOperationalDue";
+import { latestSiteQaReviews, siteQaProgress } from "./siteQaSummary";
 import SiteDrillsSchedule from "./SiteDrillsSchedule";
 import GerTab from "../ger/GerTab";
 import SiteQaReview from "../qa/SiteQaReview";
@@ -181,7 +183,11 @@ export default function SiteDetailPage({
   const [exportBusy, setExportBusy] = useState<string | null>(null);
   const [exportError, setExportError] = useState("");
 
-  const [qaHistory, setQaHistory] = useState<QaAudit[] | null>(null);
+  const [qaReviews, setQaReviews] = useState<QaAudit[] | null>(null);
+  const [qaError, setQaError] = useState(false);
+  const [qaProgress, setQaProgress] = useState("");
+  const [qaVersion, setQaVersion] = useState(0);
+  const [overviewError, setOverviewError] = useState("");
   const [checklists, setChecklists] = useState<HmWeeklyChecklist[] | null>(null);
   const [delegations, setDelegations] = useState<SiteDelegationActivation[] | null>(null);
   const [trainingRows, setTrainingRows] = useState<TrainingRow[] | null>(null);
@@ -275,39 +281,6 @@ export default function SiteDetailPage({
       setLoading((prev) => ({ ...prev, [tabId]: true }));
       setTabError((prev) => ({ ...prev, [tabId]: undefined }));
       try {
-        if (tabId === "overview" && dueItems === null) {
-          // #75 + #76: the Overview due-items list (missing Shift notes +
-          // unmarked scheduled meds). Never leaves the panel blank.
-          try {
-            setDueItemsError("");
-            setDueItems(await api.getSiteDueItems(siteId));
-          } catch {
-            setDueItemsError("Due items unavailable. This is not an all-clear result.");
-          }
-        }
-        if (tabId === "overview" || tabId === "audits") {
-          if (qaHistory === null) {
-            // Latest finalized QA Review scores power the Overview badge.
-            // Read-gated: no audit.read, no score.
-            if (
-              session &&
-              (can(session, "audit.read") ||
-                can(session, "qa.audit") ||
-                can(session, "audit.export"))
-            ) {
-              try {
-                setQaHistory(await api.getQaSiteHistory(siteId));
-              } catch {
-                setQaHistory([]);
-              }
-            } else {
-              setQaHistory([]);
-            }
-          }
-        }
-        if (tabId === "checklists" && checklists === null) {
-          setChecklists(await api.listWeeklyChecklists({ siteId }));
-        }
         if (tabId === "training") {
           if (delegations === null) {
             setDelegations(await api.listSiteDelegationActivations({ siteId }));
@@ -375,18 +348,68 @@ export default function SiteDetailPage({
       session,
       siteId,
       siteStaff,
-      qaHistory,
-      checklists,
       delegations,
       siteNotes,
-      dueItems,
       medStatus,
       trainingRows,
     ],
   );
 
+  const showSafety = canSeeSiteChecklists(session);
+  const showQa = !!session && (
+    can(session, "audit.read") || can(session, "qa.audit") || can(session, "audit.export")
+  );
   useEffect(() => {
-    if (hasAccess) void loadTab(activeTab, month);
+    if (!hasAccess) return;
+    let current = true;
+    setDueItems(null);
+    setDueItemsError("");
+    setOverviewError("");
+    setChecklists(null);
+    setTabError((prev) => ({ ...prev, checklists: undefined }));
+    void api.getSiteDueItems(siteId).then(
+      (result) => { if (current) setDueItems(result); },
+      () => { if (current) setDueItemsError("Shift note and medication due items are unavailable."); },
+    );
+    if (showSafety) {
+      void api.listWeeklyChecklists({ siteId }).then(
+        (rows) => { if (current) setChecklists(rows); },
+        () => {
+          if (!current) return;
+          setChecklists([]);
+          setOverviewError("Weekly checklist status is unavailable.");
+          setTabError((prev) => ({ ...prev, checklists: "Could not load weekly checklists." }));
+        },
+      );
+    }
+    return () => { current = false; };
+  }, [api, hasAccess, showSafety, siteId, workspace]);
+
+  useEffect(() => {
+    setQaReviews(null);
+    setQaError(false);
+    setQaProgress("");
+    if (!hasAccess || !showQa) return;
+    let current = true;
+    void api.getQaSiteHistory(siteId, true).then(
+      (rows) => {
+        if (!current) return;
+        setQaReviews(rows);
+        const { open } = latestSiteQaReviews(rows);
+        if (open?.status === "in_progress") {
+          void api.getQaAuditItems(open.id).then(
+            (items) => { if (current) setQaProgress(siteQaProgress(items)); },
+            () => { if (current) setQaProgress("In progress · Progress unavailable"); },
+          );
+        }
+      },
+      () => { if (current) setQaError(true); },
+    );
+    return () => { current = false; };
+  }, [api, hasAccess, showQa, siteId, workspace, qaVersion]);
+
+  useEffect(() => {
+    if (hasAccess && activeTab !== "overview" && activeTab !== "checklists") void loadTab(activeTab, month);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, hasAccess, siteId]);
 
@@ -409,9 +432,25 @@ export default function SiteDetailPage({
     );
   }
 
-  const latestQa = qaHistory?.[0] ?? null;
+  const { open: openQa, finalized: latestQa } = latestSiteQaReviews(showQa ? qaReviews ?? [] : []);
+  const operationalDue = siteOperationalDue({
+    siteId,
+    today: todayIso(),
+    now: new Date(),
+    monthly: workspace.monthly,
+    deadlines: workspace.monthlyDue,
+    checklists: checklists ?? [],
+    audits: showQa ? qaReviews ?? [] : [],
+    showSafety,
+    showDrills: canSeeSiteDrills(session),
+  });
+  const dueCount = operationalDue.length + (dueItems?.items.length ?? 0);
+  const loadingDue = (!dueItems && !dueItemsError) || (showSafety && checklists === null) || (showQa && qaReviews === null && !qaError);
   const latestQaScore = latestQa?.score ?? null;
   const latestQaPct = latestQaScore?.pct;
+  const heroQaStatus = openQa
+    ? openQa.status === "in_progress" ? qaProgress || "In progress" : "Draft"
+    : latestQaPct ?? (qaError ? "Unavailable" : qaReviews ? "None" : "Loading…");
   const siteRequirements = [
     ...(workspace.requirements ?? []).filter((r) => r.site === siteName),
     ...(consentScore.kind === "ready"
@@ -535,8 +574,12 @@ export default function SiteDetailPage({
           </div>
           <Badge
             status={
-              dueItemsError ? "Unavailable" : !dueItems ? "Not assessed" : openRequirements.length || (dueItems?.items.length ?? 0)
+              openRequirements.length || dueCount
                 ? "Needs attention"
+                : dueItemsError || overviewError || qaError
+                  ? "Unavailable"
+                  : loadingDue
+                    ? "Loading"
                 : consentUnknown
                   ? "Checking consents"
                   : sitePopulation.status
@@ -599,17 +642,19 @@ export default function SiteDetailPage({
               <span>Open</span>
             </div>
             <div className="site-hero-stat">
-              <strong>{dueItemsError ? "Unavailable" : dueItems ? dueItems.items.length : "Loading…"}</strong>
+              <strong>{dueCount || (loadingDue ? "Loading…" : dueItemsError || overviewError || qaError ? "Unavailable" : 0)}</strong>
               <span>Due items</span>
             </div>
             <div className="site-hero-stat">
               <strong>{reviewInPlace ? "In place" : "Open"}</strong>
               <span>Site review</span>
             </div>
-            <div className="site-hero-stat">
-              <strong>{latestQaPct ?? "None"}</strong>
-              <span>{latestQa ? `QA score · ${auditPeriodLabel(latestQa)}` : "QA review"}</span>
-            </div>
+            {showQa && (
+              <div className="site-hero-stat">
+                <strong>{heroQaStatus}</strong>
+                <span>{openQa ? `QA review · ${auditPeriodLabel(openQa)}` : latestQa ? `QA score · ${auditPeriodLabel(latestQa)}` : "QA review"}</span>
+              </div>
+            )}
           </div>
         </div>
         <div className="site-hero-people" aria-label="Individuals in this house">
@@ -678,26 +723,41 @@ export default function SiteDetailPage({
 
         {activeTab === "overview" && !loading.overview && (
           <>
-            {/* #75 + #76: the canonical Overview due-items list — typed rows for
-                missing Shift notes and unmarked scheduled meds. The hero
-                "Due items" count mirrors this list length. */}
+
             <div className="panel">
               <div className="panel-heading">
                 <h2>Due items</h2>
-                {dueItems && dueItems.items.length > 0 && (
-                  <span className="muted">{dueItems.items.length} open</span>
-                )}
+                {dueCount > 0 && <span className="muted">{dueCount} open</span>}
               </div>
               {dueItems &&
                 dueItems.basedOnAssignedStaff &&
                 dueItems.shiftNoteCount > 0 && (
                   <p className="muted site-detail-note">Based on assigned house staff.</p>
                 )}
-              {dueItemsError ? <p role="alert">{dueItemsError}</p> : !dueItems ? <p role="status">Loading due items…</p> : dueItems.items.length === 0 ? (
-                <p className="muted due-items-empty">{DUE_ITEMS_EMPTY_COPY}</p>
-              ) : (
+              {dueItemsError && <p role="alert">{dueItemsError}</p>}
+              {overviewError && <p role="alert">{overviewError}</p>}
+              {qaError && <p role="alert">QA review status is unavailable.</p>}
+              {loadingDue && <p role="status">Loading due items…</p>}
+              {!loadingDue && !dueItemsError && !overviewError && !qaError && dueCount === 0 && (
+                <p className="muted due-items-empty">No open due items.</p>
+              )}
+              {dueCount > 0 && (
                 <ul className="record-list">
-                  {dueItems.items.map((item) => (
+                  {operationalDue.map((item) => (
+                    <li key={item.id} className="record-row due-item-row">
+                      <div className="due-item-body">
+                        <strong>{item.title}</strong>
+                        <p className="muted">{item.detail}</p>
+                      </div>
+                      <div className="due-item-cta">
+                        <Badge status={item.overdue ? "Overdue" : "Open"} />
+                        <button type="button" className="button" onClick={() => selectTab(item.tab)}>
+                          {item.tab === "audits" ? "Open QA Review" : "Open Checklists"}
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                  {dueItems?.items.map((item) => (
                     <li key={item.id} className="record-row due-item-row">
                       <div className="due-item-body">
                         <strong>{item.title}</strong>
@@ -950,7 +1010,11 @@ export default function SiteDetailPage({
           <div className="panel">
             <h2>QA Review</h2>
             <div className="site-qa-body">
-              <SiteQaReview siteId={siteId} siteName={site.name} />
+              <SiteQaReview
+                siteId={siteId}
+                siteName={site.name}
+                onReviewUpdated={() => setQaVersion((version) => version + 1)}
+              />
             </div>
           </div>
         )}
@@ -964,7 +1028,7 @@ export default function SiteDetailPage({
           />
         )}
 
-        {activeTab === "checklists" && !loading.checklists && (
+        {activeTab === "checklists" && (
           <>
             {/* Issue #94: Drills FIRST. Visible to everyone who can open the
                 site detail page (the OLD Drills-tab gate) — it must not
@@ -1030,7 +1094,8 @@ export default function SiteDetailPage({
                       {exportError}
                     </p>
                   )}
-                  {!filteredChecklists.length && (
+                  {checklists === null && <p role="status">Loading weekly checklists…</p>}
+                  {checklists !== null && !overviewError && !filteredChecklists.length && (
                     <Empty
                       mark="none"
                       title="No checklists"

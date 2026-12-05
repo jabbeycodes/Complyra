@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 /**
  * physicianOrderPdf.ts — the annual physician order letter (Intake Phase 3).
  *
@@ -37,6 +38,7 @@ import {
 export interface PhysicianOrderPdfInput {
   agencyName: string;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   individualName: string;
   dateOfBirth?: string | null;
   dmhId?: string | null;
@@ -85,7 +87,7 @@ export function physicianOrderFileName(individualName: string, letterDate: strin
 export function buildPhysicianOrderPdf(input: PhysicianOrderPdfInput) {
   const { doc, margin, y: startY } = startBrandedDoc("Annual Physician Orders", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   });
   const width = contentWidth(margin);
   const names = {

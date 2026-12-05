@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 /**
  * Monthly mileage sheet PDF (Complyrer's own vehicle mileage log).
  *
@@ -21,6 +22,7 @@ export interface MileageMonthPdfInput {
   agencyName: string;
   /** Agency logo (data URL) when one is set; the header falls back to the agency name alone. */
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   siteName: string;
   monthKey: string;
   people: MileagePdfPerson[];
@@ -148,7 +150,7 @@ export function buildMileageMonthPdf(input: MileageMonthPdfInput) {
   let y = drawSheetHeader(
     doc,
     "Mileage Log",
-    { agencyName: input.agencyName, logoDataUrl: input.logoDataUrl },
+    { agencyName: input.agencyName, agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl },
     input.siteName,
     input.siteLocation,
     `Month: ${monthLabel(input.monthKey)}`,
@@ -287,6 +289,7 @@ export interface MileageWeekPdfInput {
   agencyName: string;
   /** Agency logo (data URL) when one is set; the header falls back to the agency name alone. */
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   siteName: string;
   monthKey: string;
   people: MileagePdfPerson[];
@@ -306,7 +309,7 @@ export function buildMileageWeekPdf(input: MileageWeekPdfInput) {
   let y = drawSheetHeader(
     doc,
     "Weekly Mileage Sheet",
-    { agencyName: input.agencyName, logoDataUrl: input.logoDataUrl },
+    { agencyName: input.agencyName, agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl },
     input.siteName,
     input.siteLocation,
     `Month: ${monthLabel(input.monthKey)}`,
@@ -422,6 +425,7 @@ export interface MileageYearPdfInput {
   agencyName: string;
   /** Agency logo (data URL) when one is set; the header falls back to the agency name alone. */
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   /** Per-site home name, or "All sites" for the agency-wide view. */
   siteName: string;
   year: number;
@@ -453,7 +457,7 @@ export function buildMileageYearPdf(input: MileageYearPdfInput) {
   let y = drawSheetHeader(
     doc,
     "Yearly Mileage Tracking",
-    { agencyName: input.agencyName, logoDataUrl: input.logoDataUrl },
+    { agencyName: input.agencyName, agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl },
     input.siteName,
     input.siteLocation,
     `Year: ${input.year}`,
