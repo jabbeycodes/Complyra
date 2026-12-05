@@ -1,12 +1,20 @@
 /**
- * Restores the hosted Complyrer operator Auth identity so
- * COMPLYRER-MO / platform.owner / Evergreen!demo1 can sign in.
+ * Restores the hosted Complyrer operator Auth identity and sets its
+ * password, so COMPLYRER-MO / platform.owner can sign in.
+ *
+ * The operator can see every agency, so the password comes from
+ * PLATFORM_OWNER_PASSWORD (16+ characters, never the public demo password)
+ * and is never printed or stored in the repo. Signing it in again ends every
+ * other operator session, including any opened with the old password.
+ *
+ *   SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... \
+ *   PLATFORM_OWNER_PASSWORD='...' npm run seed:repair-operator
  *
  * Requires SUPABASE_SERVICE_ROLE_KEY. Does not rewrite Evergreen demo data.
  */
 import { createClient } from "@supabase/supabase-js";
 import { PLATFORM_AGENCY_ID, PLATFORM_USER_ID } from "../src/data/seed.ts";
-import { DEMO_PASSWORD } from "../src/data/types.ts";
+import { operatorPasswordProblem } from "../src/data/operatorLogin.ts";
 
 const url =
   process.env.SUPABASE_URL ??
@@ -16,6 +24,13 @@ const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
 if (!serviceKey) {
   console.error("Set SUPABASE_SERVICE_ROLE_KEY before repairing.");
+  process.exit(1);
+}
+
+const password = process.env.PLATFORM_OWNER_PASSWORD;
+const passwordProblem = operatorPasswordProblem(password);
+if (passwordProblem) {
+  console.error(passwordProblem);
   process.exit(1);
 }
 
@@ -31,7 +46,7 @@ async function main() {
     PLATFORM_USER_ID,
     {
       email: EMAIL,
-      password: DEMO_PASSWORD,
+      password,
       email_confirm: true,
       user_metadata: {
         full_name: "Complyrer operator",
@@ -86,9 +101,28 @@ async function main() {
     throw new Error("platform.owner still has no email identity after repair.");
   }
 
-  console.log(
-    `Repaired ${EMAIL}. Hosted login: COMPLYRER-MO / ${USERNAME} / ${DEMO_PASSWORD}`,
-  );
+  // Sign in once with the new password and end every other session, so
+  // anyone still signed in with the old password is logged out.
+  const anonKey = process.env.SUPABASE_ANON_KEY ?? process.env.VITE_SUPABASE_ANON_KEY;
+  if (anonKey) {
+    const client = createClient(url, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { error: signInError } = await client.auth.signInWithPassword({
+      email: EMAIL,
+      password: password as string,
+    });
+    if (signInError) throw new Error(`New operator password did not sign in: ${signInError.message}`);
+    const { error: signOutError } = await client.auth.signOut({ scope: "global" });
+    if (signOutError) throw new Error(`Could not end old operator sessions: ${signOutError.message}`);
+    console.log("Checked the new password and signed the operator out everywhere.");
+  } else {
+    console.log(
+      "Set SUPABASE_ANON_KEY too to check the new password and sign out old operator sessions.",
+    );
+  }
+
+  console.log(`Repaired ${EMAIL}. Hosted login: COMPLYRER-MO / ${USERNAME} / (the password you set)`);
 }
 
 main().catch((error) => {
