@@ -919,6 +919,22 @@ describe("TimeClockTab remote-punch gate", () => {
     assert.ok(!html.includes("Clock in on the house kiosk laptop"), "no kiosk message");
   });
 
+  it("shows the house kiosk message when the home has phone clock-in off", () => {
+    const html = renderToStaticMarkup(
+      <TimeClockTab
+        session={makeSession()}
+        store={baseStore}
+        onChanged={() => {}}
+        initialGrant="house_off"
+      />,
+    );
+    assert.ok(
+      html.includes("Phone clock-in is turned off for your home. Use the house kiosk."),
+      "house message shown",
+    );
+    assert.ok(!html.includes("hub-clock-btn"), "no punch buttons available");
+  });
+
   it("keeps legacy punching when the store predates the grant surface", () => {
     const html = renderToStaticMarkup(
       <TimeClockTab session={makeSession()} store={baseStore} onChanged={() => {}} />,

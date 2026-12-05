@@ -1,3 +1,4 @@
+import { publicAppOrigin } from "../../mobile/native";
 import { useCallback, useEffect, useState } from "react";
 import {
   Collapsible,
@@ -634,7 +635,7 @@ export default function MobileConsents({
                                 expiry,
                               );
                               setLink(
-                                `${window.location.origin}${window.location.pathname}#/consent-sign/${token}`,
+                                `${publicAppOrigin()}${window.location.pathname}#/consent-sign/${token}`,
                               );
                             })
                           }

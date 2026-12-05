@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   CalendarCheck,
   Clock,
@@ -79,6 +79,7 @@ export default function MobileHub({
     () => createHrStore({ agencyId: session.agencyId, userId: session.userId }),
     [session.agencyId, session.userId],
   );
+  const phoneClockCheck = useCallback(() => api.phoneClockAllowed(), [api]);
   const [section, setSection] = useState<HubSection>(startSection ?? "home");
   const isAuditor = session.roleKey === "auditor";
 
@@ -87,6 +88,7 @@ export default function MobileHub({
       <MobileTimeClock
         store={store}
         session={session}
+        phoneClockAllowed={phoneClockCheck}
         onBack={() => setSection("home")}
       />
     );

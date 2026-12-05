@@ -1,3 +1,8 @@
+import {
+  canChangeHousePhoneClock,
+  seesHousePhoneClock,
+  type HousePhoneClock,
+} from "./housePhoneClock";
 import { agencyIdentityFromRow, normalizeAgencyIdentity, type AgencyIdentity } from "./agencyIdentity";
 import { parseRequirementScorecard } from "./scorecard";
 import { assertChartPdf } from "./documentLimits";
@@ -2840,6 +2845,25 @@ export class HostedApi implements ComplyraApi {
     // 13 CSR 65-3.050: track user log-out before the session is destroyed.
     await this.logSignatureAudit({ action: "logout" });
     await this.client.auth.signOut();
+  }
+
+  async deleteMyAccount() {
+    await this.requireSession();
+    const { data, error } = await this.client.functions.invoke("delete-account", { body: {} });
+    if (error) {
+      // A refusal (409) carries a message written for the person.
+      let message = (data as { error?: string } | null)?.error;
+      const context = (error as { context?: Response }).context;
+      if (!message && context && typeof context.json === "function") {
+        message = await context
+          .json()
+          .then((body: { error?: string }) => body?.error)
+          .catch(() => undefined);
+      }
+      throw new Error(message || "Could not delete your account. Please try again.");
+    }
+    // The server already ended every session; clear this device's copy.
+    await this.client.auth.signOut({ scope: "local" });
   }
 
   async changePassword(currentPassword: string, nextPassword: string) {
@@ -6728,6 +6752,49 @@ export class HostedApi implements ComplyraApi {
     return { blob: pdf.output("blob"), name: serviceLogsFileName(site.name, scopeLabel) };
   }
   // ---- Site reviews / branding ----
+
+  async phoneClockAllowed() {
+    const session = await this.requireSession();
+    const { data, error } = await this.client.rpc("phone_clock_allowed", {
+      p_agency_id: session.agencyId,
+    });
+    throwIf(error, "Could not check phone clock-in.");
+    return data !== false;
+  }
+
+  async listHousePhoneClock(): Promise<HousePhoneClock[]> {
+    const session = await this.requireSession();
+    if (!seesHousePhoneClock(session)) return [];
+    const { data, error } = await this.client
+      .from("sites")
+      .select("id, name, phone_clock_enabled")
+      .eq("agency_id", session.agencyId)
+      .order("name");
+    throwIf(error, "Could not load the homes.");
+    return ((data ?? []) as Record<string, unknown>[]).map((row) => ({
+      siteId: row.id as string,
+      name: row.name as string,
+      enabled: row.phone_clock_enabled !== false,
+      canChange: canChangeHousePhoneClock(session, row.id as string),
+    }));
+  }
+
+  async setHousePhoneClock(siteId: string, enabled: boolean) {
+    const session = await this.requireSession();
+    if (!canChangeHousePhoneClock(session, siteId)) {
+      throw new Error(
+        session.roleKey === "house_manager"
+          ? "House managers can change their own home only."
+          : "Only an administrator or a manager can change phone clock-in.",
+      );
+    }
+    // The database checks the role again and writes the audit row.
+    const { error } = await this.client.rpc("set_site_phone_clock", {
+      p_site_id: siteId,
+      p_enabled: enabled,
+    });
+    throwIf(error, "Could not change phone clock-in.");
+  }
 
   async saveSiteFacts(siteId: string, facts: Partial<SiteFacts>) {
     const session = await this.requireSession();
@@ -16870,6 +16937,7 @@ function mapSite(row: Record<string, unknown>): SiteRecord {
     programId: row.program_id as string,
     name: row.name as string,
     address: (row.address as string) ?? "",
+    ...(row.phone_clock_enabled === false ? { phoneClockEnabled: false } : {}),
   };
 }
 

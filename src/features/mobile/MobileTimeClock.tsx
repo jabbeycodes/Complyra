@@ -4,9 +4,11 @@ import type { SessionUser } from "../../data/types";
 import type { HrStore } from "../../data/hrStore";
 import type { HrPunch } from "../../data/hr";
 import {
-  adaptRemotePunchStore,
   isRemotePunchAvailable,
+  resolvePunchAccess,
+  type PunchAccess,
 } from "../employeeHub/kioskContracts";
+import { PHONE_CLOCK_OFF_MESSAGE } from "../../data/housePhoneClock";
 import { centralTodayIso, formatCentralTime } from "./mar";
 
 /**
@@ -22,10 +24,16 @@ export default function MobileTimeClock({
   store,
   session,
   onBack,
+  phoneClockAllowed,
+  initialGrant,
 }: {
   store: HrStore;
   session: SessionUser;
   onBack: () => void;
+  /** House phone clock: false when the person's home has it turned off. */
+  phoneClockAllowed?: () => Promise<boolean>;
+  /** Test/SSR seed for the punch access check. */
+  initialGrant?: Exclude<PunchAccess, "unknown">;
 }) {
   const [punches, setPunches] = useState<HrPunch[]>([]);
   const [loading, setLoading] = useState(true);
@@ -41,29 +49,23 @@ export default function MobileTimeClock({
     const timer = window.setTimeout(() => setRingPunchId(null), 1200);
     return () => window.clearTimeout(timer);
   }, [ringShown]);
-  const [grant, setGrant] = useState<"unknown" | "allowed" | "denied">(() =>
-    isRemotePunchAvailable(store) ? "unknown" : "allowed",
+  const [grant, setGrant] = useState<PunchAccess>(
+    () =>
+      initialGrant ??
+      (phoneClockAllowed || isRemotePunchAvailable(store) ? "unknown" : "allowed"),
   );
   const stamp = centralTodayIso();
 
   useEffect(() => {
     let cancelled = false;
-    if (!isRemotePunchAvailable(store)) {
-      setGrant("allowed");
-      return;
-    }
-    adaptRemotePunchStore(store)
-      .hasRemotePunch(session.userId)
-      .then((ok) => {
-        if (!cancelled) setGrant(ok ? "allowed" : "denied");
-      })
-      .catch(() => {
-        if (!cancelled) setGrant("allowed");
-      });
+    if (initialGrant) return;
+    resolvePunchAccess(store, session.userId, phoneClockAllowed).then((next) => {
+      if (!cancelled) setGrant(next);
+    });
     return () => {
       cancelled = true;
     };
-  }, [store, session.userId]);
+  }, [store, session.userId, initialGrant, phoneClockAllowed]);
 
   const load = () => {
     setLoading(true);
@@ -125,7 +127,9 @@ export default function MobileTimeClock({
             ? `Clocked in since ${formatCentralTime(last.punchedAt)}.`
             : "You are clocked out."}
       </p>
-      {grant === "denied" ? (
+      {grant === "house_off" ? (
+        <p className="msh-empty">{PHONE_CLOCK_OFF_MESSAGE}</p>
+      ) : grant === "denied" ? (
         <p className="msh-empty">
           Clock in on the house kiosk laptop. Remote punching from a
           personal device isn't enabled for your account — use the kiosk
