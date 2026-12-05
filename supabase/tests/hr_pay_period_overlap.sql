@@ -4,8 +4,8 @@ set local search_path = public, extensions;
 select plan(13);
 
 insert into agencies (id, name, agency_code, state_code, status) values
-  ('a5200000-0000-0000-0000-000000000001', 'Payroll test agency', 'PAY-TEST-A', 'MO', 'active'),
-  ('a5200000-0000-0000-0000-000000000002', 'Other test agency', 'PAY-TEST-B', 'MO', 'active');
+  ('a5200000-0000-0000-0000-000000000001', 'Payroll test agency', 'PAYTESTA-MO', 'MO', 'active'),
+  ('a5200000-0000-0000-0000-000000000002', 'Other test agency', 'PAYTESTB-MO', 'MO', 'active');
 insert into auth.users (id, email) values
   ('d5200000-0000-0000-0000-000000000001', 'payroll-admin@example.invalid');
 update profiles set home_agency_id = 'a5200000-0000-0000-0000-000000000001'
