@@ -114,7 +114,12 @@ export interface LocalDatabase {
   profiles: Profile[];
   memberships: Membership[];
   agencyRoles: AgencyRole[];
-  credentials: { userId: string; email: string; password: string }[];
+  credentials: {
+    userId: string;
+    email: string;
+    password: string;
+    reset?: { hash: string; expiresAt: number; requestedBy: string };
+  }[];
   individuals: IndividualRecord[];
   assignments: StaffAssignment[];
   documents: DocumentRecord[];

@@ -99,6 +99,8 @@ import {
 } from "./data/copilot";
 import { siteFilterForCreatedRecord } from "./data/siteFilterReveal";
 import AuthEntry from "./auth/AuthEntry";
+import SetPasswordScreen from "./auth/SetPasswordScreen";
+import { canResetStaffPassword } from "./data/passwordRecovery";
 import { ComplyRerWordmark } from "./brand/ComplyrerBrand";
 import AgencyLogoStep from "./auth/AgencyLogoStep";
 import { logoStepSkipped, needsLogoStep, rememberLogoStepSkipped } from "./auth/logoStep";
@@ -255,6 +257,32 @@ function WorkspaceStallCard({
   );
 }
 export default function App() {
+  const { session } = useData();
+  const [hash, setHash] = useState(() => window.location.hash);
+  useEffect(() => {
+    const sync = () => setHash(window.location.hash);
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
+  const signedInUserId = useRef<string | null>(null);
+  useEffect(() => {
+    const current = session?.userId ?? null;
+    if (signedInUserId.current && !current) {
+      const currentHash = window.location.hash;
+      if (currentHash && !currentHash.startsWith(KIOSK_HASH_PREFIX) &&
+          !currentHash.startsWith("#/set-password/")) {
+        window.history.replaceState(null, "", window.location.pathname + window.location.search);
+        setHash("");
+      }
+    }
+    signedInUserId.current = current;
+  }, [session?.userId]);
+  const token = /^#\/set-password\/([0-9a-f]{64})$/.exec(hash)?.[1];
+  if (token) return <SetPasswordScreen key={token} token={token} />;
+  return <WorkspaceApp key={session?.userId ?? "signed-out"} />;
+}
+
+function WorkspaceApp() {
   const {
     session,
     workspace,
@@ -565,21 +593,6 @@ export default function App() {
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, [session, viewMode, narrowViewport]);
-  // Audit S7: on sign-out, forget the page. Otherwise the next person to sign
-  // in on a shared device opens on whatever the previous user had open.
-  // A link followed while signed out (e.g. from a notice) still works, because
-  // only a signed-in -> signed-out change clears it.
-  const signedInUserId = useRef<string | null>(null);
-  useEffect(() => {
-    const current = session?.userId ?? null;
-    if (signedInUserId.current && !current) {
-      setPage("Overview");
-      if (window.location.hash && !window.location.hash.startsWith(KIOSK_HASH_PREFIX)) {
-        window.history.replaceState(null, "", window.location.pathname + window.location.search);
-      }
-    }
-    signedInUserId.current = current;
-  }, [session?.userId]);
   // NAV-AUDIT (2026-12-01): the address bar is the source of truth for the
   // page. Back/Forward (popstate), pasted links and old label bookmarks all
   // resolve through parseRouteHash; a hash that is not a route (an in-page
@@ -834,7 +847,7 @@ export default function App() {
   const canManageRoles = can(session, "roles.manage");
   const canCompleteWork = can(session, "requirements.complete");
   const canExportAudit = can(session, "audit.export");
-  const canResetPassword = can(session, "members.reset_password");
+  const canResetPassword = canResetStaffPassword(session.roleKey);
   // Wave 7N (batches 76/78): the sample-workspace reset is destructive
   // and workspace-level — administrator + local/demo mode only; hosted
   // mode and every other role do not render it (or its Settings section).
@@ -2118,8 +2131,10 @@ export default function App() {
                             <section>
                               <h3>Password</h3>
                               <ResetPasswordControl
+                                key={member.id}
                                 userId={member.id}
                                 name={member.name}
+                                roleKey={member.roleKey}
                                 onReset={notify}
                               />
                             </section>
