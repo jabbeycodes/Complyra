@@ -1,3 +1,4 @@
+import { agencyIdentityFromRow, normalizeAgencyIdentity, type AgencyIdentity } from "./agencyIdentity";
 import { parseRequirementScorecard } from "./scorecard";
 import { assertChartPdf } from "./documentLimits";
 import { mapOperatorAiSetup, validateAiModel, type AiConnectionCheck, type OperatorAgencyAiInput, type OperatorAiSetup } from "./operatorAi";
@@ -300,6 +301,7 @@ import {
   type PlanStackView,
   type ProviderContact,
 } from "./planStack";
+import { onboardingReadiness } from "./onboardingReadiness";
 import {
   allLinesInitialed,
   canEditDiagnoses,
@@ -345,7 +347,7 @@ import {
   type LatenessWriteup,
   type WriteupDecision,
 } from "./lateness";
-import { agencyClock, dueItemClock, houseManagerRecipientIds, medUnrecordedRowRetired, operatingReminderNotices, prnNoticeKeys, reminderRecipientIds, siteHasOverdueMedDose, unmarkedDoseRefreshes, type ReminderMembership } from "./operatingReminders";
+import { agencyClock, dueItemClock, medUnrecordedRowRetired, operatingReminderNotices, prnNoticeKeys, reminderRecipientIds, siteHasOverdueMedDose, unmarkedDoseRefreshes, type ReminderMembership } from "./operatingReminders";
 import { canRetireStaleMissingNoteNotices, operatingNoticeBlockReason } from "./operatingNoticeGate";
 import { NOTIFICATION_RECENT_WINDOW, windowNotifications } from "../features/notifications/notify";
 import {
@@ -627,6 +629,7 @@ import {
   validateOrderInput,
   validateReconciliationItems,
 } from "./medicationOrders";
+import { medicationOrderReminders } from "./medicationOrderReminders";
 // LIFEPATH-P2: training engine seeds + pure gate logic (supporting import for the P2 markers).
 import {
   TRAINING_TOPICS,
@@ -2862,6 +2865,7 @@ export class HostedApi implements ComplyraApi {
     const { data, error } = await this.client.functions.invoke("create-agency", {
       body: {
         name: input.name.trim(),
+        agencyIdentity: normalizeAgencyIdentity(input.agencyIdentity),
         stateCode: input.stateCode,
         slug: input.slug,
         adminFullName: input.adminFullName.trim(),
@@ -3064,6 +3068,15 @@ export class HostedApi implements ComplyraApi {
     }));
   }
 
+  async updateAgencyIdentity(identity: AgencyIdentity) {
+    const session = await this.requireSession();
+    const { error } = await this.client.rpc("update_agency_identity", {
+      p_agency_id: session.agencyId,
+      p_identity: normalizeAgencyIdentity(identity),
+    });
+    throwIf(error, "Could not save organization details.");
+  }
+
   async setAgencyStatus(agencyId: string, status: AgencyStatus) {
     const session = await this.requireSession();
     if (!session.platformAdmin) {
@@ -3251,12 +3264,18 @@ export class HostedApi implements ComplyraApi {
       session.fullName;
     const colors = ["purple", "green", "peach", "blue"];
 
+    const individualProfiles = new Map<string, IndividualProfile>();
+    for (const row of (indProfilesRes.data ?? []) as Record<string, unknown>[]) {
+      const person = individualById[row.individual_id as string];
+      if (person) individualProfiles.set(person.id, normalizeProfile(person, profileFromRow(person, row)));
+    }
     // Idempotent per-load collection setup (monthly cycles, renewal rows,
     // training rosters), then re-read the tables it may have added rows to.
     if (canViewPeople) {
       await this.ensureHostedCollections(session, {
         sites,
         individuals,
+        individualProfiles,
         equipment: (equipmentRes.data ?? []).map(mapAdaptiveEquipment),
       });
       const [renewalsFresh, checklistsFresh, equipmentLogsFresh, drillsFresh, safetyFresh, reviewsFresh] =
@@ -3286,15 +3305,6 @@ export class HostedApi implements ComplyraApi {
       reviewsRes.data = reviewsFresh.data;
     }
 
-    const individualProfiles = new Map<string, IndividualProfile>();
-    for (const row of (indProfilesRes.data ?? []) as Record<string, unknown>[]) {
-      const person = individualById[row.individual_id as string];
-      if (!person) continue;
-      individualProfiles.set(
-        person.id,
-        normalizeProfile(person, profileFromRow(person, row)),
-      );
-    }
     const versionLabelById = new Map<string, string | null>(
       versions.map((version) => [version.id, version.versionLabel]),
     );
@@ -3348,6 +3358,15 @@ export class HostedApi implements ComplyraApi {
           }),
         )
       : [];
+    const ispGoals = canViewPeople && canConfigureIspTasks(session.roleKey)
+      ? await this.client.from("isp_programs").select("individual_id")
+          .eq("agency_id", agencyId).neq("status", "superseded")
+      : null;
+    const peopleWithGoals = new Set((ispGoals?.data ?? []).map((row) => row.individual_id));
+    const peopleWithPcsp = new Set(versions.flatMap((version) => {
+      const document = documentById[version.documentId];
+      return document?.kind === "pcsp" && version.status !== "archived" ? [document.individualId] : [];
+    }));
     const monthly = {
       equipment: (equipmentRes.data ?? []).map(mapAdaptiveEquipment),
       equipmentLogs: (equipmentLogsRes.data ?? []).map(mapEquipmentMonthLog),
@@ -3434,6 +3453,9 @@ export class HostedApi implements ComplyraApi {
             .join(""),
           color: colors[i % 4],
           profile: individualProfiles.get(person.id) ?? null,
+          onboardingReadiness: ispGoals && !ispGoals.error
+            ? onboardingReadiness(peopleWithPcsp.has(person.id), peopleWithGoals.has(person.id), individualProfiles.get(person.id) ?? null)
+            : undefined,
           photoUrl: photos.get(person.id)?.url ?? null,
           photoTakenOn: photos.get(person.id)?.takenOn ?? null,
         };
@@ -5693,6 +5715,7 @@ export class HostedApi implements ComplyraApi {
         individualName: person.fullName,
         siteName: await this.siteName(person.siteId),
         checklist,
+        agencyIdentity: session.agencyIdentity,
         logoDataUrl,
         siteLocation: await this.siteLocationParts(person.siteId),
       });
@@ -5732,6 +5755,7 @@ export class HostedApi implements ComplyraApi {
         title: (document?.title as string) ?? "Care plan",
         versionLabel: version.version_label as string,
         effectiveOn: String(version.effective_on).slice(0, 10),
+        agencyIdentity: session.agencyIdentity,
         logoDataUrl,
       });
       return {
@@ -6548,6 +6572,7 @@ export class HostedApi implements ComplyraApi {
         dmhId: profile.dmhId,
         monthKey: input.monthKey,
         items: view.items,
+        agencyIdentity: session.agencyIdentity,
         logoDataUrl,
       });
       return { blob: pdf.output("blob"), name: equipmentFileName(person.fullName, input.monthKey) };
@@ -6571,6 +6596,7 @@ export class HostedApi implements ComplyraApi {
         siteName: site.name,
         monthKey: input.monthKey,
         drills,
+        agencyIdentity: session.agencyIdentity,
         logoDataUrl,
         siteLocation: await this.siteLocationParts(site.id),
       });
@@ -6591,6 +6617,7 @@ export class HostedApi implements ComplyraApi {
       siteName: site.name,
       monthKey: input.monthKey,
       report,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl,
       siteLocation: await this.siteLocationParts(site.id),
     });
@@ -6625,6 +6652,7 @@ export class HostedApi implements ComplyraApi {
       year: input.year,
       months,
       scopeLabel,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await this.hostedLogoDataUrl(session.agencyId),
       siteLocation: await this.siteLocationParts(site.id),
     });
@@ -6669,6 +6697,7 @@ export class HostedApi implements ComplyraApi {
       siteName: site.name,
       scopeLabel,
       checklists,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await this.hostedLogoDataUrl(session.agencyId),
       siteLocation: await this.siteLocationParts(site.id),
     });
@@ -6692,6 +6721,7 @@ export class HostedApi implements ComplyraApi {
       siteName: site.name,
       scopeLabel,
       logs,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await this.hostedLogoDataUrl(session.agencyId),
       siteLocation: await this.siteLocationParts(site.id),
     });
@@ -6788,6 +6818,7 @@ export class HostedApi implements ComplyraApi {
       residents: (personRows ?? []).map((row) => String(row.full_name)),
       review: normalizeSiteReview(applyWellWaterDefault(mapSiteReview(reviewRow), facts)),
       monthlySafetyOnFile: monthlySafetyOnFile(safety),
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await this.hostedLogoDataUrl(session.agencyId),
       stateCode: await this.agencyState(session.agencyId),
     });
@@ -6834,6 +6865,7 @@ export class HostedApi implements ComplyraApi {
       address: site.address,
       facts,
       rows,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await this.hostedLogoDataUrl(session.agencyId),
       stateCode: await this.agencyState(session.agencyId),
     });
@@ -7150,7 +7182,7 @@ export class HostedApi implements ComplyraApi {
       { onConflict: "individual_id" },
     );
     throwIf(profileError, "Individual added, but the cover page could not be created.");
-    await this.ensureClinicalRenewals(session, record.id);
+    await this.ensureClinicalRenewals(session, record.id, enrolledOn);
     await this.ensureTrainingChecklists(session, record.id);
     await this.audit(session, "individual.created", `${fullName} added at ${site.name}`, "individual", record.id);
     if (input.file) {
@@ -7725,7 +7757,12 @@ export class HostedApi implements ComplyraApi {
    */
   private async ensureHostedCollections(
     session: SessionUser,
-    input: { sites: SiteRecord[]; individuals: IndividualRecord[]; equipment: AdaptiveEquipment[] },
+    input: {
+      sites: SiteRecord[];
+      individuals: IndividualRecord[];
+      individualProfiles: Map<string, IndividualProfile>;
+      equipment: AdaptiveEquipment[];
+    },
   ) {
     try {
       await this.writeHostedCollections(session, input);
@@ -7736,7 +7773,12 @@ export class HostedApi implements ComplyraApi {
 
   private async writeHostedCollections(
     session: SessionUser,
-    input: { sites: SiteRecord[]; individuals: IndividualRecord[]; equipment: AdaptiveEquipment[] },
+    input: {
+      sites: SiteRecord[];
+      individuals: IndividualRecord[];
+      individualProfiles: Map<string, IndividualProfile>;
+      equipment: AdaptiveEquipment[];
+    },
   ) {
     // Monthly cycles open on the agency's Central date, never the UTC
     // date — a UTC-month cycle created at 7 p.m. Central would displace
@@ -7820,7 +7862,7 @@ export class HostedApi implements ComplyraApi {
     }
     if (this.canSetupChartRows(session.roleKey)) {
       for (const person of input.individuals) {
-        await this.ensureClinicalRenewals(session, person.id);
+        await this.ensureClinicalRenewals(session, person.id, input.individualProfiles.get(person.id)?.enrolledOn);
         await this.ensureTrainingChecklists(session, person.id);
       }
     }
@@ -8119,13 +8161,13 @@ export class HostedApi implements ComplyraApi {
     return allLinesInitialed(checklist) && Boolean(checklist.staffSignedAt);
   }
 
-  private async ensureClinicalRenewals(session: SessionUser, individualId: string) {
+  private async ensureClinicalRenewals(session: SessionUser, individualId: string, enrolledOn?: string) {
     const { data: existing } = await this.client
       .from("clinical_renewals")
       .select("kind")
       .eq("individual_id", individualId);
     const have = new Set((existing ?? []).map((row) => String(row.kind)));
-    const missing = defaultRenewals(session.agencyId, individualId).filter((row) => !have.has(row.kind));
+    const missing = defaultRenewals(session.agencyId, individualId, enrolledOn || centralTodayIso()).filter((row) => !have.has(row.kind));
     if (!missing.length) return;
     const { error } = await this.client.from("clinical_renewals").upsert(
       missing.map((row) => ({
@@ -8305,6 +8347,11 @@ export class HostedApi implements ComplyraApi {
           }
         : null;
     }
+    const { data: identity } = await this.client
+      .from("agencies")
+      .select("address, phone, email, provider_type, license_number, timezone")
+      .eq("id", membership.agency_id)
+      .maybeSingle();
     const roleKey = String(membership.role_key ?? membership.role);
     const { data: agencyRole } = await this.client
       .from("agency_roles")
@@ -8322,6 +8369,7 @@ export class HostedApi implements ComplyraApi {
       roleKey,
       agencyId: membership.agency_id,
       agencyName: agency?.name ?? "Agency",
+      agencyIdentity: identity ? agencyIdentityFromRow(identity) : undefined,
       agencyCode: agency?.agency_code ?? "",
       siteId: membership.site_id,
       mustChangePassword: Boolean(profile.must_change_password),
@@ -9568,6 +9616,7 @@ export class HostedApi implements ComplyraApi {
       taskTitle: item.title,
       form,
       documentId: input.obligationId,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl,
     });
     return {
@@ -10588,20 +10637,21 @@ export class HostedApi implements ComplyraApi {
     return rankQaSites(inputs);
   }
 
-  async getQaSiteHistory(siteId: string): Promise<QaAudit[]> {
+  async getQaSiteHistory(siteId: string, includeOpen = false): Promise<QaAudit[]> {
     const session = await this.requireSession();
     this.requirePermission(session, "audit.read");
     if (session.roleKey === "house_manager" && session.siteId && session.siteId !== siteId) {
       throw new Error("You do not have permission to do that.");
     }
-    const { data, error } = await this.client
+    let query = this.client
       .from("qa_audits")
       .select("*")
       .eq("agency_id", session.agencyId)
       .eq("site_id", siteId)
-      .eq("status", "finalized")
       .order("year", { ascending: false })
       .order("quarter", { ascending: false });
+    if (!includeOpen) query = query.eq("status", "finalized");
+    const { data, error } = await query;
     throwIf(error, "Could not load QA audit history.");
     return ((data ?? []) as Record<string, unknown>[]).map(mapQaAuditRow);
   }
@@ -12721,6 +12771,7 @@ export class HostedApi implements ComplyraApi {
       weekOf: row.weekOf,
       checklist: row,
       hmName,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await this.hostedLogoDataUrl(session.agencyId),
       siteLocation: site ? await this.siteLocationParts(site.id) : { name: "Home" },
     });
@@ -12743,6 +12794,7 @@ export class HostedApi implements ComplyraApi {
       weekOf: row.weekOf,
       checklist: row,
       hmName,
+      agencyIdentity: session.agencyIdentity,
       logoDataUrl: await this.hostedLogoDataUrl(session.agencyId),
       siteLocation: site ? await this.siteLocationParts(site.id) : { name: "Home" },
     });
@@ -14144,6 +14196,7 @@ export class HostedApi implements ComplyraApi {
       throw new Error("You cannot view medication orders.");
     }
     const today = todayIso();
+    const thresholds = (await this.loadOperatingRules(session)).orderReminderDays;
     const { data, error } = await this.client
       .from("medication_orders")
       .select("*")
@@ -14157,20 +14210,12 @@ export class HostedApi implements ComplyraApi {
       const order = mapMedicationOrder(row);
       return {
         ...order,
-        expiry: orderExpiry(order, today),
+        expiry: orderExpiry(order, today, Math.max(-1, ...thresholds)),
         daysUntilReview: daysUntilReview(order, today),
         individualName: personName.get(order.individualId) ?? "",
         siteName: personSite.get(order.individualId) ?? "",
       };
     });
-    // No cron: alert the nurse + Program Manager roles and the house
-    // managers of the order's home when a reviewer opens the worklist.
-    // The notice RPC dedupes per recipient + order + review date, so each
-    // audience keeps its own copy (one shared key would dedupe the second
-    // copy away). House managers are addressed personally, scoped to the
-    // Individual's home: a house_manager role broadcast would reach every
-    // home in the agency (simulation wave 4A follow-up: the HM of the home
-    // previously received nothing at all).
     let memberships: ReminderMembership[] = [];
     if (views.some((view) => view.expiry !== "ok")) {
       const { data: membershipRows } = await this.client
@@ -14185,46 +14230,9 @@ export class HostedApi implements ComplyraApi {
       }));
     }
     for (const view of views) {
-      if (view.expiry === "ok") continue;
-      const type =
-        view.expiry === "expired" ? "med.order_expired" : "med.order_expiring";
-      const when = view.endReviewDate ?? "";
-      const phrase =
-        view.expiry === "expired"
-          ? "has passed its review date"
-          : "is approaching its review date";
-      const title =
-        view.expiry === "expired"
-          ? "Medication order expired"
-          : "Medication order expiring";
-      const body = `${view.medicationName} for ${view.individualName} ${phrase} (${when}). Review or renew the order.`;
-      for (const roleKey of ["nurse", "program_manager"]) {
-        await this.queueOperatingNotice(session, {
-          agencyId: session.agencyId,
-          userId: null,
-          roleKey,
-          type,
-          title,
-          body,
-          deepLink: "/medication-orders",
-          entityId: view.id,
-          dedupeKey: `${type}:${roleKey}:${view.id}:${when}`,
-        });
-      }
-      const homeId = personSiteId.get(view.individualId);
-      if (!homeId) continue;
-      for (const userId of houseManagerRecipientIds(memberships, homeId, today)) {
-        await this.queueOperatingNotice(session, {
-          agencyId: session.agencyId,
-          userId,
-          roleKey: null,
-          type,
-          title,
-          body,
-          deepLink: "/medication-orders",
-          entityId: view.id,
-          dedupeKey: `${type}:house_manager:${userId}:${view.id}:${when}`,
-        });
+      const person = { name: view.individualName, siteId: personSiteId.get(view.individualId) ?? null };
+      for (const reminder of medicationOrderReminders(view, person, memberships, today, thresholds)) {
+        await this.queueOperatingNotice(session, reminder);
       }
     }
     return views.sort(

@@ -97,7 +97,7 @@ class SupabaseRulesStore implements RulesStore {
       p_value: input.value,
       p_reason: input.reason,
       p_site_id: input.siteId ?? null,
-      p_effective_from: input.effectiveFrom ?? new Date().toISOString(),
+      p_effective_from: input.effectiveFrom ?? null,
       p_lock: input.lock ?? null,
     });
     fail(error);

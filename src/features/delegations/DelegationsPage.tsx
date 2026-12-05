@@ -24,7 +24,6 @@ export default function DelegationsPage() {
   const [error, setError] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [tab, setTab] = useState<"library" | "forms">("library");
 
   async function run(action: () => Promise<void>) {
     setError("");
@@ -46,7 +45,6 @@ export default function DelegationsPage() {
   // delegations assigned to them — never the whole library, and not
   // the agency template library either. They land on the forms tab.
   const isDsp = session.roleKey === "dsp";
-  const activeTab = isDsp ? "forms" : tab;
   const delegations = (workspace?.planStacks ?? [])
     .flatMap((stack) => stack.required)
     .filter((view) => view.item.kind === "delegation")
@@ -64,6 +62,84 @@ export default function DelegationsPage() {
     })
     .filter((x): x is NonNullable<typeof x> => x !== null);
 
+  const forms = (
+    <>
+      <section className="panel">
+        <div className="panel-heading">
+          <h2>Delegations</h2>
+          {editor && (
+            <button className="button" onClick={() => setCreating((v) => !v)}>
+              <Plus size={16} /> {creating ? "Cancel" : "New delegation"}
+            </button>
+          )}
+        </div>
+        {creating && editor && (
+          <div className="delegation-create">
+            <NewDelegationForm
+              onCreate={(input) =>
+                run(async () => {
+                  const { id } = await api.createDelegation(input);
+                  setCreating(false);
+                  setOpenId(id);
+                })
+              }
+            />
+          </div>
+        )}
+        {reminders.length > 0 && !creating && (
+          <div className="delegation-reminders">
+            <h3>Review reminders</h3>
+            <p className="stack-help">
+              Delegations with a review date set that is due soon or overdue.
+            </p>
+            {reminders.map(({ view, person, review }) => (
+              <div key={view.item.id} className="delegation-reminder">
+                <FileBadge2 size={16} />
+                <div>
+                  <strong>{view.item.title}</strong> — {person?.name}
+                  <div className={review.overdue ? "delegation-warn" : "delegation-small"}>
+                    {review.label}
+                  </div>
+                </div>
+                <button className="button" onClick={() => setOpenId(view.item.id)}>
+                  Open form
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {delegations.length === 0 ? (
+          <Empty title={isDsp ? "No delegations assigned to you" : "No delegations yet"} />
+        ) : (
+          <div className="table-scroll">
+            <table className="delegation-table">
+              <thead>
+                <tr>
+                  <th>Task</th>
+                  <th>Individual</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {delegations.map(({ view, person }) => (
+                  <DelegationRow
+                    key={view.item.id}
+                    item={view.item}
+                    individualName={person?.name ?? ""}
+                    onOpen={() => setOpenId(view.item.id)}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {openId && <DelegationFormDetail obligationId={openId} onClose={() => setOpenId(null)} />}
+    </>
+  );
+
   return (
     <div data-tour="delegations">
       <PageHeading
@@ -71,103 +147,9 @@ export default function DelegationsPage() {
         description="Delegation is non-transferable — each task has its own roster and signatures."
       />
       {error && <p className="form-error">{error}</p>}
-
-      {!isDsp && (
-        <div className="tabs">
-          <button
-            className={tab === "library" ? "selected" : ""}
-            onClick={() => setTab("library")}
-          >
-            Template library
-          </button>
-          <button
-            className={tab === "forms" ? "selected" : ""}
-            onClick={() => setTab("forms")}
-          >
-            RN delegation forms
-          </button>
-        </div>
-      )}
-
-      {activeTab === "library" ? (
-        <DelegationTemplatesSection />
-      ) : (
-        <>
-          <section className="panel">
-            <div className="panel-heading">
-              <h2>Delegations</h2>
-              {editor && (
-                <button className="button" onClick={() => setCreating((v) => !v)}>
-                  <Plus size={16} /> {creating ? "Cancel" : "New delegation"}
-                </button>
-              )}
-            </div>
-            {creating && editor && (
-              <div className="delegation-create">
-                <NewDelegationForm
-                  onCreate={(input) =>
-                    run(async () => {
-                      const { id } = await api.createDelegation(input);
-                      setCreating(false);
-                      setOpenId(id);
-                    })
-                  }
-                />
-              </div>
-            )}
-            {reminders.length > 0 && !creating && (
-              <div className="delegation-reminders">
-                <h3>Review reminders</h3>
-                <p className="stack-help">
-                  Delegations with a review date set that is due soon or overdue.
-                </p>
-                {reminders.map(({ view, person, review }) => (
-                  <div key={view.item.id} className="delegation-reminder">
-                    <FileBadge2 size={16} />
-                    <div>
-                      <strong>{view.item.title}</strong> — {person?.name}
-                      <div className={review.overdue ? "delegation-warn" : "delegation-small"}>
-                        {review.label}
-                      </div>
-                    </div>
-                    <button className="button" onClick={() => setOpenId(view.item.id)}>
-                      Open form
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-            {delegations.length === 0 ? (
-              <Empty title={isDsp ? "No delegations assigned to you" : "No delegations yet"} />
-            ) : (
-              <div className="table-scroll">
-                <table className="delegation-table">
-                  <thead>
-                    <tr>
-                      <th>Task</th>
-                      <th>Individual</th>
-                      <th>Status</th>
-                      <th></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {delegations.map(({ view, person }) => (
-                      <DelegationRow
-                        key={view.item.id}
-                        item={view.item}
-                        individualName={person?.name ?? ""}
-                        onOpen={() => setOpenId(view.item.id)}
-                      />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          {openId && <DelegationFormDetail obligationId={openId} onClose={() => setOpenId(null)} />}
-        </>
-      )}
+      {isDsp || !can(session, "delegation.templates.view")
+        ? forms
+        : <DelegationTemplatesSection forms={forms} />}
     </div>
   );
 }

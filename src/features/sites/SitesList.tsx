@@ -20,6 +20,10 @@ import "./sitesList.css";
 
 const AVATAR_LIMIT = 4;
 
+export function programSiteCountLabel(count: number): string {
+  return `${count} program site${count === 1 ? "" : "s"}`;
+}
+
 type SiteCard = {
   id: string;
   name: string;
@@ -76,7 +80,7 @@ export default function SitesList(props: {
   );
   const programCount = new Set(sites.map((row) => row.program)).size;
   const summary = [
-    `${sites.length} program site${sites.length === 1 ? "" : "s"}`,
+    programSiteCountLabel(sites.length),
     `${individuals.length} individual${individuals.length === 1 ? "" : "s"}`,
     `${programCount} program${programCount === 1 ? "" : "s"}`,
   ].join(" · ");

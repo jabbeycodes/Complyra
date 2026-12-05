@@ -116,6 +116,11 @@ async function createAgency(
     return invalid("The form didn’t come through. Check each field and try again.");
   }
   const name = String(body.name ?? "").trim();
+  const identity = body.agencyIdentity;
+  const contactField = (key: string) => {
+    const value = identity && typeof identity === "object" ? identity[key] : null;
+    return typeof value === "string" ? value.trim().slice(0, 240) || null : null;
+  };
   const slug = String(body.slug ?? "")
     .trim()
     .toLowerCase()
@@ -189,6 +194,12 @@ async function createAgency(
       agency_code: agencyCode,
       state_code: stateCode,
       provisioned_by: provisionedBy,
+      address: contactField("address"),
+      phone: contactField("phone"),
+      email: contactField("email"),
+      provider_type: contactField("providerType"),
+      license_number: contactField("licenseNumber"),
+      timezone: contactField("timezone"),
       status,
     })
     .select("id, agency_code")

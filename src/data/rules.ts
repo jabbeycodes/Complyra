@@ -55,8 +55,7 @@ export type RuleCategory =
   | "monthly"
   | "coverage"
   | "counts"
-  | "cutover"
-  | "profile";
+  | "cutover";
 
 export const RULE_CATEGORY_LABELS: Record<RuleCategory, string> = {
   documentation: "Documentation",
@@ -76,7 +75,6 @@ export const RULE_CATEGORY_LABELS: Record<RuleCategory, string> = {
   coverage: "Shift coverage",
   counts: "Controlled-substance counts",
   cutover: "Moving records from Therap",
-  profile: "Agency profile",
 };
 
 const def = (d: Omit<RuleDefinition, "siteAdjustable"> & { siteAdjustable?: boolean }): RuleDefinition => ({
@@ -145,9 +143,6 @@ export const RULE_CATALOG: RuleDefinition[] = [
   def({ key: "cutover.vitals_date", category: "cutover", label: "Vitals: cutover date", help: "", valueType: "date", unit: "", platformDefault: "", waitsFor: "Therap cutover", defaultLock: "agency", sortOrder: 21 }),
   def({ key: "cutover.bowels_source", category: "cutover", label: "Bowel records: official record", help: "", valueType: "enum", unit: "", platformDefault: "therap", allowedValues: ["therap", "complyrer"], valueLabels: {"therap": "Therap", "complyrer": "Complyrer"}, waitsFor: "Therap cutover", defaultLock: "agency", sortOrder: 30 }),
   def({ key: "cutover.bowels_date", category: "cutover", label: "Bowel records: cutover date", help: "", valueType: "date", unit: "", platformDefault: "", waitsFor: "Therap cutover", defaultLock: "agency", sortOrder: 31 }),
-  def({ key: "profile.address", category: "profile", label: "Agency address", help: "For the letterhead on printed documents.", valueType: "text", unit: "", platformDefault: "", max: 200, waitsFor: "the new print layouts", defaultLock: "agency", sortOrder: 10 }),
-  def({ key: "profile.phone", category: "profile", label: "Agency phone", help: "For the letterhead on printed documents.", valueType: "text", unit: "", platformDefault: "", max: 40, waitsFor: "the new print layouts", defaultLock: "agency", sortOrder: 20 }),
-  def({ key: "profile.time_zone", category: "profile", label: "Time zone", help: "", valueType: "enum", unit: "", platformDefault: "America/Chicago", allowedValues: ["America/New_York", "America/Chicago", "America/Denver", "America/Phoenix", "America/Los_Angeles"], valueLabels: {"America/New_York": "Eastern", "America/Chicago": "Central", "America/Denver": "Mountain", "America/Phoenix": "Arizona", "America/Los_Angeles": "Pacific"}, waitsFor: "per-agency time zones", defaultLock: "agency", sortOrder: 30 }),
   def({ key: "audit.readiness_coverage_percent", category: "audit", label: "Checks evaluated before a readiness percentage shows", help: "Below this share of evaluated checks, Audit Me shows no percentage.", valueType: "number", unit: "percent", platformDefault: 75, min: 50, max: 100, defaultLock: "agency", sortOrder: 10 }),
   def({ key: "audit.readiness_at_risk_days", category: "audit", label: "Readiness at-risk window", help: "A renewal due within this many days shows as At risk in Audit Me.", valueType: "number", unit: "days", platformDefault: 30, min: 0, max: 365, defaultLock: "agency", sortOrder: 20 }),
   def({ key: "audit.missing_staff_records", category: "audit", label: "A missing staff record counts as", help: "Not evaluated: the check waits for the record. Unmet: the check fails.", valueType: "enum", unit: "", platformDefault: "not_evaluated", allowedValues: ["not_evaluated", "unmet"], defaultLock: "agency", sortOrder: 30 }),

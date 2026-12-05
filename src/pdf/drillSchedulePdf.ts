@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 import {
   DRILL_DUE_DAY,
   DRILL_QUARTER_RESPONSIBILITIES,
@@ -51,11 +52,12 @@ export function buildDrillSchedulePdf(input: {
   /** "Full year 2026" or "September 2026" — printed on the cover line. */
   scopeLabel?: string;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   siteLocation?: SiteAddressParts;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("Emergency Drills Schedule", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   });
   let y = startY;
   line(doc, "Agency", input.agencyName, margin, y);

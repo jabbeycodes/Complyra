@@ -112,6 +112,6 @@ Deno.serve(async (req) => {
   if (error || !agencies) return fail("Could not load agencies", 500);
 
   const noticesQueued = await sweepAgencies(admin, agencies.map((agency) => String(agency.id)));
-  if (noticesQueued === null) return fail("Could not sweep care reviews and screenings", 500);
+  if (noticesQueued === null) return fail("Could not complete the operating reminder sweep", 500);
   return json({ notices_queued: noticesQueued, agencies: agencies.length, actor });
 });

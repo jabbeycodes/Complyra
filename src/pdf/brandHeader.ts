@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 import { jsPDF } from "jspdf";
 import { imageFormatFromDataUrl } from "../data/branding";
 import { COMPLYRER_LOCKUP_PNG_DATA_URL } from "../brand/complyrerLockup";
@@ -15,6 +16,7 @@ const LOCKUP_ALIAS = "complyrer-lockup";
 
 export type ReportBrand = {
   agencyName: string;
+  agencyIdentity?: Partial<AgencyIdentity>;
   logoDataUrl?: string | null;
 };
 
@@ -74,7 +76,7 @@ function drawTextBrand(doc: jsPDF, brand: ReportBrand, margin: number, y: number
  * text brand — branding must never break document generation. Returns the
  * y just below the header block.
  */
-export function drawBrandHeader(
+function drawBrandMarks(
   doc: jsPDF,
   brand: ReportBrand,
   margin: number,
@@ -123,6 +125,29 @@ export function drawBrandHeader(
     return y + 28;
   }
   return drawTextBrand(doc, brand, margin, y);
+}
+
+export function drawBrandHeader(doc: jsPDF, brand: ReportBrand, margin: number, y: number) {
+  let nextY = drawBrandMarks(doc, brand, margin, y);
+  const identity = brand.agencyIdentity;
+  if (!identity) return nextY;
+  const lines = [
+    identity.address,
+    [identity.phone, identity.email].filter(Boolean).join(" | "),
+    [identity.providerType, identity.licenseNumber && `DMH / license: ${identity.licenseNumber}`, identity.timezone]
+      .filter(Boolean).join(" | "),
+  ].filter((line): line is string => Boolean(line));
+  if (!lines.length) return nextY;
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8);
+  doc.setTextColor(95, 81, 69);
+  const width = doc.internal.pageSize.getWidth() - 2 * margin;
+  for (const line of lines) {
+    const wrapped = doc.splitTextToSize(line, width);
+    doc.text(wrapped, margin, nextY);
+    nextY += 10 * wrapped.length;
+  }
+  return nextY + 8;
 }
 
 export function startBrandedDoc(

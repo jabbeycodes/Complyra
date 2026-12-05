@@ -38,10 +38,10 @@ select lives_ok($$select set_rule_value('a3100000-0000-0000-0000-000000000001','
   'Administrator changes the summary due day');
 select throws_ok($$select set_rule_value('a3100000-0000-0000-0000-000000000001','monthly.provider_summary_due_day','31','Too late')$$,
   'P0001',null,'A due day every month has is required');
-select lives_ok($$select set_rule_value('a3100000-0000-0000-0000-000000000001','profile.address','"1 Main St"','Letterhead')$$,
-  'Administrator saves the agency address');
-select throws_ok(format($$select set_rule_value('a3100000-0000-0000-0000-000000000001','profile.phone',%L,'Long')$$, to_jsonb(repeat('x',41))),
-  'P0001',null,'Text past its limit is rejected');
+select lives_ok($$select set_rule_value('a3100000-0000-0000-0000-000000000001','cutover.appointments_date','""','Not decided')$$,
+  'A cutover date can be cleared');
+select throws_ok($$select set_rule_value('a3100000-0000-0000-0000-000000000001','cutover.vitals_source','"paper"','Plan')$$,
+  'P0001',null,'A choice outside the list is rejected');
 select lives_ok($$select set_rule_value('a3100000-0000-0000-0000-000000000001','cutover.vitals_date','"2027-01-15"','Plan')$$,
   'Administrator saves a cutover date');
 select throws_ok($$select set_rule_value('a3100000-0000-0000-0000-000000000001','cutover.vitals_date','"2027-02-30"','Plan')$$,

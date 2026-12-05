@@ -18,6 +18,7 @@ import {
   parseRuleInput,
   validateRuleValue,
   RULE_BY_KEY,
+  type RuleDefinition,
   type RuleValue,
   type RuleValueRow,
 } from "./rules";
@@ -33,7 +34,7 @@ const consultationMigration = readFileSync(
 const graceMigration = readFileSync(join(migrationDir, "20261025130000_note_grace_five_minutes.sql"), "utf8");
 
 const settingsMigration = readFileSync(
-  join(migrationDir, "20261204220000_agency_operational_settings.sql"),
+  join(migrationDir, "20261204235000_agency_operational_settings.sql"),
   "utf8",
 );
 
@@ -67,7 +68,7 @@ const laterRuleMigrations = [
   "20261203150000_points_ledger.sql",
   "20261203170000_readiness_evidence.sql",
   "20261204120000_individual_photos.sql",
-  "20261204220000_agency_operational_settings.sql",
+  "20261204235000_agency_operational_settings.sql",
 ].map((name) =>
   readFileSync(join(migrationDir, name), "utf8"),
 );
@@ -268,7 +269,8 @@ test("event deadlines use the approved defaults and an agency's own values", () 
 });
 
 test("text, date and labelled choices validate and read clearly", () => {
-  const address = RULE_BY_KEY.get("profile.address")!;
+  // No catalog rule is text today; the type stays for the next one.
+  const address: RuleDefinition = { key: "x.address", category: "documentation", label: "Address", help: "", valueType: "text", unit: "", platformDefault: "", max: 200, siteAdjustable: false, defaultLock: "agency", sortOrder: 1 };
   const date = RULE_BY_KEY.get("cutover.vitals_date")!;
   const oversight = RULE_BY_KEY.get("monthly.rn_oversight_time")!;
   assert.equal(parseRuleInput(address, " 1 Main St "), "1 Main St");

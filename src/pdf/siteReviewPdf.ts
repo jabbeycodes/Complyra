@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 import { jsPDF } from "jspdf";
 import {
   SERVICE_TYPE_LABELS,
@@ -51,11 +52,12 @@ export function buildSiteReviewPdf(input: {
   review: SiteReview;
   monthlySafetyOnFile: boolean;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   stateCode?: string;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("Environmental site review", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   });
   let y = startY;
   doc.setFont("helvetica", "italic");
@@ -181,13 +183,14 @@ export function buildPreSurveyPdf(input: {
   facts: SiteFacts;
   rows: PreSurveyRow[];
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   stateCode?: string;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc(
     "Pre-survey individual information",
     {
       agencyName: input.agencyName,
-      logoDataUrl: input.logoDataUrl,
+      agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
     },
   );
   let y = startY;

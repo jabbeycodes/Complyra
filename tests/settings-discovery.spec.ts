@@ -180,3 +180,15 @@ test("administrator: changes an event deadline, with a reason, and sees what is 
   await rules.getByRole("button", { name: /Note grace after shift end/ }).click();
   await expect(page.getByRole("dialog", { name: "Note grace after shift end" }).getByText("0 to 60 minutes")).toBeVisible();
 });
+
+test('Settings Homes and Sites & programs show the same program site count', async ({ page }) => {
+  await signIn(page);
+  await openSettings(page);
+  await page.getByRole('button', { name: /^Homes.*Per site/s }).click();
+  const settingsCount = page.getByText(/^\d+ program sites?$/);
+  await expect(settingsCount).toBeVisible();
+  const label = await settingsCount.innerText();
+
+  await page.locator('.sidebar').getByRole('button', { name: 'Sites & programs', exact: true }).click();
+  await expect(page.locator('.list-controls > span')).toHaveText(new RegExp(`^${label} · `));
+});

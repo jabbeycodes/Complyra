@@ -1,3 +1,5 @@
+import { AgencyIdentityFields } from "../features/settings/AgencyIdentityFields";
+import { normalizeAgencyIdentity } from "../data/agencyIdentity";
 import { useMemo, useState } from "react";
 import { ComplyRerWordmark } from "../brand/ComplyrerBrand";
 import { Building2 } from "lucide-react";
@@ -79,6 +81,7 @@ export default function SetupAgencyScreen({
 }) {
   const { api } = useData();
   const [name, setName] = useState("");
+  const [agencyIdentity, setAgencyIdentity] = useState(normalizeAgencyIdentity());
   const [stateCode, setStateCode] = useState("MO");
   const [slug, setSlug] = useState("");
   const [slugTouched, setSlugTouched] = useState(false);
@@ -124,6 +127,7 @@ export default function SetupAgencyScreen({
             try {
               const result = await api.createAgency({
                 name,
+                agencyIdentity,
                 stateCode,
                 slug,
                 adminFullName,
@@ -182,6 +186,10 @@ export default function SetupAgencyScreen({
             <strong>{agencyCode || "SHORTNAME-ST"}</strong>. This cannot change
             later.
           </p>
+          <details>
+            <summary>Optional organization details</summary>
+            <AgencyIdentityFields value={agencyIdentity} onChange={setAgencyIdentity} />
+          </details>
           <label className="form-label">
             First administrator name
             <input

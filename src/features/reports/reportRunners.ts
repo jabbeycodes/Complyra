@@ -207,6 +207,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
       review: card.review,
       requirements: items,
       demoMode: isDemoSession(ctx.session),
+      agencyIdentity: ctx.session.agencyIdentity,
       logoDataUrl: ctx.workspace.branding.logoUrl,
     });
     return docFile(doc, complianceReportPdfName(ctx.session.agencyName, asOf));
@@ -222,6 +223,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
       detail,
       ctx.workspace.branding.logoUrl,
       siteLocationFrom(liveSite ?? detail.site, agencyStateCode(null, ctx.session.agencyCode)),
+      ctx.session.agencyIdentity,
     );
     return docFile(doc, packetFileName(detail));
   },
@@ -324,6 +326,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
       providers: profile.providerContacts,
       generatedByName: ctx.session.fullName,
       generatedAt,
+      agencyIdentity: ctx.session.agencyIdentity,
       logoDataUrl: ctx.workspace.branding.logoUrl ?? null,
     });
     return docFile(doc, individualProfileFileName(person.name, generatedAt));
@@ -383,6 +386,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
       scheduleComment: program?.scheduleComment,
       generatedByName: ctx.session.fullName,
       generatedAt,
+      agencyIdentity: ctx.session.agencyIdentity,
       logoDataUrl: ctx.workspace.branding.logoUrl ?? null,
     });
     return docFile(doc, shiftNotesFileName(person.name, from, to));
@@ -415,6 +419,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
       medications: stack.medications,
       generatedByName: ctx.session.fullName,
       generatedAt: new Date().toISOString(),
+      agencyIdentity: ctx.session.agencyIdentity,
       logoDataUrl: ctx.workspace.branding.logoUrl ?? null,
     });
     return docFile(doc, consultationPacketFileName(person.name, appointment.startsOn));
@@ -454,6 +459,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
       siteName: site.name,
       audit,
       items,
+      agencyIdentity: ctx.session.agencyIdentity,
       logoDataUrl: ctx.workspace.branding.logoUrl,
       siteLocation: siteLocationFrom(siteRow, agencyStateCode(null, ctx.session.agencyCode)),
     });
@@ -469,6 +475,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
     const summary = await ctx.api.getMileageMonthlySummary(site.id, monthKey, ids);
     const doc = buildMileageMonthPdf({
       agencyName: ctx.session.agencyName,
+      agencyIdentity: ctx.session.agencyIdentity,
       logoDataUrl: ctx.workspace.branding.logoUrl,
       siteName: site.name,
       monthKey,
@@ -492,6 +499,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
     const weekly = summarizeWeeklyMileage(trips, ids);
     const doc = buildMileageWeekPdf({
       agencyName: ctx.session.agencyName,
+      agencyIdentity: ctx.session.agencyIdentity,
       logoDataUrl: ctx.workspace.branding.logoUrl,
       siteName: site.name,
       monthKey,
@@ -510,6 +518,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
     const summary = await ctx.api.getMileageYearlySummary(site.id, year, ids);
     const doc = buildMileageYearPdf({
       agencyName: ctx.session.agencyName,
+      agencyIdentity: ctx.session.agencyIdentity,
       logoDataUrl: ctx.workspace.branding.logoUrl,
       siteName: site.name,
       year,
@@ -525,6 +534,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
     const profile = await ctx.api.getStaffTrainingProfile(userId);
     const doc = buildStaffTrainingChecklistPdf({
       agencyName: ctx.session.agencyName,
+      agencyIdentity: ctx.session.agencyIdentity,
       logoDataUrl: ctx.workspace.branding.logoUrl,
       staffName: profile.fullName,
       siteNames: profile.siteNames,

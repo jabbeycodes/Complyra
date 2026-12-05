@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 /**
  * Weekly menu record for one Individual: the Mon–Sun sheet of what was
  * eaten at each meal slot, with how much was eaten and who recorded it.
@@ -94,10 +95,11 @@ export function buildMenuWeekPdf(input: {
   generatedByName: string;
   generatedAt: string;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc(
     `Menu record — ${input.individualName}`,
-    { agencyName: input.agencyName, logoDataUrl: input.logoDataUrl ?? null },
+    { agencyName: input.agencyName, agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl ?? null },
   );
   let y = startY;
   doc.setFont("helvetica", "normal");

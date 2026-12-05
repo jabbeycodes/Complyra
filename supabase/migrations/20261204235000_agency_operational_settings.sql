@@ -157,10 +157,7 @@ values
   ('cutover.vitals_source', 'cutover', 'Vitals: official record', '', 'enum', '', '"therap"', null, null, '{therap,complyrer}', false, 'agency', 20),
   ('cutover.vitals_date', 'cutover', 'Vitals: cutover date', '', 'date', '', '""', null, null, '{}', false, 'agency', 21),
   ('cutover.bowels_source', 'cutover', 'Bowel records: official record', '', 'enum', '', '"therap"', null, null, '{therap,complyrer}', false, 'agency', 30),
-  ('cutover.bowels_date', 'cutover', 'Bowel records: cutover date', '', 'date', '', '""', null, null, '{}', false, 'agency', 31),
-  ('profile.address', 'profile', 'Agency address', 'For the letterhead on printed documents.', 'text', '', '""', null, 200, '{}', false, 'agency', 10),
-  ('profile.phone', 'profile', 'Agency phone', 'For the letterhead on printed documents.', 'text', '', '""', null, 40, '{}', false, 'agency', 20),
-  ('profile.time_zone', 'profile', 'Time zone', '', 'enum', '', '"America/Chicago"', null, null, '{America/New_York,America/Chicago,America/Denver,America/Phoenix,America/Los_Angeles}', false, 'agency', 30)
+  ('cutover.bowels_date', 'cutover', 'Bowel records: cutover date', '', 'date', '', '""', null, null, '{}', false, 'agency', 31)
 on conflict (key) do nothing;
 
 -- Note grace ---------------------------------------------------------------

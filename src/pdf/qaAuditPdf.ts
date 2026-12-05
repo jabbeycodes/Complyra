@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 import { jsPDF } from "jspdf";
 import {
   QA_ITEMS,
@@ -43,12 +44,13 @@ export function buildQaAuditPdf(input: {
   audit: QaAudit;
   items: QaAuditItemState[];
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   siteLocation?: SiteAddressParts;
 }) {
   const { agencyName, siteName, audit, items } = input;
   const { doc, margin, y: startY } = startBrandedDoc(
     `QA audit — ${siteName} · ${qaPeriodLabel(audit.year, audit.quarter)}`,
-    { agencyName, logoDataUrl: input.logoDataUrl },
+    { agencyName, agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl },
   );
   let y = startY;
   const width = 612 - margin * 2;
