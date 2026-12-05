@@ -159,3 +159,18 @@ test("search empty state copy is unchanged", async ({ page }) => {
       .getByText("No matching records. Try a name or site.", { exact: true }),
   ).toHaveText("No matching records. Try a name or site.");
 });
+
+// Full test (2026-12-05): at phone width the Overview "My compliance"
+// strip squeezed its text into a column two or three words wide, beside
+// the "View my compliance" button. The text now takes the row and the
+// button wraps below it.
+test("my compliance strip keeps its text readable on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await signIn(page);
+  const strip = page.locator("section.personal-strip");
+  await expect(strip).toBeVisible();
+  const copy = await box(strip.locator(".personal-strip-copy"));
+  expect(copy.width).toBeGreaterThan(200);
+  const button = await box(strip.getByRole("button", { name: /View my compliance/ }));
+  expect(button.top).toBeGreaterThanOrEqual(copy.top + copy.height - 1);
+});
