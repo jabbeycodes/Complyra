@@ -14,9 +14,15 @@ import {
   reminderBand,
   overtimeLinesFrom,
   resolveRule,
+  formatRuleValue,
+  parseRuleInput,
+  validateRuleValue,
+  RULE_BY_KEY,
+  type RuleDefinition,
   type RuleValue,
   type RuleValueRow,
 } from "./rules";
+import { gerDeadlines, gerDeadlineStamps, gerOverdueText, deriveGerResolutionDisplay } from "./ger";
 import { LocalRulesStore, type LocalRulesActor } from "./rulesStore";
 
 const migrationDir = join(dirname(fileURLToPath(import.meta.url)), "../../supabase/migrations");
@@ -26,6 +32,11 @@ const consultationMigration = readFileSync(
   "utf8",
 );
 const graceMigration = readFileSync(join(migrationDir, "20261025130000_note_grace_five_minutes.sql"), "utf8");
+
+const settingsMigration = readFileSync(
+  join(migrationDir, "20261204235000_agency_operational_settings.sql"),
+  "utf8",
+);
 
 interface SeedRow {
   key: string;
@@ -47,7 +58,7 @@ function parseDefault(raw: string, valueType: string): RuleValue {
   const text = raw.replace(/''/g, "'");
   if (valueType === "boolean") return text === "true";
   if (valueType === "number_list") return JSON.parse(text) as number[];
-  if (valueType === "enum") return JSON.parse(text) as string;
+  if (valueType === "enum" || valueType === "text" || valueType === "date") return JSON.parse(text) as string;
   return Number(text);
 }
 
@@ -57,6 +68,7 @@ const laterRuleMigrations = [
   "20261203150000_points_ledger.sql",
   "20261203170000_readiness_evidence.sql",
   "20261204120000_individual_photos.sql",
+  "20261204235000_agency_operational_settings.sql",
 ].map((name) =>
   readFileSync(join(migrationDir, name), "utf8"),
 );
@@ -109,9 +121,18 @@ test("the TypeScript catalog matches the SQL seed", () => {
   const seeded = seedRows().map((row) => {
     if (row.key !== "documentation.note_grace_minutes") return row;
     const help = graceMigration.match(/help = '([^']*(?:''[^']*)*)'/)?.[1]?.replace(/''/g, "'");
-    const nextDefault = graceMigration.match(new RegExp("platform_default = '(-?\\d+(?:\\.\\d+)?)'::jsonb"));
-    assert.ok(help && nextDefault, "the later migration sets the 5-minute note grace");
-    return { ...row, help, platformDefault: Number(nextDefault[1]) };
+    const next = settingsMigration.match(
+      /platform_default = '(\d+)'::jsonb, min_value = (\d+), max_value = (\d+), default_lock = '(\w+)'/,
+    );
+    assert.ok(help && next, "the later migrations set the note grace wording, default, range and lock");
+    return {
+      ...row,
+      help,
+      platformDefault: Number(next[1]),
+      min: Number(next[2]),
+      max: Number(next[3]),
+      defaultLock: next[4],
+    };
   });
   assert.equal(seeded.length, RULE_CATALOG.length, "every catalog row is in the migration");
   for (const definition of RULE_CATALOG) {
@@ -182,7 +203,7 @@ test("an agency administrator cannot change a locked setting", async () => {
 test("operating rules use catalog defaults until an agency saves a value", () => {
   const defaults = operatingRulesFrom(null);
   assert.equal(defaults.medWindowBeforeMinutes, 60);
-  assert.equal(defaults.noteGraceMinutes, 5);
+  assert.equal(defaults.noteGraceMinutes, 30);
   assert.equal(defaults.blockEarlyRecording, true);
   assert.equal(defaults.delegationsExpire, false);
   const saved = operatingRulesFrom([
@@ -210,4 +231,55 @@ test("reminder bands, lateness, and CPI due dates follow the saved numbers", () 
   assert.equal(standing.writeup, false);
   assert.equal(latenessStanding(10, { pointsPerLateItem: 1, warningLevels: [5], writeupThreshold: 10 }).writeup, true);
   assert.equal(cpiPbsDueOn("2026-10-01", 30), "2026-10-31");
+});
+
+test("event deadlines use the approved defaults and an agency's own values", () => {
+  const { eventDeadlines } = operatingRulesFrom(null);
+  assert.deepEqual(eventDeadlines.critical, { approveHours: 12, followUpHours: 48, closeDays: 3 });
+  assert.deepEqual(eventDeadlines.high, { approveHours: 24, followUpHours: 72, closeDays: 5 });
+  assert.deepEqual(eventDeadlines.moderate, { approveHours: 48, followUpHours: 120, closeDays: 10 });
+  assert.deepEqual(eventDeadlines.low, { approveHours: 72, followUpHours: 168, closeDays: 14 });
+  const own = operatingRulesFrom([
+    { key: "events.high_approve_hours", value: 8, lock: "agency", source: "agency" },
+  ]).eventDeadlines;
+  assert.equal(own.high.approveHours, 8);
+  assert.equal(own.high.closeDays, 5);
+
+  const stamps = gerDeadlineStamps("High", "2026-12-03T12:00:00.000Z", own);
+  assert.equal(stamps.approveDueAt, "2026-12-03T20:00:00.000Z");
+  assert.equal(stamps.closeDueAt, "2026-12-08T12:00:00.000Z");
+  const open = {
+    ...stamps,
+    status: "submitted" as const,
+    resolutionStatus: "unaddressed" as const,
+    resolutionDueOn: null,
+    reviewedAt: null,
+    resolvedAt: null,
+  };
+  const at = (iso: string) => new Date(iso);
+  assert.deepEqual(gerDeadlines(open, at("2026-12-03T20:00:00.000Z")).map((d) => d.state), ["due", "due", "due"]);
+  assert.equal(gerOverdueText(open, at("2026-12-03T20:00:01.000Z")), " · Overdue: approval");
+  // A late approval alone does not mark the follow-up overdue.
+  assert.equal(deriveGerResolutionDisplay(open, at("2026-12-04T12:00:00.000Z")), "unaddressed");
+  assert.equal(deriveGerResolutionDisplay(open, at("2026-12-07T12:00:00.000Z")), "overdue");
+  const approvedLate = { ...open, status: "approved" as const, reviewedAt: "2026-12-04T00:00:00.000Z" };
+  assert.equal(gerDeadlines(approvedLate, at("2026-12-04T01:00:00.000Z"))[0].state, "late");
+  // Reports from before the clocks existed have no deadlines.
+  assert.deepEqual(gerDeadlines({ status: "submitted" }), []);
+});
+
+test("text, date and labelled choices validate and read clearly", () => {
+  // No catalog rule is text today; the type stays for the next one.
+  const address: RuleDefinition = { key: "x.address", category: "documentation", label: "Address", help: "", valueType: "text", unit: "", platformDefault: "", max: 200, siteAdjustable: false, defaultLock: "agency", sortOrder: 1 };
+  const date = RULE_BY_KEY.get("cutover.vitals_date")!;
+  const oversight = RULE_BY_KEY.get("monthly.rn_oversight_time")!;
+  assert.equal(parseRuleInput(address, " 1 Main St "), "1 Main St");
+  assert.equal(validateRuleValue(address, ""), null);
+  assert.match(validateRuleValue(address, "x".repeat(201))!, /200 characters/);
+  assert.equal(validateRuleValue(date, "2026-12-31"), null);
+  assert.equal(validateRuleValue(date, ""), null);
+  assert.match(validateRuleValue(date, "2026-02-30")!, /calendar date/);
+  assert.equal(formatRuleValue(date, "2026-12-31"), "12/31/2026");
+  assert.equal(formatRuleValue(date, ""), "Not set");
+  assert.equal(formatRuleValue(oversight, "75_minutes"), "1.25 hours");
 });

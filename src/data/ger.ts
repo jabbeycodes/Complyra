@@ -17,6 +17,7 @@
  */
 
 import { centralTodayIso } from "./menuRecords";
+import type { EventDeadlineRules, EventSeverityKey } from "./rules";
 import type { SessionUser } from "./types";
 
 export const GER_EVENT_TYPES = [
@@ -87,6 +88,13 @@ export interface GerReport {
   createdByUserId: string;
   createdAt: string;
   updatedAt: string;
+  // Deadline clocks, stamped once at first submission from the agency's
+  // settings. Reports submitted before the clocks existed have none.
+  submittedAt?: string | null;
+  approveDueAt?: string | null;
+  followUpDueAt?: string | null;
+  closeDueAt?: string | null;
+  followUpStartedAt?: string | null;
 }
 
 export interface GerReportDraft {
@@ -262,13 +270,105 @@ function daysBetweenIso(fromIso: string, toIso: string): number {
   return Math.round((start(toIso) - start(fromIso)) / 86400000);
 }
 
+// ───────────────────────────── Deadlines ─────────────────────────────
+
+export type GerDeadlineKind = "approve" | "followUp" | "close";
+export interface GerDeadlineView {
+  kind: GerDeadlineKind;
+  label: string;
+  dueAt: string;
+  /** met = done in time; late = done after; overdue = not done and past due. */
+  state: "met" | "late" | "due" | "overdue";
+}
+
+type GerClockFields = Pick<
+  GerReport,
+  | "status" | "resolutionStatus" | "reviewedAt" | "resolvedAt"
+  | "approveDueAt" | "followUpDueAt" | "closeDueAt" | "followUpStartedAt"
+>;
+type GerFollowUpFields = Pick<GerReport, "resolutionStatus" | "resolutionDueOn" | "status"> &
+  Partial<GerClockFields>;
+
+const GER_DEADLINE_LABELS: Record<GerDeadlineKind, string> = {
+  approve: "Approval",
+  followUp: "Follow-up",
+  close: "Closing",
+};
+
+/** "Dec 4, 8:40 AM", in the agencies' shared Central time. */
+export function formatGerDue(iso: string): string {
+  return new Date(iso).toLocaleString("en-US", {
+    timeZone: "America/Chicago",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+/** The three clocks for a submitted report. Mirrors the database trigger. */
+export function gerDeadlineStamps(
+  severity: GerSeverity,
+  submittedAt: string,
+  rules: EventDeadlineRules,
+): Pick<GerReport, "submittedAt" | "approveDueAt" | "followUpDueAt" | "closeDueAt"> {
+  const rule = rules[severity.toLowerCase() as EventSeverityKey];
+  const after = (hours: number) =>
+    new Date(Date.parse(submittedAt) + hours * 3_600_000).toISOString();
+  return {
+    submittedAt,
+    approveDueAt: after(rule.approveHours),
+    followUpDueAt: after(rule.followUpHours),
+    closeDueAt: after(rule.closeDays * 24),
+  };
+}
+
+export function gerDeadlines(report: Partial<GerClockFields>, now: Date = new Date()): GerDeadlineView[] {
+  const clocks: Array<[GerDeadlineKind, string | null | undefined, boolean, string | null | undefined]> = [
+    ["approve", report.approveDueAt, report.status === "approved", report.reviewedAt],
+    ["followUp", report.followUpDueAt, report.resolutionStatus !== "unaddressed", report.followUpStartedAt ?? report.resolvedAt],
+    ["close", report.closeDueAt, report.resolutionStatus === "resolved", report.resolvedAt],
+  ];
+  return clocks.flatMap(([kind, dueAt, done, doneAt]) => {
+    if (!dueAt) return [];
+    const due = Date.parse(dueAt);
+    const state = done
+      ? doneAt && Date.parse(doneAt) > due ? "late" : "met"
+      : now.getTime() > due ? "overdue" : "due";
+    return [{ kind, label: GER_DEADLINE_LABELS[kind], dueAt, state } as GerDeadlineView];
+  });
+}
+
+export const GER_DEADLINE_STATE: Record<GerDeadlineView["state"], string> = {
+  met: "done on time",
+  late: "done late",
+  due: "not due yet",
+  overdue: "overdue",
+};
+
+/** " · Approval and closing overdue" for a list row, or nothing. */
+export function gerOverdueText(
+  report: Partial<GerClockFields>,
+  now: Date = new Date(),
+  kinds: GerDeadlineKind[] = ["approve", "followUp", "close"],
+): string {
+  const names = gerDeadlines(report, now)
+    .filter((d) => d.state === "overdue" && kinds.includes(d.kind))
+    .map((d) => d.label);
+  if (names.length === 0) return "";
+  return ` · Overdue: ${names.join(", ").toLowerCase()}`;
+}
+
 /** Display status for the follow-up lifecycle at `now`. */
 export function deriveGerResolutionDisplay(
-  report: Pick<GerReport, "resolutionStatus" | "resolutionDueOn" | "status">,
+  report: GerFollowUpFields,
   now: Date = new Date(),
 ): GerResolutionDisplay {
   if (report.status === "draft" || report.status === "returned") return "unaddressed";
   if (report.resolutionStatus === "resolved") return "resolved";
+  if (gerDeadlines(report, now).some((d) => d.kind !== "approve" && d.state === "overdue")) {
+    return "overdue";
+  }
   if (report.resolutionDueOn) {
     const today = centralTodayIso(now);
     if (daysBetweenIso(today, report.resolutionDueOn) < 0) return "overdue";
@@ -278,7 +378,7 @@ export function deriveGerResolutionDisplay(
 
 /** Follow-up still needs a manager's attention. */
 export function gerNeedsFollowUp(
-  report: Pick<GerReport, "resolutionStatus" | "resolutionDueOn" | "status">,
+  report: GerFollowUpFields,
   now: Date = new Date(),
 ): boolean {
   if (report.status !== "submitted" && report.status !== "approved") return false;
@@ -417,5 +517,10 @@ export function gerReportFromRow(row: Record<string, unknown>): GerReport {
     createdByUserId: row.created_by_user_id as string,
     createdAt: row.created_at as string,
     updatedAt: (row.updated_at as string | null) ?? (row.created_at as string),
+    submittedAt: (row.submitted_at as string | null) ?? null,
+    approveDueAt: (row.approve_due_at as string | null) ?? null,
+    followUpDueAt: (row.follow_up_due_at as string | null) ?? null,
+    closeDueAt: (row.close_due_at as string | null) ?? null,
+    followUpStartedAt: (row.follow_up_started_at as string | null) ?? null,
   };
 }
