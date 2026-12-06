@@ -7,6 +7,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  HEALTH_TRACK_KINDS,
+  canEditHealthTrackEntry,
   canRecordHealthEntry,
   dailyIntakeTotals,
   glucoseOutOfRange,
@@ -16,6 +18,7 @@ import {
   isImmunizationOverdue,
   lowFluidAlertTargets,
   lowFluidDays,
+  seizureEntryType,
   validateHealthTrackDraft,
   vitalsConcerns,
   type HealthTrackEntry,
@@ -376,4 +379,105 @@ test("health batch 2: low-fluid alert targets dedupe per person and day", () => 
       "incident.followup:health:low-fluid:p1:2026-10-25:role:nurse",
     ],
   );
+});
+
+// ───────────────────────────── X8 ─────────────────────────────
+
+test("X8: weight is its own tracker kind with a title and range validation", () => {
+  assert.ok(
+    (HEALTH_TRACK_KINDS as readonly string[]).includes("weight"),
+    "weight has a tracker of its own",
+  );
+  assert.equal(healthTrackTitle("weight", { weightLb: "152.4" }), "Weight 152.4 lb");
+  assert.equal(healthTrackTitle("weight", {}), "Weight check");
+  assert.ok(
+    validateHealthTrackDraft({ kind: "weight", occurredOn: "2026-10-26", details: {} })
+      .some((e) => e.includes("Enter the weight")),
+  );
+  assert.ok(
+    validateHealthTrackDraft({
+      kind: "weight",
+      occurredOn: "2026-10-26",
+      details: { weightLb: "9" },
+    }).some((e) => e.includes("Weight must be between 30 and 1500")),
+  );
+  assert.ok(
+    validateHealthTrackDraft({
+      kind: "weight",
+      occurredOn: "2026-10-26",
+      details: { weightLb: "150", timeOfDay: "7am" },
+    }).some((e) => e.includes("time of day")),
+  );
+  assert.deepEqual(
+    validateHealthTrackDraft({
+      kind: "weight",
+      occurredOn: "2026-10-26",
+      details: { weightLb: "150", timeOfDay: "07:15", method: "Standing scale" },
+    }),
+    [],
+  );
+  // A weight on its own is not an alert — no threshold exists for it.
+  assert.equal(
+    healthEntryNeedsAlert(entry({ kind: "weight", details: { weightLb: "150" } })),
+    false,
+  );
+});
+
+test("X8: seizure log uses the shared entry-type model (seizure or no activity)", () => {
+  // Existing rows carry no entryType: they stay seizure events.
+  assert.equal(seizureEntryType({ seizureType: "Absence" }), "seizure");
+  assert.equal(seizureEntryType({ entryType: "no activity" }), "no activity");
+  assert.equal(
+    healthTrackTitle("seizure", { entryType: "no activity" }),
+    "No seizure activity observed",
+  );
+  assert.equal(
+    healthTrackTitle("seizure", { entryType: "seizure", seizureType: "Absence", durationMinutes: "1" }),
+    "Absence — 1 min",
+  );
+  // A no-activity check needs no seizure description…
+  assert.deepEqual(
+    validateHealthTrackDraft({
+      kind: "seizure",
+      occurredOn: "2026-10-26",
+      details: { entryType: "no activity", timeOfDay: "22:00" },
+    }),
+    [],
+  );
+  // …a seizure event still does, and an unknown type is refused.
+  assert.ok(
+    validateHealthTrackDraft({
+      kind: "seizure",
+      occurredOn: "2026-10-26",
+      details: { entryType: "seizure" },
+    }).some((e) => e.includes("seizure type")),
+  );
+  assert.ok(
+    validateHealthTrackDraft({
+      kind: "seizure",
+      occurredOn: "2026-10-26",
+      details: { entryType: "maybe", seizureType: "x" },
+    }).some((e) => e.includes("seizure or no seizure activity")),
+  );
+  // Every seizure still alerts; a no-activity check does not.
+  assert.equal(
+    healthEntryNeedsAlert(entry({ kind: "seizure", details: { seizureType: "Absence" } })),
+    true,
+  );
+  assert.equal(
+    healthEntryNeedsAlert(entry({ kind: "seizure", details: { entryType: "no activity" } })),
+    false,
+  );
+});
+
+test("X8: who may edit a health entry — the author, or an oversight role", () => {
+  const own = { recordedByUserId: "u-dsp" };
+  const other = { recordedByUserId: "u-someone" };
+  assert.equal(canEditHealthTrackEntry("dsp", "u-dsp", own), true);
+  assert.equal(canEditHealthTrackEntry("dsp", "u-dsp", other), false);
+  for (const role of ["house_manager", "program_manager", "nurse", "administrator"]) {
+    assert.equal(canEditHealthTrackEntry(role, "u-x", other), true, role);
+  }
+  assert.equal(canEditHealthTrackEntry("auditor", "u-x", other), false);
+  assert.equal(canEditHealthTrackEntry("hr", "u-x", other), false);
 });
