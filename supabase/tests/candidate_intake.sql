@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(35);
+select plan(49);
 
 insert into agencies (id, name, agency_code, state_code, status) values
  ('ac000000-0000-0000-0000-000000000001','Candidate intake test agency','INTAKETEST-MO','MO','active'),
@@ -33,7 +33,7 @@ select is(candidate_intake_public(current_setting('test.candidate_link')::jsonb-
 select throws_ok(
   $$select candidate_intake_public(current_setting('test.candidate_link')::jsonb->>'token',
     '{"name":"Applicant","resume":"bm90IGEgUERG"}')$$,
-  'P0001', 'Upload documents as PDF, JPG, or PNG files.', 'Reject an upload without a document header');
+  'P0001', 'Upload PDF, JPG, PNG, or HEIC files, up to 10 MB each, 30 MB in total.', 'Reject an upload without a document header');
 select is(candidate_intake_public(current_setting('test.candidate_link')::jsonb->>'token',
   '{"name":"Applicant","email":"discard@example.invalid","resume":"JVBERi0xLjQK"}')->>'submitted',
   'true', 'Accept submission after fixing the rejected upload');
@@ -123,7 +123,7 @@ select throws_ok(
 select throws_ok(
   $$select candidate_intake_public(current_setting('test.docs_link')::jsonb->>'token',
     jsonb_build_object('name','Applicant','resume', encode(convert_to('GIF89a', 'UTF8'), 'base64')))$$,
-  'P0001', 'Upload documents as PDF, JPG, or PNG files.', 'A non-document file type is rejected');
+  'P0001', 'Upload PDF, JPG, PNG, or HEIC files, up to 10 MB each, 30 MB in total.', 'A non-document file type is rejected');
 select is(candidate_intake_public(current_setting('test.docs_link')::jsonb->>'token',
   jsonb_build_object('name','Document Applicant','email','docs@example.invalid',
     'resume', current_setting('test.jpeg'), 'resume__name', 'Resume.jpg',
@@ -186,6 +186,70 @@ select is((select upload_meta - 'additional_documents' from private.candidate_ap
   where id = (current_setting('test.docs_link')::jsonb->>'id')::uuid),
   '{"resume":{"contentType":"image/jpeg","fileName":"Resume.jpg"},"cpr_certificate":{"contentType":"application/pdf","fileName":null},"cpi_certificate":{"contentType":"image/png","fileName":"scansCPI card.png"}}'::jsonb,
   'Follow-up metadata merges and keeps earlier entries');
+-- Research amendments: Form I-9 employee choice, HEIC uploads, preview action.
+select is(private.candidate_upload_type('\x00000018667479706865696300000000'::bytea), 'image/heic',
+  'HEIC is recognized by its ftyp box and brand');
+select ok(private.candidate_upload_type('\x000000186674797069736f6d00000000'::bytea) is null,
+  'An MP4 (ftyp isom) is not accepted as HEIC');
+update private.candidate_applications set status = 'hired'
+  where id = (current_setting('test.docs_link')::jsonb->>'id')::uuid;
+do $$ begin
+  perform set_config('test.heic', encode('\x00000018667479706865696300000000'::bytea, 'base64'), true);
+end $$;
+
+set local role authenticated;
+select throws_ok(
+  $$select candidate_intake_manage('ac000000-0000-0000-0000-000000000001','request_documents',
+    (current_setting('test.docs_link')::jsonb->>'id')::uuid,'{"fields":{"social_security_document":"required"}}')$$,
+  'P0001', 'Select documents to request for an open application.', 'HR cannot request a Social Security document by name');
+select throws_ok(
+  $$select candidate_intake_manage('ac000000-0000-0000-0000-000000000001','request_documents',
+    (current_setting('test.docs_link')::jsonb->>'id')::uuid,'{"fields":{"identity_document":"required"}}')$$,
+  'P0001', 'Select documents to request for an open application.', 'HR cannot request an identity document by name');
+do $$ begin
+  perform set_config('test.i9_followup', candidate_intake_manage('ac000000-0000-0000-0000-000000000001',
+    'request_documents', (current_setting('test.docs_link')::jsonb->>'id')::uuid,
+    '{"fields":{"i9_documents":"required","drivers_license":"optional"}}')::text, true);
+end $$;
+select is(candidate_intake_manage('ac000000-0000-0000-0000-000000000001','detail',
+  (current_setting('test.docs_link')::jsonb->>'id')::uuid)->'requested_documents'->>'i9_documents',
+  'required', 'HR requests the Form I-9 documents step');
+
+set local role anon;
+select throws_ok(
+  $$select candidate_intake_public(current_setting('test.i9_followup')::jsonb->>'token',
+    jsonb_build_object('i9_documents','list_b_c','identity_document',current_setting('test.png')))$$,
+  'P0001', 'Provide either one List A document, or one List B and one List C document.',
+  'A List B document alone does not complete the I-9 step');
+select throws_ok(
+  $$select candidate_intake_public(current_setting('test.i9_followup')::jsonb->>'token',
+    jsonb_build_object('i9_documents','passport','i9_list_a',current_setting('test.png')))$$,
+  'P0001', 'Enter valid field values.', 'The I-9 choice must be List A or List B + List C');
+select throws_ok(
+  $$select candidate_intake_public(current_setting('test.i9_followup')::jsonb->>'token',
+    jsonb_build_object('i9_documents','list_b_c','identity_document',current_setting('test.png'),
+      'social_security_document', encode(convert_to('GIF89a', 'UTF8'), 'base64')))$$,
+  'P0001', 'Upload PDF, JPG, PNG, or HEIC files, up to 10 MB each, 30 MB in total.',
+  'I-9 uploads keep the per-file type check');
+select is(candidate_intake_public(current_setting('test.i9_followup')::jsonb->>'token',
+  jsonb_build_object('i9_documents','list_a','i9_list_a',current_setting('test.heic'),'i9_list_a__name','passport.heic'))->>'submitted',
+  'true', 'A List A document alone, sent as HEIC, completes the I-9 step');
+
+set local role authenticated;
+select is(candidate_intake_manage('ac000000-0000-0000-0000-000000000001','detail',
+  (current_setting('test.docs_link')::jsonb->>'id')::uuid)->'answers'->>'i9_documents',
+  'list_a', 'The employee''s I-9 choice is recorded');
+select is(candidate_intake_manage('ac000000-0000-0000-0000-000000000001','detail',
+  (current_setting('test.docs_link')::jsonb->>'id')::uuid)->'upload_meta'->'i9_list_a',
+  '{"contentType":"image/heic","fileName":"passport.heic"}'::jsonb, 'HEIC metadata is recorded');
+select is(candidate_intake_manage('ac000000-0000-0000-0000-000000000001','preview',
+  (current_setting('test.docs_link')::jsonb->>'id')::uuid,'{"key":"i9_list_a"}'),
+  jsonb_build_object('base64', current_setting('test.heic'), 'contentType', 'image/heic', 'fileName', 'passport.heic'),
+  'Preview returns the same document as download');
+
+reset role;
+select ok(exists (select 1 from public.audit_events where action = 'candidate.preview'
+  and target_id = (current_setting('test.docs_link')::jsonb->>'id')::uuid), 'Previews are audit-logged as candidate.preview');
 update agency_roles set permissions = permissions || '{"certificates.manage":false}'
   where agency_id = 'ac000000-0000-0000-0000-000000000001' and template_key = 'hr';
 
@@ -198,6 +262,10 @@ select throws_ok(
   $$select candidate_intake_manage('ac000000-0000-0000-0000-000000000001','download',
     (current_setting('test.docs_link')::jsonb->>'id')::uuid,'{"key":"i9_list_a"}')$$,
   '42501', 'Candidate document unavailable.', 'List A downloads need certificates.manage');
+select throws_ok(
+  $$select candidate_intake_manage('ac000000-0000-0000-0000-000000000001','preview',
+    (current_setting('test.docs_link')::jsonb->>'id')::uuid,'{"key":"i9_list_a"}')$$,
+  '42501', 'Candidate document unavailable.', 'Previews of identity documents need certificates.manage');
 
 select * from finish();
 rollback;

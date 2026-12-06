@@ -2,8 +2,14 @@
 --
 -- * New application-stage uploads (L1MA, CPI, PBS certificates and an
 --   additional-documents bucket) and the post-hire I-9 List A document.
--- * Upload rules move from "PDFs totaling 2 MB" to PDF/JPG/PNG detected by
---   magic bytes, 10 MB per file and 30 MB per submission.
+-- * Upload rules move from "PDFs totaling 2 MB" to PDF/JPG/PNG/HEIC detected
+--   by magic bytes, 10 MB per file and 30 MB per submission.
+-- * Form I-9 is an employee-choice step (8 U.S.C. 1324b): HR requests
+--   "i9_documents" and the employee chooses one List A document, or one
+--   List B plus one List C document. HR can no longer request the identity or
+--   Social Security document by name. A driver's license stays requestable as
+--   a separate requirement for roles that drive.
+-- * Previews are their own audit-logged action (candidate.preview).
 -- * Per-upload metadata (detected content type + sanitized file name) and the
 --   map of documents HR has requested are kept beside the encrypted uploads.
 --
@@ -21,13 +27,18 @@ language sql immutable set search_path = '' as $$
     'l1ma_certificate','cpi_certificate','pbs_certificate','additional_documents'];
 $$;
 
--- Content type from the file's own first bytes; null when it is not a PDF, JPEG or PNG.
+-- Content type from the file's own first bytes; null when it is not a PDF,
+-- JPEG, PNG or HEIC. HEIC is an ISO BMFF file: "ftyp" at bytes 4-8 and a HEIF
+-- brand at bytes 8-12.
 create or replace function private.candidate_upload_type(p_bytes bytea) returns text
 language sql immutable set search_path = '' as $$
   select case
     when substring(p_bytes from 1 for 5) = '\x255044462d'::bytea then 'application/pdf'
     when substring(p_bytes from 1 for 3) = '\xffd8ff'::bytea then 'image/jpeg'
     when substring(p_bytes from 1 for 8) = '\x89504e470d0a1a0a'::bytea then 'image/png'
+    when substring(p_bytes from 5 for 4) = '\x66747970'::bytea
+      and substring(p_bytes from 9 for 4) in ('\x68656963'::bytea, '\x68656978'::bytea,
+        '\x68657663'::bytea, '\x6d696631'::bytea, '\x6d736631'::bytea) then 'image/heic'
   end;
 $$;
 
@@ -102,7 +113,7 @@ begin
     if not found then raise exception 'Candidate record unavailable.'; end if;
     if p_action = 'revoke' and link.revoked_at is null and link.submitted_at is null then
       update private.candidate_intake_links set revoked_at = now() where id = link.id;
-    elsif p_action in ('detail', 'review', 'reject', 'withdraw', 'note', 'download', 'request_documents') then
+    elsif p_action in ('detail', 'review', 'reject', 'withdraw', 'note', 'download', 'preview', 'request_documents') then
       select * into application from private.candidate_applications where id = link.id for update;
       if not found then raise exception 'Candidate record unavailable.'; end if;
       next_status := case p_action when 'review' then 'review' when 'reject' then 'rejected'
@@ -122,8 +133,11 @@ begin
             where value is null or value not in ('required', 'optional')
               or (key not in ('resume','education_certificate','cpr_certificate',
                     'l1ma_certificate','cpi_certificate','pbs_certificate','additional_documents') and not (
+                -- Post-hire only. Form I-9 documents are requested as one
+                -- employee-choice step, never by document; the driver's
+                -- license is a separate requirement for roles that drive.
                 application.status = 'hired' and private.has_permission(p_agency, 'certificates.manage')
-                and key in ('identity_document','social_security_document','drivers_license','other_document','i9_list_a')
+                and key in ('i9_documents','drivers_license','other_document')
               ))) then
           raise exception 'Select documents to request for an open application.';
         end if;
@@ -139,7 +153,8 @@ begin
           requested_documents = requested_documents || config,
           updated_at = now()
           where id = link.id;
-      elsif p_action = 'download' then
+      elsif p_action in ('download', 'preview') then
+        -- A preview is a download shown in the panel: same gates, its own audit action.
         document_key := p_payload->>'key';
         if document_key in ('identity_document','social_security_document','drivers_license','other_document','i9_list_a')
           and not private.has_permission(p_agency, 'certificates.manage') then
@@ -168,7 +183,7 @@ begin
   end if;
   insert into public.audit_events (agency_id, actor_id, action, target_type, target_id)
     values (p_agency, auth.uid(), 'candidate.' || p_action, 'candidate_intake', coalesce(link.application_id, link.id));
-  if p_action = 'download' then
+  if p_action in ('download', 'preview') then
     if manifest is not null then
       return jsonb_build_object('files', coalesce((
         select jsonb_agg(jsonb_build_object('name', f->>'name', 'contentType', f->>'type', 'base64', f->>'data') order by ordinality)
@@ -209,6 +224,9 @@ declare
   secret text;
   incoming_uploads jsonb := '{}';
   incoming_meta jsonb := '{}';
+  i9_choice text;
+  i9_keys text[] := '{}';
+  stored jsonb;
   upload_bytes bigint := 0;
   clean_answers jsonb := '{}';
 begin
@@ -240,19 +258,42 @@ begin
     select decrypted_secret into strict secret from vault.decrypted_secrets where id = upload_key;
   end if;
 
-  for field in select * from jsonb_each_text(link.configuration) where value <> 'hidden' loop
+  -- Form I-9: the employee's choice decides which upload slots are read.
+  if coalesce(link.configuration->>'i9_documents', 'hidden') <> 'hidden' then
+    if p_answers ? 'i9_documents' and jsonb_typeof(p_answers->'i9_documents') <> 'string' then
+      raise exception 'Enter valid field values.';
+    end if;
+    i9_choice := nullif(btrim(p_answers->>'i9_documents'), '');
+    if i9_choice is not null and i9_choice not in ('list_a', 'list_b_c') then
+      raise exception 'Enter valid field values.';
+    end if;
+    i9_keys := case i9_choice when 'list_a' then array['i9_list_a']
+      when 'list_b_c' then array['identity_document', 'social_security_document'] else '{}' end;
+  end if;
+
+  for field in
+    select c.key, c.value from jsonb_each_text(link.configuration) c where c.value <> 'hidden'
+    union all
+    select k, 'optional' from unnest(i9_keys) as k where not (link.configuration ? k)
+  loop
     if p_answers ? field.key and jsonb_typeof(p_answers->field.key) <> 'string' then
       raise exception 'Enter valid field values.';
     end if;
     answer := nullif(btrim(p_answers->>field.key), '');
+    if field.key = 'i9_documents' then
+      if i9_choice is not null then
+        clean_answers := clean_answers || jsonb_build_object('i9_documents', i9_choice);
+      end if;
+      continue;
+    end if;
     if field.key = 'additional_documents' and answer is not null then
       if answer !~ '^[A-Za-z0-9+/]+={0,2}$' then
-        raise exception 'Upload documents as PDF, JPG, or PNG files.';
+        raise exception 'Upload PDF, JPG, PNG, or HEIC files, up to 10 MB each, 30 MB in total.';
       end if;
       begin
         manifest := convert_from(decode(answer, 'base64'), 'UTF8')::jsonb;
       exception when others then
-        raise exception 'Upload documents as PDF, JPG, or PNG files.';
+        raise exception 'Upload PDF, JPG, PNG, or HEIC files, up to 10 MB each, 30 MB in total.';
       end;
       -- Two steps: SQL does not promise to short-circuit OR, and
       -- jsonb_array_length raises on a non-array.
@@ -269,9 +310,9 @@ begin
           or jsonb_typeof(entry->'name') is distinct from 'string'
           or jsonb_typeof(entry->'type') is distinct from 'string'
           or jsonb_typeof(entry->'data') is distinct from 'string'
-          or entry->>'type' not in ('application/pdf', 'image/jpeg', 'image/png')
+          or entry->>'type' not in ('application/pdf', 'image/jpeg', 'image/png', 'image/heic')
           or entry->>'data' !~ '^[A-Za-z0-9+/]+={0,2}$' then
-          raise exception 'Upload documents as PDF, JPG, or PNG files.';
+          raise exception 'Upload PDF, JPG, PNG, or HEIC files, up to 10 MB each, 30 MB in total.';
         end if;
         if length(entry->>'name') > 200 then
           raise exception 'Keep each file name to 200 characters or fewer.';
@@ -284,7 +325,7 @@ begin
           raise exception 'Keep each file at 10 MB or less.';
         end if;
         if private.candidate_upload_type(entry_bytes) is distinct from entry->>'type' then
-          raise exception 'Upload documents as PDF, JPG, or PNG files.';
+          raise exception 'Upload PDF, JPG, PNG, or HEIC files, up to 10 MB each, 30 MB in total.';
         end if;
         upload_bytes := upload_bytes + octet_length(entry_bytes);
         if upload_bytes > 31457280 then
@@ -312,7 +353,7 @@ begin
         raise exception 'Keep each file at 10 MB or less.';
       end if;
       if answer !~ '^[A-Za-z0-9+/]+={0,2}$' then
-        raise exception 'Upload documents as PDF, JPG, or PNG files.';
+        raise exception 'Upload PDF, JPG, PNG, or HEIC files, up to 10 MB each, 30 MB in total.';
       end if;
       file_bytes := decode(answer, 'base64');
       if octet_length(file_bytes) > 10485760 then
@@ -320,7 +361,7 @@ begin
       end if;
       file_type := private.candidate_upload_type(file_bytes);
       if file_type is null then
-        raise exception 'Upload documents as PDF, JPG, or PNG files.';
+        raise exception 'Upload PDF, JPG, PNG, or HEIC files, up to 10 MB each, 30 MB in total.';
       end if;
       upload_bytes := upload_bytes + octet_length(file_bytes);
       if upload_bytes > 31457280 then
@@ -365,6 +406,16 @@ begin
   if (clean_answers ? 'signature') and not (clean_answers ? 'declaration') then
     raise exception 'Accept the declaration before signing.';
   end if;
+  -- A required I-9 step is met, counting documents sent earlier, by one List A
+  -- document or by one List B (identity document or driver's license) plus one
+  -- List C document. Which documents is always the employee's choice.
+  if link.configuration->>'i9_documents' = 'required' then
+    stored := coalesce(application.uploads, '{}') || incoming_uploads;
+    if not (stored ? 'i9_list_a'
+      or ((stored ? 'identity_document' or stored ? 'drivers_license') and stored ? 'social_security_document')) then
+      raise exception 'Provide either one List A document, or one List B and one List C document.';
+    end if;
+  end if;
 
   update private.candidate_intake_links set submitted_at = now() where id = link.id;
   if link.application_id is null then
@@ -373,6 +424,10 @@ begin
   else
     update private.candidate_applications
       set uploads = application.uploads || incoming_uploads, upload_meta = application.upload_meta || incoming_meta,
+        -- Follow-ups only keep uploads, plus the employee's recorded I-9 choice.
+        answers = case when clean_answers ? 'i9_documents'
+          then application.answers || jsonb_build_object('i9_documents', clean_answers->'i9_documents')
+          else application.answers end,
         upload_key_id = upload_key,
         status = case when application.status = 'hired' then 'hired' else 'review' end, updated_at = now()
       where id = application.id;
