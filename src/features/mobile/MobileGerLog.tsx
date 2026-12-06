@@ -27,8 +27,9 @@ import type { WorkspaceIndividual } from "./types";
  * (validateGerDraft — the API re-validates with the site context), same
  * draft → submit lifecycle (Save draft, or File report = create +
  * submit). Filing follows the ger.create permission the API asserts;
- * reading follows canViewGerReports — auditors read everything here
- * and file nothing.
+ * opening the log follows canViewGerReports, and the reports list
+ * itself arrives reporter-scoped from the API — managers and auditors
+ * read the home's reports, a DSP reads only the reports they filed.
  */
 const RESOLUTION_LABELS: Record<string, string> = {
   unaddressed: "Unaddressed",

@@ -10,6 +10,7 @@ import {
   GER_EVENT_TYPES,
   GER_SEVERITIES,
   canEditGerReportBody,
+  canReadAllGerReports,
   deriveGerResolutionDisplay,
   type GerReport,
   type GerReportDraft,
@@ -138,6 +139,9 @@ export default function GerTab({
   const canCreate = session?.permissions["ger.create"] === true;
   const canReview = session?.permissions["ger.review"] === true;
   const canResolve = session?.permissions["ger.resolve"] === true;
+  // Reporter-only readers (DSPs) see just their own filed reports here;
+  // the API list already arrives scoped that way.
+  const reporterOnly = !canReadAllGerReports(session);
 
   const load = useCallback(async () => {
     try {
@@ -240,8 +244,9 @@ export default function GerTab({
           )}
         </div>
         <p className="muted">
-          Significant events for the people at this home — what happened, who was
-          told, and the follow-up until it is resolved.
+          {reporterOnly
+            ? "Significant events you have reported at this home — what happened, who was told, and the follow-up until it is resolved. Reports filed by other staff are reviewed by managers."
+            : "Significant events for the people at this home — what happened, who was told, and the follow-up until it is resolved."}
         </p>
         {error && (
           <p className="form-error" role="alert">
