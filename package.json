@@ -45,7 +45,8 @@
     "mammoth": "^1.12.3",
     "pdfjs-dist": "^6.3.289",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "recharts": "^3.11.3"
   },
   "devDependencies": {
     "@playwright/test": "^1.51.0",
