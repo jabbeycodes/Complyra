@@ -254,7 +254,12 @@ begin
       exception when others then
         raise exception 'Upload documents as PDF, JPG, or PNG files.';
       end;
-      if jsonb_typeof(manifest) is distinct from 'array' or jsonb_array_length(manifest) not between 1 and 10 then
+      -- Two steps: SQL does not promise to short-circuit OR, and
+      -- jsonb_array_length raises on a non-array.
+      if jsonb_typeof(manifest) is distinct from 'array' then
+        raise exception 'Attach between 1 and 10 additional documents.';
+      end if;
+      if jsonb_array_length(manifest) not between 1 and 10 then
         raise exception 'Attach between 1 and 10 additional documents.';
       end if;
       clean_manifest := '[]';
