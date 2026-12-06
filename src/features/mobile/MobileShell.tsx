@@ -20,7 +20,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { AgencyMark } from "../AgencyLogoSettings";
-import { ComplyRerWordmark } from "../../brand/ComplyrerBrand";
+import { ComplyRerMark } from "../../brand/ComplyrerBrand";
 import type { ComplyraApi, WorkspaceView } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import type { PersonalWorkItem } from "../../data/dashboard";
@@ -539,15 +539,21 @@ export default function MobileShell({
   return (
     <div className={`msh-shell${view === "mar" ? " with-mar-tabs" : ""}`}>
       <header className="msh-header">
+        {/* The agency leads; Complyrer is the small mark beside it
+            (founder, 2026-12-05). A logo usually carries the agency's
+            name, so the name shows only when there is no logo. */}
         <div className="msh-brand">
-          <ComplyRerWordmark size={26} />
-          {workspace.branding?.logoUrl && (
-            <AgencyMark
-              name={session.agencyName}
-              logoUrl={workspace.branding.logoUrl}
-              size={30}
-              wide
-            />
+          <span className="msh-brand-platform">
+            <ComplyRerMark size={22} />
+          </span>
+          <AgencyMark
+            name={session.agencyName}
+            logoUrl={workspace.branding?.logoUrl ?? null}
+            size={34}
+            wide
+          />
+          {!workspace.branding?.logoUrl && (
+            <span className="msh-brand-agency">{session.agencyName}</span>
           )}
           {scopedSite && (
             <span className="msh-brand-home">• {scopedSite.name}</span>

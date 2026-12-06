@@ -799,7 +799,28 @@ export class HostedApi implements ComplyraApi {
     const {error} = await this.client.rpc('sweep_care_screening', {p_agency_id: session.agencyId});
     throwIf(error, 'Could not refresh care reminders.');
   }
-  constructor(private readonly client: SupabaseClient) {}
+  /**
+   * The signed-in person, looked up once and shared (full test,
+   * 2026-12-05). Each lookup is four server calls, and nearly every method
+   * starts with one, so Audit Me alone ran 34 lookups (~18 seconds). The
+   * lookup is shared while in flight, kept for SESSION_REUSE_MS, and
+   * dropped on any sign-in state change and after writes that change what
+   * the session holds. Row-level security still checks every request.
+   */
+  private sessionLookup: { at: number; promise: Promise<SessionUser | null> } | null = null;
+  private static readonly SESSION_REUSE_MS = 15_000;
+
+  constructor(private readonly client: SupabaseClient) {
+    client.auth?.onAuthStateChange?.((event) => {
+      if (event !== "TOKEN_REFRESHED" && event !== "INITIAL_SESSION") {
+        this.forgetSession();
+      }
+    });
+  }
+
+  private forgetSession() {
+    this.sessionLookup = null;
+  }
 
   // ── LIFE EVENTS — per-Individual timeline (hosted) ────────────────────
   // Mirrors LocalApi semantics exactly. The DB layer backstops everything
@@ -2877,7 +2898,21 @@ export class HostedApi implements ComplyraApi {
     };
   }
 
-  async getSession() {
+  async getSession(): Promise<SessionUser | null> {
+    const now = Date.now();
+    const kept = this.sessionLookup;
+    if (kept && now - kept.at < HostedApi.SESSION_REUSE_MS) return kept.promise;
+    const promise = this.lookUpSession();
+    const lookup = { at: now, promise };
+    this.sessionLookup = lookup;
+    // A failed lookup is never kept: the next check tries again.
+    promise.catch(() => {
+      if (this.sessionLookup === lookup) this.sessionLookup = null;
+    });
+    return promise;
+  }
+
+  private async lookUpSession() {
     const { data } = await this.client.auth.getUser();
     if (!data.user) return null;
     return this.sessionFromUser(data.user.id, data.user.email ?? "");
@@ -2894,6 +2929,7 @@ export class HostedApi implements ComplyraApi {
         password: input.password,
       },
     });
+    this.forgetSession();
     if (error) throw new Error(await signInErrorMessage(error));
     const tokens = data as { access_token?: string; refresh_token?: string } | null;
     if (!tokens?.access_token || !tokens.refresh_token) throw new Error(LOGIN_FAILED_MESSAGE);
@@ -2917,6 +2953,7 @@ export class HostedApi implements ComplyraApi {
     // 13 CSR 65-3.050: track user log-out before the session is destroyed.
     await this.logSignatureAudit({ action: "logout" });
     await this.client.auth.signOut();
+    this.forgetSession();
   }
 
   async deleteMyAccount() {
@@ -2936,6 +2973,7 @@ export class HostedApi implements ComplyraApi {
     }
     // The server already ended every session; clear this device's copy.
     await this.client.auth.signOut({ scope: "local" });
+    this.forgetSession();
   }
 
   async changePassword(currentPassword: string, nextPassword: string) {
@@ -2955,6 +2993,7 @@ export class HostedApi implements ComplyraApi {
     throwIf(error, "Could not update the password.");
     const { error: flagError } = await this.client.rpc("complete_password_change");
     throwIf(flagError, "Password was updated, but the account flag could not be cleared.");
+    this.forgetSession();
   }
 
   async createAgency(input: CreateAgencyInput): Promise<CreateAgencyResult> {
@@ -3024,6 +3063,7 @@ export class HostedApi implements ComplyraApi {
       })
       .eq("id", membership!.id);
     throwIf(updateError, "Could not assign that role.");
+    this.forgetSession();
     await this.audit(
       session,
       "member.role_assigned",
@@ -3054,6 +3094,7 @@ export class HostedApi implements ComplyraApi {
       .eq("agency_id", session.agencyId)
       .eq("template_key", roleKey);
     throwIf(error, "Could not update that role.");
+    this.forgetSession();
     await this.audit(
       session,
       "role.updated",
@@ -3149,6 +3190,7 @@ export class HostedApi implements ComplyraApi {
       p_identity: normalizeAgencyIdentity(identity),
     });
     throwIf(error, "Could not save organization details.");
+    this.forgetSession();
   }
 
   async setAgencyStatus(agencyId: string, status: AgencyStatus) {
@@ -3175,6 +3217,7 @@ export class HostedApi implements ComplyraApi {
       .update({ status })
       .eq("id", agencyId);
     throwIf(error, "Could not update that agency.");
+    this.forgetSession();
   }
 
   async loadWorkspace(session: SessionUser): Promise<WorkspaceView> {
@@ -7216,6 +7259,8 @@ export class HostedApi implements ComplyraApi {
         .update({ site_id: siteId })
         .eq("agency_id", session.agencyId)
         .eq("user_id", input.managerUserId);
+      // The new manager may be the signed-in person: their home changed.
+      this.forgetSession();
     }
     await this.audit(session, "site.created", `${name} added to ${programName}`, "site", siteId);
     return { id: siteId };
@@ -7978,10 +8023,14 @@ export class HostedApi implements ComplyraApi {
       }
     }
     if (this.canSetupChartRows(session.roleKey)) {
-      for (const person of input.individuals) {
-        await this.ensureClinicalRenewals(session, person.id, input.individualProfiles.get(person.id)?.enrolledOn);
-        await this.ensureTrainingChecklists(session, person.id);
-      }
+      // Each Individual is independent: set them up side by side, not one
+      // after another (four Individuals took ~4 seconds serially).
+      await Promise.all(
+        input.individuals.map(async (person) => {
+          await this.ensureClinicalRenewals(session, person.id, input.individualProfiles.get(person.id)?.enrolledOn);
+          await this.ensureTrainingChecklists(session, person.id);
+        }),
+      );
     }
   }
 
@@ -9128,9 +9177,14 @@ export class HostedApi implements ComplyraApi {
     const siteNameById = new Map(
       ((siteRows ?? []) as { id: string; name: string }[]).map((row) => [row.id, row.name]),
     );
+    // Read every staff member's training at once (each read is
+    // independent); the list once took ~5 seconds one person at a time.
+    const profiles = await Promise.all(
+      entries.map(({ userId }) => this.getStaffTrainingProfile(userId)),
+    );
     const rows: StaffClearanceRow[] = [];
-    for (const { userId, siteIds } of entries) {
-      const profile = await this.getStaffTrainingProfile(userId);
+    for (const [index, { userId, siteIds }] of entries.entries()) {
+      const profile = profiles[index];
       rows.push({
         userId,
         fullName: profile.fullName,

@@ -35,6 +35,21 @@
   min-width: 0;
 }
 
+.msh-brand-platform {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.msh-brand-agency {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--color-h-241e18);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
 .msh-brand-home {
   font-size: 16px;
   font-weight: 600;
@@ -45,8 +60,9 @@
 }
 
 /* On a phone the home name already sits in the chip and heading directly
-   below the header; the header suffix would only truncate to an ellipsis. */
-@media (max-width: 430px) {
+   below the header; the header suffix would only truncate to an ellipsis
+   (480px covers the largest phones, which now also carry the agency name). */
+@media (max-width: 480px) {
   .msh-brand-home {
     display: none;
   }
@@ -2454,10 +2470,4 @@ button.msh-site-chip:active,
   gap: 2px;
 }
 
-/* Narrow phones: Complyrer shows its mark without the word so the agency logo stays
-   clear of the bell and account buttons. */
-@media (max-width: 380px) {
-  .msh-brand:has(.agency-mark) .complyrer-word {
-    display: none;
-  }
-}
+
