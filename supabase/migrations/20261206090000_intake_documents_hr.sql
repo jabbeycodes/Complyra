@@ -1,0 +1,385 @@
+-- Candidate intake documents + HR review.
+--
+-- * New application-stage uploads (L1MA, CPI, PBS certificates and an
+--   additional-documents bucket) and the post-hire I-9 List A document.
+-- * Upload rules move from "PDFs totaling 2 MB" to PDF/JPG/PNG detected by
+--   magic bytes, 10 MB per file and 30 MB per submission.
+-- * Per-upload metadata (detected content type + sanitized file name) and the
+--   map of documents HR has requested are kept beside the encrypted uploads.
+--
+-- The encryption scheme is unchanged: every payload is pgp_sym_encrypt_bytea
+-- with the application's Vault key, stored base64 in candidate_applications.uploads.
+
+alter table private.candidate_applications
+  add column if not exists upload_meta jsonb not null default '{}',
+  add column if not exists requested_documents jsonb not null default '{}';
+
+create or replace function private.candidate_field_keys() returns text[]
+language sql immutable set search_path = '' as $$
+  select array['name','email','phone','address','position','availability','education','employment_history',
+    'emergency_name','emergency_relationship','emergency_phone','emergency_contacts','references','consent','declaration','signature','resume','education_certificate','cpr_certificate',
+    'l1ma_certificate','cpi_certificate','pbs_certificate','additional_documents'];
+$$;
+
+-- Content type from the file's own first bytes; null when it is not a PDF, JPEG or PNG.
+create or replace function private.candidate_upload_type(p_bytes bytea) returns text
+language sql immutable set search_path = '' as $$
+  select case
+    when substring(p_bytes from 1 for 5) = '\x255044462d'::bytea then 'application/pdf'
+    when substring(p_bytes from 1 for 3) = '\xffd8ff'::bytea then 'image/jpeg'
+    when substring(p_bytes from 1 for 8) = '\x89504e470d0a1a0a'::bytea then 'image/png'
+  end;
+$$;
+
+-- Display name only: path separators and control characters removed, 200 characters max.
+create or replace function private.candidate_upload_name(p_name text) returns text
+language sql immutable set search_path = '' as $$
+  select left(nullif(btrim(regexp_replace(p_name, '[/\\[:cntrl:]]+', '', 'g')), ''), 200);
+$$;
+
+revoke all on function private.candidate_upload_type(bytea), private.candidate_upload_name(text)
+  from public, anon, authenticated;
+
+create or replace function public.candidate_intake_manage(
+  p_agency uuid, p_action text, p_id uuid default null, p_payload jsonb default '{}'
+) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  link private.candidate_intake_links;
+  application private.candidate_applications;
+  token text;
+  config jsonb := p_payload->'fields';
+  consent text := nullif(btrim(p_payload->>'consent_text'), '');
+  days integer;
+  retention integer;
+  document_key text;
+  secret text;
+  encoded text;
+  manifest jsonb;
+  note text;
+  next_status text;
+begin
+  if not private.can_manage_candidates(p_agency) then
+    raise exception 'Candidate management is unavailable.' using errcode = '42501';
+  end if;
+  if p_action = 'list' then
+    return coalesce((
+      select jsonb_agg(jsonb_build_object('id', l.id, 'expires_at', l.expires_at,
+        'revoked_at', l.revoked_at, 'submitted_at', l.submitted_at, 'status', a.status,
+        'candidate_name', a.answers->>'name', 'position', a.answers->>'position', 'email', a.answers->>'email',
+        'follow_up', l.application_id is not null) order by l.created_at desc)
+      from private.candidate_intake_links l left join private.candidate_applications a on a.id = l.id
+      where l.agency_id = p_agency
+    ), '[]');
+  end if;
+  if p_action = 'create' then
+    days := (p_payload->>'days')::integer;
+    retention := (p_payload->>'retention_days')::integer;
+    if retention is null or retention not between 30 and 365 or days is null or days not between 1 and 30 or jsonb_typeof(config) is distinct from 'object'
+      or exists (select 1 from jsonb_each_text(config) f where not f.key = any(private.candidate_field_keys())
+        or f.value is null or f.value not in ('required', 'optional', 'hidden'))
+      or not exists (select 1 from jsonb_each_text(config) f where f.value in ('required', 'optional'))
+      or ((config->>'signature' is distinct from 'hidden' and config ? 'signature')
+        and coalesce(config->>'declaration', 'hidden') = 'hidden')
+      or (config->>'signature' = 'required' and config->>'declaration' <> 'required') then
+      raise exception 'Check field configuration, signature settings, and expiration.';
+    end if;
+    if coalesce(config->>'consent', 'hidden') <> 'hidden' and (consent is null or length(consent) > 4000) then
+      raise exception 'Enter the consent text when consent is shown.';
+    end if;
+    token := encode(extensions.gen_random_bytes(32), 'hex');
+    insert into private.candidate_intake_links (agency_id, token_hash, configuration, consent_text, expires_at, retention_days)
+      values (p_agency, extensions.digest(token, 'sha256'), config,
+        case when coalesce(config->>'consent', 'hidden') <> 'hidden' then consent end, now() + make_interval(days => days), retention)
+      returning * into link;
+  else
+    select * into link from private.candidate_intake_links where id = p_id and agency_id = p_agency for update;
+    if not found then raise exception 'Candidate record unavailable.'; end if;
+    if p_action = 'revoke' and link.revoked_at is null and link.submitted_at is null then
+      update private.candidate_intake_links set revoked_at = now() where id = link.id;
+    elsif p_action in ('detail', 'review', 'reject', 'withdraw', 'note', 'download', 'request_documents') then
+      select * into application from private.candidate_applications where id = link.id for update;
+      if not found then raise exception 'Candidate record unavailable.'; end if;
+      next_status := case p_action when 'review' then 'review' when 'reject' then 'rejected'
+        when 'withdraw' then 'withdrawn' end;
+      if next_status is not null then
+        if application.status not in ('submitted','review','additional_info') or application.status = next_status then
+          raise exception 'This status change is unavailable.';
+        end if;
+        update private.candidate_applications set status = next_status, updated_at = now() where id = link.id;
+        update private.candidate_intake_links set revoked_at = now()
+          where application_id = application.id and revoked_at is null and submitted_at is null;
+      elsif p_action = 'request_documents' then
+        if application.status not in ('submitted', 'review', 'additional_info', 'hired')
+          or jsonb_typeof(config) is distinct from 'object'
+          or config = '{}'
+          or exists (select 1 from jsonb_each_text(config)
+            where value is null or value not in ('required', 'optional')
+              or (key not in ('resume','education_certificate','cpr_certificate',
+                    'l1ma_certificate','cpi_certificate','pbs_certificate','additional_documents') and not (
+                application.status = 'hired' and private.has_permission(p_agency, 'certificates.manage')
+                and key in ('identity_document','social_security_document','drivers_license','other_document','i9_list_a')
+              ))) then
+          raise exception 'Select documents to request for an open application.';
+        end if;
+        update private.candidate_intake_links set revoked_at = now()
+          where application_id = application.id and revoked_at is null and submitted_at is null;
+        token := encode(extensions.gen_random_bytes(32), 'hex');
+        insert into private.candidate_intake_links (agency_id, token_hash, configuration, expires_at, retention_days, application_id)
+          values (p_agency, extensions.digest(token, 'sha256'), config,
+            least(now() + interval '7 days', link.submitted_at + make_interval(days => link.retention_days)),
+            link.retention_days, application.id);
+        update private.candidate_applications set
+          status = case when status = 'hired' then status else 'additional_info' end,
+          requested_documents = requested_documents || config,
+          updated_at = now()
+          where id = link.id;
+      elsif p_action = 'download' then
+        document_key := p_payload->>'key';
+        if document_key in ('identity_document','social_security_document','drivers_license','other_document','i9_list_a')
+          and not private.has_permission(p_agency, 'certificates.manage') then
+          raise exception 'Candidate document unavailable.' using errcode = '42501';
+        end if;
+        select decrypted_secret into secret from vault.decrypted_secrets where id = application.upload_key_id;
+        if secret is null or document_key is null or not (application.uploads ? document_key) then
+          raise exception 'Candidate document unavailable.';
+        end if;
+        if document_key = 'additional_documents' then
+          manifest := convert_from(extensions.pgp_sym_decrypt_bytea(
+            decode(application.uploads->>document_key, 'base64'), secret), 'UTF8')::jsonb;
+        else
+          encoded := translate(encode(extensions.pgp_sym_decrypt_bytea(
+            decode(application.uploads->>document_key, 'base64'), secret), 'base64'), E'\n', '');
+        end if;
+      elsif p_action = 'note' then
+        note := nullif(btrim(p_payload->>'note'), '');
+        if note is null or length(note) > 4000 then raise exception 'Enter a note of up to 4,000 characters.'; end if;
+        update private.candidate_applications set notes = notes || jsonb_build_array(
+          jsonb_build_object('note', note, 'actor', auth.uid(), 'at', now())), updated_at = now() where id = link.id;
+      end if;
+    else
+      raise exception 'Candidate action unavailable.';
+    end if;
+  end if;
+  insert into public.audit_events (agency_id, actor_id, action, target_type, target_id)
+    values (p_agency, auth.uid(), 'candidate.' || p_action, 'candidate_intake', coalesce(link.application_id, link.id));
+  if p_action = 'download' then
+    if manifest is not null then
+      return jsonb_build_object('files', coalesce((
+        select jsonb_agg(jsonb_build_object('name', f->>'name', 'contentType', f->>'type', 'base64', f->>'data') order by ordinality)
+        from jsonb_array_elements(manifest) with ordinality as files(f, ordinality)
+      ), '[]'));
+    end if;
+    return jsonb_build_object('base64', encoded,
+      'contentType', coalesce(application.upload_meta->document_key->>'contentType', 'application/pdf'),
+      'fileName', application.upload_meta->document_key->>'fileName');
+  end if;
+  if p_action = 'detail' then
+    return jsonb_build_object('answers', application.answers, 'consent_text', link.consent_text, 'notes', application.notes, 'status', application.status,
+      'documents', (select coalesce(jsonb_agg(key order by key), '[]') from jsonb_object_keys(application.uploads) as keys(key)),
+      'fields', link.configuration, 'requested_documents', application.requested_documents,
+      'upload_meta', application.upload_meta);
+  end if;
+  return jsonb_build_object('id', link.id, 'token', token);
+end;
+$$;
+
+create or replace function public.candidate_intake_public(p_token text, p_answers jsonb default null)
+returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  link private.candidate_intake_links;
+  field record;
+  answer text;
+  application private.candidate_applications;
+  file_bytes bytea;
+  file_type text;
+  file_name text;
+  manifest jsonb;
+  entry jsonb;
+  entry_bytes bytea;
+  clean_manifest jsonb;
+  manifest_meta jsonb;
+  upload_key uuid;
+  secret text;
+  incoming_uploads jsonb := '{}';
+  incoming_meta jsonb := '{}';
+  upload_bytes bigint := 0;
+  clean_answers jsonb := '{}';
+begin
+  if p_token is null or p_token !~ '^[0-9a-f]{64}$' then return null; end if;
+  select * into link from private.candidate_intake_links
+    where token_hash = extensions.digest(p_token, 'sha256');
+  if link.application_id is not null then
+    perform 1 from private.candidate_intake_links where id = link.application_id for update;
+  end if;
+  select * into link from private.candidate_intake_links
+    where token_hash = extensions.digest(p_token, 'sha256')
+    and revoked_at is null and submitted_at is null and expires_at > clock_timestamp()
+    for update;
+  if not found then return null; end if;
+  if link.application_id is not null then
+    select * into application from private.candidate_applications where id = link.application_id for update;
+    if not found or application.status not in ('additional_info','hired') then return null; end if;
+  end if;
+  if p_answers is null then
+    return jsonb_build_object('agency', (select name from public.agencies where id = link.agency_id),
+      'fields', link.configuration, 'consentText', link.consent_text, 'followUp', link.application_id is not null);
+  end if;
+  if jsonb_typeof(p_answers) <> 'object' or octet_length(p_answers::text) > 44000000 then
+    raise exception 'Application is too large or invalid.';
+  end if;
+
+  if application.upload_key_id is not null then
+    upload_key := application.upload_key_id;
+    select decrypted_secret into strict secret from vault.decrypted_secrets where id = upload_key;
+  end if;
+
+  for field in select * from jsonb_each_text(link.configuration) where value <> 'hidden' loop
+    if p_answers ? field.key and jsonb_typeof(p_answers->field.key) <> 'string' then
+      raise exception 'Enter valid field values.';
+    end if;
+    answer := nullif(btrim(p_answers->>field.key), '');
+    if field.key = 'additional_documents' and answer is not null then
+      if answer !~ '^[A-Za-z0-9+/]+={0,2}$' then
+        raise exception 'Upload documents as PDF, JPG, or PNG files.';
+      end if;
+      begin
+        manifest := convert_from(decode(answer, 'base64'), 'UTF8')::jsonb;
+      exception when others then
+        raise exception 'Upload documents as PDF, JPG, or PNG files.';
+      end;
+      if jsonb_typeof(manifest) is distinct from 'array' or jsonb_array_length(manifest) not between 1 and 10 then
+        raise exception 'Attach between 1 and 10 additional documents.';
+      end if;
+      clean_manifest := '[]';
+      manifest_meta := '[]';
+      for entry in select value from jsonb_array_elements(manifest) loop
+        if jsonb_typeof(entry) is distinct from 'object'
+          or jsonb_typeof(entry->'name') is distinct from 'string'
+          or jsonb_typeof(entry->'type') is distinct from 'string'
+          or jsonb_typeof(entry->'data') is distinct from 'string'
+          or entry->>'type' not in ('application/pdf', 'image/jpeg', 'image/png')
+          or entry->>'data' !~ '^[A-Za-z0-9+/]+={0,2}$' then
+          raise exception 'Upload documents as PDF, JPG, or PNG files.';
+        end if;
+        if length(entry->>'name') > 200 then
+          raise exception 'Keep each file name to 200 characters or fewer.';
+        end if;
+        if length(entry->>'data') > 13981016 then
+          raise exception 'Keep each file at 10 MB or less.';
+        end if;
+        entry_bytes := decode(entry->>'data', 'base64');
+        if octet_length(entry_bytes) > 10485760 then
+          raise exception 'Keep each file at 10 MB or less.';
+        end if;
+        if private.candidate_upload_type(entry_bytes) is distinct from entry->>'type' then
+          raise exception 'Upload documents as PDF, JPG, or PNG files.';
+        end if;
+        upload_bytes := upload_bytes + octet_length(entry_bytes);
+        if upload_bytes > 31457280 then
+          raise exception 'Uploads total 30 MB or less.';
+        end if;
+        file_name := coalesce(private.candidate_upload_name(entry->>'name'), 'Document');
+        clean_manifest := clean_manifest || jsonb_build_array(jsonb_build_object(
+          'name', file_name, 'type', entry->>'type', 'data', entry->>'data'));
+        manifest_meta := manifest_meta || jsonb_build_array(jsonb_build_object(
+          'name', file_name, 'contentType', entry->>'type', 'size', octet_length(entry_bytes)));
+      end loop;
+      if upload_key is null then
+        secret := encode(extensions.gen_random_bytes(32), 'hex');
+        upload_key := vault.create_secret(secret);
+      end if;
+      incoming_uploads := incoming_uploads || jsonb_build_object(field.key,
+        encode(extensions.pgp_sym_encrypt_bytea(convert_to(clean_manifest::text, 'UTF8'), secret, 'cipher-algo=aes256'), 'base64'));
+      incoming_meta := incoming_meta || jsonb_build_object(field.key, jsonb_build_object('files', manifest_meta));
+      continue;
+    end if;
+    if field.key in ('resume', 'education_certificate', 'cpr_certificate', 'l1ma_certificate', 'cpi_certificate',
+       'pbs_certificate', 'identity_document', 'social_security_document', 'drivers_license', 'other_document',
+       'i9_list_a') and answer is not null then
+      if length(answer) > 13981016 then
+        raise exception 'Keep each file at 10 MB or less.';
+      end if;
+      if answer !~ '^[A-Za-z0-9+/]+={0,2}$' then
+        raise exception 'Upload documents as PDF, JPG, or PNG files.';
+      end if;
+      file_bytes := decode(answer, 'base64');
+      if octet_length(file_bytes) > 10485760 then
+        raise exception 'Keep each file at 10 MB or less.';
+      end if;
+      file_type := private.candidate_upload_type(file_bytes);
+      if file_type is null then
+        raise exception 'Upload documents as PDF, JPG, or PNG files.';
+      end if;
+      upload_bytes := upload_bytes + octet_length(file_bytes);
+      if upload_bytes > 31457280 then
+        raise exception 'Uploads total 30 MB or less.';
+      end if;
+      if upload_key is null then
+        secret := encode(extensions.gen_random_bytes(32), 'hex');
+        upload_key := vault.create_secret(secret);
+      end if;
+      file_name := case when jsonb_typeof(p_answers->(field.key || '__name')) = 'string'
+        then private.candidate_upload_name(p_answers->>(field.key || '__name')) end;
+      incoming_uploads := incoming_uploads || jsonb_build_object(field.key,
+        encode(extensions.pgp_sym_encrypt_bytea(file_bytes, secret, 'cipher-algo=aes256'), 'base64'));
+      incoming_meta := incoming_meta || jsonb_build_object(field.key,
+        jsonb_build_object('contentType', file_type, 'fileName', file_name));
+      continue;
+    end if;
+    if field.key = 'signature' and answer is not null then
+      if length(answer) > 400000 or answer !~ '^data:image/png;base64,[A-Za-z0-9+/]+={0,2}$' then
+        raise exception 'Draw a valid declaration signature.';
+      end if;
+      if substring(decode(substring(answer from 23), 'base64') from 1 for 16)
+        <> decode('89504e470d0a1a0a0000000d49484452', 'hex') then
+        raise exception 'Draw a valid declaration signature.';
+      end if;
+      clean_answers := clean_answers || jsonb_build_object(field.key, answer);
+      continue;
+    end if;
+    if (field.value = 'required' and answer is null) or length(answer) > 4000 then
+      raise exception 'Complete every required field and keep entries under 4,000 characters.';
+    end if;
+    if field.key = 'email' and answer is not null and (length(answer) > 254 or answer !~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$') then
+      raise exception 'Enter a valid email address.';
+    end if;
+    if field.key in ('declaration', 'consent') and answer is not null and answer <> 'accepted' then
+      raise exception 'Check the consent and declaration selections.';
+    end if;
+    if answer is not null then
+      clean_answers := clean_answers || jsonb_build_object(field.key, answer);
+    end if;
+  end loop;
+  if (clean_answers ? 'signature') and not (clean_answers ? 'declaration') then
+    raise exception 'Accept the declaration before signing.';
+  end if;
+
+  update private.candidate_intake_links set submitted_at = now() where id = link.id;
+  if link.application_id is null then
+    insert into private.candidate_applications (id, answers, upload_key_id, uploads, upload_meta)
+      values (link.id, clean_answers, upload_key, incoming_uploads, incoming_meta);
+  else
+    update private.candidate_applications
+      set uploads = application.uploads || incoming_uploads, upload_meta = application.upload_meta || incoming_meta,
+        upload_key_id = upload_key,
+        status = case when application.status = 'hired' then 'hired' else 'review' end, updated_at = now()
+      where id = application.id;
+  end if;
+  insert into public.audit_events (agency_id, action, target_type, target_id, metadata)
+    values (link.agency_id, case when link.application_id is null then 'candidate.submitted' else 'candidate.documents_submitted' end,
+      'candidate_intake', coalesce(link.application_id, link.id), '{"actor":"intake_link"}');
+  insert into public.notifications (agency_id, role_key, type, title, body, deep_link, entity_type, entity_id)
+    values (link.agency_id, 'hr', 'candidate.submitted',
+      case when link.application_id is null then 'Candidate application submitted' else 'Candidate documents submitted' end,
+      'An application is ready for review in Employee Hub.', '/hub/candidates', 'candidate_intake',
+      coalesce(link.application_id, link.id)::text);
+  return '{"submitted":true}';
+end;
+$$;
+
+revoke all on function public.candidate_intake_manage(uuid, text, uuid, jsonb) from public, anon;
+grant execute on function public.candidate_intake_manage(uuid, text, uuid, jsonb) to authenticated;
+revoke all on function public.candidate_intake_public(text, jsonb) from public;
+grant execute on function public.candidate_intake_public(text, jsonb) to anon, authenticated;
