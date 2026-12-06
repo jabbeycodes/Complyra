@@ -444,6 +444,122 @@ begin
 end;
 $$;
 
+-- Employee onboarding (20261205000519) lists each required hiring document a
+-- follow-up link asks for. Unchanged except the hire_document rows: the I-9
+-- step is satisfied by the employee's choice of documents, and the newer
+-- certificate keys get their own labels.
+create or replace function private.employee_onboarding_items(p_employee uuid)
+returns table (key text, label text, satisfied boolean)
+language sql stable security definer set search_path = '' as $$
+  with person as (
+    select a.user_id, a.agency_id, m.role_key, (now() at time zone 'America/Chicago')::date as today
+    from private.employee_activations a
+    join public.memberships m on m.user_id = a.user_id and m.agency_id = a.agency_id
+    where a.user_id = p_employee and a.activated_at is not null
+  ), binder_items as (
+    select item, b.id as binder_id, p.*
+    from person p join public.hr_binders b on b.staff_id = p.user_id and b.agency_id = p.agency_id
+    cross join lateral jsonb_array_elements(b.sections) sections(section)
+    cross join lateral jsonb_array_elements(section->'items') items(item)
+    where item->>'kind' <> 'records' and coalesce((item->>'required')::boolean, true)
+  ), evidence as (
+    select 'binder:setup' as key, 'Open the new hire binder' as label, false as satisfied
+      from person p where not exists (select 1 from public.hr_binders b where b.staff_id = p.user_id and b.agency_id = p.agency_id)
+    union all
+    select 'binder:' || (i.item->>'key'), i.item->>'label',
+      case i.item->>'kind'
+        when 'certificate' then exists (
+          select 1 from public.staff_certificates c where c.agency_id = i.agency_id and c.user_id = i.user_id
+            and c.issued_on <= i.today and c.expires_on >= i.today
+            and exists (select 1 from jsonb_array_elements_text(i.item->'matchKeys') k
+              where private.onboarding_evidence_matches(k, c.cert_name))
+        )
+        when 'training' then private.med_admin_cleared(i.agency_id, i.user_id)
+        when 'acknowledgment' then exists (
+          select 1 from public.hr_document_acks a join public.hr_documents d on d.id = a.doc_id
+            where d.agency_id = i.agency_id and a.staff_id = i.user_id and d.active
+            and exists (select 1 from jsonb_array_elements_text(i.item->'matchKeys') k
+              where private.onboarding_evidence_matches(k, d.title))
+        )
+        when 'document' then exists (
+          select 1 from public.hr_binder_documents d where d.binder_id = i.binder_id
+            and d.item_key = i.item->>'key' and d.status = 'verified'
+        )
+        when 'profile' then exists (
+          select 1 from public.hr_emergency_contacts e where e.agency_id = i.agency_id and e.staff_id = i.user_id
+        )
+        else false
+      end
+    from binder_items i
+    union all
+    select 'readiness:' || r.id::text, r.label,
+      case r.kind
+        when 'certificate' then exists (
+          select 1 from public.staff_certificates c where c.agency_id = p.agency_id and c.user_id = p.user_id
+            and c.issued_on <= p.today and c.expires_on > p.today
+            and private.onboarding_evidence_matches(r.key, c.cert_name)
+        )
+        when 'training' then exists (
+          select 1 from public.training_requirements t
+          join public.training_signoffs s on s.requirement_id = t.id and not s.na
+          where t.agency_id = p.agency_id and t.user_id = p.user_id and t.status <> 'waived_na'
+            and private.training_line_initialed(t.id)
+            and coalesce(s.next_due_on, s.signed_on + r.due_every_days, 'infinity'::date) > p.today
+            and private.onboarding_evidence_matches(r.key, t.topic_id)
+        )
+        else exists (
+          select 1 from public.hr_document_acks a join public.hr_documents d on d.id = a.doc_id
+          where d.agency_id = p.agency_id and d.active and a.staff_id = p.user_id
+            and coalesce((a.acked_at at time zone 'America/Chicago')::date + r.due_every_days, 'infinity'::date) > p.today
+            and private.onboarding_evidence_matches(r.key, d.title)
+        )
+      end
+    from person p join public.hr_readiness_requirements r on r.agency_id = p.agency_id and r.active
+      and (cardinality(r.required_role_keys) = 0 or p.role_key = any(r.required_role_keys))
+    union all
+    select 'document:' || d.id::text, d.title, exists (
+      select 1 from public.hr_document_acks a where a.doc_id = d.id and a.staff_id = p.user_id
+    ) from person p join public.hr_documents d on d.agency_id = p.agency_id and d.active and (d.requires_ack or exists (
+      select 1 from private.employee_onboarding_documents x where x.user_id = p.user_id and x.document_id = d.id
+    ))
+    union all
+    select 'hire_document:' || f.key,
+      case f.key when 'i9_documents' then 'Form I-9 documents'
+        when 'identity_document' then 'Government identification'
+        when 'social_security_document' then 'Social Security documentation'
+        when 'drivers_license' then 'Driver’s license (only for roles that drive)'
+        when 'resume' then 'Résumé'
+        when 'education_certificate' then 'Education certificate'
+        when 'cpr_certificate' then 'CPR or First Aid certificate'
+        when 'l1ma_certificate' then 'L1MA certificate'
+        when 'cpi_certificate' then 'CPI certificate'
+        when 'pbs_certificate' then 'PBS certificate'
+        else 'Agency-required hiring document' end,
+      -- The I-9 step is met by the employee's choice: List A, or List B + List C.
+      case when f.key = 'i9_documents' then c.uploads ? 'i9_list_a'
+          or ((c.uploads ? 'identity_document' or c.uploads ? 'drivers_license') and c.uploads ? 'social_security_document')
+        else c.uploads ? f.key end
+    from person p join private.candidate_applications c on c.employee_id = p.user_id
+    cross join lateral (
+      select l.configuration from private.candidate_intake_links l
+      where l.application_id = c.id and l.revoked_at is null
+      order by l.created_at desc, l.id limit 1
+    ) link
+    cross join lateral jsonb_each_text(link.configuration) f
+    where f.value = 'required'
+    union all
+    select 'training:' || t.id::text, t.topic_id,
+      private.training_line_initialed(t.id) and coalesce((
+        select s.next_due_on > p.today from public.training_signoffs s where s.requirement_id = t.id and not s.na
+      ), true)
+    from person p join public.training_requirements t on t.agency_id = p.agency_id and t.user_id = p.user_id
+      and t.status <> 'waived_na'
+  )
+  select e.key, e.label, e.satisfied from evidence e;
+$$;
+
+revoke all on function private.employee_onboarding_items(uuid) from public, anon, authenticated;
+
 revoke all on function public.candidate_intake_manage(uuid, text, uuid, jsonb) from public, anon;
 grant execute on function public.candidate_intake_manage(uuid, text, uuid, jsonb) to authenticated;
 revoke all on function public.candidate_intake_public(text, jsonb) from public;
