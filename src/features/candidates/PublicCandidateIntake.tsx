@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import SignaturePad from "../signatures/SignaturePad";
-import { intakeFields, type Answers, type PublicIntake } from "./intake";
+import { collectUploads, intakeFields, uploadGroups, UPLOAD_ACCEPT, type Answers, type FieldKey, type PublicIntake } from "./intake";
 import "./candidateIntake.css";
+
+const firstUploadKey = intakeFields.find((field) => "upload" in field)?.key;
 
 async function requestIntake(token: string, answers?: Answers) {
   const url = import.meta.env.VITE_SUPABASE_URL;
@@ -18,30 +20,6 @@ async function requestIntake(token: string, answers?: Answers) {
   const data = await response.json();
   if (!data) throw new Error("This link has expired, was revoked, or has already been used.");
   return data;
-}
-
-async function applicationAnswers(form: HTMLFormElement): Promise<Answers> {
-  const answers: Record<string, string> = {};
-  let totalBytes = 0;
-  for (const [key, value] of new FormData(form)) {
-    if (typeof value === "string") {
-      answers[key] = value;
-      continue;
-    }
-    if (!value.name) continue;
-    totalBytes += value.size;
-    if (totalBytes > 2 * 1024 * 1024) throw new Error("Upload PDFs totaling 2 MB or less.");
-    const bytes = new Uint8Array(await value.arrayBuffer());
-    if (new TextDecoder().decode(bytes.subarray(0, 5)) !== "%PDF-") {
-      throw new Error("Upload documents in PDF format.");
-    }
-    let binary = "";
-    for (let offset = 0; offset < bytes.length; offset += 8192) {
-      binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
-    }
-    answers[key] = btoa(binary);
-  }
-  return answers;
 }
 
 export default function PublicCandidateIntake({ token }: { token: string }) {
@@ -77,6 +55,18 @@ export default function PublicCandidateIntake({ token }: { token: string }) {
     return () => controller.abort();
   }, [intake, token]);
 
+  const visible = (key: FieldKey) => ["required", "optional"].includes(intake?.fields[key] ?? "hidden");
+  const uploadInput = (key: FieldKey) => {
+    const field = intakeFields.find((item) => item.key === key)!;
+    const required = intake?.fields[key] === "required";
+    const multi = "multi" in field;
+    return <label key={key}>
+      {field.label}{required ? " (required)" : ""}
+      {multi && <span className="candidate-upload-hint">You can choose up to 10 files.</span>}
+      <input name={key} type="file" accept={UPLOAD_ACCEPT} multiple={multi} required={required} />
+    </label>;
+  };
+
   const heading = intake
     ? intake.followUp ? `Send documents to ${intake.agency}` : `Apply to ${intake.agency}`
     : "Candidate application";
@@ -96,7 +86,7 @@ export default function PublicCandidateIntake({ token }: { token: string }) {
           setBusy(true);
           setError("");
           try {
-            const answers = await applicationAnswers(form);
+            const answers = await collectUploads(new FormData(form));
             if (signature) answers.signature = signature;
             await requestIntake(token, answers);
             setSubmitted(true);
@@ -109,8 +99,19 @@ export default function PublicCandidateIntake({ token }: { token: string }) {
         }}>
           {!intake.followUp && <p>Enter only the requested information. Keep Social Security and government ID numbers out of this form.</p>}
           {intakeFields.some((field) => "upload" in field && ["required", "optional"].includes(intake.fields[field.key] ?? "hidden")) &&
-            <p>Upload PDFs totaling 2 MB or less.</p>}
+            <p className="candidate-upload-rules">Upload PDF, JPG, or PNG files, up to 10 MB each and 30 MB in total.</p>}
           {intakeFields.map((field) => {
+            if ("upload" in field) {
+              if (field.key !== firstUploadKey) return null;
+              return uploadGroups.map((group) => {
+                const shown = group.keys.filter((key) => visible(key));
+                if (!shown.length) return null;
+                return <fieldset key={group.id} className="candidate-upload-group">
+                  <legend>{group.heading}</legend>
+                  {shown.map((key) => uploadInput(key))}
+                </fieldset>;
+              });
+            }
             const mode = intake.fields[field.key];
             if (!mode || mode === "hidden") return null;
             const required = mode === "required";
@@ -131,9 +132,7 @@ export default function PublicCandidateIntake({ token }: { token: string }) {
             </fieldset>;
             return <label key={field.key}>
               {field.label}{required ? " (required)" : ""}
-              {"upload" in field
-                ? <input name={field.key} type="file" accept="application/pdf,.pdf" required={required} />
-                : "multiline" in field
+              {"multiline" in field
                 ? <textarea name={field.key} required={required} maxLength={4000} rows={3} />
                 : <input name={field.key} type={"type" in field ? field.type : "text"} required={required}
                     maxLength={field.key === "email" ? 254 : 4000} />}
