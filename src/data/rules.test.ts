@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  RULE_BY_KEY,
   RULE_CATALOG,
   describePickupHours,
   overtimeFlagHours,
@@ -92,10 +93,12 @@ function seedRowsIn(sqlText: string): SeedRow[] {
 function row(partial: Partial<RuleValueRow> & Pick<RuleValueRow, "key" | "value">): RuleValueRow {
   return {
     id: partial.id ?? "rv-1",
+    seq: partial.seq ?? 0,
     agencyId: partial.agencyId ?? "agency-1",
     siteId: partial.siteId ?? null,
     key: partial.key,
     value: partial.value,
+    clearsValue: partial.clearsValue ?? false,
     lock: partial.lock ?? null,
     effectiveFrom: partial.effectiveFrom ?? "2026-09-01T00:00:00.000Z",
     reason: partial.reason ?? "test",
@@ -150,6 +153,107 @@ test("a setting resolves site, then agency, then the platform default", () => {
   assert.equal(
     resolveRule(rows, "overtime.weekly_limit_hours", { agencyId: "agency-1", at: new Date("2026-08-01T00:00:00.000Z") }).value,
     40,
+  );
+});
+
+test("a clear row returns a setting to the platform default", () => {
+  const key = "overtime.weekly_limit_hours";
+  const at = new Date("2026-09-20T00:00:00.000Z");
+  const rows = [
+    row({ key, value: 45, effectiveFrom: "2026-09-01T00:00:00.000Z" }),
+    row({
+      id: "rv-clear",
+      key,
+      value: null,
+      clearsValue: true,
+      effectiveFrom: "2026-09-10T00:00:00.000Z",
+      createdAt: "2026-09-10T00:00:00.000Z",
+    }),
+  ];
+  const resolved = resolveRule(rows, key, { agencyId: "agency-1", at });
+  assert.equal(resolved.value, 40);
+  assert.equal(resolved.source, "default");
+  // A value set after the clear wins again.
+  const after = [...rows, row({ id: "rv-again", key, value: 48, effectiveFrom: "2026-09-15T00:00:00.000Z", createdAt: "2026-09-15T00:00:00.000Z" })];
+  assert.equal(resolveRule(after, key, { agencyId: "agency-1", at }).value, 48);
+  // A site clear falls back to the agency value, not the platform default.
+  const siteRows = [
+    row({ key, value: 45, effectiveFrom: "2026-09-01T00:00:00.000Z" }),
+    row({ id: "rv-site-set", key, value: 48, siteId: "site-1", effectiveFrom: "2026-09-05T00:00:00.000Z", createdAt: "2026-09-05T00:00:00.000Z" }),
+    row({ id: "rv-site-clear", key, value: null, clearsValue: true, siteId: "site-1", effectiveFrom: "2026-09-10T00:00:00.000Z", createdAt: "2026-09-10T00:00:00.000Z" }),
+  ];
+  const siteResolved = resolveRule(siteRows, key, { agencyId: "agency-1", siteId: "site-1", at });
+  assert.equal(siteResolved.value, 45);
+  assert.equal(siteResolved.source, "agency");
+});
+
+test("resetting an override makes a later platform-default change effective", async () => {
+  const agencyId = "agency-reset-test";
+  const actor: LocalRulesActor = {
+    userId: "op",
+    fullName: "Olive Operator",
+    isOperator: true,
+    adminOfAgencyId: null,
+    memberOfAgencyIds: [agencyId],
+  };
+  let tick = Date.parse("2026-09-25T12:00:00.000Z");
+  const store = new LocalRulesStore(actor, () => new Date((tick += 60_000)));
+  const key = "overtime.weekly_limit_hours";
+  const effective = () => store.effectiveNow(agencyId).find((r) => r.key === key)!;
+
+  await store.setRule({ agencyId, key, value: 45, reason: "Agency contract allows 45" });
+  assert.equal(effective().value, 45);
+  assert.equal(effective().source, "agency");
+
+  // The reset writes a clear, never the default as a value.
+  await store.setRule({ agencyId, key, value: null, clearValue: true, reason: "Back to the platform default" });
+  const history = await store.history(agencyId);
+  const latest = history.filter((h) => h.key === key)[0];
+  assert.equal(latest.clearsValue, true);
+  assert.equal(latest.value, null);
+  assert.equal(effective().value, 40);
+  assert.equal(effective().source, "default");
+
+  // When Complyrer later changes the platform default, the agency follows it.
+  const definition = RULE_BY_KEY.get(key)!;
+  const original = definition.platformDefault;
+  try {
+    definition.platformDefault = 50;
+    assert.equal(effective().value, 50);
+    assert.equal(effective().source, "default");
+  } finally {
+    definition.platformDefault = original;
+  }
+  assert.equal(effective().value, 40);
+});
+
+test("a reset leaves the lock alone unless the same save changes it", async () => {
+  const agencyId = "agency-reset-lock-test";
+  const actor: LocalRulesActor = {
+    userId: "op",
+    fullName: "Olive Operator",
+    isOperator: true,
+    adminOfAgencyId: null,
+    memberOfAgencyIds: [agencyId],
+  };
+  let tick = Date.parse("2026-09-25T12:00:00.000Z");
+  const store = new LocalRulesStore(actor, () => new Date((tick += 60_000)));
+  const key = "overtime.weekly_limit_hours";
+  const effective = () => store.effectiveNow(agencyId).find((r) => r.key === key)!;
+
+  await store.setRule({ agencyId, key, value: 45, lock: "agency", reason: "Contract, agency may adjust" });
+  assert.equal(effective().lock, "agency");
+  await store.setRule({ agencyId, key, value: null, clearValue: true, reason: "Back to the platform default" });
+  assert.equal(effective().value, 40);
+  assert.equal(effective().lock, "agency", "the reset did not touch the lock");
+
+  await assert.rejects(
+    store.setRule({ agencyId, key, value: 45, clearValue: true, reason: "Both at once" }),
+    /can't also set a value/,
+  );
+  await assert.rejects(
+    store.setRule({ agencyId, key, value: null, reason: "Nothing at all" }),
+    /Nothing to change/,
   );
 });
 
