@@ -4,6 +4,7 @@ import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { PageHeading } from "../../components";
 import Disclosure from "../../components/Disclosure";
 import { SuggestionInput } from "../../components/SuggestionInput";
+import { TimeField } from "../../components/TimeField";
 import { useData } from "../../data/DataProvider";
 import {
   APPOINTMENT_TIMEZONES,
@@ -61,6 +62,9 @@ export default function AppointmentsPage({
     () => typeof window === "undefined" || !window.matchMedia?.("(max-width: 760px)").matches,
   );
   const [addingAppointment, setAddingAppointment] = useState(false);
+  // Bumped on every calendar day click so an open New appointment form
+  // takes the clicked day as its Date, even when it is the same day.
+  const [dayPickCount, setDayPickCount] = useState(0);
 
   const caseload = useMemo(
     () =>
@@ -73,18 +77,23 @@ export default function AppointmentsPage({
         : [],
     [workspace],
   );
-  const filtered = useMemo(
+  // Every filter except the From–To window. A picked calendar day is its
+  // own date window: a day outside From–To (a muted day, or any day of a
+  // later month) must still list and count its visits, not read empty.
+  const anyDate = useMemo(
     () =>
       filterCaseloadAppointments(caseload, {
         name: individualQuery || undefined,
-        from,
-        to,
         status,
         siteId: siteId || undefined,
         programName: programName || undefined,
         createdBy: createdBy || undefined,
       }),
-    [caseload, individualQuery, from, to, status, siteId, programName, createdBy],
+    [caseload, individualQuery, status, siteId, programName, createdBy],
+  );
+  const filtered = useMemo(
+    () => anyDate.filter((row) => row.startsOn >= from && row.startsOn <= to),
+    [anyDate, from, to],
   );
   const filtersActive = hasActiveCaseloadFilters(
     {
@@ -100,16 +109,16 @@ export default function AppointmentsPage({
   );
   const counts = useMemo(() => {
     const map = new Map<string, number>();
-    for (const row of filtered) {
+    for (const row of anyDate) {
       map.set(row.startsOn, (map.get(row.startsOn) ?? 0) + 1);
     }
     return map;
-  }, [filtered]);
+  }, [anyDate]);
 
   if (!session || !workspace || !canSeeAppointments(session.roleKey)) return null;
 
   const dayRows = selectedDay
-    ? filtered.filter((row) => row.startsOn === selectedDay)
+    ? anyDate.filter((row) => row.startsOn === selectedDay)
     : [...filtered].sort((a, b) => a.startsOn.localeCompare(b.startsOn));
   const cells = monthCells(month);
   const canComplete = canCompleteAppointments(session.roleKey);
@@ -363,8 +372,11 @@ export default function AppointmentsPage({
                 aria-label={`${formatAppointmentDate(cell.date)}, ${count} appointment${count === 1 ? "" : "s"}`}
                 aria-pressed={selected}
                 onClick={() => {
+                  // Apply the day: select it, and hand it to an open New
+                  // appointment form as its Date (closing the form here
+                  // used to discard the entry instead of applying the day).
                   setSelectedDay(cell.date!);
-                  setAddingAppointment(false);
+                  setDayPickCount((count) => count + 1);
                 }}
               >
                 <span>{Number(cell.date.slice(8))}</span>
@@ -409,6 +421,8 @@ export default function AppointmentsPage({
           <AddAppointmentForm
             individuals={individuals}
             defaultDate={selectedDay ?? today}
+            pickedDay={selectedDay}
+            dayPickCount={dayPickCount}
             onCancel={() => setAddingAppointment(false)}
             onSave={async (individualId, draft) => {
               await run(() =>
@@ -523,11 +537,17 @@ function DayAppointmentCard({
 function AddAppointmentForm({
   individuals,
   defaultDate,
+  pickedDay,
+  dayPickCount,
   onCancel,
   onSave,
 }: {
   individuals: { id: string; name: string }[];
   defaultDate: string;
+  /** The calendar's selected day; applied as the Date on each new pick. */
+  pickedDay: string | null;
+  /** Changes on every calendar day click. */
+  dayPickCount: number;
   onCancel: () => void;
   onSave: (individualId: string, draft: AppointmentDraft) => Promise<void>;
 }) {
@@ -542,6 +562,12 @@ function AddAppointmentForm({
     reason: "",
     visitAddress: "",
   });
+  // A calendar day clicked while this form is open becomes its Date.
+  const [appliedPick, setAppliedPick] = useState(dayPickCount);
+  if (appliedPick !== dayPickCount) {
+    setAppliedPick(dayPickCount);
+    if (pickedDay) setDraft((current) => ({ ...current, startsOn: pickedDay }));
+  }
   const [busy, setBusy] = useState(false);
   const zones = APPOINTMENT_TIMEZONES.includes(
     draft.timezone as (typeof APPOINTMENT_TIMEZONES)[number],
@@ -590,19 +616,19 @@ function AddAppointmentForm({
       </label>
       <label>
         Start
-        <input
-          type="time"
+        <TimeField
+          ariaLabel="Start time"
           value={draft.startTime}
-          onChange={(e) => setDraft({ ...draft, startTime: e.target.value })}
+          onChange={(next) => setDraft((current) => ({ ...current, startTime: next }))}
           required
         />
       </label>
       <label>
         End
-        <input
-          type="time"
+        <TimeField
+          ariaLabel="End time"
           value={draft.endTime}
-          onChange={(e) => setDraft({ ...draft, endTime: e.target.value })}
+          onChange={(next) => setDraft((current) => ({ ...current, endTime: next }))}
           required
         />
       </label>

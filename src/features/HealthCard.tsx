@@ -10,6 +10,7 @@ import {
   type AppointmentDraft,
 } from "../data/appointments";
 import { centralTodayIso } from "../data/menuRecords";
+import { TimeField } from "../components/TimeField";
 import type { ConsultationForm } from "../data/consultationForms";
 import type { Allergy, AllergiesStamp, IndividualProfile } from "../data/planStack";
 import {
@@ -395,19 +396,19 @@ function AppointmentForm({
       </label>
       <label>
         Start
-        <input
-          type="time"
+        <TimeField
+          ariaLabel="Start time"
           value={draft.startTime}
-          onChange={(e) => setDraft({ ...draft, startTime: e.target.value })}
+          onChange={(next) => setDraft((current) => ({ ...current, startTime: next }))}
           required
         />
       </label>
       <label>
         End
-        <input
-          type="time"
+        <TimeField
+          ariaLabel="End time"
           value={draft.endTime}
-          onChange={(e) => setDraft({ ...draft, endTime: e.target.value })}
+          onChange={(next) => setDraft((current) => ({ ...current, endTime: next }))}
           required
         />
       </label>
