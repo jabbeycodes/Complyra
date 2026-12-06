@@ -1,3 +1,4 @@
+import TrainingTemplateSettings from "./features/training/TrainingTemplateSettings";
 import AgencyIdentitySettings from "./features/settings/AgencyIdentityFields";
 import PublicConsentSigning from "./features/consents/PublicConsentSigning";
 import { centralTodayIso } from "./data/menuRecords";
@@ -2685,6 +2686,7 @@ function WorkspaceApp() {
                     compliance: (
                       <>
                         <MonthlyDueSettings onSaved={notify} />
+                        <TrainingTemplateSettings onSaved={notify} />
                         <SettingsDiscoverySection session={session} area="compliance" onOpen={openSettingsTarget} />
                     {canExportAudit && (
                       <div className="settings-row">

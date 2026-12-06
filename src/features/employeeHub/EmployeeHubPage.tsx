@@ -13,6 +13,7 @@
 import { downloadBlob } from "../../data/openFile";
 import { useEffect, useMemo, useState } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import InHomeTrainingHubTab from "../training/InHomeTrainingHubTab";
 import {
   ArrowLeftRight,
   CalendarCheck,
@@ -29,6 +30,7 @@ import {
   FileText,
   FolderCheck,
   FolderOpen,
+  GraduationCap,
   Lock,
   MonitorSmartphone,
   Pencil,
@@ -449,6 +451,7 @@ const EMPLOYEE_TABS: TabDef[] = [
   { id: "timeclock", label: "Time Clock", icon: Clock },
   { id: "timecard", label: "My Timecard", icon: FileText },
   { id: "compliance", label: "My Compliance", icon: ShieldCheck },
+  { id: "in-home-training", label: "In-Home Training", icon: GraduationCap },
   { id: "binder", label: "New Hire Binder", icon: FolderCheck },
   { id: "points", label: "Points", icon: ClipboardList },
   { id: "performance", label: "Performance", icon: Star },
@@ -821,6 +824,14 @@ export function EmployeeHubShell({
           <MyTimecardTab session={session} store={store} onChanged={refresh} />
         </TabsPanel>
         <TabsPanel value="compliance"><MyComplianceTab session={session} store={store} /></TabsPanel>
+        <TabsPanel value="in-home-training">
+          {tab === "in-home-training" && (
+            <InHomeTrainingHubTab
+              staff={staffList}
+              showTeam={can("hub.view_team") || session.roleKey === "hr"}
+            />
+          )}
+        </TabsPanel>
         <TabsPanel value="binder">
           <BinderTab
             key={binderFocusId ?? "self"}

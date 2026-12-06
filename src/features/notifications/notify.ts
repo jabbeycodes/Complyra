@@ -28,6 +28,10 @@ export type NotificationType =
   | "training.assigned"
   | "training.due_soon"
   | "training.overdue"
+  | "training.submitted"
+  | "training.returned"
+  | "training.approved"
+  | "training.reopened"
   | "certificate.expiring"
   | "certificate.expired"
   | "med.low_stock"
@@ -89,6 +93,10 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "training.assigned",
   "training.due_soon",
   "training.overdue",
+  "training.submitted",
+  "training.returned",
+  "training.approved",
+  "training.reopened",
   "certificate.expiring",
   "certificate.expired",
   "med.low_stock",
@@ -313,6 +321,10 @@ export const NOTIFICATION_META: Record<
   "training.assigned": { status: "pending", label: "Training assigned" },
   "training.due_soon": { status: "expiring", label: "Training due soon" },
   "training.overdue": { status: "late", label: "Training overdue" },
+  "training.submitted": { status: "pending", label: "Training checklist to review" },
+  "training.returned": { status: "late", label: "Training checklist returned" },
+  "training.approved": { status: "compliant", label: "Training checklist approved" },
+  "training.reopened": { status: "pending", label: "New training items assigned" },
   "certificate.expiring": { status: "expiring", label: "Certificate expiring" },
   "certificate.expired": { status: "expired", label: "Certificate expired" },
   "med.low_stock": { status: "expiring", label: "Medication low stock" },

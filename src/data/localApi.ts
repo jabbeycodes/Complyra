@@ -272,6 +272,13 @@ import type {
   TrainingRequirementView,
   TrainingSignoff,
   TrainingTopic,
+  RecordTrainingSessionInput,
+  ReturnTrainingSheetInput,
+  SaveTrainingTemplateInput,
+  TrainingSession,
+  TrainingSheetRecord,
+  TrainingSheetReturn,
+  TrainingTemplateSettings,
   UpdateCertificateInput,
   UploadCertificateFileInput,
   UploadDocumentInput,
@@ -418,8 +425,22 @@ import {
   lineStatusWithSignoff,
   resolveRequirementStatus,
   sumHours,
+  trainingHourRulesFrom,
+  trainingDueOnFrom,
   validateTrainingLineInput,
 } from "../features/training/gate";
+import {
+  buildSheetSnapshot,
+  buildTrainingProfile,
+  snapshotHash,
+  summarizeSheet,
+  validateSessionInput,
+} from "../features/training/inHomeSheet";
+import {
+  builtInTemplate,
+  normalizeTemplateInput,
+  renderTemplateTitle,
+} from "../features/training/inHomeTemplate";
 import {
   allLinesInitialed,
   applyDailyMedDrop,
@@ -434,6 +455,7 @@ import {
   canRequestTrainingCorrection,
   canSeeMeds,
   canSignTrainingAsHm,
+  canReviewTrainingSheet,
   mergeTrainingLines,
   toMedicationView,
   todayIso,
@@ -1339,6 +1361,27 @@ export interface ComplyraApi {
     signatureName: string;
     signatureMark?: string;
   }): Promise<void>;
+  // ===== IN-HOME TRAINING & SITE READINESS API =====
+  /** The agency's current in-home checklist template (version 0 = built-in). */
+  getTrainingTemplate(): Promise<TrainingTemplateSettings>;
+  /** Every saved template version, newest first (history is never rewritten). */
+  listTrainingTemplateVersions(): Promise<TrainingTemplateSettings[]>;
+  /** Administrators save a new template version; signed sheets keep theirs. */
+  saveTrainingTemplate(input: SaveTrainingTemplateInput): Promise<TrainingTemplateSettings>;
+  /** Log a dated training session (staff for themselves; managers for anyone). */
+  recordTrainingSession(input: RecordTrainingSessionInput): Promise<TrainingSession>;
+  /** Void a session logged in error (kept for audit, no longer counted). */
+  voidTrainingSession(sessionId: string, reason: string): Promise<void>;
+  /**
+   * House Manager (or PM/admin) returns a submitted sheet for correction:
+   * clears the staff signature, reopens the flagged lines, notifies the staff member.
+   */
+  returnTrainingSheet(input: ReturnTrainingSheetInput): Promise<void>;
+  /**
+   * Freeze an approved sheet into an append-only record (idempotent: one
+   * record per approval). Returns null while the sheet is not approved.
+   */
+  finalizeTrainingSheet(userId: string, siteId: string): Promise<TrainingSheetRecord | null>;
   // ===== LIFEPATH-P3 API (delegation forms) =====
   /** Create a new RN delegation of a specified nursing task (one form per individual per task). */
   createDelegation(input: {
@@ -9784,6 +9827,10 @@ export class LocalApi implements ComplyraApi {
     trainingCountersignatures: TrainingCountersignature[];
     trainingLegacyLineSignoffs: Record<string, LegacyLineSignoffInput & { initialedAt: string }>;
     trainingLegacyChecklistMarks: Record<string, { staffMark?: string; hmMark?: string }>;
+    trainingSessions: TrainingSession[];
+    trainingSheetReturns: TrainingSheetReturn[];
+    trainingSheetRecords: TrainingSheetRecord[];
+    trainingTemplateVersions: TrainingTemplateSettings[];
   } {
     const db = this.store.db as unknown as {
       trainingRequirements?: TrainingRequirement[];
@@ -9791,19 +9838,106 @@ export class LocalApi implements ComplyraApi {
       trainingCountersignatures?: TrainingCountersignature[];
       trainingLegacyLineSignoffs?: Record<string, LegacyLineSignoffInput & { initialedAt: string }>;
       trainingLegacyChecklistMarks?: Record<string, { staffMark?: string; hmMark?: string }>;
+      trainingSessions?: TrainingSession[];
+      trainingSheetReturns?: TrainingSheetReturn[];
+      trainingSheetRecords?: TrainingSheetRecord[];
+      trainingTemplateVersions?: TrainingTemplateSettings[];
     };
     db.trainingRequirements ??= [];
     db.trainingSignoffs ??= [];
     db.trainingCountersignatures ??= [];
     db.trainingLegacyLineSignoffs ??= {};
     db.trainingLegacyChecklistMarks ??= {};
-    return db as {
-      trainingRequirements: TrainingRequirement[];
-      trainingSignoffs: TrainingSignoff[];
-      trainingCountersignatures: TrainingCountersignature[];
-      trainingLegacyLineSignoffs: Record<string, LegacyLineSignoffInput & { initialedAt: string }>;
-      trainingLegacyChecklistMarks: Record<string, { staffMark?: string; hmMark?: string }>;
-    };
+    db.trainingSessions ??= [];
+    db.trainingSheetReturns ??= [];
+    db.trainingSheetRecords ??= [];
+    db.trainingTemplateVersions ??= [];
+    return db as ReturnType<LocalApi["p2Collections"]>;
+  }
+
+  /** The agency's current checklist template (built-in when none saved). */
+  private p2Template(agencyId: string): TrainingTemplateSettings {
+    const versions = this.p2Collections().trainingTemplateVersions.filter(
+      (row) => row.agencyId === agencyId,
+    );
+    return versions.sort((a, b) => b.version - a.version)[0] ?? builtInTemplate(agencyId);
+  }
+
+  /** The agency's in-ratio hour minimums (rule store; defaults 20 / 8). */
+  private p2ChecklistDueOn(agencyId: string): string {
+    const rules = new LocalRulesStore({
+      userId: "training",
+      fullName: "Training",
+      isOperator: false,
+      adminOfAgencyId: null,
+      memberOfAgencyIds: [agencyId],
+    });
+    return trainingDueOnFrom(rules.effectiveNow(agencyId), todayIso());
+  }
+
+  private p2HourRules(agencyId: string) {
+    const rules = new LocalRulesStore({
+      userId: "training",
+      fullName: "Training",
+      isOperator: false,
+      adminOfAgencyId: null,
+      memberOfAgencyIds: [agencyId],
+    });
+    return trainingHourRulesFrom(rules.effectiveNow(agencyId));
+  }
+
+  /**
+   * A countersignature row on (user, site) is cleared when new lines land on
+   * the sheet: the new lines must be acknowledged and the sheet signed
+   * again. An approved sheet's frozen record stays. Mirrors the hosted
+   * training_lines_reopen_sheet trigger.
+   */
+  private p2ReopenSheetForNewLines(
+    agencyId: string,
+    userId: string,
+    siteId: string,
+    actor: SessionUser | null,
+  ) {
+    const coll = this.p2Collections();
+    const index = coll.trainingCountersignatures.findIndex(
+      (row) => row.agencyId === agencyId && row.userId === userId && row.siteId === siteId,
+    );
+    if (index < 0) return;
+    const [removed] = coll.trainingCountersignatures.splice(index, 1);
+    const sigColl = this.sigCollections();
+    sigColl.signatureEvents = sigColl.signatureEvents.filter(
+      (row) =>
+        !(
+          row.agencyId === agencyId &&
+          row.documentType === "training_checklist" &&
+          row.documentId === trainingChecklistDocId(userId, siteId) &&
+          (row.fieldName === "staff_sign" || row.fieldName === "hm_countersign")
+        ),
+    );
+    if (removed.hmSignedAt) {
+      this.pushRecognitionNotification({
+        agencyId,
+        userId,
+        roleKey: null,
+        type: "training.reopened",
+        title: "New in-home training assigned",
+        body: "New training items were added to your approved checklist. Acknowledge them and sign again.",
+        deepLink: "/training",
+        entityType: "training_sheet",
+        entityId: removed.id,
+        dedupeKey: `training.reopened:${removed.id}`,
+      });
+      if (actor) {
+        log(
+          this.store,
+          actor,
+          "training.sheet_reopened",
+          `${ownerName(this.store, userId)}'s approved training sheet reopened for newly assigned lines; the approved record is kept`,
+          "training_sheet",
+          removed.id,
+        );
+      }
+    }
   }
 
   /** Internal generator — no permission check; callers gate access. */
@@ -9821,6 +9955,10 @@ export class LocalApi implements ComplyraApi {
     const coll = this.p2Collections();
     const now = new Date().toISOString();
     const created: TrainingRequirement[] = [];
+    const template = this.p2Template(input.agencyId);
+    const individualName = input.individualId
+      ? (this.store.db.individuals.find((row) => row.id === input.individualId)?.fullName ?? null)
+      : null;
     for (const topicId of input.topicIds) {
       if (!TRAINING_TOPIC_BY_ID[topicId]) continue;
       const duplicate = coll.trainingRequirements.some(
@@ -9845,9 +9983,19 @@ export class LocalApi implements ComplyraApi {
         status: "pending",
         dueOn: input.dueOn ?? null,
         createdAt: now,
+        titleSnapshot: renderTemplateTitle(TRAINING_TOPIC_BY_ID[topicId], template, individualName),
+        templateVersion: template.version,
       };
       coll.trainingRequirements.push(row);
       created.push(row);
+    }
+    if (created.length > 0 && input.siteId) {
+      this.p2ReopenSheetForNewLines(
+        input.agencyId,
+        input.userId,
+        input.siteId,
+        currentSession(this.store) ?? null,
+      );
     }
     return created;
   }
@@ -9938,6 +10086,8 @@ export class LocalApi implements ComplyraApi {
     const individualId = input.individualId ?? null;
     let created: TrainingRequirement[];
     if (input.source === "checklist" && !input.topicIds) {
+      // The agency's completion window sets the due date unless one was given.
+      input = { ...input, dueOn: input.dueOn ?? this.p2ChecklistDueOn(session.agencyId) };
       // Sections 1–5 once per staff per site; section 6 once per staff per individual.
       created = this.p2GenerateTraining({
         agencyId: session.agencyId,
@@ -10036,7 +10186,7 @@ export class LocalApi implements ComplyraApi {
     const signoff = this.p2SignoffFor(requirement.id);
     return {
       ...requirement,
-      topicTitle: renderTopicTitle(topic, individual?.fullName),
+      topicTitle: requirement.titleSnapshot ?? renderTopicTitle(topic, individual?.fullName),
       section: topic?.section ?? 5,
       perIndividual: topic?.perIndividual ?? false,
       individualName: individual?.fullName ?? null,
@@ -10069,9 +10219,6 @@ export class LocalApi implements ComplyraApi {
       (row) => row.agencyId === session.agencyId && row.userId === userId,
     );
     const siteIds = [...new Set(requirements.map((row) => row.siteId).filter(Boolean))] as string[];
-    const siteNames = siteIds.map(
-      (siteId) => this.store.db.sites.find((row) => row.id === siteId)?.name ?? "Unknown site",
-    );
     const individualIds = [
       ...new Set(requirements.map((row) => row.individualId).filter(Boolean)),
     ] as string[];
@@ -10079,64 +10226,32 @@ export class LocalApi implements ComplyraApi {
       .map((id) => this.store.db.individuals.find((row) => row.id === id))
       .filter((row): row is IndividualRecord => Boolean(row))
       .map((row) => ({ id: row.id, fullName: row.fullName }));
-    const signoffs = requirements
-      .map((row) => row.signoff)
-      .filter((row): row is TrainingSignoff => Boolean(row));
-    const { hoursTotal, hoursWithHm } = sumHours(
-      signoffs.map((row) => ({
-        hoursTotal: row.hoursTotal,
-        hoursWithHm: row.hoursWithHm,
-        na: row.na,
-      })),
+    const mine = <T extends { agencyId: string; userId: string }>(rows: T[]) =>
+      rows.filter((row) => row.agencyId === session.agencyId && row.userId === userId);
+    const sessions = mine(coll.trainingSessions);
+    const sheetSiteIds = new Set([
+      ...siteIds,
+      ...countersignatures.map((row) => row.siteId),
+      ...sessions.map((row) => row.siteId),
+    ]);
+    const siteNameById = new Map(
+      [...sheetSiteIds].map((id) => [
+        id,
+        this.store.db.sites.find((row) => row.id === id)?.name ?? "Unknown site",
+      ]),
     );
-    let complete = 0;
-    let pending = 0;
-    let overdue = 0;
-    let waived = 0;
-    for (const row of requirements) {
-      if (row.resolvedStatus === "complete") complete += 1;
-      else if (row.resolvedStatus === "waived_na") waived += 1;
-      else if (row.resolvedStatus === "overdue") overdue += 1;
-      else pending += 1;
-    }
-    const required = complete + pending + overdue;
-    // Countersignature is per site: the gate needs every assigned site countersigned.
-    let staffCountersigned = siteIds.length > 0;
-    let hmCountersigned = siteIds.length > 0;
-    for (const siteId of siteIds) {
-      const counter = countersignatures.find((row) => row.siteId === siteId);
-      if (!counter?.staffSignedAt) staffCountersigned = false;
-      if (!counter?.hmSignedAt) hmCountersigned = false;
-    }
-    const gate = evaluateInRatioGate({
-      signoffs: signoffs.map((row) => ({
-        hoursTotal: row.hoursTotal,
-        hoursWithHm: row.hoursWithHm,
-        na: row.na,
-      })),
-      requiredTotal: required,
-      completeCount: complete,
-      pendingCount: pending,
-      overdueCount: overdue,
-      staffCountersigned,
-      hmCountersigned,
-    });
-    const reasons = [...gate.reasons];
-    if (requirements.length === 0) reasons.unshift("No training assigned yet");
-    return {
+    return buildTrainingProfile({
       userId,
       fullName: profile.fullName,
-      siteNames,
-      individualNames,
       requirements,
       countersignatures,
-      hoursTotal: gate.hoursTotal,
-      hoursWithHm: gate.hoursWithHm,
-      counts: { required, complete, pending, overdue, waived },
-      clearedForInRatio: gate.cleared && requirements.length > 0,
-      gateReasons: reasons,
-      certificates: [],
-    };
+      siteNameById,
+      individualNames,
+      sessions,
+      returns: mine(coll.trainingSheetReturns),
+      records: mine(coll.trainingSheetRecords),
+      hourRules: this.p2HourRules(session.agencyId),
+    });
   }
 
   async listStaffNeedingClearance(siteId?: string): Promise<StaffClearanceRow[]> {
@@ -10289,12 +10404,14 @@ export class LocalApi implements ComplyraApi {
 
   async waiveRequirementLine(requirementId: string, reason: string): Promise<void> {
     const session = assertSession(this.store);
-    assertCan(session, "hr.view_staff");
     const coll = this.p2Collections();
     const requirement = coll.trainingRequirements.find(
       (row) => row.id === requirementId && row.agencyId === session.agencyId,
     );
     if (!requirement) throw new Error("Training line not found.");
+    // The staff member may mark their own line N/A with a reason — the House
+    // Manager reviews every N/A before countersigning (and can return it).
+    if (session.userId !== requirement.userId) assertCan(session, "hr.view_staff");
     this.assertTrainingUnlocked(requirement);
     await this.assertDocumentUnlocked(
       "training_checklist",
@@ -10444,6 +10561,20 @@ export class LocalApi implements ComplyraApi {
       counter.staffSignedAt = now;
       counter.staffSignatureName = name;
       counter.staffSignatureMark = input.signatureMark ?? null;
+      const template = this.p2Template(session.agencyId);
+      counter.acknowledgmentText = template.acknowledgmentText;
+      counter.templateVersion = template.version;
+      for (const open of coll.trainingSheetReturns) {
+        if (
+          open.agencyId === session.agencyId &&
+          open.userId === input.userId &&
+          open.siteId === input.siteId &&
+          !open.resolvedAt
+        ) {
+          open.resolvedAt = now;
+        }
+      }
+      this.p2NotifySubmitted(session, counter, site.name);
     } else {
       if (!canSignTrainingAsHm(session.roleKey)) {
         throw new Error("Only a house manager can counter-sign training.");
@@ -10462,6 +10593,18 @@ export class LocalApi implements ComplyraApi {
       counter.hmSignedAt = now;
       counter.hmSignatureName = name;
       counter.hmSignatureMark = input.signatureMark ?? null;
+      this.pushRecognitionNotification({
+        agencyId: session.agencyId,
+        userId: input.userId,
+        roleKey: null,
+        type: "training.approved",
+        title: "In-home training approved",
+        body: `Your ${site.name} training checklist was countersigned by ${name}.`,
+        deepLink: "/training",
+        entityType: "training_sheet",
+        entityId: counter.id,
+        dedupeKey: `training.approved:${counter.id}:${now}`,
+      });
     }
     log(
       this.store,
@@ -10471,7 +10614,330 @@ export class LocalApi implements ComplyraApi {
       "training_requirement",
       counter.id,
     );
+    if (input.role === "hm") await this.p2FinalizeRecord(session, input.userId, input.siteId);
     await persistMeta(this.store);
+  }
+
+  /** Tell the home's House Manager(s) a sheet is waiting; PMs when there is none. */
+  private p2NotifySubmitted(
+    session: SessionUser,
+    counter: TrainingCountersignature,
+    siteName: string,
+  ) {
+    const staffName = ownerName(this.store, counter.userId);
+    const hms = this.store.db.memberships.filter(
+      (row) =>
+        row.agencyId === session.agencyId &&
+        row.siteId === counter.siteId &&
+        row.roleKey === "house_manager" &&
+        row.userId !== counter.userId,
+    );
+    const body = `${staffName} signed and submitted the in-home checklist for ${siteName}. Verify hours, then countersign or return it.`;
+    const base = {
+      agencyId: session.agencyId,
+      type: "training.submitted",
+      title: "Training checklist ready for your review",
+      body,
+      deepLink: "/training",
+      entityType: "training_sheet",
+      entityId: counter.id,
+    };
+    if (hms.length === 0) {
+      this.pushRecognitionNotification({
+        ...base,
+        userId: null,
+        roleKey: "program_manager",
+        dedupeKey: `training.submitted:${counter.id}:pm:${counter.staffSignedAt}`,
+      });
+      return;
+    }
+    for (const hm of hms) {
+      this.pushRecognitionNotification({
+        ...base,
+        userId: hm.userId,
+        roleKey: null,
+        dedupeKey: `training.submitted:${counter.id}:${hm.userId}:${counter.staffSignedAt}`,
+      });
+    }
+  }
+
+  /** Write the frozen record of an approval (idempotent per approval). */
+  private async p2FinalizeRecord(
+    session: SessionUser,
+    userId: string,
+    siteId: string,
+  ): Promise<TrainingSheetRecord | null> {
+    const coll = this.p2Collections();
+    const counter = coll.trainingCountersignatures.find(
+      (row) => row.agencyId === session.agencyId && row.userId === userId && row.siteId === siteId,
+    );
+    if (!counter?.hmSignedAt) return null;
+    const existing = coll.trainingSheetRecords.find(
+      (row) =>
+        row.agencyId === session.agencyId &&
+        row.userId === userId &&
+        row.siteId === siteId &&
+        row.approvedAt === counter.hmSignedAt,
+    );
+    if (existing) return existing;
+    const profile = await this.getStaffTrainingProfile(userId);
+    const siteName = this.store.db.sites.find((row) => row.id === siteId)?.name ?? "Program site";
+    const sheet = summarizeSheet(profile, siteId, siteName, centralTodayIso());
+    const acknowledgedAt: Record<string, string> = {};
+    for (const event of this.sigCollections().signatureEvents) {
+      if (
+        event.agencyId === session.agencyId &&
+        event.documentType === "training_checklist" &&
+        event.documentId === trainingChecklistDocId(userId, siteId)
+      ) {
+        const match = /^line:(.+):v(\d+)$/.exec(event.fieldName);
+        if (match) acknowledgedAt[match[1]] = event.signedAt;
+      }
+    }
+    const template = this.p2Template(session.agencyId);
+    const snapshot = buildSheetSnapshot({
+      sheet,
+      agencyName: session.agencyName ?? "Agency",
+      templateVersion: counter.templateVersion ?? template.version,
+      acknowledgmentText: counter.acknowledgmentText ?? template.acknowledgmentText,
+      acknowledgedAt,
+    });
+    const version =
+      coll.trainingSheetRecords.filter(
+        (row) => row.agencyId === session.agencyId && row.userId === userId && row.siteId === siteId,
+      ).length + 1;
+    const record: TrainingSheetRecord = {
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      userId,
+      siteId,
+      version,
+      snapshot,
+      contentHash: await snapshotHash(snapshot),
+      approvedByUserId: session.userId,
+      approvedAt: counter.hmSignedAt,
+    };
+    coll.trainingSheetRecords.push(record);
+    log(
+      this.store,
+      session,
+      "training.sheet_recorded",
+      `Approved training record v${version} preserved for ${ownerName(this.store, userId)} at ${siteName}`,
+      "training_sheet",
+      record.id,
+    );
+    return record;
+  }
+
+  // ===== IN-HOME TRAINING & SITE READINESS IMPL =====
+  async getTrainingTemplate(): Promise<TrainingTemplateSettings> {
+    const session = assertSession(this.store);
+    return this.p2Template(session.agencyId);
+  }
+
+  async listTrainingTemplateVersions(): Promise<TrainingTemplateSettings[]> {
+    const session = assertSession(this.store);
+    return this.p2Collections()
+      .trainingTemplateVersions.filter((row) => row.agencyId === session.agencyId)
+      .sort((a, b) => b.version - a.version);
+  }
+
+  async saveTrainingTemplate(input: SaveTrainingTemplateInput): Promise<TrainingTemplateSettings> {
+    const session = assertSession(this.store);
+    if (!["administrator", "compliance_admin"].includes(session.roleKey)) {
+      throw new Error("Only an agency administrator can change the training checklist template.");
+    }
+    const clean = normalizeTemplateInput(input);
+    const current = this.p2Template(session.agencyId);
+    const saved: TrainingTemplateSettings = {
+      agencyId: session.agencyId,
+      version: current.version + 1,
+      ...clean,
+      savedByName: session.fullName,
+      savedAt: new Date().toISOString(),
+    };
+    this.p2Collections().trainingTemplateVersions.push(saved);
+    log(
+      this.store,
+      session,
+      "training.template_saved",
+      `In-home training checklist template saved as version ${saved.version}`,
+      "training_template",
+    );
+    await persistMeta(this.store);
+    return saved;
+  }
+
+  async recordTrainingSession(input: RecordTrainingSessionInput): Promise<TrainingSession> {
+    const session = assertSession(this.store);
+    if (session.userId !== input.userId) assertCan(session, "hr.view_staff");
+    const site = this.store.db.sites.find(
+      (row) => row.id === input.siteId && row.agencyId === session.agencyId,
+    );
+    if (!site) throw new Error("Site not found.");
+    validateSessionInput(input, centralTodayIso());
+    const counter = this.p2Collections().trainingCountersignatures.find(
+      (row) =>
+        row.agencyId === session.agencyId &&
+        row.userId === input.userId &&
+        row.siteId === input.siteId,
+    );
+    if (counter?.hmSignedAt) throw new Error(LOCKED_TRAINING_SHEET_MESSAGE);
+    const trainerName = this.p2TrainerName(session, input.trainerUserId);
+    const row: TrainingSession = {
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      userId: input.userId,
+      siteId: input.siteId,
+      sessionDate: input.sessionDate,
+      hours: input.hours,
+      hoursWithHm: input.hoursWithHm,
+      trainerUserId: input.trainerUserId,
+      trainerName,
+      sessionType: input.sessionType,
+      notes: input.notes?.trim() || null,
+      recordedByUserId: session.userId,
+      createdAt: new Date().toISOString(),
+      voidedAt: null,
+      voidReason: null,
+    };
+    this.p2Collections().trainingSessions.push(row);
+    log(
+      this.store,
+      session,
+      "training.session_logged",
+      `${input.hours}h ${input.sessionType} session with ${trainerName} logged for ${ownerName(this.store, input.userId)} at ${site.name}`,
+      "training_session",
+      row.id,
+    );
+    await persistMeta(this.store);
+    return row;
+  }
+
+  async voidTrainingSession(sessionId: string, reason: string): Promise<void> {
+    const session = assertSession(this.store);
+    const row = this.p2Collections().trainingSessions.find(
+      (item) => item.id === sessionId && item.agencyId === session.agencyId,
+    );
+    if (!row) throw new Error("Training session not found.");
+    if (row.recordedByUserId !== session.userId && !canEditTrainingLine(session.roleKey)) {
+      throw new Error("Only the person who logged a session, a House Manager, PM or administrator can void it.");
+    }
+    if (row.voidedAt) throw new Error("This training session is already voided.");
+    const counter = this.p2Collections().trainingCountersignatures.find(
+      (item) =>
+        item.agencyId === session.agencyId && item.userId === row.userId && item.siteId === row.siteId,
+    );
+    if (counter?.hmSignedAt) throw new Error(LOCKED_TRAINING_SHEET_MESSAGE);
+    const trimmed = reason.trim();
+    if (!trimmed) throw new Error("Write why this session is being voided.");
+    row.voidedAt = new Date().toISOString();
+    row.voidReason = trimmed;
+    log(
+      this.store,
+      session,
+      "training.session_voided",
+      `Training session on ${row.sessionDate} voided for ${ownerName(this.store, row.userId)}: ${trimmed}`,
+      "training_session",
+      row.id,
+    );
+    await persistMeta(this.store);
+  }
+
+  async returnTrainingSheet(input: ReturnTrainingSheetInput): Promise<void> {
+    const session = assertSession(this.store);
+    if (!canReviewTrainingSheet(session.roleKey)) {
+      throw new Error("Only a House Manager, PM or administrator can return a training sheet.");
+    }
+    if (session.userId === input.userId) throw new Error("You can't review your own training sheet.");
+    const coll = this.p2Collections();
+    const counter = coll.trainingCountersignatures.find(
+      (row) =>
+        row.agencyId === session.agencyId &&
+        row.userId === input.userId &&
+        row.siteId === input.siteId,
+    );
+    if (!counter?.staffSignedAt) throw new Error("This training sheet has not been submitted.");
+    if (counter.hmSignedAt) {
+      throw new Error("This sheet is already approved — request a correction instead.");
+    }
+    const reason = input.reason.trim();
+    if (!reason) throw new Error("Write what needs to be corrected.");
+    const sheetLineIds = new Set(
+      coll.trainingRequirements
+        .filter(
+          (row) =>
+            row.agencyId === session.agencyId &&
+            row.userId === input.userId &&
+            row.siteId === input.siteId,
+        )
+        .map((row) => row.id),
+    );
+    const flagged = (input.requirementIds ?? []).filter((id) => sheetLineIds.has(id));
+    const sigColl = this.sigCollections();
+    sigColl.signatureEvents = sigColl.signatureEvents.filter(
+      (row) =>
+        !(
+          row.agencyId === session.agencyId &&
+          row.documentType === "training_checklist" &&
+          row.documentId === trainingChecklistDocId(input.userId, input.siteId) &&
+          (row.fieldName === "staff_sign" || row.fieldName === "hm_countersign")
+        ),
+    );
+    counter.staffSignedAt = null;
+    counter.staffSignatureName = null;
+    counter.staffSignatureMark = null;
+    counter.acknowledgmentText = null;
+    counter.templateVersion = null;
+    coll.trainingSignoffs = coll.trainingSignoffs.filter(
+      (row) => !flagged.includes(row.requirementId),
+    );
+    for (const row of coll.trainingRequirements) {
+      if (flagged.includes(row.id)) row.status = "pending";
+    }
+    const record: TrainingSheetReturn = {
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      userId: input.userId,
+      siteId: input.siteId,
+      reason,
+      requirementIds: flagged,
+      returnedByUserId: session.userId,
+      returnedByName: session.fullName,
+      returnedAt: new Date().toISOString(),
+      resolvedAt: null,
+    };
+    coll.trainingSheetReturns.push(record);
+    const siteName = this.store.db.sites.find((row) => row.id === input.siteId)?.name ?? "in-home";
+    this.pushRecognitionNotification({
+      agencyId: session.agencyId,
+      userId: input.userId,
+      roleKey: null,
+      type: "training.returned",
+      title: "Training checklist returned for correction",
+      body: `${session.fullName} returned your ${siteName} checklist: ${reason.slice(0, 200)}`,
+      deepLink: "/training",
+      entityType: "training_sheet",
+      entityId: record.id,
+      dedupeKey: `training.returned:${record.id}`,
+    });
+    log(
+      this.store,
+      session,
+      "training.sheet_returned",
+      `${ownerName(this.store, input.userId)}'s training sheet returned for correction (${flagged.length} lines flagged): ${reason}`,
+      "training_sheet",
+      record.id,
+    );
+    await persistMeta(this.store);
+  }
+
+  async finalizeTrainingSheet(userId: string, siteId: string): Promise<TrainingSheetRecord | null> {
+    const session = assertSession(this.store);
+    if (!canReviewTrainingSheet(session.roleKey)) return null;
+    const record = await this.p2FinalizeRecord(session, userId, siteId);
+    await persistMeta(this.store);
+    return record;
   }
   // ===== LIFEPATH-P3 IMPL (delegation forms) =====
 

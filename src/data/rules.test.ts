@@ -57,6 +57,7 @@ const laterRuleMigrations = [
   "20261203150000_points_ledger.sql",
   "20261203170000_readiness_evidence.sql",
   "20261204120000_individual_photos.sql",
+  "20261206150000_in_home_training_readiness.sql",
 ].map((name) =>
   readFileSync(join(migrationDir, name), "utf8"),
 );

@@ -318,6 +318,16 @@ export interface TrainingTopic {
   source: TrainingTopicSourceKind;
   /** Display set name, e.g. "In-home training checklist", "G-tube competency template". */
   setName: string;
+  /**
+   * Agency policy this item cites (e.g. "call_in"). The agency's own policy
+   * number comes from its checklist template — never from code.
+   */
+  policyKey?: string;
+  /**
+   * Wording lines were signed under before templates were configurable. Lines
+   * without a title snapshot keep reading this so their seals stay valid.
+   */
+  legacyTitle?: string;
 }
 export type TrainingRequirementSource = "checklist" | "plan_version" | "corrective" | "delegation";
 export type TrainingRequirementStatus =
@@ -343,6 +353,16 @@ export interface TrainingRequirement {
   status: TrainingRequirementStatus;
   dueOn: string | null;
   createdAt: string;
+  /**
+   * The line's wording as the agency's checklist template rendered it when the
+   * line was assigned (policy references included). Frozen so later template
+   * edits never rewrite — or break the seal of — a line already assigned or
+   * signed. Null on lines assigned before templates were configurable; those
+   * read the built-in wording they were signed under.
+   */
+  titleSnapshot?: string | null;
+  /** Agency checklist template version the line was assigned under (0 = built-in). */
+  templateVersion?: number | null;
 }
 export interface TrainingSignoff {
   id: string;
@@ -391,6 +411,10 @@ export interface TrainingCountersignature {
   hmSignatureName: string | null;
   hmSignatureMark: string | null;
   hmSignedAt: string | null;
+  /** Acknowledgment statement the staff member signed (frozen at signing). */
+  acknowledgmentText?: string | null;
+  /** Checklist template version in force when the staff member signed. */
+  templateVersion?: number | null;
 }
 /** Full per-line sign-off payload for a training requirement line. */
 export interface RequirementLineSignoffInput {
@@ -456,6 +480,156 @@ export interface StaffTrainingProfile {
   gateReasons: string[];
   /** Extension point for Phase 4 (certificate tracking). */
   certificates: never[];
+  /** Logged training sessions (dates, duration, trainer, type). */
+  sessions?: TrainingSession[];
+  /** House-manager returns for correction (open and resolved). */
+  returns?: TrainingSheetReturn[];
+  /** Frozen, approved copies of each signed sheet (audit evidence). */
+  records?: TrainingSheetRecord[];
+  /** The minimums this profile was judged against (agency rules). */
+  hourRules?: TrainingHourRules;
+}
+
+// ===== IN-HOME TRAINING & SITE READINESS =====
+export type TrainingSessionType =
+  | "orientation"
+  | "shadowing"
+  | "hands-on"
+  | "classroom"
+  | "video"
+  | "reading";
+/**
+ * One dated training session on a staff member's in-home sheet. Session hours
+ * count toward the in-ratio minimums alongside any hours recorded on lines.
+ */
+export interface TrainingSession {
+  id: string;
+  agencyId: string;
+  userId: string;
+  siteId: string;
+  sessionDate: string;
+  hours: number;
+  /** Hours of this session delivered by the house manager. */
+  hoursWithHm: number;
+  trainerUserId: string;
+  trainerName: string;
+  sessionType: TrainingSessionType;
+  notes: string | null;
+  recordedByUserId: string;
+  createdAt: string;
+  /** Voided sessions stay for audit but no longer count. */
+  voidedAt: string | null;
+  voidReason: string | null;
+}
+export interface RecordTrainingSessionInput {
+  userId: string;
+  siteId: string;
+  sessionDate: string;
+  hours: number;
+  hoursWithHm: number;
+  trainerUserId: string;
+  sessionType: TrainingSessionType;
+  notes?: string;
+}
+/** A house manager sent a submitted sheet back for correction. */
+export interface TrainingSheetReturn {
+  id: string;
+  agencyId: string;
+  userId: string;
+  siteId: string;
+  reason: string;
+  /** Lines the reviewer flagged; their sign-offs were cleared to redo. */
+  requirementIds: string[];
+  returnedByUserId: string;
+  returnedByName: string;
+  returnedAt: string;
+  /** Set when the staff member re-signs and re-submits. */
+  resolvedAt: string | null;
+}
+export interface ReturnTrainingSheetInput {
+  userId: string;
+  siteId: string;
+  reason: string;
+  requirementIds?: string[];
+}
+/** One line inside a frozen sheet record. */
+export interface TrainingSheetRecordLine {
+  requirementId: string;
+  topicId: string;
+  section: TrainingSectionNumber;
+  title: string;
+  individualId: string | null;
+  individualName: string | null;
+  initials: string | null;
+  acknowledgedAt: string | null;
+  signedOn: string | null;
+  na: boolean;
+  naReason: string | null;
+  naByStaff: boolean;
+  trainerName: string | null;
+  hours: number;
+}
+/** Frozen copy of an approved in-home sheet. Append-only; never edited. */
+export interface TrainingSheetSnapshot {
+  agencyName: string;
+  staffName: string;
+  siteName: string;
+  individuals: { id: string; fullName: string }[];
+  templateVersion: number;
+  acknowledgmentText: string;
+  hourRuleText: string;
+  firstTrainingDate: string | null;
+  lastTrainingDate: string | null;
+  hoursTotal: number;
+  hoursWithHm: number;
+  lines: TrainingSheetRecordLine[];
+  sessions: Pick<
+    TrainingSession,
+    "sessionDate" | "hours" | "hoursWithHm" | "trainerName" | "sessionType" | "notes"
+  >[];
+  staffSignatureName: string | null;
+  staffSignedAt: string | null;
+  hmSignatureName: string | null;
+  hmSignedAt: string | null;
+}
+export interface TrainingSheetRecord {
+  id: string;
+  agencyId: string;
+  userId: string;
+  siteId: string;
+  /** 1 for the first approval; a correction and re-approval adds version 2, … */
+  version: number;
+  snapshot: TrainingSheetSnapshot;
+  /** SHA-256 of the canonical snapshot JSON (tamper evidence). */
+  contentHash: string;
+  approvedByUserId: string;
+  approvedAt: string;
+}
+/** Agency minimums before in-ratio work (rule store; defaults 20 / 8). */
+export interface TrainingHourRules {
+  minHours: number;
+  minHmHours: number;
+}
+/**
+ * Agency-configured wording of the in-home checklist. Versions are
+ * append-only: lines and signatures keep the version they were made under.
+ */
+export interface TrainingTemplateSettings {
+  agencyId: string;
+  /** 0 = Complyrer's built-in template (nothing saved yet). */
+  version: number;
+  /** Policy key -> the agency's own reference, e.g. call_in -> "HR-110". */
+  policyRefs: Record<string, string>;
+  /** topicId -> the agency's own wording for that item. */
+  itemWording: Record<string, string>;
+  acknowledgmentText: string;
+  savedByName: string | null;
+  savedAt: string | null;
+}
+export interface SaveTrainingTemplateInput {
+  policyRefs: Record<string, string>;
+  itemWording: Record<string, string>;
+  acknowledgmentText: string;
 }
 export interface StaffClearanceRow {
   userId: string;
