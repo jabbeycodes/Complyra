@@ -17,6 +17,7 @@
  */
 
 export type NotificationType =
+  | "password_reset"
   | "consent.packet_signed"
   | "consent.packet_outstanding"
   | "consent.missing"
@@ -81,6 +82,7 @@ export type NotificationType =
   | "hr.open_shift_denied";
 
 export const NOTIFICATION_TYPES: NotificationType[] = [
+  "password_reset",
   "consent.packet_signed", "consent.packet_outstanding", "consent.missing", "consent.expiring",
   "care.review_overdue", "screening.due_soon", "screening.overdue",
   "training.assigned",
@@ -301,6 +303,7 @@ export const NOTIFICATION_META: Record<
   NotificationType,
   { status: NotificationStatus; label: string }
 > = {
+  "password_reset": { status: "pending", label: "Password reset" },
   "consent.packet_signed": {status:"compliant",label:"Consent packet filed"},
   "consent.packet_outstanding": {status:"missing",label:"Outstanding consent packet"},
   "consent.missing": { status: "missing", label: "Consent needs attention" },

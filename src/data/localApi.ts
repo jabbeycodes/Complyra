@@ -210,7 +210,7 @@ import {
   type PersonalSpendingEntryView,
   type PersonalSpendingMonthClose,
 } from "./personalSpending";
-import { generateTempPassword } from "./agencyCode";
+import { canResetStaffPassword, passwordResetLink, validRecoveryPassword } from "./passwordRecovery";
 import { assignedSiteIds, canAccessSite, isAgencyWideViewer } from "./dashboard";
 import { trainingRosterEntries } from "./trainingRosterScope";
 import type { ReadinessRecord, ReadinessSources } from "./readinessEvidence";
@@ -751,7 +751,11 @@ export interface ComplyraApi {
     expiresOn?: string | null,
   ): Promise<void>;
   updateAgencyRole(roleKey: string, permissions: PermissionMap): Promise<void>;
-  resetMemberPassword(userId: string): Promise<{ tempPassword: string }>;
+  resetMemberPassword(userId: string, reason: string, confirmed: boolean): Promise<{ link: string }>;
+  listStaffPasswordResets(userId: string): Promise<{ detail: string; createdAt: string }[]>;
+  requestPasswordRecovery(input: Pick<LoginInput, "agencyCode" | "username">): Promise<void>;
+  redeemPasswordRecovery(token: string, password: string): Promise<string>;
+  watchSessionLoss?(onLoss: () => void): () => void;
   listPendingAgencies(): Promise<PendingAgency[]>;
   /** Operator only: every agency, any status (for the Rules console). */
   listAgencies(): Promise<PendingAgency[]>;
@@ -4855,7 +4859,7 @@ export class LocalApi implements ComplyraApi {
     if (!agency || !profile || !credential) {
       throw new Error(LOGIN_FAILED_MESSAGE);
     }
-    if (credential.password !== input.password) {
+    if (!credential.password || credential.password !== input.password) {
       throw new Error(LOGIN_FAILED_MESSAGE);
     }
     const membership = this.store.db.memberships.find(
@@ -5261,29 +5265,72 @@ export class LocalApi implements ComplyraApi {
     await persistMeta(this.store);
   }
 
-  async resetMemberPassword(userId: string) {
+  async resetMemberPassword(userId: string, reason: string, confirmed: boolean) {
     const session = assertSession(this.store);
-    assertCan(session, "members.reset_password");
+    if (!canResetStaffPassword(session.roleKey) || session.mustChangePassword) {
+      throw new Error("You do not have permission to reset passwords.");
+    }
+    if (!confirmed || !reason.trim() || reason.trim().length > 1000 || userId === session.userId) {
+      throw new Error("Confirm the reset and enter a reason.");
+    }
     const membership = this.store.db.memberships.find(
       (row) => row.userId === userId && row.agencyId === session.agencyId,
     );
-    if (!membership) throw new Error("Staff member not found.");
     const profile = this.store.db.profiles.find((row) => row.id === userId);
     const credential = this.store.db.credentials.find((row) => row.userId === userId);
-    if (!profile || !credential) throw new Error("Staff member not found.");
-    const tempPassword = generateTempPassword();
-    credential.password = tempPassword;
+    if (!membership || !profile || profile.homeAgencyId !== session.agencyId || !credential) {
+      throw new Error("Staff member not found.");
+    }
+    if (!canResetStaffPassword(session.roleKey, membership.roleKey) ||
+        (profile.platformAdmin && (!session.platformAdmin || session.roleKey !== "administrator"))) {
+      throw new Error("You cannot reset that staff member’s password.");
+    }
+    const token = Array.from(crypto.getRandomValues(new Uint8Array(32)),
+      (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+    credential.password = "";
+    credential.reset = {
+      hash: Array.from(new Uint8Array(hash)).join(","),
+      expiresAt: Date.now() + 60 * 60_000,
+      requestedBy: session.fullName,
+    };
     profile.mustChangePassword = true;
-    log(
-      this.store,
-      session,
-      "member.password_reset",
-      `Temporary password issued for ${profile.fullName}`,
-      "profile",
-      userId,
-    );
+    log(this.store, session, "member.password_reset",
+      `${session.fullName} requested a password reset. Reason: ${reason.trim()}`, "profile", userId);
     await persistMeta(this.store);
-    return { tempPassword };
+    return { link: passwordResetLink(token) };
+  }
+
+  async listStaffPasswordResets(userId: string) {
+    const session = assertSession(this.store);
+    if (!canResetStaffPassword(session.roleKey)) return [];
+    return this.store.db.audit.filter((row) => row.agencyId === session.agencyId &&
+      row.action === "member.password_reset" && row.targetId === userId);
+  }
+
+  async requestPasswordRecovery(_input: Pick<LoginInput, "agencyCode" | "username">) {
+    // The browser-only demo has no verified contacts or email service.
+  }
+
+  async redeemPasswordRecovery(token: string, password: string) {
+    await hydrate();
+    if (!/^[0-9a-f]{64}$/.test(token) || !validRecoveryPassword(password)) {
+      throw new Error("Check the link and choose a password between 8 characters and 72 bytes.");
+    }
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+    const hash = Array.from(new Uint8Array(digest)).join(",");
+    const credential = this.store.db.credentials.find((row) => row.reset?.hash === hash);
+    const profile = this.store.db.profiles.find((row) => row.id === credential?.userId);
+    if (!credential?.reset || credential.reset.expiresAt <= Date.now() || !profile || profile.deletedAt) {
+      throw new Error("This link is invalid, expired, or already used.");
+    }
+    const { requestedBy } = credential.reset;
+    delete credential.reset;
+    credential.password = password;
+    profile.mustChangePassword = false;
+    if (this.store.sessionUserId === credential.userId) this.store.sessionUserId = null;
+    await persistMeta(this.store);
+    return requestedBy;
   }
 
   async listAgencies(): Promise<PendingAgency[]> {

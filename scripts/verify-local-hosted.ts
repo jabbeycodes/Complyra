@@ -120,7 +120,7 @@ const intake = await client.rpc('candidate_intake_manage', {
 });
 assert.ifError(intake.error);
 const candidate = await anonymous.rpc('candidate_intake_public', { p_token: intake.data.token, p_answers: {
-  name: 'Fictional applicant', email: 'employee@example.invalid', resume: Buffer.from('%PDF-1.4\n').toString('base64'),
+  name: 'Fictional applicant', email: 'employee@example.test', resume: Buffer.from('%PDF-1.4\n').toString('base64'),
 } });
 assert.ifError(candidate.error);
 assert.equal(candidate.data.submitted, true);
@@ -170,6 +170,151 @@ const onboarding = await anonymous.rpc('my_employee_onboarding', { p_agency: emp
 assert.ifError(onboarding.error);
 assert.equal(onboarding.data.status, 'partial');
 assert.ok(onboarding.data.pending.length > 0);
+const employeeRecovery = await service.rpc('issue_self_password_recovery', {
+  p_code: employee.agencyCode, p_username: employeeUsername, p_ip: '192.0.2.13',
+});
+assert.ifError(employeeRecovery.error);
+assert.equal(employeeRecovery.data?.[0]?.email, 'employee@example.test',
+  'Activated staff recover through their onboarding contact, not the synthetic Auth address');
 await anonymous.auth.signOut();
 await client.auth.signOut();
 console.log('PASS hosted candidate submission, hire, recurring assignment, one-use activation and employee onboarding status');
+// Disposable accounts exercise the actual Edge Function, GoTrue and database
+// together. Keep fixture names generic and keep credentials out of output.
+const recoveryFixtures = await Promise.all(
+  (['program_manager', 'hr', 'dsp'] as const).map(async (roleKey) => {
+    const username = `reset.${roleKey.replaceAll('_', '')}.${suffix}`;
+    const email = `${username}@example.invalid`;
+    const label = { program_manager: 'PM user', hr: 'HR user', dsp: 'DSP user' }[roleKey];
+    const { data: account, error } = await service.auth.admin.createUser({
+      email, password: 'RecoveryPrevious!12', email_confirm: true,
+      user_metadata: { username, full_name: label, home_agency_id: session.agencyId },
+    });
+    assert.ifError(error);
+    const id = account.user!.id;
+    const membership = await service.from('memberships').insert({
+      user_id: id, agency_id: session.agencyId, role: roleKey === 'program_manager' ? 'manager' : roleKey,
+      role_key: roleKey, site_id: roleKey === 'dsp' ? site.id : null,
+    });
+    assert.ifError(membership.error);
+    const authClient = createClient(config.API_URL, config.ANON_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const initialLogin = { agencyCode: 'EVERGREEN-MO', username, password: 'RecoveryPrevious!12' };
+    const fixtureApi = new HostedApi(authClient);
+    await fixtureApi.signIn(initialLogin);
+    return { id, authClient, fixtureApi, initialLogin };
+  }),
+);
+const [pm, hr, dsp] = recoveryFixtures;
+for (const id of [dsp.id, session.userId]) {
+  const denied = await pm.authClient.functions.invoke('reset-member-password', {
+    body: { userId: id, reason: 'Authorization verification', confirmed: true },
+  });
+  assert.equal(denied.error?.context?.status, 403, 'PM direct API calls are forbidden');
+  assert.match((await denied.error.context.json()).error, /permission/i);
+}
+await assert.rejects(
+  () => hr.fixtureApi.resetMemberPassword(session.userId, 'Protected account', true),
+  /cannot reset/i,
+);
+await assert.rejects(() => hr.fixtureApi.resetMemberPassword(dsp.id, '\t \n', true), /reason/i);
+const priorSession = (await dsp.authClient.auth.getSession()).data.session!;
+const revokedBrowser = createClient(config.API_URL, config.ANON_KEY, {
+  accessToken: async () => priorSession.access_token,
+});
+let stopWatching: (() => void) | undefined;
+const sessionLost = new Promise<void>((resolve) => {
+  stopWatching = dsp.fixtureApi.watchSessionLoss(resolve);
+});
+let firstReset: { link: string };
+try {
+  firstReset = await hr.fixtureApi.resetMemberPassword(dsp.id, 'Staff requested assistance', true);
+  assert.deepEqual(Object.keys(firstReset), ['link']);
+  const hrHistory = await hr.fixtureApi.listStaffPasswordResets(dsp.id);
+  assert.match(hrHistory[0].detail, /HR user.*Staff requested assistance/);
+  const invalidated = await revokedBrowser.from('profiles').select('id').eq('id', dsp.id);
+  assert.equal(invalidated.status, 401, 'A revoked bearer cannot read record data');
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([sessionLost, new Promise<never>((_, reject) => {
+      timeout = setTimeout(() => reject(new Error('The active browser did not detect session loss.')), 12000);
+    })]);
+  } finally {
+    clearTimeout(timeout);
+  }
+  const refreshClient = createClient(config.API_URL, config.ANON_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  assert.ok((await refreshClient.auth.refreshSession({ refresh_token: priorSession.refresh_token })).error);
+} finally {
+  stopWatching?.();
+}
+await assert.rejects(() => dsp.fixtureApi.signIn(dsp.initialLogin));
+await api.signIn({ agencyCode: 'EVERGREEN-MO', username: usernames[0], password: 'Evergreen!demo1' });
+const secondReset = await api.resetMemberPassword(dsp.id, 'Replace the previous link', true);
+assert.deepEqual(Object.keys(secondReset), ['link']);
+const tokenFrom = (link: string) => new URL(link).hash.split('/').at(-1)!;
+await assert.rejects(
+  () => dsp.fixtureApi.redeemPasswordRecovery(tokenFrom(firstReset.link), 'RecoveryChosen!12'),
+  /invalid|expired/,
+);
+const results = await Promise.allSettled([
+  dsp.fixtureApi.redeemPasswordRecovery(tokenFrom(secondReset.link), 'RecoveryChosen!12'),
+  dsp.fixtureApi.redeemPasswordRecovery(tokenFrom(secondReset.link), 'RecoveryChosen!12'),
+]);
+assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
+assert.equal(results.filter((result) => result.status === 'rejected').length, 1);
+await assert.rejects(() => dsp.fixtureApi.signIn(dsp.initialLogin));
+const recovered = await dsp.fixtureApi.signIn({ ...dsp.initialLogin, password: 'RecoveryChosen!12' });
+assert.equal(recovered.userId, dsp.id);
+assert.equal(recovered.mustChangePassword, false);
+assert.equal((await revokedBrowser.from('profiles').select('id').eq('id', dsp.id)).status, 401);
+const { data: auditRow, error: auditError } = await service.from('audit_events')
+  .select('actor_id, target_id, created_at, metadata')
+  .eq('action', 'member.password_reset').eq('target_id', dsp.id).eq('actor_id', hr.id).single();
+assert.ifError(auditError);
+assert.ok(auditRow?.created_at);
+assert.equal(auditRow.metadata.reason, 'Staff requested assistance');
+assert.equal(auditRow.metadata.actor_name, 'HR user');
+const { data: notice } = await dsp.authClient.from('notifications').select('body')
+  .eq('type', 'password_reset').eq('user_id', dsp.id);
+assert.ok(notice?.some((entry) => entry.body.includes('HR user')));
+const requestRecovery = (username: string) => fetch(`${config.API_URL}/functions/v1/password-recovery`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', apikey: config.ANON_KEY },
+  body: JSON.stringify({ agencyCode: 'EVERGREEN-MO', username }),
+});
+const [known, unknown] = await Promise.all([requestRecovery(dsp.initialLogin.username), requestRecovery('unknown.user')]);
+assert.equal(known.status, 202);
+assert.equal(known.status, unknown.status);
+assert.equal(await known.text(), await unknown.text());
+console.log('PASS hosted password reset authorization, link redemption, audit, notice, and session invalidation');
+
+// Exercise self-service issuance using a verified fixture contact. Calling the
+// service-only issuer tests the token without sending mail off the local stack.
+const recoveryUsername = `reset.self.${suffix}`;
+const recoveryEmail = `${recoveryUsername}@example.test`;
+const { data: selfAccount, error: selfError } = await service.auth.admin.createUser({
+  email: recoveryEmail, email_confirm: true, password: 'SelfPrevious!12',
+  user_metadata: { username: recoveryUsername, full_name: 'Recovery user', home_agency_id: session.agencyId },
+});
+assert.ifError(selfError);
+const selfId = selfAccount.user!.id;
+assert.ifError((await service.from('memberships').insert({
+  user_id: selfId, agency_id: session.agencyId, role: 'dsp', role_key: 'dsp', site_id: site.id,
+})).error);
+const selfLogin = { agencyCode: 'EVERGREEN-MO', username: recoveryUsername, password: 'SelfPrevious!12' };
+const self = new HostedApi(createClient(config.API_URL, config.ANON_KEY, {
+  auth: { persistSession: false, autoRefreshToken: false },
+}));
+const recoveryInput = { p_code: 'EVERGREEN-MO', p_username: recoveryUsername, p_ip: '192.0.2.12' };
+const selfLink = await service.rpc('issue_self_password_recovery', recoveryInput);
+assert.ifError(selfLink.error);
+assert.equal(selfLink.data?.[0]?.email, recoveryEmail);
+assert.equal((await service.rpc('issue_self_password_recovery', recoveryInput)).data?.length, 0);
+await self.signIn(selfLogin);
+assert.equal(await self.redeemPasswordRecovery(selfLink.data[0].token, 'SelfChosen!12'), 'You');
+await assert.rejects(() => self.signIn(selfLogin));
+assert.equal((await self.signIn({ ...selfLogin, password: 'SelfChosen!12' })).userId, selfId);
+console.log('PASS hosted recovery uses the verified account contact and preserves access until link redemption');

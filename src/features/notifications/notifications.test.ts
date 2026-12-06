@@ -60,10 +60,11 @@ function row(partial: Partial<NotificationRow>): NotificationRow {
 }
 
 test("all notification types are known contract types", () => {
-  assert.equal(NOTIFICATION_TYPES.length, 62);
+  assert.equal(NOTIFICATION_TYPES.length, 63);
   for (const t of NOTIFICATION_TYPES) {
     assert.ok(isNotificationType(t), t);
   }
+  assert.equal(metaForType("password_reset").label, "Password reset");
   assert.ok(!isNotificationType("invoice.paid"));
   assert.ok(!isNotificationType(""));
 });

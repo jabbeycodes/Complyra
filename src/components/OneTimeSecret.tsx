@@ -22,9 +22,11 @@ const MASK = "••••••••••";
 export default function OneTimeSecret({
   value,
   onDone,
+  hiddenLabel = "Password hidden",
 }: {
   value: string;
   onDone?: () => void;
+  hiddenLabel?: string;
 }) {
   const [revealed, setRevealed] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -49,7 +51,7 @@ export default function OneTimeSecret({
           <span className="onetime-secret-mask" aria-hidden="true">
             {MASK}
           </span>
-          <span className="sr-only">Password hidden</span>
+          <span className="sr-only">{hiddenLabel}</span>
         </>
       )}
       <span className="onetime-secret-actions">

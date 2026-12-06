@@ -393,3 +393,6 @@ verify_jwt = false
 
 [functions.candidate-branding]
 verify_jwt = false
+
+[functions.password-recovery]
+verify_jwt = false

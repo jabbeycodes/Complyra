@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { accountLink, sendAccountLinkEmail } from "../_shared/account-link.ts";
 
 const headers = {
   "Access-Control-Allow-Origin": "*",
@@ -15,27 +16,12 @@ function json(body: unknown, status = 200) {
 }
 
 async function sendActivationEmail(email: string, token: string, username: string, agencyCode: string): Promise<boolean> {
-  const key = Deno.env.get("RESEND_API_KEY");
-  const from = Deno.env.get("ACTIVATION_EMAIL_FROM");
   const origin = Deno.env.get("ACTIVATION_APP_URL");
-  if (!key || !from || !origin) return false;
-  try {
-    const target = new URL(origin);
-    if (target.protocol !== "https:" || target.username || target.password) return false;
-    target.hash = `/employee-activate/${token}`;
-    const response = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      signal: AbortSignal.timeout(8000),
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        from, to: [email], subject: "Activate your ComplyRer employee account",
-        text: `Your employer has invited you to ComplyRer. Open this link within three days to choose your password:\n\n${target.href}\n\nProvider code: ${agencyCode}\nUsername: ${username}`,
-      }),
-    });
-    return response.ok;
-  } catch {
-    return false;
-  }
+  if (!origin) return false;
+  const target = accountLink(origin, "employee-activate", token);
+  if (!target) return false;
+  return sendAccountLinkEmail(email, "Activate your ComplyRer employee account",
+    `Your employer has invited you to ComplyRer. Open this link within three days to choose your password:\n\n${target}\n\nProvider code: ${agencyCode}\nUsername: ${username}`);
 }
 
 Deno.serve(async (request) => {

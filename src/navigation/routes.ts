@@ -95,7 +95,7 @@ function decode(value: string): string | null {
  * router must never rewrite or redirect them.
  */
 export function isStandaloneHash(hash: string): boolean {
-  return /^#?\/(clock\/k|consent-sign|candidate-intake|employee-activate)\//.test(hash);
+  return /^#?\/(clock\/k|consent-sign|candidate-intake|employee-activate|set-password)\//.test(hash);
 }
 
 /** Parse a location hash into a route, or null when it is not a route. */
