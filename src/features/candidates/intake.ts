@@ -19,10 +19,11 @@ export const intakeFields = [
   { key: "cpi_certificate", label: "CPI certificate", upload: true },
   { key: "pbs_certificate", label: "PBS certificate", upload: true },
   { key: "additional_documents", label: "Additional supporting documents", upload: true, multi: true },
-  { key: "identity_document", label: "Government identification", upload: true, postHire: true },
-  { key: "social_security_document", label: "Social Security documentation", upload: true, postHire: true },
-  { key: "drivers_license", label: "Driver’s license", upload: true, postHire: true },
-  { key: "i9_list_a", label: "Passport or other List A document", upload: true, postHire: true },
+  { key: "i9_documents", label: "Form I-9 documents", postHire: true },
+  { key: "identity_document", label: "List B document (photo identity)", upload: true, postHire: true },
+  { key: "social_security_document", label: "List C document", upload: true, postHire: true },
+  { key: "drivers_license", label: "Driver’s license (only for roles that drive)", upload: true, postHire: true },
+  { key: "i9_list_a", label: "List A document", upload: true, postHire: true },
   { key: "other_document", label: "Other agency-required document", upload: true, postHire: true },
   { key: "consent", label: "Agency consent" },
   { key: "declaration", label: "I certify that the information I provided is accurate." },
@@ -53,6 +54,29 @@ export function isUploadField(key: string) {
   return intakeFields.some((field) => field.key === key && "upload" in field);
 }
 
+/**
+ * Form I-9 is one employee-choice step (8 U.S.C. 1324b: an employer may not
+ * say which acceptable documents a person presents). The employee picks one
+ * List A document, or one List B plus one List C document; these keys are the
+ * upload slots for that choice and are never requested one by one.
+ */
+export const I9_UPLOAD_KEYS = ["i9_list_a", "identity_document", "social_security_document"] as const satisfies readonly FieldKey[];
+export type I9Choice = "list_a" | "list_b_c";
+export const i9ChoiceLabels: Record<I9Choice, string> = {
+  list_a: "One List A document",
+  list_b_c: "One List B document and one List C document",
+};
+export const I9_CHOICE_COPY = "Federal law lets you choose which acceptable documents to present. Choose one: (a) one List A document (for example, a U.S. Passport or Permanent Resident Card), or (b) one List B document (photo identity, for example a driver’s license or state ID) AND one List C document (for example, a Social Security card or birth certificate). We cannot ask for specific documents.";
+export const I9_MISSING_MESSAGE = "Provide either one List A document, or one List B and one List C document.";
+
+/** Documents HR may request after the application: application uploads always, plus the post-hire set once hired. */
+export const POST_HIRE_REQUESTABLE = ["i9_documents", "drivers_license", "other_document"] as const satisfies readonly FieldKey[];
+export function requestableDocuments(hiredWithCertificates: boolean) {
+  return intakeFields.filter((field) => "postHire" in field
+    ? hiredWithCertificates && (POST_HIRE_REQUESTABLE as readonly string[]).includes(field.key)
+    : "upload" in field);
+}
+
 /** Upload headings shared by the public form and the HR review panel. */
 export const uploadGroups = [
   { id: "application", heading: "Application documents", keys: ["resume", "education_certificate"] },
@@ -69,22 +93,28 @@ export const uploadGroups = [
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const MAX_SUBMISSION_BYTES = 30 * 1024 * 1024;
 export const MAX_ADDITIONAL_FILES = 10;
-export const UPLOAD_ACCEPT = "application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png";
+export const UPLOAD_ACCEPT = "application/pdf,image/jpeg,image/png,image/heic,.pdf,.jpg,.jpeg,.png,.heic";
+export const UPLOAD_RULES = "Upload PDF, JPG, PNG, or HEIC files, up to 10 MB each, 30 MB in total.";
 export const uploadMessages = {
   fileSize: "Keep each file at 10 MB or less.",
   totalSize: "Uploads total 30 MB or less.",
-  fileType: "Upload documents as PDF, JPG, or PNG files.",
+  fileType: UPLOAD_RULES,
   fileCount: "Attach between 1 and 10 additional documents.",
 } as const;
 
-export type UploadType = "application/pdf" | "image/jpeg" | "image/png";
+export type UploadType = "application/pdf" | "image/jpeg" | "image/png" | "image/heic";
 
-/** Content type from the file's first bytes, or null when it is not a PDF, JPEG or PNG. */
+const HEIC_BRANDS = ["heic", "heix", "hevc", "mif1", "msf1"];
+const ascii = (bytes: Uint8Array, from: number, to: number) => String.fromCharCode(...bytes.subarray(from, to));
+
+/** Content type from the file's first bytes, or null when it is not a PDF, JPEG, PNG or HEIC. */
 export function detectUploadType(bytes: Uint8Array): UploadType | null {
   const starts = (signature: number[]) => signature.every((byte, index) => bytes[index] === byte);
   if (starts([0x25, 0x50, 0x44, 0x46, 0x2d])) return "application/pdf";
   if (starts([0xff, 0xd8, 0xff])) return "image/jpeg";
   if (starts([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "image/png";
+  // HEIC: an ISO BMFF "ftyp" box at bytes 4-8 with a HEIF brand at bytes 8-12.
+  if (bytes.length >= 12 && ascii(bytes, 4, 8) === "ftyp" && HEIC_BRANDS.includes(ascii(bytes, 8, 12))) return "image/heic";
   return null;
 }
 
@@ -117,7 +147,7 @@ export function checkUploadSizes(files: readonly { size: number }[]) {
   if (total > MAX_SUBMISSION_BYTES) throw new Error(uploadMessages.totalSize);
 }
 
-/** Reads a file, confirms it is a PDF, JPEG or PNG by its bytes, and base64-encodes it. */
+/** Reads a file, confirms it is a PDF, JPEG, PNG or HEIC by its bytes, and base64-encodes it. */
 export async function readUpload(file: UploadFile) {
   if (file.size > MAX_FILE_BYTES) throw new Error(uploadMessages.fileSize);
   const bytes = new Uint8Array(await file.arrayBuffer());

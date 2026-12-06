@@ -18,7 +18,7 @@
   min-width: 0;
 }
 
-.candidate-intake input:not([type="checkbox"]),
+.candidate-intake input:not([type="checkbox"]):not([type="radio"]),
 .candidate-intake textarea,
 .candidate-intake select {
   width: 100%;
@@ -311,6 +311,62 @@
   height: 70vh;
   border: 1px solid var(--color-line);
   border-radius: var(--radius-chip);
+}
+
+/* Form I-9 choice (public follow-up form). */
+.candidate-intake fieldset.candidate-i9 {
+  background: var(--color-sheet-soft);
+}
+
+.candidate-i9 [role="radiogroup"] {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.candidate-i9 .candidate-intake-check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: var(--tap-min);
+}
+
+.candidate-preview-note {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-chip);
+  background: var(--color-sheet-soft);
+  color: var(--color-ink-2);
+}
+
+/* Preview watermark: who is looking at whose document, and when. */
+.candidate-preview-frame {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-chip);
+}
+
+.candidate-preview-frame img {
+  display: block;
+  margin-inline: auto;
+}
+
+.candidate-watermark {
+  position: absolute;
+  inset: -25%;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: space-around;
+  justify-content: space-around;
+  gap: 3rem 2rem;
+  transform: rotate(-24deg);
+  opacity: 0.16;
+  color: var(--color-ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

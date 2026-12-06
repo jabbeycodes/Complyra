@@ -1,7 +1,7 @@
 import InviteMemberForm, { InviteCreatedView, type CreatedInvitation } from "../InviteMemberForm";
 import { CertificateForm } from "../certificates/CertificateManager";
 import EmployeeOnboardingPanel, { onboardingLabels, type OnboardingSummary } from "./EmployeeOnboardingPanel";
-import DocumentPreviewDialog, { type LoadedDocument } from "./DocumentPreviewDialog";
+import DocumentPreviewDialog, { watermarkText, type LoadedDocument } from "./DocumentPreviewDialog";
 import { activationUrl } from "./activation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -15,11 +15,11 @@ import { hasPermission } from "../../data/permissions";
 import type { HrStore } from "../../data/hrStore";
 import type { SessionUser } from "../../data/types";
 import {
-  base64ToBytes, fieldLabel, intakeFields, type Answers, type FieldMode, type FieldSettings, type FieldKey,
+  base64ToBytes, fieldLabel, intakeFields, requestableDocuments, type Answers, type FieldMode, type FieldSettings, type FieldKey,
 } from "./intake";
 import {
   autoFilePlan, documentCategories, fileExtension, filingStatus, filingStatusLabels, filingTarget,
-  filterCandidateRows, missingRequirements, sensitiveDocumentKeys, type FilingStatus,
+  filterCandidateRows, i9ChoiceSummary, missingRequirements, sensitiveDocumentKeys, type FilingStatus, type FilingTarget,
 } from "./documents";
 import "./candidateIntake.css";
 
@@ -72,7 +72,7 @@ type Detail = {
   upload_meta?: UploadMeta | null;
 };
 type FilingRecord = { binderItemsWithFiles: Set<string>; certificateNames: string[] };
-type Preview = { rowId: string; key: FieldKey; index?: number; title: string };
+type Preview = { rowId: string; key: FieldKey; index?: number; title: string; watermark: string };
 
 export function canManageCandidateIntake(session: SessionUser) {
   return isSupabaseConfigured() && ["hr", "administrator"].includes(session.roleKey)
@@ -127,7 +127,9 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [employeeId, setEmployeeId] = useState<string | null>(null);
   const [invitation, setInvitation] = useState<CreatedInvitation | null>(null);
-  const [certificate, setCertificate] = useState<{ employee: Employee; file: File } | null>(null);
+  const [certificate, setCertificate] = useState<{
+    employee: Employee; file: File; target: Extract<FilingTarget, { kind: "certificate" }>;
+  } | null>(null);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<Status | "all">("all");
   const [requestOpen, setRequestOpen] = useState(false);
@@ -166,9 +168,12 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
     return () => { live = false; };
   }, [request, loadRecordedEmployees]);
 
-  /** One stored document through the gated, audit-logged download action. */
-  async function loadDocument(rowId: string, key: FieldKey, index?: number): Promise<LoadedDocument> {
-    const data = await request("download", rowId, { key });
+  /**
+   * One stored document through the gated, audit-logged download action, or
+   * the preview action (same gates, logged as candidate.preview).
+   */
+  async function loadDocument(rowId: string, key: FieldKey, index?: number, action: "download" | "preview" = "download"): Promise<LoadedDocument> {
+    const data = await request(action, rowId, { key });
     if (key === "additional_documents") {
       const file = (data?.files as { name: string; contentType: string; base64: string }[] | undefined)?.[index ?? 0];
       if (!file) throw new Error("Candidate document unavailable.");
@@ -274,7 +279,7 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
       const file = new File([document.bytes as BlobPart], document.fileName, { type: document.contentType });
       const target = filingTarget(key);
       if (target.kind === "certificate") {
-        setCertificate({ employee, file });
+        setCertificate({ employee, file, target });
         return;
       }
       if (target.kind !== "binder") throw new Error("This document stays in the candidate profile.");
@@ -359,6 +364,16 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
   }
 
   const visibleRows = filterCandidateRows(rows, query, statusFilter);
+
+  function openPreview(row: IntakeRow, key: FieldKey, title: string, index?: number) {
+    setPreview({
+      rowId: row.id, key, index, title,
+      watermark: watermarkText({
+        candidateName: detail?.answers.name || row.candidate_name || "Candidate",
+        viewerName: session.fullName, at: new Date(),
+      }),
+    });
+  }
   const filtersActive = query.trim() !== "" || statusFilter !== "all";
 
   function documentRow(row: IntakeRow, key: FieldKey, employee: Employee | undefined) {
@@ -378,7 +393,7 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
             <span>{file.name} <span className="candidate-doc-type">{typeLabel(file.contentType)}</span></span>
             <span className="candidate-actions">
               <button type="button" className="candidate-action" disabled={busy}
-                onClick={() => setPreview({ rowId: row.id, key, index, title: file.name })}>
+                onClick={() => openPreview(row, key, file.name, index)}>
                 <Eye size={18} aria-hidden="true" /> Preview<span className="candidate-visually-hidden"> {file.name}</span>
               </button>
               <button type="button" className="candidate-action" disabled={busy} onClick={() => void downloadDocument(row.id, key, index)}>
@@ -388,7 +403,7 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
           </li>)}
         </ul> : <span className="candidate-actions">
           <button type="button" className="candidate-action" disabled={busy}
-            onClick={() => setPreview({ rowId: row.id, key, index: 0, title: label })}>
+            onClick={() => openPreview(row, key, label, 0)}>
             <Eye size={18} aria-hidden="true" /> Preview first file
           </button>
         </span>}
@@ -403,7 +418,7 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
       {status && StatusIcon && <p className={`candidate-chip ${status}`}><StatusIcon size={16} aria-hidden="true" /> {filingStatusLabels[status]}</p>}
       <span className="candidate-actions">
         <button type="button" className="candidate-action" disabled={busy}
-          onClick={() => setPreview({ rowId: row.id, key, title: label })}>
+          onClick={() => openPreview(row, key, label)}>
           <Eye size={18} aria-hidden="true" /> Preview<span className="candidate-visually-hidden"> {label}</span>
         </button>
         <button type="button" className="candidate-action" disabled={busy} onClick={() => void downloadDocument(row.id, key)}>
@@ -510,8 +525,10 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
       {visibleRows.map((row) => {
         const isOpen = !row.revoked_at && !row.submitted_at && Date.parse(row.expires_at) > Date.now();
         const employee = employees.find((entry) => entry.applicationId === row.id);
-        const documentOptions = intakeFields.filter((field) =>
-          "upload" in field && (!("postHire" in field) || (detail?.status === "hired" && canManageFiles)));
+        // Identity and Social Security documents are never requested by name: the
+        // post-hire set is the I-9 choice step, the driving-role license and the
+        // generic agency document.
+        const documentOptions = requestableDocuments(detail?.status === "hired" && canManageFiles);
         const rowMissing = row.status && openStatuses.includes(row.status) && row.documents
           ? missingRequirements({ fields: row.fields, requested: row.requested_documents, documents: row.documents }).length : 0;
         const missing = selected === row.id && detail ? missingRequirements({
@@ -541,6 +558,7 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
               <div key={key}><dt>{label}</dt><dd>{
                 key === "signature" && detail.answers[key]?.startsWith("data:image/png;base64,")
                   ? <img className="candidate-signature" src={detail.answers[key]} alt="Drawn declaration signature" />
+                  : key === "i9_documents" ? i9ChoiceSummary(detail.answers[key])
                   : detail.answers[key]
               }</dd></div>)}</dl>
             {detail.answers.consent === "accepted" && detail.consent_text && <details>
@@ -587,6 +605,9 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
             }}>
               <h5>{detail.status === "hired" ? "Request hiring documents" : "Request documents"}</h5>
               {documentOptions.map(({ key, label }) => <label key={key}>{label}
+                {key === "i9_documents" && <span className="candidate-upload-hint">
+                  The employee chooses one List A document, or one List B and one List C document.
+                </span>}
                 <select name={key} defaultValue="hidden">
                   <option value="hidden">Hidden</option>
                   <option value="optional">Optional</option>
@@ -635,7 +656,9 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
         </>}
       </article>)}
       {certificate && <CertificateForm staffName={certificate.employee.name} userId={certificate.employee.employeeId}
-        editing={null} initialFile={certificate.file} onClose={() => setCertificate(null)}
+        editing={null} initialFile={certificate.file} initialKind={certificate.target.certName}
+        renewalYears={certificate.target.renewal.kind === "years" ? certificate.target.renewal.years : undefined}
+        onClose={() => setCertificate(null)}
         onSaved={async () => {
           const employee = certificate.employee;
           setCertificate(null);
@@ -643,8 +666,8 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
           const record = await readFilingRecord(employee).catch(() => null);
           if (record) setFiling((current) => ({ ...current, [employee.employeeId]: record }));
         }} />}
-      {preview && <DocumentPreviewDialog title={preview.title} onClose={() => setPreview(null)}
-        load={() => loadDocument(preview.rowId, preview.key, preview.index)} />}
+      {preview && <DocumentPreviewDialog title={preview.title} watermark={preview.watermark} onClose={() => setPreview(null)}
+        load={() => loadDocument(preview.rowId, preview.key, preview.index, "preview")} />}
     </section>
   );
 }

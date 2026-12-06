@@ -9,16 +9,30 @@ export interface LoadedDocument {
   fileName: string;
 }
 
+export const HEIC_PREVIEW_NOTE = "This HEIC photo cannot be previewed here. Download it to view it.";
+
+/** Watermark text: whose document, who is viewing it, and when. */
+export function watermarkText(input: { candidateName: string; viewerName: string; at: Date }) {
+  const when = input.at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return `${input.candidateName} · Viewed by ${input.viewerName} · ${when}`;
+}
+
+const WATERMARK_REPEAT = 40;
+
 /**
  * Preview of one candidate document in the house Modal (a ui-sdk Dialog).
- * The file comes through the caller's `load`, which uses the gated,
- * audit-logged download action, and lives in an object URL that is revoked
- * when the dialog closes (it is mounted only while open).
+ * The file comes through the caller's `load`, which uses the gated preview
+ * action (audit-logged as candidate.preview), and lives in an object URL that
+ * is revoked when the dialog closes (it is mounted only while open). Image
+ * and PDF previews carry a low-opacity watermark naming the candidate, the
+ * viewer and the time. Browsers generally cannot render HEIC, so those show a
+ * note and keep the Download button.
  */
-export default function DocumentPreviewDialog({ title, load, onClose }: {
+export default function DocumentPreviewDialog({ title, load, onClose, watermark }: {
   title: string;
   load: () => Promise<LoadedDocument>;
   onClose: () => void;
+  watermark: string;
 }) {
   const [loaded, setLoaded] = useState<{ url: string; blob: Blob; contentType: string; fileName: string } | null>(null);
   const [error, setError] = useState("");
@@ -49,11 +63,18 @@ export default function DocumentPreviewDialog({ title, load, onClose }: {
         {!loaded && !error && <p role="status">Opening document…</p>}
         {loaded && <>
           <p className="candidate-preview-name">{loaded.fileName}</p>
-          {loaded.contentType.startsWith("image/")
-            ? <img src={loaded.url} alt={title} />
-            : <object data={loaded.url} type="application/pdf" aria-label={title}>
-              <p>This browser cannot show the PDF here. Download it to read it.</p>
-            </object>}
+          {loaded.contentType === "image/heic"
+            ? <p className="candidate-preview-note">{HEIC_PREVIEW_NOTE}</p>
+            : <div className="candidate-preview-frame">
+              {loaded.contentType.startsWith("image/")
+                ? <img src={loaded.url} alt={title} />
+                : <object data={loaded.url} type="application/pdf" aria-label={title}>
+                  <p>This browser cannot show the PDF here. Download it to read it.</p>
+                </object>}
+              <div className="candidate-watermark" aria-hidden="true">
+                {Array.from({ length: WATERMARK_REPEAT }, (_, index) => <span key={index}>{watermark}</span>)}
+              </div>
+            </div>}
           <button type="button" className="candidate-action" onClick={() => downloadBlob(loaded.fileName, loaded.blob)}>
             <Download size={18} aria-hidden="true" /> Download
           </button>

@@ -1,8 +1,13 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { CERTIFICATE_KINDS } from "../../data/certificates";
 import {
   autoFilePlan,
+  fileExtension,
   filingStatus,
+  filingTarget,
+  i9ChoiceSummary,
+  suggestedRenewalDate,
   filterCandidateRows,
   identityEligibilitySatisfied,
   IDENTITY_REQUIREMENT_KEY,
@@ -31,42 +36,87 @@ describe("missing requirements", () => {
     assert.deepEqual(missingRequirements({ requested: { cpi_certificate: "optional" }, documents: [] }), []);
   });
 
-  describe("I-9 identity alternatives", () => {
-    const general = { i9_list_a: "required" };
+  describe("Form I-9 employee choice", () => {
+    const i9 = { i9_documents: "required" };
 
-    it("List A alone satisfies the identity requirement", () => {
+    it("List A alone satisfies the I-9 step", () => {
       assert.ok(identityEligibilitySatisfied(["i9_list_a"]));
-      assert.deepEqual(missingRequirements({ requested: general, documents: ["i9_list_a"] }), []);
+      assert.deepEqual(missingRequirements({ requested: i9, documents: ["i9_list_a"] }), []);
     });
 
-    it("List B plus List C satisfies the identity requirement", () => {
-      assert.ok(identityEligibilitySatisfied(["drivers_license", "social_security_document"]));
+    it("List B plus List C satisfies the I-9 step", () => {
       assert.ok(identityEligibilitySatisfied(["identity_document", "social_security_document"]));
-      assert.deepEqual(missingRequirements({ requested: general, documents: ["identity_document", "social_security_document"] }), []);
+      assert.ok(identityEligibilitySatisfied(["drivers_license", "social_security_document"]));
+      assert.deepEqual(missingRequirements({ requested: i9, documents: ["identity_document", "social_security_document"] }), []);
     });
 
     it("List B alone does not", () => {
-      assert.ok(!identityEligibilitySatisfied(["drivers_license"]));
-      assert.deepEqual(keys(missingRequirements({ requested: general, documents: ["drivers_license"] })), [IDENTITY_REQUIREMENT_KEY]);
+      assert.ok(!identityEligibilitySatisfied(["identity_document"]));
+      const missing = missingRequirements({ requested: i9, documents: ["identity_document"] });
+      assert.deepEqual(keys(missing), [IDENTITY_REQUIREMENT_KEY]);
+      assert.equal(missing[0].label, "Form I-9 documents (one List A, or one List B and one List C)");
       assert.ok(!identityEligibilitySatisfied(["social_security_document"]));
     });
 
-    it("reports List B and C documents requested by name when absent", () => {
+    it("reports a driving-role license request on its own, apart from the I-9 step", () => {
       const missing = missingRequirements({
-        requested: { drivers_license: "required", social_security_document: "required" },
+        requested: { i9_documents: "required", drivers_license: "required" },
         documents: ["i9_list_a"],
       });
-      assert.deepEqual(keys(missing), ["social_security_document", "drivers_license"]);
-      assert.equal(missing[1].label, "Driver’s license");
+      assert.deepEqual(keys(missing), ["drivers_license"]);
+      assert.equal(missing[0].label, "Driver’s license (only for roles that drive)");
+      assert.deepEqual(keys(missingRequirements({ requested: { drivers_license: "required" }, documents: [] })), ["drivers_license"]);
     });
 
-    it("applies the shortcut to the general requirement while keeping named requests", () => {
-      const missing = missingRequirements({
-        requested: { i9_list_a: "required", drivers_license: "required" },
-        documents: ["identity_document", "social_security_document"],
-      });
-      assert.deepEqual(keys(missing), ["drivers_license"]);
+    it("reports both when neither the I-9 step nor the license is in", () => {
+      assert.deepEqual(keys(missingRequirements({
+        requested: { i9_documents: "required", drivers_license: "required" }, documents: ["social_security_document"],
+      })), [IDENTITY_REQUIREMENT_KEY, "drivers_license"]);
     });
+
+    it("an optional I-9 step is never reported", () => {
+      assert.deepEqual(missingRequirements({ requested: { i9_documents: "optional" }, documents: [] }), []);
+    });
+
+    it("never reports List B or C documents by name", () => {
+      const missing = missingRequirements({
+        requested: { identity_document: "required", social_security_document: "required" }, documents: ["i9_list_a"],
+      });
+      assert.deepEqual(missing, []);
+    });
+  });
+});
+
+describe("I-9 choice and certificate renewal", () => {
+  it("summarizes the employee's recorded choice", () => {
+    assert.equal(i9ChoiceSummary("list_a"), "One List A document");
+    assert.equal(i9ChoiceSummary("list_b_c"), "One List B document and one List C document");
+  });
+
+  it("maps the four certifications to platform kinds with their renewal rules", () => {
+    const certificate = (key: string) => {
+      const target = filingTarget(key);
+      assert.equal(target.kind, "certificate");
+      return target as Extract<ReturnType<typeof filingTarget>, { kind: "certificate" }>;
+    };
+    assert.deepEqual([certificate("cpr_certificate").certName, certificate("cpr_certificate").renewal], ["CPR", { kind: "years", years: 2 }]);
+    assert.deepEqual([certificate("l1ma_certificate").certName, certificate("l1ma_certificate").renewal], ["L1MA", { kind: "years", years: 2 }]);
+    assert.deepEqual([certificate("cpi_certificate").certName, certificate("cpi_certificate").renewal], ["CPI", { kind: "printed" }]);
+    assert.deepEqual([certificate("pbs_certificate").certName, certificate("pbs_certificate").renewal], ["PBS", { kind: "printed" }]);
+    for (const key of ["cpr_certificate", "l1ma_certificate", "cpi_certificate", "pbs_certificate"]) {
+      assert.ok((CERTIFICATE_KINDS as readonly string[]).includes(certificate(key).certName));
+    }
+  });
+
+  it("suggests a biennial renewal date and none for printed expiries", () => {
+    assert.equal(suggestedRenewalDate("2026-03-15", { kind: "years", years: 2 }), "2028-03-15");
+    assert.equal(suggestedRenewalDate("2028-02-29", { kind: "years", years: 2 }), "2030-02-28");
+    assert.equal(suggestedRenewalDate("2026-03-15", { kind: "printed" }), null);
+    assert.equal(suggestedRenewalDate("", { kind: "years", years: 2 }), null);
+  });
+
+  it("labels HEIC files", () => {
+    assert.equal(fileExtension("image/heic"), "heic");
   });
 });
 
