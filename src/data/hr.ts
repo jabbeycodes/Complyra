@@ -336,6 +336,34 @@ function addDaysIso(iso: string, days: number): string {
   return new Date(new Date(iso).getTime() + days * MS_PER_DAY).toISOString();
 }
 
+/** Find overlaps and uncovered dates within one agency's pay period history. */
+export function payPeriodCoverage(periods: readonly HrPayPeriod[]) {
+  const ascending = [...periods].sort((a, b) => a.startsOn.localeCompare(b.startsOn));
+  const overlappingIds = new Set<string>();
+  const gapsBefore = new Map<string, { startsOn: string; endsOn: string }>();
+  let coveringPeriod: HrPayPeriod | undefined;
+
+  for (const period of ascending) {
+    if (coveringPeriod) {
+      if (period.startsOn <= coveringPeriod.endsOn) {
+        overlappingIds.add(coveringPeriod.id);
+        overlappingIds.add(period.id);
+      } else {
+        const firstUncovered = addDaysIso(coveringPeriod.endsOn, 1).slice(0, 10);
+        if (firstUncovered < period.startsOn) {
+          gapsBefore.set(period.id, {
+            startsOn: firstUncovered,
+            endsOn: addDaysIso(period.startsOn, -1).slice(0, 10),
+          });
+        }
+      }
+    }
+    if (!coveringPeriod || period.endsOn > coveringPeriod.endsOn) coveringPeriod = period;
+  }
+
+  return { overlappingIds, gapsBefore };
+}
+
 /**
  * Calendar-date key ("YYYY-MM-DD") for a timestamp.
  * Default (no timeZone): uses the date parts written in the ISO string —

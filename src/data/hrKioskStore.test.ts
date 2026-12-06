@@ -673,11 +673,10 @@ describe("settled time stays settled, and nobody decides their own", () => {
     (await store.listPunches(SEED.staffId, `${todayStamp()}T00:00:00`, `${todayStamp()}T23:59:59.999`))[0]!;
 
   test("a listed set of pay periods does not grow when another is created", async () => {
-    await period();
+    await store.createPayPeriod("2026-12-04", "2026-12-17");
     const listed = await store.listPayPeriods();
-    const before = listed.length;
-    await period();
-    assert.equal(listed.length, before);
+    await store.createPayPeriod("2026-12-18", "2026-12-31");
+    assert.equal(listed.length, 1);
   });
 
   test("an approved correction changes the punch", async () => {
