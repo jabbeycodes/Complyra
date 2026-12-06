@@ -754,11 +754,13 @@ export function EmployeeHubShell({
 
   return (
     <div className="hub-page">
-      <PageHeading
-        eyebrow="HR"
-        title="Employee Hub"
-        description="Schedules, time clock, timecards, compliance, and HR documents — one place."
-      />
+      <div className="hub-head-band">
+        <PageHeading
+          eyebrow="HR"
+          title="Employee Hub"
+          description="Schedules, time clock, timecards, compliance, and HR documents — one place."
+        />
+      </div>
       <MyEmployeeOnboarding key={session.userId} agencyId={session.agencyId} onOpenBinder={() => {
         setBinderFocusId(null);
         setTab("binder");
@@ -774,7 +776,7 @@ export function EmployeeHubShell({
               value={t.id}
               className={({ selected }) => `hub-tab${selected ? " selected" : ""}`}
             >
-              <Icon size={18} aria-hidden="true" />
+              <Icon size={20} strokeWidth={2} aria-hidden="true" />
               {t.label}
               {badge > 0 && (
                 <span className="hub-badge" aria-label={`${badge} need attention`}>
