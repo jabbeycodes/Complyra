@@ -41,7 +41,8 @@ export type RuleCategory =
   | "onboarding"
   | "delegations"
   | "health"
-  | "audit";
+  | "audit"
+  | "training";
 
 export const RULE_CATEGORY_LABELS: Record<RuleCategory, string> = {
   documentation: "Documentation",
@@ -55,6 +56,7 @@ export const RULE_CATEGORY_LABELS: Record<RuleCategory, string> = {
   delegations: "Delegations",
   health: "Health",
   audit: "Audit readiness",
+  training: "In-home training",
 };
 
 const def = (d: Omit<RuleDefinition, "siteAdjustable"> & { siteAdjustable?: boolean }): RuleDefinition => ({
@@ -98,6 +100,10 @@ export const RULE_CATALOG: RuleDefinition[] = [
   def({ key: "audit.readiness_coverage_percent", category: "audit", label: "Checks evaluated before a readiness percentage shows", help: "Below this share of evaluated checks, Audit Me shows no percentage.", valueType: "number", unit: "percent", platformDefault: 75, min: 50, max: 100, defaultLock: "agency", sortOrder: 10 }),
   def({ key: "audit.readiness_at_risk_days", category: "audit", label: "Readiness at-risk window", help: "A renewal due within this many days shows as At risk in Audit Me.", valueType: "number", unit: "days", platformDefault: 30, min: 0, max: 365, defaultLock: "agency", sortOrder: 20 }),
   def({ key: "audit.missing_staff_records", category: "audit", label: "A missing staff record counts as", help: "Not evaluated: the check waits for the record. Unmet: the check fails.", valueType: "enum", unit: "", platformDefault: "not_evaluated", allowedValues: ["not_evaluated", "unmet"], defaultLock: "agency", sortOrder: 30 }),
+  def({ key: "training.in_ratio_min_hours", category: "training", label: "Training hours before in-ratio work", help: "Total in-home training hours (sessions plus line hours) a staff member needs before working in-ratio.", valueType: "number", unit: "hours", platformDefault: 20, min: 1, max: 200, defaultLock: "agency", sortOrder: 10 }),
+  def({ key: "training.in_ratio_min_hm_hours", category: "training", label: "Of those, hours with the House Manager", help: "Part of the total that must be delivered by the House Manager.", valueType: "number", unit: "hours", platformDefault: 8, min: 0, max: 200, defaultLock: "agency", sortOrder: 20 }),
+  def({ key: "training.complete_within_days", category: "training", label: "Days to finish an assigned in-home checklist", help: "Sets the due date when a checklist is assigned; reminders and escalation follow it.", valueType: "number", unit: "days", platformDefault: 14, min: 1, max: 120, defaultLock: "agency", sortOrder: 30 }),
+  def({ key: "training.hm_review_days", category: "training", label: "Days for the House Manager to review a submission", help: "A submitted checklist not countersigned within this many days escalates.", valueType: "number", unit: "days", platformDefault: 2, min: 0, max: 30, defaultLock: "agency", sortOrder: 40 }),
 ];
 
 export const RULE_BY_KEY = new Map(RULE_CATALOG.map((d) => [d.key, d]));
