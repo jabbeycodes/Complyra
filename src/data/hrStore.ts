@@ -27,6 +27,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import bcrypt from "bcryptjs";
 import { canEditBinderTemplates, canViewBinderTemplates } from "./permissions";
 import {
+  DOCUMENT_SIGNED_URL_SECONDS,
+  isIdentityDocumentKey,
+} from "./documentClasses";
+import {
   assertCanCancelTimeOff,
   assertCanDecideTimeOff,
   buildPayrollCsvExport,
@@ -639,8 +643,19 @@ export interface HrStore {
   verifyBinderDocument(documentId: string, verifierName: string): Promise<BinderDocument>;
   /** HR sends a document back with a note; the file must be re-uploaded. */
   returnBinderDocument(documentId: string, note: string): Promise<BinderDocument>;
-  /** A viewable URL for a wallet file (signed URL hosted; data URL local). */
+  /** A viewable URL for a wallet file (signed URL hosted; data URL local).
+   *  DOC-LINK-1: hosted signed URLs live at most
+   *  DOCUMENT_SIGNED_URL_SECONDS, and identity-class documents never get
+   *  one — this returns null for them; use getBinderDocumentFile. */
   getBinderDocumentFileUrl(documentId: string): Promise<string | null>;
+  /** The wallet file itself, fetched through an authenticated route.
+   *  This is the only way identity-class documents (SS card, driver's
+   *  license, I-9-class) are served hosted: the binder-document-download
+   *  edge function verifies the caller's session and binder read access
+   *  before streaming, so nothing forwardable is ever minted. */
+  getBinderDocumentFile(
+    documentId: string,
+  ): Promise<{ name: string; blob: Blob } | null>;
   getEmergencyContact(staffId: string): Promise<StaffEmergencyContact | null>;
   saveEmergencyContact(
     staffId: string,
@@ -1119,6 +1134,27 @@ function mapStaffingPattern(r: Record<string, unknown>): HrStaffingPattern {
 
 function throwIf(error: { message: string } | null, what: string): void {
   if (error) throw new Error(`${what}: ${error.message}`);
+}
+
+/**
+ * DOC-LINK-1: functions.invoke answers every non-2xx with a generic
+ * message and keeps the server's reason on `error.context` (the F-1
+ * lesson). Surface the binder-document-download function's own words
+ * when it sent a JSON `{error}` body; anything else is a plain retry
+ * message, so no raw backend text reaches the screen.
+ */
+async function binderDownloadErrorMessage(error: unknown): Promise<string> {
+  const fallback = "Could not open that document. Please try again.";
+  const context = (error as { context?: unknown } | null)?.context;
+  if (context instanceof Response) {
+    try {
+      const body = (await context.clone().json()) as { error?: unknown };
+      if (typeof body?.error === "string" && body.error) return body.error;
+    } catch {
+      // Not a JSON body — fall through to the safe message.
+    }
+  }
+  return fallback;
 }
 
 /* ------------------------- kiosk helpers (Worker 3) ----------------------- */
@@ -2278,17 +2314,51 @@ export class SupabaseHrStore implements HrStore {
   async getBinderDocumentFileUrl(documentId: string): Promise<string | null> {
     const { data, error } = await this.client
       .from("hr_binder_documents")
-      .select("storage_path")
+      .select("storage_path, item_key")
       .eq("id", documentId)
       .eq("agency_id", this.agencyId)
       .maybeSingle();
     if (error || !data) return null;
-    const path = (data as Record<string, unknown>).storage_path;
+    const row = data as Record<string, unknown>;
+    // DOC-LINK-1: identity-class documents are never given a signed URL —
+    // a signed URL is a bearer credential anyone can forward. They are
+    // served only through getBinderDocumentFile's authenticated route.
+    if (isIdentityDocumentKey(String(row.item_key ?? ""))) return null;
+    const path = row.storage_path;
     if (!path) return null;
     const { data: signed } = await this.client.storage
       .from("binder-documents")
-      .createSignedUrl(String(path), 3600);
+      .createSignedUrl(String(path), DOCUMENT_SIGNED_URL_SECONDS);
     return signed?.signedUrl ?? null;
+  }
+
+  async getBinderDocumentFile(
+    documentId: string,
+  ): Promise<{ name: string; blob: Blob } | null> {
+    const { data: row, error } = await this.client
+      .from("hr_binder_documents")
+      .select("file_name, mime_type")
+      .eq("id", documentId)
+      .eq("agency_id", this.agencyId)
+      .maybeSingle();
+    if (error || !row) return null;
+    // The edge function re-reads the row as the caller (RLS decides who
+    // may see it), confirms the document is identity-class, and streams
+    // the bytes. It answers application/octet-stream so functions.invoke
+    // hands back a Blob; re-type it with the stored mime type for viewing.
+    const { data, error: invokeError } = await this.client.functions.invoke(
+      "binder-document-download",
+      { body: { documentId } },
+    );
+    if (invokeError) {
+      throw new Error(await binderDownloadErrorMessage(invokeError));
+    }
+    if (!(data instanceof Blob)) return null;
+    const name = String((row as Record<string, unknown>).file_name ?? "");
+    const mime = String((row as Record<string, unknown>).mime_type ?? "");
+    const blob =
+      mime && data.type !== mime ? new Blob([data], { type: mime }) : data;
+    return { name: name || "document", blob };
   }
 
   async getEmergencyContact(staffId: string): Promise<StaffEmergencyContact | null> {
@@ -5943,6 +6013,24 @@ class LocalHrStore implements HrStore {
   async getBinderDocumentFileUrl(documentId: string): Promise<string | null> {
     const doc = this.mergedBinderDocuments().find((d) => d.id === documentId);
     return doc?.dataUrl ?? null;
+  }
+
+  async getBinderDocumentFile(
+    documentId: string,
+  ): Promise<{ name: string; blob: Blob } | null> {
+    // Local mode keeps the file on this device as a data URL; there is no
+    // server and no link to forward, so handing back the bytes directly
+    // matches the hosted route's guarantee.
+    const doc = this.mergedBinderDocuments().find((d) => d.id === documentId);
+    if (!doc?.dataUrl) return null;
+    const blob = await (await fetch(doc.dataUrl)).blob();
+    return {
+      name: doc.fileName || "document",
+      blob:
+        doc.mimeType && blob.type !== doc.mimeType
+          ? new Blob([blob], { type: doc.mimeType })
+          : blob,
+    };
   }
 
   async getEmergencyContact(staffId: string): Promise<StaffEmergencyContact | null> {
