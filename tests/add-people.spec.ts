@@ -48,6 +48,11 @@ test("admin adds a site, then a person by hand and from a PCSP", async ({
   await uploadDialog.getByLabel("Legal name").fill("Eli Navarro");
   await uploadDialog.getByLabel("Date of birth").fill("1988-11-02");
   await uploadDialog.getByLabel("Program site").selectOption({ label: "Poplar House" });
+  await expect(uploadDialog.getByLabel("Page count")).toHaveValue("");
+  await uploadDialog.getByLabel("Page count").fill("1");
+  await expect(uploadDialog.getByLabel("Plan effective date")).toHaveValue(
+    await uploadDialog.getByLabel("Enrollment date (optional)").inputValue(),
+  );
   await uploadDialog.getByLabel("Choose PCSP PDF").setInputFiles({
     name: "eli-pcsp.pdf",
     mimeType: "application/pdf",

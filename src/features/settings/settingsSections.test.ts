@@ -19,6 +19,6 @@ test("a DSP is not shown agency controls they cannot use", () => {
 test("each section says whose setting it is", () => {
   const scope = Object.fromEntries(settingsSections(session("administrator")).map((s) => [s.id, s.scope]));
   assert.equal(scope.rules, "Whole agency");
-  assert.equal(scope.homes, "One home");
+  assert.equal(scope.homes, "Per site");
   assert.equal(scope.personal, "Only you");
 });

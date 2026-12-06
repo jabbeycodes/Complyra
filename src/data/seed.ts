@@ -33,7 +33,7 @@ import type {
   ObligationSignature,
   PacketSubmission,
 } from "./planStack";
-import { defaultRenewals } from "./planStack";
+import { addMonths, defaultRenewals } from "./planStack";
 import {
   defaultEllisMedications,
   mergeTrainingLines,
@@ -102,7 +102,6 @@ export interface LocalDatabase {
   rightsPacketEvidence?: Record<string, import('./consentPackets').PacketEvidence>;
   careScreening?: import("./careScreening").CareScreeningData;
   individualPhotos?: import("./individualPhotos").IndividualPhoto[];
-  accountDeletionRequests?: import("./accountDeletion").AccountDeletionRequest[];
   agencies: Agency[];
   programs: Program[];
   sites: SiteRecord[];
@@ -177,6 +176,10 @@ export interface LocalDatabase {
   documentTrackableItems: import("./documents").TrackableItem[];
   documentAuditLog: LocalDocumentAuditEntry[];
   agencyAiSettings: LocalAgencyAiSettings[];
+  /** Operator AI setup (mirrors platform_ai_settings); absent = defaults. */
+  platformAiSettings?: LocalPlatformAiSettings;
+  /** Operator AI changes (mirrors ai_settings_changes). */
+  aiSettingsChanges?: LocalAiSettingsChange[];
   // INTAKE PHASE 1: standing physician order lines activated from documents
   // or added by a manager. Optional so older saved workspaces still load.
   physicianOrders?: import("./documents").PhysicianOrderLine[];
@@ -263,6 +266,24 @@ export interface LocalAgencyAiSettings {
   model: string;
   serviceAccountVerifiedAt: string | null;
   vertexProjectId: string | null;
+  /** The operator's model for this agency; null/absent = platform default. */
+  customModel?: string | null;
+  authorizationConfirmedAt?: string | null;
+  authorizationConfirmedBy?: string | null;
+  updatedAt?: string | null;
+  updatedBy?: string | null;
+}
+
+export interface LocalPlatformAiSettings {
+  defaultModel: string;
+}
+
+export interface LocalAiSettingsChange {
+  id: string;
+  agencyId: string | null;
+  actor: string;
+  change: Record<string, unknown>;
+  at: string;
 }
 
 /** Append-only change record for one rating/review row (local store shape). */
@@ -741,7 +762,10 @@ export function createEvergreenSeed(): LocalDatabase {
     clinicalRenewals: individuals.flatMap((person) =>
       // Vary the reference date per person so annual physical, vision,
       // dental, and physician-order cards don't show identical dates.
-      defaultRenewals(AGENCY_ID, person.id, renewalSeedToday(person.fullName)),
+      defaultRenewals(AGENCY_ID, person.id, renewalSeedToday(person.fullName)).map((row) => {
+        const nextDueOn = row.kind === "vision" ? addMonths(row.nextDueOn, -12) : row.nextDueOn;
+        return { ...row, nextDueOn, lastUploadedOn: addMonths(nextDueOn, -12) };
+      }),
     ),
     appointments: [
       {

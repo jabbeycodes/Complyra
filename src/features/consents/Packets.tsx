@@ -1,3 +1,4 @@
+import { publicAppOrigin } from "../../mobile/native";
 import { useEffect, useState } from 'react';
 import { useData } from '../../data/DataProvider';
 import { canManageConsents, canSeeConsents } from '../../data/consents';
@@ -74,7 +75,7 @@ export default function Packets({ individualId, attentionOnly = false, siteId, o
   {p.signer && <PacketSigners snapshot={p.snapshot} signer={p.signer}/>}
  <div className="cx-buttons">
  {manage && p.status === 'draft' && <button className="button primary" disabled={busy} onClick={() => void run(() => api.generateConsentPacket(p.id))}>Generate packet</button>}
- {manage && p.generatedAt && !p.signedAt && <><button className="button primary" disabled={busy} onClick={() => void run(async () => { const token = await api.sendConsentPacket(p.id, expiry); setLink(`${window.location.origin}${window.location.pathname}#/consent-sign/${token}`); })}>{p.sentAt ? 'Issue a replacement link' : 'Issue secure link for sharing'}</button><button className="button" disabled={busy} onClick={() => { setPaper(p); setChoices({}); setSigner(blankPaperSigner(p.snapshot)); setFile(undefined); }}>File signed paper copy</button></>}
+ {manage && p.generatedAt && !p.signedAt && <><button className="button primary" disabled={busy} onClick={() => void run(async () => { const token = await api.sendConsentPacket(p.id, expiry); setLink(`${publicAppOrigin()}${window.location.pathname}#/consent-sign/${token}`); })}>{p.sentAt ? 'Issue a replacement link' : 'Issue secure link for sharing'}</button><button className="button" disabled={busy} onClick={() => { setPaper(p); setChoices({}); setSigner(blankPaperSigner(p.snapshot)); setFile(undefined); }}>File signed paper copy</button></>}
  {p.generatedAt && <><button className="button ghost" aria-label="Download packet" onClick={() => downloadBlob('Consent packet.pdf', pdf(p))}><Download size={16} aria-hidden="true"/>Download</button><button className="button ghost" aria-label="Print packet" onClick={() => void openPrintable('Consent packet.pdf', pdf(p), 'print')}><Printer size={16} aria-hidden="true"/>Print</button></>}
  {p.signedAt && <button className="button ghost" disabled={busy} onClick={() => void run(async () => { const evidence = await api.getConsentPacketEvidence(p.id); downloadBlob(evidence.name, evidenceBlob(evidence)); })}>Download filed signed evidence</button>}
  </div>

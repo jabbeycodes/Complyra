@@ -3,7 +3,7 @@ import { hasPermission } from "../../data/permissions";
 import type { SessionUser } from "../../data/types";
 import { settingsDiscoveryLinks } from "../settingsDiscoveryLinks";
 
-export type SettingsScope = "Whole agency" | "One home" | "Only you";
+export type SettingsScope = "Whole agency" | "Per site" | "Only you";
 export type SettingsSectionId = "organization" | "access" | "compliance" | "rules" | "hr" | "signatures" | "homes" | "personal";
 
 export interface SettingsSection {
@@ -27,8 +27,8 @@ export function settingsSections(session: SessionUser): SettingsSection[] {
       section("hr", "HR, scheduling and pay", "Overtime pay, time off and the clock", "Whole agency")],
     [true, section("signatures", "Signatures", "How staff may sign", "Whole agency")],
     [["administrator", "program_manager", "house_manager"].includes(session.roleKey),
-      section("homes", "Homes", "Shift times and home facts", "One home")],
-    [true, section("personal", "Your account", "Your signature, profile and account deletion", "Only you")],
+      section("homes", "Homes", "Shift times and home facts", "Per site")],
+    [true, section("personal", "Your account", "Your signature and profile", "Only you")],
   ];
   return all.filter(([show]) => show).map(([, s]) => s);
 }

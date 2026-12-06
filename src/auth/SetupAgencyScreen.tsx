@@ -1,3 +1,5 @@
+import { AgencyIdentityFields } from "../features/settings/AgencyIdentityFields";
+import { normalizeAgencyIdentity } from "../data/agencyIdentity";
 import { useMemo, useState } from "react";
 import { ComplyRerWordmark } from "../brand/ComplyrerBrand";
 import { Building2 } from "lucide-react";
@@ -13,7 +15,7 @@ export type CreatedAgencyCredentials = CreateAgencyResult & {
 };
 
 /**
- * The post-submit confirmation. The temporary password is a one-time
+ * The post-submit confirmation. The password is a one-time
  * handover: it renders only through OneTimeSecret (masked by default,
  * explicit Show/Copy) and leaves the screen for good when the creator
  * continues to sign in — it is never echoed in plain text.
@@ -36,7 +38,7 @@ export function AgencyCreatedView({
         <p>
           {pending
             ? "Complyrer will review this agency before staff can open care records. Save these first-administrator credentials."
-            : "Give these credentials to the first administrator once. They must change the temporary password at first sign-in."}
+            : "Save these credentials. You’ll choose a new password at first sign-in."}
         </p>
         <dl className="ack-meta">
           <div>
@@ -52,7 +54,7 @@ export function AgencyCreatedView({
             </dd>
           </div>
           <div>
-            <dt>Temporary password</dt>
+            <dt>Password</dt>
             <dd>
               <OneTimeSecret value={created.tempPassword} />
             </dd>
@@ -79,6 +81,7 @@ export default function SetupAgencyScreen({
 }) {
   const { api } = useData();
   const [name, setName] = useState("");
+  const [agencyIdentity, setAgencyIdentity] = useState(normalizeAgencyIdentity());
   const [stateCode, setStateCode] = useState("MO");
   const [slug, setSlug] = useState("");
   const [slugTouched, setSlugTouched] = useState(false);
@@ -124,6 +127,7 @@ export default function SetupAgencyScreen({
             try {
               const result = await api.createAgency({
                 name,
+                agencyIdentity,
                 stateCode,
                 slug,
                 adminFullName,
@@ -182,6 +186,10 @@ export default function SetupAgencyScreen({
             <strong>{agencyCode || "SHORTNAME-ST"}</strong>. This cannot change
             later.
           </p>
+          <details>
+            <summary>Optional organization details</summary>
+            <AgencyIdentityFields value={agencyIdentity} onChange={setAgencyIdentity} />
+          </details>
           <label className="form-label">
             First administrator name
             <input
@@ -209,12 +217,13 @@ export default function SetupAgencyScreen({
             />
           </label>
           <PasswordField
-            label="Temporary password"
+            label="Password"
             value={adminTempPassword}
             onChange={setAdminTempPassword}
             minLength={8}
             required
           />
+          <p className="form-help">Use at least 8 characters. You’ll choose a new password at first sign-in.</p>
           {error && (
             <p className="inline-error" role="alert">
               {error}

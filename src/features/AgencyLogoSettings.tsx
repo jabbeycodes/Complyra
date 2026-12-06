@@ -1,5 +1,5 @@
-import { useRef, useState } from "react";
-import { canManageAgencyLogo, LOGO_ACCEPT } from "../data/branding";
+import { useEffect, useRef, useState } from "react";
+import { canManageAgencyLogo, LOGO_ACCEPT, validateLogoFile } from "../data/branding";
 import { useData } from "../data/DataProvider";
 
 export default function AgencyLogoSettings({
@@ -9,13 +9,27 @@ export default function AgencyLogoSettings({
 }) {
   const { api, session, workspace, refresh } = useData();
   const [error, setError] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!file) {
+      setPreview("");
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
   const inputRef = useRef<HTMLInputElement>(null);
   if (!session || !workspace) return null;
 
   const canEdit = canManageAgencyLogo(session.roleKey);
-  const logoUrl = workspace.branding.logoUrl;
+  const logoUrl = (file ? preview : "") || workspace.branding.logoUrl;
 
   async function run(action: () => Promise<void>, message: string) {
+    if (busy) return;
+    setBusy(true);
     setError("");
     try {
       await action();
@@ -23,6 +37,9 @@ export default function AgencyLogoSettings({
       onSaved(message);
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setFile(null);
+      setBusy(false);
     }
   }
 
@@ -51,20 +68,28 @@ export default function AgencyLogoSettings({
               accept={LOGO_ACCEPT.join(",")}
               aria-label="Upload agency logo"
               hidden
+              disabled={busy}
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 e.target.value = "";
                 if (file) {
-                  void run(() => api.uploadAgencyLogo(file), "Agency logo saved.");
+                  try {
+                    validateLogoFile(file);
+                    setFile(file);
+                    void run(() => api.uploadAgencyLogo(file), "Agency logo saved.");
+                  } catch (err) {
+                    setError((err as Error).message);
+                  }
                 }
               }}
             />
-            <button className="button" onClick={() => inputRef.current?.click()}>
+            <button className="button" disabled={busy} onClick={() => inputRef.current?.click()}>
               {logoUrl ? "Replace logo" : "Upload logo"}
             </button>
             {logoUrl && (
               <button
                 className="button"
+                disabled={busy}
                 onClick={() => run(() => api.removeAgencyLogo(), "Agency logo removed.")}
               >
                 Remove

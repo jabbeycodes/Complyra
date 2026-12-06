@@ -389,6 +389,30 @@ const REMOTE_METHODS = [
   "listRemotePunchGrants",
 ] as const;
 
+/**
+ * Whether this person may punch from their own device: "house_off" when
+ * their home turned phone clock-in off, "denied" without a
+ * hub.remote_punch grant, else "allowed". A failed check allows the
+ * button; the database still refuses a punch it should not take.
+ */
+export type PunchAccess = "unknown" | "allowed" | "denied" | "house_off";
+
+export async function resolvePunchAccess(
+  store: HrStore,
+  staffId: string,
+  phoneClockAllowed?: () => Promise<boolean>,
+): Promise<Exclude<PunchAccess, "unknown">> {
+  if (phoneClockAllowed) {
+    const house = await phoneClockAllowed().catch(() => true);
+    if (!house) return "house_off";
+  }
+  if (!isRemotePunchAvailable(store)) return "allowed";
+  return adaptRemotePunchStore(store)
+    .hasRemotePunch(staffId)
+    .then((ok): Exclude<PunchAccess, "unknown"> => (ok ? "allowed" : "denied"))
+    .catch((): Exclude<PunchAccess, "unknown"> => "allowed");
+}
+
 /** True when the store already carries the remote-punch surface. */
 export function isRemotePunchAvailable(store: HrStore): boolean {
   const raw = store as unknown as Record<string, unknown>;

@@ -39,7 +39,7 @@ function hrBucket() {
         startsAt: `${DAY}T07:00:00`,
         endsAt: `${DAY}T15:00:00`,
         status: "published",
-        notes: null,
+        notes: null as string | null,
         createdBy: JAMES,
       },
       {
@@ -51,7 +51,7 @@ function hrBucket() {
         startsAt: `${DAY}T07:00:00`,
         endsAt: `${DAY}T15:00:00`,
         status: "published",
-        notes: null,
+        notes: null as string | null,
         createdBy: SARAH,
       },
     ],
@@ -111,7 +111,7 @@ function hrBucket() {
   };
 }
 
-async function seedStores(page: Page) {
+async function seedStores(page: Page, bucket = hrBucket()) {
   await page.addInitScript(
     ({ agency, james, sarah, bucket }) => {
       // The local HR store self-seeds demo hub/staffing/readiness rows
@@ -138,11 +138,11 @@ async function seedStores(page: Page) {
       };
       localStorage.setItem("complyra.openShifts.v1", JSON.stringify(open));
     },
-    { agency: AGENCY, james: JAMES, sarah: SARAH, bucket: hrBucket() },
+    { agency: AGENCY, james: JAMES, sarah: SARAH, bucket },
   );
 }
 
-async function signIn(page: Page, username: string) {
+async function signIn(page: Page, username = "sarah.mitchell") {
   // These specs assert on the desktop layout, including at phone
   // width. Since PR #134 a phone sign-in lands in the mobile shell;
   // the desktop layout is what a user gets after picking "Desktop
@@ -301,4 +301,125 @@ test("Scheduling page does not overflow a phone-width viewport", async ({
     () => document.documentElement.scrollWidth - window.innerWidth,
   );
   expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test("overnight coverage agrees across the week and schedule views", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.clock.setFixedTime(new Date("2026-09-12T03:00:00-05:00"));
+  const bucket = hrBucket();
+  bucket.shifts = Array.from({ length: 5 }, (_, index) => {
+    const date = `2026-09-${String(6 + index).padStart(2, "0")}`;
+    return {
+      id: `base-shift-${index}`,
+      agencyId: AGENCY,
+      siteId: CEDAR,
+      staffId: SARAH,
+      title: "Day shift",
+      startsAt: `${date}T06:00:00-05:00`,
+      endsAt: `${date}T14:00:00-05:00`,
+      status: "published",
+      notes: index === 0 ? "Overtime approved: Coverage reason from an older save" : null,
+      createdBy: SARAH,
+    };
+  });
+  await seedStores(page, bucket);
+  await signIn(page);
+
+  const sidebar = page.locator(".sidebar");
+  const board = page.getByRole("region", { name: "This week's coverage" });
+  const friday = board.locator(".coverage-day").filter({ hasText: "Fri, Sep 11" });
+  const saturday = board.locator(".coverage-day").filter({ hasText: "Sat, Sep 12" });
+  const dialog = page.getByRole("dialog");
+  const save = dialog.getByRole("button", { name: "Save coverage" });
+  const continued = "00:00 to 06:00 · continued";
+
+  async function openCoverage() {
+    await openScheduling(page);
+    await page.getByLabel("Filter by program site").selectOption("Cedar House");
+    await expect(board.locator(".coverage-hours-value").first()).toBeVisible();
+  }
+
+  await openCoverage();
+  await expect(board.getByText("40 h").first()).toBeVisible();
+  await expect(board.getByText("Overtime reason: Coverage reason from an older save")).toBeVisible();
+  await friday.getByRole("button", { name: "Add someone" }).click();
+  await dialog.getByLabel("Who is working").selectOption(SARAH);
+  await dialog.getByRole("button", { name: "Use overnight hours" }).click();
+  // Set the exact span independently of the demo site's configured house hours.
+  await dialog.getByLabel("Shift starts").fill("22:00");
+  await dialog.getByLabel("Shift ends").fill("06:00");
+  await expect(dialog.getByText(/48 h this week with this shift/)).toBeVisible();
+  await dialog.getByLabel("Reason").fill("Coverage gap");
+  await expect(save).toBeEnabled();
+
+  // Submit twice in the same turn, before a re-render can disable the button
+  // or a refreshed overlap check can see the first write.
+  await save.evaluate((button: HTMLButtonElement) => {
+    button.form!.requestSubmit(button);
+    button.form!.requestSubmit(button);
+  });
+
+  await expect(dialog).toBeHidden();
+  await expect(friday.locator(".coverage-shift")).toHaveCount(1);
+  await expect(saturday.locator(".coverage-shift")).toHaveCount(1);
+  await expect(friday.getByText("22:00 to 24:00 · continues next day")).toBeVisible();
+  await expect(saturday.getByText(continued)).toBeVisible();
+  await expect(friday.getByText(/Overnight 10:00 p\.m\.–12:00 a\.m\. · .*note due/)).toBeVisible();
+  await expect(saturday.getByText(/Overnight 12:00–6:00 a\.m\. · .*note due/)).toBeVisible();
+  await expect(saturday.getByText(/Overnight 12:00–6:00 a\.m\. · Not covered/)).toHaveCount(0);
+  await expect(board.getByText(/Overtime approved/i)).toHaveCount(0);
+  await expect(saturday.getByText("Overtime reason: Coverage gap")).toBeVisible();
+  await expect(board.getByText(/48 h · Overtime/)).toBeVisible();
+
+  await saturday.getByRole("button", { name: "Change" }).click();
+  await expect(dialog.getByText(/48 h this week with this shift/)).toBeVisible();
+  await dialog.getByLabel("Shift ends").fill("05:00");
+  await expect(dialog.getByText(/47 h this week with this shift/)).toBeVisible();
+  await dialog.getByLabel("Reason").fill("Coverage gap");
+  await save.click();
+  await expect(dialog).toBeHidden();
+  const editedContinuation = "00:00 to 05:00 · continued";
+  await expect(saturday.getByText(editedContinuation)).toBeVisible();
+  await expect(friday.getByText("22:00 to 24:00 · continues next day")).toBeVisible();
+  await expect(board.getByText(/47 h · Overtime/)).toBeVisible();
+
+  async function checkHub(visible: boolean) {
+    await sidebar.getByRole("button", { name: "Employee Hub", exact: true }).click();
+    for (const name of ["Team Schedule", "My Schedule"]) {
+      await page.getByRole("tab", { name, exact: true }).click();
+      const schedule = page.getByRole("tabpanel", { name, exact: true });
+      await expect(schedule.getByText(/Day shift/).first()).toBeVisible();
+      await expect(schedule.getByText(editedContinuation, { exact: false })).toHaveCount(visible ? 1 : 0);
+      await expect(schedule.getByText("22:00 to 24:00 · continues next day", { exact: false })).toHaveCount(visible ? 1 : 0);
+      await expect(schedule.getByText(/Overtime approved|cancelled/i)).toHaveCount(0);
+    }
+  }
+
+  await checkHub(true);
+  await page.evaluate(({ staff, site }) => {
+    localStorage.setItem(`complyrer.mobileSite.${staff}`, site);
+  }, { staff: SARAH, site: CEDAR });
+  await sidebar.getByRole("button", { name: "Mobile view" }).click();
+  await expect(page.getByRole("heading", { name: "Today at Cedar House" })).toBeVisible();
+  const homeShift = page.getByRole("button", { name: /Your shift ·/ });
+  await homeShift.click();
+
+  const mobileCards = page.locator(".msh-sched-card");
+  const carriedCard = mobileCards.filter({ hasText: editedContinuation });
+  await expect(mobileCards.filter({ hasText: "22:00 to 24:00 · continues next day" })).toHaveCount(1);
+  await carriedCard.getByRole("button", { name: "Take off" }).click();
+  await expect(mobileCards.filter({ hasText: "22:00 to 24:00 · continues next day" })).toHaveCount(0);
+  await expect(carriedCard).toHaveCount(0);
+  await page.getByRole("button", { name: "‹ Home", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Today at Cedar House" })).toBeVisible();
+  await expect(homeShift).toHaveCount(0);
+
+  await page.getByRole("button", { name: /^Account menu/ }).click();
+  await page.getByRole("menuitem", { name: "Desktop view" }).click();
+  await openCoverage();
+  await expect(friday.locator(".coverage-shift")).toHaveCount(0);
+  await expect(saturday.locator(".coverage-shift")).toHaveCount(0);
+  await expect(saturday.getByText(/Overnight 12:00–6:00 a\.m\. · Not covered/)).toBeVisible();
+  await expect(board.getByText("40 h").first()).toBeVisible();
+  await checkHub(false);
 });

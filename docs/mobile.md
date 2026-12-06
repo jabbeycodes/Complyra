@@ -1,70 +1,72 @@
-# iOS and Android from this website
+# iOS and Android apps
 
-Complyrer is a Vite + React web app with a Supabase backend. Do not rewrite it in Flutter or React Native. The store apps should wrap this same product.
+The phone apps are the same Vite + React product inside a Capacitor shell. Do not rewrite it in Flutter or React Native.
 
-## What changes in the current build
+Staff open the app, sign in with their provider code, and land on the phone screens (Today, MAR, time clock, messages). There is nothing else to learn.
 
-**Nothing about the website loop changes.** `npm run dev`, `npm run build`, Playwright, and hosted Supabase stay as they are.
+## What is in the repo
 
-This repo now has a Capacitor shell next to that web app:
+| Folder / file | What it is |
+|---|---|
+| `ios/` | Xcode project. Bundle id `com.complyrer.app`. Plugins come from Swift Package Manager. |
+| `android/` | Android Studio project. Application id `com.complyrer.app`. |
+| `capacitor.config.ts` | App id, name, and where the screens come from. |
+| `src/mobile/native.ts` | `isNativeApp()`, public link origin, opening web links. |
+| `src/mobile/nativeShell.ts` | Back button, printing, sign-out after the idle limit when the app is reopened. |
+| `src/mobile/nativeFiles.ts` | Downloads and PDFs go to the share sheet (save, print, send). |
+| `scripts/native-icons.mjs` | Draws the icons and splash screens from `public/favicon.svg`. |
 
-| Surface | Source | Affected by mobile work? |
-|---|---|---|
-| Website (`npm run dev` / `npm run build`) | Vite + React | No product rewrite. Optional safe-area meta tags only. |
-| iOS / Android binaries | Capacitor loads the same UI | New folders after you run `npx cap add` on a Mac |
-| Supabase Auth, RLS, storage | Existing hosted project | Same APIs. Native apps must use the hosted backend, not localStorage demo data. |
+The website ignores all of this: every native path checks `isNativeApp()` first.
 
-Apple and Google review a **native binary**. They do not review every website deploy. You can keep shipping web updates daily.
+## How the phone app differs from the phone website
 
-## Two ways to feed the native apps
+- **Files:** a web view cannot download. Exports, PDFs and "Open PCSP" open the system share sheet. Files are written to the app's private cache; each new one replaces the last, and the folder is emptied when the app starts.
+- **Printing:** the page print buttons (House Card, MAR month, mileage, spending, performance) open the system print dialog through the `PagePrinter` plugin in the native projects.
+- **Back button (Android):** closes an open sheet or dialog, then goes back, then leaves the app.
+- **Links people share** (consent signing, kiosk) use `https://secure.complyrer.com`, not the app's local address.
+- **Automatic logoff:** the 15-minute idle limit also applies after the app was closed. Reopening it later drops the saved sign-in.
+- **Android backups are off**, so the saved sign-in is not copied to Google backups.
 
-1. **Bundled `dist/` (default)**  
-   `npm run mobile:sync` builds the website and copies it into Xcode / Android Studio. Store updates require a new binary, or a later live-update service.
+## Build
 
-2. **Live URL (recommended once complyrer.com is hosted)**  
-   `CAPACITOR_SERVER_URL=https://complyrer.com npm run mobile:sync`  
-   The app is a branded shell. Website deploys appear in the app without a store resubmit. The Vite config does not need a different `base` path.
-
-Do not point store builds at the local demo API. App Store users must hit Auth + RLS.
-
-## One-time machine setup (your Mac)
-
-You need Xcode, an Apple Developer Program membership, Android Studio, and a Google Play developer account. This Linux environment cannot sign or upload store binaries.
+Needs Node 22, Xcode, and Android Studio (its bundled Java works: `JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"`).
 
 ```sh
-npm install
-npx cap add ios
-npx cap add android
-npm run mobile:sync
+npm run mobile:sync     # production build (hosted Supabase from .env) + copy into both projects
 npm run mobile:ios      # opens Xcode
 npm run mobile:android  # opens Android Studio
 ```
 
-Then, in Xcode: set the team, bundle id `com.complyrer.app`, icons, splash, and signing. Archive → TestFlight → App Store.
+For a demo build with the fictional Evergreen data instead of the real backend:
 
-In Android Studio: generate a Play App Signing key, build an AAB, upload to Play Console.
+```sh
+VITE_DEMO_MODE=1 npm run build && npx cap sync
+```
 
-## Store review you should plan for now
+Never send a demo build to the stores.
 
-- Privacy policy URL on https://complyrer.com/privacy (required).
-- Account deletion path (Apple).
-- No HIPAA or “certified compliant” claims.
-- Production builds must not expose the fictional Evergreen demo password.
-- Apple sometimes rejects a bare website in a WebView. Mitigations that still reuse this UI: splash screen, status bar, provider-code login, file picker for ISP/PCSP PDFs, later push notifications.
-- If you add Google/Apple social login later, Apple requires Sign in with Apple. Username + provider code does not trigger that rule.
+The screens are bundled in the app, so a website deploy does not change the app. Ship a new store build to update it. Pointing the app at the live site (`server.url`) is possible but Apple often rejects a bare website wrapper, so it is not used.
 
-## When to add native plugins
+After changing `public/favicon.svg`, run `npm run mobile:icons`.
 
-Add a plugin only when the browser cannot do the job:
+## Store release (owner steps)
 
-- `@capacitor/camera` or filesystem — if in-app PDF capture is painful
-- Push — acknowledgment / due-date alerts
-- Biometrics — unlock after the first provider-code login
+**Apple:** Apple Developer Program membership. In Xcode set the team on the App target, then Product → Archive → Distribute → App Store Connect → TestFlight. App Store Connect needs the privacy policy URL (`https://complyrer.com/privacy`), a support URL, screenshots, and the data-use answers.
 
-Each plugin is opt-in. The website ignores them.
+**Google:** Play Console account. Android Studio → Build → Generate Signed App Bundle (keep the upload key out of the repo; `*.jks` and `*.keystore` are ignored), upload to an internal testing track, fill in the Data safety form.
 
-## What this is not
+## Apple requirements already built
 
-A Flutter rewrite, a second product, or a reason to pause the web sellable loop (PCSP upload → review → acknowledgments). Ship the website first. Use TestFlight when the hosted login and pending-agency queue are stable.
+- **Delete my account:** Settings → Your account (phone: avatar → Settings). Signs the person out everywhere, removes their sign-in (Supabase soft delete in the `delete-account` function), ends their memberships and clears their email, username and saved signature. Records they signed stay with the agency under their name. Refused for an agency's only administrator, the platform owner and the shared demo agency.
+- **Privacy manifest:** `ios/App/App/PrivacyInfo.xcprivacy` (no tracking; name, email, phone, health records, photos and other content, all for app functionality). Answer App Store Connect's privacy questions the same way.
+- **Encryption:** `ITSAppUsesNonExemptEncryption` is false (HTTPS only), so uploads skip the export question.
+- **iPhone only** for now (`TARGETED_DEVICE_FAMILY = 1`): no iPad review or iPad screenshots.
+- Camera and photo prompts are worded in `ios/App/App/Info.plist`.
+
+## Before the first store submission (owner steps)
+
+- **Deploy first:** the `20261204234000_account_deletion.sql` migration and the `delete-account` function must be live before the app build goes to review.
+- **Reviewer sign-in:** "Explore the interactive demo" opens the fictional Evergreen agency. Also make one throwaway account in a separate test agency, with a second administrator, so the reviewer can try Delete my account; put its provider code, username and password in the review notes.
+- No HIPAA-certified or "compliant" claims in store text.
 
 For the App Store checklist, listing copy and assets, see [docs/app-store.md](./app-store.md).

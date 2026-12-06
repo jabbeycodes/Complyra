@@ -72,7 +72,7 @@
         <li><strong>Transport.</strong> The marketing site and application are served over HTTPS.</li>
         <li><strong>Tenant isolation.</strong> Agency records carry an agency identifier. Postgres row-level security is deny-by-default. Application APIs resolve the caller’s membership; they must not trust a client-supplied agency id as authorization.</li>
         <li><strong>Access control.</strong> Roles (including administrator, house manager, nurse, DSP, and platform operator) combine with site and assignment scope. Staff should see only the homes and people they are assigned to.</li>
-        <li><strong>Authentication.</strong> Provider code, username, and password. New administrators must change a temporary password. Pending agencies cannot open care records until activated.</li>
+        <li><strong>Authentication.</strong> Provider code, username, and password. New agency administrators must change their password at first sign-in. Pending agencies cannot open care records until activated.</li>
         <li><strong>Documents.</strong> Uploaded source files are hashed and stored in a private bucket using agency-scoped paths. They are not placed in a public CDN folder.</li>
         <li><strong>Audit.</strong> Sensitive events are written to an append-only store. Corrections append; they do not silently rewrite history.</li>
         <li><strong>Human review.</strong> Extracted plan items stay drafts until an authorized reviewer activates them. Signatures and delegations are named actions, not a generic checkbox.</li>

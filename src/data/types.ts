@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "./agencyIdentity";
 import type { Category, Status } from "../domain";
 import { centralTodayIso } from "./menuRecords";
 
@@ -23,7 +24,7 @@ export type PacketStatus = "open" | "archived";
 export type AgencyProvisionedBy = "self" | "platform";
 export type AgencyStatus = "pending" | "active" | "rejected";
 
-export interface Agency {
+export interface Agency extends Partial<AgencyIdentity> {
   id: string;
   name: string;
   agencyCode: string;
@@ -59,6 +60,8 @@ export interface SiteRecord {
   city?: string;
   county?: string;
   zip?: string;
+  /** House phone clock: staff whose home this is may clock in from their phone. Missing = on. */
+  phoneClockEnabled?: boolean;
 }
 
 export interface Profile {
@@ -72,6 +75,8 @@ export interface Profile {
   platformAdmin?: boolean;
   /** First day with the agency. CPI and PBS are due this many days later. */
   hiredOn?: string | null;
+  /** Set when the person deleted their account (Apple 5.1.1(v)). */
+  deletedAt?: string | null;
 }
 
 export interface Membership {
@@ -188,6 +193,7 @@ export interface SessionUser {
   roleKey: string;
   agencyId: string;
   agencyName: string;
+  agencyIdentity?: AgencyIdentity;
   agencyCode: string;
   siteId: string | null;
   mustChangePassword: boolean;
@@ -195,6 +201,7 @@ export interface SessionUser {
   permissions: Record<string, boolean>;
   platformAdmin: boolean;
   agencyStatus: AgencyStatus;
+  agencyProvisionedBy?: AgencyProvisionedBy;
 }
 
 export interface LoginInput {
@@ -221,6 +228,7 @@ export interface InviteMemberResult {
 }
 
 export interface CreateAgencyInput {
+  agencyIdentity?: Partial<AgencyIdentity>;
   name: string;
   stateCode: string;
   slug: string;

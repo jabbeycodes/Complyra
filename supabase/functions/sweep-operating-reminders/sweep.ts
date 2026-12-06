@@ -1,3 +1,6 @@
+import { medicationOrderReminders } from "../../../src/data/medicationOrderReminders.ts";
+import { latestCertificateReminders } from "../../../src/data/certificateReminders.ts";
+import { buildNotificationRow } from "../../../src/features/notifications/notify.ts";
 /**
  * The sweep itself, kept free of Deno and jsr imports so the unit suite can
  * drive it with a stub client. index.ts handles the request and auth.
@@ -29,14 +32,13 @@ async function rulesFor(admin: SupabaseClient, agencyId: string) {
   );
 }
 
-export async function sweepAgency(admin: SupabaseClient, agencyId: string) {
-  const now = new Date();
+export async function sweepAgency(admin: SupabaseClient, agencyId: string, now = new Date()) {
   const clock = agencyClock(now);
   const dayStart = new Date(zonedWallTimeMs(clock.yesterday, 0, AGENCY_TIME_ZONE)).toISOString();
   const dayEnd = new Date(zonedWallTimeMs(clock.yesterday, 36 * 60, AGENCY_TIME_ZONE)).toISOString();
   // Each request is a round trip: run the ones that do not depend on each
   // other together, or the cron call gives up before the sweep finishes.
-  const [rules, { data: siteRows, error: siteError }, { data: membershipRows }, { data: peopleRows }, { data: events }] =
+  const [rules, { data: siteRows, error: siteError }, { data: membershipRows }, { data: peopleRows }, { data: events }, { data: certificateRows, error: certificateError }, { data: orderRows, error: orderError }] =
     await Promise.all([
       rulesFor(admin, agencyId),
       admin.from("sites").select("id, name").eq("agency_id", agencyId),
@@ -52,15 +54,53 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string) {
         .in("action", ["medication.prn", "medication.prn_followup", "medication.prn_effectiveness"])
         .order("created_at", { ascending: false })
         .limit(500),
+      admin.from("staff_certificates").select("id, user_id, cert_name, expires_on").eq("agency_id", agencyId),
+      admin.from("medication_orders").select("id, individual_id, medication_name, end_review_date, status")
+        .eq("agency_id", agencyId).eq("status", "active").not("end_review_date", "is", null),
     ]);
-  if (siteError || !siteRows?.length) return 0;
-  const siteIds = siteRows.map((row: { id: unknown }) => String(row.id));
   const memberships = (membershipRows ?? []).map((row: Record<string, unknown>) => ({
     userId: String(row.user_id),
     role: String(row.role_key ?? row.role ?? ""),
     siteId: row.site_id ? String(row.site_id) : null,
     expiresOn: row.expires_on ? String(row.expires_on).slice(0, 10) : null,
   }));
+  if (certificateError || orderError) throw new Error("Could not load expiry reminders.");
+  const activeMemberIds = new Set(memberships
+    .filter((member: { expiresOn: string | null }) => !member.expiresOn || member.expiresOn >= clock.today)
+    .map((member: { userId: string }) => member.userId));
+  const certificateNotices = latestCertificateReminders(
+    agencyId,
+    (certificateRows ?? []).flatMap((row: Record<string, unknown>) =>
+      activeMemberIds.has(String(row.user_id)) ? [{
+        certificateId: String(row.id), userId: String(row.user_id),
+        certName: String(row.cert_name), expiresOn: String(row.expires_on),
+      }] : [],
+    ),
+    rules.certificationReminderDays,
+    clock.today,
+  );
+  const peopleById = new Map((peopleRows ?? []).map((row: Record<string, unknown>) => [
+    String(row.id), { name: String(row.full_name), siteId: row.site_id ? String(row.site_id) : null },
+  ] as const));
+  const orderNotices = (orderRows ?? []).flatMap((row: Record<string, unknown>) => {
+    const person = peopleById.get(String(row.individual_id));
+    return person ? medicationOrderReminders({
+      id: String(row.id), agencyId, status: "active", medicationName: String(row.medication_name),
+      endReviewDate: row.end_review_date ? String(row.end_review_date) : null,
+    }, person, memberships, clock.today, rules.orderReminderDays) : [];
+  });
+  const expiryNotices = [...certificateNotices, ...orderNotices];
+  const expiryDelivery = expiryNotices.length
+    ? admin.from("notifications").upsert(expiryNotices.map(buildNotificationRow), {
+        onConflict: "agency_id,dedupe_key", ignoreDuplicates: true, count: "exact",
+      })
+    : Promise.resolve({ count: 0, error: null });
+  if (siteError || !siteRows?.length) {
+    const delivery = await expiryDelivery;
+    if (delivery.error) throw new Error("Could not queue expiry reminders.");
+    return Number(delivery.count ?? 0);
+  }
+  const siteIds = siteRows.map((row: { id: unknown }) => String(row.id));
   const people = (peopleRows ?? [])
     .filter((row: Record<string, unknown>) => row.site_id)
     .map((row: Record<string, unknown>) => ({
@@ -263,7 +303,9 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string) {
       p_live_ids: liveIds,
     });
   }
-  return queued;
+  const delivery = await expiryDelivery;
+  if (delivery.error) throw new Error("Could not queue expiry reminders.");
+  return queued + Number(delivery.count ?? 0);
 }
 
 
@@ -273,10 +315,10 @@ export async function sweepAgencies(admin: SweepClient, agencyIds: string[]): Pr
   const counts = await Promise.all(
     agencyIds.map(async (id) => {
       const [queued, { data: careQueued, error: careError }] = await Promise.all([
-        sweepAgency(admin, id),
+        sweepAgency(admin, id).catch(() => null),
         admin.rpc("sweep_care_screening", { p_agency_id: id }),
       ]);
-      return careError ? null : queued + Number(careQueued ?? 0);
+      return careError || queued === null ? null : queued + Number(careQueued ?? 0);
     }),
   );
   return counts.includes(null) ? null : counts.reduce((sum: number, n) => sum + (n ?? 0), 0);

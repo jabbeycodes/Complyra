@@ -371,7 +371,7 @@ test("an agency can set itself up with a state agency code", async ({
   await page.getByLabel("Short name for the provider code").fill("maplewood");
   await page.getByLabel("First administrator name").fill("Pat Okonkwo");
   await page.getByLabel("Username").fill("pat.okonkwo");
-  await page.getByLabel("Temporary password").fill("TempPass!1");
+  await page.getByLabel("Password", { exact: true }).fill("TempPass!1");
   await page.getByRole("button", { name: "Submit agency" }).click();
   await expect(page.getByRole("heading", { name: "Submitted for review" })).toBeVisible();
   await expect(page.getByText("MAPLEWOOD-MO", { exact: true })).toBeVisible();
@@ -382,7 +382,7 @@ test("an agency can set itself up with a state agency code", async ({
   await expect(
     page.getByRole("heading", { name: "Choose your own password" }),
   ).toBeVisible();
-  await page.getByLabel("Temporary password").fill("TempPass!1");
+  await page.getByLabel("Current password", { exact: true }).fill("TempPass!1");
   await page.getByLabel("New password", { exact: true }).fill("Pat!own2");
   await page.getByLabel("Confirm new password").fill("Pat!own2");
   await page.getByRole("button", { name: "Save new password" }).click();
@@ -424,7 +424,7 @@ test("a new administrator can skip the logo step, and it stays skipped", async (
   await page.getByLabel("Short name for the provider code").fill("birch");
   await page.getByLabel("First administrator name").fill("Lee Moss");
   await page.getByLabel("Username").fill("lee.moss");
-  await page.getByLabel("Temporary password").fill("TempPass!1");
+  await page.getByLabel("Password", { exact: true }).fill("TempPass!1");
   await page.getByRole("button", { name: "Submit agency" }).click();
   await page.getByRole("button", { name: "Continue to sign in" }).click();
   await page.getByLabel("Provider code").fill("COMPLYRER-MO");
@@ -439,7 +439,7 @@ test("a new administrator can skip the logo step, and it stays skipped", async (
   await page.getByLabel("Username").fill("lee.moss");
   await page.getByLabel("Password", { exact: true }).fill("TempPass!1");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await page.getByLabel("Temporary password").fill("TempPass!1");
+  await page.getByLabel("Current password", { exact: true }).fill("TempPass!1");
   await page.getByLabel("New password", { exact: true }).fill("Lee!own22");
   await page.getByLabel("Confirm new password").fill("Lee!own22");
   await page.getByRole("button", { name: "Save new password" }).click();

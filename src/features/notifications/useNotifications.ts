@@ -34,7 +34,7 @@ import {
   certExpiryStatus,
   daysRemaining,
 } from "../../data/certificates";
-import { reminderBand } from "../../data/rules";
+import { certificateReminder } from "../../data/certificateReminders";
 
 export type { NotificationRow };
 
@@ -286,26 +286,8 @@ export async function queueClientNotifications(
     const remaining = daysRemaining(cert.expiresOn, cert.today);
     const status = certExpiryStatus(remaining);
     if (events.certificateReminderDays) {
-      if (remaining < 0) {
-        payloads.push(
-          certificateExpiredPayload({
-            agencyId: events.agencyId,
-            userId: cert.userId,
-            certificateId: cert.certificateId,
-            certName: cert.certName,
-          }),
-        );
-      } else if (reminderBand(remaining, events.certificateReminderDays) != null) {
-        payloads.push(
-          certificateExpiringPayload({
-            agencyId: events.agencyId,
-            userId: cert.userId,
-            certificateId: cert.certificateId,
-            certName: cert.certName,
-            daysRemaining: remaining,
-          }),
-        );
-      }
+      const reminder = certificateReminder(events.agencyId, cert, events.certificateReminderDays, cert.today);
+      if (reminder) payloads.push(reminder);
       continue;
     }
     if (status === "ok") continue;

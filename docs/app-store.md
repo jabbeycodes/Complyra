@@ -10,7 +10,7 @@ Complyrer ships to iPhone and iPad as the **same Vite + React app inside a Capac
 
 | # | Gap | Why Apple cares | Status | Who |
 |---|---|---|---|---|
-| 1 | **In-app account deletion** | Guideline 5.1.1(v): an app that lets people create an account must let them start deleting it inside the app. The login screen has **Set up an agency**, which creates an account. Before this branch, deletion was only "ask your administrator or email privacy@complyrer.com". | **Built on this branch**: Settings → Your account → Delete my account, finished by the operator within 30 days (§2) | Done; operator removes the account by hand |
+| 1 | **In-app account deletion** | Guideline 5.1.1(v): an app that lets people create an account must let them start deleting it inside the app. The login screen has **Set up an agency**, which creates an account. Before main's 3b62d27, deletion was only "ask your administrator or email privacy@complyrer.com". | **Built on main** (3b62d27): Settings → Your account → Delete my account deletes the account immediately (§2) | Done; deploy the migration and `delete-account` function before review |
 | 2 | **Reviewer demo account on the hosted backend** | Guideline 2.1: App Review must be able to sign in. Store builds hide the Evergreen demo button (see §5), so the reviewer needs a provider code, username and password in the review notes, pointing at fictional data on the hosted Supabase project. | **Script ready on this branch**: `npm run seed:app-review` makes an `app.reviewer` administrator in Evergreen with a password you choose (§4a) | Josh runs it |
 | 3 | **Third-party AI disclosure** | Guideline 5.1.2(i) (Nov 2025): the app must say clearly when personal data goes to a third-party AI and get explicit permission first. PCSP extraction sends documents to Gemini through Google Vertex AI. The agency-level switch `ai_processing_enabled` (default off) is the permission; before this branch the privacy policy did not name Google or AI processing. | **Drafted on this branch**: the policy now lists Google Cloud (Vertex AI), what is sent, when, and that it is off by default | Josh confirms the wording |
 | 4 | **Files and printing inside the app** | Downloads used `<a download>` and printing used a hidden iframe. Neither works in the iOS WebView, so every PDF and CSV export would silently do nothing, which reads as a broken app (2.1). | **Fixed on this branch**: exports open the iOS share sheet (Save to Files, Print, Mail, AirDrop) | Done, verify on device |
@@ -29,21 +29,22 @@ Nothing here makes a HIPAA or "certified compliant" claim. Keep it that way in t
 
 ## 2. Account deletion: options
 
-**Chosen and built: in-app request, finished by the operator.** Add **Settings → Your account → Delete my account**. It explains what is deleted (login, personal profile) and what the agency must keep by law (signed records, MAR entries), asks for confirmation, then records a deletion request in `audit_events` and notifies the Complyrer operator, who completes it within 30 days. Apple explicitly allows an extra customer-service step for highly regulated industries, as long as the user can start it in the app.
+**Considered: in-app request, finished by the operator.** Add **Settings → Your account → Delete my account**. It explains what is deleted (login, personal profile) and what the agency must keep by law (signed records, MAR entries), asks for confirmation, then records a deletion request in `audit_events` and notifies the Complyrer operator, who completes it within 30 days. Apple explicitly allows an extra customer-service step for highly regulated industries, as long as the user can start it in the app.
 
 **Simpler: no account creation in the app.** Hide **Set up an agency** in store builds, so accounts only come from an agency administrator's invite or the website. 5.1.1(v) is about apps that support account creation, so this likely removes the requirement. Keep a "Delete my account" link to a web page anyway, because reviewers still look for it.
 
-**Advanced: self-serve immediate deletion** for DSP-level accounts, with agency records re-attributed to an archived staff record. Most work, most risk to audit trails.
+**Chosen and built on main: self-serve immediate deletion.** Main (3b62d27, "Add the App Store requirements") shipped this. This branch had built the operator-finished request flow independently; it was dropped in the Dec 5 merge of main so there is one deletion path.
 
 ---
 
 ### How the built version works
 
-- **Person:** Settings → Your account → **Delete my account** opens a dialog that says what is deleted (login, personal profile, saved signature) and what the agency keeps (signed acknowledgments, medication records, shift notes, audit history). They tick a box to confirm, can add an optional reason, and send. The row then shows the request date and the date it will be finished by. Asking twice returns the same open request.
-- **Agency:** the request is written to the agency's activity log (`account.deletion_requested`).
-- **Operator:** the Platform home page shows **Account deletion requests** with each person's agency, email and due date. Removing the account is still a manual step: the profile is linked from audit and care records that must stay, so deleting the Supabase user outright will fail or take records with it. For now, remove the person's memberships, block their sign-in in Supabase Authentication, and replace the name and email on their profile with a placeholder. Then press **Mark deleted**, which writes `account.deletion_completed` to the agency's log. Automating this is a good follow-up before the request volume grows.
-- **Database:** `account_deletion_requests` with row-level security (each person sees only their own; the operator sees all; nobody writes it directly) and four functions: `my_account_deletion_request`, `request_account_deletion`, `list_account_deletion_requests`, `complete_account_deletion_request`. Migration `20261204190000_account_deletion_requests.sql`, tested in `supabase/tests/account_deletion_requests.sql`.
-- **Privacy policy:** `marketing/privacy/index.html` now names the in-app path and the 30-day promise.
+See docs/mobile.md, "Apple requirements already built". In short:
+
+- **Person:** Settings → Your account → **Delete my account** explains what is removed and what is kept, and the person types DELETE to confirm. They are signed out everywhere, their sign-in is removed (Supabase soft delete in the `delete-account` function), their memberships end and their email, username and saved signature are cleared. Records they signed stay with the agency under their name.
+- **Refused for:** an agency's only administrator (hand the role over first), the platform owner and the shared demo agency.
+- **Database and function:** migration `20261204234000_account_deletion.sql` (tested in `supabase/tests/account_deletion.sql`) and `supabase/functions/delete-account`. Both must be live on the hosted project before the build goes to review.
+- **Privacy policy:** `marketing/privacy/index.html` names the in-app path.
 
 ## 3. The X post Josh shared (velozdev, Nov 28, 2026)
 
@@ -119,7 +120,7 @@ It creates (or resets) `app.reviewer` as an administrator in the fictional **Eve
 - `.gitignore`: ignores `*.p8` App Store Connect keys.
 - `scripts/create-app-review-user.ts` (`npm run seed:app-review`): the App Review sign-in (§4a).
 - `scripts/write-marketing-legal.mjs` + `marketing/privacy/index.html`: the privacy policy names Google Cloud (Vertex AI) for AI document reading and the in-app deletion path.
-- Account deletion (§2): `src/data/accountDeletion.ts`, the four API methods in `localApi.ts` and `hostedApi.ts`, `src/features/settings/AccountDeletion.tsx`, `src/features/operator/DeletionRequests.tsx`, the migration and its database test.
+- Account deletion (§2): built on main (3b62d27), not on this branch; see above.
 
 ---
 
@@ -178,7 +179,7 @@ Spelling: the README and films use **Complyrer**; the homepage title uses **Comp
 
 > Complyrer is a compliance workspace for care agencies. Accounts are created by an agency administrator. Use this fictional agency:
 > Provider code: EVERGREEN-MO · Username: app.reviewer · Password: [the one you set in §4a]
-> All data in this agency is fictional. To try exports, open an acknowledgment packet and tap Export acknowledgment sheet; the iOS share sheet opens. Account deletion: Settings → Your account → Delete my account. Because Complyrer holds records that care agencies must keep by law, the request goes to our team, who complete it within 30 days.
+> All data in this agency is fictional. To try exports, open an acknowledgment packet and tap Export acknowledgment sheet; the iOS share sheet opens. Account deletion: Settings → Your account → Delete my account (type DELETE to confirm). Use the separate test agency account for this, not the Evergreen demo, where deletion is refused. Records the person signed stay with their agency, as care-agency record rules require.
 
 ---
 

@@ -160,7 +160,7 @@ const pages = [
       <p>Transport is encrypted (HTTPS). Hosted databases use deny-by-default row-level security and agency scoping. Uploaded source files are stored privately, not in a public bucket. Privileged product actions are written to an append-only audit log. Details and customer responsibilities are on the <a href="/security">Security</a> page.</p>
 
       <h2>Your rights</h2>
-      <p>You may request access, correction, or deletion of personal information we hold about you, or ask us to close an account. Agency administrators control workforce accounts inside their tenant. In the app, you can ask for your own account to be deleted under Settings, Your account, Delete my account; you can also ask your agency administrator or email <a href="mailto:privacy@complyrer.com">privacy@complyrer.com</a>. We complete account deletion requests within 30 days. We will need enough information to verify the request and will not delete records an agency is legally required to keep unless the agency directs us to do so.</p>
+      <p>You may request access, correction, or deletion of personal information we hold about you, or ask us to close an account. Agency administrators control workforce accounts inside their tenant. In the app, you can delete your own account under Settings, Your account, Delete my account: your sign-in and personal details are removed, and records you already signed stay with your agency as the law requires. You can also ask your agency administrator or email <a href="mailto:privacy@complyrer.com">privacy@complyrer.com</a>. We will need enough information to verify the request and will not delete records an agency is legally required to keep unless the agency directs us to do so.</p>
       <p>You may also lodge a complaint with your data protection authority. U.S. state privacy rights (access, deletion, opt-out of sale—we do not sell) can be exercised at the same email.</p>
 
       <h2>Children</h2>
@@ -258,7 +258,7 @@ const pages = [
         <li><strong>Transport.</strong> The marketing site and application are served over HTTPS.</li>
         <li><strong>Tenant isolation.</strong> Agency records carry an agency identifier. Postgres row-level security is deny-by-default. Application APIs resolve the caller’s membership; they must not trust a client-supplied agency id as authorization.</li>
         <li><strong>Access control.</strong> Roles (including administrator, house manager, nurse, DSP, and platform operator) combine with site and assignment scope. Staff should see only the homes and people they are assigned to.</li>
-        <li><strong>Authentication.</strong> Provider code, username, and password. New administrators must change a temporary password. Pending agencies cannot open care records until activated.</li>
+        <li><strong>Authentication.</strong> Provider code, username, and password. New agency administrators must change their password at first sign-in. Pending agencies cannot open care records until activated.</li>
         <li><strong>Documents.</strong> Uploaded source files are hashed and stored in a private bucket using agency-scoped paths. They are not placed in a public CDN folder.</li>
         <li><strong>Audit.</strong> Sensitive events are written to an append-only store. Corrections append; they do not silently rewrite history.</li>
         <li><strong>Human review.</strong> Extracted plan items stay drafts until an authorized reviewer activates them. Signatures and delegations are named actions, not a generic checkbox.</li>

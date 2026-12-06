@@ -1,92 +1,41 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  blobToBase64,
-  printFileName,
-  safeShareName,
-  shareFileNatively,
-  type NativeFileApi,
-} from "./nativeFiles";
+import { safeFileName, shareFile, type FileBridge } from "./nativeFiles";
 
-test("share names drop characters that are not allowed in file paths", () => {
-  assert.equal(safeShareName("Q3 audit: Oak/Elm.pdf"), "Q3 audit- Oak-Elm.pdf");
-  assert.equal(safeShareName("   "), "Complyrer file");
-});
-
-test("print requests without a name get a sensible default", () => {
-  assert.equal(printFileName(new Blob(["x"], { type: "application/pdf" })), "Complyrer print.pdf");
-  assert.equal(printFileName(new Blob(["x"], { type: "text/csv" })), "Complyrer export.csv");
-  assert.equal(printFileName(new Blob(["x"])), "Complyrer file");
-});
-
-test("files are base64-encoded for the native write", async () => {
-  assert.equal(await blobToBase64(new Blob(["hello"])), "aGVsbG8=");
-});
-
-/** Fake device that records the order of calls and how the share settles. */
-function fakeApi(share: () => Promise<void>, remove: () => Promise<void> = async () => {}) {
-  const calls: string[] = [];
-  const api: NativeFileApi = {
-    async write(path) {
-      calls.push(`write:${path}`);
-      return `file:///cache/${path}`;
+function fake(shareError?: Error) {
+  const log: string[] = [];
+  const bridge: FileBridge = {
+    clear: async () => void log.push("clear"),
+    write: async (name, base64) => {
+      log.push(`write ${name} ${Buffer.from(base64, "base64").toString()}`);
+      return `file:///cache/${name}`;
     },
-    async share(_title, uri) {
-      calls.push(`share-start:${uri}`);
-      await share();
-      calls.push("share-settled");
-    },
-    async remove(path) {
-      calls.push(`remove:${path}`);
-      await remove();
+    share: async (title, uri) => {
+      log.push(`share ${title} ${uri}`);
+      if (shareError) throw shareError;
     },
   };
-  return { api, calls };
+  return { log, bridge };
 }
 
-test("the cached export is removed after a successful share, not before", async () => {
-  const { api, calls } = fakeApi(async () => {});
-  await shareFileNatively("Audit.pdf", new Blob(["x"]), api);
-  assert.deepEqual(calls, [
-    "write:Audit.pdf",
-    "share-start:file:///cache/Audit.pdf",
-    "share-settled",
-    "remove:Audit.pdf",
-  ]);
+test("file names cannot leave the export folder", () => {
+  assert.equal(safeFileName("../../etc/passwd"), "etc-passwd");
+  assert.equal(safeFileName("MAR: May/June?.pdf"), "MAR- May-June-.pdf");
+  assert.equal(safeFileName(" .. "), "document");
 });
 
-test("the cached export is removed when the user cancels the share sheet", async () => {
-  const { api, calls } = fakeApi(async () => {
-    throw new Error("Share canceled");
-  });
-  await shareFileNatively("Audit.pdf", new Blob(["x"]), api);
-  assert.equal(calls.at(-1), "remove:Audit.pdf");
+test("a shared file replaces earlier exports, then opens the share sheet", async () => {
+  const { log, bridge } = fake();
+  await shareFile("MAR.pdf", new Blob(["hello"]), bridge);
+  assert.deepEqual(log, ["clear", "write MAR.pdf hello", "share MAR.pdf file:///cache/MAR.pdf"]);
 });
 
-test("the cached export is removed when the share fails, and the failure still surfaces", async () => {
-  const { api, calls } = fakeApi(async () => {
-    throw new Error("No activity available");
-  });
-  await assert.rejects(
-    shareFileNatively("Audit.pdf", new Blob(["x"]), api),
-    /No activity available/,
-  );
-  assert.equal(calls.at(-1), "remove:Audit.pdf");
+test("closing the share sheet is not an error", async () => {
+  const { bridge } = fake(new Error("Share canceled"));
+  await shareFile("MAR.pdf", new Blob(["x"]), bridge);
 });
 
-test("a failed cleanup does not turn a successful share into an error", async () => {
-  const warn = console.warn;
-  console.warn = () => {};
-  try {
-    const { api, calls } = fakeApi(
-      async () => {},
-      async () => {
-        throw new Error("File does not exist");
-      },
-    );
-    await shareFileNatively("Audit.pdf", new Blob(["x"]), api);
-    assert.equal(calls.at(-1), "remove:Audit.pdf");
-  } finally {
-    console.warn = warn;
-  }
+test("a real share failure is reported", async () => {
+  const { bridge } = fake(new Error("No space left"));
+  await assert.rejects(shareFile("MAR.pdf", new Blob(["x"]), bridge), /No space left/);
 });

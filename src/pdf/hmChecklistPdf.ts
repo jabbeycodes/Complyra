@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 import type {
   ChecklistAnswer,
   HmWeeklyChecklist,
@@ -115,11 +116,12 @@ export function buildWeeklyChecklistPdf(input: {
   checklist: HmWeeklyChecklist;
   hmName: string;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   siteLocation?: SiteAddressParts;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("House Manager Weekly Review", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   });
   const c = input.checklist;
   let y = startY;
@@ -194,11 +196,12 @@ export function buildWeeklyServiceLogPdf(input: {
   checklist: HmWeeklyChecklist;
   hmName: string;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   siteLocation?: SiteAddressParts;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("Weekly Service Log", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   });
   const c = input.checklist;
   let y = startY;

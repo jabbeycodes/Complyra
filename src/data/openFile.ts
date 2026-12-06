@@ -1,19 +1,26 @@
 import { isNativeApp } from "../mobile/native";
-import { printFileName, shareFileNatively } from "../mobile/nativeFiles";
 
-function shareInApp(name: string, blob: Blob) {
-  void shareFileNatively(name, blob).catch((err) => {
-    // Surface the failure instead of leaving the user wondering where the file went.
-    console.error("Could not open the share sheet", err);
-    window.alert("Complyrer couldn't open this file on your device. Please try again.");
-  });
+/** Phone app: hand the file to the system share sheet (save, print, send). */
+async function shareNative(name: string, blob: Blob) {
+  try {
+    const { shareFile } = await import("../mobile/nativeFiles");
+    await shareFile(name, blob);
+  } catch {
+    const { showToast } = await import("../components/AppToast");
+    showToast("Could not open that file.", { variant: "error" });
+  }
+}
+
+/** View a file: a new tab on the website, the share sheet in the phone app. */
+export function openBlob(name: string, blob: Blob) {
+  if (isNativeApp()) return void shareNative(name, blob);
+  const url = URL.createObjectURL(blob);
+  window.open(url, "_blank", "noopener");
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 export function downloadBlob(name: string, blob: Blob) {
-  if (isNativeApp()) {
-    shareInApp(name, blob);
-    return;
-  }
+  if (isNativeApp()) return void shareNative(name, blob);
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -27,12 +34,7 @@ export function downloadText(name: string, text: string, type = "text/csv;charse
   downloadBlob(name, new Blob([text], { type }));
 }
 
-export function printBlob(blob: Blob, name?: string) {
-  if (isNativeApp()) {
-    // The share sheet includes Print, plus Save to Files for later.
-    shareInApp(name ?? printFileName(blob), blob);
-    return;
-  }
+export function printBlob(blob: Blob) {
   const url = URL.createObjectURL(blob);
   const frame = document.createElement("iframe");
   frame.style.position = "fixed";
@@ -54,6 +56,6 @@ export function printBlob(blob: Blob, name?: string) {
 }
 
 export async function openPrintable(name: string, blob: Blob, mode: "download" | "print") {
-  if (mode === "print") printBlob(blob, name);
+  if (mode === "print" && !isNativeApp()) printBlob(blob);
   else downloadBlob(name, blob);
 }

@@ -17,11 +17,13 @@ import {
   coverageQueryWindow,
   currentWeekStart,
   dayHeading,
+  shiftTimeOnDate,
   weekDates,
 } from "../coverage/coverageWeek";
 import { centralTodayIso, formatCentralTime } from "./mar";
 import MobileSheet from "./MobileSheet";
 import { useAssigneeClearanceWarning } from "../training/clearanceWarning";
+import { AssigneeReadinessFlag } from "../readiness/ReadinessVerdict";
 import {
   accountabilityLine,
   shiftTimeLabel,
@@ -270,7 +272,7 @@ export default function MobileScheduling({
                     <strong>{assignee ?? "Open shift"}</strong>
                     <small>
                       {shift.title ? `${shift.title} · ` : ""}
-                      {shiftTimeLabel(shift.startsAt, shift.endsAt)}
+                      {shiftTimeOnDate(shift.startsAt, shift.endsAt, day.date)}
                     </small>
                     {acc ? (
                       <p className="msh-sched-acc">
@@ -426,6 +428,11 @@ function AssignSheet({
             {clearanceWarning}
           </p>
         )}
+        <AssigneeReadinessFlag
+          staffId={pickedStaff?.id ?? null}
+          roleKey={pickedStaff?.roleKey ?? null}
+          className="msh-sched-warn readiness-flag"
+        />
         <div className="msh-form-actions">
           <button type="button" className="msh-button secondary" onClick={onClose}>
             Cancel

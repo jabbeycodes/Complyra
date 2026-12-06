@@ -1,3 +1,4 @@
+import AgencyIdentitySettings from "./features/settings/AgencyIdentityFields";
 import PublicConsentSigning from "./features/consents/PublicConsentSigning";
 import { centralTodayIso } from "./data/menuRecords";
 import Consents from "./features/consents/Consents";
@@ -106,6 +107,7 @@ import PendingAgencyScreen from "./auth/PendingAgencyScreen";
 import AcknowledgmentSheet from "./features/AcknowledgmentSheet";
 import AddIndividualForm from "./features/AddIndividualForm";
 import AddSiteForm from "./features/AddSiteForm";
+import { CHART_DOCUMENT_MAX_BYTES, CHART_DOCUMENT_MAX_LABEL, CHART_DOCUMENT_TOO_LARGE } from "./data/documentLimits";
 import IndividualChart from "./features/IndividualChart";
 import {
   defaultOverviewSiteFilter,
@@ -127,8 +129,9 @@ import BrandLoader from "./components/BrandLoader";
 import AgencyLogoSettings, { AgencyMark } from "./features/AgencyLogoSettings";
 import ProfileSignatureSection from "./features/signatures/ProfileSignatureSection";
 import SignatureSettingsSection from "./features/signatures/SignatureSettingsSection";
-import AiSettingsPage from "./features/documents/AiSettingsPage";
-import AccountDeletion from "./features/settings/AccountDeletion";
+import HousePhoneClockSettings from "./features/settings/HousePhoneClockSettings";
+import { DeleteAccountSection } from "./features/settings/DeleteAccountSection";
+import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
 import {
@@ -172,7 +175,7 @@ import { MessageSquare } from "lucide-react";
 import MessagesPage from "./features/messaging/MessagesPage";
 import { useMessageUnread } from "./features/messaging/useMessageUnread";
 import SiteDetailPage from "./features/siteDetail/SiteDetailPage";
-import SitesList from "./features/sites/SitesList";
+import SitesList, { programSiteCountLabel } from "./features/sites/SitesList";
 import InactivityGuard from "./security/InactivityGuard";
 import HelpPage from "./features/help/HelpPage";
 import AssignRoleControl from "./features/AssignRoleControl";
@@ -199,6 +202,7 @@ import DemoTour from "./demo/DemoTour";
 import { DEMO_TOUR_SEEN_KEY, isDemoSession } from "./demo/tourSteps";
 // KIOSK-TIME-CLOCK (2026-09-16): standalone punch-only page, no app shell.
 import KioskClockPage from "./features/kiosk/KioskClockPage";
+import { StaffReadinessLoaderCell } from "./features/readiness/ReadinessVerdict";
 
 const KIOSK_HASH_PREFIX = "#/clock/k/";
 
@@ -261,6 +265,7 @@ export default function App() {
     api,
     refresh,
     signOut,
+    deleteAccount,
     usingHostedBackend,
   } = useData();
   const operating = useOperatingRules(session);
@@ -953,22 +958,25 @@ export default function App() {
     siteName: string,
     followUp?: import("./features/AddIndividualForm").IntakeFollowUp,
   ) {
+    const summary = followUp?.filedForExisting
+      ? "PCSP filed on the Individual’s chart."
+      : `Individual added to ${siteName}.`;
     if (followUp?.photoError) notify(`The photo was not saved: ${followUp.photoError} Add it from the chart.`);
     if (followUp?.uploadId && session && canReviewDocuments(session)) {
-      notify(`Individual added to ${siteName}. Review the extracted requirements.`);
+      notify(`${summary} Review the extracted requirements.`);
       handleDocumentUploaded(followUp.uploadId);
       return;
     }
     if (followUp?.uploadId) {
       openPersonChart(name);
-      notify(`Individual added to ${siteName}. The extracted requirements are waiting for a program manager's review.`);
+      notify(`${summary} The extracted requirements are waiting for a program manager's review.`);
       return;
     }
     openPersonChart(name);
     notify(
       followUp?.aiError
-        ? `Individual added to ${siteName}. AI extraction did not finish: ${followUp.aiError}`
-        : `Individual added to ${siteName}.`,
+        ? `${summary} AI extraction did not finish: ${followUp.aiError}`
+        : summary,
     );
   }
 
@@ -1052,6 +1060,7 @@ export default function App() {
     const card = metrics(items);
     const pdf = buildComplianceReportPdf({
       agencyName: session.agencyName,
+      agencyIdentity: session.agencyIdentity,
       reportDate: new Date().toLocaleDateString("en-US", {
         year: "numeric",
         month: "long",
@@ -1797,8 +1806,14 @@ export default function App() {
                                 )}
                               </ul>
                             )}
+                            {p.onboardingReadiness !== undefined && (
+                              <div className="person-card-progress">
+                                <span>Onboarding readiness</span>
+                                <strong>{p.onboardingReadiness}%</strong>
+                              </div>
+                            )}
                             <div className="person-card-progress">
-                              <span>Compliance readiness</span>
+                              <span>{consentScore.kind === "excluded" ? "Requirement compliance" : "Requirements and consents"}</span>
                               <strong>
                                 {consentUnknown ? "—" : `${pm.score}%`}
                               </strong>
@@ -1958,13 +1973,14 @@ export default function App() {
                       />
                     ) : (
                     <>
-                    <p className="table-note">Open requirements counts the visible requirement register only. Staff readiness and New Hire Binder completion are separate; zero open requirements is not an all-clear result.</p>
+                    <p className="table-note">Readiness is the one READY / NOT READY verdict, read from each staff member's readiness requirements and New Hire Binder — the same verdict Team Compliance, My Compliance and the schedule show. Open requirements counts the visible requirement register only; zero open requirements is not an all-clear result.</p>
                     <div className="table-scroll">
                       <table>
                         <thead>
                           <tr>
                             <th>Team member</th>
                             <th>Role and home</th>
+                            <th>Readiness</th>
                             <th>Open requirements</th>
                             {/* LIFEPATH-P4 (certificates) */}
                             {canViewCerts && <th>Certificates</th>}
@@ -1999,6 +2015,9 @@ export default function App() {
                                       s.site
                                     )}
                                   </span>
+                                </td>
+                                <td className="cell-wrap readiness-cell">
+                                  <StaffReadinessLoaderCell staffId={s.id} roleKey={s.roleKey} compact />
                                 </td>
                                 <td className="cell-wrap">
                                   {can(session, "individuals.view") ? (
@@ -2529,6 +2548,10 @@ export default function App() {
                   hosted={usingHostedBackend}
                   initialAgencyId={operatorAgencyId}
                   onNavigate={navigate}
+                  onOpenAi={(id) => {
+                    setOperatorAgencyId(id);
+                    navigate("AI settings");
+                  }}
                   onSaved={notify}
                 />
               )}
@@ -2577,7 +2600,9 @@ export default function App() {
                 />
               )}
               {page === "Recognition" && <RecognitionPage />}
-              {page === "AI settings" && <AiSettingsPage />}
+              {page === "AI settings" && (
+                <OperatorAiSettings initialAgencyId={operatorAgencyId} onSaved={notify} />
+              )}
               {/* PCSP-DOCUMENTS-MOUNT (2026-11-12): AI document ingestion.
                   Page gates live in pageVisible (documents.upload for the
                   upload card, documents.review for the review queue); the
@@ -2612,6 +2637,7 @@ export default function App() {
                       </span>
                       <Badge status={session.agencyCode} />
                     </div>
+                        <AgencyIdentitySettings onSaved={notify} />
                         <AgencyLogoSettings onSaved={notify} />
                       </>
                     ),
@@ -2670,28 +2696,32 @@ export default function App() {
                     hr: <SettingsDiscoverySection session={session} area="hr" onOpen={openSettingsTarget} />,
                     signatures: <SignatureSettingsSection onSaved={notify} />,
                     homes: (
-                      <div className="settings-row">
-                        <span>
-                          <strong>Shift times and home facts</strong>
-                          <small>Set on each home’s own page. Agency rules apply to every home.</small>
-                        </span>
-                        <button className="button" onClick={() => navigate("Sites & programs")}>
-                          Open homes
-                        </button>
-                      </div>
+                      <>
+                        <div className="settings-row">
+                          <span>
+                            <strong>Shift times and home facts</strong>
+                            <small>{programSiteCountLabel(sites.length)}</small>
+                            <small>Set on each home’s own page. Agency rules apply to every home.</small>
+                          </span>
+                          <button className="button" onClick={() => navigate("Sites & programs")}>
+                            Open homes
+                          </button>
+                        </div>
+                        <HousePhoneClockSettings onSaved={notify} />
+                      </>
                     ),
                     personal: (
                       <>
-                      <div className="settings-row">
-                        <span>
-                          <strong>Profile and signature</strong>
-                          <small>Signed in as {session.fullName} ({session.username}).</small>
-                        </span>
-                        <button className="button" onClick={() => setModal("profile")}>
-                          Open your account
-                        </button>
-                      </div>
-                      <AccountDeletion />
+                        <div className="settings-row">
+                          <span>
+                            <strong>Profile and signature</strong>
+                            <small>Signed in as {session.fullName} ({session.username}).</small>
+                          </span>
+                          <button className="button" onClick={() => setModal("profile")}>
+                            Open your account
+                          </button>
+                        </div>
+                        <DeleteAccountSection onDelete={deleteAccount} />
                       </>
                     ),
                   }}
@@ -3341,7 +3371,7 @@ export default function App() {
             <Check size={20} />
           </div>
           <div className="agency-details">
-            <span>{sites.length} program sites</span>
+            <span>{programSiteCountLabel(sites.length)}</span>
             <span>{individuals.length} individuals</span>
             <span>{staff.length} team members</span>
           </div>
@@ -3496,10 +3526,11 @@ function CreateForm({
   staff,
   sites,
   preferredSiteName,
+  plans,
 }: {
   upload: boolean;
   onClose: () => void;
-  individuals: { id: string; name: string; site: string; siteId?: string }[];
+  individuals: { id: string; name: string; site: string; siteId?: string; profile?: { enrolledOn: string } | null }[];
   staff: { id: string; name: string; site: string }[];
   sites: { id: string; name: string }[];
   preferredSiteName: string;
@@ -3526,6 +3557,11 @@ function CreateForm({
   const people = individualsAtSite(individuals, selectedSite);
   const [personId, setPersonId] = useState(people[0]?.id ?? "");
   const person = people.find((row) => row.id === personId) ?? people[0];
+  const defaultDueOn = plans.reduce((latest, plan) =>
+    plan.person === person?.name && plan.status !== "Archived" && plan.effective > latest
+      ? plan.effective
+      : latest,
+  [centralTodayIso(), person?.profile?.enrolledOn ?? ""].sort().at(-1)!);
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -3597,7 +3633,7 @@ function CreateForm({
           <label className="upload-zone">
             <Upload size={25} />
             <strong>{file ? file.name : "Choose a PDF"}</strong>
-            <span>Fictional documents only. PDF up to 10 MB. The file is stored.</span>
+            <span>Fictional documents only. PDF up to {CHART_DOCUMENT_MAX_LABEL}. The file is stored.</span>
             <input
               aria-label="Choose sample PDF"
               type="file"
@@ -3607,9 +3643,9 @@ function CreateForm({
                 if (chosen) {
                   if (
                     !chosen.name.toLowerCase().endsWith(".pdf") ||
-                    chosen.size > 10 * 1024 * 1024
+                    chosen.size > CHART_DOCUMENT_MAX_BYTES
                   ) {
-                    setError("Choose a PDF smaller than 10 MB.");
+                    setError(CHART_DOCUMENT_TOO_LARGE);
                     setFile(null);
                     e.target.value = "";
                   } else {
@@ -3713,7 +3749,8 @@ function CreateForm({
               type="date"
               name="due"
               required
-              defaultValue="2026-09-18"
+              key={person?.id}
+              defaultValue={defaultDueOn}
             />
           </label>
           <label className="form-label">

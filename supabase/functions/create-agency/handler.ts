@@ -116,6 +116,11 @@ async function createAgency(
     return invalid("The form didn’t come through. Check each field and try again.");
   }
   const name = String(body.name ?? "").trim();
+  const identity = body.agencyIdentity;
+  const contactField = (key: string) => {
+    const value = identity && typeof identity === "object" ? identity[key] : null;
+    return typeof value === "string" ? value.trim().slice(0, 240) || null : null;
+  };
   const slug = String(body.slug ?? "")
     .trim()
     .toLowerCase()
@@ -134,7 +139,7 @@ async function createAgency(
     return invalid("Username must be 3–40 characters: letters, numbers, or dots.");
   }
   if (tempPassword.length < 8) {
-    return invalid("Temporary password must be at least 8 characters.");
+    return invalid("Password must be at least 8 characters.");
   }
 
   let platformAdmin = false;
@@ -189,6 +194,12 @@ async function createAgency(
       agency_code: agencyCode,
       state_code: stateCode,
       provisioned_by: provisionedBy,
+      address: contactField("address"),
+      phone: contactField("phone"),
+      email: contactField("email"),
+      provider_type: contactField("providerType"),
+      license_number: contactField("licenseNumber"),
+      timezone: contactField("timezone"),
       status,
     })
     .select("id, agency_code")
@@ -220,7 +231,7 @@ async function createAgency(
   if (createError || !created?.user) {
     await undoProvisional(admin, provisional);
     if (createError?.code === "weak_password") {
-      return invalid("That temporary password is too easy to guess. Choose a stronger one.");
+      return invalid("That password is too easy to guess. Choose a stronger one.");
     }
     if (createError?.code === "email_exists") return codeInUse();
     return serverFailure("administrator create failed", createError);
