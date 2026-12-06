@@ -7,6 +7,7 @@ import { DEMO_ADMIN_USERNAME, DEMO_AGENCY_CODE } from "../data/seed";
 import { DEMO_PASSWORD } from "../data/types";
 import type { CreateAgencyResult } from "../data/types";
 import { normalizeAgencyCode } from "../data/agencyCode";
+import loginPanelPhoto from "../assets/login-panel.webp";
 
 export default function LoginScreen({
   onSetup,
@@ -48,6 +49,9 @@ export default function LoginScreen({
         <div className="login-panel">
           <div className="login-brand">
             <ComplyRerWordmark size={36} />
+          </div>
+          <div className="login-panel-photo" aria-hidden="true">
+            <img src={loginPanelPhoto} alt="" />
           </div>
           <div className="login-panel-copy">
             <p className="login-panel-lede">

@@ -5133,6 +5133,21 @@ th {
 .login-split .login-brand {
   margin: 0;
 }
+/* Panel photo (Joshua's pick, 2026-12-06): a compliance still life in the
+ * panel's own moss/beige tones. Decorative — the lede carries the words.
+ * On phones it is a short wide crop inside the band so the form stays
+ * close; on wide screens it sits between the lockup and the panel copy. */
+.login-split .login-panel-photo {
+  overflow: hidden;
+  border-radius: var(--radius-card);
+}
+.login-split .login-panel-photo img {
+  display: block;
+  width: 100%;
+  height: 128px;
+  object-fit: cover;
+  object-position: 50% 38%;
+}
 .login-split .login-panel .complyrer-lockup {
   gap: 12px;
 }
@@ -5450,6 +5465,10 @@ th {
   }
   .login-split .login-panel-copy {
     gap: 32px;
+  }
+  .login-split .login-panel-photo img {
+    height: 248px;
+    object-position: 50% 45%;
   }
   .login-split .login-panel-lede {
     font-family: var(--font-display);
