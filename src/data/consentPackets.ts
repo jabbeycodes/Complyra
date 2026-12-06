@@ -1,8 +1,9 @@
 import { todayStamp } from './status';
 import type { ConsentType } from './consents';
-export { PACKET_ITEMS, PACKET_SECTIONS, PACKET_COPY_VERSION, AUTHORITY_OPTIONS, HEALTH_SCOPE, validatePacketSubmission, emptyDecisionSignature, emptyReceiptSignature, isReceipt, paperSigner, packetSignedOn, itemSignature } from '../../supabase/functions/_shared/consentPacketContent';
+export { PACKET_ITEMS, PACKET_SECTIONS, PACKET_COPY_VERSION, AUTHORITY_OPTIONS, HEALTH_SCOPE, validatePacketSubmission, validatePacketReceipt, emptyDecisionSignature, emptyReceiptSignature, isReceipt, paperSigner, packetSignedOn, itemSignature } from '../../supabase/functions/_shared/consentPacketContent';
 export type { PacketSignature, PacketChoices, PacketSnapshot, PacketSection, SectionSignatures, DecisionSignature, ReceiptSignature } from '../../supabase/functions/_shared/consentPacketContent';
-import type { PacketSnapshot, PacketSignature, PacketChoices } from '../../supabase/functions/_shared/consentPacketContent';
+import { isReceipt } from '../../supabase/functions/_shared/consentPacketContent';
+import type { PacketSnapshot, PacketSignature, PacketChoices, ReceiptSignature } from '../../supabase/functions/_shared/consentPacketContent';
 export interface ConsentPacket {
     audit?: {
         event: string;
@@ -27,6 +28,9 @@ export interface ConsentPacket {
     choices: PacketChoices | null;
     signer: PacketSignature | null;
     evidenceName: string | null;
+    /** Booklet receipt recorded after filing (the secure link cannot collect it). */
+    rightsReceipt?: ReceiptSignature | null;
+    rightsReceiptRecordedAt?: string | null;
 }
 export interface PacketCreateInput {
     individualId: string;
@@ -48,6 +52,38 @@ export function packetStatus(packet: ConsentPacket, now = new Date()) {
     if (packet.status === 'sent' && packet.linkExpiresAt && new Date(packet.linkExpiresAt) <= now)
         return 'expired';
     return packet.status;
+}
+export type PacketRightsReceiptStatus = 'recorded' | 'pending' | 'not_required';
+/**
+ * Where the packet's Rights booklet receipt stands — the same answer the
+ * database's private.packet_rights_receipt_status gives. A sectioned
+ * packet filed through the secure link is 'pending': the link cannot
+ * collect the receipt, so the packet is not complete until a manager
+ * records the receipt from the paper copy.
+ */
+export function packetRightsReceiptStatus(packet: ConsentPacket): PacketRightsReceiptStatus {
+    const section = packet.snapshot?.sections?.find(s => s.kind === 'receipt');
+    if (!section)
+        return 'not_required';
+    const own = packet.signer?.sections?.[section.key];
+    if (isReceipt(own) && (own.outcome === 'signed' || own.outcome === 'unable'))
+        return 'recorded';
+    if (packet.rightsReceipt)
+        return 'recorded';
+    return 'pending';
+}
+/** A filed packet still missing its booklet receipt: corrective action required. */
+export function packetReceiptPending(packet: ConsentPacket): boolean {
+    return packet.status === 'filed' && packetRightsReceiptStatus(packet) === 'pending';
+}
+/** The signer as displays and the packet PDF should present it: a receipt recorded after filing stands in for the one the link could not collect. */
+export function packetDisplaySigner(packet: ConsentPacket): PacketSignature | null {
+    if (!packet.signer || !packet.rightsReceipt)
+        return packet.signer;
+    const key = packet.snapshot?.sections?.find(s => s.kind === 'receipt')?.key;
+    if (!key || isReceipt(packet.signer.sections?.[key]))
+        return packet.signer;
+    return { ...packet.signer, sections: { ...(packet.signer.sections ?? {}), [key]: packet.rightsReceipt } };
 }
 export function packetOutstanding(packet: ConsentPacket, now = new Date()) {
     return packet.status === 'sent' && !!packet.sentAt && now.getTime() >= Date.parse(packet.sentAt) + packet.outstandingAfterDays * 86400000;
