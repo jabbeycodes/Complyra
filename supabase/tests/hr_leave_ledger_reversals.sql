@@ -87,8 +87,8 @@ select throws_ok($$insert into hr_accrual_ledger(agency_id,staff_id,period_start
 -- ── Append-only: no edits, no deletes from the app ──
 select lives_ok($$update hr_accrual_ledger set adjustment=5 where id='e9400000-0000-0000-0000-000000000002'$$,
   'An HR edit attempt runs but must touch no row (no update policy)');
-select lives_ok($$delete from hr_accrual_ledger where id='e9400000-0000-0000-0000-000000000002'$$,
-  'An HR delete attempt runs but must touch no row (no delete policy)');
+select throws_ok($$delete from hr_accrual_ledger where id='e9400000-0000-0000-0000-000000000002'$$,
+  '42501', null, 'An HR delete attempt is refused (no DELETE grant, no delete policy)');
 reset role;
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 set local role postgres;
