@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(14);
+select plan(25);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -46,8 +46,75 @@ select lives_ok($$select save_physician_order_request((select id from t_req),'e0
 select is((select status from physician_order_requests where id=(select id from t_req)),'draft','Editing after printing returns the letter to draft');
 select lives_ok($$select mark_physician_order_request_printed((select id from t_req))$$,'Reprint');
 
-select lives_ok($$select record_physician_order_signed((select id from t_req),'2026-09-22')$$,'Signed copy recorded');
+-- The letter can only close against verified signed evidence (PR #319).
+-- With nothing filed anywhere, recording a signature is refused.
+select throws_ok($$select record_physician_order_signed((select id from t_req),'2026-09-22')$$,'P0001',null,'No filed signed copy: recording the signature is refused');
+
+set local role service_role;
+insert into individuals(id,agency_id,site_id,full_name,date_of_birth) values
+ ('e0000000-0000-0000-0000-0000000000b2','a0000000-0000-0000-0000-0000000000b1','c0000000-0000-0000-0000-0000000000b1','Person B','1980-01-01');
+insert into agencies (id, name, agency_code, state_code, status) values
+ ('a0000000-0000-0000-0000-0000000000c1','Other agency','OTHER-MO','MO','active');
+insert into programs (id,agency_id,name) values
+ ('b0000000-0000-0000-0000-0000000000c1','a0000000-0000-0000-0000-0000000000c1','Program');
+insert into sites(id,agency_id,program_id,name) values
+ ('c0000000-0000-0000-0000-0000000000c1','a0000000-0000-0000-0000-0000000000c1','b0000000-0000-0000-0000-0000000000c1','Home C');
+insert into individuals(id,agency_id,site_id,full_name,date_of_birth) values
+ ('e0000000-0000-0000-0000-0000000000c1','a0000000-0000-0000-0000-0000000000c1','c0000000-0000-0000-0000-0000000000c1','Person C','1980-01-01');
+insert into clinical_renewals(id,agency_id,individual_id,kind,title,interval_months,next_due_on) values
+ ('f0000000-0000-0000-0000-0000000000b1','a0000000-0000-0000-0000-0000000000b1','e0000000-0000-0000-0000-0000000000b1','physician_orders','Physician orders / equipment',12,'2027-01-01');
+insert into chart_files(id,agency_id,individual_id,kind,name,storage_path,renewal_id,evidence_kind,created_at) values
+ ('f1000000-0000-0000-0000-0000000000b2','a0000000-0000-0000-0000-0000000000b1','e0000000-0000-0000-0000-0000000000b2','renewal','signed-b.pdf','fixture/signed-b.pdf',null,'physician_orders',now()),
+ ('f1000000-0000-0000-0000-0000000000c1','a0000000-0000-0000-0000-0000000000c1','e0000000-0000-0000-0000-0000000000c1','renewal','signed-c.pdf','fixture/signed-c.pdf',null,'physician_orders',now()),
+ ('f1000000-0000-0000-0000-0000000000b1','a0000000-0000-0000-0000-0000000000b1','e0000000-0000-0000-0000-0000000000b1','renewal','signed-old.pdf','fixture/signed-old.pdf','f0000000-0000-0000-0000-0000000000b1','physician_orders','2026-01-01T00:00:00Z');
+set local role authenticated;
+
+-- A renewal row on its own is not evidence: it must hold a filed copy.
+select throws_ok($$select record_physician_order_signed((select id from t_req),'2026-09-22')$$,'P0001',null,'A renewal with no filed copy cannot close the letter');
+
+-- Another Individual's copy is not evidence for this letter, whether it
+-- sits on the renewal pointer or is passed to the RPC directly; neither
+-- is another agency's copy.
+set local role service_role;
+update clinical_renewals set file_id='f1000000-0000-0000-0000-0000000000b2' where id='f0000000-0000-0000-0000-0000000000b1';
+set local role authenticated;
+select throws_ok($$select record_physician_order_signed((select id from t_req),'2026-09-22')$$,'P0001',null,'Another Individual''s signed copy on the pointer is refused');
+select throws_ok($$select record_physician_order_signed((select id from t_req),'2026-09-22',null,'f1000000-0000-0000-0000-0000000000b2')$$,'P0001',null,'Passing another Individual''s file explicitly is refused');
+select throws_ok($$select record_physician_order_signed((select id from t_req),'2026-09-22',null,'f1000000-0000-0000-0000-0000000000c1')$$,'P0001',null,'Passing another agency''s file explicitly is refused');
+
+-- A copy filed before this letter was printed (a prior cycle's scan)
+-- cannot close it either.
+set local role service_role;
+update clinical_renewals set file_id='f1000000-0000-0000-0000-0000000000b1' where id='f0000000-0000-0000-0000-0000000000b1';
+set local role authenticated;
+select throws_ok($$select record_physician_order_signed((select id from t_req),'2026-09-22')$$,'P0001',null,'A copy filed before the letter was printed is refused');
+
+-- Exact evidence: this Individual's copy, filed on this renewal after
+-- the letter was printed. The letter closes and links that exact file.
+set local role service_role;
+insert into chart_files(id,agency_id,individual_id,kind,name,storage_path,renewal_id,evidence_kind) values
+ ('f1000000-0000-0000-0000-0000000000b3','a0000000-0000-0000-0000-0000000000b1','e0000000-0000-0000-0000-0000000000b1','renewal','signed-a.pdf','fixture/signed-a.pdf','f0000000-0000-0000-0000-0000000000b1','physician_orders');
+update clinical_renewals set file_id='f1000000-0000-0000-0000-0000000000b3' where id='f0000000-0000-0000-0000-0000000000b1';
+set local role authenticated;
+select lives_ok($$select record_physician_order_signed((select id from t_req),'2026-09-22')$$,'Signed copy recorded against filed evidence');
+select is((select status from physician_order_requests where id=(select id from t_req)),'signed','Letter is signed');
+select is((select signed_file_id from physician_order_requests where id=(select id from t_req)),'f1000000-0000-0000-0000-0000000000b3'::uuid,'The letter links the exact filed copy');
 select is((select count(*)::int from individual_physician_orders where individual_id='e0000000-0000-0000-0000-0000000000b1' and status='active' and source='annual_order' and last_signed_on='2026-09-22'),3,'Every signed line is on the order list with its signed date');
+
+-- A second letter closes against an explicitly passed file, without the
+-- renewal pointer being moved to it first.
+create temp table t_req2 as
+select (save_physician_order_request(null,'e0000000-0000-0000-0000-0000000000b1',
+  '{"name":"Dr. Test"}','{}',
+  '[{"category":"supply","description":"Vinyl gloves"}]') ->> 'id')::uuid as id;
+grant select on t_req2 to authenticated;
+select lives_ok($$select mark_physician_order_request_printed((select id from t_req2))$$,'Second letter printed');
+set local role service_role;
+insert into chart_files(id,agency_id,individual_id,kind,name,storage_path,renewal_id,evidence_kind) values
+ ('f1000000-0000-0000-0000-0000000000b4','a0000000-0000-0000-0000-0000000000b1','e0000000-0000-0000-0000-0000000000b1','renewal','signed-a2.pdf','fixture/signed-a2.pdf','f0000000-0000-0000-0000-0000000000b1','physician_orders');
+set local role authenticated;
+select lives_ok($$select record_physician_order_signed((select id from t_req2),'2026-09-23',null,'f1000000-0000-0000-0000-0000000000b4')$$,'Explicit exact file closes the second letter');
+select is((select signed_file_id from physician_order_requests where id=(select id from t_req2)),'f1000000-0000-0000-0000-0000000000b4'::uuid,'Second letter links the explicitly passed copy');
 
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d0000000-0000-0000-0000-0000000000b3"}',true);
 select throws_ok($$select save_physician_order_request(null,'e0000000-0000-0000-0000-0000000000b1','{}','{}','[{"description":"Wipes"}]')$$,'P0001',null,'DSP cannot write letters');

@@ -138,6 +138,14 @@ test("an unsigned printed letter gets a follow-up each period, and Audit Me list
   assert.equal(selectAuditSources(records, [item.id]).length, 1, "Audit Me can open the letter's source record");
 
   // Uploading the signed copy closes it: no further reminders, off Audit Me.
+  await api.uploadRenewalEvidence({
+    renewalId: renewal.id,
+    evidenceKind: "physician_orders",
+    documentTitle: "Signed physician orders 2026-11-30",
+    uploadedOn: "2026-11-30",
+    file: new File(["%PDF-1.4"], "signed.pdf", { type: "application/pdf" }),
+    mode: "renewal",
+  });
   await api.recordPhysicianOrderSigned(letter.id, "2026-11-30");
   assert.deepEqual(await api.listOpenPhysicianOrderLetters(), []);
   const before = physicianNotices(s).length;
