@@ -5,6 +5,7 @@ import {
   detectUploadType,
   I9_CHOICE_COPY,
   intakeFields,
+  invitedValues,
   requestableDocuments,
   UPLOAD_ACCEPT,
   MAX_FILE_BYTES,
@@ -145,5 +146,15 @@ describe("Form I-9 request", () => {
     assert.match(I9_CHOICE_COPY, /^Federal law lets you choose which acceptable documents to present\./);
     assert.match(I9_CHOICE_COPY, /We cannot ask for specific documents\.$/);
     assert.ok(!I9_CHOICE_COPY.includes("\u2014"));
+  });
+});
+
+describe("invited candidate identity", () => {
+  it("locks only the identity values HR recorded", () => {
+    assert.deepEqual(invitedValues({ invitedName: "Dana Reyes", invitedEmail: "dana@example.invalid" }),
+      { name: "Dana Reyes", email: "dana@example.invalid" });
+    assert.deepEqual(invitedValues({ invitedName: "Dana Reyes", invitedEmail: "dana@example.invalid", invitedPosition: "DSP" }),
+      { name: "Dana Reyes", email: "dana@example.invalid", position: "DSP" });
+    assert.deepEqual(invitedValues({}), {});
   });
 });

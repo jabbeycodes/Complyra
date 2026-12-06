@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
+import { Lock } from "lucide-react";
 import SignaturePad from "../signatures/SignaturePad";
 import {
-  collectUploads, I9_CHOICE_COPY, I9_MISSING_MESSAGE, I9_UPLOAD_KEYS, i9ChoiceLabels, intakeFields, uploadGroups,
+  collectUploads, I9_CHOICE_COPY, I9_MISSING_MESSAGE, I9_UPLOAD_KEYS, i9ChoiceLabels, intakeFields, INVITED_NOTE, invitedValues, uploadGroups,
   uploadMessages, UPLOAD_ACCEPT, UPLOAD_RULES, type Answers, type FieldKey, type I9Choice, type PublicIntake,
 } from "./intake";
 import "./candidateIntake.css";
@@ -104,12 +105,18 @@ export default function PublicCandidateIntake({ token }: { token: string }) {
   };
 
   const heading = intake
-    ? intake.followUp ? `Send documents to ${intake.agency}` : `Apply to ${intake.agency}`
+    ? intake.followUp ? `Send documents to ${intake.agency}`
+      : intake.invitedName ? `Application packet for ${intake.invitedName}` : `Apply to ${intake.agency}`
     : "Candidate application";
+  // The record HR made after the interview is the source of truth for these;
+  // the server stores the recorded values whatever the form sends.
+  const locked = intake ? invitedValues(intake) : {};
+  const firstLocked = intakeFields.find((field) => locked[field.key] !== undefined && visible(field.key))?.key;
   return (
     <main className="candidate-intake candidate-intake-public">
       {logo && <img className="candidate-agency-logo" src={logo} alt="" />}
       <h1>{heading}</h1>
+      {intake?.invitedName && !intake.followUp && !submitted && <p className="candidate-invited-agency">{intake.agency}</p>}
       {error && <p role="alert">{error}</p>}
       {submitted ? <p role="status">{intake?.followUp ? "Your documents were submitted." : "Your application was submitted."} This link is now closed.</p> : intake ? (
         <form onSubmit={async (event) => {
@@ -156,6 +163,15 @@ export default function PublicCandidateIntake({ token }: { token: string }) {
             const mode = intake.fields[field.key];
             if (!mode || mode === "hidden") return null;
             const required = mode === "required";
+            const lockedValue = locked[field.key];
+            if (lockedValue !== undefined) return <div key={field.key} className="candidate-locked-field">
+              <label>
+                <span className="candidate-locked-label"><Lock size={16} aria-hidden="true" /> {field.label}</span>
+                <input type={"type" in field ? field.type : "text"} value={lockedValue} disabled readOnly
+                  aria-describedby="candidate-invited-note" />
+              </label>
+              {field.key === firstLocked && <p id="candidate-invited-note" className="candidate-upload-hint">{INVITED_NOTE}</p>}
+            </div>;
             if (field.key === "consent") return <div key={field.key}>
               <p style={{ whiteSpace: "pre-wrap" }}>{intake.consentText}</p>
               <label className="candidate-intake-check">

@@ -181,6 +181,48 @@ export function fileExtension(contentType: string | null | undefined) {
     : contentType === "image/heic" ? "heic" : "pdf";
 }
 
+// ── Candidate records before submission ─────────────────────────────────
+
+/**
+ * Where a post-interview candidate record stands before its packet is in.
+ * Mirrors the `pipeline` value candidate_intake_manage('list') derives; null
+ * once submitted (the application status governs from there).
+ */
+export type PipelineState = "interview_passed" | "link_sent" | "packet_in_progress";
+export const pipelineLabels: Record<PipelineState, string> = {
+  interview_passed: "Interview passed",
+  link_sent: "Link sent",
+  packet_in_progress: "Packet in progress",
+};
+
+export interface PipelineFields {
+  submitted_at: string | null;
+  link_sent_at?: string | null;
+  opened_at?: string | null;
+}
+
+export function candidatePipeline(row: PipelineFields): PipelineState | null {
+  if (row.submitted_at) return null;
+  if (!row.link_sent_at) return "interview_passed";
+  return row.opened_at ? "packet_in_progress" : "link_sent";
+}
+
+/** What the record row's chip says: the pipeline stage, unless the issued link is dead. */
+export type RecordState = PipelineState | "expired" | "revoked";
+export const recordStateLabels: Record<RecordState, string> = {
+  ...pipelineLabels,
+  expired: "Link expired",
+  revoked: "Link revoked",
+};
+
+export function candidateRecordState(row: PipelineFields & { revoked_at: string | null; expires_at: string }, now = Date.now()): RecordState | null {
+  const pipeline = candidatePipeline(row);
+  if (!pipeline || pipeline === "interview_passed") return pipeline;
+  if (row.revoked_at) return "revoked";
+  if (Date.parse(row.expires_at) <= now) return "expired";
+  return pipeline;
+}
+
 // ── HR list search and filters ──────────────────────────────────────────
 
 export interface SearchableRow {
@@ -188,14 +230,25 @@ export interface SearchableRow {
   candidate_name: string | null;
   position: string | null;
   email?: string | null;
+  invited_name?: string | null;
+  invited_email?: string | null;
+  invited_position?: string | null;
+  /** Server-derived pre-submission stage; only candidate records carry one. */
+  pipeline?: PipelineState | null;
 }
 
+/**
+ * Search (every typed word must match name, position or email, including the
+ * invited identity of a record that has not submitted yet) and one filter: an
+ * application status or a pre-submission pipeline stage.
+ */
 export function filterCandidateRows<T extends SearchableRow>(rows: readonly T[], query: string, status: string | "all") {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return rows.filter((row) => {
-    if (status !== "all" && row.status !== status) return false;
+    if (status !== "all" && row.status !== status && row.pipeline !== status) return false;
     if (!words.length) return true;
-    const haystack = [row.candidate_name, row.position, row.email].filter(Boolean).join(" ").toLowerCase();
+    const haystack = [row.candidate_name, row.position, row.email, row.invited_name, row.invited_position, row.invited_email]
+      .filter(Boolean).join(" ").toLowerCase();
     return words.every((word) => haystack.includes(word));
   });
 }

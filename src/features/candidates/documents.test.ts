@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { CERTIFICATE_KINDS } from "../../data/certificates";
 import {
   autoFilePlan,
+  candidatePipeline,
+  candidateRecordState,
   fileExtension,
   filingStatus,
   filingTarget,
@@ -166,5 +168,47 @@ describe("HR list search", () => {
     assert.deepEqual(filterCandidateRows(rows, "ADA@EXAMPLE", "all").map((row) => row.id), ["1"]);
     assert.deepEqual(filterCandidateRows(rows, "", "review").map((row) => row.id), ["1"]);
     assert.deepEqual(filterCandidateRows(rows, "grace", "review"), []);
+  });
+});
+
+describe("candidate record pipeline", () => {
+  const base = { submitted_at: null, link_sent_at: null, opened_at: null };
+
+  it("derives the stage from link_sent_at, opened_at and submitted_at", () => {
+    assert.equal(candidatePipeline(base), "interview_passed");
+    assert.equal(candidatePipeline({ ...base, link_sent_at: "2026-12-06T10:00:00Z" }), "link_sent");
+    assert.equal(candidatePipeline({ ...base, link_sent_at: "2026-12-06T10:00:00Z", opened_at: "2026-12-06T11:00:00Z" }),
+      "packet_in_progress");
+    assert.equal(candidatePipeline({
+      submitted_at: "2026-12-06T12:00:00Z", link_sent_at: "2026-12-06T10:00:00Z", opened_at: "2026-12-06T11:00:00Z",
+    }), null);
+  });
+
+  it("shows a dead link as expired or revoked, never a record without one", () => {
+    const now = Date.parse("2026-12-06T12:00:00Z");
+    const past = "2026-12-06T11:00:00Z";
+    const future = "2026-12-10T00:00:00Z";
+    assert.equal(candidateRecordState({ ...base, revoked_at: null, expires_at: past }, now), "interview_passed");
+    assert.equal(candidateRecordState({ ...base, link_sent_at: past, revoked_at: null, expires_at: future }, now), "link_sent");
+    assert.equal(candidateRecordState({ ...base, link_sent_at: past, revoked_at: null, expires_at: past }, now), "expired");
+    assert.equal(candidateRecordState({ ...base, link_sent_at: past, opened_at: past, revoked_at: past, expires_at: future }, now),
+      "revoked");
+    assert.equal(candidateRecordState({ ...base, submitted_at: past, link_sent_at: past, revoked_at: null, expires_at: past }, now),
+      null);
+  });
+
+  it("finds invited candidates before submission and filters by stage", () => {
+    const rows = [
+      { id: "a", status: null, pipeline: "interview_passed" as const, candidate_name: "Dana Reyes", position: null, email: null,
+        invited_name: "Dana Reyes", invited_email: "dana@example.invalid", invited_position: "Direct Support Professional" },
+      { id: "b", status: null, pipeline: "link_sent" as const, candidate_name: "Sam Ortiz", position: "House Manager",
+        email: "sam@example.invalid", invited_name: "Sam Ortiz" },
+      { id: "c", status: "review", pipeline: null, candidate_name: "Ada Lovelace", position: null, email: null },
+    ];
+    assert.deepEqual(filterCandidateRows(rows, "dana@example", "all").map((row) => row.id), ["a"]);
+    assert.deepEqual(filterCandidateRows(rows, "direct support", "all").map((row) => row.id), ["a"]);
+    assert.deepEqual(filterCandidateRows(rows, "", "interview_passed").map((row) => row.id), ["a"]);
+    assert.deepEqual(filterCandidateRows(rows, "", "link_sent").map((row) => row.id), ["b"]);
+    assert.deepEqual(filterCandidateRows(rows, "", "review").map((row) => row.id), ["c"]);
   });
 });

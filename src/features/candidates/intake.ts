@@ -44,7 +44,20 @@ export interface PublicIntake {
   followUp: boolean;
   consentText: string | null;
   fields: FieldSettings;
+  /** Present on a post-interview candidate's own link: the identity HR recorded. */
+  invitedName?: string;
+  invitedEmail?: string;
+  invitedPosition?: string;
 }
+
+/** Identity fields an invited candidate cannot change, with the value HR recorded. */
+export function invitedValues(intake: Pick<PublicIntake, "invitedName" | "invitedEmail" | "invitedPosition">): Partial<Record<FieldKey, string>> {
+  if (!intake.invitedName) return {};
+  return Object.fromEntries(([["name", intake.invitedName], ["email", intake.invitedEmail], ["position", intake.invitedPosition]] as const)
+    .filter(([, value]) => typeof value === "string" && value !== "")) as Partial<Record<FieldKey, string>>;
+}
+
+export const INVITED_NOTE = "Your interviewer entered these. Tell the agency if anything is wrong.";
 
 export function fieldLabel(key: string) {
   return intakeFields.find((field) => field.key === key)?.label ?? "Candidate document";

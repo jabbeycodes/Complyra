@@ -374,3 +374,65 @@
     transition: none;
   }
 }
+
+/* Post-interview candidate records: stage chips, link handover, locked identity. */
+.candidate-add > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: var(--tap-min);
+  font-family: var(--font-display);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.candidate-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.candidate-stage.link_sent,
+.candidate-stage.packet_in_progress {
+  background: var(--color-accent-wash);
+  color: var(--color-accent-ink);
+}
+
+.candidate-stage.expired,
+.candidate-stage.revoked {
+  background: var(--color-status-due-bg);
+  color: var(--color-status-due);
+}
+
+.candidate-record-meta,
+.candidate-invited-agency {
+  margin: 0;
+  color: var(--color-muted);
+}
+
+.candidate-share-link {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  padding: 0.75rem;
+  border-radius: var(--radius-card);
+  background: var(--color-sheet-soft);
+}
+
+.candidate-locked-field {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.candidate-locked-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.candidate-intake .candidate-locked-field input:disabled {
+  background: var(--color-sheet-soft);
+  color: var(--color-ink);
+  opacity: 1;
+  cursor: not-allowed;
+}

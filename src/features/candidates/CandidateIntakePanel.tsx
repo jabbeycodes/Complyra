@@ -3,10 +3,11 @@ import { CertificateForm } from "../certificates/CertificateManager";
 import EmployeeOnboardingPanel, { onboardingLabels, type OnboardingSummary } from "./EmployeeOnboardingPanel";
 import DocumentPreviewDialog, { watermarkText, type LoadedDocument } from "./DocumentPreviewDialog";
 import { activationUrl } from "./activation";
+import { CandidateRecordSummary, ShareLinkBox } from "./CandidateRecord";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle, CheckCircle2, CircleDot, Download, Eye, FileText, FolderCheck, Inbox, Lock,
-  MinusCircle, Search, XCircle, type LucideIcon,
+  MinusCircle, Search, UserPlus, XCircle, type LucideIcon,
 } from "lucide-react";
 import { createSupabaseBrowserClient, isSupabaseConfigured } from "../../data";
 import { useData } from "../../data/DataProvider";
@@ -19,7 +20,8 @@ import {
 } from "./intake";
 import {
   autoFilePlan, documentCategories, fileExtension, filingStatus, filingStatusLabels, filingTarget,
-  filterCandidateRows, i9ChoiceSummary, missingRequirements, sensitiveDocumentKeys, type FilingStatus, type FilingTarget,
+  filterCandidateRows, i9ChoiceSummary, missingRequirements, pipelineLabels, sensitiveDocumentKeys,
+  type FilingStatus, type FilingTarget, type PipelineState,
 } from "./documents";
 import "./candidateIntake.css";
 
@@ -60,7 +62,15 @@ type IntakeRow = {
   documents?: string[];
   fields?: Record<string, string> | null;
   requested_documents?: Record<string, string> | null;
+  invited_name?: string | null;
+  invited_email?: string | null;
+  invited_position?: string | null;
+  link_sent_at?: string | null;
+  opened_at?: string | null;
+  /** Pre-submission stage of a candidate record; null once submitted and for legacy links. */
+  pipeline?: PipelineState | null;
 };
+type Filter = Status | PipelineState | "all";
 type Detail = {
   answers: Answers;
   consent_text: string | null;
@@ -119,7 +129,8 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [fields, setFields] = useState<FieldSettings>(defaultFields);
-  const [shareLink, setShareLink] = useState("");
+  // A freshly issued link, shown once beside the record it belongs to.
+  const [shareLink, setShareLink] = useState<{ url: string; rowId: string; label: string } | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -131,7 +142,8 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
     employee: Employee; file: File; target: Extract<FilingTarget, { kind: "certificate" }>;
   } | null>(null);
   const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<Status | "all">("all");
+  const [statusFilter, setStatusFilter] = useState<Filter>("all");
+  const [addOpen, setAddOpen] = useState(false);
   const [requestOpen, setRequestOpen] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [filing, setFiling] = useState<Record<string, FilingRecord>>({});
@@ -349,8 +361,18 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
         setRequestOpen(false);
         return;
       }
-      if (action === "create" || action === "request_documents") {
-        setShareLink(`${window.location.origin}${window.location.pathname}#/candidate-intake/${data.token}`);
+      if ((action === "issue_link" || action === "request_documents") && id && data?.token) {
+        const row = rows.find((entry) => entry.id === id);
+        setShareLink({
+          url: `${window.location.origin}${window.location.pathname}#/candidate-intake/${data.token}`, rowId: id,
+          label: action === "issue_link"
+            ? `Application link for ${row?.invited_name ?? "this candidate"}` : "Private document request link",
+        });
+      }
+      if (action === "revoke" && shareLink?.rowId === id) setShareLink(null);
+      if (action === "create_candidate") {
+        setAddOpen(false);
+        setNotice("Candidate added. Send their application link from their record.");
       }
       if (action === "request_documents") setRequestOpen(false);
       if (action === "note") setNote("");
@@ -364,6 +386,15 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
   }
 
   const visibleRows = filterCandidateRows(rows, query, statusFilter);
+
+  async function copyShareLink(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      setNotice("Link copied.");
+    } catch {
+      setNotice("Select the link and copy it manually.");
+    }
+  }
 
   function openPreview(row: IntakeRow, key: FieldKey, title: string, index?: number) {
     setPreview({
@@ -441,23 +472,30 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
       </div>}
       <h2>Candidate intake</h2>
       {error && <p role="alert">{error}</p>}
-      <details>
-        <summary>Create an application link</summary>
+      <details className="candidate-add" open={addOpen} onToggle={(event) => setAddOpen(event.currentTarget.open)}>
+        <summary><UserPlus size={18} aria-hidden="true" /> Add a candidate (interview passed)</summary>
+        <p className="candidate-upload-hint">
+          Add candidates once they pass their interview. Their application packet goes out from their record, by link.
+        </p>
         <form onSubmit={(event) => {
           event.preventDefault();
           const form = new FormData(event.currentTarget);
-          void act("create", undefined, {
+          void act("create_candidate", undefined, {
+            name: form.get("name"), email: form.get("email"), position: form.get("position"),
             days: form.get("days"), retention_days: form.get("retention_days"), fields, consent_text: form.get("consent_text"),
           });
         }}>
-          <label>Link expires after (days)
-            <input name="days" type="number" min={1} max={30} defaultValue={7} required />
+          <label>Candidate name
+            <input name="name" autoComplete="off" maxLength={200} required />
           </label>
-          <label>Retain candidate data for (days)
-            <input name="retention_days" type="number" min={30} max={365} defaultValue={90} required />
+          <label>Email
+            <input name="email" type="email" autoComplete="off" maxLength={254} required />
+          </label>
+          <label>Position
+            <input name="position" autoComplete="off" maxLength={200} />
           </label>
           <fieldset>
-            <legend>Application fields</legend>
+            <legend>Application packet fields</legend>
             {intakeFields.filter((field) => !("postHire" in field)).map(({ key, label }) => (
               <label key={key}>{label}
                 <select value={fields[key] ?? "hidden"} onChange={(event) => {
@@ -470,47 +508,45 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
               </label>
             ))}
           </fieldset>
-          {fields.consent && fields.consent !== "hidden" && <label>Consent text shown to applicants
+          {fields.consent && fields.consent !== "hidden" && <label>Consent text shown to the candidate
             <textarea name="consent_text" maxLength={4000} rows={5} required />
           </label>}
-          <button disabled={busy}>Create link</button>
+          <label>Link stays valid for (days)
+            <input name="days" type="number" min={1} max={30} defaultValue={7} required />
+          </label>
+          <label>Retain candidate data for (days)
+            <input name="retention_days" type="number" min={30} max={365} defaultValue={90} required />
+          </label>
+          <button disabled={busy}>Add candidate</button>
         </form>
       </details>
-      {shareLink && <div>
-        <label>Private application link <input value={shareLink} readOnly onFocus={(event) => event.target.select()} /></label>
-        <button onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(shareLink);
-            setNotice("Link copied.");
-          } catch {
-            setNotice("Select the link and copy it manually.");
-          }
-        }}>Copy link</button>
-        <button onClick={() => { setShareLink(""); setNotice(""); }}>Hide link</button>
-      </div>}
       {notice && <p role="status">{notice}</p>}
-      <h3>Applications and links</h3>
+      <h3>Candidates and applications</h3>
       <div className="candidate-summary">
+        {(Object.keys(pipelineLabels) as PipelineState[]).map((stage) =>
+          <span key={stage}>{rows.filter((row) => row.pipeline === stage).length} {pipelineLabels[stage].toLowerCase()}</span>)}
         <span>{rows.filter((row) => row.status === "submitted" || row.status === "review").length} pending review</span>
         <span>{rows.filter((row) => row.status === "additional_info").length} awaiting information</span>
         {(["hired", "partial", "complete"] as const).map((status) =>
           <span key={status}>{employees.filter((employee) => employee.onboarding.status === status).length} {onboardingLabels[status]}</span>)}
       </div>
       <div className="candidate-filters" role="search">
-        <label className="candidate-search">Search applications
+        <label className="candidate-search">Search candidates
           <span className="candidate-search-field">
             <Search size={18} aria-hidden="true" />
             <input type="search" value={query} placeholder="Name, position, or email"
               onChange={(event) => setQuery(event.target.value)} />
           </span>
         </label>
-        <div className="candidate-chips" role="group" aria-label="Filter by status">
-          {(["all", ...Object.keys(statusLabels)] as (Status | "all")[]).map((status) => {
-            const count = status === "all" ? rows.length : rows.filter((row) => row.status === status).length;
+        <div className="candidate-chips" role="group" aria-label="Filter by stage or status">
+          {(["all", ...Object.keys(pipelineLabels), ...Object.keys(statusLabels)] as Filter[]).map((status) => {
+            const count = status === "all" ? rows.length
+              : rows.filter((row) => row.status === status || row.pipeline === status).length;
             return <button key={status} type="button" className="candidate-filter-chip" aria-pressed={statusFilter === status}
               onClick={() => setStatusFilter(status)}>
               {statusFilter === status && <CheckCircle2 size={16} aria-hidden="true" />}
-              {status === "all" ? "All" : statusLabels[status]} <span className="candidate-chip-count">{count}</span>
+              {status === "all" ? "All" : status in pipelineLabels ? pipelineLabels[status as PipelineState] : statusLabels[status as Status]}
+              {" "}<span className="candidate-chip-count">{count}</span>
             </button>;
           })}
         </div>
@@ -521,7 +557,7 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
           </button>}
         </p>
       </div>
-      {filtersActive && visibleRows.length === 0 && <p role="status">No applications match. Clear the search to see every application.</p>}
+      {filtersActive && visibleRows.length === 0 && <p role="status">No candidates match. Clear the search to see every candidate.</p>}
       {visibleRows.map((row) => {
         const isOpen = !row.revoked_at && !row.submitted_at && Date.parse(row.expires_at) > Date.now();
         const employee = employees.find((entry) => entry.applicationId === row.id);
@@ -534,6 +570,18 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
         const missing = selected === row.id && detail ? missingRequirements({
           fields: detail.fields, requested: detail.requested_documents, documents: detail.documents,
         }) : [];
+        const linkBox = shareLink?.rowId === row.id && <ShareLinkBox link={shareLink.url} label={shareLink.label}
+          onCopy={() => void copyShareLink(shareLink.url)} onHide={() => { setShareLink(null); setNotice(""); }} />;
+        // A post-interview record before its packet is in: invited identity,
+        // stage chip and the link lifecycle. Issuing a link never unlocks the
+        // post-hire I-9 step; that stays a hired-only document request.
+        if (row.pipeline) {
+          return <article key={row.id} className="candidate-record">
+            <CandidateRecordSummary row={row} busy={busy}
+              onSendLink={() => void act("issue_link", row.id)} onRevokeLink={() => void act("revoke", row.id)} />
+            {linkBox}
+          </article>;
+        }
         return <article key={row.id}>
           <strong>{row.candidate_name || (row.status ? "Candidate" : row.follow_up ? "Document request link" : "Application link")}</strong>
           {row.position && <p>{row.position}</p>}
@@ -545,6 +593,7 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
           </p>}
           {!row.status && <p>Expires {new Date(row.expires_at).toLocaleString()}</p>}
           {isOpen && <button disabled={busy} onClick={() => void act("revoke", row.id)}>Revoke link</button>}
+          {linkBox}
           {row.status && <button disabled={busy} onClick={() => {
             if (selected === row.id) {
               setSelected(null);
