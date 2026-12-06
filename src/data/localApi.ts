@@ -5296,7 +5296,7 @@ export class LocalApi implements ComplyraApi {
     };
     profile.mustChangePassword = true;
     log(this.store, session, "member.password_reset",
-      `${session.fullName} requested a password reset. Reason: ${reason.trim()}`, "profile", userId);
+      `${session.fullName} requested a password reset for ${profile.fullName}. Reason: ${reason.trim()}`, "profile", userId);
     await persistMeta(this.store);
     return { link: passwordResetLink(token) };
   }

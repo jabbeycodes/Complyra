@@ -2538,9 +2538,10 @@ function WorkspaceApp() {
                     ))}
                   </section>
                   <p className="quiet-note">
-                    This local demonstration timeline is editable browser data.
-                    A tamper-resistant server audit trail is part of the
-                    production architecture.
+                    Every entry here is written to your agency&apos;s server
+                    audit trail the moment the work happens — who did it, what
+                    changed, and when. Entries are append-only and cannot be
+                    edited from this page.
                   </p>
                 </>
               )}

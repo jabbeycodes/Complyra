@@ -395,6 +395,8 @@ test("staff password reset requires Admin or HR, confirmation and a reason", asy
   assert.match(result.link, /#\/set-password\/[0-9a-f]{64}$/);
   const history = await api.listStaffPasswordResets(dsp.id);
   assert.match(history[0].detail, /HR user.*HR reason/);
+  assert.ok(history[0].detail.includes(dsp.name),
+    "the password-reset entry names the recipient, not just the requester");
   assert.ok(history[0].createdAt);
   await api.signOut();
   const token = result.link.split("/").at(-1)!;
