@@ -79,7 +79,8 @@ export type NotificationType =
   | "hr.open_shift_bid"
   | "hr.open_shift_picked_up"
   | "hr.open_shift_approved"
-  | "hr.open_shift_denied";
+  | "hr.open_shift_denied"
+  | "candidate.submitted";
 
 export const NOTIFICATION_TYPES: NotificationType[] = [
   "password_reset",
@@ -140,6 +141,7 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "hr.open_shift_picked_up",
   "hr.open_shift_approved",
   "hr.open_shift_denied",
+  "candidate.submitted",
 ];
 
 export function isNotificationType(value: unknown): value is NotificationType {
@@ -366,6 +368,7 @@ export const NOTIFICATION_META: Record<
   "physician_order.signature_pending": { status: "late", label: "Signed physician orders not back" },
   "delegation.published": { status: "pending", label: "Delegation training published" },
   "delegation.ack_overdue": { status: "late", label: "Delegation acknowledgment overdue" },
+  "candidate.submitted": { status: "pending", label: "Candidate application received" },
 };
 
 export function metaForType(type: NotificationType) {
