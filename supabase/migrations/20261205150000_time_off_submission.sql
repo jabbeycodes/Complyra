@@ -1,6 +1,6 @@
 -- Submit through one transaction so the request, its days and its history
 -- become visible together, after both submission checks pass.
-create function public.submit_time_off_request(
+create or replace function public.submit_time_off_request(
   p_agency_id uuid,
   p_site_id uuid,
   p_kind text,
