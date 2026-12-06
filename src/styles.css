@@ -5098,6 +5098,376 @@ th {
   font-family: var(--font-mono);
   word-break: break-all;
 }
+
+/* ---------- Sign-in page (LoginScreen) ----------
+ * Pinterest-inspired composition in the locked house style. Every rule is
+ * scoped under .login-signin / .login-split so the other screens sharing
+ * .login-shell / .login-card (setup, change password, pending, loaders)
+ * render exactly as before. Phone-first: one column with the deep-moss
+ * band across the top of the card; from 900px the band becomes a panel
+ * on the left and the form sits on the sheet to the right. */
+.login-shell.login-signin {
+  background: var(--color-paper);
+  color: var(--color-ink);
+}
+.login-card.login-split {
+  width: min(520px, 100%);
+  padding: 0;
+  overflow: hidden;
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: 28px;
+  box-shadow:
+    0 1px 2px var(--color-shadow-login),
+    0 24px 64px var(--color-shadow-login);
+}
+
+/* Brand panel: a band on phones, a panel beside the form on wide screens. */
+.login-split .login-panel {
+  display: grid;
+  gap: 16px;
+  padding: 28px var(--panel-inline) 26px;
+  background: var(--band-bg);
+  color: var(--band-ink);
+}
+.login-split .login-brand {
+  margin: 0;
+}
+.login-split .login-panel .complyrer-lockup {
+  gap: 12px;
+}
+/* The mark is drawn in moss for light grounds, so it sits on a sheet plate. */
+.login-split .login-panel .complyrer-lockup > svg {
+  width: 48px;
+  height: 48px;
+  padding: 6px;
+  background: var(--color-sheet);
+  border-radius: var(--radius-chip);
+  flex-shrink: 0;
+}
+.login-split .login-panel .complyrer-word {
+  font-family: var(--font-display);
+  font-size: 28px;
+  letter-spacing: var(--tracking-display);
+  color: var(--band-ink);
+}
+.login-split .login-panel .complyrer-rer {
+  color: var(--band-accent);
+}
+.login-split .login-panel-copy {
+  display: grid;
+  gap: 24px;
+}
+.login-split .login-panel-lede {
+  margin: 0;
+  max-width: 28ch;
+  font-family: var(--font-body);
+  font-size: 17px;
+  line-height: 1.5;
+  color: var(--band-ink);
+}
+.login-split .login-trust {
+  display: none;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  gap: 16px;
+}
+.login-split .login-trust li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 16px;
+  line-height: 1.4;
+  color: var(--band-muted);
+}
+.login-split .login-trust-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  background: var(--band-chip-bg);
+  color: var(--band-ink);
+}
+
+/* Form zone on the sheet. */
+.login-split .login-main {
+  padding: 32px var(--panel-inline) var(--panel-inline);
+}
+.login-split .login-main h1 {
+  margin: 0 0 24px;
+  font-family: var(--font-display);
+  font-size: var(--text-display-lg);
+  font-weight: var(--display-weight-strong);
+  letter-spacing: var(--tracking-display);
+  line-height: var(--leading-display);
+  color: var(--color-ink);
+}
+.login-split .login-form {
+  display: grid;
+  gap: 0;
+}
+.login-split .form-label {
+  gap: 8px;
+  margin: 0 0 20px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--color-ink);
+}
+.login-split .form-label input {
+  min-height: 52px;
+  padding: 14px 16px;
+  font-family: var(--font-body);
+  font-size: 16px; /* 16px keeps iOS from zooming on focus */
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--color-ink);
+  background: var(--color-sheet);
+  border: 1px solid var(--color-text-quiet);
+  border-radius: var(--radius-card);
+  transition:
+    border-color var(--dur-quick) var(--ease-out),
+    box-shadow var(--dur-quick) var(--ease-out);
+}
+/* Lighter than typed ink so the example code never reads as pre-filled,
+ * but still >= 4.5:1 on the sheet so low-vision users can read it. */
+.login-split .form-label input::placeholder {
+  color: var(--color-text-quiet);
+  opacity: 1;
+}
+.login-split .form-label input:hover {
+  border-color: var(--color-ink-2);
+}
+.login-split .form-label input:focus {
+  outline: 2px solid transparent; /* keeps a ring in forced-colors mode */
+  outline-offset: 0;
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-focus);
+}
+/* Shared PasswordField: login-only sizing so the eye toggle meets --tap-min. */
+.login-split .password-field input {
+  padding-right: 60px;
+}
+.login-split .password-toggle {
+  right: 2px;
+  width: var(--tap-min);
+  height: var(--tap-min);
+  border-radius: var(--radius-chip);
+  color: var(--color-text-quiet);
+}
+
+/* One generic error for the whole form: icon + words, never color alone. */
+.login-split .login-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 0 20px;
+  padding: 14px 16px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--color-status-missing);
+  background: var(--color-status-missing-bg);
+  border-radius: var(--radius-card);
+}
+.login-split .login-error > svg,
+.login-split .login-status > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+/* The one primary action. */
+.login-split .login-submit {
+  min-height: 56px;
+  margin-top: 4px;
+  padding: 14px 24px;
+  gap: 10px;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--color-accent-ink);
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  border-radius: var(--radius-pill);
+}
+.login-split .login-submit > svg {
+  color: var(--color-accent-ink);
+}
+.login-split .login-submit:hover:not(:disabled) {
+  background: var(--band-bg);
+  border-color: var(--band-bg);
+}
+.login-split .login-submit:disabled {
+  color: var(--color-accent-ink);
+  opacity: 0.7;
+}
+
+.login-split .login-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 16px 0 0;
+  padding: 14px 16px;
+  font-size: 16px;
+  line-height: 1.45;
+  color: var(--color-ink-2);
+  background: var(--color-sheet-soft);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+}
+.login-split .login-status > svg {
+  color: var(--color-accent);
+}
+
+/* Quiet text-style actions: Forgot password / Back to sign in / Set up an agency. */
+.login-split .login-quiet {
+  min-height: var(--tap-min);
+  margin-top: 8px;
+  padding: 10px 16px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--color-link);
+  background: transparent;
+  border-color: transparent;
+  border-radius: var(--radius-pill);
+  box-shadow: none;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+.login-split .login-quiet:hover {
+  background: transparent;
+  box-shadow: none;
+  text-decoration-thickness: 2px;
+}
+
+/* Secondary actions, below a hairline and visibly subordinate. */
+.login-split .login-secondary {
+  display: grid;
+  gap: 16px;
+  margin-top: 24px;
+  padding-top: 24px;
+  border-top: 1px solid var(--color-line);
+}
+.login-split .login-secondary .login-quiet {
+  margin-top: 0;
+}
+.login-split .login-demo {
+  margin: 0;
+  gap: 8px;
+}
+.login-split .login-demo button {
+  min-height: var(--tap-min);
+  justify-content: center;
+  text-align: center;
+  padding: 10px 18px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--color-ink);
+  background: var(--color-sheet);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  box-shadow: none;
+}
+.login-split .login-demo button > svg {
+  color: var(--color-accent);
+}
+.login-split .login-demo button:hover:not(:disabled) {
+  background: var(--color-sheet-soft);
+}
+.login-split .login-demo small {
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: center;
+  color: var(--color-text-quiet);
+}
+.login-split .login-legal {
+  gap: 0 8px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.login-split .login-legal a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-min);
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  color: var(--color-link);
+}
+.login-split .login-demo-cred {
+  margin: 0;
+  gap: 8px;
+  padding: 16px 20px;
+  background: var(--color-sheet-soft);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+}
+.login-split .login-demo-cred strong {
+  font-size: 14px;
+  color: var(--color-ink-2);
+}
+.login-split .login-demo-cred p {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--color-text-quiet);
+}
+.login-split .login-demo-cred dl {
+  gap: 6px;
+  margin-top: 4px;
+}
+.login-split .login-demo-cred dl > div {
+  flex-wrap: wrap; /* narrow phones: value drops under its label, unbroken */
+  row-gap: 2px;
+  font-size: 15px;
+}
+.login-split .login-demo-cred dt {
+  min-width: 120px;
+  color: var(--color-text-quiet);
+}
+.login-split .login-demo-cred dd {
+  color: var(--color-ink);
+}
+
+/* Wide screens: split card. Moss panel inset on the left, form on the right. */
+@media (min-width: 900px) {
+  .login-shell.login-signin {
+    padding: 40px 32px;
+  }
+  .login-card.login-split {
+    width: min(1000px, 100%);
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    padding: 8px;
+  }
+  .login-split .login-panel {
+    align-content: space-between;
+    gap: 32px;
+    padding: 40px 36px;
+    border-radius: var(--radius-card-lg);
+  }
+  .login-split .login-panel-copy {
+    gap: 32px;
+  }
+  .login-split .login-panel-lede {
+    font-family: var(--font-display);
+    font-size: 26px;
+    font-weight: 700;
+    line-height: var(--leading-display);
+    letter-spacing: -0.02em;
+  }
+  .login-split .login-trust {
+    display: grid;
+  }
+  .login-split .login-main {
+    width: 100%;
+    max-width: 464px;
+    justify-self: center;
+    padding: 40px var(--panel-inline) 32px;
+  }
+}
 .setup-who {
   border: 1px solid var(--border);
   border-radius: 16px;
@@ -6743,6 +7113,19 @@ body.nav-open {
   }
   .login-card h1 {
     font-size: 26px;
+  }
+  .login-card.login-split {
+    --panel-inline: 24px;
+    border-radius: 24px;
+  }
+  .login-split .login-panel {
+    padding: 24px var(--panel-inline) 22px;
+  }
+  .login-split .login-panel .complyrer-word {
+    font-size: 26px;
+  }
+  .login-split .login-main {
+    padding: 28px var(--panel-inline) var(--panel-inline);
   }
   .form-label input,
   .form-label select,
