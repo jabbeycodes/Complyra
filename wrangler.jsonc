@@ -1,5 +1,5 @@
-// The app host, secure.complyrer.com. Matches the live complyrer-app Worker
-// (version c13eee1b, deployed 2026-11-23). Deploy after `npm run build`.
+// The app host, secure.complyrer.com. GitHub Actions deploys the
+// complyrer-app Worker after tests and a production build on main.
 {
   "name": "complyrer-app",
   "main": "cloudflare/app-worker.js",

@@ -139,7 +139,7 @@ async function createAgency(
     return invalid("Username must be 3–40 characters: letters, numbers, or dots.");
   }
   if (tempPassword.length < 8) {
-    return invalid("Temporary password must be at least 8 characters.");
+    return invalid("Password must be at least 8 characters.");
   }
 
   let platformAdmin = false;
@@ -231,7 +231,7 @@ async function createAgency(
   if (createError || !created?.user) {
     await undoProvisional(admin, provisional);
     if (createError?.code === "weak_password") {
-      return invalid("That temporary password is too easy to guess. Choose a stronger one.");
+      return invalid("That password is too easy to guess. Choose a stronger one.");
     }
     if (createError?.code === "email_exists") return codeInUse();
     return serverFailure("administrator create failed", createError);

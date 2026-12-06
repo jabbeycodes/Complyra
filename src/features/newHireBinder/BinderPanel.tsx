@@ -14,11 +14,12 @@
  *    use. Auditors are read-only: no upload, verify, or edit controls.
  */
 import { openExternal } from "../../mobile/native";
+import { openBlob } from "../../data/openFile";
+import { isIdentityDocumentKey } from "../../data/documentClasses";
 import { useEffect, useMemo, useState } from "react";
 import { Check, Eye, Pencil, RotateCcw, Upload } from "lucide-react";
 import { useData } from "../../data/DataProvider";
 import { todayIso } from "../../data/chart";
-import type { ComplianceEvidence } from "../../data/hr";
 import type { HrStore } from "../../data/hrStore";
 import { hasPermission } from "../../data/permissions";
 import type { SessionUser } from "../../data/types";
@@ -34,8 +35,11 @@ import {
   type StaffBinder,
   type StaffEmergencyContact,
 } from "../../data/newHireBinder";
-import { summarizePerformanceRecords } from "../../data/performanceRecords";
-import { documentHasReadableContent } from "../../data/starterDocuments";
+import {
+  assembleReadinessEvidence,
+  readinessSharedReads,
+  type ReadinessApi,
+} from "../../data/staffReadiness";
 import StaffCertificatesModal from "../certificates/StaffCertificatesModal";
 import BinderDonut from "./BinderDonut";
 import {
@@ -135,50 +139,22 @@ export function BinderTab({
     setError("");
     (async () => {
       try {
-        const [binderRow, wallet, contactRow, evidence, docs, acks, profile, perfReviews, perfActions] =
-          await Promise.all([
-            store.getBinder(subjectId, subject.roleKey),
-            store.listBinderDocuments(subjectId),
-            store.getEmergencyContact(subjectId),
-            store
-              .getComplianceEvidence(subjectId)
-              .catch(
-                (): ComplianceEvidence => ({
-                  certs: [],
-                  trainings: [],
-                  delegations: [],
-                  docAcks: [],
-                }),
-              ),
-            store.listDocuments().catch(() => []),
-            store.listDocumentAcks().catch(() => []),
-            api.getStaffTrainingProfile(subjectId).catch(() => null),
-            store.listPerformanceReviews(subjectId).catch(() => []),
-            store.listStaffCorrectiveActions(subjectId).catch(() => []),
-          ]);
+        // HR P0: the binder reads its evidence through the readiness
+        // engine's shared assembly, so a binder row and the READY / NOT
+        // READY verdict can never read different records (H-19: the
+        // certificate records HR entered are merged in for the self-view).
+        const binderRow = await store.getBinder(subjectId, subject.roleKey);
+        const assembled = await assembleReadinessEvidence(
+          store,
+          api as unknown as ReadinessApi,
+          subjectId,
+          subject.roleKey,
+          readinessSharedReads(store),
+          { binder: binderRow, withPerformance: true },
+        );
         if (cancelled) return;
-        const titleById = new Map(docs.map((d) => [d.id, d.title]));
-        const bundle: BinderEvidence = {
-          certificates: evidence.certs.map((c) => ({
-            certName: c.name,
-            expiresOn: c.expiresOn,
-          })),
-          trainingProfile: profile,
-          documentAcks: acks
-            .filter((a) => a.staffId === subjectId)
-            .map((a) => ({
-              docKey: titleById.get(a.docId) ?? a.docId,
-              ackedAt: a.ackedAt,
-            })),
-          libraryDocuments: docs.map((d) => ({
-            title: d.title,
-            hasContent: documentHasReadableContent(d),
-            active: d.active,
-          })),
-          walletDocuments: wallet,
-          emergencyContact: contactRow,
-          performance: summarizePerformanceRecords(perfReviews, perfActions),
-        };
+        const contactRow = assembled.binderEvidence.emergencyContact;
+        const bundle: BinderEvidence = assembled.binderEvidence;
         setBinder(binderRow);
         setContact(contactRow);
         setDerived(deriveBinder(binderRow, bundle, todayIso()));
@@ -236,6 +212,17 @@ export function BinderTab({
 
   const viewFile = (doc: BinderDocument) =>
     run(async () => {
+      // DOC-LINK-1: identity-class documents never open through a signed
+      // URL (a forwardable bearer link). They are fetched as bytes
+      // through the authenticated download route and opened locally.
+      if (isIdentityDocumentKey(doc.itemKey)) {
+        const file = await store.getBinderDocumentFile(doc.id);
+        if (!file) {
+          throw new Error("No viewable file is attached to this document yet.");
+        }
+        openBlob(file.name, file.blob);
+        return;
+      }
       const url = await store.getBinderDocumentFileUrl(doc.id);
       if (!url) {
         throw new Error("No viewable file is attached to this document yet.");

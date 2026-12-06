@@ -95,9 +95,10 @@ test("breadcrumbs follow the drill-down path", () => {
   );
 });
 
-test("kiosk and consent signing hashes belong to their own screens", () => {
+test("public access links belong to their own screens", () => {
   assert.ok(isStandaloneHash("#/clock/k/abc123"));
   assert.ok(isStandaloneHash(`#/consent-sign/${"a".repeat(64)}`));
+  assert.ok(isStandaloneHash(`#/set-password/${"a".repeat(64)}`));
   assert.equal(parseRouteHash(`#/consent-sign/${"a".repeat(64)}`), null);
   assert.ok(!isStandaloneHash("#nonexistent-page"));
   assert.ok(!isStandaloneHash("#/overview"));

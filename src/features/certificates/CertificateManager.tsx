@@ -12,6 +12,7 @@ import {
   CERTIFICATE_KINDS,
   certCountdownLabel,
   daysRemaining,
+  renewalFromIssue,
 } from "../../data/certificates";
 import StatusBadge from "../../components/StatusBadge";
 import { certificateStatus } from "../../data/complianceStatus";
@@ -291,37 +292,54 @@ export default function CertificateManager() {
   );
 }
 
-function CertificateForm({
+export function CertificateForm({
   staffName,
   userId,
+  initialFile,
+  initialKind,
+  renewalYears,
   editing,
   onClose,
   onSaved,
 }: {
   staffName: string;
   userId: string;
+  initialFile?: File;
+  /** Certificate kind to start on (e.g. filing a candidate's L1MA upload). */
+  initialKind?: string;
+  /** Fixed renewal cycle for this kind; the renewal date follows the issue date. Omit when the printed expiry governs. */
+  renewalYears?: number;
   editing: StaffCertificate | null;
   onClose: () => void;
   onSaved: () => Promise<void>;
 }) {
   const { api } = useData();
-  const [kind, setKind] = useState(editing?.certName ?? "CPR");
+  const [kind, setKind] = useState(editing?.certName ?? initialKind ?? "CPR");
   const [customName, setCustomName] = useState(
     editing && !CERTIFICATE_KINDS.includes(editing.certName as "CPR")
       ? editing.certName
       : "",
   );
   const [issuedOn, setIssuedOn] = useState(
-    editing?.issuedOn ?? todayIso().slice(0, 4) + "-01-01",
+    editing?.issuedOn ?? (initialFile ? "" : todayIso().slice(0, 4) + "-01-01"),
   );
   const [expiresOn, setExpiresOn] = useState(
-    editing?.expiresOn ?? todayIso().slice(0, 4) + "-12-31",
+    editing?.expiresOn ?? (initialFile ? "" : todayIso().slice(0, 4) + "-12-31"),
   );
-  const [file, setFile] = useState<File | null>(null);
+  const [file, setFile] = useState<File | null>(initialFile ?? null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   const isCustom = !CERTIFICATE_KINDS.includes(kind as "CPR");
+
+  function changeIssuedOn(next: string) {
+    // A fixed cycle fills the renewal date until HR types their own.
+    if (renewalYears && !editing) {
+      const previous = renewalFromIssue(issuedOn, renewalYears);
+      if (!expiresOn || expiresOn === previous) setExpiresOn(renewalFromIssue(next, renewalYears) ?? expiresOn);
+    }
+    setIssuedOn(next);
+  }
   const certName = isCustom ? customName.trim() : kind;
 
   async function submit(e: React.FormEvent) {
@@ -372,6 +390,13 @@ function CertificateForm({
           Attach a scan of the certificate or enter the details manually —
           either way the renewal countdown starts from the renewal date.
         </p>
+        {!editing && initialKind && (
+          <p className="form-help">
+            {renewalYears
+              ? `${initialKind} renews every ${renewalYears} years, so the renewal date follows the issue date. Check it against the certificate.`
+              : `Enter the expiry date printed on the ${initialKind} certificate.`}
+          </p>
+        )}
         <div className="form-grid">
           <label className="form-label">
             Certificate
@@ -403,7 +428,7 @@ function CertificateForm({
             <input
               type="date"
               value={issuedOn}
-              onChange={(e) => setIssuedOn(e.target.value)}
+              onChange={(e) => changeIssuedOn(e.target.value)}
               required
             />
           </label>
@@ -417,6 +442,7 @@ function CertificateForm({
             />
           </label>
         </div>
+        {initialFile && <p className="form-help">{initialFile.name} is attached.</p>}
         {!editing && (
           <label className="form-label">
             Certificate scan (optional — PDF or image, up to 10 MB)

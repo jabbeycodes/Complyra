@@ -7,8 +7,8 @@
  *    this house or any other (agency-wide shifts are read for this).
  *  - Weekly hours: counted per the agency's work week (Sunday or Monday
  *    start) across every house. Reaching the approaching line warns.
- *    Passing the overtime line (limit + tolerance) needs approval, so the
- *    scheduler must note who approved it.
+ *    Passing the overtime line (limit + tolerance) requires a reason on
+ *    the coverage board. Recording the reason does not approve overtime.
  *  - Approved time off: scheduling someone on a day they have approved
  *    leave needs a reason (the request itself is not changed here).
  *  - Not cleared for in-ratio work: a DSP not yet training-cleared may
@@ -78,8 +78,11 @@ export function weekHoursFor(shifts: readonly CheckShift[], staffId: string, wee
 }
 
 export function formatHours(hours: number): string {
-  const rounded = Math.round(hours * 4) / 4;
-  return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(2).replace(/0$/, "")} h`;
+  const minutes = Math.round(hours * 60);
+  if (minutes % 15 === 0) return `${minutes / 60} h`;
+  const wholeHours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  return wholeHours ? `${wholeHours} h ${remainder} min` : `${remainder} min`;
 }
 
 function overlaps(a: { startsAt: string; endsAt: string }, b: { startsAt: string; endsAt: string }): boolean {
@@ -130,7 +133,7 @@ export function checkAssignment(input: {
   if (status === "overtime") {
     needsReason.push({
       kind: "overtime",
-      text: `This puts ${input.staffName} at ${formatHours(weekHours)} this week, past the ${formatHours(flagLine)} overtime line. Overtime needs approval: note who approved it.`,
+      text: `This puts ${input.staffName} at ${formatHours(weekHours)} this week, past the ${formatHours(flagLine)} overtime line. Enter the reason for scheduling overtime.`,
     });
   } else if (status === "approaching" || weekHours > input.lines.weeklyLimitHours) {
     warnings.push(
@@ -156,14 +159,32 @@ export function checkAssignment(input: {
   return { blockers, needsReason, warnings, weekHours };
 }
 
+const OVERRIDE_LABELS: Record<CheckReasonKind, string> = {
+  overtime: "Overtime reason",
+  uncleared: "Not-cleared override",
+  time_off: "Working approved time off",
+};
+
 /** What a shift's notes carry when a scheduler overrode a check. */
 export function overrideNote(kinds: readonly CheckReasonKind[], reason: string): string {
-  const label: Record<CheckReasonKind, string> = {
-    overtime: "Overtime approved",
-    uncleared: "Not-cleared override",
-    time_off: "Working approved time off",
-  };
-  return `${kinds.map((kind) => label[kind]).join(" · ")}: ${reason.trim()}`;
+  return `${kinds.map((kind) => OVERRIDE_LABELS[kind]).join(" · ")}: ${reason.trim()}`;
+}
+
+export function splitShiftReason(notes: string | null | undefined): { prefix: string; reason: string } {
+  const text = notes ?? "";
+  const separator = text.indexOf(": ");
+  if (separator !== -1) {
+    const labels = text.slice(0, separator).split(" · ");
+    if (labels.every((label) => label === "Overtime approved" || Object.values(OVERRIDE_LABELS).includes(label))) {
+      return { prefix: text.slice(0, separator + 2), reason: text.slice(separator + 2) };
+    }
+  }
+  return { prefix: "", reason: text };
+}
+
+/** Older coverage saves wrote this prefix after collecting only a reason. */
+export function shiftNotesForDisplay(notes: string | null): string | null {
+  return notes?.replace(/^Overtime approved(?= · |:)/, "Overtime reason") ?? null;
 }
 
 export interface BulkRow {

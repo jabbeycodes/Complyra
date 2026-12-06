@@ -17,6 +17,7 @@
  */
 
 export type NotificationType =
+  | "password_reset"
   | "consent.packet_signed"
   | "consent.packet_outstanding"
   | "consent.missing"
@@ -27,6 +28,10 @@ export type NotificationType =
   | "training.assigned"
   | "training.due_soon"
   | "training.overdue"
+  | "training.submitted"
+  | "training.returned"
+  | "training.approved"
+  | "training.reopened"
   | "certificate.expiring"
   | "certificate.expired"
   | "med.low_stock"
@@ -78,14 +83,20 @@ export type NotificationType =
   | "hr.open_shift_bid"
   | "hr.open_shift_picked_up"
   | "hr.open_shift_approved"
-  | "hr.open_shift_denied";
+  | "hr.open_shift_denied"
+  | "candidate.submitted";
 
 export const NOTIFICATION_TYPES: NotificationType[] = [
+  "password_reset",
   "consent.packet_signed", "consent.packet_outstanding", "consent.missing", "consent.expiring",
   "care.review_overdue", "screening.due_soon", "screening.overdue",
   "training.assigned",
   "training.due_soon",
   "training.overdue",
+  "training.submitted",
+  "training.returned",
+  "training.approved",
+  "training.reopened",
   "certificate.expiring",
   "certificate.expired",
   "med.low_stock",
@@ -138,6 +149,7 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "hr.open_shift_picked_up",
   "hr.open_shift_approved",
   "hr.open_shift_denied",
+  "candidate.submitted",
 ];
 
 export function isNotificationType(value: unknown): value is NotificationType {
@@ -301,6 +313,7 @@ export const NOTIFICATION_META: Record<
   NotificationType,
   { status: NotificationStatus; label: string }
 > = {
+  "password_reset": { status: "pending", label: "Password reset" },
   "consent.packet_signed": {status:"compliant",label:"Consent packet filed"},
   "consent.packet_outstanding": {status:"missing",label:"Outstanding consent packet"},
   "consent.missing": { status: "missing", label: "Consent needs attention" },
@@ -308,6 +321,10 @@ export const NOTIFICATION_META: Record<
   "training.assigned": { status: "pending", label: "Training assigned" },
   "training.due_soon": { status: "expiring", label: "Training due soon" },
   "training.overdue": { status: "late", label: "Training overdue" },
+  "training.submitted": { status: "pending", label: "Training checklist to review" },
+  "training.returned": { status: "late", label: "Training checklist returned" },
+  "training.approved": { status: "compliant", label: "Training checklist approved" },
+  "training.reopened": { status: "pending", label: "New training items assigned" },
   "certificate.expiring": { status: "expiring", label: "Certificate expiring" },
   "certificate.expired": { status: "expired", label: "Certificate expired" },
   "med.low_stock": { status: "expiring", label: "Medication low stock" },
@@ -363,6 +380,7 @@ export const NOTIFICATION_META: Record<
   "physician_order.signature_pending": { status: "late", label: "Signed physician orders not back" },
   "delegation.published": { status: "pending", label: "Delegation training published" },
   "delegation.ack_overdue": { status: "late", label: "Delegation acknowledgment overdue" },
+  "candidate.submitted": { status: "pending", label: "Candidate application received" },
 };
 
 export function metaForType(type: NotificationType) {

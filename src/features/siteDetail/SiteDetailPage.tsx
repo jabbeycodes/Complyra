@@ -1,6 +1,7 @@
 import { requirementPopulation } from "../overview/requirementPopulation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import SiteTrainingReadiness from "../training/SiteTrainingReadiness";
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -191,6 +192,8 @@ export default function SiteDetailPage({
   const [checklists, setChecklists] = useState<HmWeeklyChecklist[] | null>(null);
   const [delegations, setDelegations] = useState<SiteDelegationActivation[] | null>(null);
   const [trainingRows, setTrainingRows] = useState<TrainingRow[] | null>(null);
+  const [trainingNotice, setTrainingNotice] = useState("");
+  const [trainingReload, setTrainingReload] = useState(0);
   const [medStatus, setMedStatus] = useState<MedSupplyStatus | null>(null);
   const [trips, setTrips] = useState<MileageTripView[] | null>(null);
   const [siteNotes, setSiteNotes] = useState<SiteShiftNoteView[] | null>(null);
@@ -407,6 +410,11 @@ export default function SiteDetailPage({
     );
     return () => { current = false; };
   }, [api, hasAccess, showQa, siteId, workspace, qaVersion]);
+
+  useEffect(() => {
+    if (trainingReload > 0) void loadTab("training", month);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trainingReload]);
 
   useEffect(() => {
     if (hasAccess && activeTab !== "overview" && activeTab !== "checklists") void loadTab(activeTab, month);
@@ -1271,6 +1279,26 @@ export default function SiteDetailPage({
 
         {activeTab === "training" && !loading.training && (
           <>
+            {trainingNotice && <p className="muted" role="status">{trainingNotice}</p>}
+            {trainingRows && (
+              <SiteTrainingReadiness
+                siteId={siteId}
+                siteName={siteName}
+                rows={trainingRows}
+                individualIds={siteIndividuals.map((person) => person.id)}
+                canAssign={!!session && can(session, "hr.view_staff")}
+                onChanged={(message) => {
+                  setTrainingNotice(message);
+                  setTrainingRows(null);
+                  setTrainingReload((n) => n + 1);
+                }}
+                onOpenTraining={
+                  onOpenPage && pageVisible(session, "Training")
+                    ? () => onOpenPage("Training")
+                    : undefined
+                }
+              />
+            )}
             <div className="panel">
               <h2>Delegations at this home</h2>
               {!delegations?.length && (

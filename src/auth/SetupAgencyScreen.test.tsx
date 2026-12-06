@@ -8,7 +8,7 @@ const SENTINEL = "Sentinel!Pass42";
 
 describe("AgencyCreatedView (signup confirmation)", () => {
   for (const status of ["active", "pending"] as const) {
-    it(`never renders the temporary password in plain text (status: ${status})`, () => {
+    it(`never renders the chosen password in plain text (status: ${status})`, () => {
       const html = renderToStaticMarkup(
         <AgencyCreatedView
           created={{
@@ -25,7 +25,7 @@ describe("AgencyCreatedView (signup confirmation)", () => {
       // Provider code and username are not secrets and stay visible.
       assert.ok(html.includes("NORTHSTAR-MO"));
       assert.ok(html.includes("sim.admin"));
-      assert.ok(html.includes("Temporary password"));
+      assert.ok(html.includes("<dt>Password</dt>"));
       assert.ok(html.includes("Show"), "one-time reveal is offered instead");
     });
   }

@@ -1,5 +1,6 @@
 import { evergreenDemoLogoBytes } from "../src/data/branding";
 import { test, expect, type Page } from "./fixtures";
+import { activateEmployee } from "./employee-activation";
 
 async function signIn(
   page: Page,
@@ -284,7 +285,7 @@ test("a DSP cannot add or approve requirements", async ({ page }) => {
   ).toContainText("Your signature");
 });
 
-test("an administrator adds a member who must change the temporary password", async ({
+test("an administrator invites an employee who chooses a password at activation", async ({
   page,
 }) => {
   await signIn(page);
@@ -293,24 +294,19 @@ test("an administrator adds a member who must change the temporary password", as
   const dialog = page.getByRole("dialog", { name: "Add a member" });
   await dialog.getByLabel("Full name").fill("Jordan Blake");
   await dialog.getByLabel("Username").fill("jordan.blake");
-  await dialog.getByLabel("Temporary password").fill("TempPass!1");
-  await dialog.getByRole("button", { name: "Create member account" }).click();
+  await dialog.getByLabel("Contact email").fill("employee@example.invalid");
+  await dialog.getByRole("button", { name: "Create activation invitation" }).click();
   await expect(dialog).toContainText("EVERGREEN-MO");
   await expect(dialog).toContainText("jordan.blake");
+  const link = await dialog.getByLabel("Activation link").inputValue();
   await dialog.getByRole("button", { name: "Close dialog" }).click();
   await page.getByRole("button", { name: "Your profile" }).click();
   await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
+  await activateEmployee(page, link, "DemoAccount!102");
   await page.getByLabel("Provider code").fill("EVERGREEN-MO");
   await page.getByLabel("Username").fill("jordan.blake");
-  await page.getByLabel("Password", { exact: true }).fill("TempPass!1");
+  await page.getByLabel("Password", { exact: true }).fill("DemoAccount!102");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Choose your own password" }),
-  ).toBeVisible();
-  await page.getByLabel("Temporary password").fill("TempPass!1");
-  await page.getByLabel("New password", { exact: true }).fill("Jordan!own2");
-  await page.getByLabel("Confirm new password").fill("Jordan!own2");
-  await page.getByRole("button", { name: "Save new password" }).click();
   await expect(page.getByRole("banner").or(page.locator(".topbar"))).toBeVisible({
     timeout: 10_000,
   });
@@ -331,24 +327,20 @@ test("an administrator can open role templates and invite HR without care record
   const dialog = page.getByRole("dialog", { name: "Add a member" });
   await dialog.getByLabel("Full name").fill("Riley Hart");
   await dialog.getByLabel("Username").fill("riley.hart");
-  await dialog.getByLabel("Temporary password").fill("TempPass!1");
-  await dialog.getByLabel("Role").selectOption("hr");
-  await dialog.getByRole("button", { name: "Create member account" }).click();
+  await dialog.getByLabel("Contact email").fill("employee@example.invalid");
+  await dialog.getByLabel("Role", { exact: true }).selectOption("hr");
+  await dialog.getByRole("button", { name: "Create activation invitation" }).click();
+  await expect(dialog).toContainText("EVERGREEN-MO");
   await expect(dialog).toContainText("riley.hart");
+  const link = await dialog.getByLabel("Activation link").inputValue();
   await dialog.getByRole("button", { name: "Close dialog" }).click();
   await page.getByRole("button", { name: "Your profile" }).click();
   await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
+  await activateEmployee(page, link, "DemoAccount!103");
   await page.getByLabel("Provider code").fill("EVERGREEN-MO");
   await page.getByLabel("Username").fill("riley.hart");
-  await page.getByLabel("Password", { exact: true }).fill("TempPass!1");
+  await page.getByLabel("Password", { exact: true }).fill("DemoAccount!103");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Choose your own password" }),
-  ).toBeVisible();
-  await page.getByLabel("Temporary password").fill("TempPass!1");
-  await page.getByLabel("New password", { exact: true }).fill("Riley!own2");
-  await page.getByLabel("Confirm new password").fill("Riley!own2");
-  await page.getByRole("button", { name: "Save new password" }).click();
   await expect(page.getByRole("banner").or(page.locator(".topbar"))).toBeVisible({
     timeout: 10_000,
   });
@@ -371,7 +363,7 @@ test("an agency can set itself up with a state agency code", async ({
   await page.getByLabel("Short name for the provider code").fill("maplewood");
   await page.getByLabel("First administrator name").fill("Pat Okonkwo");
   await page.getByLabel("Username").fill("pat.okonkwo");
-  await page.getByLabel("Temporary password").fill("TempPass!1");
+  await page.getByLabel("Password", { exact: true }).fill("TempPass!1");
   await page.getByRole("button", { name: "Submit agency" }).click();
   await expect(page.getByRole("heading", { name: "Submitted for review" })).toBeVisible();
   await expect(page.getByText("MAPLEWOOD-MO", { exact: true })).toBeVisible();
@@ -382,7 +374,7 @@ test("an agency can set itself up with a state agency code", async ({
   await expect(
     page.getByRole("heading", { name: "Choose your own password" }),
   ).toBeVisible();
-  await page.getByLabel("Temporary password").fill("TempPass!1");
+  await page.getByLabel("Current password", { exact: true }).fill("TempPass!1");
   await page.getByLabel("New password", { exact: true }).fill("Pat!own2");
   await page.getByLabel("Confirm new password").fill("Pat!own2");
   await page.getByRole("button", { name: "Save new password" }).click();
@@ -424,7 +416,7 @@ test("a new administrator can skip the logo step, and it stays skipped", async (
   await page.getByLabel("Short name for the provider code").fill("birch");
   await page.getByLabel("First administrator name").fill("Lee Moss");
   await page.getByLabel("Username").fill("lee.moss");
-  await page.getByLabel("Temporary password").fill("TempPass!1");
+  await page.getByLabel("Password", { exact: true }).fill("TempPass!1");
   await page.getByRole("button", { name: "Submit agency" }).click();
   await page.getByRole("button", { name: "Continue to sign in" }).click();
   await page.getByLabel("Provider code").fill("COMPLYRER-MO");
@@ -439,7 +431,7 @@ test("a new administrator can skip the logo step, and it stays skipped", async (
   await page.getByLabel("Username").fill("lee.moss");
   await page.getByLabel("Password", { exact: true }).fill("TempPass!1");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await page.getByLabel("Temporary password").fill("TempPass!1");
+  await page.getByLabel("Current password", { exact: true }).fill("TempPass!1");
   await page.getByLabel("New password", { exact: true }).fill("Lee!own22");
   await page.getByLabel("Confirm new password").fill("Lee!own22");
   await page.getByRole("button", { name: "Save new password" }).click();

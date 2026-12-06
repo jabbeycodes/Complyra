@@ -357,7 +357,7 @@ s3_access_key = "env(S3_ACCESS_KEY)"
 s3_secret_key = "env(S3_SECRET_KEY)"
 
 [functions.invite-member]
-verify_jwt = true
+verify_jwt = false
 
 [functions.create-agency]
 verify_jwt = false
@@ -370,6 +370,11 @@ verify_jwt = false
 verify_jwt = true
 
 [functions.delete-account]
+verify_jwt = true
+
+# DOC-LINK-1: identity-class binder documents stream only to a verified
+# caller whose binder read access RLS confirms. No signed URLs, ever.
+[functions.binder-document-download]
 verify_jwt = true
 
 [functions.notify-event]
@@ -389,4 +394,10 @@ verify_jwt = true
 
 # The capability token is the sole authority; the handler exposes only one packet.
 [functions.consent-signing]
+verify_jwt = false
+
+[functions.candidate-branding]
+verify_jwt = false
+
+[functions.password-recovery]
 verify_jwt = false

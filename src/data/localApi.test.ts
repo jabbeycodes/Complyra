@@ -362,34 +362,49 @@ test("a house manager can upload but cannot approve", async () => {
   await assert.rejects(() => api.approveRequirement("outside-site-draft"), /permission/);
 });
 
-test("a PM can reset another staff member’s password", async () => {
+test("staff password reset requires Admin or HR, confirmation and a reason", async () => {
   const api = new LocalApi(store());
-  await api.signIn(adminLogin());
-  await api.inviteMember({
-    fullName: "Dana Qidp",
-    username: "dana.qidp",
-    tempPassword: "TempPass!1",
-    roleKey: "program_manager",
-  });
+  const admin = await api.signIn(adminLogin());
+  const dsp = (await api.loadWorkspace(admin)).staff.find((row) => row.username === DEMO_DSP_USERNAME)!;
+  for (const roleKey of ["program_manager", "hr"]) {
+    await api.inviteMember({
+      fullName: roleKey === "hr" ? "HR user" : "PM user",
+      username: roleKey === "hr" ? "hr.user" : "programmanager",
+      tempPassword: "TempPass!1",
+      roleKey,
+    });
+  }
+  await assert.rejects(() => api.resetMemberPassword(dsp.id, "", true), /reason/);
+  await assert.rejects(() => api.resetMemberPassword(dsp.id, "Requested by staff", false), /Confirm/);
+  const first = await api.resetMemberPassword(dsp.id, "Requested by staff", true);
+  assert.deepEqual(Object.keys(first), ["link"]);
+  const staleToken = first.link.split("/").at(-1)!;
   await api.signOut();
-  await api.signIn({
-    agencyCode: DEMO_AGENCY_CODE,
-    username: "dana.qidp",
-    password: "TempPass!1",
-  });
-  await api.changePassword("TempPass!1", "Dana!own2");
-  const dsp = (await api.loadWorkspace((await api.getSession())!)).staff.find(
-    (row) => row.username === DEMO_DSP_USERNAME,
-  )!;
-  const reset = await api.resetMemberPassword(dsp.id);
-  assert.match(reset.tempPassword, /^Reset!/);
+  const dspLogin = { agencyCode: DEMO_AGENCY_CODE, username: DEMO_DSP_USERNAME, password: DEMO_PASSWORD };
+  await assert.rejects(() => api.signIn(dspLogin));
+  await api.signIn({ ...dspLogin, username: "programmanager", password: "TempPass!1" });
+  await api.changePassword("TempPass!1", "ProgramOwn!2");
+  await assert.rejects(() => api.resetMemberPassword(dsp.id, "PM reason", true), /permission/);
+  await assert.rejects(() => api.resetMemberPassword(admin.userId, "PM reason", true), /permission/);
   await api.signOut();
-  const next = await api.signIn({
-    agencyCode: DEMO_AGENCY_CODE,
-    username: DEMO_DSP_USERNAME,
-    password: reset.tempPassword,
-  });
-  assert.equal(next.mustChangePassword, true);
+  await api.signIn({ ...dspLogin, username: "hr.user", password: "TempPass!1" });
+  await api.changePassword("TempPass!1", "HumanResources!2");
+  await assert.rejects(() => api.resetMemberPassword(admin.userId, "HR reason", true), /cannot reset/);
+  const result = await api.resetMemberPassword(dsp.id, "HR reason", true);
+  assert.deepEqual(Object.keys(result), ["link"]);
+  assert.match(result.link, /#\/set-password\/[0-9a-f]{64}$/);
+  const history = await api.listStaffPasswordResets(dsp.id);
+  assert.match(history[0].detail, /HR user.*HR reason/);
+  assert.ok(history[0].createdAt);
+  await api.signOut();
+  const token = result.link.split("/").at(-1)!;
+  await assert.rejects(() => api.redeemPasswordRecovery(staleToken, "DSPChosen!3"), /invalid/);
+  assert.equal(await api.redeemPasswordRecovery(token, "DSPChosen!3"), "HR user");
+  await assert.rejects(() => api.redeemPasswordRecovery(token, "OtherChoice!4"), /already used/);
+  await assert.rejects(() => api.signIn(dspLogin));
+  const staff = await api.signIn({ ...dspLogin, password: "DSPChosen!3" });
+  assert.equal(staff.userId, dsp.id);
+  assert.equal(staff.mustChangePassword, false);
 });
 
 test("a PM/admin can add a site and a person by hand or from a PCSP", async () => {

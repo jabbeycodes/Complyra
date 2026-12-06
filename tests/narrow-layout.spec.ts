@@ -28,7 +28,12 @@ test("staff rows stack on a phone and nothing is cut off", async ({ page }) => {
   await expect(row.getByRole("cell").nth(1)).toHaveAttribute("data-label", "Role and home");
   const box = (await row.boundingBox())!;
   expect(box.x + box.width).toBeLessThanOrEqual(390);
-  expect(box.height).toBeLessThan(260);
+  // HR P0 (2026-12-05) added ONE stacked line to every staff row: the
+  // Readiness verdict (READY / NOT READY + the first unmet requirement,
+  // held to a single ellipsized line). A stacked labeled cell costs its
+  // 28px minimum plus the 4px row gap, so the budget moves from 260 to
+  // 290 (measured 241 → 273); a wrapping or multi-line cell still fails.
+  expect(box.height).toBeLessThan(290);
   const access = page.getByRole("button", { name: "Manage access for James Wilson" });
   const link = (await access.boundingBox())!;
   expect(link.x + link.width).toBeLessThanOrEqual(390);

@@ -13,6 +13,7 @@
 import { downloadBlob } from "../../data/openFile";
 import { useEffect, useMemo, useState } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import InHomeTrainingHubTab from "../training/InHomeTrainingHubTab";
 import {
   ArrowLeftRight,
   CalendarCheck,
@@ -29,6 +30,7 @@ import {
   FileText,
   FolderCheck,
   FolderOpen,
+  GraduationCap,
   Lock,
   MonitorSmartphone,
   Pencil,
@@ -79,6 +81,7 @@ import {
   currentLeaveBalance,
   DEFAULT_OVERTIME_RULES,
   LEAVE_TYPES,
+  ledgerHistory,
   leaveTypeDebitsBalance,
   pendingTimeOffHours,
   TIME_OFF_NOTE_MAX,
@@ -89,6 +92,7 @@ import {
   type AccrualTenureBand,
   type HrAccrualLedgerEntry,
   type HrAccrualPolicy,
+  type LedgerHistoryRow,
   type HrOvertimeRules,
   type HrShiftSwap,
   type HrTimeOffEvent,
@@ -113,6 +117,8 @@ import {
 import { agencyFileSlug } from "../../domain";
 import { useOperatingRules, useOvertimeLines } from "./useOvertimeLines";
 import { shiftFormFromSpan, shiftSpanFromForm } from "../../data/shiftForm";
+import { addIsoDays, coverageQueryWindow, currentWeekStart, dayHeading, shiftTimeOnDate, shiftTouchesDate, weekDates } from "../coverage/coverageWeek";
+import { shiftNotesForDisplay } from "../coverage/scheduleChecks";
 import {
   paidLeaveHours,
   payPeriodPunchWindow,
@@ -154,12 +160,28 @@ import {
   StaffingPatternRow,
 } from "./StaffingBoard";
 import { BinderTab } from "../newHireBinder/BinderPanel";
+import {
+  useOwnReadiness,
+  useReadinessRevision,
+  useStaffReadiness,
+} from "../readiness/useStaffReadiness";
+import {
+  AssigneeReadinessFlag,
+  ReadinessVerdictBlock,
+  StaffReadinessCell,
+} from "../readiness/ReadinessVerdict";
+import { READINESS_VERDICT_LABELS } from "../../data/staffReadiness";
+import type { ReadinessApi, ReadinessStore } from "../../data/staffReadiness";
 import { PerformanceTab } from "./PerformanceTab";
 import { PointsPanel } from "./PointsPanel";
+import { MyEmployeeOnboarding } from "../candidates/EmployeeOnboardingPanel";
+import CandidateIntakePanel, { canManageCandidateIntake } from "../candidates/CandidateIntakePanel";
 import { BinderBoardTab } from "../newHireBinder/BinderBoardPanel";
 import { WhosHereNow } from "./WhosHereNow";
 import { PunchExceptions } from "./PunchExceptions";
 import { MissedPunchReview } from "./MissedPunchReview";
+import { ManagerPunchPanel, MissedPunchReportForm } from "./PunchEntry";
+import { isKioskStoreAvailable } from "./kioskContracts";
 import { PunchRulesConfig } from "./PunchRulesConfig";
 import { KioskAdmin } from "./KioskAdmin";
 import { OpenShiftsTab } from "./OpenShiftsTab";
@@ -231,15 +253,6 @@ function dayStamp(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-/** Whole days of overlap between two inclusive "YYYY-MM-DD" ranges. */
-/** The agency work week runs Sunday through Saturday. */
-function startOfWeek(d: Date): Date {
-  const x = new Date(d);
-  x.setHours(0, 0, 0, 0);
-  x.setDate(x.getDate() - x.getDay());
-  return x;
-}
-
 function addDays(d: Date, n: number): Date {
   const x = new Date(d);
   x.setDate(x.getDate() + n);
@@ -266,6 +279,15 @@ function fmtDateTime(iso: string): string {
 
 function fmtHours(minutes: number): string {
   return `${(minutes / 60).toFixed(2)}h`;
+}
+
+/** A fresh duplicate-submission key for one filled-in ledger form (H-04). */
+function newSubmissionKey(): string {
+  const id =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  return `adjustment:${id}`;
 }
 
 function errMessage(err: unknown, fallback: string): string {
@@ -429,6 +451,7 @@ const EMPLOYEE_TABS: TabDef[] = [
   { id: "timeclock", label: "Time Clock", icon: Clock },
   { id: "timecard", label: "My Timecard", icon: FileText },
   { id: "compliance", label: "My Compliance", icon: ShieldCheck },
+  { id: "in-home-training", label: "In-Home Training", icon: GraduationCap },
   { id: "binder", label: "New Hire Binder", icon: FolderCheck },
   { id: "points", label: "Points", icon: ClipboardList },
   { id: "performance", label: "Performance", icon: Star },
@@ -625,7 +648,6 @@ export function EmployeeHubShell({
         readOnly: session.roleKey === "auditor",
         canPostAgencyWide,
       }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [openShiftStore, session],
   );
   const tabs = useMemo(
@@ -636,6 +658,9 @@ export function EmployeeHubShell({
       ...(session.roleKey === "auditor"
         ? EMPLOYEE_TABS.filter((t) => t.id !== "timeoff")
         : EMPLOYEE_TABS),
+      ...(canManageCandidateIntake(session)
+        ? [{ id: "candidates", label: "Candidates", icon: Users }]
+        : []),
       ...MANAGER_TABS.filter(
         (t) =>
           // A manager tab opens when at least one of its SPECIFIED gates
@@ -648,7 +673,6 @@ export function EmployeeHubShell({
           (t.roleAny?.includes(session.roleKey) ?? false),
       ),
     ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [session],
   );
   const [tab, setTab] = useState(initialTab && tabs.some((t) => t.id === initialTab) ? initialTab : tabs[0]?.id ?? "schedule");
@@ -730,7 +754,6 @@ export function EmployeeHubShell({
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshKey, session.userId, operating.lateClockInMinutes]);
 
   const tabBadges: Record<string, number> = {
@@ -747,6 +770,10 @@ export function EmployeeHubShell({
         title="Employee Hub"
         description="Schedules, time clock, timecards, compliance, and HR documents — one place."
       />
+      <MyEmployeeOnboarding key={session.userId} agencyId={session.agencyId} onOpenBinder={() => {
+        setBinderFocusId(null);
+        setTab("binder");
+      }} />
       <Tabs value={tab} onValueChange={(value) => { if (value !== null) { setTab(value); setTabTouched(true); } }}>
       <TabsList className="hub-tabs-wrap" aria-label="Employee Hub sections">
         {tabs.map((t) => {
@@ -797,6 +824,14 @@ export function EmployeeHubShell({
           <MyTimecardTab session={session} store={store} onChanged={refresh} />
         </TabsPanel>
         <TabsPanel value="compliance"><MyComplianceTab session={session} store={store} /></TabsPanel>
+        <TabsPanel value="in-home-training">
+          {tab === "in-home-training" && (
+            <InHomeTrainingHubTab
+              staff={staffList}
+              showTeam={can("hub.view_team") || session.roleKey === "hr"}
+            />
+          )}
+        </TabsPanel>
         <TabsPanel value="binder">
           <BinderTab
             key={binderFocusId ?? "self"}
@@ -845,6 +880,10 @@ export function EmployeeHubShell({
             />
           
         }</TabsPanel>
+        <TabsPanel value="candidates">
+          {canManageCandidateIntake(session) && <CandidateIntakePanel key={session.agencyId} session={session} store={store}
+            onOpenBinder={(staffId) => { setBinderFocusId(staffId); setTab("binder"); }} />}
+        </TabsPanel>
         <TabsPanel value="documents">
           <DocumentsTab
             session={session}
@@ -921,23 +960,24 @@ function MyScheduleTab({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const weekStart = useMemo(() => addDays(startOfWeek(new Date()), weekOffset * 7), [weekOffset]);
-  const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
+  const weekStart = addIsoDays(currentWeekStart(), weekOffset * 7);
+  const days = useMemo(() => weekDates(weekStart), [weekStart]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError("");
-    const from = weekStart.toISOString();
-    const to = addDays(weekStart, 7).toISOString();
+    const { fromIso, toIso } = coverageQueryWindow(weekStart);
     store
-      .listShifts(from, to)
+      .listShifts(fromIso, toIso)
       .then((all) => {
         if (cancelled) return;
         // My shifts plus open shifts I could pick up.
         setShifts(
           all.filter(
-            (s) => s.status === "published" && (s.staffId === session.userId || s.staffId === null),
+            (s) => s.status === "published" &&
+              (s.staffId === session.userId || s.staffId === null) &&
+              days.some((date) => shiftTouchesDate(s.startsAt, s.endsAt, date)),
           ),
         );
         setLoading(false);
@@ -950,7 +990,7 @@ function MyScheduleTab({
     return () => {
       cancelled = true;
     };
-  }, [store, weekStart, session.userId]);
+  }, [store, weekStart, days, session.userId]);
 
   // Read-only recurring patterns for this staff member.
   const [patterns, setPatterns] = useState<HrStaffingPattern[]>([]);
@@ -975,7 +1015,7 @@ function MyScheduleTab({
         <div>
           <h2>My Schedule</h2>
           <p className="hub-sub">
-            Week of {fmtDate(weekStart.toISOString())} — your shifts and open shifts.
+            Week of {fmtDate(weekStart)} — your shifts and open shifts.
           </p>
         </div>
         <div className="hub-row">
@@ -994,24 +1034,23 @@ function MyScheduleTab({
       ) : shifts.length === 0 ? (
         <Empty title="No shifts this week" text="Nothing scheduled for you this week." mark="quiet" />
       ) : (
-        days.map((day) => {
-          const stamp = dayStamp(day);
-          const dayShifts = shifts.filter((s) => s.startsAt.slice(0, 10) === stamp);
+        days.map((stamp) => {
+          const dayShifts = shifts.filter((s) => shiftTouchesDate(s.startsAt, s.endsAt, stamp));
           if (!dayShifts.length) return null;
           return (
             <div className="hub-day-group" key={stamp}>
-              <h3>{day.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" })}</h3>
+              <h3>{dayHeading(stamp)}</h3>
               <ul className="hub-list">
                 {dayShifts.map((s) => (
                   <li className="hub-list-item" key={s.id}>
                     <div className="hub-item-main">
                       <span className="hub-item-title">
-                        {fmtTime(s.startsAt)} – {fmtTime(s.endsAt)} · {s.title}
+                        {shiftTimeOnDate(s.startsAt, s.endsAt, stamp)} · {s.title}
                       </span>
                       <span className="hub-item-sub">
                         {siteName(sites, s.siteId)}
                         {s.staffId === null ? " · Open shift" : ""}
-                        {s.notes ? ` · ${s.notes}` : ""}
+                        {s.notes ? ` · ${shiftNotesForDisplay(s.notes)}` : ""}
                       </span>
                     </div>
                     {s.staffId === null && <span className={statusClass("open")}>Open</span>}
@@ -1770,7 +1809,6 @@ function MyTimecardTab({
         if (p.length && !periodId) setPeriodId(p[0].id);
       })
       .catch(() => setPeriods([]));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store]);
 
   const period = periods.find((p) => p.id === periodId);
@@ -2009,51 +2047,33 @@ function MyTimecardTab({
           {approval?.note && <p className="hub-sub">Manager note: {approval.note}</p>}
         </>
       )}
+      {isKioskStoreAvailable(store) && (
+        <MissedPunchReportForm session={session} store={store} onChanged={onChanged} />
+      )}
     </section>
   );
 }
 
 /* ------------------------------ My Compliance ----------------------------- */
 
-function MyComplianceTab({ session, store }: { session: SessionUser; store: HrStore }) {
-  const [requirements, setRequirements] = useState<HrReadinessRequirement[]>([]);
-  const [evidence, setEvidence] = useState<ComplianceEvidence | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    Promise.all([store.listReadinessRequirements(), store.getComplianceEvidence(session.userId)])
-      .then(([reqs, ev]) => {
-        if (cancelled) return;
-        setRequirements(reqs);
-        setEvidence(ev);
-        setLoading(false);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setError(errMessage(err, "Could not load your compliance status."));
-        setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [store, session.userId]);
-
-  const items: ReadinessResult[] = useMemo(
-    () =>
-      evidence
-        ? rollupCompliance(
-            session.userId,
-            session.roleKey,
-            requirements,
-            evidence,
-            new Date().toISOString(),
-          )
-        : [],
-    [requirements, evidence, session.userId, session.roleKey],
-  );
+export function MyComplianceTab({
+  session,
+  store,
+  readinessDeps,
+}: {
+  session: SessionUser;
+  store: HrStore;
+  /** Test seam: inject the readiness store/API. */
+  readinessDeps?: { store?: ReadinessStore; api?: ReadinessApi | null };
+}) {
+  // HR P0 (H-17/H-19): the self-view reads the ONE readiness engine — the
+  // same records, the same verdict HR sees on the Staff list and Team
+  // Compliance — instead of its own roll-up.
+  const own = useOwnReadiness(session, readinessDeps ?? { store });
+  const loading = own.loading && !own.readiness;
+  const error = own.error;
+  const items: ReadinessResult[] = own.readiness?.requirements ?? [];
+  const evidence = own.readiness;
   const attention = items.filter(
     (i) => i.status === "missing_or_expired" || i.status === "due_soon",
   );
@@ -2066,10 +2086,16 @@ function MyComplianceTab({ session, store }: { session: SessionUser; store: HrSt
         within {DUE_SOON_DAYS} days are flagged.
       </p>
       {error && <div className="hub-error" role="alert">{error}</div>}
+      {!loading && evidence && (
+        <div className="readiness-self" aria-label="My readiness">
+          <span className="readiness-self-label">Ready to work:</span>{" "}
+          <ReadinessVerdictBlock readiness={evidence} />
+        </div>
+      )}
       {loading || !evidence ? (
-        <p>Loading…</p>
+        error ? null : <p>Loading…</p>
       ) : items.length === 0 ? (
-        <Empty title="No requirements assigned" text="Readiness is not assessed. No readiness requirements are assigned to your role; New Hire Binder completion is separate." mark="quiet" />
+        <Empty title="No requirements assigned" text="No readiness requirements are assigned to your role. Your readiness verdict above also reads your New Hire Binder." mark="quiet" />
       ) : (
         <>
           {attention.length > 0 && (
@@ -2368,6 +2394,103 @@ function EditorDialog(props: {
 
 /* -------------------------------- Time Off -------------------------------- */
 
+/**
+ * H-04: one employee's leave ledger as history, newest first. Every entry
+ * stays visible — a reversed entry shows the reversal that undid it (actor,
+ * time, reason), a reversal shows the original it undoes, and only an
+ * entry that is neither offers "Reverse".
+ */
+export function LeaveLedgerHistory({
+  rows,
+  staffList,
+  reverseId,
+  reverseReason,
+  busy,
+  onStartReverse,
+  onReasonChange,
+  onConfirmReverse,
+  onCancelReverse,
+}: {
+  rows: LedgerHistoryRow[];
+  staffList: HubStaffEntry[];
+  reverseId: string | null;
+  reverseReason: string;
+  busy: boolean;
+  onStartReverse: (entryId: string) => void;
+  onReasonChange: (reason: string) => void;
+  onConfirmReverse: (entry: HrAccrualLedgerEntry) => void;
+  onCancelReverse: () => void;
+}) {
+  if (rows.length === 0) return <p className="hub-sub">No ledger entries yet.</p>;
+  const actorName = (id: string | null | undefined) => (id ? staffName(staffList, id) : "System");
+  return (
+    <ul className="hub-list" aria-label="Ledger history">
+      {rows.map((row) => {
+        const e = row.entry;
+        const signed = `${row.net > 0 ? "+" : ""}${row.net}h`;
+        return (
+          <li className="hub-list-item" key={e.id}>
+            <div className="hub-item-main">
+              <span className="hub-item-title">
+                {LEAVE_TYPE_LABELS[e.leaveType]} · {signed}
+                {row.reverses ? " · Reversal" : ""}
+                {row.reversedBy ? " · Reversed" : ""}
+              </span>
+              <span className="hub-item-sub">
+                {fmtDate(e.periodStart)} · posted {fmtDateTime(e.createdAt)} by {actorName(e.createdBy)}
+                {e.note ? ` · ${e.note}` : ""}
+              </span>
+              {row.reverses && (
+                <span className="hub-item-sub">
+                  Reverses the entry posted {fmtDateTime(row.reverses.createdAt)}
+                  {row.reverses.note ? ` (${row.reverses.note})` : ""}
+                </span>
+              )}
+              {row.reversedBy && (
+                <span className="hub-item-sub">
+                  Reversed {fmtDateTime(row.reversedBy.createdAt)} by{" "}
+                  {actorName(row.reversedBy.createdBy)}
+                  {row.reversedBy.note ? ` · ${row.reversedBy.note}` : ""}
+                </span>
+              )}
+              <span className="hub-item-sub">Balance after: {row.runningBalance}h</span>
+              {reverseId === e.id && (
+                <div className="hub-inline-form" style={{ marginTop: 8 }}>
+                  <label>
+                    Why is this entry being reversed? (required)
+                    <input
+                      value={reverseReason}
+                      onChange={(ev) => onReasonChange(ev.target.value)}
+                      placeholder="e.g. Test adjustment posted by mistake"
+                    />
+                  </label>
+                  <div className="hub-form-actions">
+                    <button
+                      className="hub-btn primary"
+                      disabled={busy}
+                      onClick={() => onConfirmReverse(e)}
+                    >
+                      Post reversal
+                    </button>
+                    <button className="hub-btn" onClick={onCancelReverse}>
+                      Keep entry
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+            {!row.reverses && !row.reversedBy && reverseId !== e.id && (
+              <button className="hub-btn" onClick={() => onStartReverse(e.id)}>
+                Reverse
+              </button>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function TimeOffTab({
   session,
   store,
@@ -2421,6 +2544,14 @@ function TimeOffTab({
   const [adjType, setAdjType] = useState<LeaveType>("pto");
   const [adjHours, setAdjHours] = useState("");
   const [adjReason, setAdjReason] = useState("");
+  // H-04: one key per filled-in adjustment form — a retried or repeated
+  // submission reuses it and is refused as a duplicate; a fresh key is
+  // minted only after a successful post.
+  const [adjSubmissionKey, setAdjSubmissionKey] = useState(newSubmissionKey);
+  // The chosen employee's ledger (history + reversals).
+  const [adjLedger, setAdjLedger] = useState<HrAccrualLedgerEntry[]>([]);
+  const [reverseId, setReverseId] = useState<string | null>(null);
+  const [reverseReason, setReverseReason] = useState("");
 
   const canSeeTeam = canApprove || canViewTeam;
   const today = centralTodayIso();
@@ -2448,6 +2579,23 @@ function TimeOffTab({
   };
 
   useEffect(load, [store, session.userId, canSeeTeam]);
+
+  const loadAdjLedger = (staffId: string) => {
+    if (!canAdjust || !staffId) {
+      setAdjLedger([]);
+      return;
+    }
+    store
+      .listLedgerEntries(staffId)
+      .then(setAdjLedger)
+      .catch(() => setAdjLedger([]));
+  };
+
+  useEffect(() => {
+    setReverseId(null);
+    setReverseReason("");
+    loadAdjLedger(adjStaffId);
+  }, [store, adjStaffId, canAdjust]);
 
   /* ------------------------------ form math ------------------------------ */
   const datesValid = startsOn !== "" && endsOn !== "" && endsOn >= startsOn;
@@ -2679,19 +2827,49 @@ function TimeOffTab({
         leaveType: adjType,
         adjustment: hours,
         note: adjReason.trim(),
+        submissionKey: adjSubmissionKey,
       });
       setNotice(
         `Adjustment posted: ${hours > 0 ? "+" : ""}${hours}h of ${LEAVE_TYPE_LABELS[adjType]} for ${staffName(staffList, adjStaffId)}.`,
       );
       setAdjHours("");
       setAdjReason("");
+      setAdjSubmissionKey(newSubmissionKey());
       load();
+      loadAdjLedger(adjStaffId);
     } catch (err) {
       setError(errMessage(err, "Could not post the adjustment."));
     } finally {
       setBusy(false);
     }
   };
+
+  const reverseEntry = async (entry: HrAccrualLedgerEntry) => {
+    if (!reverseReason.trim()) {
+      setError("Say why this entry is being reversed — the reason is recorded on the ledger.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await store.reverseLedgerEntry(entry.id, reverseReason.trim());
+      setNotice(
+        `Entry reversed for ${staffName(staffList, entry.staffId)}. The original stays in the history, linked to its reversal.`,
+      );
+      setReverseId(null);
+      setReverseReason("");
+      load();
+      loadAdjLedger(entry.staffId);
+      onChanged();
+    } catch (err) {
+      setError(errMessage(err, "Could not reverse the entry."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const adjHistory = ledgerHistory(adjLedger).slice().reverse();
 
   /* ------------------------------ who's out ------------------------------ */
   const horizon = addDaysIso(centralTodayIso(), 30);
@@ -2989,6 +3167,34 @@ function TimeOffTab({
               <Check size={16} /> Post adjustment
             </button>
           </div>
+          {adjStaffId && (
+            <>
+              <h4 style={{ marginTop: 16 }}>
+                Ledger history — {staffName(staffList, adjStaffId)}
+              </h4>
+              <p className="hub-sub">
+                Entries are never edited or deleted. To correct a mistake, reverse the entry —
+                the reversal is linked to it and the balance is recomputed from every entry.
+              </p>
+              <LeaveLedgerHistory
+                rows={adjHistory}
+                staffList={staffList}
+                reverseId={reverseId}
+                reverseReason={reverseReason}
+                busy={busy}
+                onStartReverse={(id) => {
+                  setReverseId(id);
+                  setReverseReason("");
+                }}
+                onReasonChange={setReverseReason}
+                onConfirmReverse={reverseEntry}
+                onCancelReverse={() => {
+                  setReverseId(null);
+                  setReverseReason("");
+                }}
+              />
+            </>
+          )}
         </div>
       )}
 
@@ -3151,17 +3357,30 @@ function TeamScheduleTab({
   // not training-cleared yet.
   const assignee = staffList.find((s) => s.userId === form.staffId);
   const clearanceWarning = useAssigneeClearanceWarning(api, assignee?.userId ?? null, assignee?.roleKey ?? null);
+  // HR P0 (H-17): the scheduling gate — every assignable staff member's
+  // ONE readiness verdict, so an unready staff member is visibly flagged
+  // in the picker and beside it (flag, never block). Loaded only while
+  // the form is open.
+  const assigneeReadiness = useStaffReadiness(
+    showForm ? session : null,
+    assignableStaff.map((s) => ({ userId: s.userId, roleKey: s.roleKey })),
+    { store },
+  );
 
-  const weekStart = useMemo(() => addDays(startOfWeek(new Date()), weekOffset * 7), [weekOffset]);
-  const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
+  const weekStart = addIsoDays(currentWeekStart(), weekOffset * 7);
+  const days = useMemo(() => weekDates(weekStart), [weekStart]);
+  const recurringWeekStart = useMemo(() => new Date(`${weekStart}T12:00:00`), [weekStart]);
 
   const load = () => {
     setLoading(true);
     setError("");
+    const { fromIso, toIso } = coverageQueryWindow(weekStart);
     store
-      .listShifts(weekStart.toISOString(), addDays(weekStart, 7).toISOString(), siteFilter || undefined)
-      .then((s) => {
-        setShifts(s);
+      .listShifts(fromIso, toIso, siteFilter || undefined)
+      .then((rows) => {
+        setShifts(rows.filter((shift) =>
+          shift.status !== "cancelled" && days.some((date) => shiftTouchesDate(shift.startsAt, shift.endsAt, date)),
+        ));
         setLoading(false);
       })
       .catch((err) => {
@@ -3170,7 +3389,7 @@ function TeamScheduleTab({
       });
   };
 
-  useEffect(load, [store, weekStart, siteFilter]);
+  useEffect(load, [store, weekStart, days, siteFilter]);
 
   // Recurring coverage comes from staffing patterns, shown alongside the
   // dated one-off shifts.
@@ -3191,7 +3410,7 @@ function TeamScheduleTab({
 
   const openCreate = () => {
     setEditing(null);
-    setForm({ title: "Shift", siteId: siteFilter, staffId: "", date: dayStamp(weekStart), start: "08:00", end: "16:00", notes: "", status: "published" });
+    setForm({ title: "Shift", siteId: siteFilter, staffId: "", date: weekStart, start: "08:00", end: "16:00", notes: "", status: "published" });
     setShowForm(true);
   };
 
@@ -3202,7 +3421,7 @@ function TeamScheduleTab({
       siteId: s.siteId ?? "",
       staffId: s.staffId ?? "",
       ...shiftFormFromSpan(s.startsAt, s.endsAt),
-      notes: s.notes ?? "",
+      notes: shiftNotesForDisplay(s.notes) ?? "",
       status: s.status,
     });
     setShowForm(true);
@@ -3273,7 +3492,7 @@ function TeamScheduleTab({
       <div className="hub-row">
         <div>
           <h2>Team Schedule</h2>
-          <p className="hub-sub">Week of {fmtDate(weekStart.toISOString())}. Create, assign, and publish shifts — including open shifts.</p>
+          <p className="hub-sub">Week of {fmtDate(weekStart)}. Create, assign, and publish shifts — including open shifts.</p>
         </div>
         <button className="hub-btn primary" onClick={openCreate}>
           <Plus size={18} /> Add shift
@@ -3307,7 +3526,7 @@ function TeamScheduleTab({
         The recurring plan (from staffing patterns) next to the one-off shifts
         below. Dated shifts remain the source of truth for actual coverage.
       </p>
-      <RecurringCoverageStrip patterns={patterns} staffList={staffList} weekStart={weekStart} />
+      <RecurringCoverageStrip patterns={patterns} staffList={staffList} weekStart={recurringWeekStart} />
       {showForm && (
         <div className="hub-inline-form" style={{ marginBottom: 20 }}>
           <h3>{editing ? "Edit shift" : "Add shift"}</h3>
@@ -3323,7 +3542,13 @@ function TeamScheduleTab({
                 onChange={(next) => setForm({ ...form, staffId: next })}
                 options={[
                   { value: "", label: "Open shift (unassigned)" },
-                  ...assignableStaff.map((s) => ({ value: s.userId, label: s.fullName })),
+                  ...assignableStaff.map((s) => ({
+                    value: s.userId,
+                    label:
+                      assigneeReadiness.byStaff.get(s.userId)?.verdict === "not_ready"
+                        ? `${s.fullName} — ${READINESS_VERDICT_LABELS.not_ready}`
+                        : s.fullName,
+                  })),
                 ]}
               />
             </label>
@@ -3332,6 +3557,13 @@ function TeamScheduleTab({
                 {clearanceWarning}
               </p>
             )}
+            <AssigneeReadinessFlag
+              staffId={assignee?.userId ?? null}
+              roleKey={assignee?.roleKey ?? null}
+              className="hub-clearance-warning readiness-flag"
+              session={session}
+              deps={{ store }}
+            />
             <label>
               Site
               <AppSelect
@@ -3385,23 +3617,22 @@ function TeamScheduleTab({
       ) : shifts.length === 0 ? (
         <Empty title="No shifts this week" text="Add the first shift to get the week scheduled." mark="quiet" />
       ) : (
-        days.map((day) => {
-          const stamp = dayStamp(day);
-          const dayShifts = shifts.filter((s) => s.startsAt.slice(0, 10) === stamp);
+        days.map((stamp) => {
+          const dayShifts = shifts.filter((s) => shiftTouchesDate(s.startsAt, s.endsAt, stamp));
           if (!dayShifts.length) return null;
           return (
             <div className="hub-day-group" key={stamp}>
-              <h3>{day.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" })}</h3>
+              <h3>{dayHeading(stamp)}</h3>
               <ul className="hub-list">
                 {dayShifts.map((s) => (
                   <li className="hub-list-item" key={s.id}>
                     <div className="hub-item-main">
                       <span className="hub-item-title">
-                        {fmtTime(s.startsAt)} – {fmtTime(s.endsAt)} · {s.title}
+                        {shiftTimeOnDate(s.startsAt, s.endsAt, stamp)} · {s.title}
                       </span>
                       <span className="hub-item-sub">
                         {staffName(staffList, s.staffId)} · {siteName(sites, s.siteId)}
-                        {s.notes ? ` · ${s.notes}` : ""}
+                        {s.notes ? ` · ${shiftNotesForDisplay(s.notes)}` : ""}
                       </span>
                     </div>
                     <div className="hub-row">
@@ -3723,6 +3954,8 @@ function TimecardsTab({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
+  // Bumped after a manager adds or edits a punch, to reload the card.
+  const [reloadKey, setReloadKey] = useState(0);
   const overtimeRules = useOvertimeRules(store);
   const { weekStartsOn } = useOvertimeLines(session);
 
@@ -3734,7 +3967,6 @@ function TimecardsTab({
         if (p.length && !periodId) setPeriodId(p[0].id);
       })
       .catch(() => setPeriods([]));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store]);
 
   // Wave 7T-3 (batch 187): default to the viewer's OWN timecard, never
@@ -3744,7 +3976,6 @@ function TimecardsTab({
     if (!staffList.length) return;
     if (staffId && staffList.some((s) => s.userId === staffId)) return;
     setStaffId(defaultTimecardStaffId(session, staffList));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [staffList]);
 
   const period = periods.find((p) => p.id === periodId);
@@ -3777,7 +4008,7 @@ function TimecardsTab({
     return () => {
       cancelled = true;
     };
-  }, [store, period, staffId, weekStartsOn]);
+  }, [store, period, staffId, weekStartsOn, reloadKey]);
 
   const punches = useMemo(
     () => (period ? punchesInPayPeriod(windowPunches, period, { weekStartsOn }) : []),
@@ -3931,6 +4162,27 @@ function TimecardsTab({
               </div>
             </>
           )}
+          {staffId && (
+            <ManagerPunchPanel
+              store={store}
+              staffId={staffId}
+              staffLabel={staffName(staffList, staffId)}
+              punches={punches}
+              readOnlyReason={
+                isOwn
+                  ? "Someone else must change your own time."
+                  : period.status !== "open"
+                    ? "This pay period is closed. Reopen it under Payroll to change punches."
+                    : returnsApproved
+                      ? "This timecard is approved. Return it for changes to change punches."
+                      : null
+              }
+              onSaved={() => {
+                setReloadKey((k) => k + 1);
+                onChanged();
+              }}
+            />
+          )}
           {pendingCorrections.length > 0 && (
             <>
               <h3>Pending punch corrections ({pendingCorrections.length})</h3>
@@ -4002,69 +4254,68 @@ function TimecardsTab({
 
 /* ----------------------------- Team Compliance ---------------------------- */
 
-function TeamComplianceTab({
+export function TeamComplianceTab({
   session,
   store,
   staffList,
   canManage,
+  readinessDeps,
 }: {
   session: SessionUser;
   store: HrStore;
   staffList: HubStaffEntry[];
   canManage: boolean;
+  /** Test seam: inject the readiness store/API. */
+  readinessDeps?: { store?: ReadinessStore; api?: ReadinessApi | null };
 }) {
   const [requirements, setRequirements] = useState<HrReadinessRequirement[]>([]);
-  const [evidenceByStaff, setEvidenceByStaff] = useState<Record<string, ComplianceEvidence>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [showReqForm, setShowReqForm] = useState(false);
   const [draft, setDraft] = useState<RequirementDraft>(emptyRequirementDraft);
   const patchDraft = (patch: Partial<RequirementDraft>) => setDraft((prev) => ({ ...prev, ...patch }));
   const [busy, setBusy] = useState(false);
+  const revision = useReadinessRevision();
 
+  // The requirement columns (and the editor's picker).
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError("");
-    (async () => {
-      try {
-        const reqs = await store.listReadinessRequirements();
-        const entries = await Promise.all(
-          staffList.map(async (s) => {
-            const ev = await store.getComplianceEvidence(s.userId).catch(
-              (): ComplianceEvidence => ({ certs: [], trainings: [], delegations: [], docAcks: [] }),
-            );
-            return [s.userId, ev] as const;
-          }),
-        );
+    store
+      .listReadinessRequirements()
+      .then((reqs) => {
         if (cancelled) return;
         setRequirements(reqs);
-        setEvidenceByStaff(Object.fromEntries(entries));
         setLoading(false);
-      } catch (err) {
+      })
+      .catch((err) => {
         if (cancelled) return;
         setError(errMessage(err, "Could not load team compliance."));
         setLoading(false);
-      }
-    })();
+      });
     return () => {
       cancelled = true;
     };
-  }, [store, staffList]);
+  }, [store, revision]);
+
+  // HR P0 (H-17/H-18): every cell and the verdict column come from the
+  // ONE readiness engine, so this matrix, the Staff list, My Compliance
+  // and the Overview can never disagree — and an HR verification
+  // re-derives the row in place.
+  const readiness = useStaffReadiness(
+    session,
+    staffList.map((s) => ({ userId: s.userId, roleKey: s.roleKey })),
+    readinessDeps ?? { store },
+  );
 
   const rows = useMemo(
     () =>
       staffList.map((s) => ({
         staff: s,
-        items: rollupCompliance(
-          s.userId,
-          s.roleKey,
-          requirements,
-          evidenceByStaff[s.userId] ?? { certs: [], trainings: [], delegations: [], docAcks: [] },
-          new Date().toISOString(),
-        ),
+        items: readiness.byStaff.get(s.userId)?.requirements ?? [],
       })),
-    [staffList, requirements, evidenceByStaff],
+    [staffList, readiness.byStaff],
   );
 
   const attentionCount = rows.filter((r) =>
@@ -4093,7 +4344,9 @@ function TeamComplianceTab({
     }
   };
 
-  void session;
+  const notReadyCount = staffList.filter(
+    (s) => readiness.byStaff.get(s.userId)?.verdict === "not_ready",
+  ).length;
 
   return (
     <section className="hub-card" aria-label="Team compliance">
@@ -4105,6 +4358,9 @@ function TeamComplianceTab({
             acknowledgments per staff member.
             {attentionCount > 0 && (
               <> <strong>{attentionCount}</strong> staff member{attentionCount === 1 ? "" : "s"} need{attentionCount === 1 ? "s" : ""} attention.</>
+            )}
+            {readiness.byStaff.size > 0 && (
+              <> <strong>{notReadyCount}</strong> of {staffList.length} NOT READY to work.</>
             )}
           </p>
         </div>
@@ -4207,7 +4463,7 @@ function TeamComplianceTab({
       )}
       {loading ? (
         <p>Loading team compliance…</p>
-      ) : requirements.length === 0 ? (
+      ) : requirements.length === 0 && staffList.length === 0 ? (
         <Empty title="No readiness requirements" text="Add the first requirement to start tracking the team." mark="quiet" />
       ) : (
         <div className="hub-table-scroll is-matrix" tabIndex={0} role="region" aria-label="Team readiness by requirement">
@@ -4215,6 +4471,7 @@ function TeamComplianceTab({
             <thead>
               <tr>
                 <th>Staff</th>
+                <th>Readiness</th>
                 {requirements.map((r) => (
                   <th key={r.id} title={r.label}>
                     {r.label.length > 18 ? `${r.label.slice(0, 18)}…` : r.label}
@@ -4224,8 +4481,11 @@ function TeamComplianceTab({
             </thead>
             <tbody>
               {rows.map(({ staff, items }) => (
-                <tr key={staff.userId}>
+                <tr key={staff.userId} data-staff-id={staff.userId}>
                   <td><strong>{staff.fullName}</strong></td>
+                  <td className="readiness-cell">
+                    <StaffReadinessCell state={readiness} staffId={staff.userId} />
+                  </td>
                   {requirements.map((r) => {
                     const item = items.find((i) => i.requirement.id === r.id);
                     return (
@@ -4984,7 +5244,6 @@ export default function EmployeeHubPage({
   useEffect(() => {
     if (focusTab) onFocusHandled?.();
     // Mount-only: the focus intent is consumed once, on arrival.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const staffList: HubStaffEntry[] = useMemo(
     () =>

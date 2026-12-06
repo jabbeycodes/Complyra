@@ -60,10 +60,11 @@ function row(partial: Partial<NotificationRow>): NotificationRow {
 }
 
 test("all notification types are known contract types", () => {
-  assert.equal(NOTIFICATION_TYPES.length, 62);
+  assert.equal(NOTIFICATION_TYPES.length, 68);
   for (const t of NOTIFICATION_TYPES) {
     assert.ok(isNotificationType(t), t);
   }
+  assert.equal(metaForType("password_reset").label, "Password reset");
   assert.ok(!isNotificationType("invoice.paid"));
   assert.ok(!isNotificationType(""));
 });
@@ -502,6 +503,15 @@ test("a missing Shift note opens that person's notes", async () => {
 test("expiring medication-order notifications open the orders worklist", async () => {
   const { notificationPage } = await import("./notify");
   assert.equal(notificationPage("/medication-orders"), "Medication orders");
+});
+
+test("candidate submissions reach HR's bell and open Employee Hub", async () => {
+  const { notificationPage } = await import("./notify");
+  assert.ok(NOTIFICATION_TYPES.includes("candidate.submitted"));
+  assert.ok(isNotificationType("candidate.submitted"));
+  assert.equal(metaForType("candidate.submitted").label, "Candidate application received");
+  assert.equal(metaForType("candidate.submitted").status, "pending");
+  assert.equal(notificationPage("/hub/candidates"), "Employee Hub");
 });
 
 test("open-shift notifications open the Employee Hub", async () => {

@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { EmployeeHubShell, defaultTimecardStaffId, describeOvertimeRules, hubRowActionScope, hubSchedulingFormScope, rowActionAllowed, swapClaimable, type HubStaffEntry, type HubSite } from "./EmployeeHubPage";
+import { EmployeeHubShell, LeaveLedgerHistory, defaultTimecardStaffId, describeOvertimeRules, hubRowActionScope, hubSchedulingFormScope, rowActionAllowed, swapClaimable, type HubStaffEntry, type HubSite } from "./EmployeeHubPage";
 import type { HrStore } from "../../data/hrStore";
 import {
   DEFAULT_BINDER_TEMPLATE,
@@ -34,6 +34,7 @@ import type {
 import {
   computePatternWeeklyHours,
   currentLeaveBalance,
+  ledgerHistory,
   timeOffRequestHours,
   validateAccrualPolicy,
   validateShiftSwap,
@@ -298,6 +299,8 @@ function makeStubStore(): HrStore {
       return { ...p, status: "open" };
     },
     approvePunchAsIs: async () => { throw new Error("not used"); },
+    addPunchForStaff: async () => { throw new Error("not used"); },
+    editPunch: async () => { throw new Error("not used"); },
     getTimecardApproval: async () => null as HrTimecardApproval | null,
     submitTimecard: async (periodId) => ({ id: "a1", agencyId: "agency-1", payPeriodId: periodId, staffId: "user-alex", status: "submitted", submittedAt: new Date().toISOString(), decidedBy: null, decidedAt: null, note: null }),
     decideTimecard: async (periodId, staffId, status) => ({ id: "a1", agencyId: "agency-1", payPeriodId: periodId, staffId, status, submittedAt: new Date().toISOString(), decidedBy: "user-pat", decidedAt: new Date().toISOString(), note: null }),
@@ -419,6 +422,9 @@ function makeStubStore(): HrStore {
       note: input.note ?? null,
       createdAt: new Date().toISOString(),
     }),
+    reverseLedgerEntry: async () => {
+      throw new Error("not used in this test");
+    },
     listShiftSwaps: async () => [],
     createShiftSwap: async (input) => ({
       id: "swap-new",
@@ -629,6 +635,14 @@ function makeStubStore(): HrStore {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     }),
+    peekBinder: async (staffId) => ({
+      id: `binder-${staffId}`,
+      agencyId: "agency-1",
+      staffId,
+      sections: DEFAULT_BINDER_TEMPLATE.sections,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    }),
     listBinders: async () => [],
     listBinderDocuments: async () => [],
     uploadBinderDocument: async () => {
@@ -641,6 +655,7 @@ function makeStubStore(): HrStore {
       throw new Error("not used in this test");
     },
     getBinderDocumentFileUrl: async () => null,
+    getBinderDocumentFile: async () => null,
     getEmergencyContact: async () => null,
     saveEmergencyContact: async (staffId, input) => ({
       id: "emergency-1",
@@ -1267,7 +1282,7 @@ describe("phase-2 domain adapters", () => {
     );
   });
 
-  it("computes the current leave balance from the latest ledger entry", () => {
+  it("computes the current leave balance from the full entry chain", () => {
     const entries = [
       { id: "le-1", agencyId: "agency-1", staffId: "user-alex", payPeriodId: null as string | null, periodStart: "2026-08-01", leaveType: "pto" as const, accrued: 6.16, used: 0, adjustment: 0, balance: 6.16, note: null as string | null, createdAt: "2026-08-01T00:00:00.000Z" },
       { id: "le-2", agencyId: "agency-1", staffId: "user-alex", payPeriodId: null as string | null, periodStart: "2026-09-01", leaveType: "pto" as const, accrued: 6.16, used: 8, adjustment: 0, balance: 4.32, note: null as string | null, createdAt: "2026-09-01T00:00:00.000Z" },
@@ -1275,6 +1290,41 @@ describe("phase-2 domain adapters", () => {
     assert.equal(currentLeaveBalance(entries, "pto"), 4.32);
     assert.equal(currentLeaveBalance(entries, "sick"), 0, "other leave type");
     assert.equal(currentLeaveBalance([], "pto"), 0, "no entries");
+  });
+
+  it("H-04: the ledger history keeps a reversed entry, linked to its reversal, with no second Reverse", () => {
+    const base = { agencyId: "agency-1", staffId: "user-alex", payPeriodId: null as string | null, periodStart: "2026-09-01", leaveType: "pto" as const, accrued: 0, used: 0, adjustment: 0, balance: 0 };
+    const entries = [
+      { ...base, id: "le-open", accrued: 80, note: "Opening balance", createdAt: "2026-09-01T00:00:00.000Z", createdBy: null },
+      { ...base, id: "le-mistake", adjustment: 1, note: "test adjustment", createdAt: "2026-09-02T00:00:00.000Z", createdBy: "user-pat" },
+      { ...base, id: "le-rev", adjustment: -1, note: "Posted by mistake", reversesEntryId: "le-mistake", createdAt: "2026-09-03T00:00:00.000Z", createdBy: "user-pat" },
+    ];
+    const rows = ledgerHistory(entries).slice().reverse();
+    const html = renderToStaticMarkup(
+      <LeaveLedgerHistory
+        rows={rows}
+        staffList={staffList}
+        reverseId={null}
+        reverseReason=""
+        busy={false}
+        onStartReverse={() => {}}
+        onReasonChange={() => {}}
+        onConfirmReverse={() => {}}
+        onCancelReverse={() => {}}
+      />,
+    );
+    assert.ok(html.includes("test adjustment"), "the original stays visible");
+    assert.ok(html.includes(" · Reversed"), "the original is marked reversed");
+    assert.ok(html.includes(" · Reversal"), "the reversal is marked");
+    assert.ok(html.includes("Posted by mistake"), "the reason is shown");
+    assert.ok(html.includes("Reverses the entry posted"), "the reversal links its original");
+    assert.ok(html.includes("by System"), "system rows have no named actor");
+    assert.equal(html.split(">Reverse<").length - 1, 1, "only the untouched opening entry can still be reversed");
+    assert.ok(html.indexOf("Balance after: 80h") < html.indexOf("Balance after: 81h"), "newest first, chain balance back to 80h");
+    const empty = renderToStaticMarkup(
+      <LeaveLedgerHistory rows={[]} staffList={staffList} reverseId={null} reverseReason="" busy={false} onStartReverse={() => {}} onReasonChange={() => {}} onConfirmReverse={() => {}} onCancelReverse={() => {}} />,
+    );
+    assert.ok(empty.includes("No ledger entries yet."));
   });
 
   it("computes requested hours as inclusive days x hours per day", () => {
