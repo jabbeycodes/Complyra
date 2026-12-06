@@ -7270,6 +7270,36 @@ body.nav-open {
   gap: 10px;
   flex-wrap: wrap;
 }
+.onetime-secret {
+  max-width: 100%;
+  min-width: 0;
+}
+.onetime-secret-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* One-time account links: the full token must be visible. A 64-char hex
+   token has no break opportunities, so without this it overflows and is
+   clipped (e.g. by .modal-body's overflow-x: hidden). Wrap, never clip. */
+.onetime-link {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.875em;
+  line-height: 1.45;
+}
+.onetime-secret > .onetime-link {
+  flex: 1 1 100%;
+}
+.onetime-link-field {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+}
 .onetime-secret-mask {
   letter-spacing: 2px;
   color: var(--muted);

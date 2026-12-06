@@ -7,6 +7,7 @@ import { centralTodayIso } from "../data/menuRecords";
 import { normalizeUsername, USERNAME_PATTERN } from "../data/types";
 import { activationUrl, provisionEmployee, type ActivationInvitation } from "./candidates/activation";
 import "./candidates/candidateIntake.css";
+import OneTimeLink from "../components/OneTimeLink";
 
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const toMinutes = (value: string) => {
@@ -23,7 +24,7 @@ export function InviteCreatedView({ link, emailSent, emailRequested, username, a
       ? "Email delivery could not be confirmed. Share the activation link directly."
       : "Share this activation link securely. It expires in three days."}</p>
     <p>Provider code <strong>{agencyCode}</strong> · Username <strong>{username}</strong></p>
-    <label>Activation link <input readOnly value={link} onFocus={(event) => event.target.select()} /></label>
+    <div className="onetime-link-field"><span>Activation link</span> <OneTimeLink href={link} label="Activation link" /></div>
     <button type="button" className="button" onClick={async () => {
       try {
         await navigator.clipboard.writeText(link);

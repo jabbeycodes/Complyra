@@ -41,7 +41,7 @@ export default function ResetPasswordControl({
       {link ? (
         <div className="form-help">
           Share this one-time link with {name}. It expires in one hour.
-          <OneTimeSecret value={link} hiddenLabel="Link hidden" onDone={() => setLink("")} />
+          <OneTimeSecret value={link} hiddenLabel="Link hidden" kind="link" onDone={() => setLink("")} />
         </div>
       ) : canReset && (confirming ? (
         <div>

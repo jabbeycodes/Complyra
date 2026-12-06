@@ -2,6 +2,7 @@ import InviteMemberForm, { InviteCreatedView, type CreatedInvitation } from "../
 import { CertificateForm } from "../certificates/CertificateManager";
 import EmployeeOnboardingPanel, { onboardingLabels, type OnboardingSummary } from "./EmployeeOnboardingPanel";
 import { activationUrl } from "./activation";
+import OneTimeLink from "../../components/OneTimeLink";
 import { useEffect, useMemo, useState } from "react";
 import { createSupabaseBrowserClient, isSupabaseConfigured } from "../../data";
 import { downloadBlob } from "../../data/openFile";
@@ -257,7 +258,7 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
         </form>
       </details>
       {shareLink && <div>
-        <label>Private application link <input value={shareLink} readOnly onFocus={(event) => event.target.select()} /></label>
+        <div className="onetime-link-field"><span>Private application link</span> <OneTimeLink href={shareLink} label="Private application link" /></div>
         <button onClick={async () => {
           try {
             await navigator.clipboard.writeText(shareLink);
