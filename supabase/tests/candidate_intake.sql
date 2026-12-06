@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(49);
+select plan(69);
 
 insert into agencies (id, name, agency_code, state_code, status) values
  ('ac000000-0000-0000-0000-000000000001','Candidate intake test agency','INTAKETEST-MO','MO','active'),
@@ -266,6 +266,109 @@ select throws_ok(
   $$select candidate_intake_manage('ac000000-0000-0000-0000-000000000001','preview',
     (current_setting('test.docs_link')::jsonb->>'id')::uuid,'{"key":"i9_list_a"}')$$,
   '42501', 'Candidate document unavailable.', 'Previews of identity documents need certificates.manage');
+
+-- Post-interview candidate records (20261206100000): the record comes first,
+-- the link is issued per candidate, and the packet lands on that record.
+select throws_ok(
+  $$select candidate_intake_manage('ac000000-0000-0000-0000-000000000001','create_candidate',null,
+    '{"name":"Dana Reyes","email":"not-an-email","days":5,"retention_days":30,"fields":{"name":"required"}}')$$,
+  'P0001', 'Enter a valid email address.', 'A candidate record needs a valid email');
+select throws_ok(
+  $$select candidate_intake_manage('ac000000-0000-0000-0000-000000000001','create_candidate',null,
+    '{"name":"Dana Reyes","email":"dana@example.invalid","days":5,"retention_days":30,"fields":{"name":"required","i9_documents":"required"}}')$$,
+  'P0001', 'Check field configuration, signature settings, and expiration.', 'The pre-hire packet cannot carry the I-9 step');
+do $$ begin
+  perform set_config('test.record', candidate_intake_manage('ac000000-0000-0000-0000-000000000001','create_candidate',null,
+    '{"name":"Dana Reyes","email":"dana@example.invalid","position":"Direct Support Professional","days":5,"retention_days":30,"fields":{"name":"required","email":"required","position":"required","resume":"optional"}}')::text, true);
+end $$;
+select ok((current_setting('test.record')::jsonb->>'token') is null, 'Adding a candidate issues no link');
+select is((select r->>'pipeline' || '|' || (r->>'candidate_name') || '|' || (r->>'invited_email')
+  from jsonb_array_elements(candidate_intake_manage('ac000000-0000-0000-0000-000000000001','list')) r
+  where r->>'id' = current_setting('test.record')::jsonb->>'id'), 'interview_passed|Dana Reyes|dana@example.invalid',
+  'A new record lists as interview passed with the invited identity');
+do $$ begin
+  perform set_config('test.record_link', candidate_intake_manage('ac000000-0000-0000-0000-000000000001','issue_link',
+    (current_setting('test.record')::jsonb->>'id')::uuid)::text, true);
+end $$;
+select ok((current_setting('test.record_link')::jsonb->>'token') ~ '^[0-9a-f]{64}$', 'Issuing returns the token once');
+select is((select r->>'pipeline' from jsonb_array_elements(candidate_intake_manage('ac000000-0000-0000-0000-000000000001','list')) r
+  where r->>'id' = current_setting('test.record')::jsonb->>'id'), 'link_sent', 'An issued record lists as link sent');
+select throws_ok(
+  $$select candidate_intake_manage('ac000000-0000-0000-0000-000000000001','issue_link',
+    (current_setting('test.record')::jsonb->>'id')::uuid)$$,
+  'P0001', 'This candidate already has a live link. Revoke it before sending a new one.', 'A live link is not silently replaced');
+
+set local role anon;
+select is(candidate_intake_public(current_setting('test.record_link')::jsonb->>'token')->>'invitedName', 'Dana Reyes',
+  'The invited link carries the candidate name');
+
+set local role authenticated;
+select ok((select r->>'pipeline' = 'packet_in_progress' and r->>'opened_at' is not null
+  from jsonb_array_elements(candidate_intake_manage('ac000000-0000-0000-0000-000000000001','list')) r
+  where r->>'id' = current_setting('test.record')::jsonb->>'id'), 'The first open marks the packet in progress');
+
+set local role anon;
+select is(candidate_intake_public(current_setting('test.record_link')::jsonb->>'token',
+  '{"name":"Someone Else","email":"other@example.invalid","position":"Administrator","resume":"JVBERi0xLjQK"}')->>'submitted',
+  'true', 'The invited candidate submits the packet');
+
+set local role authenticated;
+select is(candidate_intake_manage('ac000000-0000-0000-0000-000000000001','detail',
+  (current_setting('test.record')::jsonb->>'id')::uuid)->'answers',
+  '{"name":"Dana Reyes","email":"dana@example.invalid","position":"Direct Support Professional"}'::jsonb,
+  'The submission stores the invited identity, not the overriding answers');
+select is((select (r->>'status') || '|' || coalesce(r->>'pipeline', 'none')
+  from jsonb_array_elements(candidate_intake_manage('ac000000-0000-0000-0000-000000000001','list')) r
+  where r->>'id' = current_setting('test.record')::jsonb->>'id'), 'submitted|none',
+  'Once submitted, the application status governs the record');
+select throws_ok(
+  $$select candidate_intake_manage('ac000000-0000-0000-0000-000000000001','issue_link',
+    (current_setting('test.record')::jsonb->>'id')::uuid)$$,
+  'P0001', 'A link is unavailable for this record.', 'A submitted record cannot get a new link');
+
+reset role;
+select is((select count(*)::integer from private.candidate_applications
+  where id = (current_setting('test.record')::jsonb->>'id')::uuid), 1, 'The packet lands on the existing record');
+select ok(exists (select 1 from public.audit_events where action = 'candidate.issue_link'
+  and target_id = (current_setting('test.record')::jsonb->>'id')::uuid)
+  and exists (select 1 from public.audit_events where action = 'candidate.create_candidate'
+  and target_id = (current_setting('test.record')::jsonb->>'id')::uuid), 'Adding and issuing are audit-logged');
+
+set local role authenticated;
+do $$ declare record_id uuid;
+begin
+  record_id := (candidate_intake_manage('ac000000-0000-0000-0000-000000000001','create_candidate',null,
+    '{"name":"Sam Ortiz","email":"sam@example.invalid","days":5,"retention_days":30,"fields":{"name":"required"}}')->>'id')::uuid;
+  perform set_config('test.record2', record_id::text, true);
+  perform set_config('test.record2_first', candidate_intake_manage('ac000000-0000-0000-0000-000000000001',
+    'issue_link', record_id)->>'token', true);
+  perform candidate_intake_manage('ac000000-0000-0000-0000-000000000001', 'revoke', record_id);
+  perform set_config('test.record2_second', candidate_intake_manage('ac000000-0000-0000-0000-000000000001',
+    'issue_link', record_id)->>'token', true);
+end $$;
+
+set local role anon;
+select ok(candidate_intake_public(current_setting('test.record2_first')) is null, 'Reissuing after revoke kills the first token');
+select is(candidate_intake_public(current_setting('test.record2_second'))->>'invitedName', 'Sam Ortiz',
+  'The reissued token opens the packet');
+
+reset role;
+update private.candidate_intake_links set expires_at = now() - interval '1 minute'
+  where id = current_setting('test.record2')::uuid;
+
+set local role anon;
+select ok(candidate_intake_public(current_setting('test.record2_second')) is null, 'An expired link reads as null');
+
+set local role authenticated;
+do $$ begin
+  perform set_config('test.record2_third', candidate_intake_manage('ac000000-0000-0000-0000-000000000001',
+    'issue_link', current_setting('test.record2')::uuid)->>'token', true);
+end $$;
+select is((select r->>'pipeline' from jsonb_array_elements(candidate_intake_manage('ac000000-0000-0000-0000-000000000001','list')) r
+  where r->>'id' = current_setting('test.record2')), 'link_sent', 'Reissuing an expired link starts over at link sent');
+
+set local role anon;
+select ok(candidate_intake_public(current_setting('test.record2_third')) is not null, 'The link reissued after expiry opens');
 
 select * from finish();
 rollback;
