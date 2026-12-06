@@ -14,6 +14,8 @@
  *    use. Auditors are read-only: no upload, verify, or edit controls.
  */
 import { openExternal } from "../../mobile/native";
+import { openBlob } from "../../data/openFile";
+import { isIdentityDocumentKey } from "../../data/documentClasses";
 import { useEffect, useMemo, useState } from "react";
 import { Check, Eye, Pencil, RotateCcw, Upload } from "lucide-react";
 import { useData } from "../../data/DataProvider";
@@ -210,6 +212,17 @@ export function BinderTab({
 
   const viewFile = (doc: BinderDocument) =>
     run(async () => {
+      // DOC-LINK-1: identity-class documents never open through a signed
+      // URL (a forwardable bearer link). They are fetched as bytes
+      // through the authenticated download route and opened locally.
+      if (isIdentityDocumentKey(doc.itemKey)) {
+        const file = await store.getBinderDocumentFile(doc.id);
+        if (!file) {
+          throw new Error("No viewable file is attached to this document yet.");
+        }
+        openBlob(file.name, file.blob);
+        return;
+      }
       const url = await store.getBinderDocumentFileUrl(doc.id);
       if (!url) {
         throw new Error("No viewable file is attached to this document yet.");
