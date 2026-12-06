@@ -69,6 +69,39 @@
   --dur-open: 220ms;
   --dur-confirm: 420ms;
   --rise-open: 6px;
+
+  /* Chrome motion (design sample, Dinggao-inspired). Two curves only.
+   * Glide: a symmetric quintic in-out (smootherstep) for things that travel
+   * from one place to another — a selection thumb crossing a segmented
+   * control or the dock. Spring: a damped spring that overshoots by about
+   * 4% and settles, for things that arrive — a sheet, a modal, a thumb
+   * landing. The cubic-bezier values are the fallback for webviews without
+   * linear(); the @supports block below swaps in the sampled curves. */
+  --ease-glide: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-spring: cubic-bezier(0.3, 1.25, 0.55, 1);
+  --dur-glide: 320ms;
+  --dur-spring: 420ms;
+  --press-scale: 0.96;
+
+  /* Chrome glass (design sample). Frosted, not clear: the tint stays
+   * opaque enough that nothing behind the glass can be read through it,
+   * so chrome labels keep full contrast. Built only from the existing
+   * palette — Sheet #fffdf8 and Paper #e8dcc8 at alpha, Ink for shadow,
+   * Rule for the lower rim. The alphas were set by the phone check: at
+ * 84–92%, large headings ghosted through the header bands and dark MAR
+ * rows through the dock, so the tint went up until they stopped (paper
+ * bands 96%, sheet-white dock and capsule 94%). Chrome only: header bands, the dock, sheet
+   * and modal heads, the command bar. Never under records or forms. */
+  --glass-sheet: rgba(255, 253, 248, 0.94);
+  --glass-paper: rgba(232, 220, 200, 0.96);
+  --glass-filter: blur(24px) saturate(1.4);
+  --glass-rim-top: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  --glass-rim-low: inset 0 -1px 0 rgba(181, 154, 116, 0.32);
+  --glass-hairline: rgba(181, 154, 116, 0.45);
+  --glass-depth:
+    0 1px 2px rgba(36, 30, 24, 0.08), 0 14px 36px -10px rgba(36, 30, 24, 0.28);
+  --glass-depth-lift:
+    0 2px 4px rgba(36, 30, 24, 0.1), 0 22px 48px -12px rgba(36, 30, 24, 0.32);
   --color-h-000: #000;
   --color-h-0969da: #0969da;
   --color-h-110: #110;
@@ -472,6 +505,45 @@
     --dur-open: 0ms;
     --dur-confirm: 0ms;
     --rise-open: 0px;
+    --dur-glide: 0ms;
+    --dur-spring: 0ms;
+    --press-scale: 1;
+  }
+}
+
+/* Sampled curves where the webview supports linear(). Glide is Dinggao's
+ * smootherstep (6t⁵ − 15t⁴ + 10t³); spring is a damped spring
+ * (ζ 0.72, ω 16 rad/s) sampled over 420ms — ~4% overshoot, settled. */
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --ease-glide: linear(
+      0, 0.003, 0.012, 0.03, 0.057, 0.092, 0.135, 0.185, 0.24, 0.3, 0.364,
+      0.431, 0.5, 0.571, 0.641, 0.71, 0.775, 0.834, 0.886, 0.928, 0.96, 0.982,
+      0.994, 0.999, 1
+    );
+    --ease-spring: linear(
+      0, 0.048, 0.162, 0.306, 0.457, 0.598, 0.721, 0.821, 0.899, 0.955, 0.995,
+      1.019, 1.032, 1.038, 1.038, 1.034, 1.029, 1.024, 1.018, 1.013, 1
+    );
+  }
+}
+
+/* Glass gives way to solid wherever it could cost legibility: the user
+ * asked the OS for less transparency or more contrast, or the webview
+ * cannot blur (an unblurred see-through bar would let content read
+ * through it). Same paint as the pre-glass chrome, edge light kept. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root {
+    --glass-sheet: #fffdf8;
+    --glass-paper: #efe4d4;
+    --glass-filter: none;
+  }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root {
+    --glass-sheet: #fffdf8;
+    --glass-paper: #efe4d4;
+    --glass-filter: none;
   }
 }
 
