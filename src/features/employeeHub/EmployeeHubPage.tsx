@@ -79,6 +79,7 @@ import {
   currentLeaveBalance,
   DEFAULT_OVERTIME_RULES,
   LEAVE_TYPES,
+  ledgerHistory,
   leaveTypeDebitsBalance,
   pendingTimeOffHours,
   TIME_OFF_NOTE_MAX,
@@ -89,6 +90,7 @@ import {
   type AccrualTenureBand,
   type HrAccrualLedgerEntry,
   type HrAccrualPolicy,
+  type LedgerHistoryRow,
   type HrOvertimeRules,
   type HrShiftSwap,
   type HrTimeOffEvent,
@@ -275,6 +277,15 @@ function fmtDateTime(iso: string): string {
 
 function fmtHours(minutes: number): string {
   return `${(minutes / 60).toFixed(2)}h`;
+}
+
+/** A fresh duplicate-submission key for one filled-in ledger form (H-04). */
+function newSubmissionKey(): string {
+  const id =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  return `adjustment:${id}`;
 }
 
 function errMessage(err: unknown, fallback: string): string {
@@ -634,7 +645,6 @@ export function EmployeeHubShell({
         readOnly: session.roleKey === "auditor",
         canPostAgencyWide,
       }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [openShiftStore, session],
   );
   const tabs = useMemo(
@@ -660,7 +670,6 @@ export function EmployeeHubShell({
           (t.roleAny?.includes(session.roleKey) ?? false),
       ),
     ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [session],
   );
   const [tab, setTab] = useState(initialTab && tabs.some((t) => t.id === initialTab) ? initialTab : tabs[0]?.id ?? "schedule");
@@ -742,7 +751,6 @@ export function EmployeeHubShell({
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshKey, session.userId, operating.lateClockInMinutes]);
 
   const tabBadges: Record<string, number> = {
@@ -1790,7 +1798,6 @@ function MyTimecardTab({
         if (p.length && !periodId) setPeriodId(p[0].id);
       })
       .catch(() => setPeriods([]));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store]);
 
   const period = periods.find((p) => p.id === periodId);
@@ -2376,6 +2383,103 @@ function EditorDialog(props: {
 
 /* -------------------------------- Time Off -------------------------------- */
 
+/**
+ * H-04: one employee's leave ledger as history, newest first. Every entry
+ * stays visible — a reversed entry shows the reversal that undid it (actor,
+ * time, reason), a reversal shows the original it undoes, and only an
+ * entry that is neither offers "Reverse".
+ */
+export function LeaveLedgerHistory({
+  rows,
+  staffList,
+  reverseId,
+  reverseReason,
+  busy,
+  onStartReverse,
+  onReasonChange,
+  onConfirmReverse,
+  onCancelReverse,
+}: {
+  rows: LedgerHistoryRow[];
+  staffList: HubStaffEntry[];
+  reverseId: string | null;
+  reverseReason: string;
+  busy: boolean;
+  onStartReverse: (entryId: string) => void;
+  onReasonChange: (reason: string) => void;
+  onConfirmReverse: (entry: HrAccrualLedgerEntry) => void;
+  onCancelReverse: () => void;
+}) {
+  if (rows.length === 0) return <p className="hub-sub">No ledger entries yet.</p>;
+  const actorName = (id: string | null | undefined) => (id ? staffName(staffList, id) : "System");
+  return (
+    <ul className="hub-list" aria-label="Ledger history">
+      {rows.map((row) => {
+        const e = row.entry;
+        const signed = `${row.net > 0 ? "+" : ""}${row.net}h`;
+        return (
+          <li className="hub-list-item" key={e.id}>
+            <div className="hub-item-main">
+              <span className="hub-item-title">
+                {LEAVE_TYPE_LABELS[e.leaveType]} · {signed}
+                {row.reverses ? " · Reversal" : ""}
+                {row.reversedBy ? " · Reversed" : ""}
+              </span>
+              <span className="hub-item-sub">
+                {fmtDate(e.periodStart)} · posted {fmtDateTime(e.createdAt)} by {actorName(e.createdBy)}
+                {e.note ? ` · ${e.note}` : ""}
+              </span>
+              {row.reverses && (
+                <span className="hub-item-sub">
+                  Reverses the entry posted {fmtDateTime(row.reverses.createdAt)}
+                  {row.reverses.note ? ` (${row.reverses.note})` : ""}
+                </span>
+              )}
+              {row.reversedBy && (
+                <span className="hub-item-sub">
+                  Reversed {fmtDateTime(row.reversedBy.createdAt)} by{" "}
+                  {actorName(row.reversedBy.createdBy)}
+                  {row.reversedBy.note ? ` · ${row.reversedBy.note}` : ""}
+                </span>
+              )}
+              <span className="hub-item-sub">Balance after: {row.runningBalance}h</span>
+              {reverseId === e.id && (
+                <div className="hub-inline-form" style={{ marginTop: 8 }}>
+                  <label>
+                    Why is this entry being reversed? (required)
+                    <input
+                      value={reverseReason}
+                      onChange={(ev) => onReasonChange(ev.target.value)}
+                      placeholder="e.g. Test adjustment posted by mistake"
+                    />
+                  </label>
+                  <div className="hub-form-actions">
+                    <button
+                      className="hub-btn primary"
+                      disabled={busy}
+                      onClick={() => onConfirmReverse(e)}
+                    >
+                      Post reversal
+                    </button>
+                    <button className="hub-btn" onClick={onCancelReverse}>
+                      Keep entry
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+            {!row.reverses && !row.reversedBy && reverseId !== e.id && (
+              <button className="hub-btn" onClick={() => onStartReverse(e.id)}>
+                Reverse
+              </button>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function TimeOffTab({
   session,
   store,
@@ -2429,6 +2533,14 @@ function TimeOffTab({
   const [adjType, setAdjType] = useState<LeaveType>("pto");
   const [adjHours, setAdjHours] = useState("");
   const [adjReason, setAdjReason] = useState("");
+  // H-04: one key per filled-in adjustment form — a retried or repeated
+  // submission reuses it and is refused as a duplicate; a fresh key is
+  // minted only after a successful post.
+  const [adjSubmissionKey, setAdjSubmissionKey] = useState(newSubmissionKey);
+  // The chosen employee's ledger (history + reversals).
+  const [adjLedger, setAdjLedger] = useState<HrAccrualLedgerEntry[]>([]);
+  const [reverseId, setReverseId] = useState<string | null>(null);
+  const [reverseReason, setReverseReason] = useState("");
 
   const canSeeTeam = canApprove || canViewTeam;
   const today = centralTodayIso();
@@ -2456,6 +2568,23 @@ function TimeOffTab({
   };
 
   useEffect(load, [store, session.userId, canSeeTeam]);
+
+  const loadAdjLedger = (staffId: string) => {
+    if (!canAdjust || !staffId) {
+      setAdjLedger([]);
+      return;
+    }
+    store
+      .listLedgerEntries(staffId)
+      .then(setAdjLedger)
+      .catch(() => setAdjLedger([]));
+  };
+
+  useEffect(() => {
+    setReverseId(null);
+    setReverseReason("");
+    loadAdjLedger(adjStaffId);
+  }, [store, adjStaffId, canAdjust]);
 
   /* ------------------------------ form math ------------------------------ */
   const datesValid = startsOn !== "" && endsOn !== "" && endsOn >= startsOn;
@@ -2687,19 +2816,49 @@ function TimeOffTab({
         leaveType: adjType,
         adjustment: hours,
         note: adjReason.trim(),
+        submissionKey: adjSubmissionKey,
       });
       setNotice(
         `Adjustment posted: ${hours > 0 ? "+" : ""}${hours}h of ${LEAVE_TYPE_LABELS[adjType]} for ${staffName(staffList, adjStaffId)}.`,
       );
       setAdjHours("");
       setAdjReason("");
+      setAdjSubmissionKey(newSubmissionKey());
       load();
+      loadAdjLedger(adjStaffId);
     } catch (err) {
       setError(errMessage(err, "Could not post the adjustment."));
     } finally {
       setBusy(false);
     }
   };
+
+  const reverseEntry = async (entry: HrAccrualLedgerEntry) => {
+    if (!reverseReason.trim()) {
+      setError("Say why this entry is being reversed — the reason is recorded on the ledger.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await store.reverseLedgerEntry(entry.id, reverseReason.trim());
+      setNotice(
+        `Entry reversed for ${staffName(staffList, entry.staffId)}. The original stays in the history, linked to its reversal.`,
+      );
+      setReverseId(null);
+      setReverseReason("");
+      load();
+      loadAdjLedger(entry.staffId);
+      onChanged();
+    } catch (err) {
+      setError(errMessage(err, "Could not reverse the entry."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const adjHistory = ledgerHistory(adjLedger).slice().reverse();
 
   /* ------------------------------ who's out ------------------------------ */
   const horizon = addDaysIso(centralTodayIso(), 30);
@@ -2997,6 +3156,34 @@ function TimeOffTab({
               <Check size={16} /> Post adjustment
             </button>
           </div>
+          {adjStaffId && (
+            <>
+              <h4 style={{ marginTop: 16 }}>
+                Ledger history — {staffName(staffList, adjStaffId)}
+              </h4>
+              <p className="hub-sub">
+                Entries are never edited or deleted. To correct a mistake, reverse the entry —
+                the reversal is linked to it and the balance is recomputed from every entry.
+              </p>
+              <LeaveLedgerHistory
+                rows={adjHistory}
+                staffList={staffList}
+                reverseId={reverseId}
+                reverseReason={reverseReason}
+                busy={busy}
+                onStartReverse={(id) => {
+                  setReverseId(id);
+                  setReverseReason("");
+                }}
+                onReasonChange={setReverseReason}
+                onConfirmReverse={reverseEntry}
+                onCancelReverse={() => {
+                  setReverseId(null);
+                  setReverseReason("");
+                }}
+              />
+            </>
+          )}
         </div>
       )}
 
@@ -3769,7 +3956,6 @@ function TimecardsTab({
         if (p.length && !periodId) setPeriodId(p[0].id);
       })
       .catch(() => setPeriods([]));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store]);
 
   // Wave 7T-3 (batch 187): default to the viewer's OWN timecard, never
@@ -3779,7 +3965,6 @@ function TimecardsTab({
     if (!staffList.length) return;
     if (staffId && staffList.some((s) => s.userId === staffId)) return;
     setStaffId(defaultTimecardStaffId(session, staffList));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [staffList]);
 
   const period = periods.find((p) => p.id === periodId);
@@ -5048,7 +5233,6 @@ export default function EmployeeHubPage({
   useEffect(() => {
     if (focusTab) onFocusHandled?.();
     // Mount-only: the focus intent is consumed once, on arrival.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const staffList: HubStaffEntry[] = useMemo(
     () =>

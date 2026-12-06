@@ -1447,17 +1447,47 @@ export interface HrAccrualLedgerEntry {
   accrued: number;
   used: number;
   adjustment: number;
-  /** Running balance AFTER this entry: prev + accrued - used + adjustment. */
+  /**
+   * Running balance stored when the entry was posted. INFORMATIONAL only
+   * (H-04, 2026-12-05): balances are computed from the full entry chain
+   * (currentLeaveBalance sums every entry's movements), so a reversal
+   * posted later corrects the balance everywhere.
+   */
   balance: number;
+  /** The reason / description ("time-off <id>", an adjustment reason, …). */
   note: string | null;
   createdAt: string;
+  /**
+   * H-04: set on a REVERSING entry — the id of the original it undoes.
+   * The ledger is append-only: a mistaken entry is never edited or
+   * deleted; a reversal referencing it is posted instead. Absent/null on
+   * every ordinary entry (and on rows written before reversals existed).
+   */
+  reversesEntryId?: string | null;
+  /** Who posted the entry (null on system rows and legacy rows). */
+  createdBy?: string | null;
+  /**
+   * Duplicate-submission key, unique per agency when present: one form
+   * submission, one time-off debit/restore, one carryover, one reversal
+   * per original. A retried or double-clicked submission reuses its key
+   * and is rejected; a correction is a NEW submission (a reversal keyed on
+   * its original), so it is never mistaken for a duplicate.
+   */
+  submissionKey?: string | null;
 }
 
 export type LedgerEntryInput = Pick<HrAccrualLedgerEntry, "staffId" | "leaveType"> &
   Partial<
     Pick<
       HrAccrualLedgerEntry,
-      "payPeriodId" | "periodStart" | "accrued" | "used" | "adjustment" | "note"
+      | "payPeriodId"
+      | "periodStart"
+      | "accrued"
+      | "used"
+      | "adjustment"
+      | "note"
+      | "reversesEntryId"
+      | "submissionKey"
     >
   >;
 
@@ -1634,31 +1664,158 @@ export function applyCarryover(
   return { carried, forfeited: positive - carried };
 }
 
+/** An entry's movement: accrued − used + adjustment. */
+export function ledgerEntryNet(
+  entry: Pick<HrAccrualLedgerEntry, "accrued" | "used" | "adjustment">,
+): number {
+  return entry.accrued - entry.used + entry.adjustment;
+}
+
 /**
- * Current leave balance = the balance of the latest ledger entry for that
- * leave type (ordered by periodStart, then createdAt); 0 when no entries.
+ * Current leave balance, computed from the FULL entry chain (H-04,
+ * 2026-12-05): the sum of every entry's movement for that leave type —
+ * originals and reversals alike — so a reversed mistake nets to zero
+ * wherever a balance is shown, whatever order entries were posted in.
+ * 0 when no entries. (It used to read the stored running balance of the
+ * latest row, which a correction posted later could never fix.)
  */
 export function currentLeaveBalance(
   entries: HrAccrualLedgerEntry[],
   leaveType: LeaveType,
 ): number {
-  let latest: HrAccrualLedgerEntry | null = null;
+  let total = 0;
   for (const entry of entries) {
     if (entry.leaveType !== leaveType) continue;
-    if (
-      latest === null ||
-      entry.periodStart > latest.periodStart ||
-      (entry.periodStart === latest.periodStart &&
-        // >= : on an exact timestamp tie the later-fed entry wins — both
-        // stores feed the ledger in posting order, so a debit and its
-        // restoring adjustment posted in the same millisecond still
-        // resolve to the adjustment.
-        entry.createdAt >= latest.createdAt)
-    ) {
-      latest = entry;
-    }
+    total += ledgerEntryNet(entry);
   }
-  return latest ? latest.balance : 0;
+  // Round away binary noise from fractional hours (0.1 + 0.2 …).
+  return Math.round(total * 1000) / 1000;
+}
+
+/* -------------------- Ledger history + reversals (H-04) -------------------- */
+
+/** Chain order: period, then posting time. */
+export function compareLedgerEntries(a: HrAccrualLedgerEntry, b: HrAccrualLedgerEntry): number {
+  if (a.periodStart !== b.periodStart) return a.periodStart < b.periodStart ? -1 : 1;
+  if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
+  return 0;
+}
+
+export interface LedgerHistoryRow {
+  entry: HrAccrualLedgerEntry;
+  /** Movement of this entry (accrued − used + adjustment). */
+  net: number;
+  /** Chain balance after this entry, for its leave type. */
+  runningBalance: number;
+  /** The original this entry reverses (reversal rows only). */
+  reverses: HrAccrualLedgerEntry | null;
+  /** The reversal that undid this entry, when one exists. */
+  reversedBy: HrAccrualLedgerEntry | null;
+}
+
+/**
+ * The ledger as history: every entry in chain order with its running
+ * balance, each original linked to its reversal and each reversal to its
+ * original. Nothing is hidden — a reversed entry stays in the history.
+ */
+export function ledgerHistory(
+  entries: HrAccrualLedgerEntry[],
+  leaveType?: LeaveType,
+): LedgerHistoryRow[] {
+  const scoped = entries
+    .filter((e) => !leaveType || e.leaveType === leaveType)
+    .slice()
+    .sort(compareLedgerEntries);
+  const byId = new Map(scoped.map((e) => [e.id, e]));
+  const reversalOf = new Map<string, HrAccrualLedgerEntry>();
+  for (const entry of scoped) {
+    if (entry.reversesEntryId) reversalOf.set(entry.reversesEntryId, entry);
+  }
+  const running = new Map<LeaveType, number>();
+  return scoped.map((entry) => {
+    const net = ledgerEntryNet(entry);
+    const next = Math.round(((running.get(entry.leaveType) ?? 0) + net) * 1000) / 1000;
+    running.set(entry.leaveType, next);
+    return {
+      entry,
+      net,
+      runningBalance: next,
+      reverses: entry.reversesEntryId ? byId.get(entry.reversesEntryId) ?? null : null,
+      reversedBy: reversalOf.get(entry.id) ?? null,
+    };
+  });
+}
+
+export const LEDGER_DUPLICATE_ERROR =
+  "This entry was already posted — the duplicate submission was not added.";
+export const LEDGER_ALREADY_REVERSED_ERROR =
+  "This entry has already been reversed. Each entry can be reversed once.";
+export const LEDGER_REVERSAL_OF_REVERSAL_ERROR =
+  "A reversing entry cannot itself be reversed — post a new entry instead.";
+export const LEDGER_REVERSAL_REASON_ERROR =
+  "Say why this entry is being reversed — the reason is recorded on the ledger.";
+export const LEDGER_ENTRY_NOT_FOUND_ERROR = "That ledger entry was not found.";
+
+/**
+ * Why a reversal of `original` would be refused (empty = allowed):
+ * a reversal must name its original, carry a reason, never reverse a
+ * reversal, and never reverse the same entry twice.
+ */
+export function validateLedgerReversal(
+  entries: HrAccrualLedgerEntry[],
+  original: HrAccrualLedgerEntry | null | undefined,
+  reason: string,
+): string[] {
+  if (!original) return [LEDGER_ENTRY_NOT_FOUND_ERROR];
+  const errors: string[] = [];
+  if (original.reversesEntryId) errors.push(LEDGER_REVERSAL_OF_REVERSAL_ERROR);
+  if (entries.some((e) => e.reversesEntryId === original.id)) {
+    errors.push(LEDGER_ALREADY_REVERSED_ERROR);
+  }
+  if (!reason.trim()) errors.push(LEDGER_REVERSAL_REASON_ERROR);
+  return errors;
+}
+
+/**
+ * The reversing entry for `original`: the exact opposite movement, booked
+ * to the original's period (so period sums correct too), linked by id,
+ * with the reason as its note and a submission key that makes a second
+ * reversal of the same entry a duplicate.
+ */
+export function buildLedgerReversal(
+  original: HrAccrualLedgerEntry,
+  reason: string,
+): LedgerEntryInput {
+  return {
+    staffId: original.staffId,
+    leaveType: original.leaveType,
+    payPeriodId: original.payPeriodId,
+    periodStart: original.periodStart,
+    accrued: 0,
+    used: 0,
+    adjustment: -ledgerEntryNet(original),
+    note: reason.trim(),
+    reversesEntryId: original.id,
+    submissionKey: `reversal:${original.id}`,
+  };
+}
+
+/**
+ * The duplicate guard the stores apply before posting (the database
+ * enforces the same rules with unique indexes): a submission key already
+ * on the ledger, or a second reversal of the same original, is refused.
+ */
+export function ledgerDuplicateError(
+  entries: HrAccrualLedgerEntry[],
+  input: LedgerEntryInput,
+): string | null {
+  if (input.submissionKey && entries.some((e) => e.submissionKey === input.submissionKey)) {
+    return input.reversesEntryId ? LEDGER_ALREADY_REVERSED_ERROR : LEDGER_DUPLICATE_ERROR;
+  }
+  if (input.reversesEntryId && entries.some((e) => e.reversesEntryId === input.reversesEntryId)) {
+    return LEDGER_ALREADY_REVERSED_ERROR;
+  }
+  return null;
 }
 
 /**
