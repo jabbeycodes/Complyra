@@ -1,0 +1,171 @@
+import { intakeFields, isUploadField, type FieldKey } from "./intake";
+
+/** Detail-view categories for a candidate's documents. */
+export const documentCategories = [
+  { id: "application", heading: "Application documents", keys: ["resume", "education_certificate"], sensitive: false },
+  {
+    id: "certifications", heading: "Certifications",
+    keys: ["cpr_certificate", "l1ma_certificate", "cpi_certificate", "pbs_certificate"], sensitive: false,
+  },
+  {
+    id: "identity", heading: "Identity & eligibility",
+    keys: ["i9_list_a", "identity_document", "drivers_license", "social_security_document", "other_document"],
+    sensitive: true,
+  },
+  { id: "additional", heading: "Additional documents", keys: ["additional_documents"], sensitive: false },
+] as const satisfies readonly { id: string; heading: string; keys: readonly FieldKey[]; sensitive: boolean }[];
+
+/** Documents only certificates.manage holders may see or download. */
+export const sensitiveDocumentKeys: readonly FieldKey[] = documentCategories
+  .filter((category) => category.sensitive).flatMap((category) => category.keys);
+
+// Form I-9 alternatives: one List A document, or one List B identity
+// document together with the List C Social Security document.
+const LIST_A = "i9_list_a";
+const LIST_B = ["identity_document", "drivers_license"] as const;
+const LIST_C = "social_security_document";
+
+export const IDENTITY_REQUIREMENT_KEY = "identity";
+export const IDENTITY_REQUIREMENT_LABEL = "Passport or other List A document, or a photo ID plus Social Security documentation";
+
+export function identityEligibilitySatisfied(documents: Iterable<string>) {
+  const have = new Set(documents);
+  return have.has(LIST_A) || (LIST_B.some((key) => have.has(key)) && have.has(LIST_C));
+}
+
+export type RequestedModes = Partial<Record<string, string>>;
+export interface MissingRequirement {
+  key: string;
+  label: string;
+}
+
+/**
+ * Required uploads with no stored document, in form order.
+ *
+ * Requirements come from the application link's configuration and from every
+ * document request HR has made since (requested_documents). Requesting the
+ * List A document ("Passport or other List A document") is the general
+ * identity requirement: it is met by List A alone, or by a List B document
+ * (government ID or driver's license) together with the List C Social
+ * Security document, and is reported as one item when unmet. List B or C
+ * documents HR asked for by name are still reported by name when absent.
+ */
+export function missingRequirements(input: {
+  fields?: RequestedModes | null;
+  requested?: RequestedModes | null;
+  documents: readonly string[];
+}): MissingRequirement[] {
+  const have = new Set(input.documents);
+  const required = new Set<string>();
+  for (const modes of [input.fields, input.requested]) {
+    for (const [key, mode] of Object.entries(modes ?? {})) {
+      if (mode === "required" && isUploadField(key)) required.add(key);
+    }
+  }
+  const missing: MissingRequirement[] = [];
+  for (const field of intakeFields) {
+    if (!required.has(field.key) || have.has(field.key)) continue;
+    if (field.key === LIST_A) {
+      if (!identityEligibilitySatisfied(have)) {
+        missing.push({ key: IDENTITY_REQUIREMENT_KEY, label: IDENTITY_REQUIREMENT_LABEL });
+      }
+      continue;
+    }
+    missing.push({ key: field.key, label: field.label });
+  }
+  return missing;
+}
+
+// ── Carry-over into the employee record ──────────────────────────────────
+
+export type FilingTarget =
+  | { kind: "binder"; itemKey: string }
+  | { kind: "certificate"; certName: string; binderItemKey: string }
+  | { kind: "profile" };
+
+/**
+ * Where an activated employee's candidate document belongs. Résumé and
+ * education go to their New Hire Binder items. Certificates need issue and
+ * renewal dates the candidate never gave, so they are only filed when the
+ * binder holds a plain document item for them. Identity & eligibility and
+ * additional documents never leave the encrypted candidate profile.
+ */
+export function filingTarget(key: string): FilingTarget {
+  switch (key) {
+    case "resume": return { kind: "binder", itemKey: "resume" };
+    case "education_certificate": return { kind: "binder", itemKey: "education-record" };
+    case "cpr_certificate": return { kind: "certificate", certName: "CPR", binderItemKey: "cpr-first-aid" };
+    case "l1ma_certificate": return { kind: "certificate", certName: "L1MA", binderItemKey: "l1ma" };
+    case "cpi_certificate": return { kind: "certificate", certName: "CPI", binderItemKey: "cpi-pbs" };
+    case "pbs_certificate": return { kind: "certificate", certName: "PBS", binderItemKey: "cpi-pbs" };
+    default: return { kind: "profile" };
+  }
+}
+
+export type FilingStatus = "filed" | "profile" | "needs_details";
+export const filingStatusLabels: Record<FilingStatus, string> = {
+  filed: "Filed",
+  profile: "In profile",
+  needs_details: "Needs certificate details",
+};
+
+/** Filing status for one stored document, given what the employee record already holds. */
+export function filingStatus(key: string, record: {
+  binderItemsWithFiles: ReadonlySet<string>;
+  certificateNames: readonly string[];
+}): FilingStatus {
+  const target = filingTarget(key);
+  if (target.kind === "binder") return record.binderItemsWithFiles.has(target.itemKey) ? "filed" : "profile";
+  if (target.kind === "certificate") {
+    const onFile = record.binderItemsWithFiles.has(target.binderItemKey)
+      || record.certificateNames.some((name) => new RegExp(`\\b${target.certName}\\b`, "i").test(name));
+    return onFile ? "filed" : "needs_details";
+  }
+  return "profile";
+}
+
+/**
+ * Binder items to fill automatically: a document item that exists in the
+ * employee's binder, has no file yet, and has a matching stored upload.
+ */
+export function autoFilePlan(input: {
+  documents: readonly string[];
+  binderDocumentItems: ReadonlySet<string>;
+  binderItemsWithFiles: ReadonlySet<string>;
+}): { key: FieldKey; itemKey: string }[] {
+  const plan: { key: FieldKey; itemKey: string }[] = [];
+  const claimed = new Set<string>();
+  for (const field of intakeFields) {
+    if (!input.documents.includes(field.key)) continue;
+    const target = filingTarget(field.key);
+    const itemKey = target.kind === "binder" ? target.itemKey : target.kind === "certificate" ? target.binderItemKey : null;
+    if (!itemKey || claimed.has(itemKey) || !input.binderDocumentItems.has(itemKey)
+      || input.binderItemsWithFiles.has(itemKey)) continue;
+    claimed.add(itemKey);
+    plan.push({ key: field.key, itemKey });
+  }
+  return plan;
+}
+
+export function fileExtension(contentType: string | null | undefined) {
+  return contentType === "image/jpeg" ? "jpg" : contentType === "image/png" ? "png" : "pdf";
+}
+
+// ── HR list search and filters ──────────────────────────────────────────
+
+export interface SearchableRow {
+  status: string | null;
+  candidate_name: string | null;
+  position: string | null;
+  email?: string | null;
+}
+
+export function filterCandidateRows<T extends SearchableRow>(rows: readonly T[], query: string, status: string | "all") {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return rows.filter((row) => {
+    if (status !== "all" && row.status !== status) return false;
+    if (!words.length) return true;
+    const haystack = [row.candidate_name, row.position, row.email].filter(Boolean).join(" ").toLowerCase();
+    return words.every((word) => haystack.includes(word));
+  });
+}

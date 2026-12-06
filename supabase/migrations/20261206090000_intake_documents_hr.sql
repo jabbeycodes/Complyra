@@ -67,7 +67,12 @@ begin
       select jsonb_agg(jsonb_build_object('id', l.id, 'expires_at', l.expires_at,
         'revoked_at', l.revoked_at, 'submitted_at', l.submitted_at, 'status', a.status,
         'candidate_name', a.answers->>'name', 'position', a.answers->>'position', 'email', a.answers->>'email',
-        'follow_up', l.application_id is not null) order by l.created_at desc)
+        'follow_up', l.application_id is not null,
+        -- Enough for the row's missing-documents count; file contents stay out of the list.
+        'documents', case when a.id is not null then (select coalesce(jsonb_agg(key order by key), '[]')
+          from jsonb_object_keys(a.uploads) as keys(key)) end,
+        'fields', case when a.id is not null then l.configuration end,
+        'requested_documents', a.requested_documents) order by l.created_at desc)
       from private.candidate_intake_links l left join private.candidate_applications a on a.id = l.id
       where l.agency_id = p_agency
     ), '[]');

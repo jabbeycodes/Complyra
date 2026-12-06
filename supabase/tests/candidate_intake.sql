@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(34);
+select plan(35);
 
 insert into agencies (id, name, agency_code, state_code, status) values
  ('ac000000-0000-0000-0000-000000000001','Candidate intake test agency','INTAKETEST-MO','MO','active'),
@@ -136,6 +136,9 @@ select is(candidate_intake_public(current_setting('test.docs_link')::jsonb->>'to
 set local role authenticated;
 select is((select r->>'email' from jsonb_array_elements(candidate_intake_manage('ac000000-0000-0000-0000-000000000001','list')) r
   where r->>'id' = current_setting('test.docs_link')::jsonb->>'id'), 'docs@example.invalid', 'List rows carry the candidate email');
+select is((select r->'documents' from jsonb_array_elements(candidate_intake_manage('ac000000-0000-0000-0000-000000000001','list')) r
+  where r->>'id' = current_setting('test.docs_link')::jsonb->>'id'),
+  '["additional_documents","cpr_certificate","resume"]'::jsonb, 'List rows carry stored document keys for the missing count');
 select is(candidate_intake_manage('ac000000-0000-0000-0000-000000000001','detail',
   (current_setting('test.docs_link')::jsonb->>'id')::uuid)->'upload_meta'->'resume',
   '{"contentType":"image/jpeg","fileName":"Resume.jpg"}'::jsonb, 'Upload metadata records the detected type and file name');
