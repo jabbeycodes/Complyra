@@ -655,6 +655,7 @@ function makeStubStore(): HrStore {
       throw new Error("not used in this test");
     },
     getBinderDocumentFileUrl: async () => null,
+    getBinderDocumentFile: async () => null,
     getEmergencyContact: async () => null,
     saveEmergencyContact: async (staffId, input) => ({
       id: "emergency-1",

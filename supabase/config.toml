@@ -372,6 +372,11 @@ verify_jwt = true
 [functions.delete-account]
 verify_jwt = true
 
+# DOC-LINK-1: identity-class binder documents stream only to a verified
+# caller whose binder read access RLS confirms. No signed URLs, ever.
+[functions.binder-document-download]
+verify_jwt = true
+
 [functions.notify-event]
 verify_jwt = true
 
