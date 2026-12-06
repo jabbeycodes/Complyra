@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(24);
+select plan(25);
 
 insert into agencies (id,name,agency_code,state_code,status) values
  ('aa000000-0000-0000-0000-000000000001','Activation test agency','ACTIVATE-MO','MO','active'),
@@ -34,8 +34,8 @@ end $$;
 
 select throws_ok($$
   select candidate_intake_manage('aa000000-0000-0000-0000-000000000001','request_documents',
-    (current_setting('testing.intake')::jsonb->>'id')::uuid,'{"fields":{"social_security_document":"required"}}')
-$$,'P0001','Select documents to request for an open application.','Social Security documentation is unavailable before hire');
+    (current_setting('testing.intake')::jsonb->>'id')::uuid,'{"fields":{"i9_documents":"required"}}')
+$$,'P0001','Select documents to request for an open application.','Form I-9 documents are unavailable before hire');
 
 select ok(not has_function_privilege('anon','public.employee_activation_claim(text,uuid)','EXECUTE'),
   'Activation claims require the trusted edge function');
@@ -60,10 +60,11 @@ do $$ begin
   perform set_config('request.jwt.claims','{"role":"authenticated","sub":"dd000000-0000-0000-0000-000000000001"}',true);
   perform set_config('testing.posthire', candidate_intake_manage('aa000000-0000-0000-0000-000000000001',
     'request_documents',(current_setting('testing.intake')::jsonb->>'id')::uuid,
-    '{"fields":{"social_security_document":"required"}}')::text,true);
+    '{"fields":{"i9_documents":"required"}}')::text,true);
 end $$;
 select is(candidate_intake_public(current_setting('testing.posthire')::jsonb->>'token',
-  '{"social_security_document":"JVBERi0xLjQK"}')->>'submitted','true','Authorized HR can request sensitive documents after approval');
+  '{"i9_documents":"list_b_c","identity_document":"JVBERi0xLjQK","social_security_document":"JVBERi0xLjQK"}')->>'submitted',
+  'true','Authorized HR can request the Form I-9 documents after approval');
 do $$ begin
   perform set_config('request.jwt.claims','{"role":"service_role"}',true);
 end $$;
@@ -86,6 +87,9 @@ select ok(employee_activation_claim(current_setting('testing.activation')::jsonb
   'ee000000-0000-0000-0000-000000000001') is null,'The activated invitation cannot be replayed');
 select is(private.employee_onboarding_view('dd000000-0000-0000-0000-000000000002')->>'status','partial',
   'An activated employee without a binder is still partially onboarded');
+select is((select label || ':' || satisfied from private.employee_onboarding_items('dd000000-0000-0000-0000-000000000002')
+  where key = 'hire_document:i9_documents'), 'Form I-9 documents:true',
+  'The I-9 step is met by the employee''s List B + List C documents');
 
 do $$ begin
   perform set_config('request.jwt.claims','{"role":"authenticated","sub":"dd000000-0000-0000-0000-000000000002"}',true);
