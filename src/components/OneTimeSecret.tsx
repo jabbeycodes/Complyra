@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Check, Copy, Eye, EyeOff } from "lucide-react";
 import { Toggle } from "@ui-sdk/react/toggle";
+import OneTimeLink from "./OneTimeLink";
 
 /**
  * OneTimeSecret — the ONLY way a credential is ever shown after creation.
@@ -23,10 +24,13 @@ export default function OneTimeSecret({
   value,
   onDone,
   hiddenLabel = "Password hidden",
+  kind = "secret",
 }: {
   value: string;
   onDone?: () => void;
   hiddenLabel?: string;
+  /** "link": once revealed, render the full value as a wrapping, clickable link. */
+  kind?: "secret" | "link";
 }) {
   const [revealed, setRevealed] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -45,7 +49,11 @@ export default function OneTimeSecret({
   return (
     <span className="onetime-secret">
       {revealed ? (
-        <strong className="onetime-secret-value">{value}</strong>
+        kind === "link" ? (
+          <OneTimeLink href={value} />
+        ) : (
+          <strong className="onetime-secret-value">{value}</strong>
+        )
       ) : (
         <>
           <span className="onetime-secret-mask" aria-hidden="true">
