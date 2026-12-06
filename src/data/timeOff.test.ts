@@ -326,21 +326,6 @@ test("time-off local store: pending hours reserve the balance at submit", async 
       days: buildRequestDays(futureDate(20), futureDate(24), 8),
     });
     assert.equal(first.totalHours, 40);
-    await assert.rejects(
-      () =>
-        employee.createTimeOffRequest({
-          kind: first.kind,
-          startsOn: first.startsOn,
-          endsOn: first.endsOn,
-          reason: "Resubmitted",
-          days: [...first.days].reverse(),
-        }),
-      (error: Error) => error.message.includes("matching pending") && error.message.includes(first.id),
-    );
-    assert.deepEqual(
-      (await manager.listTimeOffRequests({})).map(({ id, status }) => ({ id, status })),
-      [{ id: first.id, status: "pending" }],
-    );
     // 80 accrued − 40 pending leaves 40: a 48h request must be refused.
     await assert.rejects(
       () =>

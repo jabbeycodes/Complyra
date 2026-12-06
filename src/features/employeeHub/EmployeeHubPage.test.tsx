@@ -298,8 +298,6 @@ function makeStubStore(): HrStore {
       return { ...p, status: "open" };
     },
     approvePunchAsIs: async () => { throw new Error("not used"); },
-    addPunchForStaff: async () => { throw new Error("not used"); },
-    editPunch: async () => { throw new Error("not used"); },
     getTimecardApproval: async () => null as HrTimecardApproval | null,
     submitTimecard: async (periodId) => ({ id: "a1", agencyId: "agency-1", payPeriodId: periodId, staffId: "user-alex", status: "submitted", submittedAt: new Date().toISOString(), decidedBy: null, decidedAt: null, note: null }),
     decideTimecard: async (periodId, staffId, status) => ({ id: "a1", agencyId: "agency-1", payPeriodId: periodId, staffId, status, submittedAt: new Date().toISOString(), decidedBy: "user-pat", decidedAt: new Date().toISOString(), note: null }),

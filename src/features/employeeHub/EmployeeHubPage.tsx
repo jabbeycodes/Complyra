@@ -176,8 +176,6 @@ import { BinderBoardTab } from "../newHireBinder/BinderBoardPanel";
 import { WhosHereNow } from "./WhosHereNow";
 import { PunchExceptions } from "./PunchExceptions";
 import { MissedPunchReview } from "./MissedPunchReview";
-import { ManagerPunchPanel, MissedPunchReportForm } from "./PunchEntry";
-import { isKioskStoreAvailable } from "./kioskContracts";
 import { PunchRulesConfig } from "./PunchRulesConfig";
 import { KioskAdmin } from "./KioskAdmin";
 import { OpenShiftsTab } from "./OpenShiftsTab";
@@ -2029,9 +2027,6 @@ function MyTimecardTab({
           {approval?.note && <p className="hub-sub">Manager note: {approval.note}</p>}
         </>
       )}
-      {isKioskStoreAvailable(store) && (
-        <MissedPunchReportForm session={session} store={store} onChanged={onChanged} />
-      )}
     </section>
   );
 }
@@ -3756,8 +3751,6 @@ function TimecardsTab({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
-  // Bumped after a manager adds or edits a punch, to reload the card.
-  const [reloadKey, setReloadKey] = useState(0);
   const overtimeRules = useOvertimeRules(store);
   const { weekStartsOn } = useOvertimeLines(session);
 
@@ -3812,7 +3805,7 @@ function TimecardsTab({
     return () => {
       cancelled = true;
     };
-  }, [store, period, staffId, weekStartsOn, reloadKey]);
+  }, [store, period, staffId, weekStartsOn]);
 
   const punches = useMemo(
     () => (period ? punchesInPayPeriod(windowPunches, period, { weekStartsOn }) : []),
@@ -3965,27 +3958,6 @@ function TimecardsTab({
                 </table>
               </div>
             </>
-          )}
-          {staffId && (
-            <ManagerPunchPanel
-              store={store}
-              staffId={staffId}
-              staffLabel={staffName(staffList, staffId)}
-              punches={punches}
-              readOnlyReason={
-                isOwn
-                  ? "Someone else must change your own time."
-                  : period.status !== "open"
-                    ? "This pay period is closed. Reopen it under Payroll to change punches."
-                    : returnsApproved
-                      ? "This timecard is approved. Return it for changes to change punches."
-                      : null
-              }
-              onSaved={() => {
-                setReloadKey((k) => k + 1);
-                onChanged();
-              }}
-            />
           )}
           {pendingCorrections.length > 0 && (
             <>

@@ -107,11 +107,6 @@ export interface HrPunch {
   /** True when the app auto-closed this punch after the auto-clockout buffer. */
   autoClockout?: boolean | null;
   exceptionFlags?: string[];
-  /** Who recorded the punch (hr_punches.created_by, NOT NULL in the database). */
-  createdBy?: string;
-  /** Who last changed the punch after it was recorded, and when. */
-  editedBy?: string | null;
-  editedAt?: string | null;
 }
 
 export interface HrPunchCorrection {
@@ -352,51 +347,6 @@ export function dateKeyOf(iso: string, timeZone?: string): string {
     month: "2-digit",
     day: "2-digit",
   }).format(new Date(iso));
-}
-
-/** Furthest a punch may sit past the last pay period and still roll it. */
-export const PAY_PERIOD_ROLL_MAX_DAYS = 366;
-
-function stampPlusDays(stamp: string, days: number): string {
-  const d = new Date(`${stamp}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-
-function stampDiffDays(later: string, earlier: string): number {
-  return Math.round(
-    (Date.parse(`${later}T00:00:00Z`) - Date.parse(`${earlier}T00:00:00Z`)) / 86_400_000,
-  );
-}
-
-/**
- * Pay-period roll-forward (H-C1), the same rule as the database's
- * private.roll_hr_pay_period_forward. When `day` (a Central "YYYY-MM-DD")
- * falls after the last period, returns the open periods to add — each the
- * same length as the last one, back to back — until `day` is covered.
- * Returns [] when the agency has no periods (payroll not set up), when the
- * day is already on or before the last period's end (earlier gaps are a
- * reviewer's call), or when the day is more than a year out (a bad clock).
- */
-export function rollPayPeriodsForward(
-  periods: ReadonlyArray<Pick<HrPayPeriod, "startsOn" | "endsOn">>,
-  day: string,
-): Array<Pick<HrPayPeriod, "startsOn" | "endsOn" | "status" | "lockedBy" | "lockedAt">> {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || periods.length === 0) return [];
-  const last = [...periods].sort((a, b) =>
-    a.endsOn === b.endsOn ? (a.startsOn < b.startsOn ? 1 : -1) : a.endsOn < b.endsOn ? 1 : -1,
-  )[0];
-  if (day <= last.endsOn) return [];
-  if (stampDiffDays(day, last.endsOn) > PAY_PERIOD_ROLL_MAX_DAYS) return [];
-  const length = stampDiffDays(last.endsOn, last.startsOn) + 1;
-  const added: Array<Pick<HrPayPeriod, "startsOn" | "endsOn" | "status" | "lockedBy" | "lockedAt">> = [];
-  let start = stampPlusDays(last.endsOn, 1);
-  while (start <= day) {
-    const endsOn = stampPlusDays(start, length - 1);
-    added.push({ startsOn: start, endsOn, status: "open", lockedBy: null, lockedAt: null });
-    start = stampPlusDays(endsOn, 1);
-  }
-  return added;
 }
 
 /** Parses an ISO date/datetime to epoch ms; NaN when unparseable. */

@@ -148,11 +148,50 @@ export function canResolveGerReport(roleKey: string | null | undefined): boolean
  * Who may open the Reporting tab and read reports: anyone who can work with
  * Individuals at a site, plus auditors — auditors see everything, read-only
  * (Joshua, 2026-09-19). HR is excluded (HR holds no clinical permissions).
+ * Opening the tab is not the same as reading everything in it — see
+ * canReadGerReport for the per-report read scope.
  */
 export function canViewGerReports(session: SessionUser | null): boolean {
   if (!session) return false;
   if (session.permissions["individuals.view"] !== true) return false;
   return session.roleKey !== "hr";
+}
+
+/**
+ * Roles that read every event report in their scope — the house-wide list
+ * and full records: house manager and above, nurses (they sit in the review
+ * chain and cover the agency's homes clinically), and auditors (read
+ * everything, read-only). This is the same set the Overview dashboard has
+ * always limited its event-report rows to (canSeeGerDashboardRows).
+ */
+export function canReadAllGerReports(session: SessionUser | null): boolean {
+  if (!session) return false;
+  if (session.platformAdmin) return true;
+  return (
+    session.roleKey === "house_manager" ||
+    session.roleKey === "program_manager" ||
+    session.roleKey === "administrator" ||
+    session.roleKey === "nurse" ||
+    session.roleKey === "auditor"
+  );
+}
+
+/**
+ * Whether this session may read one report. Manager-level roles and
+ * auditors read in scope; everyone else — a DSP — is REPORTER-ONLY: they
+ * read the reports they authored (list and full record) and no one else's
+ * (fix-lane decision, 2026-12-06). Both API layers and the ger_reports
+ * SELECT policy enforce this same rule, so no surface — site Reporting
+ * tab, mobile log, or a direct database query — can hand a DSP a
+ * house-mate's report.
+ */
+export function canReadGerReport(
+  report: Pick<GerReport, "createdByUserId">,
+  session: SessionUser,
+): boolean {
+  return (
+    canReadAllGerReports(session) || report.createdByUserId === session.userId
+  );
 }
 
 // ───────────────────────────── Validation ─────────────────────────────
