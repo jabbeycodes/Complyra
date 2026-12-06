@@ -75,7 +75,7 @@ import type {
   ShiftSwapInput,
   ShiftSwapStatus,
 } from "./hr";
-import { DEFAULT_PUNCH_RULES, dateKeyOf, hrShiftSpanProblem } from "./hr";
+import { DEFAULT_PUNCH_RULES, dateKeyOf, hrShiftSpanProblem, rollPayPeriodsForward } from "./hr";
 import {
   DEFAULT_BINDER_TEMPLATE,
   binderTemplateForRole,
@@ -256,6 +256,35 @@ export interface BinderDocumentUploadInput {
  * server-side as 'kiosk_pin' — the input carries NO method and NO photo
  * (photo capture was cut from the kiosk path entirely).
  */
+/** Punch kinds a manager may add or set by hand. */
+export type ManagerPunchKind = "in" | "out" | "break_in" | "break_out";
+
+export interface ManagerPunchInput {
+  staffId: string;
+  kind: ManagerPunchKind;
+  /** ISO instant of the punch. */
+  punchedAt: string;
+  reason: string;
+  siteId?: string | null;
+}
+
+const MANAGER_PUNCH_KINDS: ReadonlySet<string> = new Set(["in", "out", "break_in", "break_out"]);
+
+/** Same checks as private.assert_manager_punch_input, before the round trip. */
+export function validateManagerPunch(input: {
+  kind: string;
+  punchedAt: string;
+  reason: string;
+}): void {
+  if (!MANAGER_PUNCH_KINDS.has(input.kind)) {
+    throw new Error("Pick clock in, clock out, break start, or break end.");
+  }
+  const at = Date.parse(input.punchedAt);
+  if (!input.punchedAt || Number.isNaN(at)) throw new Error("Pick the punch time.");
+  if (at > Date.now() + 60_000) throw new Error("A punch cannot be in the future.");
+  if (!input.reason?.trim()) throw new Error("Add a reason.");
+}
+
 export interface KioskPunchInput {
   staffId: string;
   kind: HrPunch["kind"];
@@ -377,6 +406,20 @@ export interface HrStore {
   ): Promise<HrPunchCorrection>;
   /** A record that a reviewer looked; the punch does not change. */
   approvePunchAsIs(punchId: string, reason: string): Promise<HrPunchCorrection>;
+  /**
+   * Manager add-punch (H-C1): records a punch for a staff member, stamped
+   * with who added it and when, plus an approved correction-ledger entry.
+   * Nobody adds their own time; locked or approved time is refused.
+   */
+  addPunchForStaff(input: ManagerPunchInput): Promise<HrPunch>;
+  /**
+   * Manager punch edit (H-C1): changes a punch's kind/time, stamps who
+   * changed it and when, and keeps the original in the correction ledger.
+   */
+  editPunch(
+    punchId: string,
+    change: { kind: ManagerPunchKind; punchedAt: string; reason: string },
+  ): Promise<HrPunch>;
   decidePunchCorrection(
     id: string,
     approve: boolean,
@@ -706,6 +749,9 @@ function mapPunch(r: Record<string, unknown>): HrPunch {
     remote: r.remote == null ? undefined : Boolean(r.remote),
     roundedPunchedAt:
       r.rounded_punched_at == null ? undefined : String(r.rounded_punched_at),
+    createdBy: r.created_by == null ? undefined : String(r.created_by),
+    editedBy: r.edited_by == null ? undefined : String(r.edited_by),
+    editedAt: r.edited_at == null ? undefined : String(r.edited_at),
   };
 }
 
@@ -1568,6 +1614,9 @@ export class SupabaseHrStore implements HrStore {
         source: "hub",
         note: note?.trim() ? note.trim() : null,
         shift_id: null,
+        // H-C1: NOT NULL with no default. The database stamps it too
+        // (hr_punches_stamp_actor), but the insert must stand on its own.
+        created_by: this.userId,
       })
       .select()
       .single();
@@ -1592,6 +1641,9 @@ export class SupabaseHrStore implements HrStore {
         source: "hub",
         note: note?.trim() ? note.trim() : null,
         shift_id: null,
+        // H-C1: NOT NULL with no default. The database stamps it too
+        // (hr_punches_stamp_actor), but the insert must stand on its own.
+        created_by: this.userId,
       })
       .select()
       .single();
@@ -1633,6 +1685,63 @@ export class SupabaseHrStore implements HrStore {
     });
     throwIf(error, "Could not approve the punch");
     return mapCorrection(data as Record<string, unknown>);
+  }
+
+  async addPunchForStaff(input: ManagerPunchInput): Promise<HrPunch> {
+    validateManagerPunch(input);
+    const { data, error } = await this.client.rpc("add_punch_for_staff", {
+      p_staff_id: input.staffId,
+      p_kind: input.kind,
+      p_punched_at: input.punchedAt,
+      p_reason: input.reason.trim(),
+      p_site_id: input.siteId ?? null,
+    });
+    throwIf(error, "Could not add the punch");
+    return this.readPunchBack(data, "add");
+  }
+
+  async editPunch(
+    punchId: string,
+    change: { kind: ManagerPunchKind; punchedAt: string; reason: string },
+  ): Promise<HrPunch> {
+    validateManagerPunch(change);
+    const { data, error } = await this.client.rpc("edit_punch", {
+      p_punch_id: punchId,
+      p_kind: change.kind,
+      p_punched_at: change.punchedAt,
+      p_reason: change.reason.trim(),
+    });
+    throwIf(error, "Could not edit the punch");
+    const punch = await this.readPunchBack(data, "edit", punchId);
+    if (Date.parse(punch.punchedAt) !== Date.parse(change.punchedAt) || punch.kind !== change.kind) {
+      throw new Error("The punch did not change. Check the timecard is not locked, then try again.");
+    }
+    return punch;
+  }
+
+  /**
+   * A write can "succeed" without the row changing (RLS filters it, or a
+   * function returns stale data), so the stored row is read back and that
+   * is what the caller gets.
+   */
+  private async readPunchBack(
+    rpcData: unknown,
+    action: "add" | "edit",
+    fallbackId?: string,
+  ): Promise<HrPunch> {
+    const id =
+      (rpcData as { id?: unknown } | null)?.id != null
+        ? String((rpcData as { id: unknown }).id)
+        : fallbackId;
+    if (!id) throw new Error(`Could not ${action} the punch: nothing was saved.`);
+    const { data, error } = await this.client
+      .from("hr_punches")
+      .select("*")
+      .eq("id", id)
+      .maybeSingle();
+    throwIf(error, "Could not read the punch back");
+    if (!data) throw new Error(`Could not ${action} the punch: it was not saved.`);
+    return mapPunch(data as Record<string, unknown>);
   }
 
   async decidePunchCorrection(
@@ -2477,63 +2586,23 @@ export class SupabaseHrStore implements HrStore {
     return (data ?? []).map(mapTimeOffEvent);
   }
 
-  /**
-   * Throws a user-facing error when a paid request would exceed the staff
-   * member's available balance: the accrual ledger balance minus the hours
-   * already pending. Unpaid requests skip the check; so does a leave type
-   * with no active accrual policy (nothing to check against).
-   */
-  private async assertTimeOffBalance(
-    kind: HrTimeOffRequest["kind"],
-    totalHours: number,
-    staffId: string,
-  ): Promise<void> {
-    if (!leaveTypeDebitsBalance(kind)) return;
-    const policies = await this.listAccrualPolicies();
-    const policy = policies.find((p) => p.leaveType === kind && p.active);
-    if (!policy) return;
-    const ledger = await this.listLedgerEntries(staffId, { leaveType: kind });
-    const balance = currentLeaveBalance(ledger, kind);
-    const mine = await this.listTimeOffRequests({ staffId });
-    const available = balance - pendingTimeOffHours(mine, staffId, kind);
-    const check = validateTimeOffBalance(totalHours, available, kind);
-    if (!check.ok) throw new Error(check.errors.join(" "));
-  }
-
   async createTimeOffRequest(input: HrTimeOffRequestInput): Promise<HrTimeOffRequest> {
     const problems = validateTimeOffRequest(input);
     if (problems.length > 0) throw new Error(problems.join(" "));
-    const totalHours = sumRequestDayHours(input.days);
-    await this.assertTimeOffBalance(input.kind, totalHours, this.userId);
     const siteId = input.siteId ?? (await this.ownSiteId());
     const { data, error } = await this.client
-      .from("hr_time_off_requests")
-      .insert({
-        agency_id: this.agencyId,
-        site_id: siteId,
-        staff_id: this.userId,
-        kind: input.kind,
-        starts_on: input.startsOn,
-        ends_on: input.endsOn,
-        status: "pending",
-        reason: input.reason,
-        total_hours: totalHours,
+      .rpc("submit_time_off_request", {
+        p_agency_id: this.agencyId,
+        p_site_id: siteId,
+        p_kind: input.kind,
+        p_starts_on: input.startsOn,
+        p_ends_on: input.endsOn,
+        p_reason: input.reason,
+        p_days: input.days.map((day) => ({ day_date: day.date, hours: day.hours })),
       })
-      .select()
       .single();
-    throwIf(error, "Could not create the time-off request");
-    const created = mapTimeOff(data as Record<string, unknown>, input.days);
-    const { error: dayError } = await this.client.from("hr_time_off_request_days").insert(
-      input.days.map((d) => ({
-        agency_id: this.agencyId,
-        request_id: created.id,
-        day_date: d.date,
-        hours: d.hours,
-      })),
-    );
-    throwIf(dayError, "Could not save the time-off days");
-    await this.appendTimeOffEvent(created, "submitted", null);
-    return (await this.fetchTimeOffRequest(created.id)) ?? created;
+    throwIf(error, "Could not submit the time-off request");
+    return mapTimeOff(data as Record<string, unknown>, input.days);
   }
 
   async decideTimeOffRequest(
@@ -5185,7 +5254,7 @@ class LocalHrStore implements HrStore {
         verificationMethod: "web",
         remote: true,
       };
-      b.punches.push(punch);
+      this.recordPunch(b, punch);
       return punch;
     });
   }
@@ -5209,7 +5278,7 @@ class LocalHrStore implements HrStore {
         verificationMethod: "web",
         remote: true,
       };
-      b.punches.push(punch);
+      this.recordPunch(b, punch);
       return punch;
     });
   }
@@ -5218,6 +5287,22 @@ class LocalHrStore implements HrStore {
     return this.load().corrections.filter(
       (c) => !scope.staffId || c.staffId === scope.staffId,
     );
+  }
+
+  /**
+   * Every local punch write goes through here, mirroring the database:
+   * created_by is stamped (hr_punches_stamp_actor — the PIN-verified staff
+   * member for a kiosk punch, otherwise the signed-in person) and a punch
+   * past the last pay period opens the next one (hr_punches_roll_pay_period).
+   */
+  private recordPunch(b: LocalBucket, punch: HrPunch): void {
+    punch.createdBy = punch.verificationMethod === "kiosk_pin" ? punch.staffId : this.userId;
+    punch.editedBy = null;
+    punch.editedAt = null;
+    b.punches.push(punch);
+    for (const period of rollPayPeriodsForward(b.periods, dateKeyOf(punch.punchedAt, "America/Chicago"))) {
+      b.periods.push({ ...period, id: newId(), agencyId: this.agencyId });
+    }
   }
 
   /** Mirrors private.punch_lock_reason: why this time cannot change. */
@@ -5252,6 +5337,76 @@ class LocalHrStore implements HrStore {
       };
       b.corrections.push(correction);
       return correction;
+    });
+  }
+
+  async addPunchForStaff(input: ManagerPunchInput): Promise<HrPunch> {
+    validateManagerPunch(input);
+    if (input.staffId === this.userId) throw new Error("Someone else must add your own time.");
+    return this.mutate((b) => {
+      this.assertTimeOpen(b, input.staffId, input.punchedAt);
+      const reason = input.reason.trim();
+      const punch: HrPunch = {
+        id: newId(),
+        agencyId: this.agencyId,
+        siteId: input.siteId ?? null,
+        staffId: input.staffId,
+        kind: input.kind,
+        punchedAt: input.punchedAt,
+        source: "manager",
+        note: `Added by manager: ${reason}`,
+        shiftId: null,
+        verificationMethod: "web",
+        remote: true,
+      };
+      this.recordPunch(b, punch);
+      b.corrections.push({
+        id: newId(),
+        punchId: punch.id,
+        staffId: input.staffId,
+        requestedKind: input.kind === "in" || input.kind === "out" ? input.kind : null,
+        requestedAt: input.punchedAt,
+        reason,
+        status: "approved",
+        reviewedBy: this.userId,
+        reviewedAt: nowIso(),
+        reviewNote: "Punch added by a manager.",
+      });
+      return { ...punch };
+    });
+  }
+
+  async editPunch(
+    punchId: string,
+    change: { kind: ManagerPunchKind; punchedAt: string; reason: string },
+  ): Promise<HrPunch> {
+    validateManagerPunch(change);
+    return this.mutate((b) => {
+      const punch = b.punches.find((p) => p.id === punchId && p.agencyId === this.agencyId);
+      if (!punch) throw new Error("Punch not found.");
+      if (punch.staffId === this.userId) throw new Error("Someone else must change your own time.");
+      this.assertTimeOpen(b, punch.staffId, punch.punchedAt);
+      this.assertTimeOpen(b, punch.staffId, change.punchedAt);
+      b.corrections.push({
+        id: newId(),
+        punchId,
+        staffId: punch.staffId,
+        requestedKind: change.kind === "in" || change.kind === "out" ? change.kind : null,
+        requestedAt: change.punchedAt,
+        reason: change.reason.trim(),
+        status: "approved",
+        reviewedBy: this.userId,
+        reviewedAt: nowIso(),
+        reviewNote: "Edited by a manager.",
+      });
+      punch.kind = change.kind;
+      punch.punchedAt = change.punchedAt;
+      punch.editedBy = this.userId;
+      punch.editedAt = nowIso();
+      for (const period of rollPayPeriodsForward(b.periods, dateKeyOf(change.punchedAt, "America/Chicago"))) {
+        b.periods.push({ ...period, id: newId(), agencyId: this.agencyId });
+      }
+      return { ...punch };
     });
   }
 
@@ -6101,8 +6256,6 @@ class LocalHrStore implements HrStore {
     staffId: string,
   ): void {
     if (!leaveTypeDebitsBalance(kind)) return;
-    const policy = b.policies.find((p) => p.leaveType === kind && p.active);
-    if (!policy) return;
     const balance = currentLeaveBalance(b.ledger.filter((e) => e.staffId === staffId), kind);
     const pending = pendingTimeOffHours(
       b.timeOff.map((r) => this.normalizeLocalTimeOff(r)),
@@ -6148,6 +6301,23 @@ class LocalHrStore implements HrStore {
     if (problems.length > 0) throw new Error(problems.join(" "));
     return this.mutate((b) => {
       const totalHours = sumRequestDayHours(input.days);
+      const duplicate = b.timeOff.map((request) => this.normalizeLocalTimeOff(request)).find(
+        (request) =>
+          request.staffId === this.userId &&
+          request.kind === input.kind &&
+          (request.status === "pending" || request.status === "approved") &&
+          request.startsOn === input.startsOn &&
+          request.endsOn === input.endsOn &&
+          request.days.length === input.days.length &&
+          input.days.every((day) =>
+            request.days.some((existing) => existing.date === day.date && existing.hours === day.hours),
+          ),
+      );
+      if (duplicate) {
+        throw new Error(
+          `A matching ${duplicate.status} time-off request already exists for ${duplicate.startsOn} to ${duplicate.endsOn} (${totalHours}h, request ${duplicate.id}).`,
+        );
+      }
       this.assertTimeOffBalanceLocal(b, input.kind, totalHours, this.userId);
       const now = nowIso();
       const req: HrTimeOffRequest = {
@@ -6853,7 +7023,7 @@ class LocalHrStore implements HrStore {
       attestation: input.attestation ?? undefined,
     };
     return this.mutate((b) => {
-      b.punches.push(punch);
+      this.recordPunch(b, punch);
       return punch;
     });
   }
@@ -7238,7 +7408,7 @@ class LocalHrStore implements HrStore {
             }`,
             shiftId: null,
           };
-          b.punches.push(punch);
+          this.recordPunch(b, punch);
           b.corrections.push({
             id: newId(),
             punchId: punch.id,
