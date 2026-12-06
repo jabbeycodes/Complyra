@@ -257,6 +257,7 @@ import type {
   ReconciliationItemInput,
   ReconciliationTrigger,
   PacketDetail,
+  PcspAcknowledgmentApproval,
   PendingAgency,
   RequestTrainingCorrectionInput,
   RequirementLineSignoffInput,
@@ -773,6 +774,7 @@ export interface ComplyraApi {
     frequency: string;
   }): Promise<void>;
   approveRequirement(id: string): Promise<void>;
+  getPcspAcknowledgmentApproval(individualId: string): Promise<PcspAcknowledgmentApproval | null>;
   completeRequirement(id: string, evidence: string): Promise<void>;
   reassignRequirement(id: string, ownerUserId: string): Promise<void>;
   updateRequirement(
@@ -5497,6 +5499,34 @@ export class LocalApi implements ComplyraApi {
       item.id,
     );
     await persistMeta(this.store);
+  }
+
+  async getPcspAcknowledgmentApproval(individualId: string): Promise<PcspAcknowledgmentApproval | null> {
+    const session = assertSession(this.store);
+    accessibleIndividual(this.store, session, individualId);
+    if (!hasPermission(session, "documents.upload") && !hasPermission(session, "documents.review")) {
+      return null;
+    }
+
+    const { documents, versions, requirements, audit, profiles } = this.store.db;
+    const pcspDocuments = new Set(documents.filter((document) =>
+      document.individualId === individualId && document.kind === "pcsp"
+    ).map((document) => document.id));
+    const pcspVersions = new Set(versions.filter((version) =>
+      pcspDocuments.has(version.documentId) && version.status !== "archived"
+    ).map((version) => version.id));
+    const acknowledged = new Set(requirements.filter((item) =>
+      item.individualId === individualId && item.category === "PCSP acknowledgments" &&
+      item.status !== "Pending review" && item.documentVersionId && pcspVersions.has(item.documentVersionId)
+    ).map((item) => item.id));
+    const approval = audit.find((event) =>
+      event.agencyId === session.agencyId && event.action === "requirement.approved" &&
+      event.targetType === "requirement" && event.targetId && acknowledged.has(event.targetId)
+    );
+    return approval ? {
+      approvedBy: profiles.find((profile) => profile.id === approval.actorId)?.fullName ?? null,
+      approvedAt: approval.createdAt,
+    } : null;
   }
 
   async completeRequirement(id: string, evidence: string) {
