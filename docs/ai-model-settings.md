@@ -28,7 +28,7 @@ The operator's **AI settings** screen (operator console) has four parts:
 
 - **Connection:** provider, project, region and the last connection check.
   "Check connection" calls `extract-pcsp` with `{ action: "verify" }`
-  (operator only, active, no temporary password). The function mints an OAuth
+  (active operator with no required password change). The function mints an OAuth
   token from the service account and sends one minimal `generateContent` call
   ("Reply with the single word: ok") to the default model. It records the
   result, time, model, project and region in `platform_ai_settings` and

@@ -50,20 +50,26 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [loading, session, workspace, error]);
   useEffect(() => () => watchdog.current?.dispose(), []);
 
+  function clearSession() {
+    requestId.current++;
+    setSession(null);
+    setWorkspace(null);
+    setError("");
+    setLoading(false);
+  }
+
+  useEffect(() => api.watchSessionLoss?.(clearSession), [api]);
+
   async function refresh(nextSession?: SessionUser | null) {
     const request = ++requestId.current;
     try {
-    const active = nextSession === undefined ? await api.getSession() : nextSession;
-    if (request !== requestId.current) return;
-    setSession(active);
-    if (!active || active.mustChangePassword) {
-      setWorkspace(null);
-      return;
-    }
-    if (!active.platformAdmin && active.agencyStatus !== "active") {
-      setWorkspace(null);
-      return;
-    }
+      const active = nextSession === undefined ? await api.getSession() : nextSession;
+      if (request !== requestId.current) return;
+      setSession(active);
+      if (!active || active.mustChangePassword || (!active.platformAdmin && active.agencyStatus !== "active")) {
+        setWorkspace(null);
+        return;
+      }
       const view = await api.loadWorkspace(active);
       if (request !== requestId.current) return;
       setWorkspace(view);
@@ -126,43 +132,25 @@ export function DataProvider({ children }: { children: ReactNode }) {
           await refresh(next);
         },
         changePassword: async (currentPassword, nextPassword) => {
+          const request = requestId.current;
           setError("");
           await api.changePassword(currentPassword, nextPassword);
-          const next =
-            (await api.getSession()) ??
-            (session ? { ...session, mustChangePassword: false } : null);
-          const ready = next ? { ...next, mustChangePassword: false } : null;
+          if (request !== requestId.current) return;
+          const ready = await api.getSession();
+          if (request !== requestId.current) return;
           if (!ready) {
-            setSession(null);
-            setWorkspace(null);
+            clearSession();
             return;
           }
-          // Load the workspace before flipping mustChangePassword in UI so a
-          // failed bootstrap cannot unmount the password form into an infinite
-          // "Loading workspace…" spinner.
-          try {
-            await refresh(ready);
-          } catch {
-            // Password already changed. Surface the load error on the
-            // workspace screen instead of trapping the user on the form.
-          } finally {
-            setSession(ready);
-          }
+          await refresh(ready).catch(() => {});
         },
         signOut: async () => {
-          requestId.current++;
-          setWorkspace(null);
+          clearSession();
           await api.signOut();
-          setSession(null);
-          setWorkspace(null);
-          setError("");
         },
         deleteAccount: async () => {
           await api.deleteMyAccount();
-          requestId.current++;
-          setSession(null);
-          setWorkspace(null);
-          setError("");
+          clearSession();
         },
         refresh: () => refresh(),
       }}

@@ -629,6 +629,14 @@ function makeStubStore(): HrStore {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     }),
+    peekBinder: async (staffId) => ({
+      id: `binder-${staffId}`,
+      agencyId: "agency-1",
+      staffId,
+      sections: DEFAULT_BINDER_TEMPLATE.sections,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    }),
     listBinders: async () => [],
     listBinderDocuments: async () => [],
     uploadBinderDocument: async () => {

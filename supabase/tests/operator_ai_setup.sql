@@ -34,7 +34,7 @@ select is((select count(*)::int from ai_settings_changes), 0, 'The change histor
 
 -- ---------------- Operator who must still change their password ----------------
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d5000000-0000-0000-0000-000000000003"}',true);
-select throws_ok($$select operator_ai_setup()$$, '42501', null, 'An operator with a temporary password is refused');
+select throws_ok($$select operator_ai_setup()$$, '42501', null, 'An operator with a required password change is refused');
 
 -- ---------------- Operator ----------------
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d5000000-0000-0000-0000-000000000002"}',true);

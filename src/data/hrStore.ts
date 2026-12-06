@@ -20,7 +20,7 @@ import { PHONE_CLOCK_OFF_MESSAGE } from "./housePhoneClock";
 import { scheduledStartIso } from "./lateness";
 import { centralTodayIso } from "./menuRecords";
 import { zonedWallTimeMs } from "./dueItems";
-import { claimedCoverageShifts } from "./localSchedule";
+import { claimedCoverageShifts, forgetClaimedShift, rememberClaimedShift } from "./localSchedule";
 import { staffVisibleTo, type StaffSiteRef } from "./dashboard";
 import { createSupabaseBrowserClient } from "./index";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -106,6 +106,7 @@ import {
   type StaffCorrectiveActionInput,
 } from "./performanceRecords";
 import { AGENCY_ID as EVERGREEN_DEMO_AGENCY_ID } from "./seed";
+import { notifyReadinessChanged } from "./readinessSignal";
 import {
   DOCUMENT_INACTIVE_ERROR,
   DOCUMENT_NOT_READABLE_ERROR,
@@ -561,6 +562,12 @@ export interface HrStore {
    *  template for their role (preset when one exists, else the agency
    *  default). Existing binders return their own snapshot untouched. */
   getBinder(staffId: string, roleKey?: string): Promise<StaffBinder>;
+  /** Read-only binder lookup for the readiness engine (HR P0, 2026-12-05):
+   *  the issued binder when one exists, otherwise the UNSAVED snapshot
+   *  this staff member's role would receive (id ""). Never writes, so any
+   *  viewer can compute a verdict without opening a binder as a side
+   *  effect. */
+  peekBinder(staffId: string, roleKey?: string): Promise<StaffBinder>;
   /** Every issued binder in the agency (no creation on read). The Binder
    *  Board pools its headline totals over this population so the totals
    *  describe the agency, not whichever staff list the current viewer's
@@ -2006,7 +2013,21 @@ export class SupabaseHrStore implements HrStore {
       .select()
       .single();
     throwIf(insertError, "Could not open the binder");
+    notifyReadinessChanged();
     return mapBinder(created as Record<string, unknown>);
+  }
+
+  async peekBinder(staffId: string, roleKey?: string): Promise<StaffBinder> {
+    const { data, error } = await this.client
+      .from("hr_binders")
+      .select("*")
+      .eq("agency_id", this.agencyId)
+      .eq("staff_id", staffId)
+      .maybeSingle();
+    throwIf(error, "Could not load the binder");
+    if (data) return mapBinder(data as Record<string, unknown>);
+    const library = await this.readBinderTemplateLibrary();
+    return unsavedBinderSnapshot(this.agencyId, staffId, binderTemplateForRole(library, roleKey));
   }
 
   async listBinders(): Promise<StaffBinder[]> {
@@ -5051,8 +5072,7 @@ class LocalHrStore implements HrStore {
     }
     for (const shift of own) byId.set(shift.id, shift);
     for (const shift of claimedCoverageShifts(this.agencyId)) {
-      if (!shift.id || !shift.startsAt || !shift.endsAt || byId.has(shift.id)) continue;
-      byId.set(shift.id, shift as HrShift);
+      if (!byId.has(shift.id)) byId.set(shift.id, shift);
     }
     return [...byId.values()];
   }
@@ -5084,25 +5104,36 @@ class LocalHrStore implements HrStore {
   }
 
   async updateShift(id: string, patch: Partial<HrShiftInput>): Promise<HrShift> {
-    return this.mutate((b) => {
-      const shift = b.shifts.find((s) => s.id === id);
-      if (!shift) throw new Error("Shift not found.");
-      if (patch.startsAt !== undefined || patch.endsAt !== undefined) {
-        const spanProblem = hrShiftSpanProblem(
-          patch.startsAt ?? shift.startsAt,
-          patch.endsAt ?? shift.endsAt,
-        );
-        if (spanProblem) throw new Error(spanProblem);
-      }
-      Object.assign(shift, patch);
-      return shift;
-    });
+    const buckets = this.loadAllBuckets();
+    const claimed = claimedCoverageShifts(this.agencyId).find((shift) => shift.id === id);
+    const current = buckets[this.userId]?.shifts?.find((shift) => shift.id === id)
+      ?? Object.values(buckets).flatMap((bucket) => bucket.shifts ?? []).find((shift) => shift.id === id)
+      ?? claimed;
+    if (!current) throw new Error("Shift not found.");
+
+    const updated = { ...current, ...patch };
+    if (patch.startsAt !== undefined || patch.endsAt !== undefined) {
+      const spanProblem = hrShiftSpanProblem(updated.startsAt, updated.endsAt);
+      if (spanProblem) throw new Error(spanProblem);
+    }
+    // The agency schedule can show rows created in another local user's
+    // bucket. Update the persisted copies and any in-memory pickup fallback.
+    for (const [owner, bucket] of Object.entries(buckets)) {
+      if (!bucket.shifts?.some((shift) => shift.id === id)) continue;
+      bucket.shifts = bucket.shifts.map((shift) => shift.id === id ? updated : shift);
+      this.saveBucketFor(owner, bucket);
+    }
+    if (claimed) rememberClaimedShift(this.agencyId, updated);
+    return updated;
   }
 
   async deleteShift(id: string): Promise<void> {
-    this.mutate((b) => {
-      b.shifts = b.shifts.filter((s) => s.id !== id);
-    });
+    for (const [owner, bucket] of Object.entries(this.loadAllBuckets())) {
+      if (!bucket.shifts?.some((shift) => shift.id === id)) continue;
+      bucket.shifts = bucket.shifts.filter((shift) => shift.id !== id);
+      this.saveBucketFor(owner, bucket);
+    }
+    forgetClaimedShift(this.agencyId, id);
   }
 
   async listPunches(staffId: string, fromIso: string, toIso: string): Promise<HrPunch[]> {
@@ -5596,6 +5627,13 @@ class LocalHrStore implements HrStore {
       b.binders[staffId] = binder;
     });
     return binder;
+  }
+
+  async peekBinder(staffId: string, roleKey?: string): Promise<StaffBinder> {
+    const existing = this.mergedBinders()[staffId];
+    if (existing) return existing;
+    const library = await this.readBinderTemplateLibrary();
+    return unsavedBinderSnapshot(this.agencyId, staffId, binderTemplateForRole(library, roleKey));
   }
 
   async listBinders(): Promise<StaffBinder[]> {
@@ -6206,8 +6244,20 @@ class LocalHrStore implements HrStore {
   }
 
   async listReadinessRequirements(): Promise<HrReadinessRequirement[]> {
-    return this.load()
-      .requirements.filter((r) => r.active)
+    // H-19 (HR P0, 2026-12-05): requirements are AGENCY records — HR
+    // saves them into HR's own bucket, so a staff member's self-view must
+    // read every bucket in the agency (the same merge binders use), not
+    // only their own; otherwise the self-view and HR disagree about what
+    // is required. The reader's own bucket wins on an id collision.
+    const byId = new Map<string, HrReadinessRequirement>();
+    for (const bucket of this.allAgencyBuckets()) {
+      for (const requirement of bucket.requirements ?? []) {
+        if (requirement.agencyId === this.agencyId) byId.set(requirement.id, requirement);
+      }
+    }
+    for (const requirement of this.load().requirements) byId.set(requirement.id, requirement);
+    return [...byId.values()]
+      .filter((r) => r.active)
       .sort((a, b) => a.label.localeCompare(b.label));
   }
 
@@ -7243,6 +7293,54 @@ class LocalHrStore implements HrStore {
   }
 }
 
+/** The binder a staff member WOULD receive, never persisted (peekBinder). */
+function unsavedBinderSnapshot(
+  agencyId: string,
+  staffId: string,
+  template: BinderTemplate,
+): StaffBinder {
+  return {
+    id: "",
+    agencyId,
+    staffId,
+    sections: cloneBinderTemplate(template).sections,
+    createdAt: "",
+    updatedAt: "",
+  };
+}
+
+/**
+ * Writes that can move a readiness verdict (HR P0, H-18). After any of
+ * these resolves, the store signals readinessSignal so every mounted
+ * readiness surface re-derives in the same session.
+ */
+const READINESS_WRITES = new Set<string>([
+  "acknowledgeDocument",
+  "uploadBinderDocument",
+  "verifyBinderDocument",
+  "returnBinderDocument",
+  "saveEmergencyContact",
+  "saveReadinessRequirement",
+]);
+
+export function withReadinessSignal<T extends object>(store: T): T {
+  return new Proxy(store, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop, target) as unknown;
+      if (typeof value !== "function") return value;
+      const fn = value as (...args: unknown[]) => unknown;
+      if (typeof prop === "string" && READINESS_WRITES.has(prop)) {
+        return async (...args: unknown[]) => {
+          const result = await fn.apply(target, args);
+          notifyReadinessChanged();
+          return result;
+        };
+      }
+      return fn.bind(target);
+    },
+  });
+}
+
 /* -------------------------------- factory -------------------------------- */
 
 /**
@@ -7260,8 +7358,14 @@ export function createHrStore(opts: {
   swapScope?: HrSwapScope;
 }): HrStore {
   const client = createSupabaseBrowserClient();
-  if (client) return new SupabaseHrStore(client, opts.agencyId, opts.userId, opts.roleKey, opts.swapScope);
-  return new LocalHrStore(opts.agencyId, opts.userId, opts.kioskTestSeed, opts.roleKey, opts.swapScope);
+  if (client) {
+    return withReadinessSignal(
+      new SupabaseHrStore(client, opts.agencyId, opts.userId, opts.roleKey, opts.swapScope),
+    );
+  }
+  return withReadinessSignal(
+    new LocalHrStore(opts.agencyId, opts.userId, opts.kioskTestSeed, opts.roleKey, opts.swapScope),
+  );
 }
 
 /** CSV export is pure domain logic; re-exported here for page convenience. */

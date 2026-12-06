@@ -145,6 +145,23 @@ export function teamComplianceSummary(
   };
 }
 
+/**
+ * Team readiness for one house (HR P0, 2026-12-05): how many staff the
+ * ONE readiness engine says are READY vs NOT READY. Same verdict as the
+ * Staff list and Team Compliance, counted.
+ */
+export interface TeamReadinessCounts {
+  ready: number;
+  notReady: number;
+}
+
+export function teamReadinessCounts(
+  verdicts: Array<{ verdict: "ready" | "not_ready" }>,
+): TeamReadinessCounts {
+  const ready = verdicts.filter((v) => v.verdict === "ready").length;
+  return { ready, notReady: verdicts.length - ready };
+}
+
 /** "Jan 5, 2027" — same rendering the Employee Hub uses for due dates. */
 export function formatDueDate(iso: string): string {
   const d = new Date(iso.length <= 10 ? `${iso}T12:00:00` : iso);

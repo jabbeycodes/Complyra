@@ -1,214 +1,137 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useData } from "../data/DataProvider";
-import { ROLE_TEMPLATES, grantableRoleTemplates, type RoleKey } from "../data/permissions";
-import type { InviteMemberResult } from "../data/types";
-import { USERNAME_PATTERN, normalizeUsername } from "../data/types";
-import PasswordField from "../components/PasswordField";
-import OneTimeSecret from "../components/OneTimeSecret";
+import { LocalApi } from "../data/localApi";
+import { createSupabaseBrowserClient } from "../data";
+import { grantableRoleTemplates } from "../data/permissions";
+import { centralTodayIso } from "../data/menuRecords";
+import { normalizeUsername, USERNAME_PATTERN } from "../data/types";
+import { activationUrl, provisionEmployee, type ActivationInvitation } from "./candidates/activation";
+import "./candidates/candidateIntake.css";
 
-export type CreatedMemberCredentials = InviteMemberResult & {
-  tempPassword: string;
+const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const toMinutes = (value: string) => {
+  const [hours, minutes] = value.split(":").map(Number);
+  return hours * 60 + minutes;
 };
 
-/**
- * The post-creation handover. The temporary password renders only
- * through OneTimeSecret (masked by default, explicit Show/Copy) and is
- * gone when this view unmounts — never echoed in plain text.
- */
-export function InviteCreatedView({
-  created,
-}: {
-  created: CreatedMemberCredentials;
+export function InviteCreatedView({ link, emailSent, emailRequested, username, agencyCode }: {
+  link: string; emailSent: boolean; emailRequested: boolean; username: string; agencyCode: string;
 }) {
-  return (
-    <div className="invite-success">
-      <p>
-        Give these credentials to {created.fullName} once. They will sign in
-        and must change the temporary password immediately.
-      </p>
-      <dl className="ack-meta">
-        <div>
-          <dt>Provider code</dt>
-          <dd>
-            <strong>{created.agencyCode}</strong>
-          </dd>
-        </div>
-        <div>
-          <dt>Username</dt>
-          <dd>
-            <strong>{created.username}</strong>
-          </dd>
-        </div>
-        <div>
-          <dt>Temporary password</dt>
-          <dd>
-            <OneTimeSecret value={created.tempPassword} />
-          </dd>
-        </div>
-      </dl>
-    </div>
-  );
+  const [notice, setNotice] = useState("");
+  return <div className="candidate-intake">
+    <p>{emailSent ? "Activation invitation emailed." : emailRequested
+      ? "Email delivery could not be confirmed. Share the activation link directly."
+      : "Share this activation link securely. It expires in three days."}</p>
+    <p>Provider code <strong>{agencyCode}</strong> · Username <strong>{username}</strong></p>
+    <label>Activation link <input readOnly value={link} onFocus={(event) => event.target.select()} /></label>
+    <button type="button" className="button" onClick={async () => {
+      try {
+        await navigator.clipboard.writeText(link);
+        setNotice("Activation link copied.");
+      } catch {
+        setNotice("Select the link and copy it manually.");
+      }
+    }}>Copy activation link</button>
+    {notice && <p role="status">{notice}</p>}
+  </div>;
 }
 
-export default function InviteMemberForm({
-  onCreated,
-}: {
-  onCreated?: (result: InviteMemberResult, tempPassword: string) => void;
+export type CreatedInvitation = ActivationInvitation & { username: string; emailRequested: boolean };
+
+export default function InviteMemberForm({ onCreated, candidate }: {
+  onCreated?: (invite: CreatedInvitation) => void;
+  candidate?: { id: string; name?: string; email?: string; position?: string };
 }) {
-  const { api, workspace, refresh, session } = useData();
-  const [fullName, setFullName] = useState("");
-  const [username, setUsername] = useState("");
-  const [tempPassword, setTempPassword] = useState("");
-  const [roleKey, setRoleKey] = useState<RoleKey>("dsp");
-  const [jobTitle, setJobTitle] = useState("Direct support professional");
-  const [siteId, setSiteId] = useState("");
-  const [expiresOn, setExpiresOn] = useState("");
+  const { workspace, refresh, session } = useData();
+  const client = useMemo(() => createSupabaseBrowserClient(), []);
+  const [role, setRole] = useState("dsp");
+  const [employmentType, setEmploymentType] = useState("");
+  const needsStandingPattern = Boolean(candidate) && employmentType !== "prn";
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [created, setCreated] = useState<
-    (InviteMemberResult & { tempPassword: string }) | null
-  >(null);
+  const [created, setCreated] = useState<CreatedInvitation | null>(null);
 
-  const template = ROLE_TEMPLATES.find((row) => row.key === roleKey)!;
+  if (!session) return <p>Sign in to invite an employee.</p>;
+  if (created) return <InviteCreatedView link={activationUrl(created.token)} emailSent={created.emailSent}
+    emailRequested={created.emailRequested} username={created.username} agencyCode={session.agencyCode} />;
 
-  // Grantable roles come from the canonical GRANT_RULES (src/data/permissions.ts):
-  // HR can invite staff into operational roles, but the administrator
-  // option is hidden for HR.
-  const grantableRoles = grantableRoleTemplates(session?.roleKey);
-
-  if (created) {
-    return <InviteCreatedView created={created} />;
-  }
-
-  return (
-    <form
-      onSubmit={async (e) => {
-        e.preventDefault();
-        const nextUsername = normalizeUsername(username);
-        if (!USERNAME_PATTERN.test(nextUsername)) {
-          setError("Username must be 3–40 characters: letters, numbers, or dots.");
-          return;
-        }
-        if (roleKey === "auditor" && !expiresOn) {
-          setError("Auditors need an access end date.");
-          return;
-        }
-        setBusy(true);
-        setError("");
-        try {
-          const result = await api.inviteMember({
-            fullName,
-            username: nextUsername,
-            tempPassword,
-            roleKey,
-            jobTitle,
-            siteId: siteId || null,
-            expiresOn: roleKey === "auditor" ? expiresOn : null,
-          });
-          await refresh();
-          const payload = { ...result, tempPassword };
-          setCreated(payload);
-          // The success view holds the only copy now; clear the form
-          // field so the password does not linger in the form state.
-          setTempPassword("");
-          onCreated?.(result, payload.tempPassword);
-        } catch (err) {
-          setError((err as Error).message);
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <p className="form-help">
-        Create a username and temporary password. The staff member uses your
-        agency code to sign in, then chooses their own password.
-      </p>
-      <label className="form-label">
-        Full name
-        <input
-          value={fullName}
-          onChange={(e) => {
-            setFullName(e.target.value);
-            if (!username) {
-              setUsername(
-                e.target.value
-                  .toLowerCase()
-                  .replace(/[^a-z0-9]+/g, ".")
-                  .replace(/^\.+|\.+$/g, ""),
-              );
-            }
-          }}
-          required
-        />
-      </label>
-      <label className="form-label">
-        Username
-        <input
-          value={username}
-          onChange={(e) => setUsername(e.target.value.toLowerCase())}
-          required
-        />
-      </label>
-      <PasswordField
-        label="Temporary password"
-        value={tempPassword}
-        onChange={setTempPassword}
-        minLength={8}
-        required
-      />
-      <label className="form-label">
-        Role
-        <select
-          value={roleKey}
-          onChange={(e) => {
-            const next = e.target.value as RoleKey;
-            setRoleKey(next);
-            const nextTemplate = ROLE_TEMPLATES.find((row) => row.key === next);
-            if (nextTemplate) setJobTitle(nextTemplate.name);
-          }}
-        >
-          {grantableRoles.map((option) => (
-            <option key={option.key} value={option.key}>
-              {option.shortCode} · {option.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <p className="form-help">{template.description}</p>
-      <label className="form-label">
-        Job title
-        <input value={jobTitle} onChange={(e) => setJobTitle(e.target.value)} />
-      </label>
-      <label className="form-label">
-        Home site
-        <select value={siteId} onChange={(e) => setSiteId(e.target.value)}>
-          <option value="">Agency-wide</option>
-          {workspace?.sites.map((site) => (
-            <option key={site.id} value={site.id}>
-              {site.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      {roleKey === "auditor" && (
-        <label className="form-label">
-          Access ends
-          <input
-            type="date"
-            value={expiresOn}
-            onChange={(e) => setExpiresOn(e.target.value)}
-            required
-          />
-        </label>
-      )}
-      {error && (
-        <p className="inline-error" role="alert">
-          {error}
-        </p>
-      )}
-      <button className="button primary full" type="submit" disabled={busy}>
-        {busy ? "Creating account…" : "Create member account"}
-      </button>
-    </form>
-  );
+  return <form className="candidate-intake" onSubmit={async (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const username = normalizeUsername(String(form.get("username")));
+    if (!USERNAME_PATTERN.test(username)) {
+      setError("Username must be 3–40 characters: letters, numbers, or dots.");
+      return;
+    }
+    const days = form.getAll("days").map(Number);
+    if (needsStandingPattern && !days.length) { setError("Choose at least one scheduled day."); return; }
+    const emailRequested = form.get("sendEmail") === "on";
+    setBusy(true);
+    setError("");
+    try {
+      const input = {
+        username, roleKey: role, fullName: String(form.get("fullName") ?? ""),
+        jobTitle: String(form.get("jobTitle") ?? ""), siteId: String(form.get("siteId") ?? "") || null,
+        expiresOn: String(form.get("expiresOn") ?? "") || null,
+      };
+      const invite = client ? await provisionEmployee(client, {
+        ...input, agencyId: session.agencyId, candidateId: candidate?.id,
+        email: form.get("email"), supervisorId: form.get("supervisorId") || null,
+        employmentType: employmentType || null, startDate: form.get("startDate"),
+        shift: form.get("shift"), sendEmail: emailRequested, days,
+        startMinute: needsStandingPattern ? toMinutes(String(form.get("shiftStart"))) : null,
+        endMinute: needsStandingPattern ? toMinutes(String(form.get("shiftEnd"))) : null,
+      }) : await new LocalApi().reserveDemoEmployee(input);
+      const result = { ...invite, username, emailRequested };
+      if (!candidate) setCreated(result);
+      onCreated?.(result);
+      await refresh().catch(() => undefined);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not invite the employee.");
+    } finally {
+      setBusy(false);
+    }
+  }}>
+    <label>Full name <input name="fullName" defaultValue={candidate?.name} readOnly={Boolean(candidate?.name)} required /></label>
+    <label>Contact email <input type="email" name="email" defaultValue={candidate?.email} required /></label>
+    <label>Username <input name="username" autoComplete="off" required defaultValue={
+      candidate?.name?.toLowerCase().replace(/[^a-z0-9]+/g, ".").replace(/^\.+|\.+$/g, "").slice(0, 40)
+    } /></label>
+    <label>Role <select aria-label="Role" value={role} onChange={(event) => setRole(event.target.value)}>
+      {grantableRoleTemplates(session.roleKey).map((option) => <option key={option.key} value={option.key}>{option.name}</option>)}
+    </select></label>
+    <label>Job title <input name="jobTitle" defaultValue={candidate?.position} /></label>
+    <label>Program site <select name="siteId" required={Boolean(candidate)} defaultValue="">
+      <option value="">{candidate ? "Choose site" : "Agency-wide"}</option>
+      {workspace?.sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}
+    </select></label>
+    <label>Supervisor <select name="supervisorId" required={Boolean(candidate)} defaultValue="">
+      <option value="">Choose supervisor</option>
+      {workspace?.staff.map((staff) =>
+        <option key={staff.id} value={staff.id}>{staff.name}</option>)}
+    </select></label>
+    <label>Employment type <select name="employmentType" required={Boolean(candidate)} value={employmentType}
+      onChange={(event) => setEmploymentType(event.target.value)}>
+      <option value="">Choose employment type</option>
+      <option value="full_time">Full time</option><option value="part_time">Part time</option>
+      <option value="temporary">Temporary</option><option value="contract">Contract</option>
+      <option value="prn">PRN (as needed)</option>
+    </select></label>
+    <label>Start date <input type="date" name="startDate" defaultValue={centralTodayIso()} required /></label>
+    {role === "auditor" && <label>Access ends <input name="expiresOn" type="date" required /></label>}
+    {needsStandingPattern && <fieldset>
+      <legend>Standing assignment</legend>
+      <label>Shift period <input name="shift" maxLength={80} placeholder="Day shift" required /></label>
+      <label>Shift starts <input name="shiftStart" type="time" required /></label>
+      <label>Shift ends <input name="shiftEnd" type="time" required /></label>
+      <div>{weekdays.map((day, index) => <label className="candidate-intake-check" key={day}>
+        <input type="checkbox" name="days" value={index} /> {day}
+      </label>)}</div>
+    </fieldset>}
+    {client ? <label className="candidate-intake-check"><input name="sendEmail" type="checkbox" /> Email the activation invitation</label>
+      : <p>Demo invitation links work in this browser.</p>}
+    {error && <p role="alert">{error}</p>}
+    <button className="button primary" disabled={busy}>{busy ? "Preparing invitation…" :
+      candidate ? "Approve and create invitation" : "Create activation invitation"}</button>
+  </form>;
 }

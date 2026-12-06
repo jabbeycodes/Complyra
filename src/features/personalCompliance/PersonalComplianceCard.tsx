@@ -19,6 +19,7 @@
 import { ArrowRight, ShieldCheck } from "lucide-react";
 import { useData } from "../../data/DataProvider";
 import ReadinessDonut from "./ReadinessDonut";
+import { ReadinessVerdictBlock } from "../readiness/ReadinessVerdict";
 import {
   HOUSE_DONUT_ROLES,
   formatDueDate,
@@ -58,6 +59,12 @@ export function PersonalComplianceCardView({
           View my compliance <ArrowRight size={14} />
         </button>
       </div>
+      {state.readiness && !error && (
+        <div className="readiness-self" aria-label="My readiness">
+          <span className="readiness-self-label">Ready to work:</span>{" "}
+          <ReadinessVerdictBlock readiness={state.readiness} limit={ATTENTION_PREVIEW} />
+        </div>
+      )}
       {error ? (
         <div className="personal-compliance-error" role="alert">
           {error}
@@ -145,6 +152,11 @@ export function PersonalComplianceStripView({
       )}
       <div className="personal-strip-copy">
         <strong>My compliance</strong>
+        {state.readiness && !error && (
+          <span className="readiness-self" aria-label="My readiness">
+            <ReadinessVerdictBlock readiness={state.readiness} compact />
+          </span>
+        )}
         {error ? (
           <span role="alert">{error}</span>
         ) : loading ? (

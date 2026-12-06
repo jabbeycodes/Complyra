@@ -3,6 +3,7 @@ import {
   seesHousePhoneClock,
   type HousePhoneClock,
 } from "./housePhoneClock";
+import { notifyReadinessChanged } from "./readinessSignal";
 import { agencyIdentityFromRow, normalizeAgencyIdentity, type AgencyIdentity } from "./agencyIdentity";
 import { parseRequirementScorecard } from "./scorecard";
 import { assertChartPdf } from "./documentLimits";
@@ -46,8 +47,6 @@ import type {
   AgencyStatus,
   CreateAgencyInput,
   CreateAgencyResult,
-  InviteMemberInput,
-  InviteMemberResult,
   LegacyLineSignoffInput,
   LoginInput,
   MedDoseException,
@@ -97,11 +96,10 @@ import {
   LOGIN_FAILED_MESSAGE,
   LOGIN_RETRY_MESSAGE,
   LOGIN_NO_MEMBERSHIP_MESSAGE,
-  USERNAME_PATTERN,
   normalizeAgencyCode,
   normalizeUsername,
 } from "./types";
-import { generateTempPassword } from "./agencyCode";
+import { canResetStaffPassword } from "./passwordRecovery";
 import { canAccessSite, isAgencyWideViewer } from "./dashboard";
 import { trainingRosterEntries } from "./trainingRosterScope";
 import type { IndividualPhoto } from "./individualPhotos";
@@ -2826,6 +2824,53 @@ export class HostedApi implements ComplyraApi {
     return threads.reduce((sum, thread) => sum + thread.unreadCount, 0);
   }
 
+  watchSessionLoss(onLoss: () => void) {
+    let stopped = false;
+    let checking = false;
+    let hadSession = false;
+    const loseSession = () => {
+      hadSession = false;
+      onLoss();
+    };
+    const { data: { subscription } } = this.client.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_OUT" && hadSession) loseSession();
+      else if (session) hadSession = true;
+    });
+    const check = async () => {
+      if (checking || stopped) return;
+      checking = true;
+      try {
+        const { data: before } = await this.client.auth.getSession();
+        if (stopped) return;
+        if (!before.session) {
+          if (hadSession) loseSession();
+          return;
+        }
+        hadSession = true;
+        const { data, error } = await this.client.rpc("password_session_active");
+        if (stopped || (data !== false && !isEndedSessionError(error))) return;
+        const { data: after } = await this.client.auth.getSession();
+        if (stopped || after.session?.access_token !== before.session.access_token) return;
+        loseSession();
+        await this.client.auth.signOut({ scope: "local" });
+      } catch {
+        // The next check retries transient connection failures.
+      } finally {
+        checking = false;
+      }
+    };
+    const timer = setInterval(() => void check(), 5000);
+    const onVisible = () => { if (!document.hidden) void check(); };
+    globalThis.document?.addEventListener("visibilitychange", onVisible);
+    void check();
+    return () => {
+      stopped = true;
+      subscription.unsubscribe();
+      clearInterval(timer);
+      globalThis.document?.removeEventListener("visibilitychange", onVisible);
+    };
+  }
+
   async getSession(): Promise<SessionUser | null> {
     const now = Date.now();
     const kept = this.sessionLookup;
@@ -2948,47 +2993,6 @@ export class HostedApi implements ComplyraApi {
     };
   }
 
-  async inviteMember(input: InviteMemberInput): Promise<InviteMemberResult> {
-    const session = await this.requireSession();
-    if (!session.permissions["members.invite"]) {
-      throw new Error("You do not have permission to add members.");
-    }
-    // HR-ROLES (2026-09-13): HR may invite staff, but only an administrator
-    // may invite another administrator (mirror of the edge-function guard).
-    if (!canGrantRole(session.roleKey, input.roleKey)) {
-      throw new Error("Only an administrator can invite someone to that role.");
-    }
-    const username = normalizeUsername(input.username);
-    if (!USERNAME_PATTERN.test(username)) {
-      throw new Error("Username must be 3–40 characters: letters, numbers, or dots.");
-    }
-    const { data, error } = await this.client.functions.invoke("invite-member", {
-      body: {
-        username,
-        tempPassword: input.tempPassword,
-        fullName: input.fullName.trim(),
-        roleKey: input.roleKey,
-        jobTitle: input.jobTitle,
-        siteId: input.siteId ?? null,
-        expiresOn: input.expiresOn ?? null,
-      },
-    });
-    if (error) {
-      const body = (data as { error?: string } | null)?.error;
-      throw new Error(body || error.message || "Could not add that member.");
-    }
-    if ((data as { error?: string } | null)?.error) {
-      throw new Error((data as { error: string }).error);
-    }
-    const result = data as InviteMemberResult;
-    return {
-      username: result.username ?? username,
-      agencyCode: result.agencyCode ?? session.agencyCode,
-      fullName: result.fullName ?? input.fullName.trim(),
-      role: result.role ?? capabilityForRoleKey(input.roleKey),
-    };
-  }
-
   async assignMemberRole(
     userId: string,
     roleKey: string,
@@ -3072,24 +3076,43 @@ export class HostedApi implements ComplyraApi {
     );
   }
 
-  async resetMemberPassword(userId: string) {
+  async resetMemberPassword(userId: string, reason: string, confirmed: boolean) {
     const session = await this.requireSession();
-    this.requirePermission(session, "members.reset_password");
-    const { data, error } = await this.client.functions.invoke(
-      "reset-member-password",
-      { body: { userId } },
-    );
-    if (error) {
-      const body = (data as { error?: string } | null)?.error;
-      throw new Error(body || error.message || "Could not reset that password.");
+    if (!canResetStaffPassword(session.roleKey)) {
+      throw new Error("You do not have permission to reset passwords.");
     }
-    if ((data as { error?: string } | null)?.error) {
-      throw new Error((data as { error: string }).error);
+    const { data, error } = await this.client.functions.invoke("reset-member-password", {
+      body: { userId, reason, confirmed },
+    });
+    if (!error && typeof data?.link === "string" && /#\/set-password\/[0-9a-f]{64}$/.test(data.link)) {
+      return { link: data.link };
     }
-    return {
-      tempPassword:
-        (data as { tempPassword?: string }).tempPassword || generateTempPassword(),
-    };
+    throw new Error(await passwordRecoveryError(error, "Could not reset that password."));
+  }
+
+  async listStaffPasswordResets(userId: string) {
+    const session = await this.requireSession();
+    if (!canResetStaffPassword(session.roleKey)) return [];
+    const { data, error } = await this.client.from("audit_events")
+      .select("detail, created_at")
+      .eq("agency_id", session.agencyId)
+      .eq("target_id", userId)
+      .eq("action", "member.password_reset")
+      .order("created_at", { ascending: false });
+    throwIf(error, "Could not load password reset history.");
+    return (data ?? []).map((row) => ({ detail: row.detail as string, createdAt: row.created_at as string }));
+  }
+
+  async requestPasswordRecovery(input: Pick<LoginInput, "agencyCode" | "username">) {
+    await this.client.functions.invoke("password-recovery", { body: input });
+  }
+
+  async redeemPasswordRecovery(token: string, password: string) {
+    const { data, error } = await this.client.functions.invoke("password-recovery", {
+      body: { action: "redeem", token, password },
+    });
+    if (!error && typeof data?.requestedBy === "string") return data.requestedBy;
+    throw new Error(await passwordRecoveryError(error, "Could not set the password. Try again."));
   }
 
   async listAgencies(): Promise<PendingAgency[]> {
@@ -8371,7 +8394,8 @@ export class HostedApi implements ComplyraApi {
   ): Promise<SessionUser | null> {
     // SECURITY DEFINER so a valid Auth user is not told they have no agency
     // when memberships RLS cannot see their own row yet.
-    const { data: context } = await this.client.rpc("login_context");
+    const { data: context, error } = await this.client.rpc("login_context");
+    if (isEndedSessionError(error)) return null;
     const ctx = (context ?? {}) as {
       profile?: Record<string, unknown> | null;
       membership?: Record<string, unknown> | null;
@@ -8403,6 +8427,7 @@ export class HostedApi implements ComplyraApi {
           name: String(ctx.agency.name ?? "Agency"),
           agency_code: String(ctx.agency.agency_code ?? ""),
           status: String(ctx.agency.status ?? "active"),
+          provisioned_by: ctx.agency.provisioned_by,
         }
       : null;
 
@@ -8451,7 +8476,7 @@ export class HostedApi implements ComplyraApi {
     if (!agency) {
       const { data } = await this.client
         .from("agencies")
-        .select("id, name, agency_code, status")
+        .select("id, name, agency_code, status, provisioned_by")
         .eq("id", membership.agency_id)
         .maybeSingle();
       agency = data
@@ -8460,6 +8485,7 @@ export class HostedApi implements ComplyraApi {
             name: data.name,
             agency_code: data.agency_code,
             status: data.status,
+            provisioned_by: data.provisioned_by,
           }
         : null;
     }
@@ -8492,6 +8518,9 @@ export class HostedApi implements ComplyraApi {
       expiresOn: membership.expires_on ? String(membership.expires_on).slice(0, 10) : null,
       permissions: (agencyRole?.permissions as PermissionMap) ?? defaultPermissions(roleKey),
       platformAdmin: Boolean(profile.platform_admin),
+      agencyProvisionedBy: agency?.provisioned_by === "self" || agency?.provisioned_by === "platform"
+        ? agency.provisioned_by
+        : undefined,
       agencyStatus:
         agency?.status === "pending" || agency?.status === "rejected"
           ? agency.status
@@ -10986,7 +11015,10 @@ export class HostedApi implements ComplyraApi {
 
   async listCertificates(userId: string): Promise<StaffCertificate[]> {
     const session = await this.requireSession();
-    this.requireCertificateRead(session);
+    // H-19 (HR P0, 2026-12-05): a staff member always reads their OWN
+    // certificate records (RLS: staff_certificates_select_self), so the
+    // self-view shows exactly the record HR entered.
+    if (userId !== session.userId) this.requireCertificateRead(session);
     const { data, error } = await this.client
       .from("staff_certificates")
       .select("*")
@@ -11031,6 +11063,7 @@ export class HostedApi implements ComplyraApi {
       "certificate",
       cert.id,
     );
+    notifyReadinessChanged();
     return cert;
   }
 
@@ -11103,6 +11136,7 @@ export class HostedApi implements ComplyraApi {
       "certificate",
       updated.id,
     );
+    notifyReadinessChanged();
     return updated;
   }
 
@@ -11123,6 +11157,7 @@ export class HostedApi implements ComplyraApi {
       "certificate",
       cert.id,
     );
+    notifyReadinessChanged();
   }
 
   async certificatesExpiringSoon(days: number): Promise<ExpiringCertificate[]> {
@@ -17199,6 +17234,18 @@ function mapAckRow(row: Record<string, unknown>): AcknowledgmentRow {
 }
 
 /** The sign-in function's message for a failed attempt, safe to show. */
+function isEndedSessionError(error: { code?: string } | null) {
+  return error?.code === "PT401" || error?.code === "PGRST301";
+}
+
+async function passwordRecoveryError(error: unknown, fallback: string) {
+  if (error instanceof FunctionsHttpError) {
+    const body = await error.context.json().catch(() => null);
+    if (typeof body?.error === "string") return body.error;
+  }
+  return fallback;
+}
+
 async function signInErrorMessage(error: unknown): Promise<string> {
   if (error instanceof FunctionsHttpError) {
     try {

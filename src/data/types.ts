@@ -201,6 +201,7 @@ export interface SessionUser {
   permissions: Record<string, boolean>;
   platformAdmin: boolean;
   agencyStatus: AgencyStatus;
+  agencyProvisionedBy?: AgencyProvisionedBy;
 }
 
 export interface LoginInput {

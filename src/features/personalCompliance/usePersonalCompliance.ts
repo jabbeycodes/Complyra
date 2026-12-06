@@ -1,17 +1,23 @@
 /**
- * usePersonalCompliance — loads the signed-in user's readiness roll-up the
- * same way Employee Hub → My Compliance does: the agency's readiness
- * requirements plus the user's compliance evidence, rolled up by
- * `rollupCompliance`. Shared by the Overview card/strip and the mobile
- * home card so every dashboard reads the same numbers from the same store.
+ * usePersonalCompliance — the signed-in user's readiness for the Overview
+ * card/strip and the mobile home card.
+ *
+ * HR P0 (H-17/H-19, 2026-12-05): this reads the ONE readiness engine
+ * (useOwnReadiness → data/staffReadiness.ts) — the same verdict and the
+ * same per-requirement roll-up as Employee Hub → My Compliance, Team
+ * Compliance and the Staff list — instead of assembling its own roll-up.
+ * `readiness` carries the READY / NOT READY verdict with its reasons;
+ * `items` stays the per-requirement roll-up the donuts count.
  */
-import { useEffect, useMemo, useState } from "react";
-import {
-  rollupCompliance,
-  type ReadinessResult,
-} from "../../data/hr";
-import { createHrStore } from "../../data/hrStore";
+import { useMemo } from "react";
+import type { ReadinessResult } from "../../data/hr";
+import type {
+  ReadinessApi,
+  ReadinessStore,
+  StaffReadiness,
+} from "../../data/staffReadiness";
 import type { SessionUser } from "../../data/types";
+import { useOwnReadiness } from "../readiness/useStaffReadiness";
 import {
   summarizePersonalCompliance,
   type PersonalComplianceSummary,
@@ -22,66 +28,28 @@ export interface PersonalComplianceState {
   error: string;
   items: ReadinessResult[];
   summary: PersonalComplianceSummary;
+  /** The one readiness verdict (null/absent while loading or on error). */
+  readiness?: StaffReadiness | null;
 }
 
 const EMPTY_SUMMARY = summarizePersonalCompliance([]);
+const NO_ITEMS: ReadinessResult[] = [];
 
 export function usePersonalCompliance(
   session: SessionUser | null,
+  deps?: { store?: ReadinessStore; api?: ReadinessApi | null },
 ): PersonalComplianceState {
-  const store = useMemo(
-    () =>
-      session
-        ? createHrStore({ agencyId: session.agencyId, userId: session.userId })
-        : null,
-    [session],
-  );
-  const [items, setItems] = useState<ReadinessResult[]>([]);
-  const [loading, setLoading] = useState(Boolean(session));
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    if (!session || !store) {
-      setLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    setError("");
-    Promise.all([
-      store.listReadinessRequirements(),
-      store.getComplianceEvidence(session.userId),
-    ])
-      .then(([requirements, evidence]) => {
-        if (cancelled) return;
-        setItems(
-          rollupCompliance(
-            session.userId,
-            session.roleKey,
-            requirements,
-            evidence,
-            new Date().toISOString(),
-          ),
-        );
-        setLoading(false);
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setError(
-          err instanceof Error && err.message
-            ? err.message
-            : "Could not load your compliance status.",
-        );
-        setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [store, session]);
-
+  const own = useOwnReadiness(session, deps);
+  const items = own.readiness?.requirements ?? NO_ITEMS;
   const summary = useMemo(
     () => (items.length ? summarizePersonalCompliance(items) : EMPTY_SUMMARY),
     [items],
   );
-  return { loading, error, items, summary };
+  return {
+    loading: own.loading && !own.readiness,
+    error: own.error,
+    items,
+    summary,
+    readiness: own.readiness,
+  };
 }

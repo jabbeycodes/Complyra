@@ -5,9 +5,9 @@ import { Toggle } from "@ui-sdk/react/toggle";
 /**
  * OneTimeSecret — the ONLY way a credential is ever shown after creation.
  *
- * A temporary password exists on screen for exactly one reason: the
- * person who created the account must hand it to its owner once. This
- * control keeps that handover deliberate:
+ * The person who created the account can review their chosen password
+ * or hand an issued credential to its owner. This control keeps either
+ * action deliberate:
  * - Masked by default with a fixed-length mask (the real value — and
  *   even its length — is not in the rendered page until revealed).
  * - "Show" is an explicit, reversible reveal; "Copy" hands the value
@@ -22,9 +22,11 @@ const MASK = "••••••••••";
 export default function OneTimeSecret({
   value,
   onDone,
+  hiddenLabel = "Password hidden",
 }: {
   value: string;
   onDone?: () => void;
+  hiddenLabel?: string;
 }) {
   const [revealed, setRevealed] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -49,7 +51,7 @@ export default function OneTimeSecret({
           <span className="onetime-secret-mask" aria-hidden="true">
             {MASK}
           </span>
-          <span className="sr-only">Password hidden</span>
+          <span className="sr-only">{hiddenLabel}</span>
         </>
       )}
       <span className="onetime-secret-actions">

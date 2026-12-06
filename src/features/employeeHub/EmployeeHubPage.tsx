@@ -113,6 +113,8 @@ import {
 import { agencyFileSlug } from "../../domain";
 import { useOperatingRules, useOvertimeLines } from "./useOvertimeLines";
 import { shiftFormFromSpan, shiftSpanFromForm } from "../../data/shiftForm";
+import { addIsoDays, coverageQueryWindow, currentWeekStart, dayHeading, shiftTimeOnDate, shiftTouchesDate, weekDates } from "../coverage/coverageWeek";
+import { shiftNotesForDisplay } from "../coverage/scheduleChecks";
 import {
   paidLeaveHours,
   payPeriodPunchWindow,
@@ -154,8 +156,22 @@ import {
   StaffingPatternRow,
 } from "./StaffingBoard";
 import { BinderTab } from "../newHireBinder/BinderPanel";
+import {
+  useOwnReadiness,
+  useReadinessRevision,
+  useStaffReadiness,
+} from "../readiness/useStaffReadiness";
+import {
+  AssigneeReadinessFlag,
+  ReadinessVerdictBlock,
+  StaffReadinessCell,
+} from "../readiness/ReadinessVerdict";
+import { READINESS_VERDICT_LABELS } from "../../data/staffReadiness";
+import type { ReadinessApi, ReadinessStore } from "../../data/staffReadiness";
 import { PerformanceTab } from "./PerformanceTab";
 import { PointsPanel } from "./PointsPanel";
+import { MyEmployeeOnboarding } from "../candidates/EmployeeOnboardingPanel";
+import CandidateIntakePanel, { canManageCandidateIntake } from "../candidates/CandidateIntakePanel";
 import { BinderBoardTab } from "../newHireBinder/BinderBoardPanel";
 import { WhosHereNow } from "./WhosHereNow";
 import { PunchExceptions } from "./PunchExceptions";
@@ -229,15 +245,6 @@ function dayStamp(d: Date): string {
   const m = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
   return `${y}-${m}-${day}`;
-}
-
-/** Whole days of overlap between two inclusive "YYYY-MM-DD" ranges. */
-/** The agency work week runs Sunday through Saturday. */
-function startOfWeek(d: Date): Date {
-  const x = new Date(d);
-  x.setHours(0, 0, 0, 0);
-  x.setDate(x.getDate() - x.getDay());
-  return x;
 }
 
 function addDays(d: Date, n: number): Date {
@@ -636,6 +643,9 @@ export function EmployeeHubShell({
       ...(session.roleKey === "auditor"
         ? EMPLOYEE_TABS.filter((t) => t.id !== "timeoff")
         : EMPLOYEE_TABS),
+      ...(canManageCandidateIntake(session)
+        ? [{ id: "candidates", label: "Candidates", icon: Users }]
+        : []),
       ...MANAGER_TABS.filter(
         (t) =>
           // A manager tab opens when at least one of its SPECIFIED gates
@@ -747,6 +757,10 @@ export function EmployeeHubShell({
         title="Employee Hub"
         description="Schedules, time clock, timecards, compliance, and HR documents — one place."
       />
+      <MyEmployeeOnboarding key={session.userId} agencyId={session.agencyId} onOpenBinder={() => {
+        setBinderFocusId(null);
+        setTab("binder");
+      }} />
       <Tabs value={tab} onValueChange={(value) => { if (value !== null) { setTab(value); setTabTouched(true); } }}>
       <TabsList className="hub-tabs-wrap" aria-label="Employee Hub sections">
         {tabs.map((t) => {
@@ -845,6 +859,10 @@ export function EmployeeHubShell({
             />
           
         }</TabsPanel>
+        <TabsPanel value="candidates">
+          {canManageCandidateIntake(session) && <CandidateIntakePanel key={session.agencyId} session={session} store={store}
+            onOpenBinder={(staffId) => { setBinderFocusId(staffId); setTab("binder"); }} />}
+        </TabsPanel>
         <TabsPanel value="documents">
           <DocumentsTab
             session={session}
@@ -921,23 +939,24 @@ function MyScheduleTab({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const weekStart = useMemo(() => addDays(startOfWeek(new Date()), weekOffset * 7), [weekOffset]);
-  const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
+  const weekStart = addIsoDays(currentWeekStart(), weekOffset * 7);
+  const days = useMemo(() => weekDates(weekStart), [weekStart]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError("");
-    const from = weekStart.toISOString();
-    const to = addDays(weekStart, 7).toISOString();
+    const { fromIso, toIso } = coverageQueryWindow(weekStart);
     store
-      .listShifts(from, to)
+      .listShifts(fromIso, toIso)
       .then((all) => {
         if (cancelled) return;
         // My shifts plus open shifts I could pick up.
         setShifts(
           all.filter(
-            (s) => s.status === "published" && (s.staffId === session.userId || s.staffId === null),
+            (s) => s.status === "published" &&
+              (s.staffId === session.userId || s.staffId === null) &&
+              days.some((date) => shiftTouchesDate(s.startsAt, s.endsAt, date)),
           ),
         );
         setLoading(false);
@@ -950,7 +969,7 @@ function MyScheduleTab({
     return () => {
       cancelled = true;
     };
-  }, [store, weekStart, session.userId]);
+  }, [store, weekStart, days, session.userId]);
 
   // Read-only recurring patterns for this staff member.
   const [patterns, setPatterns] = useState<HrStaffingPattern[]>([]);
@@ -975,7 +994,7 @@ function MyScheduleTab({
         <div>
           <h2>My Schedule</h2>
           <p className="hub-sub">
-            Week of {fmtDate(weekStart.toISOString())} — your shifts and open shifts.
+            Week of {fmtDate(weekStart)} — your shifts and open shifts.
           </p>
         </div>
         <div className="hub-row">
@@ -994,24 +1013,23 @@ function MyScheduleTab({
       ) : shifts.length === 0 ? (
         <Empty title="No shifts this week" text="Nothing scheduled for you this week." mark="quiet" />
       ) : (
-        days.map((day) => {
-          const stamp = dayStamp(day);
-          const dayShifts = shifts.filter((s) => s.startsAt.slice(0, 10) === stamp);
+        days.map((stamp) => {
+          const dayShifts = shifts.filter((s) => shiftTouchesDate(s.startsAt, s.endsAt, stamp));
           if (!dayShifts.length) return null;
           return (
             <div className="hub-day-group" key={stamp}>
-              <h3>{day.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" })}</h3>
+              <h3>{dayHeading(stamp)}</h3>
               <ul className="hub-list">
                 {dayShifts.map((s) => (
                   <li className="hub-list-item" key={s.id}>
                     <div className="hub-item-main">
                       <span className="hub-item-title">
-                        {fmtTime(s.startsAt)} – {fmtTime(s.endsAt)} · {s.title}
+                        {shiftTimeOnDate(s.startsAt, s.endsAt, stamp)} · {s.title}
                       </span>
                       <span className="hub-item-sub">
                         {siteName(sites, s.siteId)}
                         {s.staffId === null ? " · Open shift" : ""}
-                        {s.notes ? ` · ${s.notes}` : ""}
+                        {s.notes ? ` · ${shiftNotesForDisplay(s.notes)}` : ""}
                       </span>
                     </div>
                     {s.staffId === null && <span className={statusClass("open")}>Open</span>}
@@ -2015,45 +2033,24 @@ function MyTimecardTab({
 
 /* ------------------------------ My Compliance ----------------------------- */
 
-function MyComplianceTab({ session, store }: { session: SessionUser; store: HrStore }) {
-  const [requirements, setRequirements] = useState<HrReadinessRequirement[]>([]);
-  const [evidence, setEvidence] = useState<ComplianceEvidence | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    Promise.all([store.listReadinessRequirements(), store.getComplianceEvidence(session.userId)])
-      .then(([reqs, ev]) => {
-        if (cancelled) return;
-        setRequirements(reqs);
-        setEvidence(ev);
-        setLoading(false);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setError(errMessage(err, "Could not load your compliance status."));
-        setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [store, session.userId]);
-
-  const items: ReadinessResult[] = useMemo(
-    () =>
-      evidence
-        ? rollupCompliance(
-            session.userId,
-            session.roleKey,
-            requirements,
-            evidence,
-            new Date().toISOString(),
-          )
-        : [],
-    [requirements, evidence, session.userId, session.roleKey],
-  );
+export function MyComplianceTab({
+  session,
+  store,
+  readinessDeps,
+}: {
+  session: SessionUser;
+  store: HrStore;
+  /** Test seam: inject the readiness store/API. */
+  readinessDeps?: { store?: ReadinessStore; api?: ReadinessApi | null };
+}) {
+  // HR P0 (H-17/H-19): the self-view reads the ONE readiness engine — the
+  // same records, the same verdict HR sees on the Staff list and Team
+  // Compliance — instead of its own roll-up.
+  const own = useOwnReadiness(session, readinessDeps ?? { store });
+  const loading = own.loading && !own.readiness;
+  const error = own.error;
+  const items: ReadinessResult[] = own.readiness?.requirements ?? [];
+  const evidence = own.readiness;
   const attention = items.filter(
     (i) => i.status === "missing_or_expired" || i.status === "due_soon",
   );
@@ -2066,10 +2063,16 @@ function MyComplianceTab({ session, store }: { session: SessionUser; store: HrSt
         within {DUE_SOON_DAYS} days are flagged.
       </p>
       {error && <div className="hub-error" role="alert">{error}</div>}
+      {!loading && evidence && (
+        <div className="readiness-self" aria-label="My readiness">
+          <span className="readiness-self-label">Ready to work:</span>{" "}
+          <ReadinessVerdictBlock readiness={evidence} />
+        </div>
+      )}
       {loading || !evidence ? (
-        <p>Loading…</p>
+        error ? null : <p>Loading…</p>
       ) : items.length === 0 ? (
-        <Empty title="No requirements assigned" text="Readiness is not assessed. No readiness requirements are assigned to your role; New Hire Binder completion is separate." mark="quiet" />
+        <Empty title="No requirements assigned" text="No readiness requirements are assigned to your role. Your readiness verdict above also reads your New Hire Binder." mark="quiet" />
       ) : (
         <>
           {attention.length > 0 && (
@@ -3151,17 +3154,30 @@ function TeamScheduleTab({
   // not training-cleared yet.
   const assignee = staffList.find((s) => s.userId === form.staffId);
   const clearanceWarning = useAssigneeClearanceWarning(api, assignee?.userId ?? null, assignee?.roleKey ?? null);
+  // HR P0 (H-17): the scheduling gate — every assignable staff member's
+  // ONE readiness verdict, so an unready staff member is visibly flagged
+  // in the picker and beside it (flag, never block). Loaded only while
+  // the form is open.
+  const assigneeReadiness = useStaffReadiness(
+    showForm ? session : null,
+    assignableStaff.map((s) => ({ userId: s.userId, roleKey: s.roleKey })),
+    { store },
+  );
 
-  const weekStart = useMemo(() => addDays(startOfWeek(new Date()), weekOffset * 7), [weekOffset]);
-  const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
+  const weekStart = addIsoDays(currentWeekStart(), weekOffset * 7);
+  const days = useMemo(() => weekDates(weekStart), [weekStart]);
+  const recurringWeekStart = useMemo(() => new Date(`${weekStart}T12:00:00`), [weekStart]);
 
   const load = () => {
     setLoading(true);
     setError("");
+    const { fromIso, toIso } = coverageQueryWindow(weekStart);
     store
-      .listShifts(weekStart.toISOString(), addDays(weekStart, 7).toISOString(), siteFilter || undefined)
-      .then((s) => {
-        setShifts(s);
+      .listShifts(fromIso, toIso, siteFilter || undefined)
+      .then((rows) => {
+        setShifts(rows.filter((shift) =>
+          shift.status !== "cancelled" && days.some((date) => shiftTouchesDate(shift.startsAt, shift.endsAt, date)),
+        ));
         setLoading(false);
       })
       .catch((err) => {
@@ -3170,7 +3186,7 @@ function TeamScheduleTab({
       });
   };
 
-  useEffect(load, [store, weekStart, siteFilter]);
+  useEffect(load, [store, weekStart, days, siteFilter]);
 
   // Recurring coverage comes from staffing patterns, shown alongside the
   // dated one-off shifts.
@@ -3191,7 +3207,7 @@ function TeamScheduleTab({
 
   const openCreate = () => {
     setEditing(null);
-    setForm({ title: "Shift", siteId: siteFilter, staffId: "", date: dayStamp(weekStart), start: "08:00", end: "16:00", notes: "", status: "published" });
+    setForm({ title: "Shift", siteId: siteFilter, staffId: "", date: weekStart, start: "08:00", end: "16:00", notes: "", status: "published" });
     setShowForm(true);
   };
 
@@ -3202,7 +3218,7 @@ function TeamScheduleTab({
       siteId: s.siteId ?? "",
       staffId: s.staffId ?? "",
       ...shiftFormFromSpan(s.startsAt, s.endsAt),
-      notes: s.notes ?? "",
+      notes: shiftNotesForDisplay(s.notes) ?? "",
       status: s.status,
     });
     setShowForm(true);
@@ -3273,7 +3289,7 @@ function TeamScheduleTab({
       <div className="hub-row">
         <div>
           <h2>Team Schedule</h2>
-          <p className="hub-sub">Week of {fmtDate(weekStart.toISOString())}. Create, assign, and publish shifts — including open shifts.</p>
+          <p className="hub-sub">Week of {fmtDate(weekStart)}. Create, assign, and publish shifts — including open shifts.</p>
         </div>
         <button className="hub-btn primary" onClick={openCreate}>
           <Plus size={18} /> Add shift
@@ -3307,7 +3323,7 @@ function TeamScheduleTab({
         The recurring plan (from staffing patterns) next to the one-off shifts
         below. Dated shifts remain the source of truth for actual coverage.
       </p>
-      <RecurringCoverageStrip patterns={patterns} staffList={staffList} weekStart={weekStart} />
+      <RecurringCoverageStrip patterns={patterns} staffList={staffList} weekStart={recurringWeekStart} />
       {showForm && (
         <div className="hub-inline-form" style={{ marginBottom: 20 }}>
           <h3>{editing ? "Edit shift" : "Add shift"}</h3>
@@ -3323,7 +3339,13 @@ function TeamScheduleTab({
                 onChange={(next) => setForm({ ...form, staffId: next })}
                 options={[
                   { value: "", label: "Open shift (unassigned)" },
-                  ...assignableStaff.map((s) => ({ value: s.userId, label: s.fullName })),
+                  ...assignableStaff.map((s) => ({
+                    value: s.userId,
+                    label:
+                      assigneeReadiness.byStaff.get(s.userId)?.verdict === "not_ready"
+                        ? `${s.fullName} — ${READINESS_VERDICT_LABELS.not_ready}`
+                        : s.fullName,
+                  })),
                 ]}
               />
             </label>
@@ -3332,6 +3354,13 @@ function TeamScheduleTab({
                 {clearanceWarning}
               </p>
             )}
+            <AssigneeReadinessFlag
+              staffId={assignee?.userId ?? null}
+              roleKey={assignee?.roleKey ?? null}
+              className="hub-clearance-warning readiness-flag"
+              session={session}
+              deps={{ store }}
+            />
             <label>
               Site
               <AppSelect
@@ -3385,23 +3414,22 @@ function TeamScheduleTab({
       ) : shifts.length === 0 ? (
         <Empty title="No shifts this week" text="Add the first shift to get the week scheduled." mark="quiet" />
       ) : (
-        days.map((day) => {
-          const stamp = dayStamp(day);
-          const dayShifts = shifts.filter((s) => s.startsAt.slice(0, 10) === stamp);
+        days.map((stamp) => {
+          const dayShifts = shifts.filter((s) => shiftTouchesDate(s.startsAt, s.endsAt, stamp));
           if (!dayShifts.length) return null;
           return (
             <div className="hub-day-group" key={stamp}>
-              <h3>{day.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" })}</h3>
+              <h3>{dayHeading(stamp)}</h3>
               <ul className="hub-list">
                 {dayShifts.map((s) => (
                   <li className="hub-list-item" key={s.id}>
                     <div className="hub-item-main">
                       <span className="hub-item-title">
-                        {fmtTime(s.startsAt)} – {fmtTime(s.endsAt)} · {s.title}
+                        {shiftTimeOnDate(s.startsAt, s.endsAt, stamp)} · {s.title}
                       </span>
                       <span className="hub-item-sub">
                         {staffName(staffList, s.staffId)} · {siteName(sites, s.siteId)}
-                        {s.notes ? ` · ${s.notes}` : ""}
+                        {s.notes ? ` · ${shiftNotesForDisplay(s.notes)}` : ""}
                       </span>
                     </div>
                     <div className="hub-row">
@@ -4002,69 +4030,68 @@ function TimecardsTab({
 
 /* ----------------------------- Team Compliance ---------------------------- */
 
-function TeamComplianceTab({
+export function TeamComplianceTab({
   session,
   store,
   staffList,
   canManage,
+  readinessDeps,
 }: {
   session: SessionUser;
   store: HrStore;
   staffList: HubStaffEntry[];
   canManage: boolean;
+  /** Test seam: inject the readiness store/API. */
+  readinessDeps?: { store?: ReadinessStore; api?: ReadinessApi | null };
 }) {
   const [requirements, setRequirements] = useState<HrReadinessRequirement[]>([]);
-  const [evidenceByStaff, setEvidenceByStaff] = useState<Record<string, ComplianceEvidence>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [showReqForm, setShowReqForm] = useState(false);
   const [draft, setDraft] = useState<RequirementDraft>(emptyRequirementDraft);
   const patchDraft = (patch: Partial<RequirementDraft>) => setDraft((prev) => ({ ...prev, ...patch }));
   const [busy, setBusy] = useState(false);
+  const revision = useReadinessRevision();
 
+  // The requirement columns (and the editor's picker).
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError("");
-    (async () => {
-      try {
-        const reqs = await store.listReadinessRequirements();
-        const entries = await Promise.all(
-          staffList.map(async (s) => {
-            const ev = await store.getComplianceEvidence(s.userId).catch(
-              (): ComplianceEvidence => ({ certs: [], trainings: [], delegations: [], docAcks: [] }),
-            );
-            return [s.userId, ev] as const;
-          }),
-        );
+    store
+      .listReadinessRequirements()
+      .then((reqs) => {
         if (cancelled) return;
         setRequirements(reqs);
-        setEvidenceByStaff(Object.fromEntries(entries));
         setLoading(false);
-      } catch (err) {
+      })
+      .catch((err) => {
         if (cancelled) return;
         setError(errMessage(err, "Could not load team compliance."));
         setLoading(false);
-      }
-    })();
+      });
     return () => {
       cancelled = true;
     };
-  }, [store, staffList]);
+  }, [store, revision]);
+
+  // HR P0 (H-17/H-18): every cell and the verdict column come from the
+  // ONE readiness engine, so this matrix, the Staff list, My Compliance
+  // and the Overview can never disagree — and an HR verification
+  // re-derives the row in place.
+  const readiness = useStaffReadiness(
+    session,
+    staffList.map((s) => ({ userId: s.userId, roleKey: s.roleKey })),
+    readinessDeps ?? { store },
+  );
 
   const rows = useMemo(
     () =>
       staffList.map((s) => ({
         staff: s,
-        items: rollupCompliance(
-          s.userId,
-          s.roleKey,
-          requirements,
-          evidenceByStaff[s.userId] ?? { certs: [], trainings: [], delegations: [], docAcks: [] },
-          new Date().toISOString(),
-        ),
+        items: readiness.byStaff.get(s.userId)?.requirements ?? [],
       })),
-    [staffList, requirements, evidenceByStaff],
+    [staffList, readiness.byStaff],
   );
 
   const attentionCount = rows.filter((r) =>
@@ -4093,7 +4120,9 @@ function TeamComplianceTab({
     }
   };
 
-  void session;
+  const notReadyCount = staffList.filter(
+    (s) => readiness.byStaff.get(s.userId)?.verdict === "not_ready",
+  ).length;
 
   return (
     <section className="hub-card" aria-label="Team compliance">
@@ -4105,6 +4134,9 @@ function TeamComplianceTab({
             acknowledgments per staff member.
             {attentionCount > 0 && (
               <> <strong>{attentionCount}</strong> staff member{attentionCount === 1 ? "" : "s"} need{attentionCount === 1 ? "s" : ""} attention.</>
+            )}
+            {readiness.byStaff.size > 0 && (
+              <> <strong>{notReadyCount}</strong> of {staffList.length} NOT READY to work.</>
             )}
           </p>
         </div>
@@ -4207,7 +4239,7 @@ function TeamComplianceTab({
       )}
       {loading ? (
         <p>Loading team compliance…</p>
-      ) : requirements.length === 0 ? (
+      ) : requirements.length === 0 && staffList.length === 0 ? (
         <Empty title="No readiness requirements" text="Add the first requirement to start tracking the team." mark="quiet" />
       ) : (
         <div className="hub-table-scroll is-matrix" tabIndex={0} role="region" aria-label="Team readiness by requirement">
@@ -4215,6 +4247,7 @@ function TeamComplianceTab({
             <thead>
               <tr>
                 <th>Staff</th>
+                <th>Readiness</th>
                 {requirements.map((r) => (
                   <th key={r.id} title={r.label}>
                     {r.label.length > 18 ? `${r.label.slice(0, 18)}…` : r.label}
@@ -4224,8 +4257,11 @@ function TeamComplianceTab({
             </thead>
             <tbody>
               {rows.map(({ staff, items }) => (
-                <tr key={staff.userId}>
+                <tr key={staff.userId} data-staff-id={staff.userId}>
                   <td><strong>{staff.fullName}</strong></td>
+                  <td className="readiness-cell">
+                    <StaffReadinessCell state={readiness} staffId={staff.userId} />
+                  </td>
                   {requirements.map((r) => {
                     const item = items.find((i) => i.requirement.id === r.id);
                     return (

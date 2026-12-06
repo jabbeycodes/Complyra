@@ -91,6 +91,12 @@ export function emailFor(name: string) {
 }
 
 export interface LocalDatabase {
+  demoEmployeeInvitations?: Record<string, {
+    id: string;
+    inviterId: string;
+    expiresAt: number;
+    input: Omit<import("./types").InviteMemberInput, "tempPassword">;
+  }>;
   consentPackets?: import('./consentPackets').ConsentPacket[];
   consentPacketTokens?: Record<string, { hash:string; expiresAt:string }>;
   consentPacketEvidence?: Record<string, import('./consentPackets').PacketEvidence>;
@@ -108,7 +114,12 @@ export interface LocalDatabase {
   profiles: Profile[];
   memberships: Membership[];
   agencyRoles: AgencyRole[];
-  credentials: { userId: string; email: string; password: string }[];
+  credentials: {
+    userId: string;
+    email: string;
+    password: string;
+    reset?: { hash: string; expiresAt: number; requestedBy: string };
+  }[];
   individuals: IndividualRecord[];
   assignments: StaffAssignment[];
   documents: DocumentRecord[];

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import type { HrStore } from "../../data/hrStore";
-import type { ComplianceEvidence } from "../../data/hr";
 import {
   BINDER_STATUS_LABELS,
   deriveBinder,
@@ -11,8 +10,11 @@ import {
   type EmergencyContactInput,
   type StaffEmergencyContact,
 } from "../../data/newHireBinder";
-import { summarizePerformanceRecords } from "../../data/performanceRecords";
-import { documentHasReadableContent } from "../../data/starterDocuments";
+import {
+  assembleReadinessEvidence,
+  readinessSharedReads,
+  type ReadinessApi,
+} from "../../data/staffReadiness";
 import { todayIso } from "../../data/chart";
 
 /**
@@ -55,49 +57,19 @@ export default function MobileBinder({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [binderRow, wallet, contactRow, evidence, docs, acks, profile, perfReviews, perfActions] =
-        await Promise.all([
-          store.getBinder(subjectId, session.roleKey),
-          store.listBinderDocuments(subjectId),
-          store.getEmergencyContact(subjectId),
-          store
-            .getComplianceEvidence(subjectId)
-            .catch(
-              (): ComplianceEvidence => ({
-                certs: [],
-                trainings: [],
-                delegations: [],
-                docAcks: [],
-              }),
-            ),
-          store.listDocuments().catch(() => []),
-          store.listDocumentAcks().catch(() => []),
-          api.getStaffTrainingProfile(subjectId).catch(() => null),
-          store.listPerformanceReviews(subjectId).catch(() => []),
-          store.listStaffCorrectiveActions(subjectId).catch(() => []),
-        ]);
-      const titleById = new Map(docs.map((doc) => [doc.id, doc.title]));
-      const bundle: BinderEvidence = {
-        certificates: evidence.certs.map((cert) => ({
-          certName: cert.name,
-          expiresOn: cert.expiresOn,
-        })),
-        trainingProfile: profile,
-        documentAcks: acks
-          .filter((ack) => ack.staffId === subjectId)
-          .map((ack) => ({
-            docKey: titleById.get(ack.docId) ?? ack.docId,
-            ackedAt: ack.ackedAt,
-          })),
-        libraryDocuments: docs.map((doc) => ({
-          title: doc.title,
-          hasContent: documentHasReadableContent(doc),
-          active: doc.active,
-        })),
-        walletDocuments: wallet,
-        emergencyContact: contactRow,
-        performance: summarizePerformanceRecords(perfReviews, perfActions),
-      };
+      // HR P0: the same shared evidence assembly as the desktop binder and
+      // the readiness verdict (certificate records HR entered included).
+      const binderRow = await store.getBinder(subjectId, session.roleKey);
+      const assembled = await assembleReadinessEvidence(
+        store,
+        api as unknown as ReadinessApi,
+        subjectId,
+        session.roleKey,
+        readinessSharedReads(store),
+        { binder: binderRow, withPerformance: true },
+      );
+      const contactRow = assembled.binderEvidence.emergencyContact;
+      const bundle: BinderEvidence = assembled.binderEvidence;
       setDerived(deriveBinder(binderRow, bundle, todayIso()));
       setContact(contactRow);
       setError("");

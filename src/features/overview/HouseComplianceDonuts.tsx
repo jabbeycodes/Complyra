@@ -146,8 +146,9 @@ export default function HouseComplianceDonuts({
               if (!team || team.total === 0) return <p>Team readiness unavailable or no staff population in this scope.</p>;
               return (
                 <p className="house-compliance-team">
-                  Team compliance: {team.fullyCurrent} of {team.total} staff
-                  current in assigned readiness checks · {team.needAttention} need
+                  Team readiness: <strong>{team.ready}</strong> of {team.total} staff READY ·{" "}
+                  <strong>{team.notReady}</strong> NOT READY · {team.fullyCurrent} current in
+                  assigned readiness checks · {team.needAttention} need
                   {team.needAttention === 1 ? "s" : ""} attention · {team.unassessed} not assessed
                 </p>
               );

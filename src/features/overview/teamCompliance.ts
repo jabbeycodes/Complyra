@@ -1,30 +1,33 @@
 /**
- * teamCompliance.ts — per-house team compliance for the Overview's house
+ * teamCompliance.ts — per-house team readiness for the Overview's house
  * donut cards (founder design, 2026-10-29: the manager lever — a manager
  * should see their team's personal compliance inside the house view).
  *
- * Loads the agency's readiness requirements once, then each visible house
- * staff member's compliance evidence — the same loading pattern Employee
- * Hub → Team Compliance uses (one getComplianceEvidence call per staff
- * member, failures degrade to empty evidence) — and rolls each person up
- * with `rollupCompliance`. Counting (teamComplianceSummary): fully current
- * means no missing/expired item; due-soon-only staff count as current.
- *
- * Hosted-mode note: evidence is one store call per staff member, scoped
- * here to the staff of the houses on screen (post site-filter), matching
- * the Hub's existing pattern rather than inventing a new endpoint.
+ * HR P0 (H-17/H-18, 2026-12-05): each visible house staff member is read
+ * through the ONE readiness engine (readStaffReadiness →
+ * data/staffReadiness.ts), the same verdict the Staff list, Team
+ * Compliance and My Compliance show. The house line reports READY / NOT
+ * READY counts plus the existing roll-up counts (teamComplianceSummary:
+ * fully current means no missing/expired requirement). Re-derives when
+ * readiness evidence changes in the session (HR verification).
  */
-import { useEffect, useMemo, useState } from "react";
-import {
-  rollupCompliance,
-  type ReadinessResult,
-} from "../../data/hr";
+import { useContext, useEffect, useMemo, useState } from "react";
+import { DataContext } from "../../data/DataProvider";
+import type { ReadinessResult } from "../../data/hr";
 import { createHrStore } from "../../data/hrStore";
+import type { ReadinessApi } from "../../data/staffReadiness";
 import type { SessionUser } from "../../data/types";
 import {
   teamComplianceSummary,
+  teamReadinessCounts,
   type TeamComplianceSummary,
+  type TeamReadinessCounts,
 } from "../personalCompliance/personalCompliance";
+import {
+  ReadinessDepsContext,
+  readStaffReadiness,
+  useReadinessRevision,
+} from "../readiness/useStaffReadiness";
 
 export interface TeamStaffEntry {
   userId: string;
@@ -32,56 +35,67 @@ export interface TeamStaffEntry {
   siteId: string | null;
 }
 
+export type TeamHouseReadiness = TeamComplianceSummary & TeamReadinessCounts;
+
 export function useTeamComplianceBySite(
   session: SessionUser | null,
   staff: TeamStaffEntry[],
   sites: { id: string; name: string }[],
-): Map<string, TeamComplianceSummary> {
+): Map<string, TeamHouseReadiness> {
+  const data = useContext(DataContext);
+  const provided = useContext(ReadinessDepsContext);
+  const api =
+    provided?.api !== undefined
+      ? provided.api
+      : ((data?.api ?? null) as ReadinessApi | null);
+  const providedStore = provided?.store;
   const store = useMemo(
     () =>
-      session
-        ? createHrStore({ agencyId: session.agencyId, userId: session.userId })
-        : null,
-    [session],
+      providedStore ??
+      (session
+        ? createHrStore({
+            agencyId: session.agencyId,
+            userId: session.userId,
+            roleKey: session.roleKey,
+          })
+        : null),
+    [providedStore, session],
   );
-  const [bySite, setBySite] = useState<Map<string, TeamComplianceSummary>>(
-    new Map(),
-  );
+  const revision = useReadinessRevision();
+  const [bySite, setBySite] = useState<Map<string, TeamHouseReadiness>>(new Map());
 
   // Stable dependency keys: the caller passes fresh array literals.
   const siteIdsKey = sites.map((s) => s.id).join(",");
-  const staffKey = staff
-    .map((s) => `${s.userId}:${s.siteId ?? ""}`)
-    .join(",");
+  const staffKey = staff.map((s) => `${s.userId}:${s.siteId ?? ""}:${s.roleKey}`).join(",");
 
   useEffect(() => {
-    if (!store || sites.length === 0) {
+    if (!store || !session || sites.length === 0) {
       setBySite(new Map());
       return;
     }
     let cancelled = false;
     (async () => {
       try {
-        const requirements = await store.listReadinessRequirements();
-        const nowIso = new Date().toISOString();
-        const next = new Map<string, TeamComplianceSummary>();
+        const members = staff.filter((s) => sites.some((site) => site.id === s.siteId));
+        const verdicts = await readStaffReadiness(
+          store,
+          api,
+          session,
+          members.map((m) => ({ userId: m.userId, roleKey: m.roleKey })),
+          revision,
+        );
+        const next = new Map<string, TeamHouseReadiness>();
         for (const site of sites) {
-          const members = staff.filter((s) => s.siteId === site.id);
-          if (members.length === 0) continue;
-          const rollups: ReadinessResult[][] = await Promise.all(
-            members.map(async (member) => {
-              const evidence = await store
-                .getComplianceEvidence(member.userId);
-              return rollupCompliance(
-                member.userId,
-                member.roleKey,
-                requirements,
-                evidence,
-                nowIso,
-              );
-            }),
-          );
-          next.set(site.id, teamComplianceSummary(rollups));
+          const houseStaff = members.filter((s) => s.siteId === site.id);
+          if (houseStaff.length === 0) continue;
+          const results = houseStaff
+            .map((m) => verdicts.get(m.userId))
+            .filter((v): v is NonNullable<typeof v> => Boolean(v));
+          const rollups: ReadinessResult[][] = results.map((r) => r.requirements);
+          next.set(site.id, {
+            ...teamComplianceSummary(rollups),
+            ...teamReadinessCounts(results),
+          });
         }
         if (!cancelled) setBySite(next);
       } catch {
@@ -94,7 +108,7 @@ export function useTeamComplianceBySite(
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [store, siteIdsKey, staffKey]);
+  }, [store, api, siteIdsKey, staffKey, revision]);
 
   return bySite;
 }

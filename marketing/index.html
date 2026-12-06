@@ -266,6 +266,78 @@
     .footer-bottom nav{display:flex;gap:18px}.footer-bottom a{color:#ece5d6;text-decoration:none;font-weight:600}
     .mobile-cta{display:none}
 
+    /* Score donut + named missing notes */
+    .accountability{background:var(--paper-2)}
+    .acc-grid{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:28px;align-items:start}
+    .panel-card{background:var(--sheet);border-radius:18px;box-shadow:0 2px 0 rgba(36,30,24,.06),0 30px 60px -34px rgba(54,38,20,.4);overflow:hidden}
+    .panel-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;padding:18px 22px 14px;background:var(--deep);color:var(--sheet)}
+    .panel-card-head h3{font-size:1rem;margin:0 0 2px;letter-spacing:-.01em}
+    .panel-card-head p{margin:0;font-size:.78rem;color:#cfd8c6}
+    .score-body{display:grid;grid-template-columns:150px 1fr;gap:22px;align-items:center;padding:22px}
+    .donut{position:relative;width:150px;height:150px}
+    .donut svg{width:100%;height:100%;transform:rotate(-90deg)}
+    .donut circle{fill:none;stroke-width:4.2}
+    .donut-label{position:absolute;inset:0;display:grid;place-content:center;text-align:center}
+    .donut-label strong{font:800 2rem/1 "Manrope",sans-serif;letter-spacing:-.05em;font-variant-numeric:tabular-nums}
+    .donut-label span{font-size:.75rem;color:var(--muted)}
+    .score-legend{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:.86rem}
+    .score-legend li{display:grid;grid-template-columns:10px 1fr auto;gap:10px;align-items:center}
+    .score-legend i{width:10px;height:10px;border-radius:50%}
+    .score-legend b{font-variant-numeric:tabular-nums}
+    .house-scores{list-style:none;margin:0;padding:14px 22px 20px;border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+    .house-score{display:grid;grid-template-columns:38px 1fr;gap:10px;align-items:center;font-size:.8rem;line-height:1.3}
+    .house-score svg{width:38px;height:38px;transform:rotate(-90deg)}
+    .house-score circle{fill:none;stroke-width:5}
+    .house-score strong{display:block;font-size:.86rem}
+    .house-score span{color:var(--muted)}
+    .gap-rows{list-style:none;margin:0;padding:6px 0}
+    .gap-row{display:grid;grid-template-columns:10px 1fr auto;gap:14px;align-items:start;padding:12px 22px;border-bottom:1px solid var(--line)}
+    .gap-row:last-child{border-bottom:0}
+    .gap-row i{width:10px;height:10px;margin-top:.45em;border-radius:50%;background:var(--red)}
+    .gap-row strong{display:block;font-size:.92rem;line-height:1.3}
+    .gap-row small{display:block;font-size:.8rem;color:var(--muted)}
+    .gap-row small em{font-style:normal;font-weight:700;color:var(--red)}
+    .gap-row > span{font-size:.75rem;font-weight:700;color:var(--clay);white-space:nowrap}
+    .acc-points{list-style:none;margin:18px 0 0;padding:0;display:grid;gap:8px}
+    .acc-points li{padding-left:18px;position:relative;font-size:.95rem;color:var(--ink-2)}
+    .acc-points li::before{content:"";position:absolute;left:0;top:.6em;width:7px;height:7px;border-radius:50%;background:var(--moss-2)}
+
+    /* Intelligence: AI reading + Smart Action Center */
+    .intelligence{background:var(--paper)}
+    .intelligence .source-note{margin-top:22px;padding-top:14px;border-top:1px solid var(--line);font-size:.86rem}
+    .ai-flow{list-style:none;margin:22px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+    .ai-flow li{background:var(--sheet);border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:.84rem;font-weight:700}
+    .ai-flow li.ai{background:var(--deep);border-color:var(--deep);color:var(--sheet)}
+    .ai-flow li+li::before{content:"→";margin-right:8px;color:var(--clay);font-weight:800}
+    .ai-block+.ai-block{margin-top:30px;padding-top:26px;border-top:1px solid var(--rule)}
+    .ai-block h3{font-size:1.25rem;letter-spacing:-.03em;margin:0 0 6px}
+    .ai-block p{margin:0;color:var(--muted)}
+    .lanes{list-style:none;margin:0;padding:4px 0}
+    .lane{padding:12px 22px;border-bottom:1px solid var(--line)}
+    .lane:last-child{border-bottom:0}
+    .lane-name{display:flex;justify-content:space-between;font-size:.75rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--clay);margin-bottom:4px}
+    .lane-name b{font-variant-numeric:tabular-nums;color:var(--muted)}
+    .lane.urgent .lane-name{color:var(--red)}
+    .lane strong{display:block;font-size:.92rem;line-height:1.3}
+    .lane small{display:block;font-size:.8rem;color:var(--muted)}
+    .lane .tag{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;background:var(--blue-soft);color:var(--blue);font-size:.75rem;font-weight:700;vertical-align:1px}
+    @media(max-width:900px){
+      .acc-grid{grid-template-columns:1fr}
+    }
+    @media(max-width:760px){
+      .score-body{grid-template-columns:104px 1fr;gap:16px;padding:16px 18px}
+      .donut{width:104px;height:104px}.donut-label strong{font-size:1.45rem}
+      .score-legend{font-size:.8rem;gap:3px}.score-legend li{gap:8px}
+      .house-scores{padding:12px 14px 14px;gap:6px}
+      .house-score{grid-template-columns:1fr;justify-items:center;text-align:center;gap:4px;font-size:.75rem}
+      .house-score svg{width:32px;height:32px}.house-score strong{font-size:.78rem}
+      .gap-row,.lane{padding:10px 18px}
+      .gap-row{grid-template-columns:10px 1fr}.gap-row > span{grid-column:2}
+      .acc-points{margin-top:14px;gap:4px}.acc-points li{font-size:.88rem}
+      .ai-block+.ai-block{margin-top:22px;padding-top:20px}
+      .lane small{display:none}
+    }
+
     @media(max-width:1120px){
       .nav-toggle{display:inline-flex;margin-left:auto}.nav-links{display:none;position:absolute;top:var(--nav-h);left:0;right:0;background:var(--paper-2);padding:14px 18px 20px;border-bottom:1px solid var(--line);flex-direction:column;align-items:stretch;gap:2px}.nav-links.open{display:flex}.nav-links a{padding:12px 10px}
       .steps{grid-template-columns:1fr 1fr 1fr}.steps li:nth-child(4){padding-left:0;border-left:0}.steps li{padding-bottom:28px}
@@ -336,6 +408,8 @@
       </button>
       <nav class="nav-links" id="nav-links" aria-label="Primary navigation">
         <a href="#readiness">See it working</a>
+        <a href="#accountability">Score</a>
+        <a href="#intelligence">Intelligence</a>
         <a href="#paperless">How it works</a>
         <a href="#platform">Platform</a>
         <a href="#missouri">Missouri DMH</a>
@@ -429,6 +503,85 @@
       </div>
     </section>
 
+    <section class="band accountability" id="accountability">
+      <div class="wrap">
+        <div class="band-head">
+          <h2>Your score, and the name behind every gap.</h2>
+          <p>One agency score, a score for every house, and every missing ISP note with the Individual, the shift and the staff member who owes it.</p>
+        </div>
+        <div class="acc-grid">
+          <div class="panel-card score-card">
+            <div class="panel-card-head"><div><h3>Evergreen agency score</h3><p>Every requirement, every house</p></div><span class="demo-tag">Demo data</span></div>
+            <div class="score-body">
+              <div class="donut" role="img" aria-label="Agency score 84% current: 168 of 200 requirements compliant, 16 due soon, 8 overdue or expired, 6 pending review, 2 upcoming.">
+                <svg viewBox="0 0 36 36" aria-hidden="true"><circle r="15.915" cx="18" cy="18" stroke="#4d6b42" stroke-dasharray="84 16" stroke-dashoffset="0"/><circle r="15.915" cx="18" cy="18" stroke="#c49c60" stroke-dasharray="8 92" stroke-dashoffset="-84"/><circle r="15.915" cx="18" cy="18" stroke="#b56a4e" stroke-dasharray="4 96" stroke-dashoffset="-92"/><circle r="15.915" cx="18" cy="18" stroke="#6f815c" stroke-dasharray="3 97" stroke-dashoffset="-96"/><circle r="15.915" cx="18" cy="18" stroke="#8b5e3c" stroke-dasharray="1 99" stroke-dashoffset="-99"/></svg>
+                <div class="donut-label" aria-hidden="true"><strong>84%</strong><span>current</span></div>
+              </div>
+              <ul class="score-legend">
+                <li><i style="background:#4d6b42"></i>Compliant<b>168</b></li>
+                <li><i style="background:#c49c60"></i>Due soon<b>16</b></li>
+                <li><i style="background:#b56a4e"></i>Overdue or expired<b>8</b></li>
+                <li><i style="background:#6f815c"></i>Pending review<b>6</b></li>
+                <li><i style="background:#8b5e3c"></i>Upcoming<b>2</b></li>
+              </ul>
+            </div>
+            <ul class="house-scores" aria-label="House scores">
+              <li class="house-score"><svg viewBox="0 0 36 36" aria-hidden="true"><circle r="15.915" cx="18" cy="18" stroke="#dccdb4"/><circle r="15.915" cx="18" cy="18" stroke="#4d6b42" stroke-dasharray="91 9"/></svg><div><strong>Cedar House</strong><span>91% current</span></div></li>
+              <li class="house-score"><svg viewBox="0 0 36 36" aria-hidden="true"><circle r="15.915" cx="18" cy="18" stroke="#dccdb4"/><circle r="15.915" cx="18" cy="18" stroke="#4d6b42" stroke-dasharray="86 14"/></svg><div><strong>Willow House</strong><span>86% current</span></div></li>
+              <li class="house-score"><svg viewBox="0 0 36 36" aria-hidden="true"><circle r="15.915" cx="18" cy="18" stroke="#dccdb4"/><circle r="15.915" cx="18" cy="18" stroke="#4d6b42" stroke-dasharray="74 26"/></svg><div><strong>Pine House</strong><span>74% current</span></div></li>
+            </ul>
+          </div>
+          <div>
+            <div class="panel-card">
+              <div class="panel-card-head"><div><h3>Missing ISP notes</h3><p>Named, not counted</p></div><span class="demo-tag">Demo data</span></div>
+              <ul class="gap-rows">
+                <li class="gap-row"><i></i><div><strong>Missing Shift note: Marcus H.</strong><small>Day shift · Dec 4 · <em>Note owed by Dana P.</em></small></div><span>Cedar House</span></li>
+                <li class="gap-row"><i></i><div><strong>Missing Shift note: Ruth A.</strong><small>Evening shift · Dec 4 · <em>Note owed by Kevin S.</em></small></div><span>Willow House</span></li>
+                <li class="gap-row"><i></i><div><strong>Missing Shift note: Leon T.</strong><small>Overnight · Dec 3 · <em>Note owed by Priya N.</em></small></div><span>Pine House</span></li>
+              </ul>
+            </div>
+            <ul class="acc-points">
+              <li>A note counts as missing once the shift ends and your agency's grace period passes.</li>
+              <li>The staff member gets a reminder, and so do the home's managers.</li>
+              <li>The line clears itself when the note is written. No one has to chase it down.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band intelligence" id="intelligence">
+      <div class="wrap">
+        <div class="split">
+          <div class="split-copy">
+            <h2>Intelligence that tells each person what to do next.</h2>
+            <div class="ai-block" style="margin-top:24px">
+              <h3>AI reads your documents</h3>
+              <p>Upload a PCSP and AI drafts its goals, protocols, orders, diet, training and deadlines. Upload an annual physician order and it drafts the medication and treatment lines. A DPM, administrator or RN reviews every line before anything becomes active.</p>
+              <ol class="ai-flow" aria-label="AI document flow">
+                <li>PCSP uploaded</li><li class="ai">AI drafts 14 items</li><li>RN reviews</li><li>Deadlines live</li>
+              </ol>
+            </div>
+            <div class="ai-block">
+              <h3>Smart Action Center</h3>
+              <p>The top of every dashboard. It pulls every requirement, reminder and escalation into one ranked list, ordered by safety, compliance impact and lateness, and spots patterns worth a look. An item marked done counts only once its record clears.</p>
+            </div>
+            <p class="source-note">Each agency chooses whether to turn AI on. Only a document's text is sent to the AI, never the file. Suggestions never override a requirement.</p>
+          </div>
+          <div class="panel-card">
+            <div class="panel-card-head"><div><h3>Smart Action Center</h3><p>Dana P., House Manager, Cedar House</p></div><span class="demo-tag">Demo data</span></div>
+            <ul class="lanes">
+              <li class="lane urgent"><span class="lane-name">Urgent<b>2</b></span><strong>Missing Shift note: Marcus H.</strong><small>Day shift ended 3 hours ago. Write it first.</small></li>
+              <li class="lane"><span class="lane-name">Due today<b>3</b></span><strong>Sign PCSP acknowledgment: Ruth A.</strong><small>New plan, active since Monday.</small></li>
+              <li class="lane"><span class="lane-name">Upcoming<b>4</b></span><strong>CPR certificate: Riley S.</strong><small>Expires in 12 days.</small></li>
+              <li class="lane"><span class="lane-name">Recommended reviews<b>1</b></span><strong>Recurring gap: ISP Data for Marcus H.<span class="tag">Insight</span></strong><small>3 ISP Data items for Marcus H. are late at once.</small></li>
+              <li class="lane"><span class="lane-name">Awaiting follow-up<b>1</b></span><strong>Medication count: Pine House</strong><small>Marked done. Waiting for the record to clear.</small></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="band paperless" id="paperless">
       <div class="wrap">
         <div class="band-head">
@@ -437,7 +590,7 @@
         </div>
         <ol class="steps" aria-label="Document to evidence workflow">
           <li><span class="step-no">1</span><strong>Upload the source</strong><span>PCSP, ISP, order, protocol, certificate, or agency form.</span></li>
-          <li><span class="step-no">2</span><strong>Draft the trackable details</strong><span>Dates, requirements, training, orders, risks, and missing signatures, drafted for human review. Each agency chooses whether to enable extraction.</span></li>
+          <li><span class="step-no">2</span><strong>Draft the trackable details</strong><span>AI drafts the dates, requirements, training, orders, risks, and missing signatures for human review. Each agency chooses whether to enable extraction.</span></li>
           <li><span class="step-no">3</span><strong>Review and edit</strong><span>A DPM, administrator, or RN corrects the draft before anything becomes active.</span></li>
           <li><span class="step-no">4</span><strong>Activate the work</strong><span>Create deadlines, training material, delegations, and acknowledgments.</span></li>
           <li><span class="step-no">5</span><strong>Preserve evidence</strong><span>Keep initials, signatures, timestamps, source references, and prior versions together.</span></li>
@@ -502,7 +655,7 @@
             <p>Individual &amp; site operations</p>
             <ul>
               <li>Individual charts &amp; printable profiles</li>
-              <li>Shift notes / ISP Data with missing-note detection</li>
+              <li>Shift notes / ISP Data: missing notes named, with who owes each</li>
               <li>Monthly shift-notes report for case managers</li>
               <li>QA Review: scored audits, disputes, site ranking</li>
               <li>House Manager weekly checklist &amp; service logs</li>
@@ -541,6 +694,9 @@
             <ul>
               <li>Per-house compliance donuts &amp; Manager Right Now strip</li>
               <li>Site drill-through dashboards &amp; investigations</li>
+              <li>Smart Action Center: one ranked list, with pattern insights</li>
+              <li>AI reading of PCSPs &amp; physician orders, reviewed before use</li>
+              <li>Agency &amp; house score donuts</li>
               <li>Audit Me gap scan &amp; corrective actions</li>
               <li>Audit register, exports &amp; Report Library</li>
               <li>E-signatures with password re-auth</li>
