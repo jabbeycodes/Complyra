@@ -169,8 +169,10 @@ import {
   type AppointmentDraft,
 } from "./appointments";
 import {
+  appointmentFollowUps,
   consultationAuditDetail,
   validateConsultationForm,
+  type AppointmentFollowUp,
   type ConsultationForm,
   type SaveConsultationFormInput,
 } from "./consultationForms";
@@ -7590,6 +7592,36 @@ export class HostedApi implements ComplyraApi {
       appointment.id,
     );
     return mapConsultationForm(data!);
+  }
+
+  async listAppointmentFollowUps(individualId?: string): Promise<AppointmentFollowUp[]> {
+    const session = await this.requireSession();
+    if (!canSeeAppointments(session.roleKey)) return [];
+    // RLS: appointment_consultations_select / appointments follow chart
+    // read access, so only Individuals the user can read come back.
+    let formQuery = this.client
+      .from("appointment_consultations")
+      .select("*")
+      .eq("agency_id", session.agencyId)
+      .eq("follow_up_required", true)
+      .not("follow_up_date", "is", null);
+    if (individualId) formQuery = formQuery.eq("individual_id", individualId);
+    const { data: formRows, error: formError } = await formQuery;
+    throwIf(formError, "Could not load follow-ups.");
+    const forms = (formRows ?? []).map((row) => mapConsultationForm(row as Record<string, unknown>));
+    if (forms.length === 0) return [];
+    // The Individuals' appointments: the visit each follow-up was recorded
+    // on, and any later visit that already books it.
+    const { data: appointmentRows, error: appointmentError } = await this.client
+      .from("appointments")
+      .select("*")
+      .eq("agency_id", session.agencyId)
+      .in("individual_id", [...new Set(forms.map((form) => form.individualId))]);
+    throwIf(appointmentError, "Could not load follow-ups.");
+    return appointmentFollowUps(
+      forms,
+      (appointmentRows ?? []).map((row) => mapAppointment(row as Record<string, unknown>)),
+    );
   }
 
   async recordConsultationPacketGenerated(appointmentId: string) {
