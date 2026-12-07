@@ -12,6 +12,7 @@ import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/manrope";
 import "./styles.css";
 import "./layout.css";
+import "./chrome.css";
 import "./features/signatures/signatures.css";
 
 startNativeShell();
