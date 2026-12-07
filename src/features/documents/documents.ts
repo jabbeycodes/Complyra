@@ -218,8 +218,25 @@ export function confidenceLabel(confidence?: number | null): string {
   }
 }
 
-/** True when the field must be flagged "Needs human check" (icon + text). */
-export function needsHumanCheck(confidence?: number | null): boolean {
+/**
+ * Kinds a person must always check, whatever the model's confidence: a wrong
+ * allergy or medication is a safety risk, so a high score never clears it.
+ */
+export const ALWAYS_HUMAN_CHECK_KINDS: ReadonlySet<TrackableItemKind> = new Set<TrackableItemKind>([
+  "allergy",
+  "medication",
+]);
+
+/**
+ * True when the field must be flagged "Needs human check" (icon + text).
+ * Allergy and medication proposals are always flagged (kind rule); every
+ * other kind is flagged strictly below the confidence threshold.
+ */
+export function needsHumanCheck(
+  confidence?: number | null,
+  kind?: TrackableItemKind | null,
+): boolean {
+  if (kind != null && ALWAYS_HUMAN_CHECK_KINDS.has(kind)) return true;
   return confidence != null && confidence < LOW_CONFIDENCE_THRESHOLD;
 }
 
@@ -341,6 +358,9 @@ export interface ExtractionListSection {
     | "trainingRequirements"
     | "physicianOrders";
   emptyText: string;
+  /** Proposal kind the section's rows become, when a kind rule applies to
+   *  them (allergies/medications are always flagged "Needs human check"). */
+  kind?: TrackableItemKind;
 }
 
 /** Which extracted-data list sections the review page renders. An annual
@@ -355,8 +375,13 @@ export function extractionListSections(
   }
   return [
     { title: "Diagnoses", key: "diagnoses", emptyText: "No diagnoses extracted." },
-    { title: "Allergies", key: "allergies", emptyText: "No allergies extracted." },
-    { title: "Medications", key: "medications", emptyText: "No medications extracted." },
+    { title: "Allergies", key: "allergies", emptyText: "No allergies extracted.", kind: "allergy" },
+    {
+      title: "Medications",
+      key: "medications",
+      emptyText: "No medications extracted.",
+      kind: "medication",
+    },
     { title: "Providers", key: "providers", emptyText: "No providers extracted." },
     { title: "Outcomes & goals", key: "outcomes", emptyText: "No outcomes extracted." },
     { title: "Protocols", key: "protocols", emptyText: "No protocols extracted." },
