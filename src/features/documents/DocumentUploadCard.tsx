@@ -17,6 +17,8 @@ import {
   CheckCircle2,
   Cpu,
   FileUp,
+  FolderInput,
+  ScanText,
   ShieldAlert,
 } from "lucide-react";
 import { Badge, Empty, PageHeading } from "../../components";
@@ -32,7 +34,23 @@ import {
   type DocumentType,
   type UploadStatus,
 } from "./documents";
-import { runAiDocumentUpload } from "./aiUpload";
+import { fileDocumentWithoutAi, runAiDocumentUpload } from "./aiUpload";
+import {
+  isNoReadableTextError,
+  type DocumentKind,
+  type TextExtractLoaders,
+} from "./extractText";
+
+/** A read that succeeded but found no readable text (a scan). */
+interface NoTextOutcome {
+  kind: DocumentKind;
+  pageCount: number | null;
+  message: string;
+}
+
+/** Shown under the no-text message when saving without AI is possible. */
+export const SAVE_WITHOUT_AI_COPY =
+  "You can still save the document to the chart without AI processing.";
 
 const STEPS: { key: UploadStatus; label: string }[] = [
   { key: "uploading", label: "Uploading" },
@@ -49,9 +67,12 @@ function stepIndex(phase: string): number {
 
 export default function DocumentUploadCard({
   onUploaded,
+  textLoaders,
 }: {
   /** Called with the new upload id once extraction is ready for review. */
   onUploaded: (uploadId: string) => void;
+  /** Test seam: the text-extraction loaders (defaults to the browser's). */
+  textLoaders?: TextExtractLoaders;
 }) {
   const { api, session, workspace } = useData();
   const docs = useMemo(
@@ -69,10 +90,22 @@ export default function DocumentUploadCard({
   const [docType, setDocType] = useState<DocumentType>("pcsp");
   const [file, setFile] = useState<File | null>(null);
   const [phase, setPhase] = useState<
-    "idle" | "reading" | "uploading" | "extracting" | "done" | "error"
+    | "idle"
+    | "reading"
+    | "uploading"
+    | "extracting"
+    | "done"
+    | "error"
+    | "no_text"
+    | "filing"
+    | "filed"
   >("idle");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [noText, setNoText] = useState<NoTextOutcome | null>(null);
+  const [filedTitle, setFiledTitle] = useState("");
+  // Bumped to clear the (uncontrolled) file input when starting over.
+  const [fileInputKey, setFileInputKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -120,23 +153,67 @@ export default function DocumentUploadCard({
       setError("Choose a PDF or DOCX file to upload.");
       return;
     }
+    setNoText(null);
     try {
       const { uploadId, truncatedNote } = await runAiDocumentUpload(
         docs,
         { individualId, documentType: docType, file },
         setPhase,
+        textLoaders ? { loaders: textLoaders } : {},
       );
       if (truncatedNote) setNote(truncatedNote);
       onUploaded(uploadId);
     } catch (err) {
+      if (isNoReadableTextError(err)) {
+        // A scan: the read worked, there is just no text. Stop here —
+        // nothing was sent for AI processing and nothing was stored yet.
+        setNoText({ kind: err.kind, pageCount: err.pageCount, message: err.message });
+        setPhase("no_text");
+        return;
+      }
       setPhase("error");
-      setError((err as Error).message ?? "The upload failed. Try again.");
+      setError((err as Error)?.message || "The upload failed. Try again.");
     }
   }
 
-  const busy = phase === "reading" || phase === "uploading" || phase === "extracting";
+  async function handleSaveWithoutAi() {
+    if (!file || !individualId || !noText) return;
+    setError("");
+    setPhase("filing");
+    try {
+      const { title } = await fileDocumentWithoutAi(api, {
+        individualId,
+        individualName: individualName || "Individual",
+        documentType: docType,
+        file,
+        pageCount: noText.pageCount,
+      });
+      setFiledTitle(title);
+      setPhase("filed");
+    } catch (err) {
+      setPhase("no_text");
+      setError((err as Error)?.message || "The document could not be saved. Try again.");
+    }
+  }
+
+  function startOver() {
+    setPhase("idle");
+    setError("");
+    setNote("");
+    setNoText(null);
+    setFiledTitle("");
+    setFile(null);
+    setFileInputKey((k) => k + 1);
+  }
+
+  const busy =
+    phase === "reading" || phase === "uploading" || phase === "extracting" || phase === "filing";
   const currentStep = stepIndex(phase);
   const individuals = workspace?.individuals ?? [];
+  const individualName = individuals.find((p) => p.id === individualId)?.name ?? "";
+  const outsideAiFlow = phase === "no_text" || phase === "filing" || phase === "filed";
+  // The chart files PDFs only; a text-less DOCX can only be replaced.
+  const canSaveWithoutAi = noText?.kind === "pdf";
 
   return (
     <>
@@ -164,6 +241,7 @@ export default function DocumentUploadCard({
       )}
       {!aiDisabled && !settingsError && (
         <section className="panel">
+          {!outsideAiFlow && (
           <ol className="doc-steps" aria-label="Upload progress">
             {STEPS.map((step, i) => {
               const state =
@@ -182,8 +260,72 @@ export default function DocumentUploadCard({
               );
             })}
           </ol>
+          )}
 
-          {phase === "done" ? (
+          {phase === "filed" ? (
+            <div className="doc-outcome">
+              <div className="doc-notice filed" role="status">
+                <CheckCircle2 size={20} aria-hidden />
+                <span>
+                  <strong>Saved to {individualName || "the Individual"}’s chart.</strong>{" "}
+                  Filed as “{filedTitle}”. This document was not AI-processed:
+                  no text was sent for AI processing and nothing was added to
+                  the review queue.
+                </span>
+              </div>
+              <div className="doc-actions">
+                <button type="button" className="button" onClick={startOver}>
+                  <FileUp size={16} aria-hidden />
+                  Upload another document
+                </button>
+              </div>
+            </div>
+          ) : phase === "no_text" || phase === "filing" ? (
+            <div className="doc-outcome">
+              <div className="doc-notice" role="status">
+                <ScanText size={20} aria-hidden />
+                <span>
+                  <strong>No readable text found.</strong> {noText?.message}
+                  {canSaveWithoutAi ? ` ${SAVE_WITHOUT_AI_COPY}` : ""}
+                </span>
+              </div>
+              <p className="doc-hint">
+                {file?.name}
+                {noText?.pageCount
+                  ? ` · ${noText.pageCount} ${noText.pageCount === 1 ? "page" : "pages"}`
+                  : ""}
+                {individualName ? ` · ${individualName}` : ""}
+              </p>
+              {error && (
+                <div className="doc-error" role="alert">
+                  <AlertTriangle size={18} aria-hidden />
+                  <span>{error}</span>
+                </div>
+              )}
+              <div className="doc-actions">
+                {canSaveWithoutAi && (
+                  <button
+                    type="button"
+                    className="button primary"
+                    onClick={handleSaveWithoutAi}
+                    disabled={busy}
+                  >
+                    <FolderInput size={16} aria-hidden />
+                    {phase === "filing" ? "Saving…" : "Save to chart without AI processing"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="button"
+                  onClick={startOver}
+                  disabled={busy}
+                >
+                  <FileUp size={16} aria-hidden />
+                  Choose a different file
+                </button>
+              </div>
+            </div>
+          ) : phase === "done" ? (
             <div className="doc-notice" style={{ background: "#dafbe1", borderColor: "#9edcb0", color: "#1a7f37" }}>
               <CheckCircle2 size={20} />
               <span>
@@ -226,6 +368,7 @@ export default function DocumentUploadCard({
               <label>
                 File (PDF or DOCX, up to 15 MB)
                 <input
+                  key={fileInputKey}
                   type="file"
                   accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                   onChange={(e) => setFile(e.target.files?.[0] ?? null)}

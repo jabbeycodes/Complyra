@@ -8876,6 +8876,31 @@ button.qa-row:hover {
   color: var(--color-h-92400e);
   font-size: 14px;
 }
+/* Upload outcomes outside the AI flow (scan with no readable text; filed to
+   the chart without AI). Existing Paper palette only: sand + moss. */
+.doc-outcome {
+  display: grid;
+  gap: 12px;
+  max-width: 680px;
+  padding: 18px var(--panel-inline) 22px;
+}
+.doc-outcome .doc-notice,
+.doc-outcome .doc-error {
+  margin: 0;
+}
+.doc-notice.filed {
+  border-color: var(--moss);
+  background: var(--sand);
+  color: var(--moss);
+}
+.doc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.doc-actions .button {
+  min-height: var(--tap-min);
+}
 .doc-queue-row {
   display: flex;
   align-items: center;
