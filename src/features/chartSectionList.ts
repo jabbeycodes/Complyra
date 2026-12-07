@@ -19,6 +19,7 @@ export const CHART_SECTIONS: ChartSectionDef[] = [
   { key: "meds", label: "Medications", selector: "#chart-meds" },
   { key: "behavior", label: "Behavior", selector: ".behavior-widget" },
   { key: "consents", label: "Consents", selector: "#chart-consents" },
+  { key: "family", label: "Family access", selector: "#chart-family-access" },
   { key: "spending", label: "Spending", selector: ".personal-spending" },
   { key: "mar", label: "MAR", selector: ".mar-card" },
   { key: "staff", label: "Staff", selector: 'section[aria-labelledby="staff-heading"]' },

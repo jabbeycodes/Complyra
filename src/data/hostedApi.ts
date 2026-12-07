@@ -10,6 +10,17 @@ import { assertChartPdf } from "./documentLimits";
 import { mapOperatorAiSetup, validateAiModel, type AiConnectionCheck, type OperatorAgencyAiInput, type OperatorAiSetup } from "./operatorAi";
 import { assertPacketDates, packetOutstanding, validatePacketSubmission, packetFile, type ConsentPacket, type PacketCreateInput, type PacketEvidence, type PacketChoices, type PacketSignature, type PacketPublicView } from "./consentPackets";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, validateRightsCompletion, validateRightsPacketStart } from "./rightsPackets";
+import {
+  canManageFamilyAccess,
+  mapFamilyAccessGrant,
+  mapViewerHome,
+  validateFamilyAccessGrant,
+  type FamilyAccessGrant,
+  type FamilyAccessGrantInput,
+  type FamilyAccessLink,
+  type RelationshipKind,
+  type ViewerHome,
+} from "./familyAccess";
 import { DEFAULT_CONSENT_TYPES, assertConsentRole, canConfigureConsentTypes, canManageConsents, canSeeConsents, consentAlertPairs, isStaleConsentNotification, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
 import type { CareAction, CareScreeningData } from "./careScreening";
 import { recheckQaItemForScoring } from "./qaAudit";
@@ -2955,6 +2966,69 @@ export class HostedApi implements ComplyraApi {
     await this.logSignatureAudit({ action: "logout" });
     await this.client.auth.signOut();
     this.forgetSession();
+  }
+
+  // ── PHASE 8 FAMILY ACCESS ───────────────────────────────────────────────
+  // Grants are written only by the audited SECURITY DEFINER functions; the
+  // server re-checks the role and the Individual on every call.
+  async listFamilyAccess(individualId: string): Promise<FamilyAccessGrant[]> {
+    const session = await this.requireSession();
+    if (!canManageFamilyAccess(session)) return [];
+    const { data, error } = await this.client.rpc("viewer_access_list", { p_individual: individualId });
+    throwIf(error, "Could not load family access.");
+    return ((data ?? []) as Record<string, unknown>[]).map(mapFamilyAccessGrant);
+  }
+
+  async grantFamilyAccess(input: FamilyAccessGrantInput): Promise<FamilyAccessLink> {
+    const session = await this.requireSession();
+    if (!canManageFamilyAccess(session)) {
+      throw new Error("Only an administrator or house manager can give family access.");
+    }
+    const problem = validateFamilyAccessGrant(input);
+    if (problem) throw new Error(problem);
+    const { data, error } = await this.client.rpc("viewer_access_grant", {
+      p_individual: input.individualId,
+      p_input: {
+        personName: input.personName.trim(),
+        relationshipKind: input.relationshipKind,
+        username: input.username.trim().toLowerCase(),
+      },
+    });
+    throwIf(error, "Could not give family access.");
+    return data as FamilyAccessLink;
+  }
+
+  async updateFamilyAccess(id: string, patch: { personName?: string; relationshipKind?: RelationshipKind }) {
+    const session = await this.requireSession();
+    if (!canManageFamilyAccess(session)) throw new Error("You cannot change family access.");
+    const { error } = await this.client.rpc("viewer_access_update", {
+      p_relationship: id,
+      p_input: { personName: patch.personName?.trim() || null, relationshipKind: patch.relationshipKind ?? null },
+    });
+    throwIf(error, "Could not save the relationship.");
+  }
+
+  async renewFamilyAccessLink(id: string): Promise<FamilyAccessLink> {
+    const session = await this.requireSession();
+    if (!canManageFamilyAccess(session)) throw new Error("You cannot change family access.");
+    const { data, error } = await this.client.rpc("viewer_access_renew", { p_relationship: id });
+    throwIf(error, "Could not make a new link.");
+    return data as FamilyAccessLink;
+  }
+
+  async revokeFamilyAccess(id: string, reason: string) {
+    const session = await this.requireSession();
+    if (!canManageFamilyAccess(session)) throw new Error("You cannot change family access.");
+    const { error } = await this.client.rpc("viewer_access_revoke", { p_relationship: id, p_reason: reason.trim() });
+    throwIf(error, "Could not end family access.");
+  }
+
+  async getViewerHome(): Promise<ViewerHome | null> {
+    const { data: auth } = await this.client.auth.getUser();
+    if (!auth.user) return null;
+    const { data, error } = await this.client.rpc("viewer_home");
+    if (error) return null;
+    return mapViewerHome(data);
   }
 
   async deleteMyAccount() {

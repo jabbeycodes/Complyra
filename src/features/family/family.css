@@ -1,0 +1,321 @@
+/* PHASE 8 family view. House style: Paper palette, Manrope headings,
+ * DM Sans body, rounded cards. Larger type and generous spacing than the
+ * staff app — family members are the least technical readers. */
+.family-view {
+  min-height: 100vh;
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: 1.125rem;
+  line-height: 1.55;
+}
+
+.family-band {
+  background: var(--band-bg);
+  color: var(--band-ink);
+  padding: 16px 20px 28px;
+}
+
+.family-band-inner {
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.family-band-inner:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.family-band .complyrer-word {
+  font-family: var(--font-display);
+  font-size: 24px;
+  letter-spacing: var(--tracking-display);
+  color: var(--band-ink);
+}
+
+.family-band .complyrer-rer {
+  color: var(--band-accent);
+}
+
+.family-signout {
+  min-height: var(--tap-min);
+  min-width: var(--tap-min);
+  padding: 0 22px;
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--band-ink);
+  background: transparent;
+  color: var(--band-ink);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.family-signout:hover {
+  background: var(--band-chip-bg);
+}
+
+.family-signout:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 3px;
+}
+
+.family-greeting {
+  padding-top: 20px;
+}
+
+.family-hello {
+  margin: 0;
+  color: var(--band-accent);
+  font-weight: 600;
+}
+
+.family-greeting h1 {
+  margin: 4px 0 10px;
+  font-family: var(--font-display);
+  font-weight: var(--display-weight-strong);
+  font-size: var(--text-display-xl);
+  letter-spacing: var(--tracking-display);
+  line-height: var(--leading-display);
+  color: var(--band-ink);
+}
+
+.family-who {
+  margin: 0;
+  color: var(--band-muted);
+  max-width: 60ch;
+}
+
+.family-sections {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 24px 16px 48px;
+  display: grid;
+  gap: 20px;
+}
+
+.family-card {
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card-lg);
+  padding: 22px 22px 24px;
+}
+
+.family-card h2 {
+  margin: 0 0 14px;
+  font-family: var(--font-display);
+  font-weight: var(--display-weight);
+  font-size: var(--text-display-lg);
+  letter-spacing: var(--tracking-display);
+  line-height: var(--leading-display);
+}
+
+.family-card h3 {
+  margin: 18px 0 8px;
+  font-family: var(--font-display);
+  font-size: var(--text-display-sm);
+  font-weight: 700;
+}
+
+.family-facts {
+  margin: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.family-fact dt {
+  color: var(--color-text-quiet);
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.family-fact dd {
+  margin: 2px 0 0;
+  font-weight: 500;
+}
+
+.family-list,
+.family-appointments,
+.family-medicines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 10px;
+}
+
+.family-list li {
+  padding: 10px 14px;
+  border-radius: var(--radius-chip);
+  background: var(--color-sheet-soft);
+}
+
+.family-appointments li,
+.family-medicines li {
+  padding: 14px 16px;
+  border-radius: var(--radius-card);
+  background: var(--color-sheet-soft);
+  border: 1px solid var(--color-line);
+}
+
+.family-appointments p,
+.family-medicines p,
+.family-program p {
+  margin: 0;
+}
+
+.family-when,
+.family-med-name {
+  font-weight: 700;
+}
+
+.family-program + .family-program {
+  margin-top: 18px;
+  padding-top: 4px;
+  border-top: 1px solid var(--color-line);
+}
+
+.family-program h3 {
+  margin-top: 8px;
+}
+
+.family-quiet,
+.family-empty {
+  color: var(--color-text-quiet);
+}
+
+.family-empty {
+  margin: 0;
+}
+
+.family-footnote {
+  margin: 4px 4px 0;
+  color: var(--color-text-quiet);
+  font-size: 1rem;
+}
+
+/* Activation page */
+.family-activate .family-sections {
+  padding-top: 48px;
+}
+
+.family-activate-title {
+  margin: 0 0 12px;
+  font-family: var(--font-display);
+  font-weight: var(--display-weight-strong);
+  font-size: var(--text-display-lg);
+  letter-spacing: var(--tracking-display);
+}
+
+.family-activate-form {
+  display: grid;
+  gap: 16px;
+}
+
+.family-activate-form p {
+  margin: 0;
+}
+
+.family-activate-go {
+  min-height: var(--tap-min);
+  margin-top: 8px;
+}
+
+.family-error {
+  color: var(--color-status-missing);
+  font-weight: 600;
+}
+
+/* Staff chart card (administrator / house manager) */
+.family-access-card .family-grants {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 10px;
+}
+
+.family-grant {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-sheet);
+}
+
+.family-grant.ended {
+  background: var(--color-sheet-soft);
+}
+
+.family-grant p {
+  margin: 0;
+}
+
+.family-grant-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.family-grant-status {
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.85rem;
+  font-weight: 600;
+  background: var(--color-status-due-bg);
+  color: var(--color-status-due);
+}
+
+.family-grant-status.active {
+  background: var(--color-status-good-bg);
+  color: var(--color-status-good);
+}
+
+.family-grant-status.ended {
+  background: var(--color-sheet-soft);
+  color: var(--color-text-quiet);
+}
+
+.family-grant-status.link_expired {
+  background: var(--color-status-missing-bg);
+  color: var(--color-status-missing);
+}
+
+.family-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.family-row-actions .button {
+  min-height: var(--tap-min);
+}
+
+.family-link-panel {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--color-rule);
+  background: var(--color-sheet-soft);
+}
+
+.family-link-panel p {
+  margin: 0;
+}
+
+.family-link-panel label {
+  display: grid;
+  gap: 4px;
+  font-weight: 600;
+}
+
+.family-link-panel input {
+  width: 100%;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+}

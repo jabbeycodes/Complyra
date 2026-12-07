@@ -102,6 +102,7 @@ import TrainingSignCard from "./TrainingSignCard";
 // section — sits with the profile/context blocks, before the clinical
 // trackers below).
 import LifeEventsCard from "./lifeEvents/LifeEventsCard";
+import FamilyAccessCard from "./family/FamilyAccessCard";
 // Issue #81: agency-branded Individual face sheet (distinct from the
 // appointment-scoped consultation packet).
 import {
@@ -1091,6 +1092,9 @@ export default function IndividualChart({
         )}
 
         <Consents individualId={individualId} />
+        {/* PHASE 8: family / guardian read-only access — administrator and
+            house manager only (the card renders nothing for anyone else). */}
+        <FamilyAccessCard individualId={individualId} personName={chartPerson.name} />
         <MonthlyEquipmentCard individualId={individualId} />
 
         {/* Personal spending: this Individual's own money — its own
