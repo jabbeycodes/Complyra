@@ -73,6 +73,7 @@ import MobileQaReview from "./MobileQaReview";
 import MobileIsp from "./MobileIsp";
 import MobilePeopleList from "./MobilePeopleList";
 import "./mobile.css";
+import HouseManagerHome from "../roleHome/HouseManagerHome";
 import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 
 export type ShellView =
@@ -672,6 +673,19 @@ export default function MobileShell({
                     onOpenSite={pickSite}
                   />
                 }
+              />
+            )}
+
+            {/* Role home (founder order, 2026-12-07): the house manager's
+                working picture for the house in scope, under the compliance
+                band. Self-gates to house_manager; drills open the desktop
+                page for the same work. */}
+            {scopedSite && (
+              <HouseManagerHome
+                sites={[scopedSite]}
+                onNavigate={(page) => nav.openPage(page)}
+                onOpenHouses={(houses) => houses[0] && nav.openSite(houses[0].id)}
+                onOpenEventReports={() => nav.openSite(scopedSite.id)}
               />
             )}
 

@@ -42,6 +42,21 @@ export function useTeamComplianceBySite(
   staff: TeamStaffEntry[],
   sites: { id: string; name: string }[],
 ): Map<string, TeamHouseReadiness> {
+  return useTeamComplianceBySiteState(session, staff, sites).bySite;
+}
+
+/**
+ * The same per-house readiness, plus whether it has settled for the
+ * current inputs — role homes show a loading state instead of a partial
+ * count while verdicts load (T43 consistency rule). `failed` is true
+ * when the read threw: callers must not present the empty map as
+ * "no staff need attention".
+ */
+export function useTeamComplianceBySiteState(
+  session: SessionUser | null,
+  staff: TeamStaffEntry[],
+  sites: { id: string; name: string }[],
+): { bySite: Map<string, TeamHouseReadiness>; loaded: boolean; failed: boolean } {
   const data = useContext(DataContext);
   const provided = useContext(ReadinessDepsContext);
   const api =
@@ -63,14 +78,20 @@ export function useTeamComplianceBySite(
   );
   const revision = useReadinessRevision();
   const [bySite, setBySite] = useState<Map<string, TeamHouseReadiness>>(new Map());
+  const [settledKey, setSettledKey] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
 
   // Stable dependency keys: the caller passes fresh array literals.
   const siteIdsKey = sites.map((s) => s.id).join(",");
   const staffKey = staff.map((s) => `${s.userId}:${s.siteId ?? ""}:${s.roleKey}`).join(",");
 
+  const inputKey = `${siteIdsKey}|${staffKey}|${revision}`;
+
   useEffect(() => {
     if (!store || !session || sites.length === 0) {
       setBySite(new Map());
+      setFailed(false);
+      setSettledKey(inputKey);
       return;
     }
     let cancelled = false;
@@ -97,11 +118,19 @@ export function useTeamComplianceBySite(
             ...teamReadinessCounts(results),
           });
         }
-        if (!cancelled) setBySite(next);
+        if (!cancelled) {
+          setBySite(next);
+          setFailed(false);
+          setSettledKey(inputKey);
+        }
       } catch {
         // The line is an enhancement on the house card; a failed load
         // leaves it off rather than failing the Overview.
-        if (!cancelled) setBySite(new Map());
+        if (!cancelled) {
+          setBySite(new Map());
+          setFailed(true);
+          setSettledKey(inputKey);
+        }
       }
     })();
     return () => {
@@ -110,5 +139,5 @@ export function useTeamComplianceBySite(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store, api, siteIdsKey, staffKey, revision]);
 
-  return bySite;
+  return { bySite, loaded: settledKey === inputKey, failed };
 }

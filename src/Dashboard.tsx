@@ -49,6 +49,7 @@ import PersonalComplianceOverviewCard, {
   PersonalComplianceStrip,
 } from "./features/personalCompliance/PersonalComplianceCard";
 import GerDashboardSections from "./features/ger/GerDashboardSections";
+import HouseManagerHome from "./features/roleHome/HouseManagerHome";
 import "./features/overview/dashboard.css";
 
 interface SiteCard {
@@ -243,6 +244,18 @@ export default function Dashboard({
         focusSite={site}
         onSite={onSite}
         consentScore={consentScore}
+      />
+      {/* Role home (founder order, 2026-12-07): a house manager's working
+          picture for their houses, under the house donuts. Self-gates to
+          house_manager; every other role's Overview is unchanged. Follows
+          the site filter like the donuts above. */}
+      <HouseManagerHome
+        sites={focusedSites}
+        onNavigate={onNavigate}
+        onOpenHouses={(houses) => {
+          if (houses.length === 1) onSite(houses[0].name);
+          onNavigate("Sites & programs");
+        }}
       />
       {agency.overdue > 0 && (
       <div className="readiness-banner">
