@@ -91,6 +91,12 @@ export function emailFor(name: string) {
 }
 
 export interface LocalDatabase {
+  // PHASE 8 FAMILY ACCESS (demo store): relationship records with read-only
+  // access, pending activation links (token hashes only), and the signed-in
+  // viewer, kept apart from staff sessions.
+  familyAccess?: import("./familyAccess").LocalFamilyAccessRow[];
+  demoViewerInvitations?: Record<string, { grantId: string; expiresAt: number }>;
+  viewerSessionUserId?: string | null;
   demoEmployeeInvitations?: Record<string, {
     id: string;
     inviterId: string;

@@ -191,6 +191,7 @@ import { OPERATOR_NAV } from "./features/operator/operatorNav";
 import ResetPasswordControl from "./features/ResetPasswordControl";
 import RolesAccessPage from "./features/RolesAccessPage";
 import { useData } from "./data/DataProvider";
+import FamilyView from "./features/family/FamilyView";
 import { furthestReminderDay } from "./data/rules";
 import { useOperatingRules } from "./features/employeeHub/useOvertimeLines";
 import { individualsAtSite, packetsVisibleTo, personalQueue, requirementsVisibleTo, sitesVisibleTo, staffVisibleTo } from "./data/dashboard";
@@ -286,6 +287,7 @@ export default function App() {
 function WorkspaceApp() {
   const {
     session,
+    viewer,
     workspace,
     loading,
     loadStalled,
@@ -729,6 +731,11 @@ function WorkspaceApp() {
       );
     }
     return <BrandLoader status="Loading workspace…" />;
+  }
+  // PHASE 8: a family-access viewer gets the read-only family view and
+  // nothing else — no staff shell, no navigation, no write controls.
+  if (!session && viewer) {
+    return <FamilyView home={viewer} onSignOut={() => void signOut()} />;
   }
   if (!session) {
     return <AuthEntry />;

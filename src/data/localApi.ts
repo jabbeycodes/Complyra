@@ -362,6 +362,16 @@ import {
 } from "./planStack";
 import { onboardingReadiness } from "./onboardingReadiness";
 import {
+  canManageFamilyAccess,
+  validateFamilyAccessGrant,
+  type FamilyAccessGrant,
+  type FamilyAccessGrantInput,
+  type FamilyAccessLink,
+  type LocalFamilyAccessRow,
+  type RelationshipKind,
+  type ViewerHome,
+} from "./familyAccess";
+import {
   DIGITAL_RECORD_MARK,
   acknowledgmentDueAt,
   instantiateDraft,
@@ -768,6 +778,17 @@ export interface ComplyraApi {
    * signature cleared. Records they signed are kept.
    */
   deleteMyAccount(): Promise<void>;
+  // PHASE 8 FAMILY ACCESS — staff (administrator / house manager) manage a
+  // read-only family view for ONE Individual; the viewer reads it through
+  // getViewerHome(). Enforcement is in the database (viewer_home and the
+  // viewer_account_guard policies); these calls only carry it.
+  listFamilyAccess(individualId: string): Promise<import("./familyAccess").FamilyAccessGrant[]>;
+  grantFamilyAccess(input: import("./familyAccess").FamilyAccessGrantInput): Promise<import("./familyAccess").FamilyAccessLink>;
+  updateFamilyAccess(id: string, patch: { personName?: string; relationshipKind?: import("./familyAccess").RelationshipKind }): Promise<void>;
+  renewFamilyAccessLink(id: string): Promise<import("./familyAccess").FamilyAccessLink>;
+  revokeFamilyAccess(id: string, reason: string): Promise<void>;
+  /** The signed-in family viewer's read-only view, or null for anyone else. */
+  getViewerHome(): Promise<import("./familyAccess").ViewerHome | null>;
   changePassword(currentPassword: string, nextPassword: string): Promise<void>;
   createAgency(input: CreateAgencyInput): Promise<CreateAgencyResult>;
   assignMemberRole(
@@ -3078,6 +3099,10 @@ function mapPlan(store: MemoryStore, version: DocumentVersion): Plan {
   };
 }
 
+function relationshipPhrase(kind: RelationshipKind) {
+  return kind === "self" ? "the person themself" : kind === "legal_guardian" ? "legal guardian" : kind === "parent" ? "parent" : "family member";
+}
+
 function log(
   store: MemoryStore,
   session: SessionUser,
@@ -4918,8 +4943,17 @@ export class LocalApi implements ComplyraApi {
       (row) => row.userId === profile.id && row.agencyId === agency.id,
     );
     if (!membership || (membership.expiresOn && membership.expiresOn < todayIso())) {
+      // PHASE 8: a family-access viewer has no membership by design. Mark the
+      // viewer session (never a staff session) and let the caller open the
+      // family view through getViewerHome().
+      if (!membership && this.liveViewerRow(profile.id)) {
+        this.store.sessionUserId = null;
+        this.store.db.viewerSessionUserId = profile.id;
+        await persistMeta(this.store);
+      }
       throw new Error(LOGIN_NO_MEMBERSHIP_MESSAGE);
     }
+    this.store.db.viewerSessionUserId = null;
     this.store.sessionUserId = credential.userId;
     const session = currentSession(this.store)!;
     // 13 CSR 65-3.050: track user log-in.
@@ -4984,6 +5018,7 @@ export class LocalApi implements ComplyraApi {
       ? currentSession(this.store)
       : null;
     this.store.sessionUserId = null;
+    this.store.db.viewerSessionUserId = null;
     this.store.signingReauthAt.clear();
     if (session) {
       // 13 CSR 65-3.050: track user log-out. Re-auth state is cleared so a
@@ -5124,6 +5159,277 @@ export class LocalApi implements ComplyraApi {
     };
     await persistMeta(this.store);
     return { employeeId: id, token, emailSent: false };
+  }
+
+  // ── PHASE 8 FAMILY ACCESS (demo store; mirrors 20261206220000) ─────────
+  private familyRows(): LocalFamilyAccessRow[] {
+    return (this.store.db.familyAccess ??= []);
+  }
+
+  private liveViewerRow(userId: string): LocalFamilyAccessRow | undefined {
+    return this.familyRows().find(
+      (row) => row.viewerUserId === userId && row.activatedAt && !row.revokedAt,
+    );
+  }
+
+  private familyManagerFor(individualId: string) {
+    const session = assertSession(this.store);
+    if (!canManageFamilyAccess(session)) {
+      throw new Error("Only an administrator or house manager for this person can give family access.");
+    }
+    const person = accessibleIndividual(this.store, session, individualId);
+    return { session, person };
+  }
+
+  private familyRow(id: string) {
+    const row = this.familyRows().find((item) => item.id === id);
+    if (!row) throw new Error("Family access is unavailable.");
+    const { session, person } = this.familyManagerFor(row.individualId);
+    if (row.agencyId !== session.agencyId) throw new Error("Family access is unavailable.");
+    return { session, person, row };
+  }
+
+  private async issueFamilyLink(row: LocalFamilyAccessRow): Promise<FamilyAccessLink> {
+    const invitations = (this.store.db.demoViewerInvitations ??= {});
+    for (const [hash, invite] of Object.entries(invitations)) {
+      if (invite.grantId === row.id) delete invitations[hash];
+    }
+    const token = newPacketToken();
+    const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    invitations[await tokenHash(token)] = { grantId: row.id, expiresAt };
+    row.linkExpiresAt = new Date(expiresAt).toISOString();
+    const agency = this.store.db.agencies.find((item) => item.id === row.agencyId);
+    return { relationshipId: row.id, token, username: row.username, agencyCode: agency?.agencyCode ?? "" };
+  }
+
+  private familyGrantView(row: LocalFamilyAccessRow): FamilyAccessGrant {
+    const { agencyId: _agency, viewerUserId: _viewer, grantedBy: _by, revokedBy: _rb, ...grant } = row;
+    return { ...grant, linkExpiresAt: row.activatedAt || row.revokedAt ? null : row.linkExpiresAt };
+  }
+
+  async listFamilyAccess(individualId: string) {
+    await hydrate();
+    const session = assertSession(this.store);
+    if (!canManageFamilyAccess(session)) return [];
+    try {
+      accessibleIndividual(this.store, session, individualId);
+    } catch {
+      return [];
+    }
+    return this.familyRows()
+      .filter((row) => row.agencyId === session.agencyId && row.individualId === individualId)
+      .sort((a, b) => Number(Boolean(a.revokedAt)) - Number(Boolean(b.revokedAt)) || b.grantedAt.localeCompare(a.grantedAt))
+      .map((row) => this.familyGrantView(row));
+  }
+
+  async grantFamilyAccess(input: FamilyAccessGrantInput) {
+    await hydrate();
+    const { session, person } = this.familyManagerFor(input.individualId);
+    const problem = validateFamilyAccessGrant(input);
+    if (problem) throw new Error(problem);
+    const username = normalizeUsername(input.username);
+    const taken =
+      this.store.db.profiles.some(
+        (row) => row.homeAgencyId === session.agencyId && normalizeUsername(row.username) === username,
+      ) ||
+      this.familyRows().some(
+        (row) => row.agencyId === session.agencyId && row.username === username && !row.revokedAt,
+      );
+    if (taken) throw new Error("That username is already used in this agency.");
+    if (
+      input.relationshipKind === "self" &&
+      this.familyRows().some((row) => row.individualId === person.id && row.relationshipKind === "self" && !row.revokedAt)
+    ) {
+      throw new Error("This person already has their own access.");
+    }
+    const actor = this.store.db.profiles.find((row) => row.id === session.userId);
+    const row: LocalFamilyAccessRow = {
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      individualId: person.id,
+      personName: input.personName.trim(),
+      relationshipKind: input.relationshipKind,
+      username,
+      grantedAt: new Date().toISOString(),
+      grantedBy: session.userId,
+      grantedByName: actor?.fullName ?? "",
+      activatedAt: null,
+      revokedAt: null,
+      revokedBy: null,
+      revokedByName: "",
+      revokeReason: "",
+      linkExpiresAt: null,
+      viewerUserId: null,
+    };
+    this.familyRows().push(row);
+    const link = await this.issueFamilyLink(row);
+    log(this.store, session, "viewer.access_granted",
+      `${session.fullName} gave ${row.personName} (${relationshipPhrase(row.relationshipKind)}) read-only family access to ${person.fullName}'s record. Sign-in name: ${username}.`,
+      "individual", person.id);
+    await persistMeta(this.store);
+    return link;
+  }
+
+  async updateFamilyAccess(id: string, patch: { personName?: string; relationshipKind?: RelationshipKind }) {
+    await hydrate();
+    const { session, person, row } = this.familyRow(id);
+    if (row.revokedAt) throw new Error("This access has ended.");
+    const name = patch.personName?.trim() || row.personName;
+    const kind = patch.relationshipKind ?? row.relationshipKind;
+    const problem = validateFamilyAccessGrant({ individualId: row.individualId, personName: name, relationshipKind: kind, username: row.username });
+    if (problem) throw new Error(problem);
+    if (kind === "self" && row.relationshipKind !== "self" &&
+      this.familyRows().some((item) => item.individualId === row.individualId && item.relationshipKind === "self" && !item.revokedAt && item.id !== row.id)) {
+      throw new Error("This person already has their own access.");
+    }
+    if (name === row.personName && kind === row.relationshipKind) return;
+    const before = `${row.personName} (${relationshipPhrase(row.relationshipKind)})`;
+    row.personName = name;
+    row.relationshipKind = kind;
+    const viewer = row.viewerUserId ? this.store.db.profiles.find((item) => item.id === row.viewerUserId) : undefined;
+    if (viewer) viewer.fullName = name;
+    log(this.store, session, "viewer.relationship_changed",
+      `${session.fullName} changed a family access relationship on ${person.fullName}'s record: ${before} is now ${name} (${relationshipPhrase(kind)}).`,
+      "individual", person.id);
+    await persistMeta(this.store);
+  }
+
+  async renewFamilyAccessLink(id: string) {
+    await hydrate();
+    const { session, person, row } = this.familyRow(id);
+    if (row.revokedAt) throw new Error("This access has ended.");
+    if (row.activatedAt) throw new Error("This account is already active.");
+    const link = await this.issueFamilyLink(row);
+    log(this.store, session, "viewer.activation_renewed",
+      `${session.fullName} sent ${row.personName} (${relationshipPhrase(row.relationshipKind)}) a new family access activation link for ${person.fullName}'s record. Earlier links no longer work.`,
+      "individual", person.id);
+    await persistMeta(this.store);
+    return link;
+  }
+
+  async revokeFamilyAccess(id: string, reason: string) {
+    await hydrate();
+    const { session, person, row } = this.familyRow(id);
+    if (row.revokedAt) throw new Error("This access has already ended.");
+    const why = reason.trim().slice(0, 500);
+    row.revokedAt = new Date().toISOString();
+    row.revokedBy = session.userId;
+    row.revokedByName = session.fullName;
+    row.revokeReason = why;
+    row.linkExpiresAt = null;
+    const invitations = this.store.db.demoViewerInvitations ?? {};
+    for (const [hash, invite] of Object.entries(invitations)) {
+      if (invite.grantId === row.id) delete invitations[hash];
+    }
+    if (row.viewerUserId) {
+      const credential = this.store.db.credentials.find((item) => item.userId === row.viewerUserId);
+      if (credential) credential.password = "";
+      if (this.store.db.viewerSessionUserId === row.viewerUserId) this.store.db.viewerSessionUserId = null;
+    }
+    log(this.store, session, "viewer.access_revoked",
+      `${session.fullName} ended ${row.personName}'s (${relationshipPhrase(row.relationshipKind)}) family access to ${person.fullName}'s record.${why ? ` Reason: ${why}` : ""}`,
+      "individual", person.id);
+    await persistMeta(this.store);
+  }
+
+  async activateDemoViewer(token: string, password: string) {
+    await hydrate();
+    if (password.length < 12 || new TextEncoder().encode(password).length > 72) {
+      throw new Error("Choose a password with at least 12 characters and at most 72 UTF-8 bytes.");
+    }
+    const unavailable = "This link has expired, was already used, or was turned off. Ask the agency for a new link.";
+    if (!/^[0-9a-f]{64}$/.test(token)) throw new Error(unavailable);
+    const invitations = (this.store.db.demoViewerInvitations ??= {});
+    const hash = await tokenHash(token);
+    const invite = invitations[hash];
+    const row = invite ? this.familyRows().find((item) => item.id === invite.grantId) : undefined;
+    if (!invite || !row || invite.expiresAt <= Date.now() || row.revokedAt || row.activatedAt) {
+      throw new Error(unavailable);
+    }
+    const agency = this.store.db.agencies.find((item) => item.id === row.agencyId);
+    if (!agency) throw new Error(unavailable);
+    const userId = crypto.randomUUID();
+    const email = `${row.username}@${agency.agencyCode.toLowerCase()}.complyrer.user`;
+    this.store.db.profiles.push({
+      id: userId, fullName: row.personName, email, jobTitle: "Family access",
+      username: row.username, homeAgencyId: row.agencyId, mustChangePassword: false,
+    });
+    this.store.db.credentials.push({ userId, email, password });
+    row.viewerUserId = userId;
+    row.activatedAt = new Date().toISOString();
+    row.linkExpiresAt = null;
+    delete invitations[hash];
+    const person = this.store.db.individuals.find((item) => item.id === row.individualId);
+    this.store.db.audit.unshift({
+      id: crypto.randomUUID(), agencyId: row.agencyId, actorId: userId, action: "viewer.activated",
+      targetType: "individual", targetId: row.individualId,
+      detail: `${row.personName} (${relationshipPhrase(row.relationshipKind)}) activated read-only family access to ${person?.fullName ?? "the person"}'s record.`,
+      createdAt: new Date().toISOString(),
+    });
+    await persistMeta(this.store);
+    return { agencyCode: agency.agencyCode, username: row.username };
+  }
+
+  async getViewerHome(): Promise<ViewerHome | null> {
+    await hydrate();
+    const userId = this.store.db.viewerSessionUserId;
+    if (!userId) return null;
+    const row = this.liveViewerRow(userId);
+    if (!row || this.store.db.memberships.some((item) => item.userId === userId)) return null;
+    const person = this.store.db.individuals.find((item) => item.id === row.individualId && item.agencyId === row.agencyId);
+    if (!person) return null;
+    const today = centralTodayIso();
+    const site = this.store.db.sites.find((item) => item.id === person.siteId);
+    const agency = this.store.db.agencies.find((item) => item.id === row.agencyId);
+    const profile = person.profile;
+    const orders = this.store.db.medicationOrders ?? [];
+    return {
+      viewer: { name: row.personName, relationshipKind: row.relationshipKind },
+      agencyName: agency?.name ?? "",
+      profile: {
+        fullName: person.fullName,
+        preferredName: profile?.goesBy ?? "",
+        dateOfBirth: person.dateOfBirth,
+        home: site?.name ?? "",
+        language: profile?.language ?? "",
+        serviceCoordinator: profile?.serviceCoordinator ?? "",
+        planStart: profile?.implementationStart ?? "",
+        planEnd: profile?.implementationEnd ?? "",
+        specializedDiet: profile?.specializedDiet ?? "",
+        allergies: (profile?.allergies ?? [])
+          .filter((item) => item.status === "active" && item.allergen.trim())
+          .map((item) => ({ allergen: item.allergen, reaction: item.reaction })),
+      },
+      programs: this.store.db.ispPrograms
+        .filter((item) => item.individualId === person.id && item.status === "approved" && item.expiresOn >= today)
+        .sort((a, b) => b.effectiveOn.localeCompare(a.effectiveOn) || a.name.localeCompare(b.name))
+        .map((item) => ({
+          name: item.name, planYear: item.planYear, effectiveOn: item.effectiveOn, expiresOn: item.expiresOn,
+          goals: this.store.db.ispProgramTasks
+            .filter((task) => task.programId === item.id)
+            .sort((a, b) => a.sortOrder - b.sortOrder || a.title.localeCompare(b.title))
+            .map((task) => task.title),
+        })),
+      appointments: this.store.db.appointments
+        .filter((item) => item.individualId === person.id && !item.deletedAt && item.startsOn >= today)
+        .sort((a, b) => a.startsOn.localeCompare(b.startsOn) || a.startTime.localeCompare(b.startTime))
+        .slice(0, 25)
+        .map((item) => ({
+          date: item.startsOn, startTime: item.startTime.slice(0, 5), endTime: item.endTime.slice(0, 5),
+          provider: item.consultant, specialty: item.specialty, reason: item.reason, place: item.visitAddress,
+        })),
+      medications: this.store.db.medications
+        .filter((item) => item.individualId === person.id)
+        .flatMap((item) => {
+          const order = item.sourceOrderId ? orders.find((o) => o.id === item.sourceOrderId) : undefined;
+          if (order && order.status !== "active") return [];
+          return [{
+            name: item.name, strength: item.strength, asNeeded: item.kind === "prn",
+            dose: order?.dose ?? "", schedule: order?.schedule ?? "", purpose: order?.reason ?? "",
+          }];
+        })
+        .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase())),
+    };
   }
 
   async activateDemoEmployee(token: string, password: string) {
