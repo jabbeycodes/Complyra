@@ -262,16 +262,103 @@ export async function getAccessToken(
 // generateContent
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Endpoints and model locations
+//
+// Source: Google Cloud, "Specify an endpoint" / "Google model endpoint
+// locations" — https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/locations
+// (read 2026-12-07). Google documents three host shapes:
+//   - Regional:     https://{LOCATION}-aiplatform.googleapis.com
+//                   (e.g. us-central1-aiplatform.googleapis.com)
+//   - Multi-region: https://aiplatform.{LOCATION}.rep.googleapis.com,
+//                   LOCATION "us" or "eu" ("Explicitly use the .rep.
+//                   hostname for multi-region endpoints") — keeps ML
+//                   processing inside the US / EU jurisdictional boundary.
+//   - Global:       https://aiplatform.googleapis.com, with locations/global
+//                   in the path. Google: "you can't control or know which
+//                   region your ML processing requests are sent to".
+// The path is the same for all three:
+//   /v1/projects/{PROJECT}/locations/{LOCATION}/publishers/google/models/{MODEL}:generateContent
+// ---------------------------------------------------------------------------
+
+/** The two multi-region locations Google serves on `.rep.` hosts. */
+export const MULTI_REGION_LOCATIONS = ["us", "eu"] as const;
+
+/** API host for a Vertex AI location (regional, multi-region or global). */
+export function vertexApiHost(location: string): string {
+  const loc = location.trim().toLowerCase();
+  if (!loc) throw new VertexError("Vertex AI location is empty.");
+  if (loc === "global") return "aiplatform.googleapis.com";
+  if ((MULTI_REGION_LOCATIONS as readonly string[]).includes(loc)) {
+    return `aiplatform.${loc}.rep.googleapis.com`;
+  }
+  return `${loc}-aiplatform.googleapis.com`;
+}
+
 /** Vertex AI generateContent endpoint for a Google-publisher model. */
 export function vertexGenerateUrl(
   projectId: string,
   location: string,
   model: string,
 ): string {
+  const loc = location.trim().toLowerCase();
   return (
-    `https://${location}-aiplatform.googleapis.com/v1/projects/` +
-    `${projectId}/locations/${location}/publishers/google/models/${model}:generateContent`
+    `https://${vertexApiHost(loc)}/v1/projects/` +
+    `${projectId}/locations/${loc}/publishers/google/models/${model}:generateContent`
   );
+}
+
+/**
+ * Where a model can be served, from Google's model pages
+ * (https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/…,
+ * read 2026-12-07):
+ *  - "configured": serve at the configured VERTEX_LOCATION as-is. Gemini 2.5
+ *    lists the United States multi-region (`us`) for ML processing; older
+ *    projects ran it regionally (us-central1).
+ *  - "multi-region": GA Gemini 3.x (e.g. gemini-3.8-flash: Standard PayGo
+ *    "Global: global - Multi-region: us, eu"; no us-central1). A regional
+ *    configured location is lifted to its multi-region (us-* → us,
+ *    europe-* → eu) so processing stays in the same jurisdiction. Never
+ *    lifted to global.
+ *  - "global-only": preview Gemini 3 models (gemini-3-flash-preview,
+ *    gemini-3.1-pro-preview: "Supported regions: Global"). These have no
+ *    regional or multi-region endpoint, so they can only run at `global`.
+ */
+export type ModelServing = "configured" | "multi-region" | "global-only";
+
+export const MODEL_SERVING_RULES: ReadonlyArray<{ pattern: RegExp; serving: ModelServing }> = [
+  { pattern: /^gemini-3(\.\d+)?-(flash|pro)(-lite)?-preview(-[\w-]+)?$/, serving: "global-only" },
+  { pattern: /^gemini-3(\.\d+)?-(flash|pro)(-lite)?$/, serving: "multi-region" },
+  { pattern: /^gemini-2\.\d+-/, serving: "configured" },
+];
+
+export function modelServing(model: string): ModelServing {
+  const id = model.trim().toLowerCase();
+  for (const rule of MODEL_SERVING_RULES) {
+    if (rule.pattern.test(id)) return rule.serving;
+  }
+  return "configured";
+}
+
+/**
+ * The Vertex location to call for this model, given the configured
+ * VERTEX_LOCATION. Unknown models keep the configured location (a wrong
+ * pick then fails loudly with a 404 rather than silently moving region).
+ */
+export function resolveModelLocation(model: string, configuredLocation: string): string {
+  const configured = configuredLocation.trim().toLowerCase() || "us";
+  switch (modelServing(model)) {
+    case "global-only":
+      return "global";
+    case "multi-region":
+      if (configured === "global") return "global";
+      if ((MULTI_REGION_LOCATIONS as readonly string[]).includes(configured)) return configured;
+      if (configured.startsWith("us-")) return "us";
+      if (configured.startsWith("europe-")) return "eu";
+      return configured;
+    default:
+      return configured;
+  }
 }
 
 export interface CallVertexGenerateArgs {

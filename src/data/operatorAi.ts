@@ -3,7 +3,7 @@
  * extraction switch and model. Credentials never pass through here: the
  * Vertex AI service account, project and region are server secrets.
  */
-import { MAX_EXTRACT_CHARS, MAX_UPLOAD_BYTES } from "../features/documents/extractText";
+import { MAX_EXTRACT_CHARS, MAX_IMAGE_PAGES, MAX_UPLOAD_BYTES } from "../features/documents/extractText";
 
 export const DEFAULT_AI_MODEL = "gemini-2.5-flash";
 
@@ -20,8 +20,8 @@ export const AI_USES = [
 export const AI_LIMITS = {
   maxUploadBytes: MAX_UPLOAD_BYTES,
   maxCharacters: MAX_EXTRACT_CHARS,
-  fileTypes: "Text-based PDF or Word (.docx). Scanned pages are not read.",
-  textOnly: "Text is read in the browser; only the text, never the file, is sent to the AI.",
+  fileTypes: `PDF or Word (.docx). Scanned PDF pages are read as page images, up to ${MAX_IMAGE_PAGES} per document.`,
+  textOnly: "Typed text is read in the browser and only that text is sent. Scanned pages are sent as page images under the BAA. The file itself is never sent to the AI.",
 } as const;
 
 export interface OperatorPlatformAi {

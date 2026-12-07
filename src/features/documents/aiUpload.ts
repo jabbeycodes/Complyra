@@ -2,9 +2,11 @@
  * The one upload-and-extract pipeline, shared by the Document upload page
  * and Intake (Add an individual):
  *
- *   validate -> read bytes -> extract TEXT in the browser (only text goes
- *   to the AI; PHI minimization) -> store the file + run extract-pcsp ->
- *   poll until the extraction is ready for review.
+ *   validate -> read bytes -> read the document page by page in the
+ *   browser (typed pages as TEXT; scanned pages as bounded page IMAGES,
+ *   read by the AI under the Google Cloud BAA) -> store the file + run
+ *   extract-pcsp with the pages in order -> poll until the extraction is
+ *   ready for review.
  *
  * Nothing becomes tracked here: every proposed item waits for a manager's
  * review, edits and approval on the Extraction review page.
@@ -62,7 +64,8 @@ export async function runAiDocumentUpload(
 
   onPhase("reading");
   const bytes = await readFileBytes(file);
-  // Client-side extraction: only TEXT leaves the browser for AI.
+  // Client-side read: typed pages leave the browser as text, scanned pages
+  // as page images; the original file only goes to storage.
   const extracted = timing.loaders
     ? await extractTextFromBytes(bytes, validation.kind, timing.loaders)
     : await extractTextFromBytes(bytes, validation.kind);
@@ -80,6 +83,7 @@ export async function runAiDocumentUpload(
     extractedText: extracted.text,
     extractedCharCount: extracted.charCount,
     textTruncated: extracted.truncated,
+    pages: extracted.pages,
   });
 
   onPhase("extracting");
