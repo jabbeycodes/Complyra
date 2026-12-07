@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(69);
+select plan(75);
 
 insert into agencies (id, name, agency_code, state_code, status) values
  ('ac000000-0000-0000-0000-000000000001','Candidate intake test agency','INTAKETEST-MO','MO','active'),
@@ -369,6 +369,47 @@ select is((select r->>'pipeline' from jsonb_array_elements(candidate_intake_mana
 
 set local role anon;
 select ok(candidate_intake_public(current_setting('test.record2_third')) is not null, 'The link reissued after expiry opens');
+
+-- T13: the hiring document-request link names the candidate the way the
+-- packet link does, and dead links read as null (the client's dead-end page).
+reset role;
+update private.candidate_applications set status = 'hired'
+  where id = (current_setting('test.record')::jsonb->>'id')::uuid;
+
+set local role authenticated;
+do $$ begin
+  perform set_config('test.hire_request_first', candidate_intake_manage('ac000000-0000-0000-0000-000000000001',
+    'request_documents', (current_setting('test.record')::jsonb->>'id')::uuid,
+    '{"fields":{"resume":"required"}}')->>'token', true);
+  perform set_config('test.hire_request', candidate_intake_manage('ac000000-0000-0000-0000-000000000001',
+    'request_documents', (current_setting('test.record')::jsonb->>'id')::uuid,
+    '{"fields":{"resume":"required"}}')->>'token', true);
+end $$;
+
+set local role anon;
+select is(candidate_intake_public(current_setting('test.hire_request'))->>'candidateName', 'Dana Reyes',
+  'A hiring document-request link names the candidate');
+select ok((candidate_intake_public(current_setting('test.hire_request'))->>'followUp')::boolean
+  and not (candidate_intake_public(current_setting('test.hire_request')) ? 'invitedName'),
+  'The document-request payload is a follow-up and locks no identity fields');
+select ok(candidate_intake_public(current_setting('test.hire_request_first')) is null,
+  'A superseded (revoked) document-request link reads as null');
+
+reset role;
+update private.candidate_applications set answers = answers - 'name'
+  where id = (current_setting('test.record')::jsonb->>'id')::uuid;
+set local role anon;
+select is(candidate_intake_public(current_setting('test.hire_request'))->>'candidateName', 'Dana Reyes',
+  'Without a submitted name the recorded candidate name is used');
+
+reset role;
+update private.candidate_intake_links set expires_at = now() - interval '1 minute'
+  where token_hash = extensions.digest(current_setting('test.hire_request'), 'sha256');
+set local role anon;
+select ok(candidate_intake_public(current_setting('test.hire_request')) is null,
+  'An expired document-request link reads as null');
+select ok(candidate_intake_public('not-a-token') is null and candidate_intake_public(left(current_setting('test.hire_request'), 51)) is null,
+  'A malformed or truncated token reads as null');
 
 select * from finish();
 rollback;

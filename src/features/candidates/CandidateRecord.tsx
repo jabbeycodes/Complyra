@@ -58,17 +58,22 @@ export function CandidateRecordSummary({ row, busy, now = Date.now(), onSendLink
   </>;
 }
 
-/** The one-time view of a freshly issued link; the token cannot be shown again. */
+/**
+ * The one-time view of a freshly issued link; the token cannot be shown again.
+ * The whole URL is visible and wraps: a single-line field showed only its
+ * first characters, and a copy of that visible text was a dead link that
+ * opened the staff sign-in page (T13).
+ */
 export function ShareLinkBox({ link, label, onCopy, onHide }: {
   link: string;
   label: string;
   onCopy: () => void;
   onHide: () => void;
 }) {
-  return <div className="candidate-share-link">
-    <label>{label}
-      <input value={link} readOnly onFocus={(event) => event.target.select()} />
-    </label>
+  return <div className="candidate-share-link" role="group" aria-label={label}>
+    <p className="candidate-share-link-label">{label}</p>
+    {/* Text, not an anchor: HR opening the link would mark the packet as started. */}
+    <code className="candidate-share-link-url">{link}</code>
     <p className="candidate-upload-hint">Copy it now. For security it is shown only once.</p>
     <span className="candidate-actions">
       <button type="button" onClick={onCopy}><Copy size={18} aria-hidden="true" /> Copy link</button>
