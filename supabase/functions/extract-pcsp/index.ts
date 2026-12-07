@@ -3,12 +3,20 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
   parseServiceAccount,
   callVertexGenerate,
-  VertexAuthError,
-  VertexGenerateError,
   resolveModelLocation,
   type ServiceAccount,
 } from "./vertex.ts";
 import { checkResultRow, chooseModel } from "./aiSettings.ts";
+import {
+  failureDescription,
+  failureEmpty,
+  failureFromException,
+  failureFromHttp,
+  failureLogLine,
+  failureParse,
+  isRetryable,
+  type ExtractionFailure,
+} from "./failure.ts";
 import {
   addAttentionItems,
   buildDocumentParts,
@@ -296,23 +304,35 @@ function looksValidExtraction(documentType: string, data: unknown): boolean {
 }
 
 /**
- * Deterministic fallback when the model returns malformed JSON (after one
- * retry): record an extraction whose every item needs a human check, so the
- * pipeline never crashes and a reviewer still gets a usable draft.
+ * Deterministic fallback when the model call fails or returns malformed
+ * output (after a retry where retrying can help): record an extraction
+ * whose every item needs a human check, so the pipeline never crashes and a
+ * reviewer still gets a usable draft. The record names WHAT failed (error
+ * class + HTTP status + reason code — see failure.ts), never document
+ * content, so the next failure is diagnosable from the record itself.
  */
 function fallbackExtraction(
   documentType: string,
+  failure: ExtractionFailure,
+  model: string,
+  location: string,
 ): { extracted_data: unknown; confidence: unknown; items: unknown[] } {
   return {
-    extracted_data: { _unparsed: true, document_type: documentType },
+    extracted_data: {
+      _unparsed: true,
+      document_type: documentType,
+      _failure: { ...failure, model, location },
+    },
     confidence: { overall: 0 },
     items: [
       {
         item_type: "other",
         title: "Manual review required — extraction failed",
         detail: {
-          description:
-            "The AI extractor could not parse this document. A reviewer must read the document and enter the trackable items by hand.",
+          description: failureDescription(failure, model, location),
+          error_class: failure.error_class,
+          http_status: failure.http_status,
+          reason: failure.reason,
         },
         due_date: null,
         confidence: 0,
@@ -616,7 +636,9 @@ Deno.serve(async (req) => {
         },
       });
       if (!result.ok) {
-        const error = `Vertex AI returned HTTP ${result.status} for model ${model} at ${checkLocation}. Check the service account, project, region and model.`;
+        const f = failureFromHttp(result.status, result.reason);
+        const error = `Vertex AI returned HTTP ${result.status}${f.reason ? ` ${f.reason}` : ""} (${f.error_class}) for model ${model} at ${checkLocation}. Check the service account, project, region and model.`;
+        console.error(JSON.stringify({ event: "extract_pcsp_check_failure", model, location: checkLocation, ...f }));
         await record(false, error);
         return json({ ok: false, error }, 502);
       }
@@ -629,7 +651,9 @@ Deno.serve(async (req) => {
       });
     } catch (e) {
       // VertexAuthError / VertexGenerateError carry status-only messages.
-      const error = `Check failed: ${(e as Error).message}`;
+      const f = failureFromException(e);
+      const error = `Check failed (${f.error_class}): ${(e as Error).message}`;
+      console.error(JSON.stringify({ event: "extract_pcsp_check_failure", model, location: checkLocation, ...f }));
       await record(false, error);
       return json({ ok: false, error }, 502);
     }
@@ -652,6 +676,8 @@ Deno.serve(async (req) => {
   if (documentType !== "pcsp" && documentType !== "annual_physician_order") {
     return json({ error: "Unknown document_type." }, 400);
   }
+  // Narrowed copy for the closures below (TS drops the narrowing there).
+  const docType: "pcsp" | "annual_physician_order" = documentType;
   // Page-by-page input (text pages + scanned page images), validated and
   // size-limited before anything else happens. Legacy text-only callers
   // become a single text page.
@@ -755,7 +781,7 @@ Deno.serve(async (req) => {
     documentType === "pcsp" ? PCSP_RESPONSE_SCHEMA : APO_RESPONSE_SCHEMA;
 
   async function callModel(): Promise<
-    { ok: true; data: unknown } | { ok: false; status: number; error: string }
+    { ok: true; data: unknown } | { ok: false; failure: ExtractionFailure }
   > {
     let result: Awaited<ReturnType<typeof callVertexGenerate>>;
     try {
@@ -771,7 +797,7 @@ Deno.serve(async (req) => {
               // Prompt, then the document's pages in order: text parts and
               // scanned page images interleaved exactly as in the file.
               parts: [
-                { text: extractionPrompt(documentType, doc.imagePages.length > 0) },
+                { text: extractionPrompt(docType, doc.imagePages.length > 0) },
                 ...doc.parts,
               ],
             },
@@ -784,37 +810,37 @@ Deno.serve(async (req) => {
         },
       });
     } catch (e) {
-      if (e instanceof VertexAuthError) {
-        return { ok: false, status: 502, error: "Vertex AI credentials were rejected." };
-      }
-      if (e instanceof VertexGenerateError) {
-        return { ok: false, status: 502, error: "Vertex AI request failed." };
-      }
-      return { ok: false, status: 502, error: "Vertex AI request failed." };
+      // VertexAuthError → credential; VertexGenerateError → endpoint.
+      return { ok: false, failure: failureFromException(e) };
     }
     if (!result.ok) {
-      // HTTP status only — never the response body (could carry PHI or
-      // credential hints).
-      return {
-        ok: false,
-        status: 502,
-        error: `Vertex AI returned HTTP ${result.status}.`,
-      };
+      // HTTP status + Google's canonical status code only — never the
+      // response body (could carry PHI or credential hints).
+      return { ok: false, failure: failureFromHttp(result.status, result.reason) };
     }
     const payload = result.json as {
       candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> };
+        content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+        finishReason?: string;
       }>;
     };
-    const text = payload.candidates?.[0]?.content?.parts
-      ?.map((p) => p.text ?? "")
+    const candidate = payload.candidates?.[0];
+    // Thought-summary parts (if a model ever returns them) are not the answer.
+    const text = candidate?.content?.parts
+      ?.filter((p) => p.thought !== true)
+      .map((p) => p.text ?? "")
       .join("");
-    if (!text) return { ok: false, status: 502, error: "Vertex AI returned no content." };
+    if (!text) return { ok: false, failure: failureEmpty(candidate?.finishReason) };
+    let data: unknown;
     try {
-      return { ok: true, data: JSON.parse(text) };
+      data = JSON.parse(text);
     } catch {
-      return { ok: false, status: 502, error: "Vertex AI returned unparseable content." };
+      return { ok: false, failure: failureParse("invalid_json") };
     }
+    if (!looksValidExtraction(docType, data)) {
+      return { ok: false, failure: failureParse("schema_mismatch") };
+    }
+    return { ok: true, data };
   }
 
   // Mark the upload as extracting before the call (best-effort; service
@@ -824,35 +850,33 @@ Deno.serve(async (req) => {
     .update({ status: "extracting" })
     .eq("id", uploadId);
 
-  // One retry on malformed output, then the deterministic fallback so the
-  // pipeline never crashes — every item gets needs_human_check.
+  // One retry when retrying can help (network, 429, 5xx, empty/malformed
+  // output), then the deterministic fallback so the pipeline never crashes —
+  // every item gets needs_human_check and the record names the failure.
   let parsed: unknown = null;
-  let fallbackUsed = false;
-  let lastError = "extraction failed";
-  const first = await callModel();
-  if (first.ok && looksValidExtraction(documentType, first.data)) {
-    parsed = first.data;
-  } else {
-    if (!first.ok) lastError = first.error;
-    const second = await callModel();
-    if (second.ok && looksValidExtraction(documentType, second.data)) {
-      parsed = second.data;
-    } else {
-      if (!second.ok) lastError = second.error;
-      const fb = fallbackExtraction(documentType);
-      parsed = fb.extracted_data;
-      fallbackUsed = true;
+  let failure: ExtractionFailure | null = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const r = await callModel();
+    if (r.ok) {
+      parsed = r.data;
+      failure = null;
+      break;
     }
+    failure = r.failure;
+    console.error(
+      failureLogLine({ uploadId, model, location: modelLocation, attempt, failure }),
+    );
+    if (!isRetryable(failure)) break;
   }
-  if (!fallbackUsed && parsed === null) {
-    // Should be unreachable (callModel either parses or we fall back), but
-    // fail closed rather than proceeding with an empty extraction.
-    return json({ error: lastError }, 502);
-  }
+  const fallbackUsed = failure !== null;
+  const fallback = failure
+    ? fallbackExtraction(documentType, failure, model, modelLocation)
+    : null;
+  if (fallback) parsed = fallback.extracted_data;
 
   const data = (parsed ?? {}) as Record<string, unknown>;
-  const mapped = fallbackUsed
-    ? (fallbackExtraction(documentType).items as unknown[])
+  const mapped = fallback
+    ? (fallback.items as unknown[])
     : toTrackableItems(documentType, data);
   // Scanned pages never produce an empty success: unreadable pages, or a
   // scan the model read nothing from, become needs-human-check items in
@@ -867,8 +891,8 @@ Deno.serve(async (req) => {
       items: mapped,
     });
   const items = attention.items;
-  const confidence = fallbackUsed
-    ? { overall: 0, fallback: true }
+  const confidence = failure
+    ? { overall: 0, fallback: true, error_class: failure.error_class, http_status: failure.http_status }
     : attention.needsAttention
     ? { overall: 0, needs_attention: true, unreadable_pages: attention.unreadablePages }
     : { overall: 0.8 };
@@ -899,6 +923,8 @@ Deno.serve(async (req) => {
   return json({
     ok: true,
     fallback_used: fallbackUsed,
+    // Error class + status only (no content) so the client can say what failed.
+    failure,
     needs_attention: attention.needsAttention,
     image_pages: doc.imagePages.length,
     extraction: rpcResult,
