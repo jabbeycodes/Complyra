@@ -28,6 +28,8 @@ export interface IntakeFollowUp {
    * so AI processing was skipped (nothing was sent to the model).
    */
   aiSkippedNoText?: boolean;
+  /** Why AI processing was skipped (plain language, from the reader). */
+  aiSkippedReason?: string;
   /** The Individual exists, but the chosen photo was not saved. */
   photoError?: string;
 }
@@ -192,7 +194,7 @@ export default function AddIndividualForm({
               followUp = { ...followUp, uploadId };
             } catch (err) {
               followUp = isNoReadableTextError(err)
-                ? { ...followUp, aiSkippedNoText: true }
+                ? { ...followUp, aiSkippedNoText: true, aiSkippedReason: err.message }
                 : {
                     ...followUp,
                     aiError:

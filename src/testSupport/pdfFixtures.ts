@@ -114,3 +114,23 @@ export function scannedPdf(pageCount: number, opts: { stamp?: boolean } = {}): U
     }),
   );
 }
+
+/**
+ * A PDF whose pages are chosen one by one: "text" (a typed page), "scan"
+ * (a full-page image, no text layer) or "blank" (nothing on it at all).
+ * For the per-page routing tests: typed pages send text, scans send page
+ * images, blank pages send neither.
+ */
+export function mixedPdf(kinds: Array<"text" | "scan" | "blank">): Uint8Array {
+  return buildPdf(
+    kinds.map((kind, i) => {
+      if (kind === "text") {
+        return { content: textStream(textPageLines(i + 1)), usesFont: true, usesImage: false };
+      }
+      if (kind === "scan") {
+        return { content: "q 612 0 0 792 0 0 cm /Im1 Do Q", usesFont: false, usesImage: true };
+      }
+      return { content: "", usesFont: false, usesImage: false };
+    }),
+  );
+}

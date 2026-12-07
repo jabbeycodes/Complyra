@@ -417,8 +417,9 @@ import type {
   TrackableItemType,
   AddPhysicianOrderInput,
   PhysicianOrderLine,
+  ExtractionPage,
 } from "./documents";
-import { normalizeOrderCategory } from "./documents";
+import { normalizeOrderCategory, toDocumentPagesPayload } from "./documents";
 import {
   itemsToRow,
   mapLetterText,
@@ -16961,12 +16962,14 @@ export class HostedApi implements ComplyraApi {
   async extractDocumentUpload(
     uploadId: string,
     documentText: string,
-  ): Promise<{ ok: boolean; fallbackUsed: boolean }> {
+    pages?: ExtractionPage[] | null,
+  ): Promise<{ ok: boolean; fallbackUsed: boolean; needsAttention?: boolean }> {
     const session = await this.requireSession();
     this.requirePermission(session, "documents.review");
     const result = await invokeEdgeFunction<{
       ok?: boolean;
       fallback_used?: boolean;
+      needs_attention?: boolean;
       error?: string;
     }>(this.client, "extract-pcsp", {
       upload_id: uploadId,
@@ -16974,10 +16977,14 @@ export class HostedApi implements ComplyraApi {
         await this.listDocumentUploads()
       ).find((u) => u.id === uploadId)?.documentType,
       document_text: documentText,
+      // The document page by page, in order: typed pages as text, scanned
+      // pages as page images (read by the AI under the Google Cloud BAA).
+      ...(pages && pages.length > 0 ? { document_pages: toDocumentPagesPayload(pages) } : {}),
     });
     return {
       ok: result.ok !== false,
       fallbackUsed: Boolean(result.fallback_used),
+      needsAttention: Boolean(result.needs_attention),
     };
   }
 

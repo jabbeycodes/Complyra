@@ -5,9 +5,18 @@ import {
   callVertexGenerate,
   VertexAuthError,
   VertexGenerateError,
+  resolveModelLocation,
   type ServiceAccount,
 } from "./vertex.ts";
 import { checkResultRow, chooseModel } from "./aiSettings.ts";
+import {
+  addAttentionItems,
+  buildDocumentParts,
+  IMAGE_PAGES_INSTRUCTION,
+  MAX_DOC_CHARS,
+  parseDocumentPages,
+  type DocumentParts,
+} from "./pages.ts";
 
 /**
  * extract-pcsp — AI document-ingestion for PCSPs and annual physician
@@ -16,7 +25,10 @@ import { checkResultRow, chooseModel } from "./aiSettings.ts";
  * The Vertex AI service-account JSON lives ONLY in the
  * VERTEX_SERVICE_ACCOUNT_JSON environment variable (set as a Supabase
  * function secret), alongside VERTEX_PROJECT_ID (required),
- * VERTEX_LOCATION (default us-central1), and GEMINI_MODEL (model fallback).
+ * VERTEX_LOCATION (default `us`, the US multi-region), and GEMINI_MODEL
+ * (model fallback). The location actually called follows the model
+ * (resolveModelLocation in vertex.ts): e.g. a GA Gemini 3.x model is served
+ * at the `us` multi-region, preview Gemini 3 models only at `global`.
  * Credential material is never logged, never returned, and never stored
  * in the database — agency_ai_settings deliberately carries only the
  * verification timestamp and project id, never credentials.
@@ -26,9 +38,15 @@ import { checkResultRow, chooseModel } from "./aiSettings.ts";
  * processing is enabled for real PHI. The old Gemini Developer API key
  * path is removed.
  *
- * PHI minimization: the caller-supplied document_text is truncated
- * server-side to ~120k characters before it ever reaches the model, so we
- * send the smallest slice that can still hold a full plan.
+ * Input: `document_pages` — the document page by page, in order. A page with
+ * a text layer arrives as its text (extracted in the browser); a scanned
+ * page arrives as a bounded JPEG page image, read by Gemini under the
+ * Google Cloud BAA. Older clients send only `document_text` (still
+ * accepted). Page/size limits live in pages.ts.
+ *
+ * PHI minimization: text is truncated server-side to ~120k characters
+ * before it ever reaches the model, and only pages without a text layer
+ * are sent as images.
  *
  * Auth: the JWT caller's membership must hold `documents.review` in the
  * upload's agency, and the agency's ai_processing_enabled flag must be
@@ -48,10 +66,16 @@ function json(body: unknown, status = 200) {
   });
 }
 
-// Characters of document_text sent to the model. ~120k chars ≈ 30k tokens:
-// small enough to avoid shipping an entire plan to a third party when the
-// caller passes more, large enough for a full PCSP.
-const MAX_DOC_CHARS = 120_000;
+// MAX_DOC_CHARS (pages.ts): characters of text sent to the model. ~120k
+// chars ≈ 30k tokens: small enough to avoid shipping an entire plan to a
+// third party when the caller passes more, large enough for a full PCSP.
+
+// Pages the model reports it could not read (scanned page images only).
+const UNREADABLE_PAGES_SCHEMA = {
+  type: "array",
+  items: { type: "integer" },
+  nullable: true,
+};
 
 // ---------------------------------------------------------------------------
 // PCSP JSON schema (v1) — every field nullable; per-field `confidence` 0..1
@@ -171,6 +195,7 @@ const PCSP_RESPONSE_SCHEMA = {
       },
       nullable: true,
     },
+    unreadable_pages: UNREADABLE_PAGES_SCHEMA,
   },
 };
 
@@ -217,14 +242,20 @@ const APO_RESPONSE_SCHEMA = {
       },
       nullable: true,
     },
+    unreadable_pages: UNREADABLE_PAGES_SCHEMA,
   },
 };
 
-function extractionPrompt(documentType: string): string {
+function extractionPrompt(documentType: string, hasImagePages: boolean): string {
+  const base = baseExtractionPrompt(documentType);
+  return hasImagePages ? `${base} ${IMAGE_PAGES_INSTRUCTION}` : base;
+}
+
+function baseExtractionPrompt(documentType: string): string {
   if (documentType === "annual_physician_order") {
     return [
       "You are a document extraction assistant for a disability-services compliance platform.",
-      "Extract the annual physician order details from the document text below.",
+      "Extract the annual physician order details from the document below.",
       "List every ordered item separately (supplies, durable equipment, diet or",
       "texture orders, clinical orders). Set category to supply, equipment, diet,",
       "clinical or other.",
@@ -236,7 +267,7 @@ function extractionPrompt(documentType: string): string {
   }
   return [
     "You are a document extraction assistant for a disability-services compliance platform.",
-    "Extract the Person-Centered Support Plan (PCSP) details from the document text below.",
+    "Extract the Person-Centered Support Plan (PCSP) details from the document below.",
     "For each outcome, give how often staff must track or document it",
     "(tracking_frequency, e.g. 'each shift', 'daily', 'weekly') and how progress",
     "is measured (measurement), when the plan states them. List physician-ordered",
@@ -481,7 +512,7 @@ function loadVertexConfig(): { sa: ServiceAccount; projectId: string; location: 
       500,
     );
   }
-  const location = Deno.env.get("VERTEX_LOCATION") || "us-central1";
+  const location = Deno.env.get("VERTEX_LOCATION") || "us";
   return { sa, projectId, location };
 }
 
@@ -559,18 +590,20 @@ Deno.serve(async (req) => {
             ok,
             model,
             projectId: vertex.projectId,
-            location: vertex.location,
+            location: checkLocation,
             at: new Date(),
             error,
           }),
         )
         .eq("id", true);
     }
+    // The location the model is actually served from (see vertex.ts).
+    const checkLocation = resolveModelLocation(model, vertex.location);
     try {
       const result = await callVertexGenerate({
         sa: vertex.sa,
         projectId: vertex.projectId,
-        location: vertex.location,
+        location: checkLocation,
         model,
         body: {
           contents: [
@@ -583,7 +616,7 @@ Deno.serve(async (req) => {
         },
       });
       if (!result.ok) {
-        const error = `Vertex AI returned HTTP ${result.status} for model ${model}. Check the service account, project, region and model.`;
+        const error = `Vertex AI returned HTTP ${result.status} for model ${model} at ${checkLocation}. Check the service account, project, region and model.`;
         await record(false, error);
         return json({ ok: false, error }, 502);
       }
@@ -591,7 +624,7 @@ Deno.serve(async (req) => {
       return json({
         ok: true,
         project_id: vertex.projectId,
-        location: vertex.location,
+        location: checkLocation,
         model,
       });
     } catch (e) {
@@ -605,14 +638,40 @@ Deno.serve(async (req) => {
   const uploadId = body.upload_id as string | undefined;
   const documentType = body.document_type as string | undefined;
   const documentText = body.document_text as string | undefined;
-  if (!uploadId || !documentType || typeof documentText !== "string") {
+  const rawPages = body.document_pages;
+  if (
+    !uploadId ||
+    !documentType ||
+    (typeof documentText !== "string" && rawPages === undefined)
+  ) {
     return json(
-      { error: "upload_id, document_type, and document_text are required." },
+      { error: "upload_id, document_type, and document_pages (or document_text) are required." },
       400,
     );
   }
   if (documentType !== "pcsp" && documentType !== "annual_physician_order") {
     return json({ error: "Unknown document_type." }, 400);
+  }
+  // Page-by-page input (text pages + scanned page images), validated and
+  // size-limited before anything else happens. Legacy text-only callers
+  // become a single text page.
+  let doc: DocumentParts;
+  if (rawPages !== undefined) {
+    const parsedPages = parseDocumentPages(rawPages);
+    if (!parsedPages.ok) {
+      return json({ error: parsedPages.error }, parsedPages.status);
+    }
+    doc = buildDocumentParts(parsedPages.pages, MAX_DOC_CHARS);
+  } else {
+    // PHI minimization: truncate server-side before the Vertex AI call.
+    const truncatedText = (documentText ?? "").slice(0, MAX_DOC_CHARS);
+    doc = {
+      parts: [{ text: truncatedText }],
+      imagePages: [],
+      unreadablePages: [],
+      allPages: [],
+      textTruncated: truncatedText.length < (documentText ?? "").length,
+    };
   }
 
   // The upload must exist; the caller must hold documents.review in the
@@ -690,8 +749,8 @@ Deno.serve(async (req) => {
     Deno.env.get("GEMINI_MODEL"),
   );
 
-  // PHI minimization: truncate server-side before the Vertex AI call.
-  const truncated = documentText.slice(0, MAX_DOC_CHARS);
+  // The location this model is served from (e.g. 3.x GA → `us`).
+  const modelLocation = resolveModelLocation(model, vertex.location);
   const schema =
     documentType === "pcsp" ? PCSP_RESPONSE_SCHEMA : APO_RESPONSE_SCHEMA;
 
@@ -703,15 +762,17 @@ Deno.serve(async (req) => {
       result = await callVertexGenerate({
         sa: vertex.sa,
         projectId: vertex.projectId,
-        location: vertex.location,
+        location: modelLocation,
         model,
         body: {
           contents: [
             {
               role: "user",
+              // Prompt, then the document's pages in order: text parts and
+              // scanned page images interleaved exactly as in the file.
               parts: [
-                { text: extractionPrompt(documentType) },
-                { text: truncated },
+                { text: extractionPrompt(documentType, doc.imagePages.length > 0) },
+                ...doc.parts,
               ],
             },
           ],
@@ -790,11 +851,26 @@ Deno.serve(async (req) => {
   }
 
   const data = (parsed ?? {}) as Record<string, unknown>;
-  const items = fallbackUsed
+  const mapped = fallbackUsed
     ? (fallbackExtraction(documentType).items as unknown[])
     : toTrackableItems(documentType, data);
+  // Scanned pages never produce an empty success: unreadable pages, or a
+  // scan the model read nothing from, become needs-human-check items in
+  // the review queue (nothing is filed).
+  const attention = fallbackUsed
+    ? { items: mapped, needsAttention: false, unreadablePages: doc.unreadablePages }
+    : addAttentionItems({
+      imagePages: doc.imagePages,
+      unreadablePages: doc.unreadablePages,
+      allPages: doc.allPages,
+      modelUnreadable: data.unreadable_pages,
+      items: mapped,
+    });
+  const items = attention.items;
   const confidence = fallbackUsed
     ? { overall: 0, fallback: true }
+    : attention.needsAttention
+    ? { overall: 0, needs_attention: true, unreadable_pages: attention.unreadablePages }
     : { overall: 0.8 };
 
   const { data: rpcResult, error: rpcError } = await admin.rpc(
@@ -823,6 +899,8 @@ Deno.serve(async (req) => {
   return json({
     ok: true,
     fallback_used: fallbackUsed,
+    needs_attention: attention.needsAttention,
+    image_pages: doc.imagePages.length,
     extraction: rpcResult,
   });
 });

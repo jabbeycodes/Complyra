@@ -38,6 +38,7 @@ import type {
   AddPhysicianOrderInput,
   PhysicianOrderCategory,
   PhysicianOrderLine,
+  ExtractionPage,
 } from "./documents";
 import {
   itemsToRow,
@@ -2032,11 +2033,16 @@ export interface ComplyraApi {
     extraction: LocalDocumentExtraction;
     items: TrackableItem[];
   }>;
-  /** HOSTED ONLY: invoke the extract-pcsp edge function for real AI extraction. */
+  /**
+   * HOSTED ONLY: invoke the extract-pcsp edge function for real AI
+   * extraction. `pages` (PDFs) is the document page by page — typed pages
+   * as text, scanned pages as page images; null sends `documentText` only.
+   */
   extractDocumentUpload(
     uploadId: string,
     documentText: string,
-  ): Promise<{ ok: boolean; fallbackUsed: boolean }>;
+    pages?: ExtractionPage[] | null,
+  ): Promise<{ ok: boolean; fallbackUsed: boolean; needsAttention?: boolean }>;
   /** Edit a proposed/edited item (documents.review; status → "edited"). */
   updateTrackableItem(
     itemId: string,
@@ -17637,7 +17643,8 @@ export class LocalApi implements ComplyraApi {
   async extractDocumentUpload(
     _uploadId: string,
     _documentText: string,
-  ): Promise<{ ok: boolean; fallbackUsed: boolean }> {
+    _pages?: ExtractionPage[] | null,
+  ): Promise<{ ok: boolean; fallbackUsed: boolean; needsAttention?: boolean }> {
     // The local/demo backend has no Gemini key — the hosted API calls the
     // extract-pcsp edge function instead. See simulatePcspExtraction().
     throw new Error(

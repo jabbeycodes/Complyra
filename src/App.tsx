@@ -988,7 +988,7 @@ function WorkspaceApp() {
     openPersonChart(name);
     notify(
       followUp?.aiSkippedNoText
-        ? `${summary} The PCSP is on the chart but was not AI-processed: it looks like a scanned document with no readable text. AI processing needs a document where the text can be selected and copied.`
+        ? `${summary} The PCSP is on the chart but was not AI-processed. ${followUp.aiSkippedReason ?? "No text could be read from it."}`
         : followUp?.aiError
           ? `${summary} AI extraction did not finish: ${followUp.aiError}`
           : summary,

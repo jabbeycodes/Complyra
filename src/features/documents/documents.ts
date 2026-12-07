@@ -33,7 +33,7 @@
 import type { SessionUser } from "../../data/types";
 import { can } from "../../data/status";
 import type { PermissionKey } from "../../data/permissions";
-import type { PhysicianOrderCategory } from "../../data/documents";
+import type { ExtractionPage, PhysicianOrderCategory } from "../../data/documents";
 
 /** Owned by the backend workstream; referenced by string until merged. */
 const DOCUMENTS_REVIEW = "documents.review" as PermissionKey;
@@ -392,12 +392,18 @@ export interface UploadDocumentInput {
   /** Raw file bytes (base64) — stored in the `pcsp-documents` bucket. */
   fileBytesBase64: string;
   /**
-   * Client-extracted plain text — the ONLY thing sent to the AI model.
-   * Truncated to MAX_EXTRACT_CHARS client-side before upload.
+   * Client-extracted plain text (all text pages joined). Truncated to
+   * MAX_EXTRACT_CHARS client-side before upload.
    */
   extractedText: string;
   extractedCharCount: number;
   textTruncated: boolean;
+  /**
+   * PDFs: the document page by page, in order — typed pages as text,
+   * scanned pages as page images. This is what is sent to the AI model.
+   * Null/absent (DOCX) = the text above is sent.
+   */
+  pages?: ExtractionPage[] | null;
 }
 
 export interface UpdateTrackableItemPatch {
@@ -874,7 +880,7 @@ export function getDocumentsApi(
         file: base64ToBlob(input.fileBytesBase64, input.contentType),
       });
       try {
-        await api.extractDocumentUpload(upload.id, input.extractedText);
+        await api.extractDocumentUpload(upload.id, input.extractedText, input.pages ?? null);
       } catch (err) {
         // The local/demo backend has no Gemini key: extractDocumentUpload
         // throws a hosted-only error there. Run the scripted demo

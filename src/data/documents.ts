@@ -20,6 +20,41 @@ import { DIGITAL_RECORD_MARK } from "../delegation/delegation";
 
 export const DOCUMENT_DIGITAL_MARK = DIGITAL_RECORD_MARK;
 
+/**
+ * One page of a document as the browser read it (see
+ * src/features/documents/extractText.ts): a typed page's text, a scanned
+ * page's bounded JPEG image, or a blank / unreadable marker.
+ */
+export type ExtractionPage =
+  | { page: number; kind: "text"; text: string }
+  | {
+      page: number;
+      kind: "image";
+      mimeType: "image/jpeg";
+      dataBase64: string;
+      byteLength: number;
+      width: number;
+      height: number;
+    }
+  /** Rendered, but nothing on it (a blank separator page). */
+  | { page: number; kind: "blank" }
+  /** No text layer, and it could not be rendered as an image. */
+  | { page: number; kind: "unreadable" };
+
+/** extract-pcsp's `document_pages` wire shape, in page order. */
+export function toDocumentPagesPayload(pages: ExtractionPage[]): Array<Record<string, unknown>> {
+  return pages.map((p) => {
+    switch (p.kind) {
+      case "text":
+        return { page: p.page, kind: "text", text: p.text };
+      case "image":
+        return { page: p.page, kind: "image", mime_type: p.mimeType, data: p.dataBase64 };
+      default:
+        return { page: p.page, kind: p.kind };
+    }
+  });
+}
+
 export const DOCUMENT_TYPES = ["pcsp", "annual_physician_order"] as const;
 export type DocumentType = (typeof DOCUMENT_TYPES)[number];
 

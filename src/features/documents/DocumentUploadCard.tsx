@@ -2,8 +2,8 @@
  * DocumentUploadCard — admin/PM uploads a PCSP (or annual physician order).
  *
  * Flow: pick individual + document type + file (PDF/DOCX) -> the browser
- * extracts plain text client-side (PHI minimization: only TEXT is sent for
- * AI processing) -> raw bytes are stored in the `pcsp-documents` bucket and
+ * reads it page by page (typed pages as text; scanned pages as page images,
+ * read by the AI under the Google Cloud BAA) -> raw bytes are stored in the `pcsp-documents` bucket and
  * the `extract-pcsp` edge function runs server-side -> progress stepper
  * (Uploading -> Extracting -> Ready for review) -> hands off to the
  * Extraction review queue.
@@ -41,10 +41,11 @@ import {
   type TextExtractLoaders,
 } from "./extractText";
 
-/** A read that succeeded but found no readable text (a scan). */
+/** A read that succeeded but cannot be AI-processed (nothing readable, or over the scan limits). */
 interface NoTextOutcome {
   kind: DocumentKind;
   pageCount: number | null;
+  heading: string;
   message: string;
 }
 
@@ -167,7 +168,7 @@ export default function DocumentUploadCard({
       if (isNoReadableTextError(err)) {
         // A scan: the read worked, there is just no text. Stop here —
         // nothing was sent for AI processing and nothing was stored yet.
-        setNoText({ kind: err.kind, pageCount: err.pageCount, message: err.message });
+        setNoText({ kind: err.kind, pageCount: err.pageCount, heading: err.heading, message: err.message });
         setPhase("no_text");
         return;
       }
@@ -285,7 +286,7 @@ export default function DocumentUploadCard({
               <div className="doc-notice" role="status">
                 <ScanText size={20} aria-hidden />
                 <span>
-                  <strong>No readable text found.</strong> {noText?.message}
+                  <strong>{noText?.heading ?? "No readable text found."}</strong> {noText?.message}
                   {canSaveWithoutAi ? ` ${SAVE_WITHOUT_AI_COPY}` : ""}
                 </span>
               </div>
@@ -376,9 +377,10 @@ export default function DocumentUploadCard({
                 />
               </label>
               <p className="doc-hint">
-                The document text is extracted in your browser — only the text
-                is sent for AI processing. The original file is stored securely
-                for retention.
+                Your document is read page by page for AI processing — typed
+                text is extracted in your browser, and scanned pages are read
+                as page images by the AI under our signed privacy agreement
+                (BAA). The original file is stored securely for retention.
               </p>
               {error && (
                 <div className="doc-error" role="alert">
