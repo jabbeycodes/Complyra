@@ -1,0 +1,357 @@
+/* PersonFilter: the house person filter (pill → popover on desktop,
+   bottom sheet on a phone). House tokens only — no new colors or fonts.
+   Motion answers the open/close only and drops to zero under reduced
+   motion through the shared duration tokens; the sheet's spring is the
+   SDK's, which honours reduced motion itself. */
+
+.person-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.person-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--tap-min);
+  padding: 10px 16px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-quick) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+.person-filter-pill:active {
+  transform: scale(0.98);
+}
+.person-filter-pill.is-active {
+  background: var(--band-bg);
+  border-color: var(--band-bg);
+  color: var(--band-ink);
+}
+.person-filter-pill[data-open] .person-filter-chevron {
+  transform: rotate(180deg);
+}
+.person-filter-chevron {
+  transition: transform var(--dur-quick) var(--ease-out);
+}
+.person-filter-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent-ink);
+  color: var(--color-moss-deep);
+  font-size: 13px;
+  font-weight: 800;
+}
+.person-filter-pill:focus-visible,
+.person-filter-chip:focus-visible,
+.person-filter-clear-all:focus-visible,
+.person-filter-row:focus-visible,
+.person-filter-show:focus-visible,
+.person-filter-clear:focus-visible,
+.person-filter-search-clear:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* Selected people stay visible as removable chips. */
+.person-filter-chips {
+  display: contents;
+  list-style: none;
+}
+.person-filter-chips > li {
+  display: inline-flex;
+}
+.person-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--tap-min);
+  padding: 6px 12px 6px 6px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet-soft);
+  color: var(--color-ink);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.person-filter-chip > svg {
+  color: var(--color-text-quiet);
+}
+.person-filter-clear-all {
+  min-height: var(--tap-min);
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--color-link);
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.person-filter-clear-all:disabled {
+  color: var(--color-text-quiet);
+  text-decoration: none;
+  cursor: default;
+}
+
+/* The panel: popover by default, restyled as a sheet below. */
+.person-filter-panel {
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  width: min(380px, calc(100vw - 24px));
+  max-height: min(560px, var(--available-height, 560px));
+  overflow: hidden;
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card-lg);
+  box-shadow: 0 18px 48px rgba(36, 30, 24, 0.22);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  transform-origin: var(--transform-origin, top left);
+  transition:
+    opacity var(--dur-open) var(--ease-out),
+    transform var(--dur-open) var(--ease-out);
+}
+.person-filter-panel:not(.is-sheet)[data-starting-style],
+.person-filter-panel:not(.is-sheet)[data-ending-style] {
+  opacity: 0;
+  transform: translateY(calc(var(--rise-open) * -1)) scale(0.97);
+}
+.person-filter-panel.is-sheet {
+  width: 100%;
+  max-width: 760px;
+  height: 85dvh;
+  max-height: 85dvh;
+  border-radius: 24px 24px 0 0;
+  border-bottom: 0;
+  background: var(--color-sheet);
+  box-shadow: 0 -12px 34px rgba(36, 30, 24, 0.25);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  --sheet-backdrop: rgba(36, 30, 24, 0.45);
+  transition: none;
+}
+
+.person-filter-handle {
+  flex: none;
+  width: 44px;
+  height: 5px;
+  margin: 10px auto 2px;
+  border-radius: var(--radius-pill);
+  background: var(--color-rule);
+}
+
+.person-filter-head {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px 8px;
+}
+.person-filter-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-display-sm);
+  font-weight: var(--display-weight-strong);
+  letter-spacing: -0.02em;
+}
+.person-filter-selected-note {
+  color: var(--color-text-quiet);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Search stays pinned: only the list below it scrolls. */
+.person-filter-search {
+  flex: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin: 4px 14px 8px;
+}
+.person-filter-search > svg {
+  position: absolute;
+  left: 14px;
+  color: var(--color-text-quiet);
+  pointer-events: none;
+}
+.person-filter-search input {
+  width: 100%;
+  min-height: var(--tap-min);
+  padding: 0 48px 0 44px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  background: var(--color-paper-3);
+  color: var(--color-ink);
+  font: inherit;
+  font-size: 16px;
+}
+.person-filter-search input::-webkit-search-cancel-button {
+  appearance: none;
+}
+.person-filter-search input:focus {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 1px;
+  border-color: var(--color-accent);
+}
+.person-filter-search-clear {
+  position: absolute;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--color-text-quiet);
+  cursor: pointer;
+}
+
+.person-filter-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 8px 8px;
+}
+.person-filter-group + .person-filter-group {
+  margin-top: 6px;
+  border-top: 1px solid var(--color-line);
+  padding-top: 4px;
+}
+.person-filter-group-title {
+  margin: 8px 10px 4px;
+  color: var(--color-text-quiet);
+  font-size: 13px;
+  font-weight: 700;
+}
+.person-filter-group ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.person-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--color-ink);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition: background-color var(--dur-quick) var(--ease-out);
+}
+.person-filter-row:hover {
+  background: var(--color-sheet-soft);
+}
+.person-filter-row.is-on {
+  background: var(--color-status-good-bg);
+}
+.person-filter-row-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.person-filter-row-name {
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.person-filter-row-detail {
+  color: var(--color-text-quiet);
+  font-size: 13px;
+}
+.person-filter-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: 2px solid var(--color-rule);
+  border-radius: 50%;
+  color: var(--color-accent-ink);
+  transition:
+    background-color var(--dur-quick) var(--ease-out),
+    border-color var(--dur-quick) var(--ease-out);
+}
+.person-filter-row.is-on .person-filter-check {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+}
+
+.person-filter-empty {
+  margin: 18px 12px;
+  color: var(--color-text-quiet);
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.person-filter-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--color-line);
+  background: var(--color-sheet);
+}
+.person-filter-clear {
+  min-height: var(--tap-min);
+  padding: 0 16px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet);
+  color: var(--color-ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.person-filter-clear:disabled {
+  color: var(--color-text-quiet);
+  border-color: var(--color-line);
+  cursor: default;
+}
+.person-filter-show {
+  flex: 1;
+  min-height: var(--tap-min);
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}

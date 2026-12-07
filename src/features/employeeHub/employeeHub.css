@@ -1655,3 +1655,8 @@
   min-width: 0;
   overflow: hidden;
 }
+
+/* Design sample (2026-12-06): the Team Schedule person filter row. */
+.hub-person-filter {
+  margin-bottom: 16px;
+}
