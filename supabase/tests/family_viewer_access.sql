@@ -9,7 +9,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(60);
+select plan(72);
 
 -- ── Fixtures ─────────────────────────────────────────────────────────────
 -- Agency A: Home A (Person One, Person Two) and Home B. Agency B: Home X
@@ -84,9 +84,9 @@ insert into public.appointments (agency_id, individual_id, starts_on, start_time
   ('fa000000-0000-0000-0000-00000000000a','fa400000-0000-0000-0000-000000000001', current_date + 8, '09:00','10:00','Dr. Deleted', now()),
   ('fa000000-0000-0000-0000-00000000000a','fa400000-0000-0000-0000-000000000002', current_date + 7, '09:00','10:00','Dr. Other Person', null);
 
-insert into public.medication_orders (id, agency_id, individual_id, medication_name, dose, schedule, status, reason) values
-  ('fa600000-0000-0000-0000-000000000001','fa000000-0000-0000-0000-00000000000a','fa400000-0000-0000-0000-000000000001','Activemed','1 tab','Every morning','active','Blood pressure'),
-  ('fa600000-0000-0000-0000-000000000002','fa000000-0000-0000-0000-00000000000a','fa400000-0000-0000-0000-000000000001','Stoppedmed','1 tab','Nightly','discontinued','');
+insert into public.medication_orders (id, agency_id, individual_id, medication_name, dose, schedule, schedule_times, status, reason) values
+  ('fa600000-0000-0000-0000-000000000001','fa000000-0000-0000-0000-00000000000a','fa400000-0000-0000-0000-000000000001','Activemed','1 tab','Twice daily','{08:00,21:00}','active','Blood pressure'),
+  ('fa600000-0000-0000-0000-000000000002','fa000000-0000-0000-0000-00000000000a','fa400000-0000-0000-0000-000000000001','Stoppedmed','1 tab','Nightly','{21:00}','discontinued','');
 insert into public.medications (agency_id, individual_id, name, strength, kind, source_order_id) values
   ('fa000000-0000-0000-0000-00000000000a','fa400000-0000-0000-0000-000000000001','Activemed','10 mg','scheduled','fa600000-0000-0000-0000-000000000001'),
   ('fa000000-0000-0000-0000-00000000000a','fa400000-0000-0000-0000-000000000001','Stoppedmed','5 mg','scheduled','fa600000-0000-0000-0000-000000000002'),
@@ -159,7 +159,19 @@ select ok(exists(select 1 from public.audit_events
     and detail like 'Home A Manager gave Guardian Person (legal guardian) read-only family access to Person One%'),
   'Grant writes an audit event naming actor, Individual, viewer and time');
 
+-- ── Token at issuance (F8 run 2: the link must carry the whole token) ──
+select is(length(current_setting('testing.grant')::jsonb->>'token'), 64,
+  'The issued activation token is 64 characters');
+select ok(current_setting('testing.grant')::jsonb->>'token' ~ '^[0-9a-f]{64}$',
+  'The issued activation token is lowercase hex');
+
 -- ── Activation ──────────────────────────────────────────────────
+select ok(not has_function_privilege('anon','public.viewer_activation_check(text)','EXECUTE'),
+  'Anonymous callers cannot check activation links directly (only through the edge function)');
+select ok(not has_function_privilege('authenticated','public.viewer_activation_check(text)','EXECUTE'),
+  'Signed-in users cannot check activation links directly');
+select ok(public.viewer_activation_check(current_setting('testing.grant')::jsonb->>'token'),
+  'Opening a live link: the check says it can be used (and does not use it up)');
 select ok(not has_function_privilege('authenticated','public.viewer_activation_claim(text,uuid)','EXECUTE'),
   'Signed-in users cannot claim activation links directly');
 select ok(not has_function_privilege('anon','public.viewer_activation_finish(uuid,uuid,uuid,boolean)','EXECUTE'),
@@ -175,6 +187,8 @@ select ok(public.viewer_activation_finish((current_setting('testing.grant')::jso
   'Activation links the new account to the relationship');
 select is(public.viewer_activation_claim(current_setting('testing.grant')::jsonb->>'token',
   'fa900000-0000-0000-0000-000000000002'), null, 'An activation link works once');
+select ok(not public.viewer_activation_check(current_setting('testing.grant')::jsonb->>'token'),
+  'Opening a used link: the check dead-ends it before any form (F8-3)');
 select is((select home_agency_id::text || '|' || username || '|' || active::text from public.profiles
            where id = 'fa300000-0000-0000-0000-000000000006'),
   'fa000000-0000-0000-0000-00000000000a|guardian.one|true', 'The viewer account signs in with provider code + username');
@@ -203,6 +217,8 @@ select is(jsonb_path_query_array(current_setting('testing.home')::jsonb, '$.appo
   'Only upcoming, not-deleted appointments for this Individual are shown');
 select is(jsonb_path_query_array(current_setting('testing.home')::jsonb, '$.medications[*].name'), '["Activemed"]'::jsonb,
   'The medication summary shows current medications only, for this Individual only');
+select is(current_setting('testing.home')::jsonb->'medications'->0->'times', '["08:00", "21:00"]'::jsonb,
+  'Each medicine shows its dose times beside the frequency (F8-2)');
 
 -- ── Negative: no direct table reads, own Individual included ────
 select is((select count(*)::int from public.individuals), 0, 'Viewer reads no individuals rows (own or other)');
@@ -287,6 +303,25 @@ select is((
     and not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname
       and p.policyname = 'viewer_account_guard' and p.permissive = 'RESTRICTIVE' and p.cmd = 'ALL')),
   '', 'Every RLS table carries the restrictive viewer guard (new tables: select private.apply_viewer_guard_all())');
+
+-- ── Sibling kind; New link issues a fresh 64-char token, audited ───
+set local role authenticated;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"fa300000-0000-0000-0000-000000000001"}',true);
+select lives_ok($$select set_config('testing.sibling', public.viewer_access_grant('fa400000-0000-0000-0000-000000000001',
+  '{"personName":"Sibling Person","relationshipKind":"sibling","username":"sibling.one"}')::text, true)$$,
+  'A sibling can be given family access');
+select lives_ok($$select set_config('testing.renewed', public.viewer_access_renew(
+  (current_setting('testing.sibling')::jsonb->>'relationshipId')::uuid)::text, true)$$,
+  'New link issues a fresh link for a waiting grant');
+reset role;
+select is(length(current_setting('testing.renewed')::jsonb->>'token'), 64, 'The new link carries a 64-character token');
+select ok(not public.viewer_activation_check(current_setting('testing.sibling')::jsonb->>'token')
+  and public.viewer_activation_check(current_setting('testing.renewed')::jsonb->>'token'),
+  'After New link the earlier link dead-ends and the new one opens');
+select ok(exists(select 1 from public.audit_events where action = 'viewer.activation_renewed'
+  and actor_id = 'fa300000-0000-0000-0000-000000000001'
+  and detail like 'Home A Manager sent Sibling Person (sibling) a new family access activation link%'),
+  'New link is audit-stamped with the actor and the sibling label');
 
 select * from finish();
 rollback;
