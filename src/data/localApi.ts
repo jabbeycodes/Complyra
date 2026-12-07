@@ -32,6 +32,7 @@ import type {
   DocumentStatus,
   DocumentType,
   DocumentUpload,
+  PcspBehavioralSupport,
   PcspExtraction,
   TrackableItem,
   TrackableItemType,
@@ -2919,6 +2920,7 @@ function simulatedItemsFor(
     detail: Record<string, unknown>,
     dueDate: string | null,
     confidence: number | null,
+    alwaysCheck = false,
   ) => {
     const conf =
       confidence === null || confidence === undefined ? null : confidence;
@@ -2931,7 +2933,7 @@ function simulatedItemsFor(
       detail,
       dueDate,
       confidence: conf,
-      needsHumanCheck: conf === null || conf < 0.6,
+      needsHumanCheck: alwaysCheck || conf === null || conf < 0.6,
       status: "proposed",
     });
   };
@@ -2993,6 +2995,103 @@ function simulatedItemsFor(
       { description: extraction.dietary.description, category: "diet" },
       null,
       extraction.dietary.confidence ?? null,
+    );
+  }
+  // Diagnoses / allergies / medications / providers / behavior supports —
+  // mirrors toTrackableItems() in extract-pcsp/extraction.ts. Allergies and
+  // medications always need a person's check.
+  const clean = (v: string | null | undefined) => (typeof v === "string" ? v.trim() : "") || null;
+  for (const d of extraction.diagnoses ?? []) {
+    const name = clean(d?.name);
+    if (!name) continue;
+    const code = clean(d.icd_code);
+    push(
+      "diagnosis",
+      `Diagnosis: ${name.slice(0, 140)}${code ? ` (${code.slice(0, 16)})` : ""}`,
+      { diagnosis: name, icd_code: code, description: code ? `${name} (${code})` : name },
+      null,
+      d.confidence ?? null,
+    );
+  }
+  for (const a of extraction.allergies ?? []) {
+    const allergen = clean(a?.allergen);
+    if (!allergen || /^(?:none|n\/a|nka|nkda|nkfa|no|denies)\b/i.test(allergen)) continue;
+    const reaction = clean(a.reaction);
+    push(
+      "allergy",
+      `Allergy: ${allergen.slice(0, 120)}${reaction ? ` — ${reaction.slice(0, 30)}` : ""}`,
+      {
+        allergen,
+        allergy_type: a.allergy_type ?? null,
+        reaction,
+        severity: clean(a.severity),
+        description: reaction ? `${allergen} (${reaction})` : allergen,
+      },
+      null,
+      a.confidence ?? null,
+      true,
+    );
+  }
+  for (const m of extraction.medications ?? []) {
+    const name = clean(m?.name);
+    if (!name) continue;
+    const summary = [name, clean(m.dose), clean(m.frequency)].filter(Boolean).join(" ");
+    push(
+      "medication",
+      `Medication: ${summary.slice(0, 148)}`,
+      {
+        medication: name,
+        dose: clean(m.dose),
+        route: clean(m.route),
+        frequency: clean(m.frequency),
+        purpose: clean(m.purpose),
+        prescriber: clean(m.prescriber),
+        description: summary,
+      },
+      null,
+      m.confidence ?? null,
+      true,
+    );
+  }
+  for (const p of extraction.providers ?? []) {
+    const name = clean(p?.name);
+    if (!name) continue;
+    const role = clean(p.role);
+    push(
+      "provider",
+      `Provider: ${name.slice(0, 100)}${role ? ` — ${role.slice(0, 50)}` : ""}`,
+      {
+        name,
+        role,
+        organization: clean(p.organization),
+        phone: clean(p.phone),
+        description: [name, role].filter(Boolean).join(" — "),
+      },
+      null,
+      p.confidence ?? null,
+    );
+  }
+  const supports: PcspBehavioralSupport[] = Array.isArray(extraction.behavioral_supports)
+    ? extraction.behavioral_supports
+    : extraction.behavioral_supports
+      ? [extraction.behavioral_supports]
+      : [];
+  for (const b of supports) {
+    if (!b) continue;
+    const behavior = clean(b.behavior);
+    const description = clean(b.description);
+    const label = behavior ?? description;
+    if (!label) continue;
+    push(
+      "behavior_support",
+      `Behavior support: ${label.slice(0, 140)}`,
+      {
+        behavior,
+        description,
+        strategies: b.strategies ?? null,
+      },
+      null,
+      b.confidence ?? null,
     );
   }
   for (const o of extraction.outcomes ?? []) {
