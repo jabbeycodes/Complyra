@@ -1,0 +1,225 @@
+import { describe, it, before, after, beforeEach, afterEach, mock } from "node:test";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+
+/**
+ * T29 (2026-12-07): Print broke every later PDF download and nav click
+ * until a reload. printBlob printed through a hidden iframe on the
+ * app's own tab — the browser's print dialog is modal to that tab, so
+ * clicks were swallowed while it was up — and removed the iframe on a
+ * blind 2-second timer while the dialog was still open on it.
+ *
+ * These tests pin the print path's lifecycle:
+ * - it prints in its own tab, so the app's tab is never under the dialog;
+ * - the in-page fallback is never torn down on a timer, only when the
+ *   person is back (covered end-to-end in tests/report-library.spec.ts,
+ *   since jsdom cannot make trusted input) or by the next print;
+ * - a browser with no PDF viewer gets a named download, not a stray one;
+ * - print → download → download leaves every download working.
+ */
+
+describe("openFile print path (T29)", () => {
+  let dom: JSDOM;
+  let mod: typeof import("./openFile");
+  let created: string[];
+  let revoked: string[];
+  let opened: string[];
+  let openResult: () => unknown;
+  let anchorClicks: Array<{ download: string; href: string }>;
+  let urlCount = 0;
+  const realCreate = URL.createObjectURL;
+  const realRevoke = URL.revokeObjectURL;
+
+  const setGlobal = (name: string, value: unknown) => {
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  };
+  const setPdfViewer = (enabled: boolean | undefined) => {
+    Object.defineProperty(dom.window.navigator, "pdfViewerEnabled", { value: enabled, configurable: true });
+  };
+  const pdf = () => new Blob(["%PDF-1.7"], { type: "application/pdf" });
+  const frames = () => Array.from(document.querySelectorAll("iframe"));
+
+  before(async () => {
+    dom = new JSDOM("<!doctype html><html><body><button id='print'>Print</button></body></html>", {
+      pretendToBeVisual: true,
+    });
+    setGlobal("window", dom.window);
+    setGlobal("document", dom.window.document);
+    setGlobal("navigator", dom.window.navigator);
+    setGlobal("HTMLElement", dom.window.HTMLElement);
+    URL.createObjectURL = () => {
+      const url = `blob:test/${++urlCount}`;
+      created.push(url);
+      return url;
+    };
+    URL.revokeObjectURL = (url: string) => void revoked.push(url);
+    dom.window.open = ((url: string) => {
+      opened.push(url);
+      return openResult();
+    }) as typeof window.open;
+    dom.window.HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+      anchorClicks.push({ download: this.download, href: this.getAttribute("href") ?? "" });
+    };
+    mod = await import("./openFile");
+  });
+
+  after(() => {
+    URL.createObjectURL = realCreate;
+    URL.revokeObjectURL = realRevoke;
+    dom.window.close();
+  });
+
+  beforeEach(() => {
+    created = [];
+    revoked = [];
+    opened = [];
+    anchorClicks = [];
+    urlCount = 0;
+    openResult = () => null;
+    setPdfViewer(true);
+    mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+  });
+
+  afterEach(() => {
+    mod.endPrintSession();
+    mock.timers.reset();
+  });
+
+  function fakeTab(url: () => string, readyState = "complete") {
+    const tab = {
+      closed: false,
+      printed: 0,
+      focus() {},
+      print() {
+        tab.printed += 1;
+      },
+      get location() {
+        return { href: url() };
+      },
+      document: { readyState },
+    };
+    return tab;
+  }
+
+  it("prints in its own tab, once, after the PDF has loaded — no frame on the app's tab", () => {
+    let href = "about:blank";
+    const tab = fakeTab(() => href);
+    openResult = () => tab;
+
+    assert.equal(mod.printBlob("Report.pdf", pdf()), "print");
+    assert.deepEqual(opened, ["blob:test/1"]);
+    assert.equal(frames().length, 0, "the app's tab gets no print frame");
+
+    mock.timers.tick(300);
+    assert.equal(tab.printed, 0, "not printed before the PDF is in the tab");
+    href = "blob:test/1";
+    mock.timers.tick(100);
+    assert.equal(tab.printed, 1);
+    mock.timers.tick(5_000);
+    assert.equal(tab.printed, 1, "the dialog is opened exactly once");
+  });
+
+  it("gives up waiting on a tab that never loads, and on one that was closed", () => {
+    const tab = fakeTab(() => "about:blank");
+    openResult = () => tab;
+    mod.printBlob("Report.pdf", pdf());
+    mock.timers.tick(25_000);
+    assert.equal(tab.printed, 0);
+    const closedTab = fakeTab(() => "blob:test/2");
+    closedTab.closed = true;
+    openResult = () => closedTab;
+    mod.printBlob("Report.pdf", pdf());
+    mock.timers.tick(1_000);
+    assert.equal(closedTab.printed, 0);
+  });
+
+  it("pop-ups blocked: the in-page frame stays while the dialog may be open — no timer tears it down", () => {
+    openResult = () => null;
+    assert.equal(mod.printBlob("Report.pdf", pdf()), "print");
+    const [frame] = frames();
+    assert.ok(frame, "falls back to the in-page frame");
+    assert.equal(frame.getAttribute("src"), "blob:test/1");
+    assert.equal(frame.tabIndex, -1, "the frame is not a tab stop");
+
+    let printed = 0;
+    Object.defineProperty(frame, "contentWindow", { value: { print: () => void (printed += 1) }, configurable: true });
+    frame.onload?.(new dom.window.Event("load"));
+    frame.onload?.(new dom.window.Event("load"));
+    assert.equal(printed, 1, "a second load never re-opens the dialog");
+
+    // The old helper removed the frame and revoked its PDF 2s after load,
+    // under the still-open dialog. Nothing time-based may do that now.
+    mock.timers.tick(10 * 60_000);
+    assert.equal(frames().length, 1);
+    assert.deepEqual(revoked, []);
+
+    // Script-made events are not the person coming back.
+    document.dispatchEvent(new dom.window.MouseEvent("pointerdown", { bubbles: true }));
+    document.dispatchEvent(new dom.window.KeyboardEvent("keydown", { bubbles: true }));
+    assert.equal(frames().length, 1);
+  });
+
+  it("the next print (or an explicit end) tears the last one down completely", () => {
+    openResult = () => null;
+    mod.printBlob("One.pdf", pdf());
+    assert.equal(frames().length, 1);
+    mod.printBlob("Two.pdf", pdf());
+    assert.equal(frames().length, 1, "only ever one print frame");
+    assert.equal(frames()[0].getAttribute("src"), "blob:test/2");
+    assert.deepEqual(revoked, ["blob:test/1"]);
+    mod.endPrintSession();
+    assert.equal(frames().length, 0);
+    assert.deepEqual(revoked, ["blob:test/1", "blob:test/2"]);
+
+    const tab = fakeTab(() => "about:blank");
+    openResult = () => tab;
+    mod.printBlob("Three.pdf", pdf());
+    mod.endPrintSession();
+    mock.timers.tick(1_000);
+    assert.deepEqual(revoked.at(-1), "blob:test/3");
+    assert.equal(tab.printed, 0, "an ended session stops waiting on its tab");
+  });
+
+  it("returns focus to the control that started the print when the frame goes", () => {
+    openResult = () => null;
+    const button = document.getElementById("print") as HTMLButtonElement;
+    button.focus();
+    mod.printBlob("Report.pdf", pdf());
+    const [frame] = frames();
+    // The dialog's frame took focus while printing.
+    frame.tabIndex = 0;
+    frame.focus();
+    assert.equal(document.activeElement, frame);
+    mod.endPrintSession();
+    assert.equal(document.activeElement, button);
+  });
+
+  it("no PDF viewer: a named download instead of a stray one, nothing left behind", () => {
+    setPdfViewer(false);
+    assert.equal(mod.printBlob("Compliance report.pdf", pdf()), "download");
+    assert.deepEqual(opened, []);
+    assert.equal(frames().length, 0);
+    assert.deepEqual(anchorClicks, [{ download: "Compliance report.pdf", href: "blob:test/1" }]);
+  });
+
+  it("print → download → download again: every download still fires", async () => {
+    for (const result of [() => fakeTab(() => "blob:test/1"), () => null]) {
+      anchorClicks = [];
+      openResult = result;
+      assert.equal(await mod.openPrintable("Report.pdf", pdf(), "print"), "print");
+      assert.equal(await mod.openPrintable("Report.pdf", pdf(), "download"), "download");
+      assert.equal(await mod.openPrintable("Report.pdf", pdf(), "download"), "download");
+      assert.deepEqual(
+        anchorClicks.map((click) => click.download),
+        ["Report.pdf", "Report.pdf"],
+      );
+      mod.endPrintSession();
+    }
+  });
+
+  it("says what really happened", () => {
+    assert.equal(mod.printableDoneMessage("download", "download"), "Downloaded.");
+    assert.equal(mod.printableDoneMessage("print", "print"), "Opened for printing.");
+    assert.match(mod.printableDoneMessage("print", "download"), /^Downloaded — .*print it from the downloaded file\.$/);
+  });
+});

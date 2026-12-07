@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Search } from "lucide-react";
 import type { ComplyraApi, WorkspaceView } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
-import { openPrintable } from "../../data/openFile";
+import { openPrintable, printableDoneMessage } from "../../data/openFile";
 import { AppSelect } from "../../components/AppSelect";
 import { centralTodayIso } from "./mar";
 import { monthKeyFrom } from "../../data/monthlyChecks";
@@ -222,8 +222,7 @@ function ReportScopeForm({
         year,
       };
       const file = await REPORT_RUNNERS[def.id](ctx, scope);
-      await openPrintable(file.name, file.blob, mode);
-      setDone(mode === "print" ? "Sent to print." : "Downloaded.");
+      setDone(printableDoneMessage(mode, await openPrintable(file.name, file.blob, mode)));
     } catch (err) {
       setError(err instanceof Error ? err.message : "That report could not be built.");
     } finally {
