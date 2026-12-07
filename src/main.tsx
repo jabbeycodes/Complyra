@@ -3,11 +3,9 @@ import ReactDOM from "react-dom/client";
 import { startNativeShell } from "./mobile/nativeShell";
 import App from "./App";
 import PublicEmployeeActivation from "./features/candidates/PublicEmployeeActivation";
-import { employeeActivationToken } from "./features/candidates/activation";
 import PublicCandidateIntake from "./features/candidates/PublicCandidateIntake";
 import PublicFamilyActivation from "./features/family/PublicFamilyActivation";
-import { familyActivationToken } from "./data/familyAccess";
-import { candidateIntakeToken } from "./features/candidates/intake";
+import { publicRoute } from "./publicRoutes";
 import { DataProvider } from "./data/DataProvider";
 import ErrorBoundary from "./ErrorBoundary";
 import "@fontsource-variable/dm-sans";
@@ -29,17 +27,15 @@ function subscribePublicRoutes(onChange: () => void) {
 
 function publicRouteSnapshot() {
   const hash = window.location.hash;
-  return employeeActivationToken(hash) || candidateIntakeToken(hash) || familyActivationToken(hash) ? hash : "";
+  return publicRoute(hash) ? hash : "";
 }
 
 function ApplicationRoot() {
   const hash = useSyncExternalStore(subscribePublicRoutes, publicRouteSnapshot);
-  const activationToken = employeeActivationToken(hash);
-  const intakeToken = candidateIntakeToken(hash);
-  const familyToken = familyActivationToken(hash);
-  if (familyToken) return <PublicFamilyActivation key={familyToken} token={familyToken} />;
-  if (activationToken) return <PublicEmployeeActivation key={activationToken} token={activationToken} />;
-  if (intakeToken) return <PublicCandidateIntake key={intakeToken} token={intakeToken} />;
+  const route = publicRoute(hash);
+  if (route?.kind === "family") return <PublicFamilyActivation key={route.token} token={route.token} />;
+  if (route?.kind === "activation") return <PublicEmployeeActivation key={route.token} token={route.token} />;
+  if (route?.kind === "candidate") return <PublicCandidateIntake key={route.token || hash} token={route.token} />;
   return <DataProvider><App /></DataProvider>;
 }
 

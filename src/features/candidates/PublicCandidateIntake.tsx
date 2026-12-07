@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Lock } from "lucide-react";
 import SignaturePad from "../signatures/SignaturePad";
 import {
-  collectUploads, I9_CHOICE_COPY, I9_MISSING_MESSAGE, I9_UPLOAD_KEYS, i9ChoiceLabels, intakeFields, INVITED_NOTE, invitedValues, uploadGroups,
+  collectUploads, DEAD_LINK_HELP, DEAD_LINK_MESSAGE, I9_CHOICE_COPY, intakeHeading, I9_MISSING_MESSAGE, I9_UPLOAD_KEYS, i9ChoiceLabels, intakeFields, INVITED_NOTE, invitedValues, uploadGroups,
   uploadMessages, UPLOAD_ACCEPT, UPLOAD_RULES, type Answers, type FieldKey, type I9Choice, type PublicIntake,
 } from "./intake";
 import "./candidateIntake.css";
@@ -29,13 +29,18 @@ async function requestIntake(token: string, answers?: Answers) {
     throw new Error(applicantMessages.has(message) ? message : "Check the required fields and try again.");
   }
   const data = await response.json();
-  if (!data) throw new Error("This link has expired, was revoked, or has already been used.");
+  if (!data) throw new Error(DEAD_LINK_MESSAGE);
   return data;
 }
 
+/**
+ * The public page behind every candidate link. `token` is empty when the
+ * address is a candidate link whose token is missing or truncated: that is
+ * a dead link, shown as the same dead end as an expired or revoked one.
+ */
 export default function PublicCandidateIntake({ token }: { token: string }) {
   const [intake, setIntake] = useState<PublicIntake | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(token ? "" : DEAD_LINK_MESSAGE);
   const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [signature, setSignature] = useState<string | null>(null);
@@ -43,6 +48,7 @@ export default function PublicCandidateIntake({ token }: { token: string }) {
   const [i9Choice, setI9Choice] = useState<I9Choice | null>(null);
 
   useEffect(() => {
+    if (!token) return;
     let mounted = true;
     requestIntake(token).then(
       (data) => { if (mounted) setIntake(data); },
@@ -104,10 +110,9 @@ export default function PublicCandidateIntake({ token }: { token: string }) {
     </fieldset>;
   };
 
-  const heading = intake
-    ? intake.followUp ? `Send documents to ${intake.agency}`
-      : intake.invitedName ? `Application packet for ${intake.invitedName}` : `Apply to ${intake.agency}`
-    : "Candidate application";
+  const heading = intakeHeading(intake);
+  // A named page (packet or document request) shows the agency under the name.
+  const namedFor = intake && (intake.followUp ? intake.candidateName : intake.invitedName);
   // The record HR made after the interview is the source of truth for these;
   // the server stores the recorded values whatever the form sends.
   const locked = intake ? invitedValues(intake) : {};
@@ -116,8 +121,9 @@ export default function PublicCandidateIntake({ token }: { token: string }) {
     <main className="candidate-intake candidate-intake-public">
       {logo && <img className="candidate-agency-logo" src={logo} alt="" />}
       <h1>{heading}</h1>
-      {intake?.invitedName && !intake.followUp && !submitted && <p className="candidate-invited-agency">{intake.agency}</p>}
+      {namedFor && !submitted && <p className="candidate-invited-agency">{intake?.agency}</p>}
       {error && <p role="alert">{error}</p>}
+      {error === DEAD_LINK_MESSAGE && <p className="candidate-upload-hint">{DEAD_LINK_HELP}</p>}
       {submitted ? <p role="status">{intake?.followUp ? "Your documents were submitted." : "Your application was submitted."} This link is now closed.</p> : intake ? (
         <form onSubmit={async (event) => {
           event.preventDefault();

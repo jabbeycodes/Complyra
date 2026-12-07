@@ -35,9 +35,28 @@ export type FieldMode = "required" | "optional" | "hidden";
 export type FieldSettings = Partial<Record<FieldKey, FieldMode>>;
 export type Answers = Partial<Record<FieldKey, string>>;
 
+/**
+ * The token of a candidate link (application packet or document request).
+ * Tolerates what mail and chat apps do to a pasted link: upper-cased hex and
+ * trailing punctuation or tracking text after the 64 characters. Anything
+ * shorter (a truncated copy) is not a token.
+ */
 export function candidateIntakeToken(hash: string) {
-  return /^#\/candidate-intake\/([0-9a-f]{64})$/.exec(hash)?.[1];
+  return /^#\/candidate-intake\/([0-9a-fA-F]{64})(?![0-9a-fA-F])/.exec(hash)?.[1].toLowerCase();
 }
+
+/**
+ * True for every candidate-link address, valid or not. A truncated or
+ * mangled link still belongs to the public candidate page, which explains
+ * the dead link, instead of falling through to the staff sign-in page.
+ */
+export function isCandidateIntakeHash(hash: string) {
+  return /^#\/candidate-intake(\/|$)/.test(hash);
+}
+
+/** The one dead-end message every candidate link shows when it cannot open. */
+export const DEAD_LINK_MESSAGE = "This link has expired, was revoked, or has already been used.";
+export const DEAD_LINK_HELP = "Ask the agency that sent it for a new link.";
 
 export interface PublicIntake {
   agency: string;
@@ -48,6 +67,15 @@ export interface PublicIntake {
   invitedName?: string;
   invitedEmail?: string;
   invitedPosition?: string;
+  /** Present on a document-request link: who the documents are for (display only). */
+  candidateName?: string;
+}
+
+/** The page heading, so both link types name their candidate the same way. */
+export function intakeHeading(intake: PublicIntake | null) {
+  if (!intake) return "Candidate application";
+  if (intake.followUp) return intake.candidateName ? `Documents for ${intake.candidateName}` : `Send documents to ${intake.agency}`;
+  return intake.invitedName ? `Application packet for ${intake.invitedName}` : `Apply to ${intake.agency}`;
 }
 
 /** Identity fields an invited candidate cannot change, with the value HR recorded. */

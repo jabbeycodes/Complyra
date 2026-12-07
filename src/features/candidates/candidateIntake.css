@@ -419,6 +419,23 @@
   background: var(--color-sheet-soft);
 }
 
+.candidate-share-link-label {
+  margin: 0;
+  font-weight: 600;
+}
+
+/* The full one-time URL: the 64-character token has no break points, so it
+   must wrap anywhere rather than scroll or clip out of sight. */
+.candidate-share-link-url {
+  display: block;
+  max-width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  user-select: all;
+}
+
 .candidate-locked-field {
   display: grid;
   gap: 0.25rem;
