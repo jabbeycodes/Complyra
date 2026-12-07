@@ -9,6 +9,8 @@
  * Nothing becomes tracked here: every proposed item waits for a manager's
  * review, edits and approval on the Extraction review page.
  */
+import type { ComplyraApi } from "../../data/localApi";
+import { todayStamp } from "../../data/status";
 import type { DocumentsLibraryApi, DocumentType } from "./documents";
 import {
   bytesToBase64,
@@ -84,4 +86,43 @@ export async function runAiDocumentUpload(
   await pollUntilReady(docs, uploadId, timing.intervalMs ?? POLL_INTERVAL_MS, timing.timeoutMs ?? POLL_TIMEOUT_MS);
   onPhase("done");
   return { uploadId, truncatedNote };
+}
+
+/** Marker carried in the chart title so a filed scan is never mistaken for AI output. */
+export const NOT_AI_PROCESSED_LABEL = "not AI-processed";
+
+/** Chart title for a document filed without AI processing. */
+export function notAiProcessedTitle(individualName: string, documentType: DocumentType): string {
+  const label = documentType === "pcsp" ? "PCSP" : "Annual physician order";
+  return `${individualName} · ${label} · ${NOT_AI_PROCESSED_LABEL}`;
+}
+
+/**
+ * Save-without-AI: file the original PDF on the Individual's chart (the same
+ * chart binder Intake files into) and skip AI extraction entirely. Used when
+ * the document has no readable text (a scan). Nothing is sent to the model
+ * and no extraction/upload-queue row is created — the review queue only
+ * ever holds real AI extractions.
+ */
+export async function fileDocumentWithoutAi(
+  api: Pick<ComplyraApi, "uploadDocument">,
+  input: {
+    individualId: string;
+    individualName: string;
+    documentType: DocumentType;
+    file: File;
+    pageCount: number | null;
+    now?: Date;
+  },
+): Promise<{ title: string }> {
+  const title = notAiProcessedTitle(input.individualName, input.documentType);
+  await api.uploadDocument({
+    individualId: input.individualId,
+    file: input.file,
+    title,
+    kind: input.documentType === "pcsp" ? "pcsp" : "physician_orders",
+    pageCount: input.pageCount && input.pageCount > 0 ? input.pageCount : 1,
+    effectiveOn: todayStamp(input.now),
+  });
+  return { title };
 }

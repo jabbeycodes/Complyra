@@ -29,9 +29,16 @@ const loaders: TextExtractLoaders = {
       getDocument: () => ({
         promise: Promise.resolve({
           numPages: 1,
-          getPage: () => Promise.resolve({ getTextContent: () => Promise.resolve({ items: [{ str: "PCSP text" }] }) }),
-          destroy: () => Promise.resolve(),
+          getPage: () =>
+            Promise.resolve({
+              getTextContent: () =>
+                Promise.resolve({
+                  items: [{ str: "PCSP text: outcomes, protocols, diet and staff training for the individual, reviewed annually by the whole planning team, with physician orders on file." }],
+                }),
+            }),
         }),
+        // pdfjs-dist 6: teardown belongs to the loading task, not the document.
+        destroy: () => Promise.resolve(),
       }),
       GlobalWorkerOptions: { workerSrc: "" },
     } as never;

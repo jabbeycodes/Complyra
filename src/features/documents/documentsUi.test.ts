@@ -7,9 +7,10 @@
  * - Risk/deadline mapping from an extraction fixture (incl. the registry).
  * - BAA-gate copy presence (exact wording).
  * - Client-side text-extraction helpers (kind detection, validation,
- *   truncation, loader dispatch). The real pdf.js parser needs browser
- *   globals, so the PDF path is exercised through an injected fake loader;
- *   DOCX is exercised for real through mammoth on a hand-built .docx.
+ *   truncation, loader dispatch). The PDF dispatch is exercised here through
+ *   an injected loader shaped like pdfjs-dist 6; the REAL pdf.js parser on
+ *   real PDFs is pinned in pdfRead.test.ts. DOCX is exercised for real
+ *   through mammoth on a hand-built .docx.
  *
  * Run: node --import tsx --test src/features/documents/documentsUi.test.ts
  */
@@ -40,6 +41,9 @@ import {
   truncateForModel,
   validateUploadFile,
   MAX_EXTRACT_CHARS,
+  DOCX_NO_TEXT_COPY,
+  NoReadableTextError,
+  SCANNED_NO_TEXT_COPY,
   type TextExtractLoaders,
 } from "./extractText";
 import {
@@ -337,8 +341,16 @@ test("truncateForModel: short text passes through; long text is capped", () => {
   assert.equal(long.text.length, MAX_EXTRACT_CHARS);
 });
 
-test("extractTextFromBytes: PDF path joins page text with newlines and destroys the document", async () => {
+test("extractTextFromBytes: PDF path joins page text with newlines and destroys the LOADING TASK", async () => {
+  // Shaped like pdfjs-dist 6: getDocument() returns a loading task that owns
+  // teardown; the document proxy has NO destroy() (calling one was the
+  // "a.destroy is not a function" crash). The real-parser path is pinned in
+  // pdfRead.test.ts.
   let destroyed = false;
+  const pageText = (n: number) => [
+    { str: `Plan page ${n}: outcome, protocol and staff training details` },
+    { str: `for the individual, reviewed annually by the planning team.` },
+  ];
   const loaders: TextExtractLoaders = {
     async loadPdfJs() {
       return {
@@ -347,14 +359,13 @@ test("extractTextFromBytes: PDF path joins page text with newlines and destroys 
             numPages: 2,
             getPage: (n: number) =>
               Promise.resolve({
-                getTextContent: () =>
-                  Promise.resolve({ items: [{ str: `page${n}-a` }, { str: `page${n}-b` }] }),
+                getTextContent: () => Promise.resolve({ items: pageText(n) }),
               }),
-            destroy: () => {
-              destroyed = true;
-              return Promise.resolve();
-            },
           }),
+          destroy: () => {
+            destroyed = true;
+            return Promise.resolve();
+          },
         }),
         GlobalWorkerOptions: { workerSrc: "" },
       };
@@ -365,9 +376,13 @@ test("extractTextFromBytes: PDF path joins page text with newlines and destroys 
   };
   const result = await extractTextFromBytes(new Uint8Array([1, 2, 3]), "pdf", loaders);
   assert.equal(result.kind, "pdf");
-  assert.equal(result.text, "page1-a page1-b\npage2-a page2-b");
+  assert.equal(
+    result.text,
+    [1, 2].map((n) => pageText(n).map((i) => i.str).join(" ")).join("\n"),
+  );
   assert.equal(result.charCount, result.text.length);
   assert.equal(result.truncated, false);
+  assert.equal(result.pageCount, 2);
   assert.equal(destroyed, true);
 });
 
@@ -378,40 +393,52 @@ test("extractTextFromBytes: DOCX path uses mammoth", async () => {
     },
     async loadMammoth() {
       return {
-        extractRawText: async () => ({ value: "  Hello   DOCX\n\nWorld  " }),
+        extractRawText: async () => ({
+          value: "  Support   plan for the individual\n\n\n\nOutcome: community employment with weekly job coaching and transport support. Review: annually.  ",
+        }),
       };
     },
   };
   const result = await extractTextFromBytes(new Uint8Array([1, 2, 3]), "docx", loaders);
   assert.equal(result.kind, "docx");
-  assert.equal(result.text, "Hello DOCX\n\nWorld");
+  assert.equal(
+    result.text,
+    "Support plan for the individual\n\nOutcome: community employment with weekly job coaching and transport support. Review: annually.",
+  );
+  assert.equal(result.pageCount, null);
 });
 
-test("extractTextFromBytes: empty extraction throws a human-readable error", async () => {
-  const loaders: TextExtractLoaders = {
+test("extractTextFromBytes: empty or near-empty extraction stops with NoReadableTextError", async () => {
+  const loaders = (pageText: string, docx: string): TextExtractLoaders => ({
     async loadPdfJs() {
       return {
         getDocument: () => ({
           promise: Promise.resolve({
             numPages: 1,
-            getPage: () => Promise.resolve({ getTextContent: () => Promise.resolve({ items: [] }) }),
-            destroy: () => Promise.resolve(),
+            getPage: () =>
+              Promise.resolve({ getTextContent: () => Promise.resolve({ items: [{ str: pageText }] }) }),
           }),
+          destroy: () => Promise.resolve(),
         }),
         GlobalWorkerOptions: { workerSrc: "" },
       };
     },
     async loadMammoth() {
-      return { extractRawText: async () => ({ value: "   " }) };
+      return { extractRawText: async () => ({ value: docx }) };
     },
-  };
+  });
+  for (const pageText of ["", "Page 1 of 1", "Scanned with CamScanner"]) {
+    await assert.rejects(
+      extractTextFromBytes(new Uint8Array([1]), "pdf", loaders(pageText, "")),
+      (err: unknown) =>
+        err instanceof NoReadableTextError &&
+        err.message === SCANNED_NO_TEXT_COPY &&
+        err.pageCount === 1,
+    );
+  }
   await assert.rejects(
-    extractTextFromBytes(new Uint8Array([1]), "pdf", loaders),
-    /scanned image/,
-  );
-  await assert.rejects(
-    extractTextFromBytes(new Uint8Array([1]), "docx", loaders),
-    /No readable text/,
+    extractTextFromBytes(new Uint8Array([1]), "docx", loaders("", "   ")),
+    (err: unknown) => err instanceof NoReadableTextError && err.message === DOCX_NO_TEXT_COPY,
   );
 });
 
@@ -427,7 +454,7 @@ test("extractTextFromBytes: a real .docx converts through mammoth", async () => 
   );
   zip.file(
     "word/document.xml",
-    `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Jordan Ellis PCSP</w:t></w:r></w:p><w:p><w:r><w:t>Goal: community employment</w:t></w:r></w:p></w:body></w:document>`,
+    `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Jordan Ellis PCSP</w:t></w:r></w:p><w:p><w:r><w:t>Goal: community employment</w:t></w:r></w:p><w:p><w:r><w:t>Supports: weekly job coaching, transport to work, and staff prompts for daily routines.</w:t></w:r></w:p></w:body></w:document>`,
   );
   const buffer = await zip.generateAsync({ type: "nodebuffer" });
   const result = await extractTextFromBytes(new Uint8Array(buffer), "docx");

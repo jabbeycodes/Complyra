@@ -987,9 +987,11 @@ function WorkspaceApp() {
     }
     openPersonChart(name);
     notify(
-      followUp?.aiError
-        ? `${summary} AI extraction did not finish: ${followUp.aiError}`
-        : summary,
+      followUp?.aiSkippedNoText
+        ? `${summary} The PCSP is on the chart but was not AI-processed: it looks like a scanned document with no readable text. AI processing needs a document where the text can be selected and copied.`
+        : followUp?.aiError
+          ? `${summary} AI extraction did not finish: ${followUp.aiError}`
+          : summary,
     );
   }
 
