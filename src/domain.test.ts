@@ -12,12 +12,20 @@ import {
   statusMix,
 } from "./domain";
 
-test("unapproved drafts never increase or reduce active compliance", () => {
-  const active = seedRequirements.filter((r) => r.status !== "Pending review");
-  assert.equal(metrics(seedRequirements).score, 73);
-  assert.equal(metrics(seedRequirements).total, 22);
-  assert.equal(metrics(seedRequirements).score, metrics(active).score);
-  assert.equal(metrics(seedRequirements).review, 2);
+test("one pool: pending-review items count in the denominator as not yet complete (Phase 7)", () => {
+  const card = metrics(seedRequirements);
+  const mix = statusMix(seedRequirements);
+  // Every item counts — the same pool the status-mix donut draws.
+  assert.equal(card.total, seedRequirements.length);
+  assert.equal(card.total, mix.compliant + mix.dueSoon + mix.overdue + mix.review + mix.upcoming);
+  assert.equal(card.review, 2);
+  // Pending review is in the denominator, never in the complete count.
+  assert.equal(card.score, Math.round((card.done / card.total) * 100));
+  const reviewOnly = metrics([{ status: "Pending review" }] as Parameters<typeof metrics>[0]);
+  assert.deepEqual(
+    { total: reviewOnly.total, done: reviewOnly.done, score: reviewOnly.score, review: reviewOnly.review },
+    { total: 1, done: 0, score: 0, review: 1 },
+  );
 });
 test("status mix counts compliant, due soon, overdue, review, and upcoming", () => {
   const mix = statusMix(seedRequirements);
@@ -50,7 +58,10 @@ test("completion requires evidence and rejects unapproved drafts", () => {
 test("approval activates only the selected draft", () => {
   const next = approveRequirement(seedRequirements, "REQ-129");
   assert.equal(metrics(next).review, 1);
-  assert.equal(metrics(next).total, 23);
+  // Approving moves an item from pending review to active: the pool size
+  // is unchanged (both were already counted), one fewer awaits review.
+  assert.equal(metrics(next).total, seedRequirements.length);
+  assert.equal(metrics(next).review, metrics(seedRequirements).review - 1);
   assert.equal(next.find((r) => r.id === "REQ-130")?.status, "Pending review");
   assert.throws(() => approveRequirement(next, "REQ-129"), /Only draft/);
 });
