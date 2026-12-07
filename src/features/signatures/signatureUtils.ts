@@ -1,3 +1,4 @@
+import { formatAgencyDate } from "../../data/agencyTime";
 /**
  * E-signature primitives shared by the data layer (LocalApi + HostedApi) and
  * the signature UI. The hash/canonicalization contract below MUST be mirrored
@@ -289,13 +290,14 @@ export async function fileToSignaturePng(file: File): Promise<string> {
   return dataUrl;
 }
 
-/** Format an ISO timestamp as "Sep 13, 2026" for lock/seal messages. */
+/**
+ * Format an ISO timestamp as "Sep 13, 2026" for lock/seal messages — on the
+ * AGENCY calendar (formatAgencyDate), the same day every other renderer of
+ * the signature shows. It used to read the viewer's device zone while the
+ * packet line sliced the UTC date, so one evening signature showed two dates.
+ */
 export function formatSignatureDate(iso: string): string {
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return iso.slice(0, 10);
-  return parsed.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
+  return formatAgencyDate(iso);
 }

@@ -749,7 +749,7 @@ export default function QaAuditDetail({
           <h2>Finalized</h2>
           <p>
             Signed by {audit.auditorSignatureName ?? audit.auditorName ?? "auditor"}
-            {audit.signedAt ? ` on ${formatDate(audit.signedAt.slice(0, 10))}` : ""}.
+            {audit.signedAt ? ` on ${formatDate(audit.signedAt)}` : ""}.
             Disputes can still be raised on scored items; the score updates when the
             auditor resolves them.
           </p>

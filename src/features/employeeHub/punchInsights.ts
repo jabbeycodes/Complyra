@@ -32,6 +32,7 @@ import type {
   KioskPunchException,
   ScheduledVsActualDay,
 } from "../../data/hr";
+import { agencyDateKey } from "../../data/agencyTime";
 
 export type { HrPunch, HrPunchRules, HrShift };
 
@@ -166,7 +167,8 @@ export function scheduledVsActual(input: ScheduledVsActualInput): ScheduleVarian
   const labelsByDay = new Map<string, string[]>();
   for (const s of shifts) {
     if (s.staffId !== staffId || s.status !== "published") continue;
-    const day = s.startsAt.slice(0, 10);
+    // Same agency-day key the worked minutes use (hr.ts dateKeyOf).
+    const day = agencyDateKey(s.startsAt);
     const list = labelsByDay.get(day) ?? [];
     list.push(s.title);
     labelsByDay.set(day, list);

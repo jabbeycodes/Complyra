@@ -17,6 +17,7 @@ import {
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
 import { drawSiteLocationFields } from "./siteLocation";
 import type { SiteAddressParts } from "../data/siteAddress";
+import { agencyDateKey, formatAgencyTime } from "../data/agencyTime";
 
 type Doc = import("jspdf").jsPDF;
 
@@ -24,11 +25,11 @@ const PAGE_BOTTOM = 730;
 const CONTENT_WIDTH = 514;
 
 /** Format an ISO timestamp as "M/D/YY h:mm AM/PM" for signature lines. */
+/** "12/6/26 7:50 PM" on the agency clock — the same day the signature dialog and packet view show (T1). */
 function formatSignatureTimestamp(iso: string): string {
-  const d = new Date(iso);
-  const date = d.toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "2-digit" });
-  const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  return `${date} ${time}`;
+  if (Number.isNaN(new Date(iso).getTime())) return iso;
+  const [y, m, d] = agencyDateKey(iso).split("-").map(Number);
+  return `${m}/${d}/${String(y).slice(-2)} ${formatAgencyTime(iso)}`;
 }
 
 function ensureRoom(doc: Doc, y: number, need: number): number {

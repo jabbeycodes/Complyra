@@ -26,7 +26,7 @@ import {
 } from "./hr";
 import type { OvertimeLines } from "./rules";
 
-const AGENCY_TIME_ZONE = "America/Chicago";
+import { AGENCY_TIME_ZONE } from "./agencyTime";
 
 export interface PayPeriodRange {
   /** YYYY-MM-DD, inclusive. */

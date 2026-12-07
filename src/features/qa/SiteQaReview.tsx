@@ -152,7 +152,7 @@ export default function SiteQaReview({
                   <strong>{qaPeriodLabel(a.year, a.quarter)}</strong>
                   <span className="qa-row-sub">
                     {a.auditorName ?? "Unassigned"}
-                    {a.signedAt ? ` · signed ${formatDate(a.signedAt.slice(0, 10))}` : ""}
+                    {a.signedAt ? ` · signed ${formatDate(a.signedAt)}` : ""}
                   </span>
                 </span>
               </span>

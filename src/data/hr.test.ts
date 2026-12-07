@@ -242,10 +242,21 @@ test("dailyTotals with a timeZone converts UTC instants to the agency zone", () 
   assert.deepEqual(totals, { "2026-09-15": 480 });
 });
 
-test("dailyTotals without a timeZone uses the date parts in the string", () => {
+test("dailyTotals without a timeZone buckets zoned instants on the agency day (T1)", () => {
+  // 01:30Z on Sep 16 is 8:30 PM CDT on Sep 15 — the old default sliced the
+  // UTC date and put this evening shift on the 16th (T1: Hours by day
+  // disagreed with the timecard).
   const totals = dailyTotals([
     punch({ kind: "in", punchedAt: "2026-09-16T01:30:00Z" }),
     punch({ kind: "out", punchedAt: "2026-09-16T09:30:00Z" }),
+  ]);
+  assert.deepEqual(totals, { "2026-09-15": 480 });
+});
+
+test("dailyTotals without a timeZone reads zone-less wall-clock text as written", () => {
+  const totals = dailyTotals([
+    punch({ kind: "in", punchedAt: "2026-09-16T01:30:00" }),
+    punch({ kind: "out", punchedAt: "2026-09-16T09:30:00" }),
   ]);
   assert.deepEqual(totals, { "2026-09-16": 480 });
 });
