@@ -3199,7 +3199,7 @@ function mapPlan(store: MemoryStore, version: DocumentVersion): Plan {
 }
 
 function relationshipPhrase(kind: RelationshipKind) {
-  return kind === "self" ? "the person themself" : kind === "legal_guardian" ? "legal guardian" : kind === "parent" ? "parent" : "family member";
+  return kind === "self" ? "the person themself" : kind === "legal_guardian" ? "legal guardian" : kind === "parent" ? "parent" : kind === "sibling" ? "sibling" : "family member";
 }
 
 function log(
@@ -5431,6 +5431,15 @@ export class LocalApi implements ComplyraApi {
     await persistMeta(this.store);
   }
 
+  /** Opening a demo link: can it still be used? Reads only; never uses it up. */
+  async checkDemoViewerLink(token: string): Promise<boolean> {
+    await hydrate();
+    if (!/^[0-9a-f]{64}$/.test(token)) return false;
+    const invite = (this.store.db.demoViewerInvitations ?? {})[await tokenHash(token)];
+    const row = invite ? this.familyRows().find((item) => item.id === invite.grantId) : undefined;
+    return Boolean(invite && row && invite.expiresAt > Date.now() && !row.revokedAt && !row.activatedAt);
+  }
+
   async activateDemoViewer(token: string, password: string) {
     await hydrate();
     if (password.length < 12 || new TextEncoder().encode(password).length > 72) {
@@ -5524,7 +5533,9 @@ export class LocalApi implements ComplyraApi {
           if (order && order.status !== "active") return [];
           return [{
             name: item.name, strength: item.strength, asNeeded: item.kind === "prn",
-            dose: order?.dose ?? "", schedule: order?.schedule ?? "", purpose: order?.reason ?? "",
+            dose: order?.dose ?? "", schedule: order?.schedule ?? "",
+            times: item.kind === "prn" ? [] : [...(order?.scheduleTimes ?? [])],
+            purpose: order?.reason ?? "",
           }];
         })
         .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase())),

@@ -20,7 +20,10 @@ const home: ViewerHome = {
   },
   programs: [{ name: "Cooking", planYear: "2026", effectiveOn: "2026-01-01", expiresOn: "2026-12-31", goals: ["Make breakfast"] }],
   appointments: [{ date: "2026-12-20", startTime: "09:30", endTime: "10:00", provider: "A Doctor", specialty: "Dental", reason: "Cleaning", place: "" }],
-  medications: [{ name: "Medone", strength: "10 mg", asNeeded: false, dose: "1 tablet", schedule: "Every morning", purpose: "Blood pressure" }],
+  medications: [
+    { name: "Medone", strength: "10 mg", asNeeded: false, dose: "1 tablet", schedule: "Twice daily", times: ["08:00", "21:00"], purpose: "Blood pressure" },
+    { name: "Medtwo", strength: "5 mg", asNeeded: true, dose: "1 tablet", schedule: "Every 6 hours as needed", times: [], purpose: "" },
+  ],
 };
 
 function render(view: ViewerHome = home) {
@@ -36,7 +39,8 @@ test("the family view shows the four agreed sections in plain words", () => {
   assert.ok(html.includes("This page is for reading only"));
   assert.ok(html.includes("Make breakfast"));
   assert.ok(html.includes("9:30 AM"));
-  assert.ok(html.includes("Every morning"));
+  assert.ok(html.includes("Twice daily · at 8:00 AM and 9:00 PM"), "dose times sit beside the frequency (F8-2)");
+  assert.ok(html.includes("Only when needed"));
   assert.ok(html.includes("Peanuts"));
 });
 
