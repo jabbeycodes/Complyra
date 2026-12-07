@@ -43,6 +43,12 @@ import {
 import StaffCertificatesModal from "../certificates/StaffCertificatesModal";
 import BinderDonut from "./BinderDonut";
 import {
+  canEditObtainedDate,
+  obtainedDateForUpload,
+  obtainedDateNeedsSave,
+  obtainedDateShown,
+} from "./obtainedDate";
+import {
   binderDonutSegments,
   binderStatusCounts,
 } from "./binderBoardStats";
@@ -129,6 +135,7 @@ export function BinderTab({
     relationship: "",
     phone: "",
     alternatePhone: "",
+    address: "",
   });
   const [obtainedDates, setObtainedDates] = useState<Record<string, string>>({});
   const [reloadKey, setReloadKey] = useState(0);
@@ -191,12 +198,32 @@ export function BinderTab({
         staffId: subjectId,
         itemKey: item.item.key,
         file,
+        // Nothing typed → the store keeps the date already on file.
         obtainedOn: item.item.withObtainedDate
-          ? obtainedDates[item.item.key] || null
+          ? obtainedDateForUpload(obtainedDates[item.item.key])
           : null,
         uploaderName: session.fullName,
       });
+      clearObtainedDraft(item.item.key);
     }, "Could not upload the document.");
+
+  const clearObtainedDraft = (key: string) =>
+    setObtainedDates((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+
+  // BINDER-INTEGRITY item 1: a date entered on a file already on file is
+  // saved on its own — it no longer waits for an upload that never comes.
+  const saveObtainedDate = (doc: BinderDocument, key: string) => {
+    const draft = obtainedDates[key];
+    if (!obtainedDateNeedsSave(draft, doc)) return;
+    void run(async () => {
+      await store.setBinderDocumentObtainedOn(doc.id, obtainedDateForUpload(draft) ?? null);
+      clearObtainedDraft(key);
+    }, "Could not save the obtained date.");
+  };
 
   const verify = (doc: BinderDocument) =>
     run(async () => {
@@ -242,6 +269,7 @@ export function BinderTab({
       relationship: contact?.relationship ?? "",
       phone: contact?.phone ?? "",
       alternatePhone: contact?.alternatePhone ?? "",
+      address: contact?.address ?? "",
     });
     setEditingContact(true);
   };
@@ -289,13 +317,17 @@ export function BinderTab({
                   Obtained
                   <input
                     type="date"
-                    value={obtainedDates[item.key] ?? doc?.obtainedOn ?? ""}
+                    value={obtainedDateShown(obtainedDates[item.key], doc)}
+                    disabled={busy || !canEditObtainedDate(doc, canUpload, canVerify)}
                     onChange={(e) =>
                       setObtainedDates((prev) => ({
                         ...prev,
                         [item.key]: e.target.value,
                       }))
                     }
+                    onBlur={() => {
+                      if (doc) saveObtainedDate(doc, item.key);
+                    }}
                   />
                 </label>
               )}
@@ -537,6 +569,16 @@ export function BinderTab({
                         ...f,
                         alternatePhone: e.target.value,
                       }))
+                    }
+                  />
+                </label>
+                <label>
+                  Address (optional)
+                  <input
+                    value={contactForm.address ?? ""}
+                    autoComplete="off"
+                    onChange={(e) =>
+                      setContactForm((f) => ({ ...f, address: e.target.value }))
                     }
                   />
                 </label>

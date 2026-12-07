@@ -601,6 +601,9 @@ export interface StaffEmergencyContact {
   relationship: string;
   phone: string;
   alternatePhone: string | null;
+  /** Mailing address for the contact (optional; null or absent when not
+   *  given — contacts saved before the field existed carry none). */
+  address?: string | null;
   updatedBy: string;
   createdAt: string;
   updatedAt: string;
@@ -611,6 +614,24 @@ export interface EmergencyContactInput {
   relationship: string;
   phone: string;
   alternatePhone?: string | null;
+  /** Optional mailing address. */
+  address?: string | null;
+}
+
+/**
+ * One line for wherever the staff emergency contact is shown or printed:
+ * name (relationship) · phone · address. The address appears only when
+ * one is on file, so older contacts read exactly as before.
+ */
+export function emergencyContactLine(
+  contact: Pick<StaffEmergencyContact, "contactName" | "relationship" | "phone"> & {
+    address?: string | null;
+  },
+): string {
+  const address = contact.address?.trim();
+  return `${contact.contactName} (${contact.relationship}) · ${contact.phone}${
+    address ? ` · ${address}` : ""
+  }`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -973,7 +994,7 @@ function deriveProfileItem(
     item,
     status: "on_file",
     satisfied: true,
-    note: `${contact.contactName} (${contact.relationship}) · ${contact.phone}`,
+    note: emergencyContactLine(contact),
     document: null,
     certificate: null,
   };

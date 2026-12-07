@@ -180,7 +180,9 @@ export interface BinderDocumentUploadInput {
   staffId: string;
   itemKey: string;
   file: File;
-  /** "Obtained on" date for dated pulls (MVR); omit for other items. */
+  /** "Obtained on" date for dated pulls (MVR); omit for other items.
+   *  On a re-upload, omitting it (undefined) keeps the date already on
+   *  file; pass null to clear it. */
   obtainedOn?: string | null;
   /** Display name of the person uploading (self or HR on their behalf). */
   uploaderName: string;
@@ -643,6 +645,13 @@ export interface HrStore {
   verifyBinderDocument(documentId: string, verifierName: string): Promise<BinderDocument>;
   /** HR sends a document back with a note; the file must be re-uploaded. */
   returnBinderDocument(documentId: string, note: string): Promise<BinderDocument>;
+  /** Save (or clear, with null) the "obtained on" date of a wallet file
+   *  already on file — the date is persisted on its own, not only as part
+   *  of an upload (BINDER-INTEGRITY item 1). */
+  setBinderDocumentObtainedOn(
+    documentId: string,
+    obtainedOn: string | null,
+  ): Promise<BinderDocument>;
   /** A viewable URL for a wallet file (signed URL hosted; data URL local).
    *  DOC-LINK-1: hosted signed URLs live at most
    *  DOCUMENT_SIGNED_URL_SECONDS, and identity-class documents never get
@@ -729,6 +738,17 @@ async function fileToDataUrl(file: File): Promise<string | null> {
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+/** A wallet file's "obtained on" date: a calendar day (YYYY-MM-DD) or
+ *  null to clear it. Anything else is refused rather than stored. */
+function normalizeObtainedOn(value: string | null | undefined): string | null {
+  const trimmed = (value ?? "").trim();
+  if (!trimmed) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed) || Number.isNaN(Date.parse(`${trimmed}T00:00:00Z`))) {
+    throw new Error("Enter the obtained date as a calendar date.");
+  }
+  return trimmed;
 }
 
 function todayStamp(d = new Date()): string {
@@ -895,6 +915,7 @@ function mapEmergencyContact(r: Record<string, unknown>): StaffEmergencyContact 
     relationship: String(r.relationship ?? ""),
     phone: String(r.phone ?? ""),
     alternatePhone: r.alternate_phone == null ? null : String(r.alternate_phone),
+    address: r.address == null || String(r.address).trim() === "" ? null : String(r.address),
     updatedBy: String(r.updated_by),
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
@@ -2247,11 +2268,16 @@ export class SupabaseHrStore implements HrStore {
     };
     const { data: existing } = await this.client
       .from("hr_binder_documents")
-      .select("id")
+      .select("id, obtained_on")
       .eq("binder_id", binder.id)
       .eq("item_key", input.itemKey)
       .maybeSingle();
     if (existing) {
+      // A replacement file without a new date keeps the date on file.
+      if (input.obtainedOn === undefined) {
+        const prior = (existing as Record<string, unknown>).obtained_on;
+        row.obtained_on = prior == null ? null : String(prior);
+      }
       const { data, error } = await this.client
         .from("hr_binder_documents")
         .update(row)
@@ -2308,6 +2334,22 @@ export class SupabaseHrStore implements HrStore {
       .select()
       .single();
     throwIf(error, "Could not send the document back");
+    return mapBinderDocument(data as Record<string, unknown>);
+  }
+
+  async setBinderDocumentObtainedOn(
+    documentId: string,
+    obtainedOn: string | null,
+  ): Promise<BinderDocument> {
+    const value = normalizeObtainedOn(obtainedOn);
+    const { data, error } = await this.client
+      .from("hr_binder_documents")
+      .update({ obtained_on: value })
+      .eq("id", documentId)
+      .eq("agency_id", this.agencyId)
+      .select()
+      .single();
+    throwIf(error, "Could not save the obtained date");
     return mapBinderDocument(data as Record<string, unknown>);
   }
 
@@ -2384,6 +2426,7 @@ export class SupabaseHrStore implements HrStore {
       relationship: input.relationship.trim(),
       phone: input.phone.trim(),
       alternate_phone: input.alternatePhone?.trim() ? input.alternatePhone.trim() : null,
+      address: input.address?.trim() ? input.address.trim() : null,
       updated_by: this.userId,
     };
     const { data: existing } = await this.client
@@ -4867,6 +4910,7 @@ function seedDemoBinderData(): {
       relationship: entry[1],
       phone: `573-555-014${i}`,
       alternatePhone: null,
+      address: null,
       updatedBy: staffId,
       createdAt: `${demoDayIso(-40)}T09:00:00.000Z`,
       updatedAt: `${demoDayIso(-40)}T09:00:00.000Z`,
@@ -5944,7 +5988,11 @@ class LocalHrStore implements HrStore {
       mimeType: input.file.type || "application/octet-stream",
       storagePath: null,
       dataUrl,
-      obtainedOn: input.obtainedOn ?? null,
+      // A replacement file without a new date keeps the date on file.
+      obtainedOn:
+        input.obtainedOn === undefined
+          ? (existing?.obtainedOn ?? null)
+          : (input.obtainedOn ?? null),
       status: "on_file",
       uploadedBy: this.userId,
       uploadedByName: input.uploaderName,
@@ -6010,6 +6058,32 @@ class LocalHrStore implements HrStore {
     return updated;
   }
 
+  async setBinderDocumentObtainedOn(
+    documentId: string,
+    obtainedOn: string | null,
+  ): Promise<BinderDocument> {
+    const value = normalizeObtainedOn(obtainedOn);
+    const doc = this.mergedBinderDocuments().find((d) => d.id === documentId);
+    if (!doc || doc.agencyId !== this.agencyId) throw new Error("Document not found.");
+    const canVerify =
+      this.actorRoleKey === "administrator" || this.actorRoleKey === "hr";
+    const updated: BinderDocument = { ...doc, obtainedOn: value, updatedAt: nowIso() };
+    // Mirrors the hosted guard: a date change on a verified file by
+    // someone who cannot verify sends it back to awaiting verification.
+    if (doc.status === "verified" && doc.obtainedOn !== value && !canVerify) {
+      updated.status = "on_file";
+      updated.verifiedBy = null;
+      updated.verifiedByName = null;
+      updated.verifiedAt = null;
+    }
+    this.mutate((b) => {
+      const idx = b.binderDocuments.findIndex((d) => d.id === documentId);
+      if (idx >= 0) b.binderDocuments[idx] = updated;
+      else b.binderDocuments.push(updated);
+    });
+    return updated;
+  }
+
   async getBinderDocumentFileUrl(documentId: string): Promise<string | null> {
     const doc = this.mergedBinderDocuments().find((d) => d.id === documentId);
     return doc?.dataUrl ?? null;
@@ -6052,6 +6126,7 @@ class LocalHrStore implements HrStore {
       relationship: input.relationship.trim(),
       phone: input.phone.trim(),
       alternatePhone: input.alternatePhone?.trim() ? input.alternatePhone.trim() : null,
+      address: input.address?.trim() ? input.address.trim() : null,
       updatedBy: this.userId,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
@@ -7656,6 +7731,7 @@ const READINESS_WRITES = new Set<string>([
   "uploadBinderDocument",
   "verifyBinderDocument",
   "returnBinderDocument",
+  "setBinderDocumentObtainedOn",
   "saveEmergencyContact",
   "saveReadinessRequirement",
 ]);
