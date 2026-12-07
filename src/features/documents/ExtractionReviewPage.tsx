@@ -10,10 +10,14 @@
  * Confidence is shown per field; low-confidence fields are flagged
  * "Needs human check" with icon + text (never color alone).
  *
- * Gating: Approve / Reject act on the whole extraction. Per-item Activate is
- * disabled until the extraction is approved. NOTHING becomes tracked or
- * visible to staff before approval — the copy and the disabled buttons say
- * so explicitly.
+ * ISP workflow P1 (founder spec 2026-12-07): ONE Program-Manager-facing
+ * flow — review → one tap per item (Add / Decline, with "Edit first" for
+ * corrections) → the system distributes each added item to its destination
+ * (care team, DRAFT medication order, draft ISP data, physician orders, …)
+ * and the card says where it went. Nothing is placed before Add. Step 2,
+ * "Set up ISP data & assignments", edits and publishes the draft ISP data.
+ * Every surface is a capability check (documents.review / isp.configure —
+ * role default or a per-person grant), enforced again by the database.
  *
  * Delegation handoff: activating a `protocol_needs_delegation` item runs the
  * backend delegation workflow — the editable training draft is created
@@ -38,6 +42,14 @@ import {
 import { Badge, Empty, formatDate, PageHeading } from "../../components";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import ComplyrerRecordMark from "../../components/ComplyrerRecordMark";
+import {
+  ISP_FREQUENCY_LABELS,
+  ISP_SCALE_KEYS,
+  ISP_SCALES,
+  ISP_TASK_FREQUENCIES,
+} from "../../data/ispConfiguration";
+import { canConfigureIspData } from "../../data/permissions";
+import IspConfigurationWorkspace from "./IspConfigurationWorkspace";
 import { useData } from "../../data/DataProvider";
 import {
   canReviewDocuments,
@@ -50,6 +62,7 @@ import {
   trackableItemKindLabel,
   uploadStatusLabel,
   TRACKABLE_ITEM_KIND_LABELS,
+  TRACKABLE_ITEM_STATUS_LABELS,
   getDocumentsApi,
   type DocumentUploadSummary,
   type ExtractedField,
@@ -123,82 +136,185 @@ function statusBadge(status: UploadStatus) {
 /* Trackable item card (right column)                                   */
 /* ------------------------------------------------------------------ */
 
+/**
+ * ISP workflow P1 — the fields a reviewer can correct before tapping Add,
+ * per kind (Stage 2: wording, frequency, times, scoring scale, dates).
+ * Keys are the backend detail keys the distribution step reads.
+ */
+type FieldSpec =
+  | { key: string; label: string; type: "text" | "textarea" | "lines" }
+  | { key: string; label: string; type: "select"; options: { value: string; label: string }[] }
+  | { key: string; label: string; type: "checkbox" };
+
+const SCALE_FIELD: FieldSpec = {
+  key: "scoring_scale",
+  label: "Scoring scale",
+  type: "select",
+  options: [
+    { value: "", label: "As the plan states it" },
+    ...ISP_SCALE_KEYS.map((k) => ({ value: k, label: ISP_SCALES[k].name })),
+  ],
+};
+const FREQUENCY_FIELD: FieldSpec = {
+  key: "frequency_key",
+  label: "How often staff record it",
+  type: "select",
+  options: [
+    { value: "", label: "As the plan states it" },
+    ...ISP_TASK_FREQUENCIES.map((f) => ({ value: f, label: ISP_FREQUENCY_LABELS[f] })),
+  ],
+};
+
+const EDIT_FIELDS: Partial<Record<TrackableItemKind, FieldSpec[]>> = {
+  isp_goal: [
+    { key: "description", label: "Outcome wording", type: "textarea" },
+    { key: "support_strategies", label: "Action steps (one per line)", type: "lines" },
+    { key: "measurement", label: "How progress is measured", type: "text" },
+    { key: "tracking_frequency", label: "Frequency as the plan words it", type: "text" },
+    FREQUENCY_FIELD,
+    SCALE_FIELD,
+    { key: "measure_target", label: "Numeric target (e.g. 3 times per week)", type: "text" },
+  ],
+  protocol_needs_delegation: [
+    { key: "description", label: "Protocol wording", type: "textarea" },
+    { key: "steps", label: "Steps (one per line)", type: "lines" },
+    { key: "check_schedule", label: "Scheduled checks (e.g. every 2 hours overnight)", type: "text" },
+    FREQUENCY_FIELD,
+    SCALE_FIELD,
+  ],
+  behavior_support: [
+    { key: "behavior", label: "Behavior to record", type: "text" },
+    { key: "strategies", label: "Supports (one per line)", type: "lines" },
+    { key: "record_when", label: "When to record", type: "text" },
+    FREQUENCY_FIELD,
+  ],
+  diet_order: [
+    { key: "description", label: "Order wording", type: "textarea" },
+    { key: "frequency", label: "Frequency", type: "text" },
+    { key: "standing_task", label: "Staff do this every shift (adds a standing task)", type: "checkbox" },
+    FREQUENCY_FIELD,
+  ],
+  physician_order: [
+    { key: "description", label: "Order wording", type: "textarea" },
+    { key: "frequency", label: "Frequency", type: "text" },
+    { key: "standing_task", label: "Staff do this every shift (adds a standing task)", type: "checkbox" },
+    FREQUENCY_FIELD,
+  ],
+  medication: [
+    { key: "medication", label: "Medication", type: "text" },
+    { key: "dose", label: "Dose", type: "text" },
+    { key: "route", label: "Route", type: "text" },
+    { key: "frequency", label: "Frequency", type: "text" },
+    { key: "times", label: "Times (HH:MM, one per line)", type: "lines" },
+    { key: "prescriber", label: "Prescriber", type: "text" },
+    { key: "purpose", label: "Purpose", type: "text" },
+  ],
+  provider: [
+    { key: "name", label: "Name", type: "text" },
+    { key: "role", label: "Role or specialty", type: "text" },
+    { key: "organization", label: "Organization", type: "text" },
+    { key: "phone", label: "Phone", type: "text" },
+  ],
+};
+
+function fieldText(value: unknown): string {
+  if (Array.isArray(value)) return value.filter((v) => typeof v === "string").join("\n");
+  return typeof value === "string" ? value : "";
+}
+
+/** Where an Add sends each kind, said before the tap. */
+const ADD_DESTINATION: Partial<Record<TrackableItemKind, string>> = {
+  isp_goal: "Add places it in the draft ISP data.",
+  protocol_needs_delegation: "Add places it in the draft ISP data and starts the delegation draft.",
+  behavior_support: "Add places it in the draft ISP data as a behavior data item.",
+  diet_order: "Add places it on the physician orders (and the draft ISP data when staff do it every shift).",
+  physician_order: "Add places it on the physician orders (and the draft ISP data when staff do it every shift).",
+  medication: "Add creates a DRAFT medication order. A nurse or PM completes and activates it.",
+  provider: "Add places this provider on the profile care team.",
+  diagnosis: "Add confirms it from the plan. The chart is not changed.",
+  allergy: "Add confirms it from the plan. The chart is not changed.",
+};
+
 function TrackableItemCard({
   item,
-  approved,
+  canReview,
   onChanged,
 }: {
   item: TrackableItem;
-  approved: boolean;
+  canReview: boolean;
   onChanged: (item: TrackableItem) => void;
 }) {
   const { api } = useData();
   const docs = useMemo(() => getDocumentsApi(api), [api]);
+  const specs = EDIT_FIELDS[item.kind];
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(item.title);
   const [detail, setDetail] = useState(item.detail);
+  const [fields, setFields] = useState<Record<string, unknown>>(item.fields ?? {});
   const [dueDate, setDueDate] = useState(item.dueDate ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  async function save() {
+  function resetDraft() {
+    setTitle(item.title);
+    setDetail(item.detail);
+    setFields(item.fields ?? {});
+    setDueDate(item.dueDate ?? "");
+  }
+
+  async function run(action: () => Promise<TrackableItem>, fallback: string) {
     setSaving(true);
     setError("");
     try {
-      const updated = await docs.updateTrackableItem(item.id, {
-        title: title.trim(),
-        detail: detail.trim(),
-        dueDate: dueDate || null,
-      });
+      const updated = await action();
       onChanged(updated);
-      setEditing(false);
+      return true;
     } catch (err) {
-      setError((err as Error).message ?? "Could not save the item.");
+      setError((err as Error).message ?? fallback);
+      return false;
     } finally {
       setSaving(false);
     }
   }
 
-  async function remove() {
+  async function save() {
+    const ok = await run(
+      () =>
+        specs
+          ? docs.updateTrackableItemFields(item.id, {
+              title: title.trim(),
+              fields: cleanFields(fields, specs),
+              dueDate: dueDate || null,
+            })
+          : docs.updateTrackableItem(item.id, {
+              title: title.trim(),
+              detail: detail.trim(),
+              dueDate: dueDate || null,
+            }),
+      "Could not save the item.",
+    );
+    if (ok) setEditing(false);
+  }
+
+  async function undoPlacement() {
     if (
       !(await confirmDialog({
-        title: `Remove "${item.title}" from the proposed items?`,
+        title: `Remove what "${item.title}" placed?`,
+        body: "The provider, draft order or draft ISP data tasks it created are removed. The item stays on record as added, then removed.",
       }))
     ) {
       return;
     }
-    setSaving(true);
-    setError("");
-    try {
-      const updated = await docs.updateTrackableItem(item.id, { status: "dismissed" });
-      onChanged(updated);
-    } catch (err) {
-      setError((err as Error).message ?? "Could not remove the item.");
-    } finally {
-      setSaving(false);
-    }
+    await run(() => docs.removePlacedRecord(item.id), "Could not remove the placement.");
   }
 
-  async function activate() {
-    setSaving(true);
-    setError("");
-    try {
-      const updated = await docs.activateTrackableItem(item.id);
-      onChanged(updated);
-    } catch (err) {
-      setError((err as Error).message ?? "Could not activate the item.");
-    } finally {
-      setSaving(false);
-    }
-  }
+  const placed = item.status === "activated" && item.distribution?.state === "placed";
 
   return (
     <div className="doc-item">
       <div className="doc-item-head">
         <span className="doc-item-kind">{trackableItemKindLabel(item.kind)}</span>
-        <Badge
-          status={item.status === "proposed" ? "Proposed" : item.status === "activated" ? "Activated" : "Removed"}
-        />
+        <Badge status={TRACKABLE_ITEM_STATUS_LABELS[item.status]} />
         <ConfidenceNote confidence={item.confidence} />
       </div>
       {editing ? (
@@ -207,24 +323,33 @@ function TrackableItemCard({
             Title
             <input value={title} onChange={(e) => setTitle(e.target.value)} />
           </label>
-          <label>
-            Detail
-            <textarea value={detail} onChange={(e) => setDetail(e.target.value)} rows={3} />
-          </label>
+          {specs ? (
+            specs.map((spec) => (
+              <ItemField
+                key={spec.key}
+                spec={spec}
+                value={fields[spec.key]}
+                onChange={(value) => setFields((prev) => ({ ...prev, [spec.key]: value }))}
+              />
+            ))
+          ) : (
+            <label>
+              Detail
+              <textarea value={detail} onChange={(e) => setDetail(e.target.value)} rows={3} />
+            </label>
+          )}
           <label>
             Due date
-            <input
-              type="date"
-              value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
-            />
+            <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
           </label>
         </div>
       ) : (
         <>
           <div style={{ fontWeight: 600, fontSize: 14 }}>{item.title}</div>
-          {item.detail && (
-            <p className="doc-hint" style={{ marginTop: 4 }}>{item.detail}</p>
+          {specs ? (
+            <ItemFieldSummary specs={specs} fields={item.fields ?? {}} />
+          ) : (
+            item.detail && <p className="doc-hint" style={{ marginTop: 4 }}>{item.detail}</p>
           )}
           {item.dueDate && (
             <p className="doc-hint" style={{ marginTop: 4 }}>
@@ -239,70 +364,160 @@ function TrackableItemCard({
           <span>{error}</span>
         </div>
       )}
+      {item.status === "proposed" && !editing && ADD_DESTINATION[item.kind] && (
+        <p className="doc-hint" style={{ marginTop: 6 }}>{ADD_DESTINATION[item.kind]}</p>
+      )}
       <div className="doc-item-actions">
-        {item.status === "proposed" && !editing && (
-          <button className="button small" onClick={() => setEditing(true)} disabled={saving}>
-            Edit
-          </button>
+        {item.status === "proposed" && !editing && canReview && (
+          <>
+            <button
+              className="button primary small"
+              onClick={() => void run(() => docs.acceptTrackableItem(item.id), "Could not add the item.")}
+              disabled={saving}
+              aria-label={`Add ${item.title}`}
+            >
+              <CheckCircle2 size={14} aria-hidden /> {saving ? "Working…" : "Add"}
+            </button>
+            <button
+              className="button small"
+              onClick={() => void run(() => docs.declineTrackableItem(item.id), "Could not decline the item.")}
+              disabled={saving}
+              aria-label={`Decline ${item.title}`}
+            >
+              <XCircle size={14} aria-hidden /> Decline
+            </button>
+            <button className="button small" onClick={() => setEditing(true)} disabled={saving}>
+              Edit first
+            </button>
+          </>
         )}
         {editing && (
           <>
             <button className="button primary small" onClick={save} disabled={saving || !title.trim()}>
               {saving ? "Saving…" : "Save changes"}
             </button>
-            <button className="button small" onClick={() => { setEditing(false); setTitle(item.title); setDetail(item.detail); setDueDate(item.dueDate ?? ""); }} disabled={saving}>
+            <button className="button small" onClick={() => { setEditing(false); resetDraft(); }} disabled={saving}>
               Cancel
             </button>
           </>
         )}
-        {item.status === "proposed" && !editing && (
-          <button
-            className="button small"
-            onClick={activate}
-            disabled={!approved || saving}
-            title={approved ? "Activate this item" : "Available after the extraction is approved"}
-          >
-            {saving ? "Working…" : "Activate"}
-          </button>
-        )}
-        {item.status === "proposed" && !editing && (
-          <button className="button small" onClick={remove} disabled={saving}>
-            Remove
-          </button>
-        )}
-        {item.kind === "protocol_needs_delegation" && item.status === "activated" && (
-          <span className="doc-hint" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <CheckCircle2 size={14} color="#1a7f37" /> Training draft created — it is now in the delegation review queue.
+        {item.distribution && (
+          <span className="doc-hint doc-distribution" data-state={item.distribution.state}>
+            {item.distribution.state === "already_on_chart" || item.distribution.state === "pending_phase" ? (
+              <ShieldAlert size={14} aria-hidden />
+            ) : item.distribution.state === "declined" || item.distribution.state === "removed_after_placing" ? (
+              <XCircle size={14} aria-hidden />
+            ) : (
+              <CheckCircle2 size={14} aria-hidden />
+            )}{" "}
+            {item.distribution.label}
           </span>
         )}
-        {item.status === "activated" && ACTIVATED_HANDOFF_COPY[item.kind] && (
-          <span className="doc-hint" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <CheckCircle2 size={14} color="#1a7f37" /> {ACTIVATED_HANDOFF_COPY[item.kind]}
-          </span>
+        {placed && canReview && (
+          <button className="button small" onClick={() => void undoPlacement()} disabled={saving}>
+            Remove placement
+          </button>
         )}
       </div>
-      {!approved && item.status === "proposed" && (
-        <p className="doc-hint" style={{ marginTop: 8 }}>
-          Activation unlocks after the extraction is approved. Nothing is tracked or visible to staff before then.
-        </p>
-      )}
     </div>
   );
 }
 
-/** Where an activated item landed, shown on its card. */
-const ACTIVATED_HANDOFF_COPY: Partial<Record<TrackableItemKind, string>> = {
-  physician_order:
-    "Added to the Individual's physician orders. Equipment also joins the monthly equipment checks.",
-  diet_order: "Added to the physician orders and the profile's diet field.",
-  isp_goal: "Saved as a draft ISP program. Finish and approve it in ISP setup.",
-  // Confirmation only: these are not copied onto the chart automatically.
-  diagnosis: "Confirmed from the plan. Not copied to the chart — update the profile's diagnosis yourself.",
-  allergy: "Confirmed from the plan. Not copied to the chart — add it to the Individual's allergies yourself.",
-  medication: "Confirmed from the plan. Not copied to the chart — enter it through medication orders yourself.",
-  provider: "Confirmed from the plan. Not copied to the chart — add it to the profile's provider contacts yourself.",
-  behavior_support: "Confirmed from the plan. Not copied to the chart — update the profile's behavior supports yourself.",
-};
+function cleanFields(fields: Record<string, unknown>, specs: FieldSpec[]): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...fields };
+  for (const spec of specs) {
+    const value = fields[spec.key];
+    if (spec.type === "lines") {
+      out[spec.key] = fieldText(value)
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean);
+    } else if (spec.type === "select") {
+      if (typeof value !== "string" || !value) delete out[spec.key];
+    } else if (spec.type === "checkbox") {
+      if (typeof value !== "boolean") delete out[spec.key];
+    } else if (typeof value === "string") {
+      out[spec.key] = value.trim();
+    }
+  }
+  return out;
+}
+
+function ItemField({
+  spec,
+  value,
+  onChange,
+}: {
+  spec: FieldSpec;
+  value: unknown;
+  onChange: (value: unknown) => void;
+}) {
+  if (spec.type === "checkbox") {
+    return (
+      <label className="doc-check">
+        <input type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} />
+        {spec.label}
+      </label>
+    );
+  }
+  if (spec.type === "select") {
+    return (
+      <label>
+        {spec.label}
+        <select value={typeof value === "string" ? value : ""} onChange={(e) => onChange(e.target.value)}>
+          {spec.options.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+  if (spec.type === "text") {
+    return (
+      <label>
+        {spec.label}
+        <input value={fieldText(value)} onChange={(e) => onChange(e.target.value)} />
+      </label>
+    );
+  }
+  return (
+    <label>
+      {spec.label}
+      <textarea
+        value={fieldText(value)}
+        onChange={(e) => onChange(e.target.value)}
+        rows={spec.type === "lines" ? 4 : 3}
+      />
+    </label>
+  );
+}
+
+function ItemFieldSummary({ specs, fields }: { specs: FieldSpec[]; fields: Record<string, unknown> }) {
+  const rows = specs.flatMap((spec) => {
+    const value = fields[spec.key];
+    if (spec.type === "select") {
+      const option = spec.options.find((o) => o.value === value && o.value);
+      return option ? [{ label: spec.label, text: option.label }] : [];
+    }
+    if (spec.type === "checkbox") {
+      return typeof value === "boolean" ? [{ label: spec.label, text: value ? "Yes" : "No" }] : [];
+    }
+    const text = fieldText(value).split("\n").filter(Boolean).join("; ");
+    return text ? [{ label: spec.label, text }] : [];
+  });
+  if (rows.length === 0) return null;
+  return (
+    <ul className="doc-field-summary">
+      {rows.map((row) => (
+        <li key={row.label}>
+          <strong>{row.label}:</strong> {row.text}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 /* ------------------------------------------------------------------ */
 /* Page                                                                */
@@ -332,6 +547,7 @@ export default function ExtractionReviewPage({
   const [rejecting, setRejecting] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
   const [acting, setActing] = useState(false);
+  const [configVersion, setConfigVersion] = useState(0);
   // Add-new item form
   const [adding, setAdding] = useState(false);
   const [newKind, setNewKind] = useState<TrackableItemKind>("review_task");
@@ -400,12 +616,12 @@ export default function ExtractionReviewPage({
     return () => clearInterval(timer);
   }, [extractionPending, uploadId, loadExtraction]);
 
-  if (!canReviewDocuments(session)) {
+  if (!canReviewDocuments(session) && !(session && canConfigureIspData(session))) {
     return (
       <>
         <PageHeading title="Review extractions" />
         <section className="panel">
-          <Empty title="No access" text="Extraction review is limited to administrators, program managers, and nurses." />
+          <Empty title="No access" text="Reviewing PCSP proposals needs the review permission. Program managers hold it by default; an administrator can grant it to anyone in Manage access." />
         </section>
       </>
     );
@@ -451,11 +667,39 @@ export default function ExtractionReviewPage({
     setExtraction((ex) =>
       ex ? { ...ex, items: ex.items.map((i) => (i.id === updated.id ? updated : i)) } : ex,
     );
+    // An Add / undo changes the draft ISP data — step 2 reloads.
+    setConfigVersion((v) => v + 1);
   }
 
   const visibleItems = (extraction?.items ?? []).filter((i) => i.status !== "dismissed");
   const removedCount = (extraction?.items ?? []).filter((i) => i.status === "dismissed").length;
-  const approved = extraction?.status === "approved";
+  // Per-section review (Stage 2: accept / reject per item OR per section).
+  const itemSections = (Object.keys(TRACKABLE_ITEM_KIND_LABELS) as TrackableItemKind[])
+    .map((kind) => {
+      const items = visibleItems.filter((i) => i.kind === kind);
+      return { kind, items, pending: items.filter((i) => i.status === "proposed") };
+    })
+    .filter((section) => section.items.length > 0);
+  const addedCount = visibleItems.filter((i) => i.status === "activated").length;
+
+  async function bulk(items: TrackableItem[], action: "add" | "decline") {
+    setActing(true);
+    setError("");
+    try {
+      for (const item of items) {
+        const updated =
+          action === "add"
+            ? await docs.acceptTrackableItem(item.id)
+            : await docs.declineTrackableItem(item.id);
+        handleItemChanged(updated);
+      }
+      setConfigVersion((v) => v + 1);
+    } catch (err) {
+      setError((err as Error).message ?? "Could not finish that section.");
+    } finally {
+      setActing(false);
+    }
+  }
 
   return (
     <>
@@ -537,7 +781,7 @@ export default function ExtractionReviewPage({
               <div className="doc-notice" style={{ marginTop: 12 }}>
                 <ShieldAlert size={18} />
                 <span>
-                  <strong>Nothing is tracked or visible to staff yet.</strong> Proposed items below become real only after you approve this extraction — and each item still needs individual activation.
+                  <strong>Nothing is placed or visible to staff yet.</strong> Each proposed item is placed only when you tap Add. Staff see ISP data only after it is published and they acknowledge it.
                 </span>
               </div>
             )}
@@ -604,22 +848,49 @@ export default function ExtractionReviewPage({
             {/* Right: proposed trackable items */}
             <section className="panel" aria-label="Proposed trackable items">
               <div className="panel-heading">
-                <h2>Proposed trackable items</h2>
-                <p>Edit, add, or remove. Items activate individually after approval.</p>
+                <h2>Step 1 · Review proposals</h2>
+                <p>Tap Add or Decline on each item. Added items go to their place automatically.</p>
               </div>
               {visibleItems.length === 0 && (
                 <p className="doc-hint">No proposed items.</p>
               )}
-              {visibleItems.map((item) => (
-                <TrackableItemCard
-                  key={item.id}
-                  item={item}
-                  approved={approved}
-                  onChanged={handleItemChanged}
-                />
+              {itemSections.map((section) => (
+                <div key={section.kind} className="doc-item-section">
+                  <div className="doc-item-section-head">
+                    <h3>
+                      {trackableItemKindLabel(section.kind)} ({section.items.length})
+                    </h3>
+                    {section.pending.length > 1 && canReviewDocuments(session) && (
+                      <div className="doc-item-actions">
+                        <button
+                          className="button small"
+                          disabled={acting}
+                          onClick={() => void bulk(section.pending, "add")}
+                        >
+                          Add all {section.pending.length}
+                        </button>
+                        <button
+                          className="button small"
+                          disabled={acting}
+                          onClick={() => void bulk(section.pending, "decline")}
+                        >
+                          Decline all
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {section.items.map((item) => (
+                    <TrackableItemCard
+                      key={item.id}
+                      item={item}
+                      canReview={canReviewDocuments(session)}
+                      onChanged={handleItemChanged}
+                    />
+                  ))}
+                </div>
               ))}
               {removedCount > 0 && (
-                <p className="doc-hint">{removedCount} item{removedCount === 1 ? "" : "s"} removed.</p>
+                <p className="doc-hint">{removedCount} item{removedCount === 1 ? "" : "s"} declined.</p>
               )}
               {!adding ? (
                 <button className="button small" onClick={() => setAdding(true)} disabled={!canReviewDocuments(session)}>
@@ -655,7 +926,7 @@ export default function ExtractionReviewPage({
             <section className="panel" style={{ marginTop: 16 }}>
               <div className="panel-heading">
                 <h2>Review decision</h2>
-                <p>Approval makes items eligible for activation — staff still see nothing until each item is activated.</p>
+                <p>Approve marks this document reviewed. Items are placed one by one with Add — approving places nothing by itself.</p>
               </div>
               {!rejecting ? (
                 <div className="doc-item-actions">
@@ -688,6 +959,12 @@ export default function ExtractionReviewPage({
                 </div>
               )}
             </section>
+          )}
+          {extraction.documentType === "pcsp" && (addedCount > 0 || canConfigureIspData(session!)) && (
+            <IspConfigurationWorkspace
+              uploadId={extraction.uploadId}
+              version={configVersion}
+            />
           )}
           <ComplyrerRecordMark documentId={extraction.uploadId} generatedAt={extraction.createdAt} />
         </>

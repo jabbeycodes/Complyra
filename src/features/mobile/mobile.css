@@ -2471,3 +2471,28 @@ button.msh-site-chip:active,
 }
 
 
+
+/* ISP workflow P1 — acknowledge the plan before data entry (phone). */
+.msh-ack {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--white);
+  padding: 14px 16px;
+  margin: 0 0 14px;
+}
+.msh-ack-status {
+  margin: 0 0 8px;
+  font-weight: 600;
+  color: var(--clay);
+}
+.msh-ack-tasks {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  font-size: 14.5px;
+  line-height: 1.45;
+}
+.msh-error {
+  color: var(--red);
+  font-size: 14px;
+  margin: 0 0 10px;
+}

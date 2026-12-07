@@ -170,8 +170,8 @@ export type TrackableItemStatus = "proposed" | "activated" | "dismissed";
 
 export const TRACKABLE_ITEM_STATUS_LABELS: Record<TrackableItemStatus, string> = {
   proposed: "Proposed",
-  activated: "Activated",
-  dismissed: "Removed",
+  activated: "Added",
+  dismissed: "Declined",
 };
 
 export interface TrackableItem {
@@ -187,6 +187,13 @@ export interface TrackableItem {
   confidence?: number | null;
   status: TrackableItemStatus;
   delegationAssignmentId?: string | null;
+  /**
+   * ISP workflow P1: the backend's structured detail, so the review card can
+   * edit wording, frequency, times, scoring scale and dates field by field.
+   */
+  fields?: Record<string, unknown>;
+  /** ISP workflow P1: where an added item went (null while still proposed). */
+  distribution?: DistributionStatus | null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -486,6 +493,20 @@ export interface DocumentsLibraryApi {
     input: AddTrackableItemInput,
   ): Promise<TrackableItem>;
   activateTrackableItem(itemId: string): Promise<TrackableItem>;
+  /**
+   * ISP workflow P1 — the one-tap "Add": confirm the item and let the system
+   * distribute it (care team, draft order, draft ISP data, …).
+   */
+  acceptTrackableItem(itemId: string): Promise<TrackableItem>;
+  /** The one-tap "Decline": nothing is placed. */
+  declineTrackableItem(itemId: string): Promise<TrackableItem>;
+  /** Undo what an added item placed (provider, DRAFT order, draft tasks). */
+  removePlacedRecord(itemId: string): Promise<TrackableItem>;
+  /** Field-by-field edit before Add (Stage 2 — editable proposals). */
+  updateTrackableItemFields(
+    itemId: string,
+    patch: { title: string; fields: Record<string, unknown>; dueDate: string | null },
+  ): Promise<TrackableItem>;
   approveExtraction(uploadId: string): Promise<PcspExtraction>;
   rejectUpload(uploadId: string, reason: string): Promise<void>;
   getAiSettings(): Promise<AiSettings>;
@@ -504,6 +525,7 @@ export interface DocumentsLibraryApi {
 /* ------------------------------------------------------------------ */
 
 import type { ComplyraApi } from "../../data/localApi";
+import { distributionStatus, type DistributionStatus } from "../../data/ispConfiguration";
 import type {
   DocumentStatus,
   DocumentUpload as BackendDocumentUpload,
@@ -844,6 +866,8 @@ function mapTrackableItem(
     confidence: item.confidence ?? null,
     status: mapItemStatus(item.status),
     delegationAssignmentId: null,
+    fields: { ...(item.detail ?? {}) },
+    distribution: distributionStatus(item),
   };
 }
 
@@ -960,6 +984,18 @@ export function getDocumentsApi(
     return mapExtraction(upload, payload.extraction, items, opts);
   }
 
+  /** Keep the cached upload/individual context, refresh the title. */
+  function remember(itemId: string, title: string): ItemContext {
+    const cached = itemContext.get(itemId);
+    const ctx: ItemContext = {
+      uploadId: cached?.uploadId ?? "",
+      individualId: cached?.individualId ?? "",
+      title,
+    };
+    itemContext.set(itemId, ctx);
+    return ctx;
+  }
+
   const docs: DocumentsLibraryApi = {
     async uploadDocument(
       input: UploadDocumentInput,
@@ -1074,6 +1110,30 @@ export function getDocumentsApi(
       };
       itemContext.set(itemId, ctx);
       return mapTrackableItem(activated, ctx);
+    },
+
+    async acceptTrackableItem(itemId: string): Promise<TrackableItem> {
+      const added = await api.acceptTrackableItem(itemId);
+      return mapTrackableItem(added, remember(itemId, added.title));
+    },
+
+    async declineTrackableItem(itemId: string): Promise<TrackableItem> {
+      const declined = await api.removeTrackableItem(itemId);
+      return mapTrackableItem(declined, remember(itemId, declined.title));
+    },
+
+    async removePlacedRecord(itemId: string): Promise<TrackableItem> {
+      const undone = await api.removePlacedRecord(itemId);
+      return mapTrackableItem(undone, remember(itemId, undone.title));
+    },
+
+    async updateTrackableItemFields(itemId, patch): Promise<TrackableItem> {
+      const updated = await api.updateTrackableItem(itemId, {
+        title: patch.title,
+        detail: patch.fields,
+        dueDate: patch.dueDate,
+      });
+      return mapTrackableItem(updated, remember(itemId, updated.title));
     },
 
     async approveExtraction(uploadId: string): Promise<PcspExtraction> {

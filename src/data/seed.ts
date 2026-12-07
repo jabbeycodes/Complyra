@@ -214,6 +214,11 @@ export interface LocalDatabase {
   ispProgramTasks: import("./shiftNotes").IspProgramTask[];
   shiftNotes: import("./shiftNotes").ShiftNote[];
   shiftNoteScores: import("./shiftNotes").ShiftNoteTaskScore[];
+  // ISP WORKFLOW P1: staff acknowledgements of a published ISP Data
+  // configuration, and per-person grants of the pipeline permissions
+  // (mirrors hr_staff_permission_grants). Optional so older saves load.
+  ispAcknowledgements?: import("./ispConfiguration").IspAcknowledgement[];
+  staffPermissionGrants?: import("./ispConfiguration").StaffPermissionGrant[];
   // MENU RECORDS: per-Individual food entries. Optional so workspaces saved
   // before menu records existed still load (the API defaults it to []).
   menuEntries?: import("./menuRecords").MenuEntry[];

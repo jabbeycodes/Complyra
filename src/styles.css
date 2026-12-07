@@ -9698,3 +9698,229 @@ button.qa-row:hover {
 .readiness-cell { min-width: 160px; max-width: 320px; }
 .readiness-flag p { margin: 0 0 4px; }
 .msh-readiness { display: block; font-weight: 600; }
+
+/* ------------------------------------------------------------------ */
+/* ISP workflow P1 — PCSP review sections, distribution status,        */
+/* configuration workspace, readiness, acknowledgement. Data-critical:  */
+/* solid Paper surfaces, no glass. Targets ≥48px; status = icon + text. */
+/* ------------------------------------------------------------------ */
+.doc-item-section {
+  margin-bottom: 8px;
+}
+.doc-item-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px var(--panel-inline);
+}
+.doc-item-section-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.doc-item-actions .button.small,
+.isp-config .button {
+  min-height: 48px;
+}
+.doc-distribution {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--moss);
+}
+.doc-distribution[data-state="already_on_chart"],
+.doc-distribution[data-state="pending_phase"] {
+  color: var(--clay);
+}
+.doc-distribution[data-state="declined"],
+.doc-distribution[data-state="removed_after_placing"] {
+  color: var(--muted);
+}
+.doc-field-summary {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.doc-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+}
+.isp-config {
+  background: var(--white);
+}
+.isp-config-pad {
+  margin-left: var(--panel-inline);
+  margin-right: var(--panel-inline);
+}
+.isp-config-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px var(--panel-inline);
+  color: var(--moss);
+}
+.isp-config-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.isp-config-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.isp-config-state[data-state="draft"] {
+  color: var(--clay);
+}
+.isp-config-state[data-state="published"] {
+  color: var(--moss);
+}
+.isp-config-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.isp-config-meta label,
+.isp-config-task-grid label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.isp-config-meta input,
+.isp-config-task-grid input,
+.isp-config-task-grid select,
+.isp-config-task-grid textarea {
+  min-height: 48px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font: inherit;
+  font-weight: 400;
+  background: var(--white);
+}
+.isp-config-section {
+  margin: 0 var(--panel-inline) 16px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.isp-config-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.isp-config-section-head h4 {
+  margin: 0;
+  font-size: 14px;
+}
+.isp-config-task {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin: 10px 0 0;
+  background: var(--white);
+}
+.isp-config-task-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+.isp-config-span {
+  grid-column: 1 / -1;
+}
+.isp-config-later {
+  margin-top: 16px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.isp-config-later-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 0;
+  color: var(--muted);
+}
+.isp-readiness {
+  margin: 16px var(--panel-inline) 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: var(--white);
+}
+.isp-readiness h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.isp-readiness-summary {
+  margin: 0 0 8px;
+  font-weight: 600;
+}
+.isp-readiness-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.isp-readiness-list li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 40px;
+}
+.isp-readiness-list li[data-state="acknowledged"] {
+  color: var(--moss);
+}
+.isp-readiness-list li[data-state="pending"] {
+  color: var(--clay);
+}
+.isp-readiness-name {
+  font-weight: 600;
+  color: var(--text);
+}
+.isp-ack-panel {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin: 10px 0;
+  background: var(--white);
+}
+.isp-ack-status {
+  margin: 0 0 6px;
+  font-weight: 600;
+  color: var(--clay);
+}
+.isp-ack-tasks {
+  margin: 6px 0 10px;
+  padding-left: 18px;
+}
+.pipeline-grants-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.pipeline-grant {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-height: 48px;
+}
+.pipeline-grant input {
+  width: 22px;
+  height: 22px;
+  margin-top: 2px;
+}
+.pipeline-grant .cell-sub {
+  display: block;
+}

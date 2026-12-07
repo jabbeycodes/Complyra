@@ -1,0 +1,121 @@
+/**
+ * ISP workflow P1 — per-person grants of the PCSP pipeline permissions,
+ * inside Manage access (Joshua, 2026-12-07: "permissions are GRANTABLE,
+ * never role-locked"). An administrator can give ANY staff member — HM,
+ * nurse, even a DSP — upload / review / configure, whatever their role.
+ * The role default still applies on top (a PM holds all three by default).
+ * Each grant and revoke is logged with actor + time by the backend; the
+ * database honors the grants in private.has_permission().
+ */
+import { useCallback, useEffect, useState } from "react";
+import { CheckCircle2, Circle } from "lucide-react";
+import { useData } from "../../data/DataProvider";
+import {
+  PIPELINE_GRANTABLE_KEYS,
+  PIPELINE_GRANT_LABELS,
+  type PipelineGrantableKey,
+  type StaffPermissionGrant,
+} from "../../data/ispConfiguration";
+import { ROLE_TEMPLATES } from "../../data/permissions";
+
+export default function PipelineGrantsControl({
+  userId,
+  name,
+  roleKey,
+  onChanged,
+}: {
+  userId: string;
+  name: string;
+  roleKey: string;
+  onChanged: (message: string) => void;
+}) {
+  const { api } = useData();
+  const [grants, setGrants] = useState<StaffPermissionGrant[] | null>(null);
+  const [busyKey, setBusyKey] = useState<PipelineGrantableKey | null>(null);
+  const [error, setError] = useState("");
+  const rolePermissions = ROLE_TEMPLATES.find((t) => t.key === roleKey)?.permissions;
+
+  const load = useCallback(async () => {
+    try {
+      setGrants(await api.listPipelinePermissionGrants());
+    } catch (err) {
+      setError((err as Error).message ?? "Could not load access grants.");
+    }
+  }, [api]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const active = (key: PipelineGrantableKey) =>
+    (grants ?? []).find((g) => g.staffId === userId && g.permissionKey === key && g.revokedAt === null);
+
+  async function toggle(key: PipelineGrantableKey, granted: boolean) {
+    setBusyKey(key);
+    setError("");
+    try {
+      await api.setPipelinePermissionGrant(userId, key, granted);
+      await load();
+      onChanged(
+        granted
+          ? `${name} can now: ${PIPELINE_GRANT_LABELS[key].title}.`
+          : `${name} no longer has: ${PIPELINE_GRANT_LABELS[key].title}.`,
+      );
+    } catch (err) {
+      setError((err as Error).message ?? "Could not change access.");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  return (
+    <div className="pipeline-grants">
+      {error && (
+        <p className="cell-sub" role="alert">
+          {error}
+        </p>
+      )}
+      <ul className="pipeline-grants-list">
+        {PIPELINE_GRANTABLE_KEYS.map((key) => {
+          const grant = active(key);
+          const byRole = Boolean(rolePermissions?.[key]);
+          const on = Boolean(grant) || byRole;
+          return (
+            <li key={key}>
+              <label className="pipeline-grant">
+                <input
+                  type="checkbox"
+                  checked={on}
+                  disabled={byRole || busyKey !== null || grants === null}
+                  onChange={(e) => void toggle(key, e.target.checked)}
+                  aria-describedby={`grant-help-${key}`}
+                />
+                <span>
+                  <strong>{PIPELINE_GRANT_LABELS[key].title}</strong>
+                  <span className="cell-sub" id={`grant-help-${key}`}>
+                    {PIPELINE_GRANT_LABELS[key].help}{" "}
+                    {byRole ? (
+                      <>
+                        <CheckCircle2 size={12} aria-hidden /> Included with this role.
+                      </>
+                    ) : grant ? (
+                      <>
+                        <CheckCircle2 size={12} aria-hidden /> Granted
+                        {grant.grantedByName ? ` by ${grant.grantedByName}` : ""} on{" "}
+                        {grant.grantedAt.slice(0, 10)}.
+                      </>
+                    ) : (
+                      <>
+                        <Circle size={12} aria-hidden /> Not granted.
+                      </>
+                    )}
+                  </span>
+                </span>
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
