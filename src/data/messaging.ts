@@ -133,6 +133,13 @@ export function validateThreadSubject(subject: string | undefined | null): strin
   return text;
 }
 
+/**
+ * What a person sees when starting a conversation fails for any reason the
+ * form could not have prevented. Database / network detail is logged, never
+ * shown (T2: a raw RLS error reached users).
+ */
+export const CONVERSATION_START_FAILED = "Couldn't start that conversation. Please try again.";
+
 /** Recipients for a new thread: at least one other person, no dupes, never self. */
 export function validateRecipientIds(
   recipientUserIds: string[],
