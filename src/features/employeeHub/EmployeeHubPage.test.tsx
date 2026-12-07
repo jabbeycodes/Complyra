@@ -654,6 +654,9 @@ function makeStubStore(): HrStore {
     returnBinderDocument: async () => {
       throw new Error("not used in this test");
     },
+    setBinderDocumentObtainedOn: async () => {
+      throw new Error("not used in this test");
+    },
     getBinderDocumentFileUrl: async () => null,
     getBinderDocumentFile: async () => null,
     getEmergencyContact: async () => null,
