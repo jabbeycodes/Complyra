@@ -140,6 +140,11 @@ export type TrackableItemKind =
   | "deadline"
   | "isp_goal"
   | "diet_order"
+  | "diagnosis"
+  | "allergy"
+  | "medication"
+  | "provider"
+  | "behavior_support"
   | "review_task";
 
 export const TRACKABLE_ITEM_KIND_LABELS: Record<TrackableItemKind, string> = {
@@ -147,6 +152,11 @@ export const TRACKABLE_ITEM_KIND_LABELS: Record<TrackableItemKind, string> = {
   physician_order: "Physician order",
   isp_goal: "ISP goal",
   diet_order: "Diet order",
+  diagnosis: "Diagnosis",
+  allergy: "Allergy",
+  medication: "Medication",
+  provider: "Provider",
+  behavior_support: "Behavior support",
   training_requirement: "Training requirement",
   deadline: "Deadline",
   review_task: "Review task",
@@ -248,6 +258,10 @@ export interface ExtractedStructuredData {
   annualReviewDate: ExtractedField<string | null>;
   outcomes: ExtractionListItem[];
   protocols: ExtractionListItem[];
+  diagnoses: ExtractionListItem[];
+  allergies: ExtractionListItem[];
+  medications: ExtractionListItem[];
+  providers: ExtractionListItem[];
   dietary: ExtractionListItem[];
   behavioralSupports: ExtractionListItem[];
   trainingRequirements: ExtractionListItem[];
@@ -318,6 +332,10 @@ export interface ExtractionListSection {
   key:
     | "outcomes"
     | "protocols"
+    | "diagnoses"
+    | "allergies"
+    | "medications"
+    | "providers"
     | "dietary"
     | "behavioralSupports"
     | "trainingRequirements"
@@ -336,6 +354,10 @@ export function extractionListSections(
     ];
   }
   return [
+    { title: "Diagnoses", key: "diagnoses", emptyText: "No diagnoses extracted." },
+    { title: "Allergies", key: "allergies", emptyText: "No allergies extracted." },
+    { title: "Medications", key: "medications", emptyText: "No medications extracted." },
+    { title: "Providers", key: "providers", emptyText: "No providers extracted." },
     { title: "Outcomes & goals", key: "outcomes", emptyText: "No outcomes extracted." },
     { title: "Protocols", key: "protocols", emptyText: "No protocols extracted." },
     { title: "Dietary", key: "dietary", emptyText: "No dietary items extracted." },
@@ -489,6 +511,7 @@ import type {
   TrackableItemType,
   TrackableItemStatus as BackendItemStatus,
   PcspExtraction as BackendPcspExtraction,
+  PcspBehavioralSupport,
   AnnualPhysicianOrderExtraction,
 } from "../../data/documents";
 import type {
@@ -534,6 +557,12 @@ function mapItemTypeToKind(itemType: TrackableItemType): TrackableItemKind {
       return "isp_goal";
     case "diet_order":
       return "diet_order";
+    case "diagnosis":
+    case "allergy":
+    case "medication":
+    case "provider":
+    case "behavior_support":
+      return itemType;
     case "missing_signature":
     case "other":
       return "review_task";
@@ -554,6 +583,12 @@ function mapKindToItemType(kind: TrackableItemKind): TrackableItemType {
       return "isp_goal";
     case "diet_order":
       return "diet_order";
+    case "diagnosis":
+    case "allergy":
+    case "medication":
+    case "provider":
+    case "behavior_support":
+      return kind;
     case "review_task":
       return "other";
   }
@@ -628,6 +663,10 @@ function mapStructuredData(
       annualReviewDate: extractedField(apo.expiry_date ?? null, null),
       outcomes: [],
       protocols: [],
+      diagnoses: [],
+      allergies: [],
+      medications: [],
+      providers: [],
       dietary: [],
       behavioralSupports: [],
       trainingRequirements: [],
@@ -687,14 +726,38 @@ function mapStructuredData(
           },
         ]
       : [],
-    behavioralSupports: pcsp.behavioral_supports?.description?.trim()
-      ? [
-          {
-            title: pcsp.behavioral_supports.description.trim(),
-            confidence: pcsp.behavioral_supports.confidence ?? null,
-          },
-        ]
-      : [],
+    diagnoses: (pcsp.diagnoses ?? [])
+      .filter((d) => d?.name?.trim())
+      .map((d) => ({
+        title: d.name!.trim(),
+        detail: d.icd_code?.trim() || undefined,
+        confidence: d.confidence ?? null,
+      })),
+    allergies: (pcsp.allergies ?? [])
+      .filter((a) => a?.allergen?.trim())
+      .map((a) => ({
+        title: a.allergen!.trim(),
+        detail: [a.reaction?.trim(), a.severity?.trim()].filter(Boolean).join(" — ") || undefined,
+        confidence: a.confidence ?? null,
+      })),
+    medications: (pcsp.medications ?? [])
+      .filter((m) => m?.name?.trim())
+      .map((m) => ({
+        title: m.name!.trim(),
+        detail:
+          [m.dose?.trim(), m.route?.trim(), m.frequency?.trim(), m.purpose?.trim()]
+            .filter(Boolean)
+            .join(" · ") || undefined,
+        confidence: m.confidence ?? null,
+      })),
+    providers: (pcsp.providers ?? [])
+      .filter((p) => p?.name?.trim())
+      .map((p) => ({
+        title: p.name!.trim(),
+        detail: [p.role?.trim(), p.organization?.trim(), p.phone?.trim()].filter(Boolean).join(" · ") || undefined,
+        confidence: p.confidence ?? null,
+      })),
+    behavioralSupports: behavioralSupportList(pcsp.behavioral_supports),
     trainingRequirements: (pcsp.staff_training_requirements ?? []).map((t) => ({
       title: t.topic?.trim() || "Training requirement",
       detail: t.due_date?.trim() ? `Due ${t.due_date.trim()}` : undefined,
@@ -714,6 +777,31 @@ function mapStructuredData(
   };
 }
 
+/** Behavioral supports: one entry per support (current schema) or the single
+ *  `{ description }` object older extractions recorded. */
+function behavioralSupportList(
+  value: BackendPcspExtraction["behavioral_supports"],
+): ExtractionListItem[] {
+  // The older `{ description }` object is a PcspBehavioralSupport without
+  // behavior/strategies.
+  const list: PcspBehavioralSupport[] = Array.isArray(value) ? value : value ? [value] : [];
+  return list.flatMap((b) => {
+    if (!b) return [];
+    const behavior = b.behavior?.trim();
+    const description = b.description?.trim();
+    const strategies = (b.strategies ?? []).filter(Boolean).join("; ");
+    const title = behavior || description;
+    if (!title) return [];
+    return [
+      {
+        title,
+        detail: [behavior ? description : undefined, strategies].filter(Boolean).join(" — ") || undefined,
+        confidence: b.confidence ?? null,
+      },
+    ];
+  });
+}
+
 function emptyStructured(name: string): ExtractedStructuredData {
   return {
     individualName: extractedField(name, null),
@@ -722,6 +810,10 @@ function emptyStructured(name: string): ExtractedStructuredData {
     annualReviewDate: extractedField<string | null>(null, null),
     outcomes: [],
     protocols: [],
+    diagnoses: [],
+    allergies: [],
+    medications: [],
+    providers: [],
     dietary: [],
     behavioralSupports: [],
     trainingRequirements: [],
