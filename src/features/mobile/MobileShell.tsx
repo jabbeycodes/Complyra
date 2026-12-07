@@ -74,6 +74,7 @@ import MobileIsp from "./MobileIsp";
 import MobilePeopleList from "./MobilePeopleList";
 import "./mobile.css";
 import HouseManagerHome from "../roleHome/HouseManagerHome";
+import NurseHome from "../roleHome/NurseHome";
 import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 
 export type ShellView =
@@ -686,6 +687,14 @@ export default function MobileShell({
                 onNavigate={(page) => nav.openPage(page)}
                 onOpenHouses={(houses) => houses[0] && nav.openSite(houses[0].id)}
                 onOpenEventReports={() => nav.openSite(scopedSite.id)}
+              />
+            )}
+            {scopedSite && (
+              <NurseHome
+                sites={[scopedSite]}
+                onNavigate={(page) => nav.openPage(page)}
+                onOpenHouses={(houses) => houses[0] && nav.openSite(houses[0].id)}
+                onOpenPerson={(name) => nav.openPersonChart(name)}
               />
             )}
 

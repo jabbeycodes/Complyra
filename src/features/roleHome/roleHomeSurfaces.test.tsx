@@ -70,12 +70,24 @@ function workspaceFixture(): WorkspaceView {
     completedAt: null,
     deletedAt: null,
   });
+  const renewal = (individualId: string, kind: string, status: string, nextDueOn: string) => ({
+    id: `${individualId}-${kind}`,
+    individualId,
+    kind,
+    title: kind,
+    nextDueOn,
+    status,
+  });
   const stack = (individualId: string, name: string, startsOn: string) => ({
     individualId,
     individualName: name,
     required: [],
     checked: [],
-    renewals: [],
+    // In scope: one overdue physical. Out of scope: overdue everything.
+    renewals:
+      individualId === "ind-a"
+        ? [renewal(individualId, "annual_physical", "overdue", "2026-01-15"), renewal(individualId, "dental", "current", "2099-01-01")]
+        : [renewal(individualId, "annual_physical", "overdue", "2025-01-01"), renewal(individualId, "dental", "overdue", "2025-01-01"), renewal(individualId, "vision", "overdue", "2025-01-01")],
     appointments: [appointment(`${individualId}-appt`, startsOn)],
   });
   return {
@@ -141,6 +153,14 @@ function apiFixture(): ComplyraApi {
       summary: "",
     }),
     listWeeklyChecklists: async () => [],
+    listMedicationOrderWorklist: async () => [
+      { individualId: "ind-a", status: "draft", endReviewDate: null },
+      { individualId: "ind-b", status: "draft", endReviewDate: null },
+      { individualId: "ind-b", status: "draft", endReviewDate: null },
+    ],
+    getMedDoseMarks: async (individualId) =>
+      individualId === "ind-a" ? [{ individualId, status: "given", late: false }] : [{ individualId, status: "missed" }],
+    listHealthTrackEntries: async () => [],
     getConsents: async () => ({ types: [], individuals: [], records: [] }),
     listAgencyGerReports: async () => [
       { id: "g1", siteId: "site-mine", individualId: "ind-a", status: "submitted", resolutionStatus: "open", resolutionDueOn: null, linkedIndividualIds: [] },
@@ -292,6 +312,39 @@ describe("role homes on the real Overview", () => {
       assert.equal(Boolean(roleHome(container)), expected, `${roleKey}: House Manager home ${expected ? "shown" : "absent"}`);
       await cleanup();
     }
+  });
+
+  it("renders the Nurse home for nurses only", async () => {
+    const nurseHome = (container: HTMLElement) =>
+      container.querySelector('section[aria-label="My clinical work"]');
+    for (const [roleKey, siteId, expected] of [
+      ["nurse", "site-mine", true],
+      ["house_manager", "site-mine", false],
+      ["administrator", null, false],
+      ["program_manager", null, false],
+    ] as const) {
+      const { container, cleanup } = await renderOverview(
+        session(roleKey, siteId),
+        roleKey === "nurse" || roleKey === "house_manager" ? [SITES[0]] : SITES,
+      );
+      assert.equal(Boolean(nurseHome(container)), expected, `${roleKey}: Nurse home ${expected ? "shown" : "absent"}`);
+      await cleanup();
+    }
+  });
+
+  it("counts only the Individuals at the nurse's sites", async () => {
+    const { container, cleanup } = await renderOverview(session("nurse", "site-mine"), [SITES[0]]);
+    const physicals = tile(container, "Annual physicals");
+    assert.match(physicals, /Overdue: 1 \(100%\)/, "one in-scope Individual, overdue");
+    assert.match(physicals, /Individual one · due Jan 15, 2026/);
+    assert.doesNotMatch(physicals, /Individual two/);
+    assert.match(tile(container, "Dental exams"), /Current: 1 \(100%\)/);
+    assert.match(tile(container, "Vision exams"), /Nothing tracked here yet/, "no vision renewal in scope — not a passing score");
+    assert.match(tile(container, "Medication orders awaiting review"), /1 draft to review and activate/);
+    const mar = tile(container, "MAR today");
+    assert.match(mar, /Marked on time: 1/);
+    assert.match(mar, /Missed or unmarked: 2/, "two unmarked at the nurse's site; the other site's missed mark is not counted");
+    await cleanup();
   });
 
   it("counts only the manager's own houses", async () => {

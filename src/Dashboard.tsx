@@ -50,6 +50,7 @@ import PersonalComplianceOverviewCard, {
 } from "./features/personalCompliance/PersonalComplianceCard";
 import GerDashboardSections from "./features/ger/GerDashboardSections";
 import HouseManagerHome from "./features/roleHome/HouseManagerHome";
+import NurseHome from "./features/roleHome/NurseHome";
 import "./features/overview/dashboard.css";
 
 interface SiteCard {
@@ -256,6 +257,18 @@ export default function Dashboard({
           if (houses.length === 1) onSite(houses[0].name);
           onNavigate("Sites & programs");
         }}
+      />
+      {/* Nurse role home: medication work, clinical tracking and health
+          maintenance for the Individuals at the nurse's sites. Self-gates
+          to nurse. */}
+      <NurseHome
+        sites={focusedSites}
+        onNavigate={onNavigate}
+        onOpenHouses={(houses) => {
+          if (houses.length === 1) onSite(houses[0].name);
+          onNavigate("Sites & programs");
+        }}
+        onOpenPerson={onOpenPerson}
       />
       {agency.overdue > 0 && (
       <div className="readiness-banner">

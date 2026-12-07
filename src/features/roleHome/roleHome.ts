@@ -305,7 +305,8 @@ export function delegationTally(
 ): DelegationTally {
   const t: DelegationTally = { active: 0, pending: 0, expired: 0 };
   for (const stack of inScope(stacks, individualIds)) {
-    for (const view of [...stack.required, ...stack.checked]) {
+    // The Delegations page lists stack.required; read the same rows.
+    for (const view of stack.required) {
       if (view.item.kind !== "delegation") continue;
       const status = delegationStatusForObligation(view.item, { today, delegationsExpire });
       if (status === "active") t.active += 1;
