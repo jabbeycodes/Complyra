@@ -5155,6 +5155,22 @@ th {
   height: 128px;
   object-fit: cover;
   object-position: 50% 38%;
+  /* The artifact's backdrop is already --band-bg at its edges; this feathers
+   * whatever crop the box takes (the short phone band cuts through the
+   * binder and tablet, so the bottom uses a long eased fade, not a linear
+   * ramp, to dissolve them) so no image edge shows against the panel. */
+  -webkit-mask-image:
+    linear-gradient(to bottom, transparent, #000 22%, #000 44%, rgba(0, 0, 0, 0.8) 57%,
+      rgba(0, 0, 0, 0.55) 69%, rgba(0, 0, 0, 0.3) 80%, rgba(0, 0, 0, 0.12) 89%,
+      rgba(0, 0, 0, 0.03) 96%, transparent),
+    linear-gradient(to right, transparent, #000 7%, #000 93%, transparent);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(to bottom, transparent, #000 22%, #000 44%, rgba(0, 0, 0, 0.8) 57%,
+      rgba(0, 0, 0, 0.55) 69%, rgba(0, 0, 0, 0.3) 80%, rgba(0, 0, 0, 0.12) 89%,
+      rgba(0, 0, 0, 0.03) 96%, transparent),
+    linear-gradient(to right, transparent, #000 7%, #000 93%, transparent);
+  mask-composite: intersect;
 }
 .login-split .login-panel .complyrer-lockup {
   gap: 12px;
@@ -5477,6 +5493,13 @@ th {
   .login-split .login-panel-photo img {
     height: 248px;
     object-position: 50% 45%;
+    /* The tall box holds the whole light pool, so only a light edge guard. */
+    -webkit-mask-image:
+      linear-gradient(to bottom, transparent, #000 22%, #000 78%, transparent),
+      linear-gradient(to right, transparent, #000 7%, #000 93%, transparent);
+    mask-image:
+      linear-gradient(to bottom, transparent, #000 22%, #000 78%, transparent),
+      linear-gradient(to right, transparent, #000 7%, #000 93%, transparent);
   }
   .login-split .login-panel-lede {
     font-family: var(--font-display);
