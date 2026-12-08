@@ -1,3 +1,4 @@
+import TrainingTemplateSettings from "./features/training/TrainingTemplateSettings";
 import AgencyIdentitySettings from "./features/settings/AgencyIdentityFields";
 import PublicConsentSigning from "./features/consents/PublicConsentSigning";
 import { centralTodayIso } from "./data/menuRecords";
@@ -57,6 +58,7 @@ import {
   ServerCog,
   Smartphone,
   Trophy,
+  ChartColumn,
 } from "lucide-react";
 import Dashboard from "./Dashboard";
 import MobileShell, { type ShellView } from "./features/mobile/MobileShell";
@@ -99,6 +101,8 @@ import {
 } from "./data/copilot";
 import { siteFilterForCreatedRecord } from "./data/siteFilterReveal";
 import AuthEntry from "./auth/AuthEntry";
+import SetPasswordScreen from "./auth/SetPasswordScreen";
+import { canResetStaffPassword } from "./data/passwordRecovery";
 import { ComplyRerWordmark } from "./brand/ComplyrerBrand";
 import AgencyLogoStep from "./auth/AgencyLogoStep";
 import { logoStepSkipped, needsLogoStep, rememberLogoStepSkipped } from "./auth/logoStep";
@@ -147,6 +151,7 @@ import StaffCompliancePage from "./features/training/StaffCompliancePage";
 // LIFEPATH-P3-IMPORT (delegation forms)
 import DelegationsPage from "./features/delegations/DelegationsPage";
 const QaAuditsPage = lazy(() => import("./features/qa/QaAuditsPage"));
+const RoleDashboardPage = lazy(() => import("./features/dashboards/RoleDashboardPage"));
 // LIFEPATH-P4-IMPORT (certificates)
 import { Award } from "lucide-react";
 import CertificateManager from "./features/certificates/CertificateManager";
@@ -188,6 +193,7 @@ import { OPERATOR_NAV } from "./features/operator/operatorNav";
 import ResetPasswordControl from "./features/ResetPasswordControl";
 import RolesAccessPage from "./features/RolesAccessPage";
 import { useData } from "./data/DataProvider";
+import FamilyView from "./features/family/FamilyView";
 import { furthestReminderDay } from "./data/rules";
 import { useOperatingRules } from "./features/employeeHub/useOvertimeLines";
 import { individualsAtSite, packetsVisibleTo, personalQueue, requirementsVisibleTo, sitesVisibleTo, staffVisibleTo } from "./data/dashboard";
@@ -256,8 +262,35 @@ function WorkspaceStallCard({
   );
 }
 export default function App() {
+  const { session } = useData();
+  const [hash, setHash] = useState(() => window.location.hash);
+  useEffect(() => {
+    const sync = () => setHash(window.location.hash);
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
+  const signedInUserId = useRef<string | null>(null);
+  useEffect(() => {
+    const current = session?.userId ?? null;
+    if (signedInUserId.current && !current) {
+      const currentHash = window.location.hash;
+      if (currentHash && !currentHash.startsWith(KIOSK_HASH_PREFIX) &&
+          !currentHash.startsWith("#/set-password/")) {
+        window.history.replaceState(null, "", window.location.pathname + window.location.search);
+        setHash("");
+      }
+    }
+    signedInUserId.current = current;
+  }, [session?.userId]);
+  const token = /^#\/set-password\/([0-9a-f]{64})$/.exec(hash)?.[1];
+  if (token) return <SetPasswordScreen key={token} token={token} />;
+  return <WorkspaceApp key={session?.userId ?? "signed-out"} />;
+}
+
+function WorkspaceApp() {
   const {
     session,
+    viewer,
     workspace,
     loading,
     loadStalled,
@@ -320,6 +353,9 @@ export default function App() {
   // "Med count & supply" row opens the chart AT the medication board).
   const [chartSection, setChartSection] = useState<string | null>(null);
   const [detailSiteId, setDetailSiteId] = useState<string | null>(null);
+  // Where a house's Back button returns: the Overview or Dashboard when
+  // the house was entered from there, otherwise Sites & programs.
+  const [siteReturnPage, setSiteReturnPage] = useState<string | null>(null);
   // NAV-AUDIT: a chart/site address waiting for the workspace to load.
   const [pendingRoute, setPendingRoute] = useState<Route | null>(null);
   // Where a chart's Back button returns: the page (and site) it was opened from.
@@ -566,21 +602,6 @@ export default function App() {
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, [session, viewMode, narrowViewport]);
-  // Audit S7: on sign-out, forget the page. Otherwise the next person to sign
-  // in on a shared device opens on whatever the previous user had open.
-  // A link followed while signed out (e.g. from a notice) still works, because
-  // only a signed-in -> signed-out change clears it.
-  const signedInUserId = useRef<string | null>(null);
-  useEffect(() => {
-    const current = session?.userId ?? null;
-    if (signedInUserId.current && !current) {
-      setPage("Overview");
-      if (window.location.hash && !window.location.hash.startsWith(KIOSK_HASH_PREFIX)) {
-        window.history.replaceState(null, "", window.location.pathname + window.location.search);
-      }
-    }
-    signedInUserId.current = current;
-  }, [session?.userId]);
   // NAV-AUDIT (2026-12-01): the address bar is the source of truth for the
   // page. Back/Forward (popstate), pasted links and old label bookmarks all
   // resolve through parseRouteHash; a hash that is not a route (an in-page
@@ -717,6 +738,11 @@ export default function App() {
     }
     return <BrandLoader status="Loading workspace…" />;
   }
+  // PHASE 8: a family-access viewer gets the read-only family view and
+  // nothing else — no staff shell, no navigation, no write controls.
+  if (!session && viewer) {
+    return <FamilyView home={viewer} onSignOut={() => void signOut()} />;
+  }
   if (!session) {
     return <AuthEntry />;
   }
@@ -835,7 +861,7 @@ export default function App() {
   const canManageRoles = can(session, "roles.manage");
   const canCompleteWork = can(session, "requirements.complete");
   const canExportAudit = can(session, "audit.export");
-  const canResetPassword = can(session, "members.reset_password");
+  const canResetPassword = canResetStaffPassword(session.roleKey);
   // Wave 7N (batches 76/78): the sample-workspace reset is destructive
   // and workspace-level — administrator + local/demo mode only; hosted
   // mode and every other role do not render it (or its Settings section).
@@ -974,9 +1000,11 @@ export default function App() {
     }
     openPersonChart(name);
     notify(
-      followUp?.aiError
-        ? `${summary} AI extraction did not finish: ${followUp.aiError}`
-        : summary,
+      followUp?.aiSkippedNoText
+        ? `${summary} The PCSP is on the chart but was not AI-processed. ${followUp.aiSkippedReason ?? "No text could be read from it."}`
+        : followUp?.aiError
+          ? `${summary} AI extraction did not finish: ${followUp.aiError}`
+          : summary,
     );
   }
 
@@ -1012,7 +1040,7 @@ export default function App() {
     const back = chartReturn;
     setChartReturn(null);
     if (back?.page === "Site detail" && back.siteId) {
-      openSiteDetail(back.siteId);
+      openSiteDetail(back.siteId, siteReturnPage);
       return;
     }
     navigate(back && pageVisible(session!, back.page) ? back.page : "Individuals");
@@ -1027,7 +1055,8 @@ export default function App() {
     const next = siteFilterForCreatedRecord(site, siteName);
     if (next !== site) setSite(next);
   }
-  function openSiteDetail(siteId: string) {
+  function openSiteDetail(siteId: string, from: string | null = null) {
+    setSiteReturnPage(from);
     setPerson(null);
     setChartSection(null);
     setDetailSiteId(siteId);
@@ -1193,6 +1222,8 @@ export default function App() {
       title: "Programs",
       items: [
         ["Overview", LayoutDashboard],
+        // Role dashboards (2026-12-07): a separate page beside the Overview.
+        ["Dashboard", ChartColumn],
         ["Scheduling", CalendarClock],
         ["Individuals", Users],
         ["Appointments", CalendarDays],
@@ -1600,6 +1631,7 @@ export default function App() {
               onNavigate={navigate}
               onRequirement={selectRequirement}
               onOpenPerson={openPersonChart}
+              onOpenHouse={(siteId) => openSiteDetail(siteId, "Overview")}
               onCopilot={() => setModal("copilot")}
               onActivity={
                 pageVisible(session, "Activity log")
@@ -1898,10 +1930,38 @@ export default function App() {
                   onOpenExtraction={handleDocumentUploaded}
                 />
               )}
+              {page === "Dashboard" && (
+                <RoleDashboardPage
+                  sites={sites}
+                  requirements={visibleRequirements}
+                  consentScore={consentScore}
+                  onNavigate={(next, nextStatus) => navigate(next, nextStatus)}
+                  onOpenHouse={(siteId) => openSiteDetail(siteId, "Dashboard")}
+                  onOpenPerson={(name, section) => openPersonChart(name, section)}
+                  onOpenRequirement={(id) => {
+                    const row = visibleRequirements.find((r) => r.id === id);
+                    if (row) selectRequirement(row);
+                    else navigate("Requirements");
+                  }}
+                  onOpenStaff={(name) => {
+                    // The Staff list, narrowed to this person: their
+                    // readiness, open requirements and certificates.
+                    navigate("Staff");
+                    setQuery(name);
+                  }}
+                />
+              )}
               {page === "Site detail" && detailSiteId && (
                 <SiteDetailPage
                   siteId={detailSiteId}
-                  onBack={() => navigate("Sites & programs")}
+                  backLabel={siteReturnPage ? `Back to ${siteReturnPage}` : undefined}
+                  onBack={() =>
+                    navigate(
+                      siteReturnPage && pageVisible(session, siteReturnPage)
+                        ? siteReturnPage
+                        : "Sites & programs",
+                    )
+                  }
                   onOpenIndividual={(name) => openPersonChart(name)}
                   onOpenPage={(next) => navigate(next)}
                   onOpenReports={(siteId) => {
@@ -2119,8 +2179,10 @@ export default function App() {
                             <section>
                               <h3>Password</h3>
                               <ResetPasswordControl
+                                key={member.id}
                                 userId={member.id}
                                 name={member.name}
+                                roleKey={member.roleKey}
                                 onReset={notify}
                               />
                             </section>
@@ -2524,9 +2586,10 @@ export default function App() {
                     ))}
                   </section>
                   <p className="quiet-note">
-                    This local demonstration timeline is editable browser data.
-                    A tamper-resistant server audit trail is part of the
-                    production architecture.
+                    Every entry here is written to your agency&apos;s server
+                    audit trail the moment the work happens — who did it, what
+                    changed, and when. Entries are append-only and cannot be
+                    edited from this page.
                   </p>
                 </>
               )}
@@ -2671,6 +2734,7 @@ export default function App() {
                     compliance: (
                       <>
                         <MonthlyDueSettings onSaved={notify} />
+                        <TrainingTemplateSettings onSaved={notify} />
                         <SettingsDiscoverySection session={session} area="compliance" onOpen={openSettingsTarget} />
                     {canExportAudit && (
                       <div className="settings-row">
@@ -3324,6 +3388,10 @@ export default function App() {
                 if (hash) scrollWhenPresent(hash);
                 return;
               }
+              if (target.page === "Employee Hub") {
+                const hubSection = /^\/hub\/(candidates|binder|documents)$/.exec(link)?.[1];
+                if (hubSection) setHubFocusTab(hubSection);
+              }
               navigate(target.page);
             }} />
           {alertItems.length > 0 && <h3>Open priorities</h3>}
@@ -3438,7 +3506,7 @@ export default function App() {
               // closes.
               setSite("All sites");
               setQuery("");
-              notify("Member account created. Share the credentials only once.");
+              notify("Employee invitation prepared.");
             }}
           />
         </Modal>

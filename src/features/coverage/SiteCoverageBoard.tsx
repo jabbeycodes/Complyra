@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import "./coverage.css";
 import { can } from "../../data/status";
 import { useData } from "../../data/DataProvider";
-import { createHrStore, type HrShiftInput } from "../../data/hrStore";
+import { createHrStore } from "../../data/hrStore";
 import { hrShiftSpanProblem, type HrShift } from "../../data/hr";
 import { shiftFormFromSpan, shiftSpanFromForm } from "../../data/shiftForm";
 import { createOpenShiftStore } from "../../data/openShiftStore";
@@ -13,8 +13,9 @@ import {
   checkAssignment,
   formatHours,
   overrideNote,
-  shiftNotesForDisplay,
   planBulkRows,
+  shiftNotesForDisplay,
+  splitShiftReason,
   weekHoursSummary,
   workWeekStart,
   type ApprovedLeave,
@@ -60,8 +61,8 @@ type Draft = {
   staffId: string;
   start: string;
   end: string;
-  /** The manager's reason when a check needs one (overtime, leave, not cleared). */
   reason: string;
+  originalReason: ReturnType<typeof splitShiftReason>;
 };
 
 /** Stand-in while there is no session: the hook skips its fetch. */
@@ -358,11 +359,13 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
     const span = shift
       ? shiftFormFromSpan(shift.startsAt, shift.endsAt)
       : { date, start: clock?.dayStart ?? "06:00", end: clock?.dayEnd ?? "14:00" };
+    const originalReason = splitShiftReason(shift?.notes);
     setDraft({
       shiftId: shift?.id ?? null,
       ...span,
       staffId: shift?.staffId ?? "",
-      reason: "",
+      reason: originalReason.reason,
+      originalReason,
     });
     setError("");
   }
@@ -415,20 +418,22 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         setNotice("Posted. A PRN takes it from Open Shifts, and then that person owes the note.");
       } else {
         const store = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
-        const input: HrShiftInput = {
-          siteId,
-          staffId: draft.staffId,
-          title: "Coverage",
-          startsAt: times.startsAt,
-          endsAt: times.endsAt,
-          status: "published",
-          notes:
-            draftCheck && draftCheck.needsReason.length > 0
-              ? overrideNote(draftCheck.needsReason.map((row) => row.kind), draft.reason)
-              : null,
-        };
-        if (draft.shiftId) await store.updateShift(draft.shiftId, input);
-        else await store.createShift(input);
+        const reason = draft.reason.trim();
+        const reasonsRequired = draftCheck?.needsReason ?? [];
+        const notes = reason
+          ? reasonsRequired.length > 0
+            ? overrideNote(reasonsRequired.map((row) => row.kind), reason)
+            : draft.originalReason.prefix + reason
+          : null;
+        const assignment = { staffId: draft.staffId, startsAt: times.startsAt, endsAt: times.endsAt };
+        if (draft.shiftId) {
+          await store.updateShift(draft.shiftId, {
+            ...assignment,
+            ...(draft.reason !== draft.originalReason.reason ? { notes } : {}),
+          });
+        } else {
+          await store.createShift({ ...assignment, siteId, title: "Coverage", status: "published", notes });
+        }
       }
       setDraft(null);
       await loadWeek(weekStart).catch(() => setError("Shift saved. Could not reload this week's coverage."));
@@ -821,21 +826,24 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                     <input aria-label="Shift ends" type="time" value={draft.end} onChange={(event) => setDraft({ ...draft, end: event.target.value })} />
                   </label>
                 </div>
-                {draftCheck && (
+                {(draftCheck || Boolean(draft.originalReason.reason)) && (
                   <div className="coverage-checks">
-                    <p className="coverage-check-hours">
-                      {nameOf(draft.staffId)}: {formatHours(draftCheck.weekHours)} this week with this shift
-                    </p>
-                    {draftCheck.blockers.map((text) => (
+                    {draftCheck && (
+                      <p className="coverage-check-hours">
+                        {nameOf(draft.staffId)}: {formatHours(draftCheck.weekHours)} this week with this shift
+                      </p>
+                    )}
+                    {draftCheck?.blockers.map((text) => (
                       <p key={text} className="coverage-check is-block" role="alert">{text}</p>
                     ))}
-                    {draftCheck.warnings.map((text) => (
+                    {draftCheck?.warnings.map((text) => (
                       <p key={text} className="coverage-check is-warn">{text}</p>
                     ))}
-                    {draftCheck.needsReason.map((row) => (
+                    {draftCheck?.needsReason.map((row) => (
                       <p key={row.kind} className="coverage-check is-reason">{row.text}</p>
                     ))}
-                    {draftCheck.needsReason.length > 0 && draftCheck.blockers.length === 0 && (
+                    {(Boolean(draft.originalReason.reason) ||
+                      Boolean(draftCheck?.needsReason.length && !draftCheck.blockers.length)) && (
                       <label>
                         Reason (kept with the shift)
                         <textarea

@@ -10,6 +10,17 @@ import { assertChartPdf } from "./documentLimits";
 import { mapOperatorAiSetup, validateAiModel, type AiConnectionCheck, type OperatorAgencyAiInput, type OperatorAiSetup } from "./operatorAi";
 import { assertPacketDates, packetOutstanding, validatePacketSubmission, packetFile, type ConsentPacket, type PacketCreateInput, type PacketEvidence, type PacketChoices, type PacketSignature, type PacketPublicView } from "./consentPackets";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, validateRightsCompletion, validateRightsPacketStart } from "./rightsPackets";
+import {
+  canManageFamilyAccess,
+  mapFamilyAccessGrant,
+  mapViewerHome,
+  validateFamilyAccessGrant,
+  type FamilyAccessGrant,
+  type FamilyAccessGrantInput,
+  type FamilyAccessLink,
+  type RelationshipKind,
+  type ViewerHome,
+} from "./familyAccess";
 import { DEFAULT_CONSENT_TYPES, assertConsentRole, canConfigureConsentTypes, canManageConsents, canSeeConsents, consentAlertPairs, isStaleConsentNotification, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
 import type { CareAction, CareScreeningData } from "./careScreening";
 import { recheckQaItemForScoring } from "./qaAudit";
@@ -47,8 +58,6 @@ import type {
   AgencyStatus,
   CreateAgencyInput,
   CreateAgencyResult,
-  InviteMemberInput,
-  InviteMemberResult,
   LegacyLineSignoffInput,
   LoginInput,
   MedDoseException,
@@ -94,15 +103,39 @@ import type {
   SignatureSettings,
 } from "./types";
 import { blankDelegationForm, DELEGATION_ROSTER_ROWS } from "./types";
+import type {
+  RecordTrainingSessionInput,
+  ReturnTrainingSheetInput,
+  SaveTrainingTemplateInput,
+  TrainingHourRules,
+  TrainingSession,
+  TrainingSheetRecord,
+  TrainingSheetReturn,
+  TrainingSheetSnapshot,
+  TrainingTemplateSettings,
+} from "./types";
+import {
+  builtInTemplate,
+  normalizeTemplateInput,
+  renderTemplateTitle,
+} from "../features/training/inHomeTemplate";
+import {
+  buildSheetSnapshot,
+  buildTrainingProfile,
+  chartChecklistViews,
+  snapshotHash,
+  summarizeSheet,
+  validateSessionInput,
+} from "../features/training/inHomeSheet";
+import { createRulesStore } from "./rulesStore";
 import {
   LOGIN_FAILED_MESSAGE,
   LOGIN_RETRY_MESSAGE,
   LOGIN_NO_MEMBERSHIP_MESSAGE,
-  USERNAME_PATTERN,
   normalizeAgencyCode,
   normalizeUsername,
 } from "./types";
-import { generateTempPassword } from "./agencyCode";
+import { canResetStaffPassword } from "./passwordRecovery";
 import { canAccessSite, isAgencyWideViewer } from "./dashboard";
 import { trainingRosterEntries } from "./trainingRosterScope";
 import type { IndividualPhoto } from "./individualPhotos";
@@ -321,6 +354,7 @@ import {
   canSeeMeds,
   canOverseeTraining,
   canSignTrainingAsHm,
+  canReviewTrainingSheet,
   toMedicationView,
   todayIso,
   trainingLinesFromObligations,
@@ -395,8 +429,9 @@ import type {
   TrackableItemType,
   AddPhysicianOrderInput,
   PhysicianOrderLine,
+  ExtractionPage,
 } from "./documents";
-import { normalizeOrderCategory } from "./documents";
+import { normalizeOrderCategory, toDocumentPagesPayload } from "./documents";
 import {
   itemsToRow,
   mapLetterText,
@@ -653,6 +688,8 @@ import {
   resolveRequirementStatus,
   sumHours,
   validateTrainingLineInput,
+  trainingHourRulesFrom,
+  trainingDueOnFrom,
 } from "../features/training/gate";
 
 import { mapReadinessSources, type ReadinessSources } from "./readinessEvidence";
@@ -775,7 +812,28 @@ export class HostedApi implements ComplyraApi {
     const {error} = await this.client.rpc('sweep_care_screening', {p_agency_id: session.agencyId});
     throwIf(error, 'Could not refresh care reminders.');
   }
-  constructor(private readonly client: SupabaseClient) {}
+  /**
+   * The signed-in person, looked up once and shared (full test,
+   * 2026-12-05). Each lookup is four server calls, and nearly every method
+   * starts with one, so Audit Me alone ran 34 lookups (~18 seconds). The
+   * lookup is shared while in flight, kept for SESSION_REUSE_MS, and
+   * dropped on any sign-in state change and after writes that change what
+   * the session holds. Row-level security still checks every request.
+   */
+  private sessionLookup: { at: number; promise: Promise<SessionUser | null> } | null = null;
+  private static readonly SESSION_REUSE_MS = 15_000;
+
+  constructor(private readonly client: SupabaseClient) {
+    client.auth?.onAuthStateChange?.((event) => {
+      if (event !== "TOKEN_REFRESHED" && event !== "INITIAL_SESSION") {
+        this.forgetSession();
+      }
+    });
+  }
+
+  private forgetSession() {
+    this.sessionLookup = null;
+  }
 
   // ── LIFE EVENTS — per-Individual timeline (hosted) ────────────────────
   // Mirrors LocalApi semantics exactly. The DB layer backstops everything
@@ -2806,7 +2864,68 @@ export class HostedApi implements ComplyraApi {
     return threads.reduce((sum, thread) => sum + thread.unreadCount, 0);
   }
 
-  async getSession() {
+  watchSessionLoss(onLoss: () => void) {
+    let stopped = false;
+    let checking = false;
+    let hadSession = false;
+    const loseSession = () => {
+      hadSession = false;
+      onLoss();
+    };
+    const { data: { subscription } } = this.client.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_OUT" && hadSession) loseSession();
+      else if (session) hadSession = true;
+    });
+    const check = async () => {
+      if (checking || stopped) return;
+      checking = true;
+      try {
+        const { data: before } = await this.client.auth.getSession();
+        if (stopped) return;
+        if (!before.session) {
+          if (hadSession) loseSession();
+          return;
+        }
+        hadSession = true;
+        const { data, error } = await this.client.rpc("password_session_active");
+        if (stopped || (data !== false && !isEndedSessionError(error))) return;
+        const { data: after } = await this.client.auth.getSession();
+        if (stopped || after.session?.access_token !== before.session.access_token) return;
+        loseSession();
+        await this.client.auth.signOut({ scope: "local" });
+      } catch {
+        // The next check retries transient connection failures.
+      } finally {
+        checking = false;
+      }
+    };
+    const timer = setInterval(() => void check(), 5000);
+    const onVisible = () => { if (!document.hidden) void check(); };
+    globalThis.document?.addEventListener("visibilitychange", onVisible);
+    void check();
+    return () => {
+      stopped = true;
+      subscription.unsubscribe();
+      clearInterval(timer);
+      globalThis.document?.removeEventListener("visibilitychange", onVisible);
+    };
+  }
+
+  async getSession(): Promise<SessionUser | null> {
+    const now = Date.now();
+    const kept = this.sessionLookup;
+    if (kept && now - kept.at < HostedApi.SESSION_REUSE_MS) return kept.promise;
+    const promise = this.lookUpSession();
+    const lookup = { at: now, promise };
+    this.sessionLookup = lookup;
+    // A failed lookup is never kept: the next check tries again.
+    promise.catch(() => {
+      if (this.sessionLookup === lookup) this.sessionLookup = null;
+    });
+    return promise;
+  }
+
+  private async lookUpSession() {
     const { data } = await this.client.auth.getUser();
     if (!data.user) return null;
     return this.sessionFromUser(data.user.id, data.user.email ?? "");
@@ -2823,6 +2942,7 @@ export class HostedApi implements ComplyraApi {
         password: input.password,
       },
     });
+    this.forgetSession();
     if (error) throw new Error(await signInErrorMessage(error));
     const tokens = data as { access_token?: string; refresh_token?: string } | null;
     if (!tokens?.access_token || !tokens.refresh_token) throw new Error(LOGIN_FAILED_MESSAGE);
@@ -2846,6 +2966,70 @@ export class HostedApi implements ComplyraApi {
     // 13 CSR 65-3.050: track user log-out before the session is destroyed.
     await this.logSignatureAudit({ action: "logout" });
     await this.client.auth.signOut();
+    this.forgetSession();
+  }
+
+  // ── PHASE 8 FAMILY ACCESS ───────────────────────────────────────────────
+  // Grants are written only by the audited SECURITY DEFINER functions; the
+  // server re-checks the role and the Individual on every call.
+  async listFamilyAccess(individualId: string): Promise<FamilyAccessGrant[]> {
+    const session = await this.requireSession();
+    if (!canManageFamilyAccess(session)) return [];
+    const { data, error } = await this.client.rpc("viewer_access_list", { p_individual: individualId });
+    throwIf(error, "Could not load family access.");
+    return ((data ?? []) as Record<string, unknown>[]).map(mapFamilyAccessGrant);
+  }
+
+  async grantFamilyAccess(input: FamilyAccessGrantInput): Promise<FamilyAccessLink> {
+    const session = await this.requireSession();
+    if (!canManageFamilyAccess(session)) {
+      throw new Error("Only an administrator or house manager can give family access.");
+    }
+    const problem = validateFamilyAccessGrant(input);
+    if (problem) throw new Error(problem);
+    const { data, error } = await this.client.rpc("viewer_access_grant", {
+      p_individual: input.individualId,
+      p_input: {
+        personName: input.personName.trim(),
+        relationshipKind: input.relationshipKind,
+        username: input.username.trim().toLowerCase(),
+      },
+    });
+    throwIf(error, "Could not give family access.");
+    return data as FamilyAccessLink;
+  }
+
+  async updateFamilyAccess(id: string, patch: { personName?: string; relationshipKind?: RelationshipKind }) {
+    const session = await this.requireSession();
+    if (!canManageFamilyAccess(session)) throw new Error("You cannot change family access.");
+    const { error } = await this.client.rpc("viewer_access_update", {
+      p_relationship: id,
+      p_input: { personName: patch.personName?.trim() || null, relationshipKind: patch.relationshipKind ?? null },
+    });
+    throwIf(error, "Could not save the relationship.");
+  }
+
+  async renewFamilyAccessLink(id: string): Promise<FamilyAccessLink> {
+    const session = await this.requireSession();
+    if (!canManageFamilyAccess(session)) throw new Error("You cannot change family access.");
+    const { data, error } = await this.client.rpc("viewer_access_renew", { p_relationship: id });
+    throwIf(error, "Could not make a new link.");
+    return data as FamilyAccessLink;
+  }
+
+  async revokeFamilyAccess(id: string, reason: string) {
+    const session = await this.requireSession();
+    if (!canManageFamilyAccess(session)) throw new Error("You cannot change family access.");
+    const { error } = await this.client.rpc("viewer_access_revoke", { p_relationship: id, p_reason: reason.trim() });
+    throwIf(error, "Could not end family access.");
+  }
+
+  async getViewerHome(): Promise<ViewerHome | null> {
+    const { data: auth } = await this.client.auth.getUser();
+    if (!auth.user) return null;
+    const { data, error } = await this.client.rpc("viewer_home");
+    if (error) return null;
+    return mapViewerHome(data);
   }
 
   async deleteMyAccount() {
@@ -2865,6 +3049,7 @@ export class HostedApi implements ComplyraApi {
     }
     // The server already ended every session; clear this device's copy.
     await this.client.auth.signOut({ scope: "local" });
+    this.forgetSession();
   }
 
   async changePassword(currentPassword: string, nextPassword: string) {
@@ -2884,6 +3069,7 @@ export class HostedApi implements ComplyraApi {
     throwIf(error, "Could not update the password.");
     const { error: flagError } = await this.client.rpc("complete_password_change");
     throwIf(flagError, "Password was updated, but the account flag could not be cleared.");
+    this.forgetSession();
   }
 
   async createAgency(input: CreateAgencyInput): Promise<CreateAgencyResult> {
@@ -2907,47 +3093,6 @@ export class HostedApi implements ComplyraApi {
       username: result.username,
       fullName: result.fullName,
       status: result.status ?? "pending",
-    };
-  }
-
-  async inviteMember(input: InviteMemberInput): Promise<InviteMemberResult> {
-    const session = await this.requireSession();
-    if (!session.permissions["members.invite"]) {
-      throw new Error("You do not have permission to add members.");
-    }
-    // HR-ROLES (2026-09-13): HR may invite staff, but only an administrator
-    // may invite another administrator (mirror of the edge-function guard).
-    if (!canGrantRole(session.roleKey, input.roleKey)) {
-      throw new Error("Only an administrator can invite someone to that role.");
-    }
-    const username = normalizeUsername(input.username);
-    if (!USERNAME_PATTERN.test(username)) {
-      throw new Error("Username must be 3–40 characters: letters, numbers, or dots.");
-    }
-    const { data, error } = await this.client.functions.invoke("invite-member", {
-      body: {
-        username,
-        tempPassword: input.tempPassword,
-        fullName: input.fullName.trim(),
-        roleKey: input.roleKey,
-        jobTitle: input.jobTitle,
-        siteId: input.siteId ?? null,
-        expiresOn: input.expiresOn ?? null,
-      },
-    });
-    if (error) {
-      const body = (data as { error?: string } | null)?.error;
-      throw new Error(body || error.message || "Could not add that member.");
-    }
-    if ((data as { error?: string } | null)?.error) {
-      throw new Error((data as { error: string }).error);
-    }
-    const result = data as InviteMemberResult;
-    return {
-      username: result.username ?? username,
-      agencyCode: result.agencyCode ?? session.agencyCode,
-      fullName: result.fullName ?? input.fullName.trim(),
-      role: result.role ?? capabilityForRoleKey(input.roleKey),
     };
   }
 
@@ -2994,6 +3139,7 @@ export class HostedApi implements ComplyraApi {
       })
       .eq("id", membership!.id);
     throwIf(updateError, "Could not assign that role.");
+    this.forgetSession();
     await this.audit(
       session,
       "member.role_assigned",
@@ -3024,6 +3170,7 @@ export class HostedApi implements ComplyraApi {
       .eq("agency_id", session.agencyId)
       .eq("template_key", roleKey);
     throwIf(error, "Could not update that role.");
+    this.forgetSession();
     await this.audit(
       session,
       "role.updated",
@@ -3032,24 +3179,43 @@ export class HostedApi implements ComplyraApi {
     );
   }
 
-  async resetMemberPassword(userId: string) {
+  async resetMemberPassword(userId: string, reason: string, confirmed: boolean) {
     const session = await this.requireSession();
-    this.requirePermission(session, "members.reset_password");
-    const { data, error } = await this.client.functions.invoke(
-      "reset-member-password",
-      { body: { userId } },
-    );
-    if (error) {
-      const body = (data as { error?: string } | null)?.error;
-      throw new Error(body || error.message || "Could not reset that password.");
+    if (!canResetStaffPassword(session.roleKey)) {
+      throw new Error("You do not have permission to reset passwords.");
     }
-    if ((data as { error?: string } | null)?.error) {
-      throw new Error((data as { error: string }).error);
+    const { data, error } = await this.client.functions.invoke("reset-member-password", {
+      body: { userId, reason, confirmed },
+    });
+    if (!error && typeof data?.link === "string" && /#\/set-password\/[0-9a-f]{64}$/.test(data.link)) {
+      return { link: data.link };
     }
-    return {
-      tempPassword:
-        (data as { tempPassword?: string }).tempPassword || generateTempPassword(),
-    };
+    throw new Error(await passwordRecoveryError(error, "Could not reset that password."));
+  }
+
+  async listStaffPasswordResets(userId: string) {
+    const session = await this.requireSession();
+    if (!canResetStaffPassword(session.roleKey)) return [];
+    const { data, error } = await this.client.from("audit_events")
+      .select("detail, created_at")
+      .eq("agency_id", session.agencyId)
+      .eq("target_id", userId)
+      .eq("action", "member.password_reset")
+      .order("created_at", { ascending: false });
+    throwIf(error, "Could not load password reset history.");
+    return (data ?? []).map((row) => ({ detail: row.detail as string, createdAt: row.created_at as string }));
+  }
+
+  async requestPasswordRecovery(input: Pick<LoginInput, "agencyCode" | "username">) {
+    await this.client.functions.invoke("password-recovery", { body: input });
+  }
+
+  async redeemPasswordRecovery(token: string, password: string) {
+    const { data, error } = await this.client.functions.invoke("password-recovery", {
+      body: { action: "redeem", token, password },
+    });
+    if (!error && typeof data?.requestedBy === "string") return data.requestedBy;
+    throw new Error(await passwordRecoveryError(error, "Could not set the password. Try again."));
   }
 
   async listAgencies(): Promise<PendingAgency[]> {
@@ -3100,6 +3266,7 @@ export class HostedApi implements ComplyraApi {
       p_identity: normalizeAgencyIdentity(identity),
     });
     throwIf(error, "Could not save organization details.");
+    this.forgetSession();
   }
 
   async setAgencyStatus(agencyId: string, status: AgencyStatus) {
@@ -3126,6 +3293,7 @@ export class HostedApi implements ComplyraApi {
       .update({ status })
       .eq("id", agencyId);
     throwIf(error, "Could not update that agency.");
+    this.forgetSession();
   }
 
   async loadWorkspace(session: SessionUser): Promise<WorkspaceView> {
@@ -3510,6 +3678,7 @@ export class HostedApi implements ComplyraApi {
             ? String(membership.expires_on).slice(0, 10)
             : null,
           hiredOn: profile?.hiredOn ?? null,
+          supervisorId: profile?.supervisorId ?? null,
         };
       }),
       requirements: requirements.map((row) => {
@@ -7167,6 +7336,8 @@ export class HostedApi implements ComplyraApi {
         .update({ site_id: siteId })
         .eq("agency_id", session.agencyId)
         .eq("user_id", input.managerUserId);
+      // The new manager may be the signed-in person: their home changed.
+      this.forgetSession();
     }
     await this.audit(session, "site.created", `${name} added to ${programName}`, "site", siteId);
     return { id: siteId };
@@ -7929,10 +8100,14 @@ export class HostedApi implements ComplyraApi {
       }
     }
     if (this.canSetupChartRows(session.roleKey)) {
-      for (const person of input.individuals) {
-        await this.ensureClinicalRenewals(session, person.id, input.individualProfiles.get(person.id)?.enrolledOn);
-        await this.ensureTrainingChecklists(session, person.id);
-      }
+      // Each Individual is independent: set them up side by side, not one
+      // after another (four Individuals took ~4 seconds serially).
+      await Promise.all(
+        input.individuals.map(async (person) => {
+          await this.ensureClinicalRenewals(session, person.id, input.individualProfiles.get(person.id)?.enrolledOn);
+          await this.ensureTrainingChecklists(session, person.id);
+        }),
+      );
     }
   }
 
@@ -8323,7 +8498,8 @@ export class HostedApi implements ComplyraApi {
   ): Promise<SessionUser | null> {
     // SECURITY DEFINER so a valid Auth user is not told they have no agency
     // when memberships RLS cannot see their own row yet.
-    const { data: context } = await this.client.rpc("login_context");
+    const { data: context, error } = await this.client.rpc("login_context");
+    if (isEndedSessionError(error)) return null;
     const ctx = (context ?? {}) as {
       profile?: Record<string, unknown> | null;
       membership?: Record<string, unknown> | null;
@@ -8520,6 +8696,8 @@ export class HostedApi implements ComplyraApi {
       status: row.status as TrainingRequirement["status"],
       dueOn: row.due_on ? String(row.due_on).slice(0, 10) : null,
       createdAt: String(row.created_at),
+      titleSnapshot: (row.title_snapshot as string | null) ?? null,
+      templateVersion: row.template_version == null ? null : Number(row.template_version),
     };
   }
 
@@ -8562,7 +8740,114 @@ export class HostedApi implements ComplyraApi {
       hmSignatureName: (row.hm_signature_name as string | null) ?? null,
       hmSignatureMark: (row.hm_signature_mark as string | null) ?? null,
       hmSignedAt: (row.hm_signed_at as string | null) ?? null,
+      acknowledgmentText: (row.acknowledgment_text as string | null) ?? null,
+      templateVersion: row.template_version == null ? null : Number(row.template_version),
     };
+  }
+
+  private mapTrainingSession(row: Record<string, unknown>): TrainingSession {
+    return {
+      id: String(row.id),
+      agencyId: String(row.agency_id),
+      userId: String(row.user_id),
+      siteId: String(row.site_id),
+      sessionDate: String(row.session_date).slice(0, 10),
+      hours: Number(row.hours ?? 0),
+      hoursWithHm: Number(row.hours_with_hm ?? 0),
+      trainerUserId: String(row.trainer_user_id),
+      trainerName: String(row.trainer_name ?? ""),
+      sessionType: row.session_type as TrainingSession["sessionType"],
+      notes: (row.notes as string | null) ?? null,
+      recordedByUserId: String(row.recorded_by),
+      createdAt: String(row.created_at),
+      voidedAt: (row.voided_at as string | null) ?? null,
+      voidReason: (row.void_reason as string | null) ?? null,
+    };
+  }
+
+  private mapTrainingReturn(row: Record<string, unknown>): TrainingSheetReturn {
+    return {
+      id: String(row.id),
+      agencyId: String(row.agency_id),
+      userId: String(row.user_id),
+      siteId: String(row.site_id),
+      reason: String(row.reason),
+      requirementIds: ((row.requirement_ids as string[] | null) ?? []).map(String),
+      returnedByUserId: String(row.returned_by),
+      returnedByName: String(row.returned_by_name ?? ""),
+      returnedAt: String(row.returned_at),
+      resolvedAt: (row.resolved_at as string | null) ?? null,
+    };
+  }
+
+  private mapTrainingRecord(row: Record<string, unknown>): TrainingSheetRecord {
+    return {
+      id: String(row.id),
+      agencyId: String(row.agency_id),
+      userId: String(row.user_id),
+      siteId: String(row.site_id),
+      version: Number(row.version),
+      snapshot: row.snapshot as TrainingSheetSnapshot,
+      contentHash: String(row.content_hash),
+      approvedByUserId: String(row.approved_by),
+      approvedAt: String(row.approved_at),
+    };
+  }
+
+  private mapTrainingTemplate(row: Record<string, unknown>): TrainingTemplateSettings {
+    return {
+      agencyId: String(row.agency_id),
+      version: Number(row.version),
+      policyRefs: (row.policy_refs as Record<string, string> | null) ?? {},
+      itemWording: (row.item_wording as Record<string, string> | null) ?? {},
+      acknowledgmentText: String(row.acknowledgment_text),
+      savedByName: (row.saved_by_name as string | null) ?? null,
+      savedAt: (row.saved_at as string | null) ?? null,
+    };
+  }
+
+  /** The agency's current checklist template (built-in when none saved). */
+  private async p2Template(agencyId: string): Promise<TrainingTemplateSettings> {
+    const { data, error } = await this.client
+      .from("training_template_versions")
+      .select("*")
+      .eq("agency_id", agencyId)
+      .order("version", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error || !data) return builtInTemplate(agencyId);
+    return this.mapTrainingTemplate(data as Record<string, unknown>);
+  }
+
+  /** The agency's in-ratio hour minimums (rule store; defaults 20 / 8). */
+  private async p2ChecklistDueOn(session: SessionUser): Promise<string> {
+    try {
+      const store = createRulesStore({
+        userId: session.userId,
+        fullName: session.fullName,
+        isOperator: Boolean(session.platformAdmin),
+        adminOfAgencyId: session.roleKey === "administrator" ? session.agencyId : null,
+        memberOfAgencyIds: [session.agencyId],
+      });
+      return trainingDueOnFrom(await store.effectiveRules(session.agencyId), centralTodayIso());
+    } catch {
+      return trainingDueOnFrom(null, centralTodayIso());
+    }
+  }
+
+  private async p2HourRules(session: SessionUser): Promise<TrainingHourRules> {
+    try {
+      const store = createRulesStore({
+        userId: session.userId,
+        fullName: session.fullName,
+        isOperator: Boolean(session.platformAdmin),
+        adminOfAgencyId: session.roleKey === "administrator" ? session.agencyId : null,
+        memberOfAgencyIds: [session.agencyId],
+      });
+      return trainingHourRulesFrom(await store.effectiveRules(session.agencyId));
+    } catch {
+      return trainingHourRulesFrom(null);
+    }
   }
 
   /** Internal generator — no permission check; callers gate access. */
@@ -8588,6 +8873,16 @@ export class HostedApi implements ComplyraApi {
           `${String(row.topic_id)}|${String(row.site_id ?? "")}|${String(row.individual_id ?? "")}`,
       ),
     );
+    const template = await this.p2Template(input.agencyId);
+    let individualName: string | null = null;
+    if (input.individualId) {
+      const { data: person } = await this.client
+        .from("individuals")
+        .select("full_name")
+        .eq("id", input.individualId)
+        .maybeSingle();
+      individualName = (person as { full_name?: string } | null)?.full_name ?? null;
+    }
     const rows = input.topicIds
       .filter((topicId) => TRAINING_TOPIC_BY_ID[topicId])
       .filter((topicId) => {
@@ -8607,6 +8902,10 @@ export class HostedApi implements ComplyraApi {
         delegation_id: input.delegationId ?? null,
         status: "pending",
         due_on: input.dueOn ?? null,
+        // Frozen wording (the agency's template as of now). The DB trigger
+        // training_lines_reopen_sheet reopens an approved sheet for new lines.
+        title_snapshot: renderTemplateTitle(TRAINING_TOPIC_BY_ID[topicId], template, individualName),
+        template_version: template.version,
       }));
     if (rows.length === 0) return [];
     const { data, error } = await this.client
@@ -8710,6 +9009,8 @@ export class HostedApi implements ComplyraApi {
     const individualId = input.individualId ?? null;
     let created: TrainingRequirement[];
     if (input.source === "checklist" && !input.topicIds) {
+      // The agency's completion window sets the due date unless one was given.
+      input = { ...input, dueOn: input.dueOn ?? (await this.p2ChecklistDueOn(session)) };
       // Sections 1–5 once per staff per site; section 6 once per staff per individual.
       created = await this.p2GenerateTraining({
         agencyId: session.agencyId,
@@ -8770,7 +9071,7 @@ export class HostedApi implements ComplyraApi {
     const signoff = signoffsByRequirement.get(requirement.id) ?? null;
     return {
       ...requirement,
-      topicTitle: renderTopicTitle(topic, individualName),
+      topicTitle: requirement.titleSnapshot ?? renderTopicTitle(topic, individualName),
       section: topic?.section ?? 5,
       perIndividual: topic?.perIndividual ?? false,
       individualName,
@@ -8797,7 +9098,10 @@ export class HostedApi implements ComplyraApi {
     session: SessionUser,
   ): Promise<void> {
     if (!roleRequiresMedClearance(session.roleKey)) return;
-    const profile = await this.staffTrainingProfileFor(session, session.userId);
+    // Chart checklists never feed clearance, so the dose path skips them.
+    const profile = await this.staffTrainingProfileFor(session, session.userId, {
+      chartChecklists: false,
+    });
     if (!profile.clearedForInRatio) {
       throw new Error(MED_ADMIN_CLEARANCE_MESSAGE);
     }
@@ -8827,6 +9131,7 @@ export class HostedApi implements ComplyraApi {
   private async staffTrainingProfileFor(
     session: SessionUser,
     userId: string,
+    opts: { chartChecklists?: boolean } = {},
   ): Promise<StaffTrainingProfile> {
     const fullName = await this.profileName(userId);
     const today = centralTodayIso();
@@ -8846,14 +9151,37 @@ export class HostedApi implements ComplyraApi {
       this.mapTrainingSignoff(row),
     );
     const signoffsByRequirement = new Map(signoffs.map((row) => [row.requirementId, row]));
+    // The in-home checklists on Individuals' charts — the same
+    // training_checklists rows the chart's "Assigned staff" card shows and
+    // the signing flow writes. Read here so the profile reflects them
+    // (RLS: the staffer's own rows, hr.view_staff, or the Individual's
+    // readers — the same audience allowed to open this profile).
+    const { data: checklistRows, error: checklistError } =
+      opts.chartChecklists === false
+        ? { data: [] as Record<string, unknown>[], error: null }
+        : await this.client
+            .from("training_checklists")
+            .select("*")
+            .eq("agency_id", session.agencyId)
+            .eq("staff_user_id", userId);
+    throwIf(checklistError, "Could not load chart training checklists.");
+    const chartRows = ((checklistRows ?? []) as Record<string, unknown>[]).map((row) =>
+      mapTrainingChecklist(row),
+    );
     const individualIds = [
       ...new Set(requirements.map((row) => row.individualId).filter(Boolean)),
     ] as string[];
-    const { data: people } = individualIds.length
-      ? await this.client.from("individuals").select("id, full_name").in("id", individualIds)
-      : { data: [] as { id: string; full_name: string }[] };
-    const individualNames = new Map(
-      ((people ?? []) as { id: string; full_name: string }[]).map((row) => [row.id, row.full_name]),
+    const lookupIds = [...new Set([...individualIds, ...chartRows.map((row) => row.individualId)])];
+    const { data: people } = lookupIds.length
+      ? await this.client.from("individuals").select("id, full_name, site_id").in("id", lookupIds)
+      : { data: [] as { id: string; full_name: string; site_id: string | null }[] };
+    const peopleRows = (people ?? []) as { id: string; full_name: string; site_id: string | null }[];
+    const individualNames = new Map(peopleRows.map((row) => [row.id, row.full_name]));
+    const chartChecklists = chartChecklistViews(
+      chartRows,
+      new Map(
+        peopleRows.map((row) => [row.id, { fullName: row.full_name, siteId: row.site_id ?? null }]),
+      ),
     );
     const views: TrainingRequirementView[] = [];
     for (const requirement of requirements) {
@@ -8869,67 +9197,51 @@ export class HostedApi implements ComplyraApi {
     const countersignatures = ((counterRows ?? []) as Record<string, unknown>[]).map((row) =>
       this.mapTrainingCountersignature(row),
     );
-    const siteIds = [...new Set(requirements.map((row) => row.siteId).filter(Boolean))] as string[];
+    const fetchRows = async (table: string) => {
+      const { data } = await this.client
+        .from(table)
+        .select("*")
+        .eq("agency_id", session.agencyId)
+        .eq("user_id", userId);
+      return (data ?? []) as Record<string, unknown>[];
+    };
+    const [sessionRows, returnRows, recordRows, hourRules] = await Promise.all([
+      fetchRows("training_sessions"),
+      fetchRows("training_sheet_returns"),
+      fetchRows("training_sheet_records"),
+      this.p2HourRules(session),
+    ]);
+    const sessions = sessionRows.map((row) => this.mapTrainingSession(row));
+    const siteIds = [
+      ...new Set([
+        ...requirements.map((row) => row.siteId).filter(Boolean),
+        ...countersignatures.map((row) => row.siteId),
+        ...sessions.map((row) => row.siteId),
+        ...chartChecklists.map((row) => row.siteId).filter(Boolean),
+      ]),
+    ] as string[];
     const { data: siteRows } = siteIds.length
       ? await this.client.from("sites").select("id, name").in("id", siteIds)
       : { data: [] as { id: string; name: string }[] };
     const siteNameById = new Map(
       ((siteRows ?? []) as { id: string; name: string }[]).map((row) => [row.id, row.name]),
     );
-    const siteNames = siteIds.map((id) => siteNameById.get(id) ?? "Unknown site");
-    const { hoursTotal, hoursWithHm } = sumHours(
-      signoffs.map((row) => ({ hoursTotal: row.hoursTotal, hoursWithHm: row.hoursWithHm, na: row.na })),
-    );
-    let complete = 0;
-    let pending = 0;
-    let overdue = 0;
-    let waived = 0;
-    for (const view of views) {
-      if (view.resolvedStatus === "complete") complete += 1;
-      else if (view.resolvedStatus === "waived_na") waived += 1;
-      else if (view.resolvedStatus === "overdue") overdue += 1;
-      else pending += 1;
-    }
-    const required = complete + pending + overdue;
-    let staffCountersigned = siteIds.length > 0;
-    let hmCountersigned = siteIds.length > 0;
-    for (const siteId of siteIds) {
-      const counter = countersignatures.find((row) => row.siteId === siteId);
-      if (!counter?.staffSignedAt) staffCountersigned = false;
-      if (!counter?.hmSignedAt) hmCountersigned = false;
-    }
-    const gate = evaluateInRatioGate({
-      signoffs: signoffs.map((row) => ({
-        hoursTotal: row.hoursTotal,
-        hoursWithHm: row.hoursWithHm,
-        na: row.na,
-      })),
-      requiredTotal: required,
-      completeCount: complete,
-      pendingCount: pending,
-      overdueCount: overdue,
-      staffCountersigned,
-      hmCountersigned,
-    });
-    const reasons = [...gate.reasons];
-    if (requirements.length === 0) reasons.unshift("No training assigned yet");
-    return {
+    return buildTrainingProfile({
       userId,
       fullName,
-      siteNames,
+      requirements: views,
+      countersignatures,
+      siteNameById,
       individualNames: individualIds.map((id) => ({
         id,
         fullName: individualNames.get(id) ?? "Unknown",
       })),
-      requirements: views,
-      countersignatures,
-      hoursTotal: gate.hoursTotal,
-      hoursWithHm: gate.hoursWithHm,
-      counts: { required, complete, pending, overdue, waived },
-      clearedForInRatio: gate.cleared && requirements.length > 0,
-      gateReasons: reasons,
-      certificates: [],
-    };
+      sessions,
+      returns: returnRows.map((row) => this.mapTrainingReturn(row)),
+      records: recordRows.map((row) => this.mapTrainingRecord(row)),
+      hourRules,
+      chartChecklists,
+    });
   }
 
   async listStaffNeedingClearance(siteId?: string): Promise<StaffClearanceRow[]> {
@@ -8971,9 +9283,14 @@ export class HostedApi implements ComplyraApi {
     const siteNameById = new Map(
       ((siteRows ?? []) as { id: string; name: string }[]).map((row) => [row.id, row.name]),
     );
+    // Read every staff member's training at once (each read is
+    // independent); the list once took ~5 seconds one person at a time.
+    const profiles = await Promise.all(
+      entries.map(({ userId }) => this.getStaffTrainingProfile(userId)),
+    );
     const rows: StaffClearanceRow[] = [];
-    for (const { userId, siteIds } of entries) {
-      const profile = await this.getStaffTrainingProfile(userId);
+    for (const [index, { userId, siteIds }] of entries.entries()) {
+      const profile = profiles[index];
       rows.push({
         userId,
         fullName: profile.fullName,
@@ -9151,7 +9468,6 @@ export class HostedApi implements ComplyraApi {
 
   async waiveRequirementLine(requirementId: string, reason: string): Promise<void> {
     const session = await this.requireSession();
-    this.requirePermission(session, "hr.view_staff");
     const { data: requirement, error } = await this.client
       .from("training_requirements")
       .select("*")
@@ -9161,6 +9477,10 @@ export class HostedApi implements ComplyraApi {
     throwIf(error, "Training line not found.");
     if (!requirement) throw new Error("Training line not found.");
     const mapped = this.mapTrainingRequirement(requirement);
+    // The staff member may mark their own line N/A with a reason; the House
+    // Manager reviews it before countersigning.
+    const ownLine = mapped.userId === session.userId;
+    if (!ownLine) this.requirePermission(session, "hr.view_staff");
     await this.assertTrainingUnlocked(mapped);
     await this.assertDocumentUnlocked(
       session,
@@ -9198,11 +9518,15 @@ export class HostedApi implements ComplyraApi {
       next_due_on: null,
     });
     throwIf(insertError, "Could not save the N/A.");
-    const { error: updateError } = await this.client
-      .from("training_requirements")
-      .update({ status: "waived_na" })
-      .eq("id", requirementId);
-    throwIf(updateError, "N/A saved, but the line status could not be updated.");
+    // training_signoff_completes_line marks the line waived_na server-side
+    // (staff cannot update requirement rows under RLS); managers set it too.
+    if (!ownLine) {
+      const { error: updateError } = await this.client
+        .from("training_requirements")
+        .update({ status: "waived_na" })
+        .eq("id", requirementId);
+      throwIf(updateError, "N/A saved, but the line status could not be updated.");
+    }
     await this.audit(
       session,
       "training.line_waived",
@@ -9256,6 +9580,190 @@ export class HostedApi implements ComplyraApi {
       "training_countersignature",
       input.countersignatureId,
     );
+  }
+
+  // ===== IN-HOME TRAINING & SITE READINESS =====
+  async getTrainingTemplate(): Promise<TrainingTemplateSettings> {
+    const session = await this.requireSession();
+    return this.p2Template(session.agencyId);
+  }
+
+  async listTrainingTemplateVersions(): Promise<TrainingTemplateSettings[]> {
+    const session = await this.requireSession();
+    const { data, error } = await this.client
+      .from("training_template_versions")
+      .select("*")
+      .eq("agency_id", session.agencyId)
+      .order("version", { ascending: false });
+    throwIf(error, "Could not load the checklist template history.");
+    return ((data ?? []) as Record<string, unknown>[]).map((row) => this.mapTrainingTemplate(row));
+  }
+
+  async saveTrainingTemplate(input: SaveTrainingTemplateInput): Promise<TrainingTemplateSettings> {
+    const session = await this.requireSession();
+    if (!["administrator", "compliance_admin"].includes(session.roleKey)) {
+      throw new Error("Only an agency administrator can change the training checklist template.");
+    }
+    const clean = normalizeTemplateInput(input);
+    const current = await this.p2Template(session.agencyId);
+    const { data, error } = await this.client
+      .from("training_template_versions")
+      .insert({
+        agency_id: session.agencyId,
+        version: current.version + 1,
+        policy_refs: clean.policyRefs,
+        item_wording: clean.itemWording,
+        acknowledgment_text: clean.acknowledgmentText,
+        saved_by: session.userId,
+        saved_by_name: session.fullName,
+      })
+      .select("*")
+      .single();
+    throwIf(error, "Could not save the checklist template.");
+    await this.audit(
+      session,
+      "training.template_saved",
+      `In-home training checklist template saved as version ${current.version + 1}`,
+      "training_template",
+    );
+    return this.mapTrainingTemplate(data as Record<string, unknown>);
+  }
+
+  async recordTrainingSession(input: RecordTrainingSessionInput): Promise<TrainingSession> {
+    const session = await this.requireSession();
+    if (session.userId !== input.userId) this.requirePermission(session, "hr.view_staff");
+    validateSessionInput(input, centralTodayIso());
+    const { data, error } = await this.client
+      .from("training_sessions")
+      .insert({
+        agency_id: session.agencyId,
+        user_id: input.userId,
+        site_id: input.siteId,
+        session_date: input.sessionDate,
+        hours: input.hours,
+        hours_with_hm: input.hoursWithHm,
+        trainer_user_id: input.trainerUserId,
+        // Resolved from the roster by the training_sessions_guard trigger.
+        trainer_name: "",
+        session_type: input.sessionType,
+        notes: input.notes?.trim() || null,
+        recorded_by: session.userId,
+      })
+      .select("*")
+      .single();
+    if (error) this.throwLockAware(error, "Could not log the training session.");
+    const row = this.mapTrainingSession(data as Record<string, unknown>);
+    await this.audit(
+      session,
+      "training.session_logged",
+      `${row.hours}h ${row.sessionType} session with ${row.trainerName} logged for ${await this.profileName(row.userId)}`,
+      "training_session",
+      row.id,
+    );
+    return row;
+  }
+
+  async voidTrainingSession(sessionId: string, reason: string): Promise<void> {
+    const session = await this.requireSession();
+    const trimmed = reason.trim();
+    if (!trimmed) throw new Error("Write why this session is being voided.");
+    const { data, error } = await this.client
+      .from("training_sessions")
+      .update({ voided_at: new Date().toISOString(), void_reason: trimmed })
+      .eq("id", sessionId)
+      .eq("agency_id", session.agencyId)
+      .is("voided_at", null)
+      .select("id, user_id, session_date");
+    if (error) this.throwLockAware(error, "Could not void the training session.");
+    const row = (data ?? [])[0] as { user_id: string; session_date: string } | undefined;
+    if (!row) {
+      throw new Error(
+        "Only the person who logged a session, a House Manager, PM or administrator can void it.",
+      );
+    }
+    await this.audit(
+      session,
+      "training.session_voided",
+      `Training session on ${row.session_date} voided for ${await this.profileName(row.user_id)}: ${trimmed}`,
+      "training_session",
+      sessionId,
+    );
+  }
+
+  async returnTrainingSheet(input: ReturnTrainingSheetInput): Promise<void> {
+    await this.requireSession();
+    const reason = input.reason.trim();
+    if (!reason) throw new Error("Write what needs to be corrected.");
+    const { error } = await this.client.rpc("return_training_sheet", {
+      p_user_id: input.userId,
+      p_site_id: input.siteId,
+      p_reason: reason,
+      p_requirement_ids: input.requirementIds ?? [],
+    });
+    if (error) throw new Error(error.message || "Could not return the training sheet.");
+  }
+
+  async finalizeTrainingSheet(userId: string, siteId: string): Promise<TrainingSheetRecord | null> {
+    const session = await this.requireSession();
+    if (!canReviewTrainingSheet(session.roleKey)) return null;
+    const profile = await this.staffTrainingProfileFor(session, userId);
+    const counter = profile.countersignatures.find((row) => row.siteId === siteId);
+    if (!counter?.hmSignedAt) return null;
+    const existing = (profile.records ?? []).find(
+      (row) => row.siteId === siteId && Date.parse(row.approvedAt) === Date.parse(counter.hmSignedAt as string),
+    );
+    if (existing) return existing;
+    const { data: siteRow } = await this.client.from("sites").select("name").eq("id", siteId).maybeSingle();
+    const siteName = (siteRow as { name?: string } | null)?.name ?? "Program site";
+    const sheet = summarizeSheet(profile, siteId, siteName, centralTodayIso());
+    const { data: events } = await this.client
+      .from("signature_events")
+      .select("field_name, signed_at")
+      .eq("agency_id", session.agencyId)
+      .eq("document_type", "training_checklist")
+      .eq("document_id", trainingChecklistDocId(userId, siteId))
+      .like("field_name", "line:%");
+    const acknowledgedAt: Record<string, string> = {};
+    for (const event of (events ?? []) as { field_name: string; signed_at: string }[]) {
+      const match = /^line:(.+):v(\d+)$/.exec(event.field_name);
+      if (match) acknowledgedAt[match[1]] = event.signed_at;
+    }
+    const template = await this.p2Template(session.agencyId);
+    const snapshot = buildSheetSnapshot({
+      sheet,
+      agencyName: session.agencyName ?? "Agency",
+      templateVersion: counter.templateVersion ?? template.version,
+      acknowledgmentText: counter.acknowledgmentText ?? template.acknowledgmentText,
+      acknowledgedAt,
+    });
+    const version = (profile.records ?? []).filter((row) => row.siteId === siteId).length + 1;
+    const { data, error } = await this.client
+      .from("training_sheet_records")
+      .insert({
+        agency_id: session.agencyId,
+        user_id: userId,
+        site_id: siteId,
+        version,
+        snapshot,
+        content_hash: await snapshotHash(snapshot),
+        approved_by: session.userId,
+        approved_at: counter.hmSignedAt,
+      })
+      .select("*")
+      .single();
+    if (error) {
+      // A concurrent finalize already wrote this approval's record.
+      if (/duplicate|unique/i.test(error.message)) return null;
+      throw new Error("Could not preserve the approved training record.");
+    }
+    await this.audit(
+      session,
+      "training.sheet_recorded",
+      `Approved training record v${version} preserved for ${profile.fullName} at ${siteName}`,
+      "training_sheet",
+      String((data as { id: string }).id),
+    );
+    return this.mapTrainingRecord(data as Record<string, unknown>);
   }
 
   async signStaffChecklist(input: {
@@ -16559,12 +17067,14 @@ export class HostedApi implements ComplyraApi {
   async extractDocumentUpload(
     uploadId: string,
     documentText: string,
-  ): Promise<{ ok: boolean; fallbackUsed: boolean }> {
+    pages?: ExtractionPage[] | null,
+  ): Promise<{ ok: boolean; fallbackUsed: boolean; needsAttention?: boolean }> {
     const session = await this.requireSession();
     this.requirePermission(session, "documents.review");
     const result = await invokeEdgeFunction<{
       ok?: boolean;
       fallback_used?: boolean;
+      needs_attention?: boolean;
       error?: string;
     }>(this.client, "extract-pcsp", {
       upload_id: uploadId,
@@ -16572,10 +17082,14 @@ export class HostedApi implements ComplyraApi {
         await this.listDocumentUploads()
       ).find((u) => u.id === uploadId)?.documentType,
       document_text: documentText,
+      // The document page by page, in order: typed pages as text, scanned
+      // pages as page images (read by the AI under the Google Cloud BAA).
+      ...(pages && pages.length > 0 ? { document_pages: toDocumentPagesPayload(pages) } : {}),
     });
     return {
       ok: result.ok !== false,
       fallbackUsed: Boolean(result.fallback_used),
+      needsAttention: Boolean(result.needs_attention),
     };
   }
 
@@ -16971,6 +17485,7 @@ function mapProfile(row: Record<string, unknown>) {
     jobTitle: (row.job_title as string) ?? "DSP",
     username: (row.username as string) ?? "",
     hiredOn: row.hired_on ? String(row.hired_on).slice(0, 10) : null,
+    supervisorId: (row.supervisor_id as string | null | undefined) ?? null,
   };
 }
 
@@ -17157,6 +17672,18 @@ function mapAckRow(row: Record<string, unknown>): AcknowledgmentRow {
 }
 
 /** The sign-in function's message for a failed attempt, safe to show. */
+function isEndedSessionError(error: { code?: string } | null) {
+  return error?.code === "PT401" || error?.code === "PGRST301";
+}
+
+async function passwordRecoveryError(error: unknown, fallback: string) {
+  if (error instanceof FunctionsHttpError) {
+    const body = await error.context.json().catch(() => null);
+    if (typeof body?.error === "string") return body.error;
+  }
+  return fallback;
+}
+
 async function signInErrorMessage(error: unknown): Promise<string> {
   if (error instanceof FunctionsHttpError) {
     try {

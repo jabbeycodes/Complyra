@@ -32,12 +32,14 @@ import type {
   DocumentStatus,
   DocumentType,
   DocumentUpload,
+  PcspBehavioralSupport,
   PcspExtraction,
   TrackableItem,
   TrackableItemType,
   AddPhysicianOrderInput,
   PhysicianOrderCategory,
   PhysicianOrderLine,
+  ExtractionPage,
 } from "./documents";
 import {
   itemsToRow,
@@ -210,7 +212,7 @@ import {
   type PersonalSpendingEntryView,
   type PersonalSpendingMonthClose,
 } from "./personalSpending";
-import { generateTempPassword } from "./agencyCode";
+import { canResetStaffPassword, passwordResetLink, validRecoveryPassword } from "./passwordRecovery";
 import { assignedSiteIds, canAccessSite, isAgencyWideViewer } from "./dashboard";
 import { trainingRosterEntries } from "./trainingRosterScope";
 import type { ReadinessRecord, ReadinessSources } from "./readinessEvidence";
@@ -272,6 +274,13 @@ import type {
   TrainingRequirementView,
   TrainingSignoff,
   TrainingTopic,
+  RecordTrainingSessionInput,
+  ReturnTrainingSheetInput,
+  SaveTrainingTemplateInput,
+  TrainingSession,
+  TrainingSheetRecord,
+  TrainingSheetReturn,
+  TrainingTemplateSettings,
   UpdateCertificateInput,
   UploadCertificateFileInput,
   UploadDocumentInput,
@@ -354,6 +363,16 @@ import {
 } from "./planStack";
 import { onboardingReadiness } from "./onboardingReadiness";
 import {
+  canManageFamilyAccess,
+  validateFamilyAccessGrant,
+  type FamilyAccessGrant,
+  type FamilyAccessGrantInput,
+  type FamilyAccessLink,
+  type LocalFamilyAccessRow,
+  type RelationshipKind,
+  type ViewerHome,
+} from "./familyAccess";
+import {
   DIGITAL_RECORD_MARK,
   acknowledgmentDueAt,
   instantiateDraft,
@@ -418,8 +437,23 @@ import {
   lineStatusWithSignoff,
   resolveRequirementStatus,
   sumHours,
+  trainingHourRulesFrom,
+  trainingDueOnFrom,
   validateTrainingLineInput,
 } from "../features/training/gate";
+import {
+  buildSheetSnapshot,
+  buildTrainingProfile,
+  chartChecklistViews,
+  snapshotHash,
+  summarizeSheet,
+  validateSessionInput,
+} from "../features/training/inHomeSheet";
+import {
+  builtInTemplate,
+  normalizeTemplateInput,
+  renderTemplateTitle,
+} from "../features/training/inHomeTemplate";
 import {
   allLinesInitialed,
   applyDailyMedDrop,
@@ -434,6 +468,7 @@ import {
   canRequestTrainingCorrection,
   canSeeMeds,
   canSignTrainingAsHm,
+  canReviewTrainingSheet,
   mergeTrainingLines,
   toMedicationView,
   todayIso,
@@ -511,6 +546,9 @@ import {
 } from "./correctiveActions";
 import {
   canDecideGerReport,
+  formatGerDue,
+  gerDeadlines,
+  gerDeadlineStamps,
   canEditGerReportBody,
   canViewGerReports,
   gerNeedsFollowUp,
@@ -742,9 +780,19 @@ export interface ComplyraApi {
    * signature cleared. Records they signed are kept.
    */
   deleteMyAccount(): Promise<void>;
+  // PHASE 8 FAMILY ACCESS — staff (administrator / house manager) manage a
+  // read-only family view for ONE Individual; the viewer reads it through
+  // getViewerHome(). Enforcement is in the database (viewer_home and the
+  // viewer_account_guard policies); these calls only carry it.
+  listFamilyAccess(individualId: string): Promise<import("./familyAccess").FamilyAccessGrant[]>;
+  grantFamilyAccess(input: import("./familyAccess").FamilyAccessGrantInput): Promise<import("./familyAccess").FamilyAccessLink>;
+  updateFamilyAccess(id: string, patch: { personName?: string; relationshipKind?: import("./familyAccess").RelationshipKind }): Promise<void>;
+  renewFamilyAccessLink(id: string): Promise<import("./familyAccess").FamilyAccessLink>;
+  revokeFamilyAccess(id: string, reason: string): Promise<void>;
+  /** The signed-in family viewer's read-only view, or null for anyone else. */
+  getViewerHome(): Promise<import("./familyAccess").ViewerHome | null>;
   changePassword(currentPassword: string, nextPassword: string): Promise<void>;
   createAgency(input: CreateAgencyInput): Promise<CreateAgencyResult>;
-  inviteMember(input: InviteMemberInput): Promise<InviteMemberResult>;
   assignMemberRole(
     userId: string,
     roleKey: string,
@@ -752,7 +800,11 @@ export interface ComplyraApi {
     expiresOn?: string | null,
   ): Promise<void>;
   updateAgencyRole(roleKey: string, permissions: PermissionMap): Promise<void>;
-  resetMemberPassword(userId: string): Promise<{ tempPassword: string }>;
+  resetMemberPassword(userId: string, reason: string, confirmed: boolean): Promise<{ link: string }>;
+  listStaffPasswordResets(userId: string): Promise<{ detail: string; createdAt: string }[]>;
+  requestPasswordRecovery(input: Pick<LoginInput, "agencyCode" | "username">): Promise<void>;
+  redeemPasswordRecovery(token: string, password: string): Promise<string>;
+  watchSessionLoss?(onLoss: () => void): () => void;
   listPendingAgencies(): Promise<PendingAgency[]>;
   /** Operator only: every agency, any status (for the Rules console). */
   listAgencies(): Promise<PendingAgency[]>;
@@ -1336,6 +1388,27 @@ export interface ComplyraApi {
     signatureName: string;
     signatureMark?: string;
   }): Promise<void>;
+  // ===== IN-HOME TRAINING & SITE READINESS API =====
+  /** The agency's current in-home checklist template (version 0 = built-in). */
+  getTrainingTemplate(): Promise<TrainingTemplateSettings>;
+  /** Every saved template version, newest first (history is never rewritten). */
+  listTrainingTemplateVersions(): Promise<TrainingTemplateSettings[]>;
+  /** Administrators save a new template version; signed sheets keep theirs. */
+  saveTrainingTemplate(input: SaveTrainingTemplateInput): Promise<TrainingTemplateSettings>;
+  /** Log a dated training session (staff for themselves; managers for anyone). */
+  recordTrainingSession(input: RecordTrainingSessionInput): Promise<TrainingSession>;
+  /** Void a session logged in error (kept for audit, no longer counted). */
+  voidTrainingSession(sessionId: string, reason: string): Promise<void>;
+  /**
+   * House Manager (or PM/admin) returns a submitted sheet for correction:
+   * clears the staff signature, reopens the flagged lines, notifies the staff member.
+   */
+  returnTrainingSheet(input: ReturnTrainingSheetInput): Promise<void>;
+  /**
+   * Freeze an approved sheet into an append-only record (idempotent: one
+   * record per approval). Returns null while the sheet is not approved.
+   */
+  finalizeTrainingSheet(userId: string, siteId: string): Promise<TrainingSheetRecord | null>;
   // ===== LIFEPATH-P3 API (delegation forms) =====
   /** Create a new RN delegation of a specified nursing task (one form per individual per task). */
   createDelegation(input: {
@@ -1983,11 +2056,16 @@ export interface ComplyraApi {
     extraction: LocalDocumentExtraction;
     items: TrackableItem[];
   }>;
-  /** HOSTED ONLY: invoke the extract-pcsp edge function for real AI extraction. */
+  /**
+   * HOSTED ONLY: invoke the extract-pcsp edge function for real AI
+   * extraction. `pages` (PDFs) is the document page by page — typed pages
+   * as text, scanned pages as page images; null sends `documentText` only.
+   */
   extractDocumentUpload(
     uploadId: string,
     documentText: string,
-  ): Promise<{ ok: boolean; fallbackUsed: boolean }>;
+    pages?: ExtractionPage[] | null,
+  ): Promise<{ ok: boolean; fallbackUsed: boolean; needsAttention?: boolean }>;
   /** Edit a proposed/edited item (documents.review; status → "edited"). */
   updateTrackableItem(
     itemId: string,
@@ -2145,6 +2223,8 @@ export interface WorkspaceView {
     roleKey: string;
     expiresOn: string | null;
     hiredOn: string | null;
+    /** profiles.supervisor_id — who supervises this staff member. */
+    supervisorId?: string | null;
   }[];
   roles: AgencyRole[];
   requirements: Requirement[];
@@ -2843,6 +2923,7 @@ function simulatedItemsFor(
     detail: Record<string, unknown>,
     dueDate: string | null,
     confidence: number | null,
+    alwaysCheck = false,
   ) => {
     const conf =
       confidence === null || confidence === undefined ? null : confidence;
@@ -2855,7 +2936,7 @@ function simulatedItemsFor(
       detail,
       dueDate,
       confidence: conf,
-      needsHumanCheck: conf === null || conf < 0.6,
+      needsHumanCheck: alwaysCheck || conf === null || conf < 0.6,
       status: "proposed",
     });
   };
@@ -2917,6 +2998,103 @@ function simulatedItemsFor(
       { description: extraction.dietary.description, category: "diet" },
       null,
       extraction.dietary.confidence ?? null,
+    );
+  }
+  // Diagnoses / allergies / medications / providers / behavior supports —
+  // mirrors toTrackableItems() in extract-pcsp/extraction.ts. Allergies and
+  // medications always need a person's check.
+  const clean = (v: string | null | undefined) => (typeof v === "string" ? v.trim() : "") || null;
+  for (const d of extraction.diagnoses ?? []) {
+    const name = clean(d?.name);
+    if (!name) continue;
+    const code = clean(d.icd_code);
+    push(
+      "diagnosis",
+      `Diagnosis: ${name.slice(0, 140)}${code ? ` (${code.slice(0, 16)})` : ""}`,
+      { diagnosis: name, icd_code: code, description: code ? `${name} (${code})` : name },
+      null,
+      d.confidence ?? null,
+    );
+  }
+  for (const a of extraction.allergies ?? []) {
+    const allergen = clean(a?.allergen);
+    if (!allergen || /^(?:none|n\/a|nka|nkda|nkfa|no|denies)\b/i.test(allergen)) continue;
+    const reaction = clean(a.reaction);
+    push(
+      "allergy",
+      `Allergy: ${allergen.slice(0, 120)}${reaction ? ` — ${reaction.slice(0, 30)}` : ""}`,
+      {
+        allergen,
+        allergy_type: a.allergy_type ?? null,
+        reaction,
+        severity: clean(a.severity),
+        description: reaction ? `${allergen} (${reaction})` : allergen,
+      },
+      null,
+      a.confidence ?? null,
+      true,
+    );
+  }
+  for (const m of extraction.medications ?? []) {
+    const name = clean(m?.name);
+    if (!name) continue;
+    const summary = [name, clean(m.dose), clean(m.frequency)].filter(Boolean).join(" ");
+    push(
+      "medication",
+      `Medication: ${summary.slice(0, 148)}`,
+      {
+        medication: name,
+        dose: clean(m.dose),
+        route: clean(m.route),
+        frequency: clean(m.frequency),
+        purpose: clean(m.purpose),
+        prescriber: clean(m.prescriber),
+        description: summary,
+      },
+      null,
+      m.confidence ?? null,
+      true,
+    );
+  }
+  for (const p of extraction.providers ?? []) {
+    const name = clean(p?.name);
+    if (!name) continue;
+    const role = clean(p.role);
+    push(
+      "provider",
+      `Provider: ${name.slice(0, 100)}${role ? ` — ${role.slice(0, 50)}` : ""}`,
+      {
+        name,
+        role,
+        organization: clean(p.organization),
+        phone: clean(p.phone),
+        description: [name, role].filter(Boolean).join(" — "),
+      },
+      null,
+      p.confidence ?? null,
+    );
+  }
+  const supports: PcspBehavioralSupport[] = Array.isArray(extraction.behavioral_supports)
+    ? extraction.behavioral_supports
+    : extraction.behavioral_supports
+      ? [extraction.behavioral_supports]
+      : [];
+  for (const b of supports) {
+    if (!b) continue;
+    const behavior = clean(b.behavior);
+    const description = clean(b.description);
+    const label = behavior ?? description;
+    if (!label) continue;
+    push(
+      "behavior_support",
+      `Behavior support: ${label.slice(0, 140)}`,
+      {
+        behavior,
+        description,
+        strategies: b.strategies ?? null,
+      },
+      null,
+      b.confidence ?? null,
     );
   }
   for (const o of extraction.outcomes ?? []) {
@@ -3021,6 +3199,10 @@ function mapPlan(store: MemoryStore, version: DocumentVersion): Plan {
     status: reviewStatusLabel(version.status),
     pages: version.pageCount,
   };
+}
+
+function relationshipPhrase(kind: RelationshipKind) {
+  return kind === "self" ? "the person themself" : kind === "legal_guardian" ? "legal guardian" : kind === "parent" ? "parent" : kind === "sibling" ? "sibling" : "family member";
 }
 
 function log(
@@ -3651,6 +3833,7 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
         roleKey: membership.roleKey ?? membership.role,
         expiresOn: membership.expiresOn ?? null,
         hiredOn: profile.hiredOn ?? null,
+        supervisorId: profile.supervisorId ?? null,
       };
     }),
     requirements: requirements.map((row) => mapRequirement(store, row)),
@@ -4856,15 +5039,24 @@ export class LocalApi implements ComplyraApi {
     if (!agency || !profile || !credential) {
       throw new Error(LOGIN_FAILED_MESSAGE);
     }
-    if (credential.password !== input.password) {
+    if (!credential.password || credential.password !== input.password) {
       throw new Error(LOGIN_FAILED_MESSAGE);
     }
     const membership = this.store.db.memberships.find(
       (row) => row.userId === profile.id && row.agencyId === agency.id,
     );
     if (!membership || (membership.expiresOn && membership.expiresOn < todayIso())) {
+      // PHASE 8: a family-access viewer has no membership by design. Mark the
+      // viewer session (never a staff session) and let the caller open the
+      // family view through getViewerHome().
+      if (!membership && this.liveViewerRow(profile.id)) {
+        this.store.sessionUserId = null;
+        this.store.db.viewerSessionUserId = profile.id;
+        await persistMeta(this.store);
+      }
       throw new Error(LOGIN_NO_MEMBERSHIP_MESSAGE);
     }
+    this.store.db.viewerSessionUserId = null;
     this.store.sessionUserId = credential.userId;
     const session = currentSession(this.store)!;
     // 13 CSR 65-3.050: track user log-in.
@@ -4929,6 +5121,7 @@ export class LocalApi implements ComplyraApi {
       ? currentSession(this.store)
       : null;
     this.store.sessionUserId = null;
+    this.store.db.viewerSessionUserId = null;
     this.store.signingReauthAt.clear();
     if (session) {
       // 13 CSR 65-3.050: track user log-out. Re-auth state is cleared so a
@@ -5048,7 +5241,335 @@ export class LocalApi implements ComplyraApi {
   }
 
   async inviteMember(input: InviteMemberInput): Promise<InviteMemberResult> {
+    return this.createDemoMember(assertSession(this.store), input, true);
+  }
+
+  async reserveDemoEmployee(input: Omit<InviteMemberInput, "tempPassword">) {
+    await hydrate();
     const session = assertSession(this.store);
+    const username = normalizeUsername(input.username);
+    if (!hasPermission(session, "members.invite") || !canGrantRole(session.roleKey, input.roleKey)) {
+      throw new Error("You do not have permission to invite that member.");
+    }
+    if (!USERNAME_PATTERN.test(username) || !input.fullName.trim()) throw new Error("Enter the employee’s name and a valid username.");
+    if (this.store.db.profiles.some((profile) => profile.homeAgencyId === session.agencyId &&
+      normalizeUsername(profile.username) === username)) throw new Error("That username is already used in this agency.");
+    const token = newPacketToken();
+    const hash = await tokenHash(token);
+    const id = crypto.randomUUID();
+    (this.store.db.demoEmployeeInvitations ??= {})[hash] = {
+      id, inviterId: session.userId, expiresAt: Date.now() + 3 * 86400000, input: { ...input, username },
+    };
+    await persistMeta(this.store);
+    return { employeeId: id, token, emailSent: false };
+  }
+
+  // ── PHASE 8 FAMILY ACCESS (demo store; mirrors 20261206220000) ─────────
+  private familyRows(): LocalFamilyAccessRow[] {
+    return (this.store.db.familyAccess ??= []);
+  }
+
+  private liveViewerRow(userId: string): LocalFamilyAccessRow | undefined {
+    return this.familyRows().find(
+      (row) => row.viewerUserId === userId && row.activatedAt && !row.revokedAt,
+    );
+  }
+
+  private familyManagerFor(individualId: string) {
+    const session = assertSession(this.store);
+    if (!canManageFamilyAccess(session)) {
+      throw new Error("Only an administrator or house manager for this person can give family access.");
+    }
+    const person = accessibleIndividual(this.store, session, individualId);
+    return { session, person };
+  }
+
+  private familyRow(id: string) {
+    const row = this.familyRows().find((item) => item.id === id);
+    if (!row) throw new Error("Family access is unavailable.");
+    const { session, person } = this.familyManagerFor(row.individualId);
+    if (row.agencyId !== session.agencyId) throw new Error("Family access is unavailable.");
+    return { session, person, row };
+  }
+
+  private async issueFamilyLink(row: LocalFamilyAccessRow): Promise<FamilyAccessLink> {
+    const invitations = (this.store.db.demoViewerInvitations ??= {});
+    for (const [hash, invite] of Object.entries(invitations)) {
+      if (invite.grantId === row.id) delete invitations[hash];
+    }
+    const token = newPacketToken();
+    const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    invitations[await tokenHash(token)] = { grantId: row.id, expiresAt };
+    row.linkExpiresAt = new Date(expiresAt).toISOString();
+    const agency = this.store.db.agencies.find((item) => item.id === row.agencyId);
+    return { relationshipId: row.id, token, username: row.username, agencyCode: agency?.agencyCode ?? "" };
+  }
+
+  private familyGrantView(row: LocalFamilyAccessRow): FamilyAccessGrant {
+    const { agencyId: _agency, viewerUserId: _viewer, grantedBy: _by, revokedBy: _rb, ...grant } = row;
+    return { ...grant, linkExpiresAt: row.activatedAt || row.revokedAt ? null : row.linkExpiresAt };
+  }
+
+  async listFamilyAccess(individualId: string) {
+    await hydrate();
+    const session = assertSession(this.store);
+    if (!canManageFamilyAccess(session)) return [];
+    try {
+      accessibleIndividual(this.store, session, individualId);
+    } catch {
+      return [];
+    }
+    return this.familyRows()
+      .filter((row) => row.agencyId === session.agencyId && row.individualId === individualId)
+      .sort((a, b) => Number(Boolean(a.revokedAt)) - Number(Boolean(b.revokedAt)) || b.grantedAt.localeCompare(a.grantedAt))
+      .map((row) => this.familyGrantView(row));
+  }
+
+  async grantFamilyAccess(input: FamilyAccessGrantInput) {
+    await hydrate();
+    const { session, person } = this.familyManagerFor(input.individualId);
+    const problem = validateFamilyAccessGrant(input);
+    if (problem) throw new Error(problem);
+    const username = normalizeUsername(input.username);
+    const taken =
+      this.store.db.profiles.some(
+        (row) => row.homeAgencyId === session.agencyId && normalizeUsername(row.username) === username,
+      ) ||
+      this.familyRows().some(
+        (row) => row.agencyId === session.agencyId && row.username === username && !row.revokedAt,
+      );
+    if (taken) throw new Error("That username is already used in this agency.");
+    if (
+      input.relationshipKind === "self" &&
+      this.familyRows().some((row) => row.individualId === person.id && row.relationshipKind === "self" && !row.revokedAt)
+    ) {
+      throw new Error("This person already has their own access.");
+    }
+    const actor = this.store.db.profiles.find((row) => row.id === session.userId);
+    const row: LocalFamilyAccessRow = {
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      individualId: person.id,
+      personName: input.personName.trim(),
+      relationshipKind: input.relationshipKind,
+      username,
+      grantedAt: new Date().toISOString(),
+      grantedBy: session.userId,
+      grantedByName: actor?.fullName ?? "",
+      activatedAt: null,
+      revokedAt: null,
+      revokedBy: null,
+      revokedByName: "",
+      revokeReason: "",
+      linkExpiresAt: null,
+      viewerUserId: null,
+    };
+    this.familyRows().push(row);
+    const link = await this.issueFamilyLink(row);
+    log(this.store, session, "viewer.access_granted",
+      `${session.fullName} gave ${row.personName} (${relationshipPhrase(row.relationshipKind)}) read-only family access to ${person.fullName}'s record. Sign-in name: ${username}.`,
+      "individual", person.id);
+    await persistMeta(this.store);
+    return link;
+  }
+
+  async updateFamilyAccess(id: string, patch: { personName?: string; relationshipKind?: RelationshipKind }) {
+    await hydrate();
+    const { session, person, row } = this.familyRow(id);
+    if (row.revokedAt) throw new Error("This access has ended.");
+    const name = patch.personName?.trim() || row.personName;
+    const kind = patch.relationshipKind ?? row.relationshipKind;
+    const problem = validateFamilyAccessGrant({ individualId: row.individualId, personName: name, relationshipKind: kind, username: row.username });
+    if (problem) throw new Error(problem);
+    if (kind === "self" && row.relationshipKind !== "self" &&
+      this.familyRows().some((item) => item.individualId === row.individualId && item.relationshipKind === "self" && !item.revokedAt && item.id !== row.id)) {
+      throw new Error("This person already has their own access.");
+    }
+    if (name === row.personName && kind === row.relationshipKind) return;
+    const before = `${row.personName} (${relationshipPhrase(row.relationshipKind)})`;
+    row.personName = name;
+    row.relationshipKind = kind;
+    const viewer = row.viewerUserId ? this.store.db.profiles.find((item) => item.id === row.viewerUserId) : undefined;
+    if (viewer) viewer.fullName = name;
+    log(this.store, session, "viewer.relationship_changed",
+      `${session.fullName} changed a family access relationship on ${person.fullName}'s record: ${before} is now ${name} (${relationshipPhrase(kind)}).`,
+      "individual", person.id);
+    await persistMeta(this.store);
+  }
+
+  async renewFamilyAccessLink(id: string) {
+    await hydrate();
+    const { session, person, row } = this.familyRow(id);
+    if (row.revokedAt) throw new Error("This access has ended.");
+    if (row.activatedAt) throw new Error("This account is already active.");
+    const link = await this.issueFamilyLink(row);
+    log(this.store, session, "viewer.activation_renewed",
+      `${session.fullName} sent ${row.personName} (${relationshipPhrase(row.relationshipKind)}) a new family access activation link for ${person.fullName}'s record. Earlier links no longer work.`,
+      "individual", person.id);
+    await persistMeta(this.store);
+    return link;
+  }
+
+  async revokeFamilyAccess(id: string, reason: string) {
+    await hydrate();
+    const { session, person, row } = this.familyRow(id);
+    if (row.revokedAt) throw new Error("This access has already ended.");
+    const why = reason.trim().slice(0, 500);
+    row.revokedAt = new Date().toISOString();
+    row.revokedBy = session.userId;
+    row.revokedByName = session.fullName;
+    row.revokeReason = why;
+    row.linkExpiresAt = null;
+    const invitations = this.store.db.demoViewerInvitations ?? {};
+    for (const [hash, invite] of Object.entries(invitations)) {
+      if (invite.grantId === row.id) delete invitations[hash];
+    }
+    if (row.viewerUserId) {
+      const credential = this.store.db.credentials.find((item) => item.userId === row.viewerUserId);
+      if (credential) credential.password = "";
+      if (this.store.db.viewerSessionUserId === row.viewerUserId) this.store.db.viewerSessionUserId = null;
+    }
+    log(this.store, session, "viewer.access_revoked",
+      `${session.fullName} ended ${row.personName}'s (${relationshipPhrase(row.relationshipKind)}) family access to ${person.fullName}'s record.${why ? ` Reason: ${why}` : ""}`,
+      "individual", person.id);
+    await persistMeta(this.store);
+  }
+
+  /** Opening a demo link: can it still be used? Reads only; never uses it up. */
+  async checkDemoViewerLink(token: string): Promise<boolean> {
+    await hydrate();
+    if (!/^[0-9a-f]{64}$/.test(token)) return false;
+    const invite = (this.store.db.demoViewerInvitations ?? {})[await tokenHash(token)];
+    const row = invite ? this.familyRows().find((item) => item.id === invite.grantId) : undefined;
+    return Boolean(invite && row && invite.expiresAt > Date.now() && !row.revokedAt && !row.activatedAt);
+  }
+
+  async activateDemoViewer(token: string, password: string) {
+    await hydrate();
+    if (password.length < 12 || new TextEncoder().encode(password).length > 72) {
+      throw new Error("Choose a password with at least 12 characters and at most 72 UTF-8 bytes.");
+    }
+    const unavailable = "This link has expired, was already used, or was turned off. Ask the agency for a new link.";
+    if (!/^[0-9a-f]{64}$/.test(token)) throw new Error(unavailable);
+    const invitations = (this.store.db.demoViewerInvitations ??= {});
+    const hash = await tokenHash(token);
+    const invite = invitations[hash];
+    const row = invite ? this.familyRows().find((item) => item.id === invite.grantId) : undefined;
+    if (!invite || !row || invite.expiresAt <= Date.now() || row.revokedAt || row.activatedAt) {
+      throw new Error(unavailable);
+    }
+    const agency = this.store.db.agencies.find((item) => item.id === row.agencyId);
+    if (!agency) throw new Error(unavailable);
+    const userId = crypto.randomUUID();
+    const email = `${row.username}@${agency.agencyCode.toLowerCase()}.complyrer.user`;
+    this.store.db.profiles.push({
+      id: userId, fullName: row.personName, email, jobTitle: "Family access",
+      username: row.username, homeAgencyId: row.agencyId, mustChangePassword: false,
+    });
+    this.store.db.credentials.push({ userId, email, password });
+    row.viewerUserId = userId;
+    row.activatedAt = new Date().toISOString();
+    row.linkExpiresAt = null;
+    delete invitations[hash];
+    const person = this.store.db.individuals.find((item) => item.id === row.individualId);
+    this.store.db.audit.unshift({
+      id: crypto.randomUUID(), agencyId: row.agencyId, actorId: userId, action: "viewer.activated",
+      targetType: "individual", targetId: row.individualId,
+      detail: `${row.personName} (${relationshipPhrase(row.relationshipKind)}) activated read-only family access to ${person?.fullName ?? "the person"}'s record.`,
+      createdAt: new Date().toISOString(),
+    });
+    await persistMeta(this.store);
+    return { agencyCode: agency.agencyCode, username: row.username };
+  }
+
+  async getViewerHome(): Promise<ViewerHome | null> {
+    await hydrate();
+    const userId = this.store.db.viewerSessionUserId;
+    if (!userId) return null;
+    const row = this.liveViewerRow(userId);
+    if (!row || this.store.db.memberships.some((item) => item.userId === userId)) return null;
+    const person = this.store.db.individuals.find((item) => item.id === row.individualId && item.agencyId === row.agencyId);
+    if (!person) return null;
+    const today = centralTodayIso();
+    const site = this.store.db.sites.find((item) => item.id === person.siteId);
+    const agency = this.store.db.agencies.find((item) => item.id === row.agencyId);
+    const profile = person.profile;
+    const orders = this.store.db.medicationOrders ?? [];
+    return {
+      viewer: { name: row.personName, relationshipKind: row.relationshipKind },
+      agencyName: agency?.name ?? "",
+      profile: {
+        fullName: person.fullName,
+        preferredName: profile?.goesBy ?? "",
+        dateOfBirth: person.dateOfBirth,
+        home: site?.name ?? "",
+        language: profile?.language ?? "",
+        serviceCoordinator: profile?.serviceCoordinator ?? "",
+        planStart: profile?.implementationStart ?? "",
+        planEnd: profile?.implementationEnd ?? "",
+        specializedDiet: profile?.specializedDiet ?? "",
+        allergies: (profile?.allergies ?? [])
+          .filter((item) => item.status === "active" && item.allergen.trim())
+          .map((item) => ({ allergen: item.allergen, reaction: item.reaction })),
+      },
+      programs: this.store.db.ispPrograms
+        .filter((item) => item.individualId === person.id && item.status === "approved" && item.expiresOn >= today)
+        .sort((a, b) => b.effectiveOn.localeCompare(a.effectiveOn) || a.name.localeCompare(b.name))
+        .map((item) => ({
+          name: item.name, planYear: item.planYear, effectiveOn: item.effectiveOn, expiresOn: item.expiresOn,
+          goals: this.store.db.ispProgramTasks
+            .filter((task) => task.programId === item.id)
+            .sort((a, b) => a.sortOrder - b.sortOrder || a.title.localeCompare(b.title))
+            .map((task) => task.title),
+        })),
+      appointments: this.store.db.appointments
+        .filter((item) => item.individualId === person.id && !item.deletedAt && item.startsOn >= today)
+        .sort((a, b) => a.startsOn.localeCompare(b.startsOn) || a.startTime.localeCompare(b.startTime))
+        .slice(0, 25)
+        .map((item) => ({
+          date: item.startsOn, startTime: item.startTime.slice(0, 5), endTime: item.endTime.slice(0, 5),
+          provider: item.consultant, specialty: item.specialty, reason: item.reason, place: item.visitAddress,
+        })),
+      medications: this.store.db.medications
+        .filter((item) => item.individualId === person.id)
+        .flatMap((item) => {
+          const order = item.sourceOrderId ? orders.find((o) => o.id === item.sourceOrderId) : undefined;
+          if (order && order.status !== "active") return [];
+          return [{
+            name: item.name, strength: item.strength, asNeeded: item.kind === "prn",
+            dose: order?.dose ?? "", schedule: order?.schedule ?? "",
+            times: item.kind === "prn" ? [] : [...(order?.scheduleTimes ?? [])],
+            purpose: order?.reason ?? "",
+          }];
+        })
+        .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase())),
+    };
+  }
+
+  async activateDemoEmployee(token: string, password: string) {
+    await hydrate();
+    if (password.length < 12 || new TextEncoder().encode(password).length > 72) {
+      throw new Error("Choose a password with at least 12 characters and at most 72 UTF-8 bytes.");
+    }
+    const hash = await tokenHash(token);
+    const invitations = this.store.db.demoEmployeeInvitations;
+    const invitation = invitations?.[hash];
+    if (!invitation || invitation.expiresAt <= Date.now() || !invitations) {
+      throw new Error("Activation link is expired or already used.");
+    }
+    const inviter = currentSession({ ...this.store, sessionUserId: invitation.inviterId });
+    if (!inviter) throw new Error("The employee invitation is unavailable.");
+    delete invitations[hash];
+    try {
+      await this.createDemoMember(inviter, { ...invitation.input, tempPassword: password }, false, invitation.id);
+    } catch (error) {
+      invitations[hash] = invitation;
+      throw error;
+    }
+  }
+
+  private async createDemoMember(session: SessionUser, input: InviteMemberInput, mustChangePassword: boolean,
+    userId: string = crypto.randomUUID()): Promise<InviteMemberResult> {
     if (!hasPermission(session, "members.invite")) {
       throw new Error("You do not have permission to add members.");
     }
@@ -5078,7 +5599,6 @@ export class LocalApi implements ComplyraApi {
     }
     const agency = this.store.db.agencies.find((row) => row.id === session.agencyId);
     if (!agency) throw new Error("Agency not found.");
-    const userId = crypto.randomUUID();
     const email = `${username}@${agency.agencyCode.toLowerCase()}.complyrer.user`;
     const capability = capabilityForRoleKey(input.roleKey);
     this.store.db.profiles.push({
@@ -5088,7 +5608,7 @@ export class LocalApi implements ComplyraApi {
       jobTitle: input.jobTitle?.trim() || roleLabel(input.roleKey),
       username,
       homeAgencyId: session.agencyId,
-      mustChangePassword: true,
+      mustChangePassword,
       hiredOn: todayIso(),
     });
     this.store.db.memberships.push({
@@ -5217,29 +5737,72 @@ export class LocalApi implements ComplyraApi {
     await persistMeta(this.store);
   }
 
-  async resetMemberPassword(userId: string) {
+  async resetMemberPassword(userId: string, reason: string, confirmed: boolean) {
     const session = assertSession(this.store);
-    assertCan(session, "members.reset_password");
+    if (!canResetStaffPassword(session.roleKey) || session.mustChangePassword) {
+      throw new Error("You do not have permission to reset passwords.");
+    }
+    if (!confirmed || !reason.trim() || reason.trim().length > 1000 || userId === session.userId) {
+      throw new Error("Confirm the reset and enter a reason.");
+    }
     const membership = this.store.db.memberships.find(
       (row) => row.userId === userId && row.agencyId === session.agencyId,
     );
-    if (!membership) throw new Error("Staff member not found.");
     const profile = this.store.db.profiles.find((row) => row.id === userId);
     const credential = this.store.db.credentials.find((row) => row.userId === userId);
-    if (!profile || !credential) throw new Error("Staff member not found.");
-    const tempPassword = generateTempPassword();
-    credential.password = tempPassword;
+    if (!membership || !profile || profile.homeAgencyId !== session.agencyId || !credential) {
+      throw new Error("Staff member not found.");
+    }
+    if (!canResetStaffPassword(session.roleKey, membership.roleKey) ||
+        (profile.platformAdmin && (!session.platformAdmin || session.roleKey !== "administrator"))) {
+      throw new Error("You cannot reset that staff member’s password.");
+    }
+    const token = Array.from(crypto.getRandomValues(new Uint8Array(32)),
+      (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+    credential.password = "";
+    credential.reset = {
+      hash: Array.from(new Uint8Array(hash)).join(","),
+      expiresAt: Date.now() + 60 * 60_000,
+      requestedBy: session.fullName,
+    };
     profile.mustChangePassword = true;
-    log(
-      this.store,
-      session,
-      "member.password_reset",
-      `Temporary password issued for ${profile.fullName}`,
-      "profile",
-      userId,
-    );
+    log(this.store, session, "member.password_reset",
+      `${session.fullName} requested a password reset for ${profile.fullName}. Reason: ${reason.trim()}`, "profile", userId);
     await persistMeta(this.store);
-    return { tempPassword };
+    return { link: passwordResetLink(token) };
+  }
+
+  async listStaffPasswordResets(userId: string) {
+    const session = assertSession(this.store);
+    if (!canResetStaffPassword(session.roleKey)) return [];
+    return this.store.db.audit.filter((row) => row.agencyId === session.agencyId &&
+      row.action === "member.password_reset" && row.targetId === userId);
+  }
+
+  async requestPasswordRecovery(_input: Pick<LoginInput, "agencyCode" | "username">) {
+    // The browser-only demo has no verified contacts or email service.
+  }
+
+  async redeemPasswordRecovery(token: string, password: string) {
+    await hydrate();
+    if (!/^[0-9a-f]{64}$/.test(token) || !validRecoveryPassword(password)) {
+      throw new Error("Check the link and choose a password between 8 characters and 72 bytes.");
+    }
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+    const hash = Array.from(new Uint8Array(digest)).join(",");
+    const credential = this.store.db.credentials.find((row) => row.reset?.hash === hash);
+    const profile = this.store.db.profiles.find((row) => row.id === credential?.userId);
+    if (!credential?.reset || credential.reset.expiresAt <= Date.now() || !profile || profile.deletedAt) {
+      throw new Error("This link is invalid, expired, or already used.");
+    }
+    const { requestedBy } = credential.reset;
+    delete credential.reset;
+    credential.password = password;
+    profile.mustChangePassword = false;
+    if (this.store.sessionUserId === credential.userId) this.store.sessionUserId = null;
+    await persistMeta(this.store);
+    return requestedBy;
   }
 
   async listAgencies(): Promise<PendingAgency[]> {
@@ -9693,6 +10256,10 @@ export class LocalApi implements ComplyraApi {
     trainingCountersignatures: TrainingCountersignature[];
     trainingLegacyLineSignoffs: Record<string, LegacyLineSignoffInput & { initialedAt: string }>;
     trainingLegacyChecklistMarks: Record<string, { staffMark?: string; hmMark?: string }>;
+    trainingSessions: TrainingSession[];
+    trainingSheetReturns: TrainingSheetReturn[];
+    trainingSheetRecords: TrainingSheetRecord[];
+    trainingTemplateVersions: TrainingTemplateSettings[];
   } {
     const db = this.store.db as unknown as {
       trainingRequirements?: TrainingRequirement[];
@@ -9700,19 +10267,106 @@ export class LocalApi implements ComplyraApi {
       trainingCountersignatures?: TrainingCountersignature[];
       trainingLegacyLineSignoffs?: Record<string, LegacyLineSignoffInput & { initialedAt: string }>;
       trainingLegacyChecklistMarks?: Record<string, { staffMark?: string; hmMark?: string }>;
+      trainingSessions?: TrainingSession[];
+      trainingSheetReturns?: TrainingSheetReturn[];
+      trainingSheetRecords?: TrainingSheetRecord[];
+      trainingTemplateVersions?: TrainingTemplateSettings[];
     };
     db.trainingRequirements ??= [];
     db.trainingSignoffs ??= [];
     db.trainingCountersignatures ??= [];
     db.trainingLegacyLineSignoffs ??= {};
     db.trainingLegacyChecklistMarks ??= {};
-    return db as {
-      trainingRequirements: TrainingRequirement[];
-      trainingSignoffs: TrainingSignoff[];
-      trainingCountersignatures: TrainingCountersignature[];
-      trainingLegacyLineSignoffs: Record<string, LegacyLineSignoffInput & { initialedAt: string }>;
-      trainingLegacyChecklistMarks: Record<string, { staffMark?: string; hmMark?: string }>;
-    };
+    db.trainingSessions ??= [];
+    db.trainingSheetReturns ??= [];
+    db.trainingSheetRecords ??= [];
+    db.trainingTemplateVersions ??= [];
+    return db as ReturnType<LocalApi["p2Collections"]>;
+  }
+
+  /** The agency's current checklist template (built-in when none saved). */
+  private p2Template(agencyId: string): TrainingTemplateSettings {
+    const versions = this.p2Collections().trainingTemplateVersions.filter(
+      (row) => row.agencyId === agencyId,
+    );
+    return versions.sort((a, b) => b.version - a.version)[0] ?? builtInTemplate(agencyId);
+  }
+
+  /** The agency's in-ratio hour minimums (rule store; defaults 20 / 8). */
+  private p2ChecklistDueOn(agencyId: string): string {
+    const rules = new LocalRulesStore({
+      userId: "training",
+      fullName: "Training",
+      isOperator: false,
+      adminOfAgencyId: null,
+      memberOfAgencyIds: [agencyId],
+    });
+    return trainingDueOnFrom(rules.effectiveNow(agencyId), todayIso());
+  }
+
+  private p2HourRules(agencyId: string) {
+    const rules = new LocalRulesStore({
+      userId: "training",
+      fullName: "Training",
+      isOperator: false,
+      adminOfAgencyId: null,
+      memberOfAgencyIds: [agencyId],
+    });
+    return trainingHourRulesFrom(rules.effectiveNow(agencyId));
+  }
+
+  /**
+   * A countersignature row on (user, site) is cleared when new lines land on
+   * the sheet: the new lines must be acknowledged and the sheet signed
+   * again. An approved sheet's frozen record stays. Mirrors the hosted
+   * training_lines_reopen_sheet trigger.
+   */
+  private p2ReopenSheetForNewLines(
+    agencyId: string,
+    userId: string,
+    siteId: string,
+    actor: SessionUser | null,
+  ) {
+    const coll = this.p2Collections();
+    const index = coll.trainingCountersignatures.findIndex(
+      (row) => row.agencyId === agencyId && row.userId === userId && row.siteId === siteId,
+    );
+    if (index < 0) return;
+    const [removed] = coll.trainingCountersignatures.splice(index, 1);
+    const sigColl = this.sigCollections();
+    sigColl.signatureEvents = sigColl.signatureEvents.filter(
+      (row) =>
+        !(
+          row.agencyId === agencyId &&
+          row.documentType === "training_checklist" &&
+          row.documentId === trainingChecklistDocId(userId, siteId) &&
+          (row.fieldName === "staff_sign" || row.fieldName === "hm_countersign")
+        ),
+    );
+    if (removed.hmSignedAt) {
+      this.pushRecognitionNotification({
+        agencyId,
+        userId,
+        roleKey: null,
+        type: "training.reopened",
+        title: "New in-home training assigned",
+        body: "New training items were added to your approved checklist. Acknowledge them and sign again.",
+        deepLink: "/training",
+        entityType: "training_sheet",
+        entityId: removed.id,
+        dedupeKey: `training.reopened:${removed.id}`,
+      });
+      if (actor) {
+        log(
+          this.store,
+          actor,
+          "training.sheet_reopened",
+          `${ownerName(this.store, userId)}'s approved training sheet reopened for newly assigned lines; the approved record is kept`,
+          "training_sheet",
+          removed.id,
+        );
+      }
+    }
   }
 
   /** Internal generator — no permission check; callers gate access. */
@@ -9730,6 +10384,10 @@ export class LocalApi implements ComplyraApi {
     const coll = this.p2Collections();
     const now = new Date().toISOString();
     const created: TrainingRequirement[] = [];
+    const template = this.p2Template(input.agencyId);
+    const individualName = input.individualId
+      ? (this.store.db.individuals.find((row) => row.id === input.individualId)?.fullName ?? null)
+      : null;
     for (const topicId of input.topicIds) {
       if (!TRAINING_TOPIC_BY_ID[topicId]) continue;
       const duplicate = coll.trainingRequirements.some(
@@ -9754,9 +10412,19 @@ export class LocalApi implements ComplyraApi {
         status: "pending",
         dueOn: input.dueOn ?? null,
         createdAt: now,
+        titleSnapshot: renderTemplateTitle(TRAINING_TOPIC_BY_ID[topicId], template, individualName),
+        templateVersion: template.version,
       };
       coll.trainingRequirements.push(row);
       created.push(row);
+    }
+    if (created.length > 0 && input.siteId) {
+      this.p2ReopenSheetForNewLines(
+        input.agencyId,
+        input.userId,
+        input.siteId,
+        currentSession(this.store) ?? null,
+      );
     }
     return created;
   }
@@ -9847,6 +10515,8 @@ export class LocalApi implements ComplyraApi {
     const individualId = input.individualId ?? null;
     let created: TrainingRequirement[];
     if (input.source === "checklist" && !input.topicIds) {
+      // The agency's completion window sets the due date unless one was given.
+      input = { ...input, dueOn: input.dueOn ?? this.p2ChecklistDueOn(session.agencyId) };
       // Sections 1–5 once per staff per site; section 6 once per staff per individual.
       created = this.p2GenerateTraining({
         agencyId: session.agencyId,
@@ -9945,7 +10615,7 @@ export class LocalApi implements ComplyraApi {
     const signoff = this.p2SignoffFor(requirement.id);
     return {
       ...requirement,
-      topicTitle: renderTopicTitle(topic, individual?.fullName),
+      topicTitle: requirement.titleSnapshot ?? renderTopicTitle(topic, individual?.fullName),
       section: topic?.section ?? 5,
       perIndividual: topic?.perIndividual ?? false,
       individualName: individual?.fullName ?? null,
@@ -9978,9 +10648,6 @@ export class LocalApi implements ComplyraApi {
       (row) => row.agencyId === session.agencyId && row.userId === userId,
     );
     const siteIds = [...new Set(requirements.map((row) => row.siteId).filter(Boolean))] as string[];
-    const siteNames = siteIds.map(
-      (siteId) => this.store.db.sites.find((row) => row.id === siteId)?.name ?? "Unknown site",
-    );
     const individualIds = [
       ...new Set(requirements.map((row) => row.individualId).filter(Boolean)),
     ] as string[];
@@ -9988,64 +10655,47 @@ export class LocalApi implements ComplyraApi {
       .map((id) => this.store.db.individuals.find((row) => row.id === id))
       .filter((row): row is IndividualRecord => Boolean(row))
       .map((row) => ({ id: row.id, fullName: row.fullName }));
-    const signoffs = requirements
-      .map((row) => row.signoff)
-      .filter((row): row is TrainingSignoff => Boolean(row));
-    const { hoursTotal, hoursWithHm } = sumHours(
-      signoffs.map((row) => ({
-        hoursTotal: row.hoursTotal,
-        hoursWithHm: row.hoursWithHm,
-        na: row.na,
-      })),
+    const mine = <T extends { agencyId: string; userId: string }>(rows: T[]) =>
+      rows.filter((row) => row.agencyId === session.agencyId && row.userId === userId);
+    const sessions = mine(coll.trainingSessions);
+    // The in-home checklists on Individuals' charts — the same rows the
+    // chart's "Assigned staff" card shows and signs (read, never copied).
+    const chartChecklists = chartChecklistViews(
+      this.store.db.trainingChecklists.filter(
+        (row) => row.agencyId === session.agencyId && row.staffUserId === userId,
+      ),
+      new Map(
+        this.store.db.individuals.map((row) => [
+          row.id,
+          { fullName: row.fullName, siteId: row.siteId ?? null },
+        ]),
+      ),
     );
-    let complete = 0;
-    let pending = 0;
-    let overdue = 0;
-    let waived = 0;
-    for (const row of requirements) {
-      if (row.resolvedStatus === "complete") complete += 1;
-      else if (row.resolvedStatus === "waived_na") waived += 1;
-      else if (row.resolvedStatus === "overdue") overdue += 1;
-      else pending += 1;
-    }
-    const required = complete + pending + overdue;
-    // Countersignature is per site: the gate needs every assigned site countersigned.
-    let staffCountersigned = siteIds.length > 0;
-    let hmCountersigned = siteIds.length > 0;
-    for (const siteId of siteIds) {
-      const counter = countersignatures.find((row) => row.siteId === siteId);
-      if (!counter?.staffSignedAt) staffCountersigned = false;
-      if (!counter?.hmSignedAt) hmCountersigned = false;
-    }
-    const gate = evaluateInRatioGate({
-      signoffs: signoffs.map((row) => ({
-        hoursTotal: row.hoursTotal,
-        hoursWithHm: row.hoursWithHm,
-        na: row.na,
-      })),
-      requiredTotal: required,
-      completeCount: complete,
-      pendingCount: pending,
-      overdueCount: overdue,
-      staffCountersigned,
-      hmCountersigned,
-    });
-    const reasons = [...gate.reasons];
-    if (requirements.length === 0) reasons.unshift("No training assigned yet");
-    return {
+    const sheetSiteIds = new Set([
+      ...siteIds,
+      ...countersignatures.map((row) => row.siteId),
+      ...sessions.map((row) => row.siteId),
+      ...(chartChecklists.map((row) => row.siteId).filter(Boolean) as string[]),
+    ]);
+    const siteNameById = new Map(
+      [...sheetSiteIds].map((id) => [
+        id,
+        this.store.db.sites.find((row) => row.id === id)?.name ?? "Unknown site",
+      ]),
+    );
+    return buildTrainingProfile({
       userId,
       fullName: profile.fullName,
-      siteNames,
-      individualNames,
       requirements,
       countersignatures,
-      hoursTotal: gate.hoursTotal,
-      hoursWithHm: gate.hoursWithHm,
-      counts: { required, complete, pending, overdue, waived },
-      clearedForInRatio: gate.cleared && requirements.length > 0,
-      gateReasons: reasons,
-      certificates: [],
-    };
+      siteNameById,
+      individualNames,
+      sessions,
+      returns: mine(coll.trainingSheetReturns),
+      records: mine(coll.trainingSheetRecords),
+      hourRules: this.p2HourRules(session.agencyId),
+      chartChecklists,
+    });
   }
 
   async listStaffNeedingClearance(siteId?: string): Promise<StaffClearanceRow[]> {
@@ -10198,12 +10848,14 @@ export class LocalApi implements ComplyraApi {
 
   async waiveRequirementLine(requirementId: string, reason: string): Promise<void> {
     const session = assertSession(this.store);
-    assertCan(session, "hr.view_staff");
     const coll = this.p2Collections();
     const requirement = coll.trainingRequirements.find(
       (row) => row.id === requirementId && row.agencyId === session.agencyId,
     );
     if (!requirement) throw new Error("Training line not found.");
+    // The staff member may mark their own line N/A with a reason — the House
+    // Manager reviews every N/A before countersigning (and can return it).
+    if (session.userId !== requirement.userId) assertCan(session, "hr.view_staff");
     this.assertTrainingUnlocked(requirement);
     await this.assertDocumentUnlocked(
       "training_checklist",
@@ -10353,6 +11005,20 @@ export class LocalApi implements ComplyraApi {
       counter.staffSignedAt = now;
       counter.staffSignatureName = name;
       counter.staffSignatureMark = input.signatureMark ?? null;
+      const template = this.p2Template(session.agencyId);
+      counter.acknowledgmentText = template.acknowledgmentText;
+      counter.templateVersion = template.version;
+      for (const open of coll.trainingSheetReturns) {
+        if (
+          open.agencyId === session.agencyId &&
+          open.userId === input.userId &&
+          open.siteId === input.siteId &&
+          !open.resolvedAt
+        ) {
+          open.resolvedAt = now;
+        }
+      }
+      this.p2NotifySubmitted(session, counter, site.name);
     } else {
       if (!canSignTrainingAsHm(session.roleKey)) {
         throw new Error("Only a house manager can counter-sign training.");
@@ -10371,6 +11037,18 @@ export class LocalApi implements ComplyraApi {
       counter.hmSignedAt = now;
       counter.hmSignatureName = name;
       counter.hmSignatureMark = input.signatureMark ?? null;
+      this.pushRecognitionNotification({
+        agencyId: session.agencyId,
+        userId: input.userId,
+        roleKey: null,
+        type: "training.approved",
+        title: "In-home training approved",
+        body: `Your ${site.name} training checklist was countersigned by ${name}.`,
+        deepLink: "/training",
+        entityType: "training_sheet",
+        entityId: counter.id,
+        dedupeKey: `training.approved:${counter.id}:${now}`,
+      });
     }
     log(
       this.store,
@@ -10380,7 +11058,330 @@ export class LocalApi implements ComplyraApi {
       "training_requirement",
       counter.id,
     );
+    if (input.role === "hm") await this.p2FinalizeRecord(session, input.userId, input.siteId);
     await persistMeta(this.store);
+  }
+
+  /** Tell the home's House Manager(s) a sheet is waiting; PMs when there is none. */
+  private p2NotifySubmitted(
+    session: SessionUser,
+    counter: TrainingCountersignature,
+    siteName: string,
+  ) {
+    const staffName = ownerName(this.store, counter.userId);
+    const hms = this.store.db.memberships.filter(
+      (row) =>
+        row.agencyId === session.agencyId &&
+        row.siteId === counter.siteId &&
+        row.roleKey === "house_manager" &&
+        row.userId !== counter.userId,
+    );
+    const body = `${staffName} signed and submitted the in-home checklist for ${siteName}. Verify hours, then countersign or return it.`;
+    const base = {
+      agencyId: session.agencyId,
+      type: "training.submitted",
+      title: "Training checklist ready for your review",
+      body,
+      deepLink: "/training",
+      entityType: "training_sheet",
+      entityId: counter.id,
+    };
+    if (hms.length === 0) {
+      this.pushRecognitionNotification({
+        ...base,
+        userId: null,
+        roleKey: "program_manager",
+        dedupeKey: `training.submitted:${counter.id}:pm:${counter.staffSignedAt}`,
+      });
+      return;
+    }
+    for (const hm of hms) {
+      this.pushRecognitionNotification({
+        ...base,
+        userId: hm.userId,
+        roleKey: null,
+        dedupeKey: `training.submitted:${counter.id}:${hm.userId}:${counter.staffSignedAt}`,
+      });
+    }
+  }
+
+  /** Write the frozen record of an approval (idempotent per approval). */
+  private async p2FinalizeRecord(
+    session: SessionUser,
+    userId: string,
+    siteId: string,
+  ): Promise<TrainingSheetRecord | null> {
+    const coll = this.p2Collections();
+    const counter = coll.trainingCountersignatures.find(
+      (row) => row.agencyId === session.agencyId && row.userId === userId && row.siteId === siteId,
+    );
+    if (!counter?.hmSignedAt) return null;
+    const existing = coll.trainingSheetRecords.find(
+      (row) =>
+        row.agencyId === session.agencyId &&
+        row.userId === userId &&
+        row.siteId === siteId &&
+        row.approvedAt === counter.hmSignedAt,
+    );
+    if (existing) return existing;
+    const profile = await this.getStaffTrainingProfile(userId);
+    const siteName = this.store.db.sites.find((row) => row.id === siteId)?.name ?? "Program site";
+    const sheet = summarizeSheet(profile, siteId, siteName, centralTodayIso());
+    const acknowledgedAt: Record<string, string> = {};
+    for (const event of this.sigCollections().signatureEvents) {
+      if (
+        event.agencyId === session.agencyId &&
+        event.documentType === "training_checklist" &&
+        event.documentId === trainingChecklistDocId(userId, siteId)
+      ) {
+        const match = /^line:(.+):v(\d+)$/.exec(event.fieldName);
+        if (match) acknowledgedAt[match[1]] = event.signedAt;
+      }
+    }
+    const template = this.p2Template(session.agencyId);
+    const snapshot = buildSheetSnapshot({
+      sheet,
+      agencyName: session.agencyName ?? "Agency",
+      templateVersion: counter.templateVersion ?? template.version,
+      acknowledgmentText: counter.acknowledgmentText ?? template.acknowledgmentText,
+      acknowledgedAt,
+    });
+    const version =
+      coll.trainingSheetRecords.filter(
+        (row) => row.agencyId === session.agencyId && row.userId === userId && row.siteId === siteId,
+      ).length + 1;
+    const record: TrainingSheetRecord = {
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      userId,
+      siteId,
+      version,
+      snapshot,
+      contentHash: await snapshotHash(snapshot),
+      approvedByUserId: session.userId,
+      approvedAt: counter.hmSignedAt,
+    };
+    coll.trainingSheetRecords.push(record);
+    log(
+      this.store,
+      session,
+      "training.sheet_recorded",
+      `Approved training record v${version} preserved for ${ownerName(this.store, userId)} at ${siteName}`,
+      "training_sheet",
+      record.id,
+    );
+    return record;
+  }
+
+  // ===== IN-HOME TRAINING & SITE READINESS IMPL =====
+  async getTrainingTemplate(): Promise<TrainingTemplateSettings> {
+    const session = assertSession(this.store);
+    return this.p2Template(session.agencyId);
+  }
+
+  async listTrainingTemplateVersions(): Promise<TrainingTemplateSettings[]> {
+    const session = assertSession(this.store);
+    return this.p2Collections()
+      .trainingTemplateVersions.filter((row) => row.agencyId === session.agencyId)
+      .sort((a, b) => b.version - a.version);
+  }
+
+  async saveTrainingTemplate(input: SaveTrainingTemplateInput): Promise<TrainingTemplateSettings> {
+    const session = assertSession(this.store);
+    if (!["administrator", "compliance_admin"].includes(session.roleKey)) {
+      throw new Error("Only an agency administrator can change the training checklist template.");
+    }
+    const clean = normalizeTemplateInput(input);
+    const current = this.p2Template(session.agencyId);
+    const saved: TrainingTemplateSettings = {
+      agencyId: session.agencyId,
+      version: current.version + 1,
+      ...clean,
+      savedByName: session.fullName,
+      savedAt: new Date().toISOString(),
+    };
+    this.p2Collections().trainingTemplateVersions.push(saved);
+    log(
+      this.store,
+      session,
+      "training.template_saved",
+      `In-home training checklist template saved as version ${saved.version}`,
+      "training_template",
+    );
+    await persistMeta(this.store);
+    return saved;
+  }
+
+  async recordTrainingSession(input: RecordTrainingSessionInput): Promise<TrainingSession> {
+    const session = assertSession(this.store);
+    if (session.userId !== input.userId) assertCan(session, "hr.view_staff");
+    const site = this.store.db.sites.find(
+      (row) => row.id === input.siteId && row.agencyId === session.agencyId,
+    );
+    if (!site) throw new Error("Site not found.");
+    validateSessionInput(input, centralTodayIso());
+    const counter = this.p2Collections().trainingCountersignatures.find(
+      (row) =>
+        row.agencyId === session.agencyId &&
+        row.userId === input.userId &&
+        row.siteId === input.siteId,
+    );
+    if (counter?.hmSignedAt) throw new Error(LOCKED_TRAINING_SHEET_MESSAGE);
+    const trainerName = this.p2TrainerName(session, input.trainerUserId);
+    const row: TrainingSession = {
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      userId: input.userId,
+      siteId: input.siteId,
+      sessionDate: input.sessionDate,
+      hours: input.hours,
+      hoursWithHm: input.hoursWithHm,
+      trainerUserId: input.trainerUserId,
+      trainerName,
+      sessionType: input.sessionType,
+      notes: input.notes?.trim() || null,
+      recordedByUserId: session.userId,
+      createdAt: new Date().toISOString(),
+      voidedAt: null,
+      voidReason: null,
+    };
+    this.p2Collections().trainingSessions.push(row);
+    log(
+      this.store,
+      session,
+      "training.session_logged",
+      `${input.hours}h ${input.sessionType} session with ${trainerName} logged for ${ownerName(this.store, input.userId)} at ${site.name}`,
+      "training_session",
+      row.id,
+    );
+    await persistMeta(this.store);
+    return row;
+  }
+
+  async voidTrainingSession(sessionId: string, reason: string): Promise<void> {
+    const session = assertSession(this.store);
+    const row = this.p2Collections().trainingSessions.find(
+      (item) => item.id === sessionId && item.agencyId === session.agencyId,
+    );
+    if (!row) throw new Error("Training session not found.");
+    if (row.recordedByUserId !== session.userId && !canEditTrainingLine(session.roleKey)) {
+      throw new Error("Only the person who logged a session, a House Manager, PM or administrator can void it.");
+    }
+    if (row.voidedAt) throw new Error("This training session is already voided.");
+    const counter = this.p2Collections().trainingCountersignatures.find(
+      (item) =>
+        item.agencyId === session.agencyId && item.userId === row.userId && item.siteId === row.siteId,
+    );
+    if (counter?.hmSignedAt) throw new Error(LOCKED_TRAINING_SHEET_MESSAGE);
+    const trimmed = reason.trim();
+    if (!trimmed) throw new Error("Write why this session is being voided.");
+    row.voidedAt = new Date().toISOString();
+    row.voidReason = trimmed;
+    log(
+      this.store,
+      session,
+      "training.session_voided",
+      `Training session on ${row.sessionDate} voided for ${ownerName(this.store, row.userId)}: ${trimmed}`,
+      "training_session",
+      row.id,
+    );
+    await persistMeta(this.store);
+  }
+
+  async returnTrainingSheet(input: ReturnTrainingSheetInput): Promise<void> {
+    const session = assertSession(this.store);
+    if (!canReviewTrainingSheet(session.roleKey)) {
+      throw new Error("Only a House Manager, PM or administrator can return a training sheet.");
+    }
+    if (session.userId === input.userId) throw new Error("You can't review your own training sheet.");
+    const coll = this.p2Collections();
+    const counter = coll.trainingCountersignatures.find(
+      (row) =>
+        row.agencyId === session.agencyId &&
+        row.userId === input.userId &&
+        row.siteId === input.siteId,
+    );
+    if (!counter?.staffSignedAt) throw new Error("This training sheet has not been submitted.");
+    if (counter.hmSignedAt) {
+      throw new Error("This sheet is already approved — request a correction instead.");
+    }
+    const reason = input.reason.trim();
+    if (!reason) throw new Error("Write what needs to be corrected.");
+    const sheetLineIds = new Set(
+      coll.trainingRequirements
+        .filter(
+          (row) =>
+            row.agencyId === session.agencyId &&
+            row.userId === input.userId &&
+            row.siteId === input.siteId,
+        )
+        .map((row) => row.id),
+    );
+    const flagged = (input.requirementIds ?? []).filter((id) => sheetLineIds.has(id));
+    const sigColl = this.sigCollections();
+    sigColl.signatureEvents = sigColl.signatureEvents.filter(
+      (row) =>
+        !(
+          row.agencyId === session.agencyId &&
+          row.documentType === "training_checklist" &&
+          row.documentId === trainingChecklistDocId(input.userId, input.siteId) &&
+          (row.fieldName === "staff_sign" || row.fieldName === "hm_countersign")
+        ),
+    );
+    counter.staffSignedAt = null;
+    counter.staffSignatureName = null;
+    counter.staffSignatureMark = null;
+    counter.acknowledgmentText = null;
+    counter.templateVersion = null;
+    coll.trainingSignoffs = coll.trainingSignoffs.filter(
+      (row) => !flagged.includes(row.requirementId),
+    );
+    for (const row of coll.trainingRequirements) {
+      if (flagged.includes(row.id)) row.status = "pending";
+    }
+    const record: TrainingSheetReturn = {
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      userId: input.userId,
+      siteId: input.siteId,
+      reason,
+      requirementIds: flagged,
+      returnedByUserId: session.userId,
+      returnedByName: session.fullName,
+      returnedAt: new Date().toISOString(),
+      resolvedAt: null,
+    };
+    coll.trainingSheetReturns.push(record);
+    const siteName = this.store.db.sites.find((row) => row.id === input.siteId)?.name ?? "in-home";
+    this.pushRecognitionNotification({
+      agencyId: session.agencyId,
+      userId: input.userId,
+      roleKey: null,
+      type: "training.returned",
+      title: "Training checklist returned for correction",
+      body: `${session.fullName} returned your ${siteName} checklist: ${reason.slice(0, 200)}`,
+      deepLink: "/training",
+      entityType: "training_sheet",
+      entityId: record.id,
+      dedupeKey: `training.returned:${record.id}`,
+    });
+    log(
+      this.store,
+      session,
+      "training.sheet_returned",
+      `${ownerName(this.store, input.userId)}'s training sheet returned for correction (${flagged.length} lines flagged): ${reason}`,
+      "training_sheet",
+      record.id,
+    );
+    await persistMeta(this.store);
+  }
+
+  async finalizeTrainingSheet(userId: string, siteId: string): Promise<TrainingSheetRecord | null> {
+    const session = assertSession(this.store);
+    if (!canReviewTrainingSheet(session.roleKey)) return null;
+    const record = await this.p2FinalizeRecord(session, userId, siteId);
+    await persistMeta(this.store);
+    return record;
   }
   // ===== LIFEPATH-P3 IMPL (delegation forms) =====
 
@@ -11369,8 +12370,47 @@ export class LocalApi implements ComplyraApi {
     }
   }
 
+  /** First submission starts the clocks; resubmitting keeps that time. */
+  private stampGerDeadlines(report: GerReport) {
+    Object.assign(
+      report,
+      gerDeadlineStamps(
+        report.severity,
+        report.submittedAt ?? new Date().toISOString(),
+        this.rulesForAgency(report.agencyId).eventDeadlines,
+      ),
+    );
+  }
+
+  /** Demo mirror of private.sweep_event_deadlines: one notice per missed deadline. */
+  private queueGerDeadlineNotifications(session: SessionUser, report: GerReport) {
+    for (const deadline of gerDeadlines(report)) {
+      if (deadline.state !== "overdue") continue;
+      const title =
+        deadline.kind === "approve"
+          ? "Event approval overdue"
+          : deadline.kind === "followUp"
+            ? "Event follow-up overdue"
+            : "Event not closed on time";
+      for (const roleKey of ["program_manager", "administrator"]) {
+        this.queueFollowupAlert({
+          agencyId: session.agencyId,
+          userId: null,
+          roleKey,
+          title,
+          body: `${this.individualName(report.individualId)}: the ${report.severity} event report (${report.eventType}) was due ${formatGerDue(deadline.dueAt)}.`,
+          deepLink: `/plans/${report.individualId}`,
+          entityType: "ger_report",
+          entityId: report.id,
+          dedupeKey: `incident.deadline:${report.id}:${deadline.kind}:${roleKey}`,
+        });
+      }
+    }
+  }
+
   /** Overdue follow-ups alert the assigned manager (or the HM/PM/nurse set). */
   private queueGerOverdueNotifications(session: SessionUser, report: GerReport) {
+    this.queueGerDeadlineNotifications(session, report);
     if (!gerNeedsFollowUp(report)) return;
     const display = report.resolutionDueOn && report.resolutionDueOn < todayIso();
     if (!display) return;
@@ -11553,6 +12593,7 @@ export class LocalApi implements ComplyraApi {
     const errors = validateGerDraft(report);
     if (errors.length > 0) throw new Error(errors[0]);
     report.status = "submitted";
+    this.stampGerDeadlines(report);
     if (report.resolutionStatus === "resolved") {
       report.resolutionStatus = "unaddressed";
       report.resolvedAt = null;
@@ -11617,6 +12658,10 @@ export class LocalApi implements ComplyraApi {
     }
     if (patch.resolutionStatus !== undefined) {
       report.resolutionStatus = patch.resolutionStatus;
+      report.followUpStartedAt =
+        patch.resolutionStatus === "unaddressed"
+          ? null
+          : report.followUpStartedAt ?? new Date().toISOString();
     }
     if (patch.investigationRequired !== undefined) {
       report.investigationRequired = patch.investigationRequired;
@@ -17033,7 +18078,8 @@ export class LocalApi implements ComplyraApi {
   async extractDocumentUpload(
     _uploadId: string,
     _documentText: string,
-  ): Promise<{ ok: boolean; fallbackUsed: boolean }> {
+    _pages?: ExtractionPage[] | null,
+  ): Promise<{ ok: boolean; fallbackUsed: boolean; needsAttention?: boolean }> {
     // The local/demo backend has no Gemini key — the hosted API calls the
     // extract-pcsp edge function instead. See simulatePcspExtraction().
     throw new Error(

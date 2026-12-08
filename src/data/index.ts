@@ -17,18 +17,43 @@ export function isSupabaseConfigured() {
   return Boolean(env.VITE_SUPABASE_URL && env.VITE_SUPABASE_ANON_KEY);
 }
 
+let shared: { url: string; key: string; client: SupabaseClient } | null = null;
+
+/**
+ * One client per browser. Every client runs its own auth engine against
+ * the same stored session, and they queue on one storage lock: with a
+ * client per store and per page, a signed-in session ran dozens of them
+ * and pages waiting on the lock took 15+ seconds (full test, 2026-12-05).
+ */
+export function sharedSupabaseClient(
+  url: string,
+  key: string,
+  make: () => SupabaseClient,
+): SupabaseClient {
+  if (!shared || shared.url !== url || shared.key !== key) {
+    shared = { url, key, client: make() };
+  }
+  return shared.client;
+}
+
+export function resetSharedSupabaseClientForTests() {
+  shared = null;
+}
+
 export function createSupabaseBrowserClient(): SupabaseClient | null {
   const env = viteEnv();
   const url = env.VITE_SUPABASE_URL;
   const key = env.VITE_SUPABASE_ANON_KEY;
   if (!url || !key) return null;
-  return createClient(url, key, {
-    auth: {
-      persistSession: true,
-      autoRefreshToken: true,
-      detectSessionInUrl: true,
-    },
-  });
+  return sharedSupabaseClient(url, key, () =>
+    createClient(url, key, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
+      },
+    }),
+  );
 }
 
 /**

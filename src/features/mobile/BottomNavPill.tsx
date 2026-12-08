@@ -11,6 +11,13 @@
  * Collapsed is a remnant, not a disappearance: a slim tappable pill that
  * says what it does ("Navigation", with a raise chevron) and restores the
  * full pill on tap.
+ *
+ * Selection (design sample, Dinggao-inspired): one decorative bead
+ * travels to the active destination instead of each item painting its
+ * own background. The bead is aria-hidden; the active item still says
+ * aria-current="page" and keeps its own ink and weight. data-dir tells
+ * the CSS which edge leads so the bead stretches in transit and settles
+ * round (chrome.css, section 4).
  */
 import {
   ChevronUp,
@@ -20,6 +27,7 @@ import {
   Users,
   type LucideIcon,
 } from "lucide-react";
+import { useRef, type CSSProperties } from "react";
 import type { BottomNavId, BottomNavItem } from "./bottomNav";
 
 const NAV_ICONS: Record<BottomNavId, LucideIcon> = {
@@ -44,6 +52,16 @@ export default function BottomNavPill({
   collapsed?: boolean;
   onRestore?: () => void;
 }) {
+  const activeIndex = items.findIndex((item) => item.id === activeId);
+  // Direction of the last move, derived during render from the previous
+  // index so the bead's leading edge is right on the very first frame.
+  const lastIndex = useRef(activeIndex);
+  const lastDir = useRef<"left" | "right" | undefined>(undefined);
+  if (activeIndex >= 0 && lastIndex.current >= 0 && activeIndex !== lastIndex.current) {
+    lastDir.current = activeIndex > lastIndex.current ? "right" : "left";
+  }
+  if (activeIndex >= 0) lastIndex.current = activeIndex;
+  const beadIndex = activeIndex >= 0 ? activeIndex : Math.max(lastIndex.current, 0);
   if (collapsed) {
     return (
       <button
@@ -59,6 +77,18 @@ export default function BottomNavPill({
   }
   return (
     <nav className="msh-bottomnav" aria-label="Mobile">
+      <span
+        className="msh-nav-bead"
+        aria-hidden="true"
+        data-dir={lastDir.current}
+        data-hidden={activeIndex < 0 ? "" : undefined}
+        style={
+          {
+            "--nav-count": items.length,
+            "--nav-index": beadIndex,
+          } as CSSProperties
+        }
+      />
       {items.map((item) => {
         const Icon = NAV_ICONS[item.id];
         return (

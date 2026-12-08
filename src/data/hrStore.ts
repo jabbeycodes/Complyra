@@ -27,12 +27,23 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import bcrypt from "bcryptjs";
 import { canEditBinderTemplates, canViewBinderTemplates } from "./permissions";
 import {
+  DOCUMENT_SIGNED_URL_SECONDS,
+  isIdentityDocumentKey,
+} from "./documentClasses";
+import {
   assertCanCancelTimeOff,
   assertCanDecideTimeOff,
   buildPayrollCsvExport,
   buildRequestDays,
   computePatternWeeklyHours,
   currentLeaveBalance,
+  buildLedgerReversal,
+  compareLedgerEntries,
+  ledgerDuplicateError,
+  validateLedgerReversal,
+  LEDGER_ALREADY_REVERSED_ERROR,
+  LEDGER_DUPLICATE_ERROR,
+  LEDGER_ENTRY_NOT_FOUND_ERROR,
   leaveTypeDebitsBalance,
   normalizeLeaveKind,
   pendingTimeOffHours,
@@ -75,7 +86,7 @@ import type {
   ShiftSwapInput,
   ShiftSwapStatus,
 } from "./hr";
-import { DEFAULT_PUNCH_RULES, dateKeyOf, hrShiftSpanProblem } from "./hr";
+import { DEFAULT_PUNCH_RULES, dateKeyOf, hrShiftSpanProblem, rollPayPeriodsForward } from "./hr";
 import {
   DEFAULT_BINDER_TEMPLATE,
   binderTemplateForRole,
@@ -169,7 +180,9 @@ export interface BinderDocumentUploadInput {
   staffId: string;
   itemKey: string;
   file: File;
-  /** "Obtained on" date for dated pulls (MVR); omit for other items. */
+  /** "Obtained on" date for dated pulls (MVR); omit for other items.
+   *  On a re-upload, omitting it (undefined) keeps the date already on
+   *  file; pass null to clear it. */
   obtainedOn?: string | null;
   /** Display name of the person uploading (self or HR on their behalf). */
   uploaderName: string;
@@ -256,6 +269,35 @@ export interface BinderDocumentUploadInput {
  * server-side as 'kiosk_pin' — the input carries NO method and NO photo
  * (photo capture was cut from the kiosk path entirely).
  */
+/** Punch kinds a manager may add or set by hand. */
+export type ManagerPunchKind = "in" | "out" | "break_in" | "break_out";
+
+export interface ManagerPunchInput {
+  staffId: string;
+  kind: ManagerPunchKind;
+  /** ISO instant of the punch. */
+  punchedAt: string;
+  reason: string;
+  siteId?: string | null;
+}
+
+const MANAGER_PUNCH_KINDS: ReadonlySet<string> = new Set(["in", "out", "break_in", "break_out"]);
+
+/** Same checks as private.assert_manager_punch_input, before the round trip. */
+export function validateManagerPunch(input: {
+  kind: string;
+  punchedAt: string;
+  reason: string;
+}): void {
+  if (!MANAGER_PUNCH_KINDS.has(input.kind)) {
+    throw new Error("Pick clock in, clock out, break start, or break end.");
+  }
+  const at = Date.parse(input.punchedAt);
+  if (!input.punchedAt || Number.isNaN(at)) throw new Error("Pick the punch time.");
+  if (at > Date.now() + 60_000) throw new Error("A punch cannot be in the future.");
+  if (!input.reason?.trim()) throw new Error("Add a reason.");
+}
+
 export interface KioskPunchInput {
   staffId: string;
   kind: HrPunch["kind"];
@@ -377,6 +419,20 @@ export interface HrStore {
   ): Promise<HrPunchCorrection>;
   /** A record that a reviewer looked; the punch does not change. */
   approvePunchAsIs(punchId: string, reason: string): Promise<HrPunchCorrection>;
+  /**
+   * Manager add-punch (H-C1): records a punch for a staff member, stamped
+   * with who added it and when, plus an approved correction-ledger entry.
+   * Nobody adds their own time; locked or approved time is refused.
+   */
+  addPunchForStaff(input: ManagerPunchInput): Promise<HrPunch>;
+  /**
+   * Manager punch edit (H-C1): changes a punch's kind/time, stamps who
+   * changed it and when, and keeps the original in the correction ledger.
+   */
+  editPunch(
+    punchId: string,
+    change: { kind: ManagerPunchKind; punchedAt: string; reason: string },
+  ): Promise<HrPunch>;
   decidePunchCorrection(
     id: string,
     approve: boolean,
@@ -438,6 +494,13 @@ export interface HrStore {
     opts?: { leaveType?: LeaveType },
   ): Promise<HrAccrualLedgerEntry[]>;
   postLedgerEntry(input: LedgerEntryInput): Promise<HrAccrualLedgerEntry>;
+  /**
+   * H-04: correct a mistaken entry by posting its REVERSING entry (linked
+   * to the original, the poster as actor, now as timestamp, `reason` as
+   * its note). The original is never edited or deleted. Refused when the
+   * entry is itself a reversal, is already reversed, or no reason is given.
+   */
+  reverseLedgerEntry(entryId: string, reason: string): Promise<HrAccrualLedgerEntry>;
   /* Overtime rules (HR-PHASE2) */
   getOvertimeRules(): Promise<HrOvertimeRules>;
   saveOvertimeRules(input: OvertimeRulesInput): Promise<HrOvertimeRules>;
@@ -582,8 +645,26 @@ export interface HrStore {
   verifyBinderDocument(documentId: string, verifierName: string): Promise<BinderDocument>;
   /** HR sends a document back with a note; the file must be re-uploaded. */
   returnBinderDocument(documentId: string, note: string): Promise<BinderDocument>;
-  /** A viewable URL for a wallet file (signed URL hosted; data URL local). */
+  /** Save (or clear, with null) the "obtained on" date of a wallet file
+   *  already on file — the date is persisted on its own, not only as part
+   *  of an upload (BINDER-INTEGRITY item 1). */
+  setBinderDocumentObtainedOn(
+    documentId: string,
+    obtainedOn: string | null,
+  ): Promise<BinderDocument>;
+  /** A viewable URL for a wallet file (signed URL hosted; data URL local).
+   *  DOC-LINK-1: hosted signed URLs live at most
+   *  DOCUMENT_SIGNED_URL_SECONDS, and identity-class documents never get
+   *  one — this returns null for them; use getBinderDocumentFile. */
   getBinderDocumentFileUrl(documentId: string): Promise<string | null>;
+  /** The wallet file itself, fetched through an authenticated route.
+   *  This is the only way identity-class documents (SS card, driver's
+   *  license, I-9-class) are served hosted: the binder-document-download
+   *  edge function verifies the caller's session and binder read access
+   *  before streaming, so nothing forwardable is ever minted. */
+  getBinderDocumentFile(
+    documentId: string,
+  ): Promise<{ name: string; blob: Blob } | null>;
   getEmergencyContact(staffId: string): Promise<StaffEmergencyContact | null>;
   saveEmergencyContact(
     staffId: string,
@@ -659,6 +740,17 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+/** A wallet file's "obtained on" date: a calendar day (YYYY-MM-DD) or
+ *  null to clear it. Anything else is refused rather than stored. */
+function normalizeObtainedOn(value: string | null | undefined): string | null {
+  const trimmed = (value ?? "").trim();
+  if (!trimmed) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed) || Number.isNaN(Date.parse(`${trimmed}T00:00:00Z`))) {
+    throw new Error("Enter the obtained date as a calendar date.");
+  }
+  return trimmed;
+}
+
 function todayStamp(d = new Date()): string {
   // The agency day (America/Chicago), never the device-local day.
   return centralTodayIso(d);
@@ -706,6 +798,9 @@ function mapPunch(r: Record<string, unknown>): HrPunch {
     remote: r.remote == null ? undefined : Boolean(r.remote),
     roundedPunchedAt:
       r.rounded_punched_at == null ? undefined : String(r.rounded_punched_at),
+    createdBy: r.created_by == null ? undefined : String(r.created_by),
+    editedBy: r.edited_by == null ? undefined : String(r.edited_by),
+    editedAt: r.edited_at == null ? undefined : String(r.edited_at),
   };
 }
 
@@ -820,6 +915,7 @@ function mapEmergencyContact(r: Record<string, unknown>): StaffEmergencyContact 
     relationship: String(r.relationship ?? ""),
     phone: String(r.phone ?? ""),
     alternatePhone: r.alternate_phone == null ? null : String(r.alternate_phone),
+    address: r.address == null || String(r.address).trim() === "" ? null : String(r.address),
     updatedBy: String(r.updated_by),
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
@@ -916,6 +1012,9 @@ function mapLedgerEntry(r: Record<string, unknown>): HrAccrualLedgerEntry {
     balance: Number(r.balance ?? 0),
     note: r.note == null ? null : String(r.note),
     createdAt: String(r.created_at),
+    reversesEntryId: r.reverses_entry_id == null ? null : String(r.reverses_entry_id),
+    createdBy: r.created_by == null ? null : String(r.created_by),
+    submissionKey: r.submission_key == null ? null : String(r.submission_key),
   };
 }
 
@@ -1056,6 +1155,27 @@ function mapStaffingPattern(r: Record<string, unknown>): HrStaffingPattern {
 
 function throwIf(error: { message: string } | null, what: string): void {
   if (error) throw new Error(`${what}: ${error.message}`);
+}
+
+/**
+ * DOC-LINK-1: functions.invoke answers every non-2xx with a generic
+ * message and keeps the server's reason on `error.context` (the F-1
+ * lesson). Surface the binder-document-download function's own words
+ * when it sent a JSON `{error}` body; anything else is a plain retry
+ * message, so no raw backend text reaches the screen.
+ */
+async function binderDownloadErrorMessage(error: unknown): Promise<string> {
+  const fallback = "Could not open that document. Please try again.";
+  const context = (error as { context?: unknown } | null)?.context;
+  if (context instanceof Response) {
+    try {
+      const body = (await context.clone().json()) as { error?: unknown };
+      if (typeof body?.error === "string" && body.error) return body.error;
+    } catch {
+      // Not a JSON body — fall through to the safe message.
+    }
+  }
+  return fallback;
 }
 
 /* ------------------------- kiosk helpers (Worker 3) ----------------------- */
@@ -1568,6 +1688,9 @@ export class SupabaseHrStore implements HrStore {
         source: "hub",
         note: note?.trim() ? note.trim() : null,
         shift_id: null,
+        // H-C1: NOT NULL with no default. The database stamps it too
+        // (hr_punches_stamp_actor), but the insert must stand on its own.
+        created_by: this.userId,
       })
       .select()
       .single();
@@ -1592,6 +1715,9 @@ export class SupabaseHrStore implements HrStore {
         source: "hub",
         note: note?.trim() ? note.trim() : null,
         shift_id: null,
+        // H-C1: NOT NULL with no default. The database stamps it too
+        // (hr_punches_stamp_actor), but the insert must stand on its own.
+        created_by: this.userId,
       })
       .select()
       .single();
@@ -1633,6 +1759,63 @@ export class SupabaseHrStore implements HrStore {
     });
     throwIf(error, "Could not approve the punch");
     return mapCorrection(data as Record<string, unknown>);
+  }
+
+  async addPunchForStaff(input: ManagerPunchInput): Promise<HrPunch> {
+    validateManagerPunch(input);
+    const { data, error } = await this.client.rpc("add_punch_for_staff", {
+      p_staff_id: input.staffId,
+      p_kind: input.kind,
+      p_punched_at: input.punchedAt,
+      p_reason: input.reason.trim(),
+      p_site_id: input.siteId ?? null,
+    });
+    throwIf(error, "Could not add the punch");
+    return this.readPunchBack(data, "add");
+  }
+
+  async editPunch(
+    punchId: string,
+    change: { kind: ManagerPunchKind; punchedAt: string; reason: string },
+  ): Promise<HrPunch> {
+    validateManagerPunch(change);
+    const { data, error } = await this.client.rpc("edit_punch", {
+      p_punch_id: punchId,
+      p_kind: change.kind,
+      p_punched_at: change.punchedAt,
+      p_reason: change.reason.trim(),
+    });
+    throwIf(error, "Could not edit the punch");
+    const punch = await this.readPunchBack(data, "edit", punchId);
+    if (Date.parse(punch.punchedAt) !== Date.parse(change.punchedAt) || punch.kind !== change.kind) {
+      throw new Error("The punch did not change. Check the timecard is not locked, then try again.");
+    }
+    return punch;
+  }
+
+  /**
+   * A write can "succeed" without the row changing (RLS filters it, or a
+   * function returns stale data), so the stored row is read back and that
+   * is what the caller gets.
+   */
+  private async readPunchBack(
+    rpcData: unknown,
+    action: "add" | "edit",
+    fallbackId?: string,
+  ): Promise<HrPunch> {
+    const id =
+      (rpcData as { id?: unknown } | null)?.id != null
+        ? String((rpcData as { id: unknown }).id)
+        : fallbackId;
+    if (!id) throw new Error(`Could not ${action} the punch: nothing was saved.`);
+    const { data, error } = await this.client
+      .from("hr_punches")
+      .select("*")
+      .eq("id", id)
+      .maybeSingle();
+    throwIf(error, "Could not read the punch back");
+    if (!data) throw new Error(`Could not ${action} the punch: it was not saved.`);
+    return mapPunch(data as Record<string, unknown>);
   }
 
   async decidePunchCorrection(
@@ -2013,6 +2196,7 @@ export class SupabaseHrStore implements HrStore {
       .select()
       .single();
     throwIf(insertError, "Could not open the binder");
+    notifyReadinessChanged();
     return mapBinder(created as Record<string, unknown>);
   }
 
@@ -2084,11 +2268,16 @@ export class SupabaseHrStore implements HrStore {
     };
     const { data: existing } = await this.client
       .from("hr_binder_documents")
-      .select("id")
+      .select("id, obtained_on")
       .eq("binder_id", binder.id)
       .eq("item_key", input.itemKey)
       .maybeSingle();
     if (existing) {
+      // A replacement file without a new date keeps the date on file.
+      if (input.obtainedOn === undefined) {
+        const prior = (existing as Record<string, unknown>).obtained_on;
+        row.obtained_on = prior == null ? null : String(prior);
+      }
       const { data, error } = await this.client
         .from("hr_binder_documents")
         .update(row)
@@ -2148,20 +2337,70 @@ export class SupabaseHrStore implements HrStore {
     return mapBinderDocument(data as Record<string, unknown>);
   }
 
+  async setBinderDocumentObtainedOn(
+    documentId: string,
+    obtainedOn: string | null,
+  ): Promise<BinderDocument> {
+    const value = normalizeObtainedOn(obtainedOn);
+    const { data, error } = await this.client
+      .from("hr_binder_documents")
+      .update({ obtained_on: value })
+      .eq("id", documentId)
+      .eq("agency_id", this.agencyId)
+      .select()
+      .single();
+    throwIf(error, "Could not save the obtained date");
+    return mapBinderDocument(data as Record<string, unknown>);
+  }
+
   async getBinderDocumentFileUrl(documentId: string): Promise<string | null> {
     const { data, error } = await this.client
       .from("hr_binder_documents")
-      .select("storage_path")
+      .select("storage_path, item_key")
       .eq("id", documentId)
       .eq("agency_id", this.agencyId)
       .maybeSingle();
     if (error || !data) return null;
-    const path = (data as Record<string, unknown>).storage_path;
+    const row = data as Record<string, unknown>;
+    // DOC-LINK-1: identity-class documents are never given a signed URL —
+    // a signed URL is a bearer credential anyone can forward. They are
+    // served only through getBinderDocumentFile's authenticated route.
+    if (isIdentityDocumentKey(String(row.item_key ?? ""))) return null;
+    const path = row.storage_path;
     if (!path) return null;
     const { data: signed } = await this.client.storage
       .from("binder-documents")
-      .createSignedUrl(String(path), 3600);
+      .createSignedUrl(String(path), DOCUMENT_SIGNED_URL_SECONDS);
     return signed?.signedUrl ?? null;
+  }
+
+  async getBinderDocumentFile(
+    documentId: string,
+  ): Promise<{ name: string; blob: Blob } | null> {
+    const { data: row, error } = await this.client
+      .from("hr_binder_documents")
+      .select("file_name, mime_type")
+      .eq("id", documentId)
+      .eq("agency_id", this.agencyId)
+      .maybeSingle();
+    if (error || !row) return null;
+    // The edge function re-reads the row as the caller (RLS decides who
+    // may see it), confirms the document is identity-class, and streams
+    // the bytes. It answers application/octet-stream so functions.invoke
+    // hands back a Blob; re-type it with the stored mime type for viewing.
+    const { data, error: invokeError } = await this.client.functions.invoke(
+      "binder-document-download",
+      { body: { documentId } },
+    );
+    if (invokeError) {
+      throw new Error(await binderDownloadErrorMessage(invokeError));
+    }
+    if (!(data instanceof Blob)) return null;
+    const name = String((row as Record<string, unknown>).file_name ?? "");
+    const mime = String((row as Record<string, unknown>).mime_type ?? "");
+    const blob =
+      mime && data.type !== mime ? new Blob([data], { type: mime }) : data;
+    return { name: name || "document", blob };
   }
 
   async getEmergencyContact(staffId: string): Promise<StaffEmergencyContact | null> {
@@ -2187,6 +2426,7 @@ export class SupabaseHrStore implements HrStore {
       relationship: input.relationship.trim(),
       phone: input.phone.trim(),
       alternate_phone: input.alternatePhone?.trim() ? input.alternatePhone.trim() : null,
+      address: input.address?.trim() ? input.address.trim() : null,
       updated_by: this.userId,
     };
     const { data: existing } = await this.client
@@ -2476,63 +2716,23 @@ export class SupabaseHrStore implements HrStore {
     return (data ?? []).map(mapTimeOffEvent);
   }
 
-  /**
-   * Throws a user-facing error when a paid request would exceed the staff
-   * member's available balance: the accrual ledger balance minus the hours
-   * already pending. Unpaid requests skip the check; so does a leave type
-   * with no active accrual policy (nothing to check against).
-   */
-  private async assertTimeOffBalance(
-    kind: HrTimeOffRequest["kind"],
-    totalHours: number,
-    staffId: string,
-  ): Promise<void> {
-    if (!leaveTypeDebitsBalance(kind)) return;
-    const policies = await this.listAccrualPolicies();
-    const policy = policies.find((p) => p.leaveType === kind && p.active);
-    if (!policy) return;
-    const ledger = await this.listLedgerEntries(staffId, { leaveType: kind });
-    const balance = currentLeaveBalance(ledger, kind);
-    const mine = await this.listTimeOffRequests({ staffId });
-    const available = balance - pendingTimeOffHours(mine, staffId, kind);
-    const check = validateTimeOffBalance(totalHours, available, kind);
-    if (!check.ok) throw new Error(check.errors.join(" "));
-  }
-
   async createTimeOffRequest(input: HrTimeOffRequestInput): Promise<HrTimeOffRequest> {
     const problems = validateTimeOffRequest(input);
     if (problems.length > 0) throw new Error(problems.join(" "));
-    const totalHours = sumRequestDayHours(input.days);
-    await this.assertTimeOffBalance(input.kind, totalHours, this.userId);
     const siteId = input.siteId ?? (await this.ownSiteId());
     const { data, error } = await this.client
-      .from("hr_time_off_requests")
-      .insert({
-        agency_id: this.agencyId,
-        site_id: siteId,
-        staff_id: this.userId,
-        kind: input.kind,
-        starts_on: input.startsOn,
-        ends_on: input.endsOn,
-        status: "pending",
-        reason: input.reason,
-        total_hours: totalHours,
+      .rpc("submit_time_off_request", {
+        p_agency_id: this.agencyId,
+        p_site_id: siteId,
+        p_kind: input.kind,
+        p_starts_on: input.startsOn,
+        p_ends_on: input.endsOn,
+        p_reason: input.reason,
+        p_days: input.days.map((day) => ({ day_date: day.date, hours: day.hours })),
       })
-      .select()
       .single();
-    throwIf(error, "Could not create the time-off request");
-    const created = mapTimeOff(data as Record<string, unknown>, input.days);
-    const { error: dayError } = await this.client.from("hr_time_off_request_days").insert(
-      input.days.map((d) => ({
-        agency_id: this.agencyId,
-        request_id: created.id,
-        day_date: d.date,
-        hours: d.hours,
-      })),
-    );
-    throwIf(dayError, "Could not save the time-off days");
-    await this.appendTimeOffEvent(created, "submitted", null);
-    return (await this.fetchTimeOffRequest(created.id)) ?? created;
+    throwIf(error, "Could not submit the time-off request");
+    return mapTimeOff(data as Record<string, unknown>, input.days);
   }
 
   async decideTimeOffRequest(
@@ -2570,6 +2770,7 @@ export class SupabaseHrStore implements HrStore {
         leaveType: prev.kind,
         used: prev.totalHours,
         note: `time-off ${prev.id}`,
+        submissionKey: `time-off:${prev.id}:debit`,
       });
     }
     return (await this.fetchTimeOffRequest(id)) ?? decided;
@@ -2609,6 +2810,7 @@ export class SupabaseHrStore implements HrStore {
         leaveType: prev.kind,
         adjustment: prev.totalHours,
         note: `time-off restored ${prev.id}`,
+        submissionKey: `time-off:${prev.id}:restore`,
       });
     }
     return (await this.fetchTimeOffRequest(id)) ?? cancelled;
@@ -2991,6 +3193,11 @@ export class SupabaseHrStore implements HrStore {
     const existing = await this.listLedgerEntries(input.staffId, {
       leaveType: input.leaveType,
     });
+    // H-04: a genuine duplicate (same submission key, or a second reversal
+    // of one original) is refused; a correction is a new submission.
+    const duplicate = ledgerDuplicateError(existing, input);
+    if (duplicate) throw new Error(duplicate);
+    // Balances come from the full chain (originals + reversals).
     const balance =
       currentLeaveBalance(existing, input.leaveType) +
       (input.accrued ?? 0) -
@@ -3009,11 +3216,39 @@ export class SupabaseHrStore implements HrStore {
         adjustment: input.adjustment ?? 0,
         balance,
         note: input.note ?? null,
+        // created_by defaults to auth.uid() in the database (the actor).
+        ...(input.reversesEntryId ? { reverses_entry_id: input.reversesEntryId } : {}),
+        ...(input.submissionKey ? { submission_key: input.submissionKey } : {}),
       })
       .select()
       .single();
+    if (error && (error as { code?: string }).code === "23505") {
+      // The database's own duplicate guards (unique submission key / one
+      // reversal per original) — the race the pre-check cannot see.
+      throw new Error(
+        input.reversesEntryId ? LEDGER_ALREADY_REVERSED_ERROR : LEDGER_DUPLICATE_ERROR,
+      );
+    }
     throwIf(error, "Could not post the ledger entry");
     return mapLedgerEntry(data as Record<string, unknown>);
+  }
+
+  async reverseLedgerEntry(entryId: string, reason: string): Promise<HrAccrualLedgerEntry> {
+    const { data, error } = await this.client
+      .from("hr_accrual_ledger")
+      .select("*")
+      .eq("id", entryId)
+      .eq("agency_id", this.agencyId)
+      .maybeSingle();
+    throwIf(error, "Could not load the ledger entry");
+    if (!data) throw new Error(LEDGER_ENTRY_NOT_FOUND_ERROR);
+    const original = mapLedgerEntry(data as Record<string, unknown>);
+    const chain = await this.listLedgerEntries(original.staffId, {
+      leaveType: original.leaveType,
+    });
+    const problems = validateLedgerReversal(chain, original, reason);
+    if (problems.length > 0) throw new Error(problems.join(" "));
+    return this.postLedgerEntry(buildLedgerReversal(original, reason));
   }
 
   /* ----------------------------- Overtime rules --------------------------- */
@@ -4675,6 +4910,7 @@ function seedDemoBinderData(): {
       relationship: entry[1],
       phone: `573-555-014${i}`,
       alternatePhone: null,
+      address: null,
       updatedBy: staffId,
       createdAt: `${demoDayIso(-40)}T09:00:00.000Z`,
       updatedAt: `${demoDayIso(-40)}T09:00:00.000Z`,
@@ -5184,7 +5420,7 @@ class LocalHrStore implements HrStore {
         verificationMethod: "web",
         remote: true,
       };
-      b.punches.push(punch);
+      this.recordPunch(b, punch);
       return punch;
     });
   }
@@ -5208,7 +5444,7 @@ class LocalHrStore implements HrStore {
         verificationMethod: "web",
         remote: true,
       };
-      b.punches.push(punch);
+      this.recordPunch(b, punch);
       return punch;
     });
   }
@@ -5217,6 +5453,22 @@ class LocalHrStore implements HrStore {
     return this.load().corrections.filter(
       (c) => !scope.staffId || c.staffId === scope.staffId,
     );
+  }
+
+  /**
+   * Every local punch write goes through here, mirroring the database:
+   * created_by is stamped (hr_punches_stamp_actor — the PIN-verified staff
+   * member for a kiosk punch, otherwise the signed-in person) and a punch
+   * past the last pay period opens the next one (hr_punches_roll_pay_period).
+   */
+  private recordPunch(b: LocalBucket, punch: HrPunch): void {
+    punch.createdBy = punch.verificationMethod === "kiosk_pin" ? punch.staffId : this.userId;
+    punch.editedBy = null;
+    punch.editedAt = null;
+    b.punches.push(punch);
+    for (const period of rollPayPeriodsForward(b.periods, dateKeyOf(punch.punchedAt, "America/Chicago"))) {
+      b.periods.push({ ...period, id: newId(), agencyId: this.agencyId });
+    }
   }
 
   /** Mirrors private.punch_lock_reason: why this time cannot change. */
@@ -5251,6 +5503,76 @@ class LocalHrStore implements HrStore {
       };
       b.corrections.push(correction);
       return correction;
+    });
+  }
+
+  async addPunchForStaff(input: ManagerPunchInput): Promise<HrPunch> {
+    validateManagerPunch(input);
+    if (input.staffId === this.userId) throw new Error("Someone else must add your own time.");
+    return this.mutate((b) => {
+      this.assertTimeOpen(b, input.staffId, input.punchedAt);
+      const reason = input.reason.trim();
+      const punch: HrPunch = {
+        id: newId(),
+        agencyId: this.agencyId,
+        siteId: input.siteId ?? null,
+        staffId: input.staffId,
+        kind: input.kind,
+        punchedAt: input.punchedAt,
+        source: "manager",
+        note: `Added by manager: ${reason}`,
+        shiftId: null,
+        verificationMethod: "web",
+        remote: true,
+      };
+      this.recordPunch(b, punch);
+      b.corrections.push({
+        id: newId(),
+        punchId: punch.id,
+        staffId: input.staffId,
+        requestedKind: input.kind === "in" || input.kind === "out" ? input.kind : null,
+        requestedAt: input.punchedAt,
+        reason,
+        status: "approved",
+        reviewedBy: this.userId,
+        reviewedAt: nowIso(),
+        reviewNote: "Punch added by a manager.",
+      });
+      return { ...punch };
+    });
+  }
+
+  async editPunch(
+    punchId: string,
+    change: { kind: ManagerPunchKind; punchedAt: string; reason: string },
+  ): Promise<HrPunch> {
+    validateManagerPunch(change);
+    return this.mutate((b) => {
+      const punch = b.punches.find((p) => p.id === punchId && p.agencyId === this.agencyId);
+      if (!punch) throw new Error("Punch not found.");
+      if (punch.staffId === this.userId) throw new Error("Someone else must change your own time.");
+      this.assertTimeOpen(b, punch.staffId, punch.punchedAt);
+      this.assertTimeOpen(b, punch.staffId, change.punchedAt);
+      b.corrections.push({
+        id: newId(),
+        punchId,
+        staffId: punch.staffId,
+        requestedKind: change.kind === "in" || change.kind === "out" ? change.kind : null,
+        requestedAt: change.punchedAt,
+        reason: change.reason.trim(),
+        status: "approved",
+        reviewedBy: this.userId,
+        reviewedAt: nowIso(),
+        reviewNote: "Edited by a manager.",
+      });
+      punch.kind = change.kind;
+      punch.punchedAt = change.punchedAt;
+      punch.editedBy = this.userId;
+      punch.editedAt = nowIso();
+      for (const period of rollPayPeriodsForward(b.periods, dateKeyOf(change.punchedAt, "America/Chicago"))) {
+        b.periods.push({ ...period, id: newId(), agencyId: this.agencyId });
+      }
+      return { ...punch };
     });
   }
 
@@ -5666,7 +5988,11 @@ class LocalHrStore implements HrStore {
       mimeType: input.file.type || "application/octet-stream",
       storagePath: null,
       dataUrl,
-      obtainedOn: input.obtainedOn ?? null,
+      // A replacement file without a new date keeps the date on file.
+      obtainedOn:
+        input.obtainedOn === undefined
+          ? (existing?.obtainedOn ?? null)
+          : (input.obtainedOn ?? null),
       status: "on_file",
       uploadedBy: this.userId,
       uploadedByName: input.uploaderName,
@@ -5732,9 +6058,53 @@ class LocalHrStore implements HrStore {
     return updated;
   }
 
+  async setBinderDocumentObtainedOn(
+    documentId: string,
+    obtainedOn: string | null,
+  ): Promise<BinderDocument> {
+    const value = normalizeObtainedOn(obtainedOn);
+    const doc = this.mergedBinderDocuments().find((d) => d.id === documentId);
+    if (!doc || doc.agencyId !== this.agencyId) throw new Error("Document not found.");
+    const canVerify =
+      this.actorRoleKey === "administrator" || this.actorRoleKey === "hr";
+    const updated: BinderDocument = { ...doc, obtainedOn: value, updatedAt: nowIso() };
+    // Mirrors the hosted guard: a date change on a verified file by
+    // someone who cannot verify sends it back to awaiting verification.
+    if (doc.status === "verified" && doc.obtainedOn !== value && !canVerify) {
+      updated.status = "on_file";
+      updated.verifiedBy = null;
+      updated.verifiedByName = null;
+      updated.verifiedAt = null;
+    }
+    this.mutate((b) => {
+      const idx = b.binderDocuments.findIndex((d) => d.id === documentId);
+      if (idx >= 0) b.binderDocuments[idx] = updated;
+      else b.binderDocuments.push(updated);
+    });
+    return updated;
+  }
+
   async getBinderDocumentFileUrl(documentId: string): Promise<string | null> {
     const doc = this.mergedBinderDocuments().find((d) => d.id === documentId);
     return doc?.dataUrl ?? null;
+  }
+
+  async getBinderDocumentFile(
+    documentId: string,
+  ): Promise<{ name: string; blob: Blob } | null> {
+    // Local mode keeps the file on this device as a data URL; there is no
+    // server and no link to forward, so handing back the bytes directly
+    // matches the hosted route's guarantee.
+    const doc = this.mergedBinderDocuments().find((d) => d.id === documentId);
+    if (!doc?.dataUrl) return null;
+    const blob = await (await fetch(doc.dataUrl)).blob();
+    return {
+      name: doc.fileName || "document",
+      blob:
+        doc.mimeType && blob.type !== doc.mimeType
+          ? new Blob([blob], { type: doc.mimeType })
+          : blob,
+    };
   }
 
   async getEmergencyContact(staffId: string): Promise<StaffEmergencyContact | null> {
@@ -5756,6 +6126,7 @@ class LocalHrStore implements HrStore {
       relationship: input.relationship.trim(),
       phone: input.phone.trim(),
       alternatePhone: input.alternatePhone?.trim() ? input.alternatePhone.trim() : null,
+      address: input.address?.trim() ? input.address.trim() : null,
       updatedBy: this.userId,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
@@ -6100,9 +6471,10 @@ class LocalHrStore implements HrStore {
     staffId: string,
   ): void {
     if (!leaveTypeDebitsBalance(kind)) return;
-    const policy = b.policies.find((p) => p.leaveType === kind && p.active);
-    if (!policy) return;
-    const balance = currentLeaveBalance(b.ledger.filter((e) => e.staffId === staffId), kind);
+    const balance = currentLeaveBalance(
+      this.mergedLedger(b).filter((e) => e.staffId === staffId),
+      kind,
+    );
     const pending = pendingTimeOffHours(
       b.timeOff.map((r) => this.normalizeLocalTimeOff(r)),
       staffId,
@@ -6112,15 +6484,35 @@ class LocalHrStore implements HrStore {
     if (!check.ok) throw new Error(check.errors.join(" "));
   }
 
+  /**
+   * The agency's ledger across every local bucket (H-04): HR posts an
+   * adjustment into HR's own bucket, a time-off debit lands in the
+   * requester's — one ledger, so every surface reads every entry (the
+   * same merge binders use). Deduped by id; `extra` is the bucket being
+   * mutated (its unsaved rows count too).
+   */
+  private mergedLedger(extra?: LocalBucket): HrAccrualLedgerEntry[] {
+    const byId = new Map<string, HrAccrualLedgerEntry>();
+    for (const bucket of [...this.allAgencyBuckets(), ...(extra ? [extra] : [])]) {
+      for (const entry of bucket.ledger ?? []) {
+        if (entry.agencyId === this.agencyId) byId.set(entry.id, entry);
+      }
+    }
+    return [...byId.values()];
+  }
+
   private postLedgerEntryLocal(
     b: LocalBucket,
     input: LedgerEntryInput,
   ): HrAccrualLedgerEntry {
+    const chain = this.mergedLedger(b).filter(
+      (e) => e.staffId === input.staffId && e.leaveType === input.leaveType,
+    );
+    // H-04: genuine duplicates are refused; a correction is a reversal.
+    const duplicate = ledgerDuplicateError(this.mergedLedger(b), input);
+    if (duplicate) throw new Error(duplicate);
     const balance =
-      currentLeaveBalance(
-        b.ledger.filter((e) => e.staffId === input.staffId),
-        input.leaveType,
-      ) +
+      currentLeaveBalance(chain, input.leaveType) +
       (input.accrued ?? 0) -
       (input.used ?? 0) +
       (input.adjustment ?? 0);
@@ -6137,6 +6529,9 @@ class LocalHrStore implements HrStore {
       balance,
       note: input.note ?? null,
       createdAt: nowIso(),
+      reversesEntryId: input.reversesEntryId ?? null,
+      createdBy: this.userId,
+      submissionKey: input.submissionKey ?? null,
     };
     b.ledger.push(entry);
     return entry;
@@ -6147,6 +6542,23 @@ class LocalHrStore implements HrStore {
     if (problems.length > 0) throw new Error(problems.join(" "));
     return this.mutate((b) => {
       const totalHours = sumRequestDayHours(input.days);
+      const duplicate = b.timeOff.map((request) => this.normalizeLocalTimeOff(request)).find(
+        (request) =>
+          request.staffId === this.userId &&
+          request.kind === input.kind &&
+          (request.status === "pending" || request.status === "approved") &&
+          request.startsOn === input.startsOn &&
+          request.endsOn === input.endsOn &&
+          request.days.length === input.days.length &&
+          input.days.every((day) =>
+            request.days.some((existing) => existing.date === day.date && existing.hours === day.hours),
+          ),
+      );
+      if (duplicate) {
+        throw new Error(
+          `A matching ${duplicate.status} time-off request already exists for ${duplicate.startsOn} to ${duplicate.endsOn} (${totalHours}h, request ${duplicate.id}).`,
+        );
+      }
       this.assertTimeOffBalanceLocal(b, input.kind, totalHours, this.userId);
       const now = nowIso();
       const req: HrTimeOffRequest = {
@@ -6203,6 +6615,7 @@ class LocalHrStore implements HrStore {
         leaveType: request.kind,
         used: request.totalHours,
         note: `time-off ${request.id}`,
+        submissionKey: `time-off:${request.id}:debit`,
       });
     }
     this.saveBucketFor(ownerKey, bucket);
@@ -6236,6 +6649,7 @@ class LocalHrStore implements HrStore {
         leaveType: request.kind,
         adjustment: request.totalHours,
         note: `time-off restored ${request.id}`,
+        submissionKey: `time-off:${request.id}:restore`,
       });
     }
     this.saveBucketFor(ownerKey, bucket);
@@ -6415,26 +6829,25 @@ class LocalHrStore implements HrStore {
     staffId: string,
     opts: { leaveType?: LeaveType } = {},
   ): Promise<HrAccrualLedgerEntry[]> {
-    return this.load()
-      .ledger.filter(
+    return this.mergedLedger(this.load())
+      .filter(
         (e) =>
           e.staffId === staffId &&
           (!opts.leaveType || e.leaveType === opts.leaveType),
       )
-      .sort(
-        (a, b) =>
-          a.periodStart < b.periodStart
-            ? -1
-            : a.periodStart > b.periodStart
-              ? 1
-              : a.createdAt < b.createdAt
-                ? -1
-                : 1,
-      );
+      .sort(compareLedgerEntries);
   }
 
   async postLedgerEntry(input: LedgerEntryInput): Promise<HrAccrualLedgerEntry> {
     return this.mutate((b) => this.postLedgerEntryLocal(b, input));
+  }
+
+  async reverseLedgerEntry(entryId: string, reason: string): Promise<HrAccrualLedgerEntry> {
+    const ledger = this.mergedLedger(this.load());
+    const original = ledger.find((e) => e.id === entryId) ?? null;
+    const problems = validateLedgerReversal(ledger, original, reason);
+    if (problems.length > 0 || !original) throw new Error(problems.join(" "));
+    return this.mutate((b) => this.postLedgerEntryLocal(b, buildLedgerReversal(original, reason)));
   }
 
   /* ----------------------------- Overtime rules --------------------------- */
@@ -6852,7 +7265,7 @@ class LocalHrStore implements HrStore {
       attestation: input.attestation ?? undefined,
     };
     return this.mutate((b) => {
-      b.punches.push(punch);
+      this.recordPunch(b, punch);
       return punch;
     });
   }
@@ -7237,7 +7650,7 @@ class LocalHrStore implements HrStore {
             }`,
             shiftId: null,
           };
-          b.punches.push(punch);
+          this.recordPunch(b, punch);
           b.corrections.push({
             id: newId(),
             punchId: punch.id,
@@ -7318,6 +7731,7 @@ const READINESS_WRITES = new Set<string>([
   "uploadBinderDocument",
   "verifyBinderDocument",
   "returnBinderDocument",
+  "setBinderDocumentObtainedOn",
   "saveEmergencyContact",
   "saveReadinessRequirement",
 ]);

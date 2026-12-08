@@ -260,8 +260,44 @@ test.describe("homepage content and layout", () => {
   test("sections come in the agreed order", async ({ page }) => {
     await page.goto(`${marketing}/`);
     expect(await page.locator("main > section").evaluateAll((s) => s.map((e) => e.id))).toEqual([
-      "top", "readiness", "paperless", "missouri", "platform", "film", "contact",
+      "top", "readiness", "accountability", "intelligence", "paperless", "missouri", "platform", "film", "contact",
     ]);
+  });
+
+  test("missing ISP notes name the Individual, the shift and who owes the note", async ({ page }) => {
+    await page.goto(`${marketing}/`);
+    const notes = page.locator("#accountability");
+    const rows = notes.locator(".gap-row");
+    await expect(rows).toHaveCount(3);
+    for (const row of await rows.all()) {
+      await expect(row).toContainText("Missing Shift note");
+      await expect(row).toContainText("Note owed by");
+    }
+    await expect(notes).toContainText("clears itself when the note is written");
+  });
+
+  test("the agency score donut says its score in words, not color alone", async ({ page }) => {
+    await page.goto(`${marketing}/`);
+    const score = page.locator("#accountability .score-card");
+    await expect(score.getByRole("img", { name: /Agency score 84% current/ })).toBeVisible();
+    for (const status of ["Compliant", "Due soon", "Overdue or expired", "Pending review", "Upcoming"]) {
+      await expect(score.locator(".score-legend")).toContainText(status);
+    }
+    await expect(score.locator(".house-score")).toHaveCount(3);
+  });
+
+  test("intelligence shows AI document reading with human review and the five action lanes", async ({ page }) => {
+    await page.goto(`${marketing}/`);
+    const ai = page.locator("#intelligence");
+    await expect(ai.getByRole("heading", { level: 2 })).toBeVisible();
+    await expect(ai).toContainText("PCSP");
+    await expect(ai).toContainText("physician order");
+    await expect(ai).toContainText("before anything becomes active");
+    for (const lane of ["Urgent", "Due today", "Upcoming", "Recommended reviews", "Awaiting follow-up"]) {
+      await expect(ai.locator(".lane-name", { hasText: lane })).toHaveCount(1);
+    }
+    await expect(ai).toContainText("Recurring gap");
+    await expect(page.locator(".nav-links").getByRole("link", { name: "Intelligence" })).toHaveAttribute("href", "#intelligence");
   });
 
   test("the full feature list opens from one button", async ({ page }) => {
@@ -294,7 +330,7 @@ test.describe("homepage content and layout", () => {
     expect(await vtt.text()).toMatch(/^WEBVTT/);
   });
 
-  for (const [width, height, max] of [[390, 844, 9.5], [1440, 900, 7.5]]) {
+  for (const [width, height, max] of [[390, 844, 12.5], [1440, 900, 9.5]]) {
     test(`page is at most ${max} screens at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await page.goto(`${marketing}/`);

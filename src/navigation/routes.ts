@@ -16,6 +16,7 @@ import { notificationDestination } from "../features/notifications/notify";
 /** One slug per page. The page label stays the in-app key. */
 export const PAGE_SLUGS: Record<string, string> = {
   Overview: "overview",
+  Dashboard: "dashboard",
   Scheduling: "scheduling",
   Platform: "platform",
   Agencies: "agencies",
@@ -95,7 +96,7 @@ function decode(value: string): string | null {
  * router must never rewrite or redirect them.
  */
 export function isStandaloneHash(hash: string): boolean {
-  return /^#?\/(clock\/k|consent-sign)\//.test(hash);
+  return /^#?\/(clock\/k|consent-sign|candidate-intake|employee-activate|set-password)\//.test(hash);
 }
 
 /** Parse a location hash into a route, or null when it is not a route. */

@@ -15,11 +15,20 @@ export default function ReadinessDonut({
   segments,
   total,
   variant = "full",
+  label = "Personal compliance",
+  unit = "items",
 }: {
   segments: ComplianceSegment[];
   total: number;
   /** "mini" drops the legend for the compact Overview strip. */
   variant?: "full" | "mini";
+  /**
+   * What the ring measures, for its accessible name. Defaults to the
+   * personal-compliance wording; role-home tiles name their own measure.
+   */
+  label?: string;
+  /** Word under the center total ("items", "staff", "doses"). */
+  unit?: string;
 }) {
   let offset = 0;
   const arcs = segments.map((segment) => {
@@ -39,7 +48,7 @@ export default function ReadinessDonut({
   return (
     <figure
       className={`status-mix${variant === "mini" ? " status-mix-mini" : ""}`}
-      aria-label={`Personal compliance status mix. ${summary}`}
+      aria-label={`${label} status mix. ${summary}`}
     >
       <svg
         className="status-mix-chart"
@@ -83,7 +92,7 @@ export default function ReadinessDonut({
           textAnchor="middle"
           className="status-mix-total-label"
         >
-          items
+          {unit}
         </text>
       </svg>
       {variant === "full" && (

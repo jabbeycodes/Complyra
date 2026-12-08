@@ -12,6 +12,7 @@ import { can } from "../data/status";
 import { countIndividualsAtSite, siteAtCapacityMessage, siteIndividualCap } from "../data/siteCapacity";
 import { canUploadDocuments, getDocumentsApi } from "./documents/documents";
 import { runAiDocumentUpload, type AiUploadPhase } from "./documents/aiUpload";
+import { isNoReadableTextError } from "./documents/extractText";
 
 type Mode = "pcsp" | "manual" | "existing";
 
@@ -22,6 +23,13 @@ export interface IntakeFollowUp {
   uploadId?: string;
   /** The Individual exists, but AI extraction did not finish. */
   aiError?: string;
+  /**
+   * The PCSP is filed on the chart, but it is a scan with no readable text,
+   * so AI processing was skipped (nothing was sent to the model).
+   */
+  aiSkippedNoText?: boolean;
+  /** Why AI processing was skipped (plain language, from the reader). */
+  aiSkippedReason?: string;
   /** The Individual exists, but the chosen photo was not saved. */
   photoError?: string;
 }
@@ -185,12 +193,14 @@ export default function AddIndividualForm({
               );
               followUp = { ...followUp, uploadId };
             } catch (err) {
-              followUp = {
-                ...followUp,
-                aiError:
-                  (err as Error).message ||
-                  "AI extraction did not finish. Upload the PCSP again from Document upload.",
-              };
+              followUp = isNoReadableTextError(err)
+                ? { ...followUp, aiSkippedNoText: true, aiSkippedReason: err.message }
+                : {
+                    ...followUp,
+                    aiError:
+                      (err as Error).message ||
+                      "AI extraction did not finish. Upload the PCSP again from Document upload.",
+                  };
             }
           }
           onCreated?.(

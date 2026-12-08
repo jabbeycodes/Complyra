@@ -3,10 +3,17 @@ import type { ReactNode } from "react";
 import { createApi, isSupabaseConfigured, type ComplyraApi, type WorkspaceView } from "./index";
 import { LoadStallWatchdog, workspaceLoadPending } from "./loadWatchdog";
 import type { LoginInput, SessionUser } from "./types";
+import { LOGIN_NO_MEMBERSHIP_MESSAGE } from "./types";
+import type { ViewerHome } from "./familyAccess";
 
 export interface DataContextValue {
   api: ComplyraApi;
   session: SessionUser | null;
+  /**
+   * PHASE 8: the signed-in family viewer's read-only view. Set only for a
+   * family-access account (never a staff session); the server decides.
+   */
+  viewer?: ViewerHome | null;
   workspace: WorkspaceView | null;
   loading: boolean;
   loadStalled: boolean;
@@ -31,6 +38,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const api = useMemo(() => createApi(), []);
   const usingHostedBackend = isSupabaseConfigured();
   const [session, setSession] = useState<SessionUser | null>(null);
+  const [viewer, setViewer] = useState<ViewerHome | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadStalled, setLoadStalled] = useState(false);
@@ -50,20 +58,27 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [loading, session, workspace, error]);
   useEffect(() => () => watchdog.current?.dispose(), []);
 
+  function clearSession() {
+    requestId.current++;
+    setSession(null);
+    setViewer(null);
+    setWorkspace(null);
+    setError("");
+    setLoading(false);
+  }
+
+  useEffect(() => api.watchSessionLoss?.(clearSession), [api]);
+
   async function refresh(nextSession?: SessionUser | null) {
     const request = ++requestId.current;
     try {
-    const active = nextSession === undefined ? await api.getSession() : nextSession;
-    if (request !== requestId.current) return;
-    setSession(active);
-    if (!active || active.mustChangePassword) {
-      setWorkspace(null);
-      return;
-    }
-    if (!active.platformAdmin && active.agencyStatus !== "active") {
-      setWorkspace(null);
-      return;
-    }
+      const active = nextSession === undefined ? await api.getSession() : nextSession;
+      if (request !== requestId.current) return;
+      setSession(active);
+      if (!active || active.mustChangePassword || (!active.platformAdmin && active.agencyStatus !== "active")) {
+        setWorkspace(null);
+        return;
+      }
       const view = await api.loadWorkspace(active);
       if (request !== requestId.current) return;
       setWorkspace(view);
@@ -84,6 +99,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
         const existing = await api.getSession();
         if (cancelled || request !== requestId.current) return;
         setSession(existing);
+        if (!existing && typeof api.getViewerHome === "function") {
+          const home = await api.getViewerHome();
+          if (cancelled || request !== requestId.current) return;
+          setViewer(home);
+        }
         if (
           existing &&
           !existing.mustChangePassword &&
@@ -111,6 +131,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       value={{
         api,
         session,
+        viewer,
         workspace,
         loading,
         loadStalled,
@@ -120,49 +141,47 @@ export function DataProvider({ children }: { children: ReactNode }) {
           const request = ++requestId.current;
           setError("");
           setWorkspace(null);
-          const next = await api.signIn(input);
+          setViewer(null);
+          let next: SessionUser;
+          try {
+            next = await api.signIn(input);
+          } catch (err) {
+            // A family-access account has no staff membership by design.
+            if (err instanceof Error && err.message === LOGIN_NO_MEMBERSHIP_MESSAGE) {
+              const home = await api.getViewerHome().catch(() => null);
+              if (request !== requestId.current) return;
+              if (home) {
+                setSession(null);
+                setViewer(home);
+                return;
+              }
+            }
+            throw err;
+          }
           if (request !== requestId.current) return;
           setSession(next);
           await refresh(next);
         },
         changePassword: async (currentPassword, nextPassword) => {
+          const request = requestId.current;
           setError("");
           await api.changePassword(currentPassword, nextPassword);
-          const next =
-            (await api.getSession()) ??
-            (session ? { ...session, mustChangePassword: false } : null);
-          const ready = next ? { ...next, mustChangePassword: false } : null;
+          if (request !== requestId.current) return;
+          const ready = await api.getSession();
+          if (request !== requestId.current) return;
           if (!ready) {
-            setSession(null);
-            setWorkspace(null);
+            clearSession();
             return;
           }
-          // Load the workspace before flipping mustChangePassword in UI so a
-          // failed bootstrap cannot unmount the password form into an infinite
-          // "Loading workspace…" spinner.
-          try {
-            await refresh(ready);
-          } catch {
-            // Password already changed. Surface the load error on the
-            // workspace screen instead of trapping the user on the form.
-          } finally {
-            setSession(ready);
-          }
+          await refresh(ready).catch(() => {});
         },
         signOut: async () => {
-          requestId.current++;
-          setWorkspace(null);
+          clearSession();
           await api.signOut();
-          setSession(null);
-          setWorkspace(null);
-          setError("");
         },
         deleteAccount: async () => {
           await api.deleteMyAccount();
-          requestId.current++;
-          setSession(null);
-          setWorkspace(null);
-          setError("");
+          clearSession();
         },
         refresh: () => refresh(),
       }}

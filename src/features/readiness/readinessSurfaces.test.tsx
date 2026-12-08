@@ -191,7 +191,7 @@ describe("one readiness verdict on every surface (HR P0)", () => {
   let Verdict: typeof import("./ReadinessVerdict");
   let Hooks: typeof import("./useStaffReadiness");
   let Overview: typeof import("../personalCompliance/PersonalComplianceCard");
-  let Team: typeof import("../overview/teamCompliance");
+  let HouseCard: typeof import("../overview/HouseComplianceDonuts").default;
   let withReadinessSignal: typeof import("../../data/hrStore").withReadinessSignal;
 
   before(async () => {
@@ -241,7 +241,7 @@ describe("one readiness verdict on every surface (HR P0)", () => {
     Verdict = await import("./ReadinessVerdict");
     Hooks = await import("./useStaffReadiness");
     Overview = await import("../personalCompliance/PersonalComplianceCard");
-    Team = await import("../overview/teamCompliance");
+    ({ default: HouseCard } = await import("../overview/HouseComplianceDonuts"));
     ({ withReadinessSignal } = await import("../../data/hrStore"));
   });
 
@@ -270,21 +270,6 @@ describe("one readiness verdict on every surface (HR P0)", () => {
     };
   }
 
-  /** Overview house line probe: the hook HouseComplianceDonuts renders. */
-  function HouseTeamLine({ staffId }: { staffId: string }) {
-    const bySite = Team.useTeamComplianceBySite(
-      HR_SESSION,
-      [{ userId: staffId, roleKey: "dsp", siteId: "site-1" }],
-      [{ id: "site-1", name: "Home 1" }],
-    );
-    const team = bySite.get("site-1");
-    return React.createElement(
-      "p",
-      null,
-      team ? `READY ${team.ready} · NOT READY ${team.notReady}` : "loading",
-    );
-  }
-
   async function settle() {
     for (let i = 0; i < 6; i += 1) {
       await React.act(async () => {
@@ -298,16 +283,57 @@ describe("one readiness verdict on every surface (HR P0)", () => {
    * surfaces render under the HR session; the self-view surfaces under
    * the staff member's own session.
    */
-  async function mountSurfaces(staffId: string, world: ReturnType<typeof makeWorld>) {
+  async function mountSurfaces(
+    staffId: string,
+    world: ReturnType<typeof makeWorld>,
+    additionalStaffId?: string,
+  ) {
     const store = withReadinessSignal(world.raw) as unknown as ReadinessStore & HrStore;
     const deps = { store, api: world.api };
     const staffList: HubStaffEntry[] = [
       { userId: staffId, fullName: "Staff member", email: "", roleKey: "dsp", siteId: "site-1" },
     ];
+    if (additionalStaffId) {
+      staffList.push({
+        userId: additionalStaffId, fullName: "Staff member", email: "", roleKey: "dsp", siteId: "site-1",
+      });
+    }
+    const workspace = {
+      staff: staffList.map(({ userId, roleKey, siteId }) => ({ id: userId, roleKey, siteId })),
+    } as WorkspaceView;
+    const manager: SessionUser = {
+      ...HR_SESSION,
+      userId: "manager-viewer",
+      fullName: "House manager",
+      role: "manager",
+      roleKey: "house_manager",
+      siteId: "site-1",
+      permissions: { "hub.view_team": true },
+    };
     const self = staffSession(staffId);
     const h = React.createElement;
     const surface = (name: string, child: React.ReactNode) =>
       h("div", { "data-surface": name, key: name }, child);
+    const houseCard = () => h(HouseCard, {
+      sites: [{ id: "site-1", name: "Home 1" }],
+      allItems: [{
+        id: "requirement-1",
+        title: "Monthly form",
+        person: "Individual",
+        site: "Home 1",
+        category: "Required forms",
+        owner: "Staff member",
+        role: "dsp",
+        due: "2026-12-01",
+        status: "Compliant",
+        source: "Register",
+        page: 1,
+        frequency: "Monthly",
+        evidence: "",
+      }],
+      focusSite: "All sites",
+      onSite: () => {},
+    });
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -318,7 +344,7 @@ describe("one readiness verdict on every surface (HR P0)", () => {
           { value: deps },
           h(
             DataContext.Provider,
-            { value: dataValue(HR_SESSION) },
+            { value: { ...dataValue(HR_SESSION), workspace } },
             surface(
               "staff-list",
               h(Verdict.StaffReadinessLoaderCell, { staffId, roleKey: "dsp", compact: true }),
@@ -332,8 +358,13 @@ describe("one readiness verdict on every surface (HR P0)", () => {
                 canManage: false,
               }),
             ),
-            surface("overview-house", h(HouseTeamLine, { staffId })),
+            surface("overview-house", houseCard()),
             surface("scheduling", h(Verdict.AssigneeReadinessFlag, { staffId, roleKey: "dsp" })),
+          ),
+          additionalStaffId && h(
+            DataContext.Provider,
+            { value: { ...dataValue(manager), workspace } },
+            surface("manager-overview-house", houseCard()),
           ),
           h(
             DataContext.Provider,
@@ -368,6 +399,30 @@ describe("one readiness verdict on every surface (HR P0)", () => {
     "scheduling",
   ] as const;
 
+  it("shows mixed house readiness counts to HR and keeps the register in the manager view", async () => {
+    const staffId = "staff-ready";
+    const world = makeWorld(staffId, { cprOnFile: true, resume: "verified" });
+    const view = await mountSurfaces(staffId, world, "staff-not-ready");
+    try {
+      const readiness = /Team readiness: 1 of 2 staff READY · 1 NOT READY/;
+      assert.match(view.text("overview-house"), readiness);
+      assert.match(view.text("manager-overview-house"), readiness);
+      const hrCard = view.container.querySelector('[data-surface="overview-house"] .house-compliance-card');
+      const managerCard = view.container.querySelector('[data-surface="manager-overview-house"] .house-compliance-card');
+      assert.ok(hrCard);
+      assert.ok(managerCard);
+      assert.equal(hrCard.querySelector(".badge, .house-compliance-score, .status-mix, .house-compliance-empty"), null);
+      assert.match(managerCard.querySelector(".house-compliance-score")?.textContent ?? "", /100% current · 1 of 1 complete/);
+      assert.ok(managerCard.querySelector('[aria-label^="Requirement status mix"]'));
+      assert.match(
+        view.container.querySelector('[data-surface="team-compliance"]')?.textContent ?? "",
+        /1 of 2 NOT READY to work/,
+      );
+    } finally {
+      await view.cleanup();
+    }
+  });
+
   it("an unmet requirement shows NOT READY with that requirement named, on every surface", async () => {
     const staffId = "staff-unmet";
     const world = makeWorld(staffId, { cprOnFile: false, resume: "verified" });
@@ -393,7 +448,7 @@ describe("one readiness verdict on every surface (HR P0)", () => {
           `${name} names only the unmet requirement`,
         );
       }
-      assert.equal(view.text("overview-house"), "READY 0 · NOT READY 1");
+      assert.match(view.text("overview-house"), /Team readiness: 0 of 1 staff READY · 1 NOT READY/);
     } finally {
       await view.cleanup();
     }
@@ -421,7 +476,7 @@ describe("one readiness verdict on every surface (HR P0)", () => {
         assert.doesNotMatch(view.text(name), /NOT READY/, `${name} is READY`);
       }
       assert.equal(view.text("scheduling"), "", "no scheduling flag for a READY staff member");
-      assert.equal(view.text("overview-house"), "READY 1 · NOT READY 0");
+      assert.match(view.text("overview-house"), /Team readiness: 1 of 1 staff READY · 0 NOT READY/);
     } finally {
       await view.cleanup();
     }
@@ -437,7 +492,7 @@ describe("one readiness verdict on every surface (HR P0)", () => {
         assert.match(text, /NOT READY/, `${name} starts NOT READY`);
         assert.match(text, /Resume on file/, `${name} names the unverified requirement`);
       }
-      assert.equal(view.text("overview-house"), "READY 0 · NOT READY 1");
+      assert.match(view.text("overview-house"), /Team readiness: 0 of 1 staff READY · 1 NOT READY/);
 
       // HR verifies on the Binder Board — through the store, nothing else.
       await React.act(async () => {
@@ -452,7 +507,7 @@ describe("one readiness verdict on every surface (HR P0)", () => {
         assert.doesNotMatch(text, /Resume on file —/, `${name} dropped the met requirement`);
       }
       assert.equal(view.text("scheduling"), "", "the scheduling flag clears");
-      assert.equal(view.text("overview-house"), "READY 1 · NOT READY 0");
+      assert.match(view.text("overview-house"), /Team readiness: 1 of 1 staff READY · 0 NOT READY/);
       const resumeCell = view.container.querySelector(
         '[data-surface="team-compliance"] td[title^="Resume on file"]',
       );

@@ -91,6 +91,18 @@ export function emailFor(name: string) {
 }
 
 export interface LocalDatabase {
+  // PHASE 8 FAMILY ACCESS (demo store): relationship records with read-only
+  // access, pending activation links (token hashes only), and the signed-in
+  // viewer, kept apart from staff sessions.
+  familyAccess?: import("./familyAccess").LocalFamilyAccessRow[];
+  demoViewerInvitations?: Record<string, { grantId: string; expiresAt: number }>;
+  viewerSessionUserId?: string | null;
+  demoEmployeeInvitations?: Record<string, {
+    id: string;
+    inviterId: string;
+    expiresAt: number;
+    input: Omit<import("./types").InviteMemberInput, "tempPassword">;
+  }>;
   consentPackets?: import('./consentPackets').ConsentPacket[];
   consentPacketTokens?: Record<string, { hash:string; expiresAt:string }>;
   consentPacketEvidence?: Record<string, import('./consentPackets').PacketEvidence>;
@@ -108,7 +120,12 @@ export interface LocalDatabase {
   profiles: Profile[];
   memberships: Membership[];
   agencyRoles: AgencyRole[];
-  credentials: { userId: string; email: string; password: string }[];
+  credentials: {
+    userId: string;
+    email: string;
+    password: string;
+    reset?: { hash: string; expiresAt: number; requestedBy: string };
+  }[];
   individuals: IndividualRecord[];
   assignments: StaffAssignment[];
   documents: DocumentRecord[];
@@ -448,6 +465,14 @@ export function createEvergreenSeed(): LocalDatabase {
       expiresOn: null,
     });
   });
+  // Demo supervision: the program manager supervises the house managers,
+  // so the PM Dashboard shows "the house managers under them".
+  const programManagerId = padId(208);
+  for (const profile of profiles) {
+    if (demoStaff.some((m) => m.name === profile.fullName && m.role === "House Manager" && m.name !== "Sarah Mitchell")) {
+      profile.supervisorId = programManagerId;
+    }
+  }
   const agencyRoles: AgencyRole[] = ROLE_TEMPLATES.map((template) => ({
     ...template,
     agencyId: AGENCY_ID,

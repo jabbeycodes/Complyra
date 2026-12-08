@@ -329,6 +329,15 @@ export function canOverseeTraining(roleKey: string) {
   return canSignTrainingAsHm(roleKey);
 }
 
+/**
+ * Who reviews a submitted in-home sheet: countersign it, or return it for
+ * correction. Same roles as the countersignature (a reviewer never reviews
+ * their own sheet — enforced where the action happens).
+ */
+export function canReviewTrainingSheet(roleKey: string) {
+  return canSignTrainingAsHm(roleKey);
+}
+
 export function applyDailyMedDrop(med: Medication, today = todayIso()): Medication {
   if (med.kind === "prn") return med;
   if (med.pillsPerDay <= 0) return med;
