@@ -821,7 +821,7 @@ export function EmployeeHubShell({
           />
         </TabsPanel>
         <TabsPanel value="timecard">
-          <MyTimecardTab session={session} store={store} onChanged={refresh} />
+          <MyTimecardTab session={session} store={store} staffList={staffList} onChanged={refresh} />
         </TabsPanel>
         <TabsPanel value="compliance"><MyComplianceTab session={session} store={store} /></TabsPanel>
         <TabsPanel value="in-home-training">
@@ -1777,15 +1777,20 @@ export function TimeClockTab({
 
 /* ------------------------------- My Timecard ------------------------------- */
 
-function MyTimecardTab({
+export function MyTimecardTab({
   session,
   store,
+  staffList = [],
   onChanged,
 }: {
   session: SessionUser;
   store: HrStore;
+  /** For naming the manager who added/edited a punch (attribution). */
+  staffList?: HubStaffEntry[];
   onChanged: () => void;
 }) {
+  const nameOf = (userId: string | null | undefined): string | null =>
+    userId ? (staffList.find((s) => s.userId === userId)?.fullName ?? null) : null;
   const [periods, setPeriods] = useState<HrPayPeriod[]>([]);
   const [periodId, setPeriodId] = useState("");
   const [windowPunches, setWindowPunches] = useState<HrPunch[]>([]);
@@ -1947,7 +1952,15 @@ function MyTimecardTab({
                     const punch = punches.find((p) => p.punchedAt === s.clockIn);
                     return (
                       <tr key={i}>
-                        <td>{fmtDateTime(s.clockIn)}</td>
+                        <td>
+                          {fmtDateTime(s.clockIn)}
+                          {punch?.editedAt && (
+                            <span className="hub-item-sub">
+                              {" "}· Edited {fmtDateTime(punch.editedAt)}
+                              {nameOf(punch.editedBy) ? ` by ${nameOf(punch.editedBy)}` : ""}
+                            </span>
+                          )}
+                        </td>
                         <td>{s.clockOut ? fmtDateTime(s.clockOut) : <em>Missing</em>}</td>
                         <td>{fmtHours(s.minutes)}</td>
                         <td>
@@ -2016,17 +2029,36 @@ function MyTimecardTab({
             <>
               <h3 style={{ margin: "20px 0 8px" }}>My correction requests</h3>
               <ul className="hub-list">
-                {corrections.map((c) => (
-                  <li className="hub-list-item" key={c.id}>
-                    <div className="hub-item-main">
-                      <span className="hub-item-title">
-                        {c.requestedKind === "in" ? "Clock in" : c.requestedKind === "out" ? "Clock out" : "Punch"} → {c.requestedAt ? fmtDateTime(c.requestedAt) : "pending review"}
-                      </span>
-                      <span className="hub-item-sub">{c.reason}</span>
-                    </div>
-                    <span className={statusClass(c.status)}>{c.status}</span>
-                  </li>
-                ))}
+                {corrections.map((c) => {
+                  // Manager adds/edits land here as approved ledger entries:
+                  // name the manager who made the change, not just the reason.
+                  const actor = c.reviewedBy ? (nameOf(c.reviewedBy) ?? "a manager") : null;
+                  const attribution = actor
+                    ? c.reviewNote?.startsWith("Edited by")
+                      ? `Edited by ${actor}`
+                      : c.reviewNote?.startsWith("Punch added by")
+                        ? `Added by ${actor}`
+                        : c.status === "approved"
+                          ? `Approved by ${actor}`
+                          : c.status === "denied"
+                            ? `Denied by ${actor}`
+                            : null
+                    : null;
+                  return (
+                    <li className="hub-list-item" key={c.id}>
+                      <div className="hub-item-main">
+                        <span className="hub-item-title">
+                          {c.requestedKind === "in" ? "Clock in" : c.requestedKind === "out" ? "Clock out" : "Punch"} → {c.requestedAt ? fmtDateTime(c.requestedAt) : "pending review"}
+                        </span>
+                        <span className="hub-item-sub">
+                          {c.reason}
+                          {attribution ? ` · ${attribution}` : ""}
+                        </span>
+                      </div>
+                      <span className={statusClass(c.status)}>{c.status}</span>
+                    </li>
+                  );
+                })}
               </ul>
             </>
           )}
@@ -4168,6 +4200,12 @@ function TimecardsTab({
               staffId={staffId}
               staffLabel={staffName(staffList, staffId)}
               punches={punches}
+              corrections={corrections}
+              nameOf={(userId) =>
+                userId
+                  ? (staffList.find((s) => s.userId === userId)?.fullName ?? null)
+                  : null
+              }
               readOnlyReason={
                 isOwn
                   ? "Someone else must change your own time."

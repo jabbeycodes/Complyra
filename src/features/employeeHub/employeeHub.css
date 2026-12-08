@@ -144,6 +144,14 @@
   font-size: 0.88rem;
 }
 
+/* Sub-lines inside hub tables (shift labels, punch attribution) get the
+   same secondary treatment as list sub-lines, so they read as supporting
+   detail next to the primary cell value instead of competing with it. */
+.hub-table .hub-item-sub {
+  color: var(--muted, var(--color-h-4a4036));
+  font-size: 0.88rem;
+}
+
 .hub-clock-btn {
   width: 100%;
   min-height: 72px;
