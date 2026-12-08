@@ -122,6 +122,7 @@ import {
 import {
   buildSheetSnapshot,
   buildTrainingProfile,
+  chartChecklistViews,
   snapshotHash,
   summarizeSheet,
   validateSessionInput,
@@ -9096,7 +9097,10 @@ export class HostedApi implements ComplyraApi {
     session: SessionUser,
   ): Promise<void> {
     if (!roleRequiresMedClearance(session.roleKey)) return;
-    const profile = await this.staffTrainingProfileFor(session, session.userId);
+    // Chart checklists never feed clearance, so the dose path skips them.
+    const profile = await this.staffTrainingProfileFor(session, session.userId, {
+      chartChecklists: false,
+    });
     if (!profile.clearedForInRatio) {
       throw new Error(MED_ADMIN_CLEARANCE_MESSAGE);
     }
@@ -9126,6 +9130,7 @@ export class HostedApi implements ComplyraApi {
   private async staffTrainingProfileFor(
     session: SessionUser,
     userId: string,
+    opts: { chartChecklists?: boolean } = {},
   ): Promise<StaffTrainingProfile> {
     const fullName = await this.profileName(userId);
     const today = centralTodayIso();
@@ -9145,14 +9150,37 @@ export class HostedApi implements ComplyraApi {
       this.mapTrainingSignoff(row),
     );
     const signoffsByRequirement = new Map(signoffs.map((row) => [row.requirementId, row]));
+    // The in-home checklists on Individuals' charts — the same
+    // training_checklists rows the chart's "Assigned staff" card shows and
+    // the signing flow writes. Read here so the profile reflects them
+    // (RLS: the staffer's own rows, hr.view_staff, or the Individual's
+    // readers — the same audience allowed to open this profile).
+    const { data: checklistRows, error: checklistError } =
+      opts.chartChecklists === false
+        ? { data: [] as Record<string, unknown>[], error: null }
+        : await this.client
+            .from("training_checklists")
+            .select("*")
+            .eq("agency_id", session.agencyId)
+            .eq("staff_user_id", userId);
+    throwIf(checklistError, "Could not load chart training checklists.");
+    const chartRows = ((checklistRows ?? []) as Record<string, unknown>[]).map((row) =>
+      mapTrainingChecklist(row),
+    );
     const individualIds = [
       ...new Set(requirements.map((row) => row.individualId).filter(Boolean)),
     ] as string[];
-    const { data: people } = individualIds.length
-      ? await this.client.from("individuals").select("id, full_name").in("id", individualIds)
-      : { data: [] as { id: string; full_name: string }[] };
-    const individualNames = new Map(
-      ((people ?? []) as { id: string; full_name: string }[]).map((row) => [row.id, row.full_name]),
+    const lookupIds = [...new Set([...individualIds, ...chartRows.map((row) => row.individualId)])];
+    const { data: people } = lookupIds.length
+      ? await this.client.from("individuals").select("id, full_name, site_id").in("id", lookupIds)
+      : { data: [] as { id: string; full_name: string; site_id: string | null }[] };
+    const peopleRows = (people ?? []) as { id: string; full_name: string; site_id: string | null }[];
+    const individualNames = new Map(peopleRows.map((row) => [row.id, row.full_name]));
+    const chartChecklists = chartChecklistViews(
+      chartRows,
+      new Map(
+        peopleRows.map((row) => [row.id, { fullName: row.full_name, siteId: row.site_id ?? null }]),
+      ),
     );
     const views: TrainingRequirementView[] = [];
     for (const requirement of requirements) {
@@ -9188,6 +9216,7 @@ export class HostedApi implements ComplyraApi {
         ...requirements.map((row) => row.siteId).filter(Boolean),
         ...countersignatures.map((row) => row.siteId),
         ...sessions.map((row) => row.siteId),
+        ...chartChecklists.map((row) => row.siteId).filter(Boolean),
       ]),
     ] as string[];
     const { data: siteRows } = siteIds.length
@@ -9210,6 +9239,7 @@ export class HostedApi implements ComplyraApi {
       returns: returnRows.map((row) => this.mapTrainingReturn(row)),
       records: recordRows.map((row) => this.mapTrainingRecord(row)),
       hourRules,
+      chartChecklists,
     });
   }
 

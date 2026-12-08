@@ -488,6 +488,29 @@ export interface StaffTrainingProfile {
   records?: TrainingSheetRecord[];
   /** The minimums this profile was judged against (agency rules). */
   hourRules?: TrainingHourRules;
+  /**
+   * In-home checklists this staff member has on Individuals' charts — the
+   * very training_checklists rows the chart's "Assigned staff" card shows
+   * and signs, read at profile time (never copied into the engine tables).
+   * Shown on the profile and its site sheets; they do NOT feed the in-ratio
+   * clearance gate, which stays on the engine records exactly as
+   * private.med_admin_cleared evaluates them server-side.
+   */
+  chartChecklists?: ChartTrainingChecklistView[];
+}
+
+/** One chart in-home checklist (training_checklists), as the profile reads it. */
+export interface ChartTrainingChecklistView {
+  id: string;
+  individualId: string;
+  individualName: string;
+  /** The Individual's home; null when the reader cannot see the Individual row. */
+  siteId: string | null;
+  lines: { id: string; title: string; initialedAt: string | null }[];
+  staffSignedAt: string | null;
+  staffSignatureName: string | null;
+  hmSignedAt: string | null;
+  hmSignatureName: string | null;
 }
 
 // ===== IN-HOME TRAINING & SITE READINESS =====
@@ -591,6 +614,12 @@ export interface TrainingSheetSnapshot {
   staffSignedAt: string | null;
   hmSignatureName: string | null;
   hmSignedAt: string | null;
+  /**
+   * The chart in-home checklists at this site, as they stood when the sheet
+   * was approved. Present only when the staff member has any — so records
+   * frozen before chart checklists were read keep their exact shape (and hash).
+   */
+  chartChecklists?: ChartTrainingChecklistView[];
 }
 export interface TrainingSheetRecord {
   id: string;

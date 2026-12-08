@@ -26,6 +26,7 @@ import type {
 import {
   activeSessions,
   buildSheetSnapshot,
+  sheetItemProgress,
   SESSION_MAX_HOURS,
   validateSessionInput,
   type InHomeSheetSummary,
@@ -36,6 +37,7 @@ import {
   hourRuleText,
   individualResources,
 } from "./inHomeTemplate";
+import ChartChecklistList from "./ChartChecklistList";
 
 const SESSION_TYPES: { value: TrainingSessionType; label: string }[] = [
   { value: "orientation", label: "Orientation" },
@@ -107,6 +109,8 @@ export default function InHomeSheetPanel({
     counter?.acknowledgmentText ?? template?.acknowledgmentText ?? DEFAULT_ACKNOWLEDGMENT_TEXT;
   const sessions = [...sheet.sessions].sort((a, b) => b.sessionDate.localeCompare(a.sessionDate));
   const locked = Boolean(sheet.hmSignedAt);
+  // Items = the sheet's engine lines plus the chart checklist items here.
+  const items = sheetItemProgress(sheet);
 
   function printSheet() {
     const record = sheet.latestRecord;
@@ -158,15 +162,15 @@ export default function InHomeSheetPanel({
         aria-label="Checklist progress"
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={sheet.percent}
+        aria-valuenow={items.percent}
       >
-        <span style={{ width: `${sheet.percent}%` }} />
+        <span style={{ width: `${items.percent}%` }} />
       </div>
       <dl className="stat-row">
         <div>
           <dt>Items</dt>
           <dd>
-            {sheet.resolvedLines} / {sheet.totalLines}
+            {items.done} / {items.total}
           </dd>
         </div>
         <div>
@@ -251,6 +255,8 @@ export default function InHomeSheetPanel({
           </ul>
         </div>
       )}
+
+      <ChartChecklistList checklists={sheet.chartChecklists} />
 
       <div className="inhome-sessions">
         <div className="inhome-sheet-head">

@@ -444,6 +444,7 @@ import {
 import {
   buildSheetSnapshot,
   buildTrainingProfile,
+  chartChecklistViews,
   snapshotHash,
   summarizeSheet,
   validateSessionInput,
@@ -10654,10 +10655,24 @@ export class LocalApi implements ComplyraApi {
     const mine = <T extends { agencyId: string; userId: string }>(rows: T[]) =>
       rows.filter((row) => row.agencyId === session.agencyId && row.userId === userId);
     const sessions = mine(coll.trainingSessions);
+    // The in-home checklists on Individuals' charts — the same rows the
+    // chart's "Assigned staff" card shows and signs (read, never copied).
+    const chartChecklists = chartChecklistViews(
+      this.store.db.trainingChecklists.filter(
+        (row) => row.agencyId === session.agencyId && row.staffUserId === userId,
+      ),
+      new Map(
+        this.store.db.individuals.map((row) => [
+          row.id,
+          { fullName: row.fullName, siteId: row.siteId ?? null },
+        ]),
+      ),
+    );
     const sheetSiteIds = new Set([
       ...siteIds,
       ...countersignatures.map((row) => row.siteId),
       ...sessions.map((row) => row.siteId),
+      ...(chartChecklists.map((row) => row.siteId).filter(Boolean) as string[]),
     ]);
     const siteNameById = new Map(
       [...sheetSiteIds].map((id) => [
@@ -10676,6 +10691,7 @@ export class LocalApi implements ComplyraApi {
       returns: mine(coll.trainingSheetReturns),
       records: mine(coll.trainingSheetRecords),
       hourRules: this.p2HourRules(session.agencyId),
+      chartChecklists,
     });
   }
 
