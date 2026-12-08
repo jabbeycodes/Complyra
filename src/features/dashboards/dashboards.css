@@ -1,0 +1,154 @@
+/* Role dashboards + house insight indicators. Tokens only — no new colors
+ * or fonts. Status is always icon + text. */
+.insight-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.insight-chip.tone-overdue {
+  color: var(--color-status-missing);
+  background: var(--color-status-missing-bg);
+}
+.insight-chip.tone-dueSoon {
+  color: var(--color-status-due);
+  background: var(--color-status-due-bg);
+}
+.insight-chip.tone-onTrack {
+  color: var(--color-status-good);
+  background: var(--color-status-good-bg);
+}
+.insight-chip.tone-loading {
+  color: var(--color-muted);
+  background: var(--color-sheet-soft);
+}
+
+/* ── House roster (Overview "Your houses", PM manager groups) ── */
+.house-roster {
+  margin-bottom: 20px;
+}
+.house-roster-grid {
+  container: house-roster / inline-size;
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--panel-inline, 18px) 16px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+  gap: 12px;
+}
+.house-roster-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-sheet);
+}
+.house-roster-open {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--tap-min);
+  margin: 0 -6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--color-ink);
+  text-align: left;
+  cursor: pointer;
+}
+.house-roster-open:hover,
+.house-roster-person:hover,
+.house-roster-more:hover {
+  background: var(--color-sheet-soft);
+}
+.house-roster-open:focus-visible,
+.house-roster-person:focus-visible,
+.house-roster-more:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.house-roster-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-chip);
+  background: var(--color-accent-wash);
+  color: var(--color-accent);
+}
+.house-roster-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.house-roster-name strong {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+}
+.house-roster-name small {
+  color: var(--color-text-quiet);
+  font-size: 12px;
+}
+.house-roster-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  color: var(--color-link);
+  font-size: 13px;
+  font-weight: 700;
+}
+.house-roster-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.house-roster-people {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.house-roster-person,
+.house-roster-more {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: var(--tap-min);
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--color-ink);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.house-roster-more {
+  color: var(--color-link);
+  font-weight: 600;
+}
+.house-roster-person-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

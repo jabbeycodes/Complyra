@@ -6,7 +6,12 @@ import type { SessionUser } from "../../data/types";
 import type { Requirement } from "../../domain";
 
 /**
- * Role homes rendered through the REAL Overview (Dashboard.tsx):
+ * Role homes rendered through the REAL pages. Since the 2026-12-07
+ * founder redesign the role homes live on their own Dashboard page
+ * (RoleDashboardPage) and the Overview (Dashboard.tsx) is the home again:
+ *
+ *  - placement: the homes render on the Dashboard page and NEVER on the
+ *    Overview;
  *
  *  - role gating: the House Manager home renders for house_manager only;
  *    administrator / program manager / HR / nurse Overviews carry no
@@ -181,6 +186,7 @@ describe("role homes on the real Overview", () => {
   let createRoot: typeof import("react-dom/client").createRoot;
   let DataContext: typeof import("../../data/DataProvider").DataContext;
   let Dashboard: typeof import("../../Dashboard").default;
+  let RoleDashboardPage: typeof import("../dashboards/RoleDashboardPage").default;
   let Hooks: typeof import("../readiness/useStaffReadiness");
 
   before(async () => {
@@ -209,12 +215,18 @@ describe("role homes on the real Overview", () => {
     ({ createRoot } = await import("react-dom/client"));
     ({ DataContext } = await import("../../data/DataProvider"));
     ({ default: Dashboard } = await import("../../Dashboard"));
+    ({ default: RoleDashboardPage } = await import("../dashboards/RoleDashboardPage"));
     Hooks = await import("../readiness/useStaffReadiness");
   });
 
   after(() => dom.window.close());
 
-  async function renderOverview(viewer: SessionUser, visibleSites = SITES, siteFilter = "All sites") {
+  async function renderOverview(
+    viewer: SessionUser,
+    visibleSites = SITES,
+    siteFilter = "All sites",
+    surface: "overview" | "dashboard" = "overview",
+  ) {
     const workspace = workspaceFixture();
     const api = apiFixture();
     const visibleNames = new Set(visibleSites.map((s) => s.name));
@@ -253,7 +265,14 @@ describe("role homes on the real Overview", () => {
                 refresh: async () => {},
               },
             },
-            h(Dashboard, {
+            surface === "dashboard"
+              ? h(RoleDashboardPage, {
+                  sites: visibleSites,
+                  onNavigate: () => {},
+                  onOpenHouse: () => {},
+                  onOpenPerson: () => {},
+                })
+              : h(Dashboard, {
               items,
               allItems: items,
               activity: [],
@@ -282,6 +301,8 @@ describe("role homes on the real Overview", () => {
     };
     return { container, cleanup };
   }
+  const renderDashboard = (viewer: SessionUser, visibleSites = SITES) =>
+    renderOverview(viewer, visibleSites, "All sites", "dashboard");
 
   const roleHome = (container: HTMLElement) =>
     container.querySelector('section[aria-label="My houses this week"]');
@@ -294,6 +315,16 @@ describe("role homes on the real Overview", () => {
     return card?.querySelector(".house-compliance-score")?.textContent ?? null;
   };
 
+  it("never renders a role home on the Overview (the dashboard is its own page)", async () => {
+    for (const roleKey of ["house_manager", "nurse"] as const) {
+      const { container, cleanup } = await renderOverview(session(roleKey, "site-mine"), [SITES[0]]);
+      assert.equal(roleHome(container), null, `${roleKey}: no House Manager home on the Overview`);
+      assert.equal(container.querySelector('section[aria-label="My clinical work"]'), null, `${roleKey}: no Nurse home on the Overview`);
+      assert.ok(container.querySelector("h1")?.textContent?.includes("Overview"), "the Overview itself renders");
+      await cleanup();
+    }
+  });
+
   it("renders the House Manager home for house managers only", async () => {
     for (const [roleKey, siteId, expected] of [
       ["house_manager", "site-mine", true],
@@ -303,7 +334,7 @@ describe("role homes on the real Overview", () => {
       ["nurse", "site-mine", false],
       ["degreed_professional_manager", "site-mine", false],
     ] as const) {
-      const { container, cleanup } = await renderOverview(
+      const { container, cleanup } = await renderDashboard(
         session(roleKey, siteId),
         roleKey === "house_manager" || roleKey === "nurse" || roleKey === "degreed_professional_manager"
           ? [SITES[0]]
@@ -323,7 +354,7 @@ describe("role homes on the real Overview", () => {
       ["administrator", null, false],
       ["program_manager", null, false],
     ] as const) {
-      const { container, cleanup } = await renderOverview(
+      const { container, cleanup } = await renderDashboard(
         session(roleKey, siteId),
         roleKey === "nurse" || roleKey === "house_manager" ? [SITES[0]] : SITES,
       );
@@ -333,7 +364,7 @@ describe("role homes on the real Overview", () => {
   });
 
   it("counts only the Individuals at the nurse's sites", async () => {
-    const { container, cleanup } = await renderOverview(session("nurse", "site-mine"), [SITES[0]]);
+    const { container, cleanup } = await renderDashboard(session("nurse", "site-mine"), [SITES[0]]);
     const physicals = tile(container, "Annual physicals");
     assert.match(physicals, /Overdue: 1 \(100%\)/, "one in-scope Individual, overdue");
     assert.match(physicals, /Individual one · due Jan 15, 2026/);
@@ -348,7 +379,7 @@ describe("role homes on the real Overview", () => {
   });
 
   it("counts only the manager's own houses", async () => {
-    const { container, cleanup } = await renderOverview(session("house_manager", "site-mine"), [SITES[0]]);
+    const { container, cleanup } = await renderDashboard(session("house_manager", "site-mine"), [SITES[0]]);
     assert.ok(roleHome(container));
     const mar = tile(container, "MAR & shift notes today");
     assert.match(mar, /2 scheduled doses past the window/);

@@ -70,6 +70,23 @@ export function canSeeGerDashboardRows(session: SessionUser | null): boolean {
   ].includes(session.roleKey);
 }
 
+/**
+ * Role dashboards (founder redesign, 2026-12-07: "the dashboard should be a
+ * separate page"). The Dashboard is its own destination next to the
+ * Overview — never a replacement for it. Which dashboard (if any) a
+ * signed-in role gets; every other role has no Dashboard page at all.
+ */
+export type RoleDashboardKind = "house_manager" | "nurse";
+
+export function roleDashboardKind(
+  session: Pick<SessionUser, "roleKey" | "platformAdmin"> | null | undefined,
+): RoleDashboardKind | null {
+  if (!session || session.platformAdmin) return null;
+  if (session.roleKey === "house_manager") return "house_manager";
+  if (session.roleKey === "nurse") return "nurse";
+  return null;
+}
+
 export function assignedSiteIds(
   session: ViewerRef,
   staff: StaffSiteRef[],
