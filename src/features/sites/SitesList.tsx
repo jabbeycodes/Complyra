@@ -1,7 +1,12 @@
 import type { KeyboardEvent, MouseEvent } from "react";
 import { ArrowRight, ChevronRight, Plus, UserPlus } from "lucide-react";
 import { Avatar, Empty, PageHeading } from "../../components";
-import { metrics } from "../../domain";
+import type { Requirement } from "../../domain";
+import { housePool } from "../overview/houseCompliance";
+import {
+  CONSENT_SCORE_EXCLUDED,
+  type ConsentScoreInput,
+} from "../overview/consentCompliance";
 import { agencyStateCode, siteHeroAddressLine } from "../../data/siteAddress";
 import { individualsAtSite } from "../../data/dashboard";
 import {
@@ -44,13 +49,16 @@ type PersonCard = {
   photoUrl?: string | null;
 };
 
-type RequirementRow = { site: string; status: string };
-
 export default function SitesList(props: {
   session: SessionUser;
   sites: SiteCard[];
   individuals: PersonCard[];
-  requirements: RequirementRow[];
+  requirements: Requirement[];
+  /**
+   * Consent currency in the house score (T43): the cards read the same
+   * shared house pool as the Overview and the program-site page.
+   */
+  consentScore?: ConsentScoreInput;
   siteReviews: SiteReview[];
   siteFilter: string;
   onSiteFilter: (name: string) => void;
@@ -65,6 +73,7 @@ export default function SitesList(props: {
     sites,
     individuals,
     requirements,
+    consentScore = CONSENT_SCORE_EXCLUDED,
     siteReviews,
     siteFilter,
     onSiteFilter,
@@ -142,11 +151,7 @@ export default function SitesList(props: {
                 zip: site.zip,
                 stateCode: agencyStateCode(null, session.agencyCode),
               }) || site.address;
-            const score = metrics(
-              requirements.filter((row) => row.site === site.name) as Parameters<
-                typeof metrics
-              >[0],
-            ).score;
+            const { population: score } = housePool(site.name, requirements, consentScore);
             const review = siteReviews.find((row) => row.siteId === site.id);
             const reviewInPlace = isSiteReviewInPlace(
               review,
@@ -194,7 +199,7 @@ export default function SitesList(props: {
                     </div>
                   )}
                   <p className="location-glance muted">
-                    {score}% ready
+                    {score.assessed ? `${score.score}% current` : score.scoreText}
                     {reviewInPlace ? " · Site review in place" : " · Site review open"}
                   </p>
                 </div>
