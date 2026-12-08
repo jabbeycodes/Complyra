@@ -103,63 +103,36 @@
   font-size: 13px;
   color: var(--muted);
 }
-/* Compliance panel: scope filter (dashboards). */
-.compliance-scores-filter {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin: 0 0 14px;
-}
-.compliance-scores-filter label {
-  font-weight: 650;
-  color: var(--text);
-}
-.compliance-scores-filter select {
-  min-height: 48px;
-  border-radius: 12px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  background: var(--white);
-  font: inherit;
-}
-.compliance-scores-houses {
-  list-style: none;
-  margin: 16px 0 0;
-  padding: 0;
-  display: grid;
-  gap: 8px;
-}
-.compliance-scores-houses button {
-  width: 100%;
-  min-height: 48px;
-  display: grid;
-  grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr));
-  align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
-  border: 1px solid var(--color-h-e8dcc8, #e8dcc8);
-  border-radius: 12px;
-  background: var(--white);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.compliance-scores-houses button:hover,
-.compliance-scores-houses button:focus-visible {
-  border-color: var(--sage);
-}
-.compliance-scores-houses strong { color: var(--text); }
-.compliance-scores-houses span { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
-@media (max-width: 640px) {
-  .compliance-scores-houses button { grid-template-columns: 1fr 1fr 1fr; }
-  .compliance-scores-houses button strong { grid-column: 1 / -1; }
-}
-.compliance-scores-body {
-  padding: 0 var(--panel-inline) 20px;
-}
+/* Compliance scores on the Dashboard page. The drill rows reuse the
+ * dashboard's own row grammar (.dash-house-bars / .dash-house-pick /
+ * .dash-icon-button in dashboards.css); only the section chrome is here. */
 .compliance-scores h2 {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+.compliance-scores-note {
+  color: var(--color-text-quiet);
+}
+.compliance-scores-back.text-button {
+  min-height: var(--tap-min, 48px);
+  padding: 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-link);
+}
+.compliance-scores-drill {
+  margin-top: 16px;
+  display: grid;
+  gap: 8px;
+}
+.compliance-scores-drill h3 {
+  margin: 0;
+  font: 700 14px var(--font-display, "Manrope Variable", sans-serif);
+  color: var(--color-ink, var(--text));
+}
+.compliance-scores-team {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-muted, var(--muted));
 }
