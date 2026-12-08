@@ -797,7 +797,7 @@ export default function IndividualChart({
           </div>
         )}
 
-        <MedicationOrdersCard individualId={individualId} />
+        <MedicationOrdersCard individualId={individualId} allergies={profile.allergies} />
         <ReconciliationCard
           individualId={individualId}
           individualName={person.name}

@@ -1376,9 +1376,10 @@ export interface PrnDoseLog {
  * Lifecycle of a prescriber order. A draft is reviewed and activated by a
  * nurse / Program Manager; activating a scheduled order projects it onto the
  * MAR. Discontinuing it removes the dose from the MAR but keeps the order on
- * the chart.
+ * the chart. A draft that should never go live is DISCARDED (T94): it keeps
+ * its audit trail but never reaches the MAR and can no longer be activated.
  */
-export type MedicationOrderStatus = "draft" | "active" | "discontinued";
+export type MedicationOrderStatus = "draft" | "active" | "discontinued" | "discarded";
 
 /** Per-Individual prescriber order (source of truth for the MAR medication list). */
 export interface MedicationOrder {
@@ -1410,6 +1411,20 @@ export interface MedicationOrder {
   discontinuedByName: string;
   discontinuedAt: string | null;
   discontinueReason: string;
+  /**
+   * T94 allergy override: set only when the order was activated over an
+   * active chart allergy. Who / when / why, plus the allergens it overrode.
+   */
+  allergyOverrideReason: string;
+  allergyOverrideBy: string | null;
+  allergyOverrideByName: string;
+  allergyOverrideAt: string | null;
+  allergyOverrideAllergens: string[];
+  /** T94: set when a draft is discarded (never reaches the MAR). */
+  discardedBy: string | null;
+  discardedByName: string;
+  discardedAt: string | null;
+  discardReason: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -1427,6 +1442,12 @@ export interface CreateMedicationOrderInput {
   endReviewDate?: string | null;
   prescriberName: string;
   reason: string;
+  /**
+   * T94: the person entering the order has read the allergy warning for
+   * it. Required (true) when the medication matches an active chart
+   * allergy; ignored otherwise.
+   */
+  allergyWarningAcknowledged?: boolean;
 }
 
 /** Narrow patch for editing a draft order (active/discontinued orders are frozen). */
@@ -1441,6 +1462,8 @@ export interface UpdateMedicationOrderInput {
   endReviewDate?: string | null;
   prescriberName?: string;
   reason?: string;
+  /** T94: see CreateMedicationOrderInput.allergyWarningAcknowledged. */
+  allergyWarningAcknowledged?: boolean;
 }
 
 /** How close an active order is to its end / review date. */

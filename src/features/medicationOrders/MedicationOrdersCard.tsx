@@ -8,9 +8,17 @@
  * takes it back off. Draft orders are editable; active and discontinued orders
  * are frozen (discontinue + reorder to change an active one). "Individuals"
  * wording only.
+ *
+ * T94 (safety-critical): every order is checked against the chart's ACTIVE
+ * allergies. Entry shows an unmissable warning (icon + words) naming the drug
+ * and the allergy and needs an explicit acknowledgment before the draft is
+ * saved; activation of a matching order needs a recorded override reason
+ * (the API and the database both refuse it otherwise). Any draft can be
+ * discarded after a confirmation step — it stays as logged history and never
+ * reaches the MAR.
  */
 import { useEffect, useState, type FormEvent } from "react";
-import { Pill, PlusCircle } from "lucide-react";
+import { Pill, PlusCircle, ShieldAlert, Trash2 } from "lucide-react";
 import { Badge, Empty, formatDateLong } from "../../components";
 import { useData } from "../../data/DataProvider";
 import {
@@ -18,6 +26,12 @@ import {
   canViewMedicationOrders,
 } from "../../data/permissions";
 import { orderExpiry } from "../../data/medicationOrders";
+import {
+  findAllergyConflicts,
+  isAllergyConflictError,
+  type AllergyConflict,
+} from "../../data/medicationAllergy";
+import type { Allergy } from "../../data/planStack";
 import type {
   CreateMedicationOrderInput,
   MedicationOrder,
@@ -28,13 +42,44 @@ const STATUS_LABEL: Record<MedicationOrder["status"], string> = {
   draft: "Draft",
   active: "Active",
   discontinued: "Discontinued",
+  discarded: "Discarded draft",
 };
 
 const STATUS_BADGE: Record<MedicationOrder["status"], string> = {
   draft: "Pending review",
   active: "Current",
   discontinued: "Off",
+  discarded: "Off",
 };
+
+/**
+ * The allergy warning block: shield icon + a plain-language heading + one
+ * sentence per matched allergy. Icon and words always travel together —
+ * never colour alone.
+ */
+function AllergyWarning({
+  conflicts,
+  lead,
+}: {
+  conflicts: readonly AllergyConflict[];
+  lead: string;
+}) {
+  if (conflicts.length === 0) return null;
+  return (
+    <div className="med-allergy-alert" role="alert">
+      <ShieldAlert size={20} aria-hidden="true" />
+      <div>
+        <p className="med-allergy-alert-title">Allergy warning</p>
+        <ul>
+          {conflicts.map((conflict) => (
+            <li key={`${conflict.allergen}-${conflict.basis}`}>{conflict.message}</li>
+          ))}
+        </ul>
+        <p>{lead}</p>
+      </div>
+    </div>
+  );
+}
 
 const EXPIRY_LABEL: Record<Exclude<MedicationOrderExpiry, "ok">, string> = {
   expiring: "Review due soon",
@@ -91,8 +136,11 @@ function formToInput(
 
 export default function MedicationOrdersCard({
   individualId,
+  allergies = [],
 }: {
   individualId: string;
+  /** The chart's allergy list (IndividualProfile.allergies) for live warnings. */
+  allergies?: readonly Allergy[];
 }) {
   const { api, session, refresh } = useData();
   const [orders, setOrders] = useState<MedicationOrder[] | null>(null);
@@ -105,6 +153,15 @@ export default function MedicationOrdersCard({
   const [activateId, setActivateId] = useState<string | null>(null);
   const [initialCount, setInitialCount] = useState("");
   const [discontinueReason, setDiscontinueReason] = useState("");
+  // T94: entry acknowledgment, activation override, and draft discard.
+  const [entryAck, setEntryAck] = useState(false);
+  const [serverEntryConflicts, setServerEntryConflicts] = useState<AllergyConflict[]>([]);
+  const [overrideReason, setOverrideReason] = useState("");
+  const [serverActivationConflicts, setServerActivationConflicts] = useState<
+    AllergyConflict[]
+  >([]);
+  const [discardId, setDiscardId] = useState<string | null>(null);
+  const [discardReason, setDiscardReason] = useState("");
 
   async function reload() {
     setOrders(await api.listMedicationOrders(individualId));
@@ -126,9 +183,15 @@ export default function MedicationOrdersCard({
   if (!session || !canViewMedicationOrders(session.roleKey)) return null;
   const canManage = canManageMedicationOrders(session.roleKey);
 
+  function resetEntryWarning() {
+    setEntryAck(false);
+    setServerEntryConflicts([]);
+  }
+
   function openCreate() {
     setEditingId(null);
     setForm(EMPTY_FORM);
+    resetEntryWarning();
     setShowForm(true);
   }
 
@@ -146,10 +209,14 @@ export default function MedicationOrdersCard({
       prescriberName: order.prescriberName,
       reason: order.reason,
     });
+    resetEntryWarning();
     setShowForm(true);
   }
 
-  async function run(action: () => Promise<unknown>) {
+  async function run(
+    action: () => Promise<unknown>,
+    onAllergyConflict?: (conflicts: AllergyConflict[]) => void,
+  ) {
     setError("");
     setBusy(true);
     try {
@@ -159,24 +226,53 @@ export default function MedicationOrdersCard({
       // so the chart's medication board reflects activation / discontinuation.
       await refresh();
     } catch (err) {
-      setError((err as Error).message);
+      // The API re-reads the chart's allergies; if it found a match this
+      // screen had not shown yet, surface it as the warning block, not a
+      // bare error line.
+      if (isAllergyConflictError(err) && onAllergyConflict) {
+        onAllergyConflict(err.conflicts);
+      } else {
+        setError((err as Error).message);
+      }
     } finally {
       setBusy(false);
     }
   }
 
+  const liveEntryConflicts = findAllergyConflicts(form.medicationName, allergies);
+  const entryConflicts =
+    liveEntryConflicts.length > 0 ? liveEntryConflicts : serverEntryConflicts;
+
   async function submitForm(event: FormEvent) {
     event.preventDefault();
-    const input = formToInput(individualId, form);
+    const input = {
+      ...formToInput(individualId, form),
+      allergyWarningAcknowledged: entryConflicts.length > 0 && entryAck,
+    };
+    await run(
+      async () => {
+        if (editingId) {
+          await api.updateMedicationOrder(editingId, input);
+        } else {
+          await api.createMedicationOrder(input);
+        }
+        setShowForm(false);
+        setEditingId(null);
+        setForm(EMPTY_FORM);
+        resetEntryWarning();
+      },
+      (conflicts) => {
+        setServerEntryConflicts(conflicts);
+        setEntryAck(false);
+      },
+    );
+  }
+
+  async function discard(order: MedicationOrder) {
     await run(async () => {
-      if (editingId) {
-        await api.updateMedicationOrder(editingId, input);
-      } else {
-        await api.createMedicationOrder(input);
-      }
-      setShowForm(false);
-      setEditingId(null);
-      setForm(EMPTY_FORM);
+      await api.discardMedicationOrder(order.id, discardReason);
+      setDiscardId(null);
+      setDiscardReason("");
     });
   }
 
@@ -217,7 +313,10 @@ export default function MedicationOrdersCard({
             Medication name
             <input
               value={form.medicationName}
-              onChange={(e) => setForm({ ...form, medicationName: e.target.value })}
+              onChange={(e) => {
+                setForm({ ...form, medicationName: e.target.value });
+                resetEntryWarning();
+              }}
               required
             />
           </label>
@@ -297,8 +396,29 @@ export default function MedicationOrdersCard({
               required
             />
           </label>
+          {entryConflicts.length > 0 && (
+            <div className="med-allergy-entry">
+              <AllergyWarning
+                conflicts={entryConflicts}
+                lead="Check with the prescriber before going further. Activating this order will need a recorded override reason."
+              />
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={entryAck}
+                  onChange={(e) => setEntryAck(e.target.checked)}
+                  required
+                />
+                I have read this allergy warning and still want to save this draft
+              </label>
+            </div>
+          )}
           <div className="chart-actions">
-            <button className="button primary" type="submit" disabled={busy}>
+            <button
+              className="button primary"
+              type="submit"
+              disabled={busy || (entryConflicts.length > 0 && !entryAck)}
+            >
               {editingId ? "Save order" : "Create draft order"}
             </button>
             <button
@@ -308,6 +428,7 @@ export default function MedicationOrdersCard({
                 setShowForm(false);
                 setEditingId(null);
                 setForm(EMPTY_FORM);
+                resetEntryWarning();
               }}
             >
               Cancel
@@ -328,6 +449,16 @@ export default function MedicationOrdersCard({
         <div className="stack">
           {orders.map((order) => {
             const expiry = orderExpiry(order);
+            // Drafts are re-checked against the CURRENT chart allergies, so
+            // an allergy recorded after the draft was written shows here too.
+            const chartConflicts =
+              order.status === "draft"
+                ? findAllergyConflicts(order.medicationName, allergies)
+                : [];
+            const activationConflicts =
+              activateId === order.id && serverActivationConflicts.length > 0
+                ? serverActivationConflicts
+                : chartConflicts;
             return (
               <article key={order.id} className="obligation-card med-card">
                 <header>
@@ -354,6 +485,26 @@ export default function MedicationOrdersCard({
                     : " · Open-ended"}
                 </p>
                 <p className="muted">Reason: {order.reason}</p>
+                {order.status === "draft" && activateId !== order.id && (
+                  <AllergyWarning
+                    conflicts={chartConflicts}
+                    lead="This draft cannot be activated without a recorded override reason."
+                  />
+                )}
+                {order.allergyOverrideReason && (
+                  <p className="med-allergy-override">
+                    <ShieldAlert size={16} aria-hidden="true" />
+                    <span>
+                      Activated over an allergy to{" "}
+                      {(order.allergyOverrideAllergens ?? []).join(", ") || "a recorded allergen"} by{" "}
+                      {order.allergyOverrideByName || "staff"}
+                      {order.allergyOverrideAt
+                        ? ` on ${formatDateLong(order.allergyOverrideAt)}`
+                        : ""}
+                      . Override reason: {order.allergyOverrideReason}
+                    </span>
+                  </p>
+                )}
                 {order.status === "active" && expiry !== "ok" && (
                   <p className="form-error" role="status">
                     {EXPIRY_LABEL[expiry]} — a prescriber review is needed.
@@ -364,9 +515,18 @@ export default function MedicationOrdersCard({
                     Discontinued by {order.discontinuedByName}: {order.discontinueReason}
                   </p>
                 )}
+                {order.status === "discarded" && (
+                  <p className="muted">
+                    Discarded by {order.discardedByName || "staff"}
+                    {order.discardedAt ? ` on ${formatDateLong(order.discardedAt)}` : ""}
+                    {order.discardReason ? `: ${order.discardReason}` : ""}. It never reached the MAR.
+                  </p>
+                )}
                 {canManage && (
                   <div className="chart-actions">
-                    {order.status === "draft" && activateId !== order.id && (
+                    {order.status === "draft" &&
+                      activateId !== order.id &&
+                      discardId !== order.id && (
                       <>
                         <button
                           className="button primary"
@@ -374,6 +534,9 @@ export default function MedicationOrdersCard({
                           onClick={() => {
                             setActivateId(order.id);
                             setInitialCount("");
+                            setOverrideReason("");
+                            setServerActivationConflicts([]);
+                            setDiscardId(null);
                           }}
                         >
                           Activate
@@ -385,7 +548,60 @@ export default function MedicationOrdersCard({
                         >
                           Edit
                         </button>
+                        <button
+                          className="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setDiscardId(order.id);
+                            setDiscardReason("");
+                            setActivateId(null);
+                          }}
+                        >
+                          <Trash2 size={16} aria-hidden="true" /> Discard draft
+                        </button>
                       </>
+                    )}
+                    {order.status === "draft" && discardId === order.id && (
+                      <form
+                        className="renewal-upload med-discard-confirm"
+                        aria-label={`Discard the draft order for ${order.medicationName}`}
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          void discard(order);
+                        }}
+                      >
+                        <p className="med-discard-question">
+                          <Trash2 size={16} aria-hidden="true" />
+                          <span>
+                            Discard this draft order for {order.medicationName}? It will never
+                            reach the MAR and cannot be activated later. The discard is recorded
+                            in the Activity log.
+                          </span>
+                        </p>
+                        <label>
+                          Reason (optional)
+                          <input
+                            value={discardReason}
+                            onChange={(e) => setDiscardReason(e.target.value)}
+                            placeholder="e.g. Entered in error"
+                          />
+                        </label>
+                        <div className="chart-actions">
+                          <button className="button primary" type="submit" disabled={busy}>
+                            Confirm discard
+                          </button>
+                          <button
+                            className="button"
+                            type="button"
+                            onClick={() => {
+                              setDiscardId(null);
+                              setDiscardReason("");
+                            }}
+                          >
+                            Keep draft
+                          </button>
+                        </div>
+                      </form>
                     )}
                     {order.status === "draft" && activateId === order.id && (
                       <form
@@ -393,19 +609,47 @@ export default function MedicationOrdersCard({
                         onSubmit={(event) => {
                           event.preventDefault();
                           let ok = false;
-                          void run(async () => {
-                            await api.activateMedicationOrder(order.id, {
-                              initialCount:
-                                initialCount.trim() === ""
-                                  ? undefined
-                                  : Number(initialCount),
-                            });
-                            ok = true;
-                          }).then(() => {
-                            if (ok) setActivateId(null);
+                          void run(
+                            async () => {
+                              await api.activateMedicationOrder(order.id, {
+                                initialCount:
+                                  initialCount.trim() === ""
+                                    ? undefined
+                                    : Number(initialCount),
+                                allergyOverrideReason:
+                                  activationConflicts.length > 0
+                                    ? overrideReason
+                                    : undefined,
+                              });
+                              ok = true;
+                            },
+                            (conflicts) => setServerActivationConflicts(conflicts),
+                          ).then(() => {
+                            if (ok) {
+                              setActivateId(null);
+                              setOverrideReason("");
+                              setServerActivationConflicts([]);
+                            }
                           });
                         }}
                       >
+                        {activationConflicts.length > 0 && (
+                          <div className="med-allergy-entry">
+                            <AllergyWarning
+                              conflicts={activationConflicts}
+                              lead="To activate anyway, record why (for example, the prescriber confirmed the order knowing the allergy). Your name, the time, the drug, the allergy, and this reason are written to the order and the Activity log."
+                            />
+                            <label>
+                              Override reason (required to activate over this allergy)
+                              <textarea
+                                value={overrideReason}
+                                onChange={(e) => setOverrideReason(e.target.value)}
+                                rows={3}
+                                required
+                              />
+                            </label>
+                          </div>
+                        )}
                         <label>
                           Initial count — pills on hand
                           {order.medicationId
@@ -427,10 +671,14 @@ export default function MedicationOrdersCard({
                             disabled={
                               busy ||
                               (order.medicationId === null &&
-                                initialCount.trim() === "")
+                                initialCount.trim() === "") ||
+                              (activationConflicts.length > 0 &&
+                                overrideReason.trim() === "")
                             }
                           >
-                            Confirm activation
+                            {activationConflicts.length > 0
+                              ? "Activate over allergy warning"
+                              : "Confirm activation"}
                           </button>
                           <button
                             className="button"

@@ -5797,6 +5797,62 @@ th {
   flex: none;
   margin-top: 2px;
 }
+/* T94 — medication-order allergy warning. Shield icon + plain words, never
+   colour alone; Clay on Sand so it reads as a stop, not a status chip. */
+.med-allergy-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 8px 0 12px;
+  padding: 12px 16px;
+  border: 2px solid var(--clay);
+  border-radius: 12px;
+  background: var(--sand);
+  color: var(--text);
+}
+.med-allergy-alert svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--clay);
+}
+.med-allergy-alert p,
+.med-allergy-alert ul {
+  margin: 0 0 6px;
+}
+.med-allergy-alert ul {
+  padding-left: 18px;
+  font-weight: 600;
+}
+.med-allergy-alert-title {
+  font-family: "Manrope Variable", sans-serif;
+  font-weight: 700;
+  color: var(--clay);
+}
+.med-allergy-entry,
+.med-discard-confirm .med-discard-question {
+  grid-column: 1 / -1;
+}
+.med-allergy-entry .checkbox-row {
+  min-height: 48px;
+  font-weight: 600;
+}
+.med-allergy-entry textarea {
+  width: 100%;
+  min-height: 72px;
+}
+.med-allergy-override,
+.med-discard-question {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 6px 0;
+}
+.med-allergy-override svg,
+.med-discard-question svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--clay);
+}
 .clinical-renewals {
   display: grid;
   gap: 10px;

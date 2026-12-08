@@ -12,6 +12,7 @@
  * protected shift-note gap, which uses the detector's own yesterday.
  */
 import { todayIso } from "./chart";
+import { EMPTY_ORDER_SAFETY_FIELDS } from "./medicationOrders";
 import { dueItemClock } from "./operatingReminders";
 import { addDaysIso, buildChecklistItems, weekOfSundayIso } from "./hmChecklist";
 import {
@@ -2520,6 +2521,7 @@ function addMedicationOrders(db: LocalDatabase) {
       discontinuedByName: "",
       discontinuedAt: null,
       discontinueReason: "",
+      ...EMPTY_ORDER_SAFETY_FIELDS,
       createdAt: `${spec.startDate}T14:00:00.000Z`,
       updatedAt: `${spec.startDate}T15:00:00.000Z`,
     };

@@ -413,12 +413,20 @@ import {
   compareOrderExpiry,
   daysUntilReview,
   isReconciliationTrigger,
+  EMPTY_ORDER_SAFETY_FIELDS,
   medicationStaysOnMar,
   orderExpiry,
   projectOrderToMedication,
   validateOrderInput,
   validateReconciliationItems,
 } from "./medicationOrders";
+import {
+  AllergyConflictError,
+  allergyOverrideLogDetail,
+  allergyWarningLogDetail,
+  conflictAllergens,
+  findAllergyConflicts,
+} from "./medicationAllergy";
 import { medicationOrderReminders } from "./medicationOrderReminders";
 import { latestCertificateReminders } from "./certificateReminders";
 // LIFEPATH-P2: training engine seeds + pure gate logic (supporting import for the P2 markers).
@@ -1093,10 +1101,20 @@ export interface ComplyraApi {
   /** Activate a draft order: project it onto the MAR medication list.
    * When the medication has no count on file yet, an initial count (pills
    * on hand) is required and is recorded as its first delivery/count
-   * record; when a count already exists the initial count is optional. */
+   * record; when a count already exists the initial count is optional.
+   * T94: the chart's ACTIVE allergies are re-checked at this moment; a
+   * matching order throws AllergyConflictError unless
+   * `allergyOverrideReason` is given, and the override is written to the
+   * order and the Activity log. */
   activateMedicationOrder(
     orderId: string,
-    input?: { initialCount?: number },
+    input?: { initialCount?: number; allergyOverrideReason?: string },
+  ): Promise<import("./types").MedicationOrder>;
+  /** T94: discard a DRAFT order (with an optional reason). The order stays
+   * on the chart as discarded history, is logged, and never reaches the MAR. */
+  discardMedicationOrder(
+    orderId: string,
+    reason?: string,
   ): Promise<import("./types").MedicationOrder>;
   /** Discontinue an active order and clear its dose from the MAR. */
   discontinueMedicationOrder(
@@ -7703,6 +7721,13 @@ export class LocalApi implements ComplyraApi {
       medicationOrders?: MedicationOrder[];
     };
     if (!db.medicationOrders) db.medicationOrders = [];
+    // T94: rows saved by an older build lack the override / discard fields.
+    for (const row of db.medicationOrders) {
+      const fields = row as unknown as Record<string, unknown>;
+      for (const [key, value] of Object.entries(EMPTY_ORDER_SAFETY_FIELDS)) {
+        if (fields[key] === undefined) fields[key] = Array.isArray(value) ? [] : value;
+      }
+    }
     return db.medicationOrders;
   }
 
@@ -7874,8 +7899,14 @@ export class LocalApi implements ComplyraApi {
     if (!canManageMedicationOrders(session.roleKey)) {
       throw new Error("Only a nurse or Program Manager creates medication orders.");
     }
-    accessibleIndividual(this.store, session, input.individualId);
+    const person = accessibleIndividual(this.store, session, input.individualId);
     const draft = validateOrderInput(input);
+    // T94 entry gate: a medication matching an active chart allergy is not
+    // saved until the person entering it has seen the warning.
+    const conflicts = findAllergyConflicts(draft.medicationName, person.profile?.allergies);
+    if (conflicts.length > 0 && !input.allergyWarningAcknowledged) {
+      throw new AllergyConflictError("entry", conflicts);
+    }
     const now = new Date().toISOString();
     const order: MedicationOrder = {
       id: `mo-${crypto.randomUUID().slice(0, 8)}`,
@@ -7902,10 +7933,29 @@ export class LocalApi implements ComplyraApi {
       discontinuedByName: "",
       discontinuedAt: null,
       discontinueReason: "",
+      ...EMPTY_ORDER_SAFETY_FIELDS,
       createdAt: now,
       updatedAt: now,
     };
     this.medOrderRows().push(order);
+    log(
+      this.store,
+      session,
+      "medication.order_created",
+      `${session.fullName} drafted an order for ${draft.medicationName}`,
+      "medication_order",
+      order.id,
+    );
+    if (conflicts.length > 0) {
+      log(
+        this.store,
+        session,
+        "medication.order_allergy_warning",
+        allergyWarningLogDetail(session.fullName, draft.medicationName, conflicts),
+        "medication_order",
+        order.id,
+      );
+    }
     await persistMeta(this.store);
     return { ...order };
   }
@@ -7935,14 +7985,29 @@ export class LocalApi implements ComplyraApi {
       prescriberName: patch.prescriberName ?? order.prescriberName,
       reason: patch.reason ?? order.reason,
     });
+    const person = accessibleIndividual(this.store, session, order.individualId);
+    const conflicts = findAllergyConflicts(draft.medicationName, person.profile?.allergies);
+    if (conflicts.length > 0 && !patch.allergyWarningAcknowledged) {
+      throw new AllergyConflictError("entry", conflicts);
+    }
     Object.assign(order, draft, { updatedAt: new Date().toISOString() });
+    if (conflicts.length > 0) {
+      log(
+        this.store,
+        session,
+        "medication.order_allergy_warning",
+        allergyWarningLogDetail(session.fullName, draft.medicationName, conflicts),
+        "medication_order",
+        order.id,
+      );
+    }
     await persistMeta(this.store);
     return { ...order };
   }
 
   async activateMedicationOrder(
     orderId: string,
-    input?: { initialCount?: number },
+    input?: { initialCount?: number; allergyOverrideReason?: string },
   ): Promise<MedicationOrder> {
     const { session, order } = this.medOrderOrThrow(orderId);
     if (!canManageMedicationOrders(session.roleKey)) {
@@ -7950,6 +8015,16 @@ export class LocalApi implements ComplyraApi {
     }
     if (order.status !== "draft") {
       throw new Error("Only a draft order can be activated.");
+    }
+    // T94 activation gate: re-read the chart's allergies NOW (an allergy
+    // recorded after the draft was written still counts) and refuse a
+    // matching order unless an override reason is recorded. Runs before
+    // any MAR write, so a refused activation leaves nothing behind.
+    const person = accessibleIndividual(this.store, session, order.individualId);
+    const conflicts = findAllergyConflicts(order.medicationName, person.profile?.allergies);
+    const overrideReason = (input?.allergyOverrideReason ?? "").trim();
+    if (conflicts.length > 0 && !overrideReason) {
+      throw new AllergyConflictError("activation", conflicts);
     }
     const fields = projectOrderToMedication(order);
     const now = new Date().toISOString();
@@ -8037,6 +8112,59 @@ export class LocalApi implements ComplyraApi {
     order.activatedByName = session.fullName;
     order.activatedAt = now;
     order.updatedAt = now;
+    if (conflicts.length > 0) {
+      order.allergyOverrideReason = overrideReason;
+      order.allergyOverrideBy = session.userId;
+      order.allergyOverrideByName = session.fullName;
+      order.allergyOverrideAt = now;
+      order.allergyOverrideAllergens = conflictAllergens(conflicts);
+      log(
+        this.store,
+        session,
+        "medication.order_allergy_override",
+        allergyOverrideLogDetail(session.fullName, order.medicationName, conflicts, overrideReason),
+        "medication_order",
+        order.id,
+      );
+    }
+    log(
+      this.store,
+      session,
+      "medication.order_activated",
+      `${session.fullName} activated the order for ${order.medicationName}`,
+      "medication_order",
+      order.id,
+    );
+    await persistMeta(this.store);
+    return { ...order };
+  }
+
+  async discardMedicationOrder(orderId: string, reason?: string): Promise<MedicationOrder> {
+    const { session, order } = this.medOrderOrThrow(orderId);
+    if (!canManageMedicationOrders(session.roleKey)) {
+      throw new Error("Only a nurse or Program Manager discards medication orders.");
+    }
+    if (order.status !== "draft") {
+      throw new Error("Only a draft order can be discarded. Discontinue an active order instead.");
+    }
+    const trimmed = (reason ?? "").trim();
+    const now = new Date().toISOString();
+    order.status = "discarded";
+    order.discardedBy = session.userId;
+    order.discardedByName = session.fullName;
+    order.discardedAt = now;
+    order.discardReason = trimmed;
+    order.updatedAt = now;
+    log(
+      this.store,
+      session,
+      "medication.order_discarded",
+      `${session.fullName} discarded the draft order for ${order.medicationName}${
+        trimmed ? `: ${trimmed}` : ""
+      }`,
+      "medication_order",
+      order.id,
+    );
     await persistMeta(this.store);
     return { ...order };
   }
