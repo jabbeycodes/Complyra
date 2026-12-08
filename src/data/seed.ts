@@ -91,6 +91,9 @@ export function emailFor(name: string) {
 }
 
 export interface LocalDatabase {
+  // QA AUDITOR GRANT (2026-12-07): per-person qa.audit grants an
+  // administrator gives (mirror of hr_staff_permission_grants 'qa.audit').
+  qaAuditorGrants?: import("./qaAuditorGrant").QaAuditorGrant[];
   // PHASE 8 FAMILY ACCESS (demo store): relationship records with read-only
   // access, pending activation links (token hashes only), and the signed-in
   // viewer, kept apart from staff sessions.
