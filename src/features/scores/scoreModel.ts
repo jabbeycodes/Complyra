@@ -66,6 +66,7 @@ import { drillScheduleYearSummary } from "../../data/drillSchedule";
 import { deadlineMondayIso, deadlinePassed } from "../../data/hmChecklist";
 import {
   QA_ITEM_BY_ID,
+  QA_RESULT_LABELS,
   qaItemKey,
   type QaAudit,
   type QaAuditItemState,
@@ -567,8 +568,6 @@ export function latestFinalizedAudit(audits: readonly QaSiteAudit[], siteId: str
   );
 }
 
-/** Auditor-facing wording for a stored answer (founder, 2026-12-07). */
-export const QA_RESULT_TEXT = { yes: "Available", no: "Not available", na: "Not applicable", skipped: "Skipped" } as const;
 
 /**
  * Every graded item of one site's latest finalized QA audit. Each graded
@@ -595,7 +594,7 @@ function qaAuditItems(site: ScoreSite, entry: QaSiteAudit): ScoreItem[] {
       individualId: item.individualId,
       individualName: item.individualName,
       title: base.text,
-      detail: `${QA_RESULT_TEXT[item.result]}${item.source === "system" ? " (verified from records)" : ""} · ${label}${challenged}`,
+      detail: `${QA_RESULT_LABELS[item.result]}${item.source === "system" ? " (verified from records)" : ""} · ${label}${challenged}`,
       state,
       due: null,
       source: "qa-audit" as const,
