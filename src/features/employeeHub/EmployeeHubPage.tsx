@@ -83,6 +83,7 @@ import {
   LEAVE_TYPES,
   ledgerHistory,
   leaveTypeDebitsBalance,
+  payPeriodCoverage,
   pendingTimeOffHours,
   TIME_OFF_NOTE_MAX,
   timeOffBalanceView,
@@ -4551,6 +4552,8 @@ function PayrollTab({
 
   useEffect(load, [store]);
 
+  const { overlappingIds, gapsBefore } = useMemo(() => payPeriodCoverage(periods), [periods]);
+
   const create = async () => {
     if (endsOn < startsOn) {
       setError("The end date can't be before the start date.");
@@ -4560,7 +4563,7 @@ function PayrollTab({
     setError("");
     try {
       const p = await store.createPayPeriod(startsOn, endsOn);
-      setPeriods((prev) => [p, ...prev]);
+      setPeriods((prev) => [p, ...prev].sort((a, b) => b.startsOn.localeCompare(a.startsOn)));
     } catch (err) {
       setError(errMessage(err, "Could not create the pay period."));
     } finally {
@@ -4685,55 +4688,66 @@ function PayrollTab({
         <Empty title="No pay periods yet" text="Create the first period above." mark="quiet" />
       ) : (
         <ul className="hub-list">
-          {periods.map((p) => (
-            <li className="hub-list-item" key={p.id}>
-              <div className="hub-item-main">
-                <span className="hub-item-title">
-                  {fmtDate(p.startsOn)} – {fmtDate(p.endsOn)}
-                </span>
-                <span className="hub-item-sub">
-                  {p.status === "exported"
-                    ? "Exported"
-                    : p.status === "locked"
-                      ? "Locked — ready to export"
-                      : "Open — timecards still being submitted"}
-                </span>
-              </div>
-              <div className="hub-row">
-                <span className={statusClass(p.status)}>{p.status}</span>
-                {p.status === "open" && (
-                  <button className="hub-btn" disabled={busy} onClick={() => lock(p.id)}>
-                    <Lock size={16} /> Lock period
-                  </button>
-                )}
-                {p.status !== "open" && reopeningId !== p.id && (
-                  <>
-                    <button className="hub-btn" disabled={busy} onClick={() => setReopeningId(p.id)}>
-                      Reopen period
-                    </button>
-                    <button className="hub-btn primary" disabled={busy} onClick={() => exportCsv(p)}>
-                      <Download size={16} /> Export CSV
-                    </button>
-                  </>
-                )}
-              </div>
-              {reopeningId === p.id && (
-                <div className="hub-row">
+          {periods.map((p) => {
+            const gap = gapsBefore.get(p.id);
+            return (
+              <li className="hub-list-item" key={p.id}>
+                <div className="hub-item-main">
+                  <span className="hub-item-title">
+                    {fmtDate(p.startsOn)} – {fmtDate(p.endsOn)}
+                  </span>
                   <span className="hub-item-sub">
                     {p.status === "exported"
-                      ? "This period was already exported. If payroll was run from that file, changes here will not reach it until you export again."
-                      : "Timecards in this period can change again until you lock it."}
+                      ? "Exported"
+                      : p.status === "locked"
+                        ? "Locked — ready to export"
+                        : "Open — timecards still being submitted"}
                   </span>
-                  <button className="hub-btn danger" disabled={busy} onClick={() => reopen(p.id)}>
-                    Yes, reopen
-                  </button>
-                  <button className="hub-btn" disabled={busy} onClick={() => setReopeningId(null)}>
-                    Cancel
-                  </button>
+                  {gap && (
+                    <p className="hub-clearance-warning">
+                      Payroll coverage gap · {fmtDate(gap.startsOn)} – {fmtDate(gap.endsOn)}
+                    </p>
+                  )}
                 </div>
-              )}
-            </li>
-          ))}
+                <div className="hub-row">
+                  {overlappingIds.has(p.id) && (
+                    <span className={statusClass("overlap")}>Overlapping period</span>
+                  )}
+                  <span className={statusClass(p.status)}>{p.status}</span>
+                  {p.status === "open" && (
+                    <button className="hub-btn" disabled={busy} onClick={() => lock(p.id)}>
+                      <Lock size={16} /> Lock period
+                    </button>
+                  )}
+                  {p.status !== "open" && reopeningId !== p.id && (
+                    <>
+                      <button className="hub-btn" disabled={busy} onClick={() => setReopeningId(p.id)}>
+                        Reopen period
+                      </button>
+                      <button className="hub-btn primary" disabled={busy} onClick={() => exportCsv(p)}>
+                        <Download size={16} /> Export CSV
+                      </button>
+                    </>
+                  )}
+                </div>
+                {reopeningId === p.id && (
+                  <div className="hub-row">
+                    <span className="hub-item-sub">
+                      {p.status === "exported"
+                        ? "This period was already exported. If payroll was run from that file, changes here will not reach it until you export again."
+                        : "Timecards in this period can change again until you lock it."}
+                    </span>
+                    <button className="hub-btn danger" disabled={busy} onClick={() => reopen(p.id)}>
+                      Yes, reopen
+                    </button>
+                    <button className="hub-btn" disabled={busy} onClick={() => setReopeningId(null)}>
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
       {canManagePaySettings && <PaySettingsSection store={store} />}
