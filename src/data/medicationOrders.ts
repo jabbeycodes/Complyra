@@ -41,6 +41,34 @@ export interface ValidatedOrderDraft {
   reason: string;
 }
 
+/**
+ * T94: the allergy-override + discard fields every order carries, empty.
+ * Spread into new orders, and used to backfill local rows saved by an
+ * older build (before those fields existed).
+ */
+export const EMPTY_ORDER_SAFETY_FIELDS: Pick<
+  MedicationOrder,
+  | "allergyOverrideReason"
+  | "allergyOverrideBy"
+  | "allergyOverrideByName"
+  | "allergyOverrideAt"
+  | "allergyOverrideAllergens"
+  | "discardedBy"
+  | "discardedByName"
+  | "discardedAt"
+  | "discardReason"
+> = {
+  allergyOverrideReason: "",
+  allergyOverrideBy: null,
+  allergyOverrideByName: "",
+  allergyOverrideAt: null,
+  allergyOverrideAllergens: [],
+  discardedBy: null,
+  discardedByName: "",
+  discardedAt: null,
+  discardReason: "",
+};
+
 /** Normalize + sort HH:MM dose times, dropping blanks and duplicates. */
 export function normalizeScheduleTimes(times: readonly string[] | undefined): string[] {
   if (!times) return [];
