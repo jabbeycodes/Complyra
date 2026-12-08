@@ -80,7 +80,8 @@ export function useConsentScoreInput(
   );
   return useMemo<ConsentScoreInput>(() => {
     if (state.kind === "excluded") return { kind: "excluded" };
-    if (state.kind !== "ready") return { kind: "unknown" };
+    if (state.kind !== "ready")
+      return { kind: "unknown", reason: state.kind === "error" ? "error" : "loading" };
     return {
       kind: "ready",
       items: consentRequirementItems(state.register, siteNameForId),

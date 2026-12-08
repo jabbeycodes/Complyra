@@ -412,7 +412,7 @@ describe("one readiness verdict on every surface (HR P0)", () => {
       assert.ok(hrCard);
       assert.ok(managerCard);
       assert.equal(hrCard.querySelector(".badge, .house-compliance-score, .status-mix, .house-compliance-empty"), null);
-      assert.match(managerCard.querySelector(".house-compliance-score")?.textContent ?? "", /100% current · 1 of 1 complete/);
+      assert.match(managerCard.querySelector(".house-compliance-score")?.textContent ?? "", /100% current · 1 of 1 requirements complete/);
       assert.ok(managerCard.querySelector('[aria-label^="Requirement status mix"]'));
       assert.match(
         view.container.querySelector('[data-surface="team-compliance"]')?.textContent ?? "",

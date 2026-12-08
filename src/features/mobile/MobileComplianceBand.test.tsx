@@ -73,11 +73,11 @@ test("house card: tracked house still renders its score, counts, and label", () 
     <MobileComplianceBandHouse row={row} onOpen={noop} />,
   );
   assert.match(html, /<strong>67%<\/strong> current/);
-  assert.match(html, /2 of 3 complete/);
+  assert.match(html, /2 of 3 requirements complete/);
   assert.match(html, /1 needs attention/);
   assert.match(
     html,
-    /aria-label="Willow House: 67% current, 2 of 3 complete\. Switch the mobile view to this home"/,
+    /aria-label="Willow House: 67% current, 2 of 3 requirements complete\. Switch the mobile view to this home"/,
   );
   // Requirements-only pool: the mini donut keeps the original prefix.
   assert.match(html, /aria-label="Requirement status mix\./);

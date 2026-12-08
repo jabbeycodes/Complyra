@@ -1,7 +1,8 @@
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { useData } from "./data/DataProvider";
 import { hasPermission } from "./data/permissions";
-import { requirementPopulation } from "./features/overview/requirementPopulation";
+import { poolLoadState, requirementPopulation } from "./features/overview/requirementPopulation";
+import { housePool } from "./features/overview/houseCompliance";
 import MonthlyCheckAttention from "./features/overview/MonthlyCheckAttention";
 import ConsentsAttentionSummary from "./features/consents/ConsentsAttentionSummary";
 import CareScreeningAttention from "./features/CareScreeningAttention";
@@ -152,14 +153,14 @@ export default function Dashboard({
   // The scored pool for the current Overview scope: the site-filtered
   // requirements plus, once the consent register has loaded, the scored
   // consent items in the same scope (consentCompliance.ts; founder
-  // decision, 2026-11-02). While the register is unknown the pool stays
-  // requirements-only and the site-card scores below are withheld
-  // instead of shown as final. The headline reads this scoped pool
+  // decision, 2026-11-02). While the register is unknown (loading or
+  // failed) the pool is incomplete: the headline, stats, donut and the
+  // site-card scores below all show a loading state, never a partial
+  // requirements-only figure (T43). The headline reads this scoped pool
   // through requirementPopulation: a scope the viewer cannot read, or a
   // pool with no assessed records, is reported as such — never as a
   // passing score. (The API `scorecard` prop is still accepted for
   // compatibility but no longer drives this scoped Overview.)
-  const consentUnknown = consentScore.kind === "unknown";
   const { session } = useData();
   const canReadRequirements = Boolean(session && hasPermission(session, "individuals.view"));
   const scopedConsentItems =
@@ -167,7 +168,11 @@ export default function Dashboard({
       ? consentScore.items.filter((r) => site === "All sites" || r.site === site)
       : [];
   const scopedItems = [...items, ...scopedConsentItems];
-  const agency = requirementPopulation(scopedItems, canReadRequirements, consentUnknown);
+  // T43: while consents load (or failed) the agency population carries no
+  // figures, so every stat below shows the loading state, not a partial.
+  const agency = requirementPopulation(scopedItems, canReadRequirements, poolLoadState(consentScore));
+  /** A count from the agency pool, or the pool's load state when not final. */
+  const figure = (n: number) => (agency.final ? n : agency.scoreText);
   const focusedSites = site === "All sites" ? sites : sites.filter(row => row.name === site);
   const risks = items.filter((r) => ["Overdue", "Expired"].includes(r.status));
 
@@ -301,10 +306,19 @@ export default function Dashboard({
             {agency.scoreText}
           </div>
           <div className="stat-foot">
-            <span className="positive">
-              <Check size={13} /> {agency.done} complete
-            </span>
-            <span>of {agency.total} active {agency.itemNoun}</span>
+            {agency.assessed ? (
+              <>
+                <span className="positive">
+                  <Check size={13} /> {agency.done} complete
+                </span>
+                <span>
+                  of {agency.total} {agency.itemNoun}
+                  {agency.review ? ` · ${agency.review} awaiting review` : ""}
+                </span>
+              </>
+            ) : (
+              <span>{agency.final ? agency.status : "Shown once consent records are in"}</span>
+            )}
           </div>
         </button>
         <button
@@ -318,8 +332,8 @@ export default function Dashboard({
             </span>
           </div>
           <div className="stat-value">
-            {agency.overdue}
-            <span className="stat-descriptor">items</span>
+            {figure(agency.overdue)}
+            {agency.final && <span className="stat-descriptor">items</span>}
           </div>
           <div className="stat-foot">
             <span className="priority-dot" /> Overdue or expired{" "}
@@ -338,8 +352,8 @@ export default function Dashboard({
             </span>
           </div>
           <div className="stat-value">
-            {agency.dueSoon}
-            <span className="stat-descriptor">requirements</span>
+            {figure(agency.dueSoon)}
+            {agency.final && <span className="stat-descriptor">requirements</span>}
           </div>
           <div className="stat-foot">
             Due soon <ArrowUpRight size={14} />
@@ -356,8 +370,8 @@ export default function Dashboard({
             </span>
           </div>
           <div className="stat-value">
-            {agency.review}
-            <span className="stat-descriptor">requirements</span>
+            {figure(agency.review)}
+            {agency.final && <span className="stat-descriptor">requirements</span>}
           </div>
           <div className="stat-foot">
             <span className="review-dot" /> Pending review{" "}
@@ -484,7 +498,7 @@ export default function Dashboard({
               <div className="agency-hero-copy">
                 <h2>Agency compliance</h2>
                 <p>
-                  {agency.assessed ? `${agency.done} of ${agency.total} current · ${agency.overdue} overdue ${agency.itemNoun}` : agency.status}
+                  {agency.assessed ? agency.basis : agency.explanation}
                 </p>
               </div>
               <div className={`agency-hero-score ${agency.assessed ? scoreTone(agency.score, agency.overdue) : "watch"}`}>
@@ -525,8 +539,9 @@ export default function Dashboard({
                     onValueChange={(next) => onSite(next[0] ?? "All sites")}
                   >
                     {focusedSites.map((s) => {
-                      const siteItems = scopedItems.filter((r) => r.site === s.name);
-                      const sm = requirementPopulation(siteItems);
+                      // T43: the same shared house pool the house donuts and
+                      // the program-site page read — one number per house.
+                      const { items: siteItems, population: sm } = housePool(s.name, allItems, consentScore);
                       const consentTallies = consentTalliesFromItems(siteItems);
                       const people = individuals.filter((p) => p.site === s.name).length;
                       const reviewInPlace = isSiteReviewInPlace(
@@ -542,8 +557,8 @@ export default function Dashboard({
                             `site-score-card ${sm.assessed ? scoreTone(sm.score, sm.overdue) : "watch"}${pressed ? " selected" : ""}`
                           }
                           aria-label={
-                            consentUnknown
-                              ? `${s.name} compliance score not final yet`
+                            !sm.final
+                              ? `${s.name} compliance score: ${sm.status.toLowerCase()}`
                               : `${s.name} ${sm.includesConsents ? "requirements and consents" : "requirement register"} ${sm.scoreText}`
                           }
                         >
@@ -552,22 +567,16 @@ export default function Dashboard({
                               <Building2 size={18} />
                             </span>
                             <Badge
-                              status={
-                                sm.overdue
-                                  ? "Needs attention"
-                                  : consentUnknown
-                                    ? "Score pending"
-                                    : sm.status
-                              }
+                              status={sm.overdue ? "Needs attention" : sm.status}
                             />
                           </div>
                           <strong>{s.name}</strong>
                           <small>{s.program || s.address}</small>
                           <div className="site-score-value">
-                            {consentUnknown ? "—" : sm.scoreText}
+                            {sm.scoreText}
                           </div>
                           <div className="progress-track">
-                            <span style={{ width: `${consentUnknown || !sm.assessed ? 0 : sm.score}%` }} />
+                            <span style={{ width: `${sm.assessed ? sm.score : 0}%` }} />
                           </div>
                           <div className="site-score-meta">
                             <span>
@@ -575,12 +584,16 @@ export default function Dashboard({
                               {" · "}
                               {reviewInPlace ? "Review in place" : "Review open"}
                             </span>
-                            {consentUnknown ? (
+                            {!sm.final ? (
                               <span>
-                                Consent records still loading — score is not
-                                final.
+                                {sm.load === "error"
+                                  ? "Consent records could not load — no score shown."
+                                  : "Score appears once consent records load."}
                               </span>
-                            ) : sm.overdue ? (
+                            ) : sm.assessed ? (
+                              <span>{sm.basis}</span>
+                            ) : null}
+                            {!sm.final ? null : sm.overdue ? (
                               <span className="overdue-text">
                                 {sm.overdue} need attention
                                 {consentTallies.notCurrent > 0
@@ -690,7 +703,7 @@ export default function Dashboard({
                 <i />
                 Remaining
               </span>
-              <span>{agency.total} active {agency.itemNoun}</span>
+              <span>{agency.final ? `${agency.total} ${agency.itemNoun}` : agency.scoreText}</span>
             </div>
           </section>
           )}
@@ -700,7 +713,11 @@ export default function Dashboard({
                 <h2>Status mix</h2>
               </div>
             </div>
-            <StatusMixDonut items={scopedItems} includesConsents={agency.includesConsents} />
+            <StatusMixDonut
+              items={scopedItems}
+              includesConsents={agency.includesConsents}
+              pending={agency.final ? undefined : agency.status}
+            />
           </section>}
           <section className="panel activity-panel dashboard-activity">
             <div className="panel-heading">
