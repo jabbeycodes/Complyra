@@ -1932,9 +1932,22 @@ function WorkspaceApp() {
               {page === "Dashboard" && (
                 <RoleDashboardPage
                   sites={sites}
-                  onNavigate={(next) => navigate(next)}
+                  requirements={visibleRequirements}
+                  consentScore={consentScore}
+                  onNavigate={(next, nextStatus) => navigate(next, nextStatus)}
                   onOpenHouse={(siteId) => openSiteDetail(siteId, "Dashboard")}
                   onOpenPerson={(name, section) => openPersonChart(name, section)}
+                  onOpenRequirement={(id) => {
+                    const row = visibleRequirements.find((r) => r.id === id);
+                    if (row) selectRequirement(row);
+                    else navigate("Requirements");
+                  }}
+                  onOpenStaff={(name) => {
+                    // The Staff list, narrowed to this person: their
+                    // readiness, open requirements and certificates.
+                    navigate("Staff");
+                    setQuery(name);
+                  }}
                 />
               )}
               {page === "Site detail" && detailSiteId && (

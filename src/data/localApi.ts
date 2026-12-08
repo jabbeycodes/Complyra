@@ -2222,6 +2222,8 @@ export interface WorkspaceView {
     roleKey: string;
     expiresOn: string | null;
     hiredOn: string | null;
+    /** profiles.supervisor_id — who supervises this staff member. */
+    supervisorId?: string | null;
   }[];
   roles: AgencyRole[];
   requirements: Requirement[];
@@ -3830,6 +3832,7 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
         roleKey: membership.roleKey ?? membership.role,
         expiresOn: membership.expiresOn ?? null,
         hiredOn: profile.hiredOn ?? null,
+        supervisorId: profile.supervisorId ?? null,
       };
     }),
     requirements: requirements.map((row) => mapRequirement(store, row)),

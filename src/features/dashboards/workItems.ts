@@ -285,3 +285,271 @@ export function insightText(insight: PersonInsight): string {
   if (insight.tone === "dueSoon") return `${insight.dueSoon} due soon`;
   return "On track";
 }
+
+// ───────────────────────── Staff, house and operations ─────────────────────────
+
+export interface StaffRef {
+  id: string;
+  name: string;
+  siteId: string | null;
+  roleKey: string;
+}
+
+/** The slice of a staff readiness verdict the staff items read. */
+export interface StaffVerdictRef {
+  verdict: "ready" | "not_ready";
+  reasons: { id: string; source: string; label: string; detail: string }[];
+  requirements: { requirement: { id: string; label: string }; status: string; dueOn: string | null }[];
+}
+
+/**
+ * Staff readiness, by name: every unmet reason on a NOT READY verdict
+ * (missing, or overdue when its due date has passed) plus readiness
+ * requirements due soon. Read from the ONE readiness engine — the same
+ * verdict the Staff list and My Compliance show.
+ */
+export function staffWorkItems(input: {
+  staff: StaffRef[];
+  sites: { id: string; name: string }[];
+  verdicts: ReadonlyMap<string, StaffVerdictRef>;
+  today: string;
+}): WorkItem[] {
+  const siteName = new Map(input.sites.map((s) => [s.id, s.name] as const));
+  const items: WorkItem[] = [];
+  for (const member of input.staff) {
+    if (!member.siteId || !siteName.has(member.siteId)) continue;
+    const verdict = input.verdicts.get(member.id);
+    if (!verdict) continue;
+    const subject: WorkSubject = { kind: "staff", id: member.id, name: member.name };
+    const place = { siteId: member.siteId, siteName: siteName.get(member.siteId) ?? "" };
+    const drill: DrillTarget = { kind: "staff", userId: member.id, name: member.name };
+    const dueById = new Map(verdict.requirements.map((r) => [r.requirement.id, r] as const));
+    for (const reason of verdict.verdict === "not_ready" ? verdict.reasons : []) {
+      const row = reason.id.startsWith("requirement:") ? dueById.get(reason.id.slice(12)) : undefined;
+      // The readiness engine may carry a full timestamp; work items hold
+      // a plain ISO day so comparisons and labels read the same everywhere.
+      const dueOn = row?.dueOn ? row.dueOn.slice(0, 10) : null;
+      items.push({
+        id: `staff:${member.id}:${reason.id}`,
+        type: "training",
+        title: reason.label,
+        detail: reason.detail,
+        subject,
+        ...place,
+        status: dueOn && dueOn < input.today ? "overdue" : "missing",
+        dueOn,
+        drill,
+      });
+    }
+    for (const row of verdict.requirements) {
+      if (row.status !== "due_soon") continue;
+      items.push({
+        id: `staff:${member.id}:due:${row.requirement.id}`,
+        type: "training",
+        title: row.requirement.label,
+        detail: "Due soon",
+        subject,
+        ...place,
+        status: "dueSoon",
+        dueOn: row.dueOn ? row.dueOn.slice(0, 10) : null,
+        drill,
+      });
+    }
+    if (verdict.verdict === "ready" && !verdict.requirements.some((r) => r.status === "due_soon")) {
+      items.push({
+        id: `staff:${member.id}:ready`,
+        type: "training",
+        title: "Ready to work",
+        detail: "READY",
+        subject,
+        ...place,
+        status: "complete",
+        dueOn: null,
+        drill,
+      });
+    }
+  }
+  return items;
+}
+
+/** Site-wide register rows (person "Site-wide") belong to the house. */
+export function siteWideWorkItems(input: {
+  sites: { id: string; name: string }[];
+  requirements: Requirement[];
+}): WorkItem[] {
+  const siteId = new Map(input.sites.map((s) => [s.name, s.id] as const));
+  const items: WorkItem[] = [];
+  for (const r of input.requirements) {
+    if (r.person !== "Site-wide") continue;
+    const id = siteId.get(r.site);
+    const status = requirementWorkStatus(r.status);
+    if (!id || !status) continue;
+    items.push({
+      id: `req:${r.id}`,
+      type: "requirement",
+      title: r.title,
+      detail: `${r.category} · ${r.status}`,
+      subject: { kind: "house", id, name: r.site },
+      siteId: id,
+      siteName: r.site,
+      status,
+      dueOn: r.due || null,
+      drill: { kind: "requirement", requirementId: r.id },
+    });
+  }
+  return items;
+}
+
+/** House checks & drills (the Site detail due list rows). */
+export function houseCheckItems(
+  site: { id: string; name: string },
+  rows: { id: string; title: string; detail: string; overdue: boolean }[],
+): WorkItem[] {
+  return rows.map((row) => ({
+    id: `house:${site.id}:${row.id}`,
+    type: "house" as const,
+    title: row.title,
+    detail: row.detail,
+    subject: { kind: "house" as const, id: site.id, name: site.name },
+    siteId: site.id,
+    siteName: site.name,
+    status: row.overdue ? ("overdue" as const) : ("dueSoon" as const),
+    dueOn: null,
+    drill: { kind: "site" as const, siteId: site.id },
+  }));
+}
+
+/** Today's MAR doses past their window and missing shift notes, by name. */
+export function siteDueWorkItems(
+  site: { id: string; name: string },
+  due: {
+    items: {
+      id: string;
+      kind: string;
+      severity: string;
+      individualName: string;
+      title: string;
+      line2: string;
+      shift?: { staffName: string; serviceDate: string };
+      med?: { doseDate: string };
+    }[];
+  },
+  people: IndividualRef[],
+): WorkItem[] {
+  const person = new Map(people.map((p) => [p.name, p] as const));
+  return due.items.map((row) => {
+    const who = person.get(row.individualName);
+    return {
+      id: `due:${site.id}:${row.id}`,
+      type: "mar" as const,
+      title: row.title,
+      detail: row.kind === "medication" ? "Dose past its window with no MAR mark" : row.shift?.staffName
+        ? `Shift note owed by ${row.shift.staffName}`
+        : row.line2,
+      subject: { kind: "individual" as const, id: who?.id ?? null, name: row.individualName },
+      siteId: site.id,
+      siteName: site.name,
+      status: row.severity === "overdue" ? ("overdue" as const) : ("dueSoon" as const),
+      dueOn: row.med?.doseDate ?? row.shift?.serviceDate ?? null,
+      drill: who
+        ? { kind: "chart" as const, name: who.name }
+        : { kind: "site" as const, siteId: site.id },
+    };
+  });
+}
+
+/** Event reports awaiting a decision, or approved with follow-up open. */
+export function eventWorkItems(input: {
+  reports: {
+    id: string;
+    siteId: string;
+    individualId: string;
+    eventType: string;
+    eventDate: string;
+    status: string;
+    resolutionDueOn: string | null;
+  }[];
+  needsFollowUp: (report: never) => boolean;
+  sites: { id: string; name: string }[];
+  people: IndividualRef[];
+  today: string;
+}): WorkItem[] {
+  const siteName = new Map(input.sites.map((s) => [s.id, s.name] as const));
+  const person = new Map(input.people.map((p) => [p.id, p] as const));
+  const items: WorkItem[] = [];
+  for (const report of input.reports) {
+    if (!siteName.has(report.siteId)) continue;
+    const awaiting = report.status === "submitted";
+    const followUp = input.needsFollowUp(report as never);
+    if (!awaiting && !followUp) continue;
+    const who = person.get(report.individualId);
+    const dueOn = followUp ? report.resolutionDueOn : null;
+    items.push({
+      id: `ger:${report.id}`,
+      type: "event",
+      title: `${report.eventType} · ${report.eventDate}`,
+      detail: awaiting ? "Event report awaiting review" : "Follow-up still open",
+      subject: who
+        ? { kind: "individual", id: who.id, name: who.name }
+        : { kind: "house", id: report.siteId, name: siteName.get(report.siteId) ?? "" },
+      siteId: report.siteId,
+      siteName: siteName.get(report.siteId) ?? "",
+      status: dueOn && dueOn < input.today ? "overdue" : "dueSoon",
+      dueOn,
+      drill: { kind: "site", siteId: report.siteId },
+    });
+  }
+  return items;
+}
+
+/** Medication orders a nurse must review: drafts, expiring, expired. */
+export function medicationOrderItems(input: {
+  orders: {
+    id: string;
+    individualId: string;
+    medicationName: string;
+    status: string;
+    endReviewDate: string | null;
+  }[];
+  expiryOf: (order: never) => string;
+  people: IndividualRef[];
+  sites: { id: string; name: string }[];
+}): WorkItem[] {
+  const person = new Map(input.people.map((p) => [p.id, p] as const));
+  const siteIdByName = new Map(input.sites.map((s) => [s.name, s.id] as const));
+  const items: WorkItem[] = [];
+  for (const order of input.orders) {
+    const who = person.get(order.individualId);
+    if (!who) continue;
+    let status: WorkStatus | null = null;
+    let detail = "";
+    if (order.status === "draft") {
+      status = "dueSoon";
+      detail = "Draft order to review and activate";
+    } else if (order.status === "active") {
+      const expiry = input.expiryOf(order as never);
+      if (expiry === "expired") {
+        status = "overdue";
+        detail = "Order past its review date";
+      } else if (expiry === "expiring") {
+        status = "dueSoon";
+        detail = "Order review coming due";
+      }
+    }
+    if (!status) continue;
+    const siteId = who.siteId ?? siteIdByName.get(who.site) ?? null;
+    items.push({
+      id: `order:${order.id}`,
+      type: "medication",
+      title: order.medicationName || "Medication order",
+      detail,
+      subject: { kind: "individual", id: who.id, name: who.name },
+      siteId,
+      siteName: who.site,
+      status,
+      dueOn: order.endReviewDate,
+      drill: { kind: "page", page: "Medication orders" },
+    });
+  }
+  return items;
+}

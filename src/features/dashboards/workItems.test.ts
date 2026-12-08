@@ -8,6 +8,7 @@ import {
   itemsBySubject,
   personInsight,
   insightText,
+  staffWorkItems,
 } from "./workItems";
 
 const TODAY = "2026-12-07";
@@ -112,5 +113,31 @@ describe("individual work items", () => {
     assert.equal(insightText(personInsight([])), "On track");
     const sorted = [...items].sort(byUrgency).map((i) => i.id);
     assert.equal(sorted[0], "req:r2");
+  });
+});
+
+describe("staff readiness work items", () => {
+  it("hold a plain ISO day even when the readiness engine carries a timestamp", () => {
+    const items = staffWorkItems({
+      staff: [{ id: "s1", name: "Staff One", siteId: "h1", roleKey: "dsp" }],
+      sites: [{ id: "h1", name: "House One" }],
+      today: TODAY,
+      verdicts: new Map([
+        ["s1", {
+          verdict: "not_ready" as const,
+          reasons: [{ id: "requirement:r1", source: "requirement", label: "CPR", detail: "Expired" }],
+          requirements: [
+            { requirement: { id: "r1", label: "CPR" }, status: "overdue", dueOn: "2026-12-01T15:00:00.000Z" },
+            { requirement: { id: "r2", label: "Handbook" }, status: "due_soon", dueOn: "2026-12-22T15:00:00.000Z" },
+          ],
+        }],
+      ]),
+    });
+    const overdue = items.find((i) => i.title === "CPR");
+    const soon = items.find((i) => i.title === "Handbook");
+    assert.equal(overdue?.dueOn, "2026-12-01");
+    assert.equal(overdue?.status, "overdue");
+    assert.equal(soon?.dueOn, "2026-12-22");
+    assert.equal(soon?.status, "dueSoon");
   });
 });
