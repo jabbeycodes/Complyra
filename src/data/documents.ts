@@ -78,6 +78,11 @@ export const TRACKABLE_ITEM_TYPES = [
   "other",
   "isp_goal",
   "diet_order",
+  "diagnosis",
+  "allergy",
+  "medication",
+  "provider",
+  "behavior_support",
 ] as const;
 export type TrackableItemType = (typeof TRACKABLE_ITEM_TYPES)[number];
 
@@ -138,6 +143,45 @@ export interface PcspPhysicianOrder {
   confidence?: number | null;
 }
 
+export interface PcspDiagnosis {
+  name: string | null;
+  icd_code?: string | null;
+  confidence?: number | null;
+}
+
+export interface PcspAllergy {
+  allergen: string | null;
+  allergy_type?: "medication" | "food" | "environmental" | "other" | null;
+  reaction?: string | null;
+  severity?: string | null;
+  confidence?: number | null;
+}
+
+export interface PcspMedication {
+  name: string | null;
+  dose?: string | null;
+  route?: string | null;
+  frequency?: string | null;
+  purpose?: string | null;
+  prescriber?: string | null;
+  confidence?: number | null;
+}
+
+export interface PcspProvider {
+  name: string | null;
+  role?: string | null;
+  organization?: string | null;
+  phone?: string | null;
+  confidence?: number | null;
+}
+
+export interface PcspBehavioralSupport {
+  behavior?: string | null;
+  description: string | null;
+  strategies?: string[] | null;
+  confidence?: number | null;
+}
+
 export interface PcspSignature {
   role: string | null;
   name: string | null;
@@ -150,8 +194,17 @@ export interface PcspExtraction {
   plan?: PcspPlan | null;
   outcomes?: PcspOutcome[] | null;
   protocols_referenced?: PcspProtocol[] | null;
+  diagnoses?: PcspDiagnosis[] | null;
+  allergies?: PcspAllergy[] | null;
+  medications?: PcspMedication[] | null;
+  providers?: PcspProvider[] | null;
   dietary?: { description: string | null; confidence?: number | null } | null;
-  behavioral_supports?: { description: string | null; confidence?: number | null } | null;
+  /** One entry per support. Extractions recorded before the array shape
+   *  hold a single `{ description }` object. */
+  behavioral_supports?:
+    | PcspBehavioralSupport[]
+    | { description: string | null; confidence?: number | null }
+    | null;
   staff_training_requirements?: PcspTrainingRequirement[] | null;
   physician_orders?: PcspPhysicianOrder[] | null;
   signatures?: PcspSignature[] | null;
@@ -292,7 +345,14 @@ function validatePcsp(data: Record<string, unknown>, errors: string[]): PcspExtr
     "staff_training_requirements",
     "physician_orders",
     "signatures",
+    "diagnoses",
+    "allergies",
+    "medications",
+    "providers",
   ];
+  // Behavioral supports: one entry per support (current schema), or the
+  // single object older extractions recorded.
+  if (Array.isArray(data.behavioral_supports)) arrayKeys.push("behavioral_supports");
   for (const key of arrayKeys) {
     const v = data[key];
     if (v === undefined || v === null) continue;
@@ -312,10 +372,10 @@ function validatePcsp(data: Record<string, unknown>, errors: string[]): PcspExtr
           if (val !== null && val !== undefined && typeof val !== "boolean") {
             errors.push(`${key}[${idx}].${k} must be a boolean or null`);
           }
-        } else if (k === "support_strategies") {
+        } else if (k === "support_strategies" || k === "strategies") {
           if (val !== null && val !== undefined) {
             if (!Array.isArray(val) || val.some((s) => typeof s !== "string")) {
-              errors.push(`${key}[${idx}].support_strategies must be an array of strings or null`);
+              errors.push(`${key}[${idx}].${k} must be an array of strings or null`);
             }
           }
         } else {
@@ -326,7 +386,7 @@ function validatePcsp(data: Record<string, unknown>, errors: string[]): PcspExtr
   }
   for (const key of ["dietary", "behavioral_supports"]) {
     const v = data[key];
-    if (v === undefined || v === null) continue;
+    if (v === undefined || v === null || (key === "behavioral_supports" && Array.isArray(v))) continue;
     if (!isObject(v)) {
       errors.push(`${key} must be an object or null`);
       continue;

@@ -296,6 +296,12 @@ const ACTIVATED_HANDOFF_COPY: Partial<Record<TrackableItemKind, string>> = {
     "Added to the Individual's physician orders. Equipment also joins the monthly equipment checks.",
   diet_order: "Added to the physician orders and the profile's diet field.",
   isp_goal: "Saved as a draft ISP program. Finish and approve it in ISP setup.",
+  // Confirmation only: these are not copied onto the chart automatically.
+  diagnosis: "Confirmed from the plan. Not copied to the chart — update the profile's diagnosis yourself.",
+  allergy: "Confirmed from the plan. Not copied to the chart — add it to the Individual's allergies yourself.",
+  medication: "Confirmed from the plan. Not copied to the chart — enter it through medication orders yourself.",
+  provider: "Confirmed from the plan. Not copied to the chart — add it to the profile's provider contacts yourself.",
+  behavior_support: "Confirmed from the plan. Not copied to the chart — update the profile's behavior supports yourself.",
 };
 
 /* ------------------------------------------------------------------ */

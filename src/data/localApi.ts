@@ -32,6 +32,7 @@ import type {
   DocumentStatus,
   DocumentType,
   DocumentUpload,
+  PcspBehavioralSupport,
   PcspExtraction,
   TrackableItem,
   TrackableItemType,
@@ -443,6 +444,7 @@ import {
 import {
   buildSheetSnapshot,
   buildTrainingProfile,
+  chartChecklistViews,
   snapshotHash,
   summarizeSheet,
   validateSessionInput,
@@ -2221,6 +2223,8 @@ export interface WorkspaceView {
     roleKey: string;
     expiresOn: string | null;
     hiredOn: string | null;
+    /** profiles.supervisor_id — who supervises this staff member. */
+    supervisorId?: string | null;
   }[];
   roles: AgencyRole[];
   requirements: Requirement[];
@@ -2919,6 +2923,7 @@ function simulatedItemsFor(
     detail: Record<string, unknown>,
     dueDate: string | null,
     confidence: number | null,
+    alwaysCheck = false,
   ) => {
     const conf =
       confidence === null || confidence === undefined ? null : confidence;
@@ -2931,7 +2936,7 @@ function simulatedItemsFor(
       detail,
       dueDate,
       confidence: conf,
-      needsHumanCheck: conf === null || conf < 0.6,
+      needsHumanCheck: alwaysCheck || conf === null || conf < 0.6,
       status: "proposed",
     });
   };
@@ -2993,6 +2998,103 @@ function simulatedItemsFor(
       { description: extraction.dietary.description, category: "diet" },
       null,
       extraction.dietary.confidence ?? null,
+    );
+  }
+  // Diagnoses / allergies / medications / providers / behavior supports —
+  // mirrors toTrackableItems() in extract-pcsp/extraction.ts. Allergies and
+  // medications always need a person's check.
+  const clean = (v: string | null | undefined) => (typeof v === "string" ? v.trim() : "") || null;
+  for (const d of extraction.diagnoses ?? []) {
+    const name = clean(d?.name);
+    if (!name) continue;
+    const code = clean(d.icd_code);
+    push(
+      "diagnosis",
+      `Diagnosis: ${name.slice(0, 140)}${code ? ` (${code.slice(0, 16)})` : ""}`,
+      { diagnosis: name, icd_code: code, description: code ? `${name} (${code})` : name },
+      null,
+      d.confidence ?? null,
+    );
+  }
+  for (const a of extraction.allergies ?? []) {
+    const allergen = clean(a?.allergen);
+    if (!allergen || /^(?:none|n\/a|nka|nkda|nkfa|no|denies)\b/i.test(allergen)) continue;
+    const reaction = clean(a.reaction);
+    push(
+      "allergy",
+      `Allergy: ${allergen.slice(0, 120)}${reaction ? ` — ${reaction.slice(0, 30)}` : ""}`,
+      {
+        allergen,
+        allergy_type: a.allergy_type ?? null,
+        reaction,
+        severity: clean(a.severity),
+        description: reaction ? `${allergen} (${reaction})` : allergen,
+      },
+      null,
+      a.confidence ?? null,
+      true,
+    );
+  }
+  for (const m of extraction.medications ?? []) {
+    const name = clean(m?.name);
+    if (!name) continue;
+    const summary = [name, clean(m.dose), clean(m.frequency)].filter(Boolean).join(" ");
+    push(
+      "medication",
+      `Medication: ${summary.slice(0, 148)}`,
+      {
+        medication: name,
+        dose: clean(m.dose),
+        route: clean(m.route),
+        frequency: clean(m.frequency),
+        purpose: clean(m.purpose),
+        prescriber: clean(m.prescriber),
+        description: summary,
+      },
+      null,
+      m.confidence ?? null,
+      true,
+    );
+  }
+  for (const p of extraction.providers ?? []) {
+    const name = clean(p?.name);
+    if (!name) continue;
+    const role = clean(p.role);
+    push(
+      "provider",
+      `Provider: ${name.slice(0, 100)}${role ? ` — ${role.slice(0, 50)}` : ""}`,
+      {
+        name,
+        role,
+        organization: clean(p.organization),
+        phone: clean(p.phone),
+        description: [name, role].filter(Boolean).join(" — "),
+      },
+      null,
+      p.confidence ?? null,
+    );
+  }
+  const supports: PcspBehavioralSupport[] = Array.isArray(extraction.behavioral_supports)
+    ? extraction.behavioral_supports
+    : extraction.behavioral_supports
+      ? [extraction.behavioral_supports]
+      : [];
+  for (const b of supports) {
+    if (!b) continue;
+    const behavior = clean(b.behavior);
+    const description = clean(b.description);
+    const label = behavior ?? description;
+    if (!label) continue;
+    push(
+      "behavior_support",
+      `Behavior support: ${label.slice(0, 140)}`,
+      {
+        behavior,
+        description,
+        strategies: b.strategies ?? null,
+      },
+      null,
+      b.confidence ?? null,
     );
   }
   for (const o of extraction.outcomes ?? []) {
@@ -3100,7 +3202,7 @@ function mapPlan(store: MemoryStore, version: DocumentVersion): Plan {
 }
 
 function relationshipPhrase(kind: RelationshipKind) {
-  return kind === "self" ? "the person themself" : kind === "legal_guardian" ? "legal guardian" : kind === "parent" ? "parent" : "family member";
+  return kind === "self" ? "the person themself" : kind === "legal_guardian" ? "legal guardian" : kind === "parent" ? "parent" : kind === "sibling" ? "sibling" : "family member";
 }
 
 function log(
@@ -3731,6 +3833,7 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
         roleKey: membership.roleKey ?? membership.role,
         expiresOn: membership.expiresOn ?? null,
         hiredOn: profile.hiredOn ?? null,
+        supervisorId: profile.supervisorId ?? null,
       };
     }),
     requirements: requirements.map((row) => mapRequirement(store, row)),
@@ -5332,6 +5435,15 @@ export class LocalApi implements ComplyraApi {
     await persistMeta(this.store);
   }
 
+  /** Opening a demo link: can it still be used? Reads only; never uses it up. */
+  async checkDemoViewerLink(token: string): Promise<boolean> {
+    await hydrate();
+    if (!/^[0-9a-f]{64}$/.test(token)) return false;
+    const invite = (this.store.db.demoViewerInvitations ?? {})[await tokenHash(token)];
+    const row = invite ? this.familyRows().find((item) => item.id === invite.grantId) : undefined;
+    return Boolean(invite && row && invite.expiresAt > Date.now() && !row.revokedAt && !row.activatedAt);
+  }
+
   async activateDemoViewer(token: string, password: string) {
     await hydrate();
     if (password.length < 12 || new TextEncoder().encode(password).length > 72) {
@@ -5425,7 +5537,9 @@ export class LocalApi implements ComplyraApi {
           if (order && order.status !== "active") return [];
           return [{
             name: item.name, strength: item.strength, asNeeded: item.kind === "prn",
-            dose: order?.dose ?? "", schedule: order?.schedule ?? "", purpose: order?.reason ?? "",
+            dose: order?.dose ?? "", schedule: order?.schedule ?? "",
+            times: item.kind === "prn" ? [] : [...(order?.scheduleTimes ?? [])],
+            purpose: order?.reason ?? "",
           }];
         })
         .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase())),
@@ -10544,10 +10658,24 @@ export class LocalApi implements ComplyraApi {
     const mine = <T extends { agencyId: string; userId: string }>(rows: T[]) =>
       rows.filter((row) => row.agencyId === session.agencyId && row.userId === userId);
     const sessions = mine(coll.trainingSessions);
+    // The in-home checklists on Individuals' charts — the same rows the
+    // chart's "Assigned staff" card shows and signs (read, never copied).
+    const chartChecklists = chartChecklistViews(
+      this.store.db.trainingChecklists.filter(
+        (row) => row.agencyId === session.agencyId && row.staffUserId === userId,
+      ),
+      new Map(
+        this.store.db.individuals.map((row) => [
+          row.id,
+          { fullName: row.fullName, siteId: row.siteId ?? null },
+        ]),
+      ),
+    );
     const sheetSiteIds = new Set([
       ...siteIds,
       ...countersignatures.map((row) => row.siteId),
       ...sessions.map((row) => row.siteId),
+      ...(chartChecklists.map((row) => row.siteId).filter(Boolean) as string[]),
     ]);
     const siteNameById = new Map(
       [...sheetSiteIds].map((id) => [
@@ -10566,6 +10694,7 @@ export class LocalApi implements ComplyraApi {
       returns: mine(coll.trainingSheetReturns),
       records: mine(coll.trainingSheetRecords),
       hourRules: this.p2HourRules(session.agencyId),
+      chartChecklists,
     });
   }
 

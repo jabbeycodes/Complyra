@@ -17,6 +17,8 @@ import {
   Users,
   Wallet,
   Zap,
+  ChartColumn,
+  ChevronRight,
   type LucideIcon,
 } from "lucide-react";
 import { AgencyMark } from "../AgencyLogoSettings";
@@ -73,6 +75,7 @@ import MobileQaReview from "./MobileQaReview";
 import MobileIsp from "./MobileIsp";
 import MobilePeopleList from "./MobilePeopleList";
 import "./mobile.css";
+import { roleDashboardKind } from "../../data/dashboard";
 import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 
 export type ShellView =
@@ -669,10 +672,36 @@ export default function MobileShell({
                       setHubStartSection("compliance");
                       setView("hub");
                     }}
-                    onOpenSite={pickSite}
+                    // Founder redesign (2026-12-07): from the Overview a
+                    // house opens its detail page (hero + Individuals with
+                    // indicators). Switching homes stays on "Switch home".
+                    onOpenSite={(id) => nav.openSite(id)}
                   />
                 }
               />
+            )}
+
+            {/* Role dashboard (founder redesign, 2026-12-07): the dashboard
+                is its own page, not part of the home. One entry opens it. */}
+            {roleDashboardKind(session) && (
+              <button
+                type="button"
+                className="msh-row msh-dashboard-entry"
+                onClick={() => nav.openPage("Dashboard")}
+              >
+                <span className="msh-tile-icon" aria-hidden="true">
+                  <ChartColumn size={22} />
+                </span>
+                <span className="msh-row-main">
+                  <strong>Dashboard</strong>
+                  <small>
+                    {roleDashboardKind(session) === "nurse"
+                      ? "The clinical picture across your sites"
+                      : "Everything under your houses at a glance"}
+                  </small>
+                </span>
+                <ChevronRight size={20} aria-hidden="true" />
+              </button>
             )}
 
             {/* Tasks and People are already on the bottom bar, so the

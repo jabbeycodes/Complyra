@@ -7,6 +7,7 @@
  */
 import { useEffect, useState } from "react";
 import Disclosure from "../../components/Disclosure";
+import "./inHomeSheet.css";
 import { useData } from "../../data/DataProvider";
 import type { SessionUser, TrainingTemplateSettings as Template } from "../../data/types";
 import {
@@ -68,6 +69,7 @@ export default function TrainingTemplateSettings({ onSaved }: { onSaved: (messag
       </small>
       {error && <p className="form-error">{error}</p>}
       <form
+        className="training-template-form"
         onSubmit={async (e) => {
           e.preventDefault();
           setError("");

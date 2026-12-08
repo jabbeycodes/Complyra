@@ -24,9 +24,40 @@ export class VertexError extends Error {
 
 /** Service-account parsing / OAuth token mint failures. */
 export class VertexAuthError extends VertexError {
-  constructor(message: string) {
+  /** Token-endpoint HTTP status, when the token endpoint answered. */
+  readonly status?: number;
+  /** OAuth `error` code from the token endpoint (e.g. invalid_grant), sanitized. */
+  readonly reason?: string;
+  constructor(message: string, status?: number, reason?: string) {
     super(message);
     this.name = "VertexAuthError";
+    this.status = status;
+    this.reason = reason;
+  }
+}
+
+/**
+ * Reduce an error body field to a short machine code safe to store and log:
+ * only Google's canonical status (e.g. NOT_FOUND, PERMISSION_DENIED) or an
+ * OAuth error code (e.g. invalid_grant). Anything else — free text that
+ * could echo request content — is dropped.
+ */
+export function safeReasonCode(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const v = value.trim();
+  return /^[A-Za-z][A-Za-z_]{1,63}$/.test(v) ? v : undefined;
+}
+
+async function readReasonCode(
+  res: Response,
+  pick: (body: Record<string, unknown>) => unknown,
+): Promise<string | undefined> {
+  try {
+    const body = (await res.json()) as unknown;
+    if (typeof body !== "object" || body === null) return undefined;
+    return safeReasonCode(pick(body as Record<string, unknown>));
+  } catch {
+    return undefined;
   }
 }
 
@@ -211,8 +242,12 @@ export async function mintAccessToken(
     );
   }
   if (!res.ok) {
+    // OAuth error code only (e.g. invalid_grant) — never error_description.
+    const reason = await readReasonCode(res, (b) => b.error);
     throw new VertexAuthError(
-      `Token request failed with HTTP ${res.status}. Check the service-account key and project.`,
+      `Token request failed with HTTP ${res.status}${reason ? ` (${reason})` : ""}. Check the service-account key and project.`,
+      res.status,
+      reason,
     );
   }
   const payload = (await res.json()) as {
@@ -373,14 +408,16 @@ export interface CallVertexGenerateArgs {
 
 export type CallVertexGenerateResult =
   | { ok: true; status: number; json: unknown }
-  | { ok: false; status: number };
+  | { ok: false; status: number; reason?: string };
 
 /**
  * POST a generateContent request to Vertex AI with an OAuth bearer token.
  * On a 401 the cached token is dropped, a fresh token is minted, and the
  * request is retried exactly once. Non-OK responses return { ok: false,
- * status } — the response body is deliberately discarded (it could carry
- * PHI or credential hints). Network failures throw VertexGenerateError.
+ * status, reason } — `reason` is ONLY Google's canonical error status
+ * (e.g. NOT_FOUND, PERMISSION_DENIED); the message and the rest of the body
+ * are deliberately discarded (they could carry PHI or credential hints).
+ * Network failures throw VertexGenerateError.
  */
 export async function callVertexGenerate(
   args: CallVertexGenerateArgs,
@@ -436,7 +473,12 @@ export async function callVertexGenerate(
   }
 
   if (!res.ok) {
-    return { ok: false, status: res.status };
+    const reason = await readReasonCode(res, (b) =>
+      typeof b.error === "object" && b.error !== null
+        ? (b.error as Record<string, unknown>).status
+        : undefined
+    );
+    return reason ? { ok: false, status: res.status, reason } : { ok: false, status: res.status };
   }
   const json = (await res.json()) as unknown;
   return { ok: true, status: res.status, json };
