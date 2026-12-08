@@ -68,8 +68,12 @@ test('Quarterly QA creates, scores, reloads and exports a site audit', async ({ 
   await page.getByRole('button', { name: 'Start review', exact: true }).click();
   await page.getByRole('button', { name: /Home environment/ }).click();
   const item = page.locator('.qa-item:not(.qa-item--locked)').first();
-  await item.getByRole('button', { name: 'Yes', exact: true }).click();
-  await expect(item.getByRole('button', { name: 'Yes', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  // #434: the QA answers read Available / Not available / Not applicable
+  // (stored yes / no / na). exact keeps "Available" from matching
+  // "Not available".
+  await item.getByRole('button', { name: 'Available', exact: true }).click();
+  await expect(item.getByRole('button', { name: 'Available', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(item.getByRole('button', { name: 'Not available', exact: true })).toHaveAttribute('aria-pressed', 'false');
   await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/qa-audit-desktop.png`, fullPage: true });
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download report', exact: true }).click();
