@@ -6,7 +6,12 @@ import type { SessionUser } from "../../data/types";
 import type { Requirement } from "../../domain";
 
 /**
- * Role homes rendered through the REAL Overview (Dashboard.tsx):
+ * Role homes rendered through the REAL pages. Since the 2026-12-07
+ * founder redesign the role homes live on their own Dashboard page
+ * (RoleDashboardPage) and the Overview (Dashboard.tsx) is the home again:
+ *
+ *  - placement: the homes render on the Dashboard page and NEVER on the
+ *    Overview;
  *
  *  - role gating: the House Manager home renders for house_manager only;
  *    administrator / program manager / HR / nurse Overviews carry no
@@ -70,12 +75,24 @@ function workspaceFixture(): WorkspaceView {
     completedAt: null,
     deletedAt: null,
   });
+  const renewal = (individualId: string, kind: string, status: string, nextDueOn: string) => ({
+    id: `${individualId}-${kind}`,
+    individualId,
+    kind,
+    title: kind,
+    nextDueOn,
+    status,
+  });
   const stack = (individualId: string, name: string, startsOn: string) => ({
     individualId,
     individualName: name,
     required: [],
     checked: [],
-    renewals: [],
+    // In scope: one overdue physical. Out of scope: overdue everything.
+    renewals:
+      individualId === "ind-a"
+        ? [renewal(individualId, "annual_physical", "overdue", "2026-01-15"), renewal(individualId, "dental", "current", "2099-01-01")]
+        : [renewal(individualId, "annual_physical", "overdue", "2025-01-01"), renewal(individualId, "dental", "overdue", "2025-01-01"), renewal(individualId, "vision", "overdue", "2025-01-01")],
     appointments: [appointment(`${individualId}-appt`, startsOn)],
   });
   return {
@@ -141,6 +158,14 @@ function apiFixture(): ComplyraApi {
       summary: "",
     }),
     listWeeklyChecklists: async () => [],
+    listMedicationOrderWorklist: async () => [
+      { individualId: "ind-a", status: "draft", endReviewDate: null },
+      { individualId: "ind-b", status: "draft", endReviewDate: null },
+      { individualId: "ind-b", status: "draft", endReviewDate: null },
+    ],
+    getMedDoseMarks: async (individualId) =>
+      individualId === "ind-a" ? [{ individualId, status: "given", late: false }] : [{ individualId, status: "missed" }],
+    listHealthTrackEntries: async () => [],
     getConsents: async () => ({ types: [], individuals: [], records: [] }),
     listAgencyGerReports: async () => [
       { id: "g1", siteId: "site-mine", individualId: "ind-a", status: "submitted", resolutionStatus: "open", resolutionDueOn: null, linkedIndividualIds: [] },
@@ -161,6 +186,7 @@ describe("role homes on the real Overview", () => {
   let createRoot: typeof import("react-dom/client").createRoot;
   let DataContext: typeof import("../../data/DataProvider").DataContext;
   let Dashboard: typeof import("../../Dashboard").default;
+  let RoleDashboardPage: typeof import("../dashboards/RoleDashboardPage").default;
   let Hooks: typeof import("../readiness/useStaffReadiness");
 
   before(async () => {
@@ -189,12 +215,18 @@ describe("role homes on the real Overview", () => {
     ({ createRoot } = await import("react-dom/client"));
     ({ DataContext } = await import("../../data/DataProvider"));
     ({ default: Dashboard } = await import("../../Dashboard"));
+    ({ default: RoleDashboardPage } = await import("../dashboards/RoleDashboardPage"));
     Hooks = await import("../readiness/useStaffReadiness");
   });
 
   after(() => dom.window.close());
 
-  async function renderOverview(viewer: SessionUser, visibleSites = SITES, siteFilter = "All sites") {
+  async function renderOverview(
+    viewer: SessionUser,
+    visibleSites = SITES,
+    siteFilter = "All sites",
+    surface: "overview" | "dashboard" = "overview",
+  ) {
     const workspace = workspaceFixture();
     const api = apiFixture();
     const visibleNames = new Set(visibleSites.map((s) => s.name));
@@ -233,7 +265,14 @@ describe("role homes on the real Overview", () => {
                 refresh: async () => {},
               },
             },
-            h(Dashboard, {
+            surface === "dashboard"
+              ? h(RoleDashboardPage, {
+                  sites: visibleSites,
+                  onNavigate: () => {},
+                  onOpenHouse: () => {},
+                  onOpenPerson: () => {},
+                })
+              : h(Dashboard, {
               items,
               allItems: items,
               activity: [],
@@ -262,6 +301,8 @@ describe("role homes on the real Overview", () => {
     };
     return { container, cleanup };
   }
+  const renderDashboard = (viewer: SessionUser, visibleSites = SITES) =>
+    renderOverview(viewer, visibleSites, "All sites", "dashboard");
 
   const roleHome = (container: HTMLElement) =>
     container.querySelector('section[aria-label="My houses this week"]');
@@ -274,6 +315,16 @@ describe("role homes on the real Overview", () => {
     return card?.querySelector(".house-compliance-score")?.textContent ?? null;
   };
 
+  it("never renders a role home on the Overview (the dashboard is its own page)", async () => {
+    for (const roleKey of ["house_manager", "nurse"] as const) {
+      const { container, cleanup } = await renderOverview(session(roleKey, "site-mine"), [SITES[0]]);
+      assert.equal(roleHome(container), null, `${roleKey}: no House Manager home on the Overview`);
+      assert.equal(container.querySelector('section[aria-label="My clinical work"]'), null, `${roleKey}: no Nurse home on the Overview`);
+      assert.ok(container.querySelector("h1")?.textContent?.includes("Overview"), "the Overview itself renders");
+      await cleanup();
+    }
+  });
+
   it("renders the House Manager home for house managers only", async () => {
     for (const [roleKey, siteId, expected] of [
       ["house_manager", "site-mine", true],
@@ -283,7 +334,7 @@ describe("role homes on the real Overview", () => {
       ["nurse", "site-mine", false],
       ["degreed_professional_manager", "site-mine", false],
     ] as const) {
-      const { container, cleanup } = await renderOverview(
+      const { container, cleanup } = await renderDashboard(
         session(roleKey, siteId),
         roleKey === "house_manager" || roleKey === "nurse" || roleKey === "degreed_professional_manager"
           ? [SITES[0]]
@@ -294,8 +345,41 @@ describe("role homes on the real Overview", () => {
     }
   });
 
+  it("renders the Nurse home for nurses only", async () => {
+    const nurseHome = (container: HTMLElement) =>
+      container.querySelector('section[aria-label="My clinical work"]');
+    for (const [roleKey, siteId, expected] of [
+      ["nurse", "site-mine", true],
+      ["house_manager", "site-mine", false],
+      ["administrator", null, false],
+      ["program_manager", null, false],
+    ] as const) {
+      const { container, cleanup } = await renderDashboard(
+        session(roleKey, siteId),
+        roleKey === "nurse" || roleKey === "house_manager" ? [SITES[0]] : SITES,
+      );
+      assert.equal(Boolean(nurseHome(container)), expected, `${roleKey}: Nurse home ${expected ? "shown" : "absent"}`);
+      await cleanup();
+    }
+  });
+
+  it("counts only the Individuals at the nurse's sites", async () => {
+    const { container, cleanup } = await renderDashboard(session("nurse", "site-mine"), [SITES[0]]);
+    const physicals = tile(container, "Annual physicals");
+    assert.match(physicals, /Overdue: 1 \(100%\)/, "one in-scope Individual, overdue");
+    assert.match(physicals, /Individual one · due Jan 15, 2026/);
+    assert.doesNotMatch(physicals, /Individual two/);
+    assert.match(tile(container, "Dental exams"), /Current: 1 \(100%\)/);
+    assert.match(tile(container, "Vision exams"), /Nothing tracked here yet/, "no vision renewal in scope — not a passing score");
+    assert.match(tile(container, "Medication orders awaiting review"), /1 draft to review and activate/);
+    const mar = tile(container, "MAR today");
+    assert.match(mar, /Marked on time: 1/);
+    assert.match(mar, /Missed or unmarked: 2/, "two unmarked at the nurse's site; the other site's missed mark is not counted");
+    await cleanup();
+  });
+
   it("counts only the manager's own houses", async () => {
-    const { container, cleanup } = await renderOverview(session("house_manager", "site-mine"), [SITES[0]]);
+    const { container, cleanup } = await renderDashboard(session("house_manager", "site-mine"), [SITES[0]]);
     assert.ok(roleHome(container));
     const mar = tile(container, "MAR & shift notes today");
     assert.match(mar, /2 scheduled doses past the window/);

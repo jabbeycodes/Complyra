@@ -5155,6 +5155,22 @@ th {
   height: 128px;
   object-fit: cover;
   object-position: 50% 38%;
+  /* The artifact's backdrop is already --band-bg at its edges; this feathers
+   * whatever crop the box takes (the short phone band cuts through the
+   * binder and tablet, so the bottom uses a long eased fade, not a linear
+   * ramp, to dissolve them) so no image edge shows against the panel. */
+  -webkit-mask-image:
+    linear-gradient(to bottom, transparent, #000 22%, #000 44%, rgba(0, 0, 0, 0.8) 57%,
+      rgba(0, 0, 0, 0.55) 69%, rgba(0, 0, 0, 0.3) 80%, rgba(0, 0, 0, 0.12) 89%,
+      rgba(0, 0, 0, 0.03) 96%, transparent),
+    linear-gradient(to right, transparent, #000 7%, #000 93%, transparent);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(to bottom, transparent, #000 22%, #000 44%, rgba(0, 0, 0, 0.8) 57%,
+      rgba(0, 0, 0, 0.55) 69%, rgba(0, 0, 0, 0.3) 80%, rgba(0, 0, 0, 0.12) 89%,
+      rgba(0, 0, 0, 0.03) 96%, transparent),
+    linear-gradient(to right, transparent, #000 7%, #000 93%, transparent);
+  mask-composite: intersect;
 }
 .login-split .login-panel .complyrer-lockup {
   gap: 12px;
@@ -5477,6 +5493,13 @@ th {
   .login-split .login-panel-photo img {
     height: 248px;
     object-position: 50% 45%;
+    /* The tall box holds the whole light pool, so only a light edge guard. */
+    -webkit-mask-image:
+      linear-gradient(to bottom, transparent, #000 22%, #000 78%, transparent),
+      linear-gradient(to right, transparent, #000 7%, #000 93%, transparent);
+    mask-image:
+      linear-gradient(to bottom, transparent, #000 22%, #000 78%, transparent),
+      linear-gradient(to right, transparent, #000 7%, #000 93%, transparent);
   }
   .login-split .login-panel-lede {
     font-family: var(--font-display);
@@ -5773,6 +5796,62 @@ th {
 .med-consent-warning svg {
   flex: none;
   margin-top: 2px;
+}
+/* T94 — medication-order allergy warning. Shield icon + plain words, never
+   colour alone; Clay on Sand so it reads as a stop, not a status chip. */
+.med-allergy-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 8px 0 12px;
+  padding: 12px 16px;
+  border: 2px solid var(--clay);
+  border-radius: 12px;
+  background: var(--sand);
+  color: var(--text);
+}
+.med-allergy-alert svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--clay);
+}
+.med-allergy-alert p,
+.med-allergy-alert ul {
+  margin: 0 0 6px;
+}
+.med-allergy-alert ul {
+  padding-left: 18px;
+  font-weight: 600;
+}
+.med-allergy-alert-title {
+  font-family: "Manrope Variable", sans-serif;
+  font-weight: 700;
+  color: var(--clay);
+}
+.med-allergy-entry,
+.med-discard-confirm .med-discard-question {
+  grid-column: 1 / -1;
+}
+.med-allergy-entry .checkbox-row {
+  min-height: 48px;
+  font-weight: 600;
+}
+.med-allergy-entry textarea {
+  width: 100%;
+  min-height: 72px;
+}
+.med-allergy-override,
+.med-discard-question {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 6px 0;
+}
+.med-allergy-override svg,
+.med-discard-question svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--clay);
 }
 .clinical-renewals {
   display: grid;

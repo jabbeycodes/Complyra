@@ -122,6 +122,7 @@ import {
 import {
   buildSheetSnapshot,
   buildTrainingProfile,
+  chartChecklistViews,
   snapshotHash,
   summarizeSheet,
   validateSessionInput,
@@ -682,6 +683,14 @@ import {
   validateReconciliationItems,
 } from "./medicationOrders";
 import { medicationOrderReminders } from "./medicationOrderReminders";
+import {
+  AllergyConflictError,
+  allergyOverrideLogDetail,
+  allergyWarningLogDetail,
+  conflictAllergens,
+  findAllergyConflicts,
+  type AllergyConflict,
+} from "./medicationAllergy";
 // LIFEPATH-P2: training engine seeds + pure gate logic (supporting import for the P2 markers).
 import {
   TRAINING_TOPICS,
@@ -3689,6 +3698,7 @@ export class HostedApi implements ComplyraApi {
             ? String(membership.expires_on).slice(0, 10)
             : null,
           hiredOn: profile?.hiredOn ?? null,
+          supervisorId: profile?.supervisorId ?? null,
         };
       }),
       requirements: requirements.map((row) => {
@@ -9198,7 +9208,10 @@ export class HostedApi implements ComplyraApi {
     session: SessionUser,
   ): Promise<void> {
     if (!roleRequiresMedClearance(session.roleKey)) return;
-    const profile = await this.staffTrainingProfileFor(session, session.userId);
+    // Chart checklists never feed clearance, so the dose path skips them.
+    const profile = await this.staffTrainingProfileFor(session, session.userId, {
+      chartChecklists: false,
+    });
     if (!profile.clearedForInRatio) {
       throw new Error(MED_ADMIN_CLEARANCE_MESSAGE);
     }
@@ -9228,6 +9241,7 @@ export class HostedApi implements ComplyraApi {
   private async staffTrainingProfileFor(
     session: SessionUser,
     userId: string,
+    opts: { chartChecklists?: boolean } = {},
   ): Promise<StaffTrainingProfile> {
     const fullName = await this.profileName(userId);
     const today = centralTodayIso();
@@ -9247,14 +9261,37 @@ export class HostedApi implements ComplyraApi {
       this.mapTrainingSignoff(row),
     );
     const signoffsByRequirement = new Map(signoffs.map((row) => [row.requirementId, row]));
+    // The in-home checklists on Individuals' charts — the same
+    // training_checklists rows the chart's "Assigned staff" card shows and
+    // the signing flow writes. Read here so the profile reflects them
+    // (RLS: the staffer's own rows, hr.view_staff, or the Individual's
+    // readers — the same audience allowed to open this profile).
+    const { data: checklistRows, error: checklistError } =
+      opts.chartChecklists === false
+        ? { data: [] as Record<string, unknown>[], error: null }
+        : await this.client
+            .from("training_checklists")
+            .select("*")
+            .eq("agency_id", session.agencyId)
+            .eq("staff_user_id", userId);
+    throwIf(checklistError, "Could not load chart training checklists.");
+    const chartRows = ((checklistRows ?? []) as Record<string, unknown>[]).map((row) =>
+      mapTrainingChecklist(row),
+    );
     const individualIds = [
       ...new Set(requirements.map((row) => row.individualId).filter(Boolean)),
     ] as string[];
-    const { data: people } = individualIds.length
-      ? await this.client.from("individuals").select("id, full_name").in("id", individualIds)
-      : { data: [] as { id: string; full_name: string }[] };
-    const individualNames = new Map(
-      ((people ?? []) as { id: string; full_name: string }[]).map((row) => [row.id, row.full_name]),
+    const lookupIds = [...new Set([...individualIds, ...chartRows.map((row) => row.individualId)])];
+    const { data: people } = lookupIds.length
+      ? await this.client.from("individuals").select("id, full_name, site_id").in("id", lookupIds)
+      : { data: [] as { id: string; full_name: string; site_id: string | null }[] };
+    const peopleRows = (people ?? []) as { id: string; full_name: string; site_id: string | null }[];
+    const individualNames = new Map(peopleRows.map((row) => [row.id, row.full_name]));
+    const chartChecklists = chartChecklistViews(
+      chartRows,
+      new Map(
+        peopleRows.map((row) => [row.id, { fullName: row.full_name, siteId: row.site_id ?? null }]),
+      ),
     );
     const views: TrainingRequirementView[] = [];
     for (const requirement of requirements) {
@@ -9290,6 +9327,7 @@ export class HostedApi implements ComplyraApi {
         ...requirements.map((row) => row.siteId).filter(Boolean),
         ...countersignatures.map((row) => row.siteId),
         ...sessions.map((row) => row.siteId),
+        ...chartChecklists.map((row) => row.siteId).filter(Boolean),
       ]),
     ] as string[];
     const { data: siteRows } = siteIds.length
@@ -9312,6 +9350,7 @@ export class HostedApi implements ComplyraApi {
       returns: returnRows.map((row) => this.mapTrainingReturn(row)),
       records: recordRows.map((row) => this.mapTrainingRecord(row)),
       hourRules,
+      chartChecklists,
     });
   }
 
@@ -14900,6 +14939,24 @@ export class HostedApi implements ComplyraApi {
     );
   }
 
+  /**
+   * T94: the ACTIVE chart allergies (individual_profiles.profile.allergies,
+   * read fresh) that an order's medication name matches. The hosted
+   * medication_orders workflow trigger repeats this check at activation.
+   */
+  private async orderAllergyConflicts(
+    session: SessionUser,
+    individualId: string,
+    medicationName: string,
+  ): Promise<AllergyConflict[]> {
+    const person = await this.individualRecord(individualId);
+    if (!person || person.agencyId !== session.agencyId) {
+      throw new Error("Individual not found or outside your assigned access.");
+    }
+    const profile = await this.individualProfile(person);
+    return findAllergyConflicts(medicationName, profile.allergies);
+  }
+
   async createMedicationOrder(
     input: CreateMedicationOrderInput,
   ): Promise<MedicationOrder> {
@@ -14908,6 +14965,16 @@ export class HostedApi implements ComplyraApi {
       throw new Error("Only a nurse or Program Manager creates medication orders.");
     }
     const draft = validateOrderInput(input);
+    // T94 entry gate: a medication matching an active chart allergy is not
+    // saved until the person entering it has seen the warning.
+    const conflicts = await this.orderAllergyConflicts(
+      session,
+      input.individualId,
+      draft.medicationName,
+    );
+    if (conflicts.length > 0 && !input.allergyWarningAcknowledged) {
+      throw new AllergyConflictError("entry", conflicts);
+    }
     const { data, error } = await this.client
       .from("medication_orders")
       .insert({
@@ -14938,6 +15005,15 @@ export class HostedApi implements ComplyraApi {
       "medication_order",
       order.id,
     );
+    if (conflicts.length > 0) {
+      await this.audit(
+        session,
+        "medication.order_allergy_warning",
+        allergyWarningLogDetail(session.fullName, draft.medicationName, conflicts),
+        "medication_order",
+        order.id,
+      );
+    }
     return order;
   }
 
@@ -14966,6 +15042,14 @@ export class HostedApi implements ComplyraApi {
       prescriberName: patch.prescriberName ?? order.prescriberName,
       reason: patch.reason ?? order.reason,
     });
+    const conflicts = await this.orderAllergyConflicts(
+      session,
+      order.individualId,
+      draft.medicationName,
+    );
+    if (conflicts.length > 0 && !patch.allergyWarningAcknowledged) {
+      throw new AllergyConflictError("entry", conflicts);
+    }
     const { data, error } = await this.client
       .from("medication_orders")
       .update({
@@ -14985,12 +15069,21 @@ export class HostedApi implements ComplyraApi {
       .select("*")
       .single();
     throwIf(error, "Could not update the medication order.");
+    if (conflicts.length > 0) {
+      await this.audit(
+        session,
+        "medication.order_allergy_warning",
+        allergyWarningLogDetail(session.fullName, draft.medicationName, conflicts),
+        "medication_order",
+        orderId,
+      );
+    }
     return mapMedicationOrder(data as Record<string, unknown>);
   }
 
   async activateMedicationOrder(
     orderId: string,
-    input?: { initialCount?: number },
+    input?: { initialCount?: number; allergyOverrideReason?: string },
   ): Promise<MedicationOrder> {
     const { session, order } = await this.medOrderOrThrow(orderId);
     if (!canManageMedicationOrders(session.roleKey)) {
@@ -14998,6 +15091,18 @@ export class HostedApi implements ComplyraApi {
     }
     if (order.status !== "draft") {
       throw new Error("Only a draft order can be activated.");
+    }
+    // T94 activation gate: re-read the chart's allergies NOW and refuse a
+    // matching order without an override reason — before any MAR write.
+    // The database trigger re-checks the same rule on the status flip.
+    const conflicts = await this.orderAllergyConflicts(
+      session,
+      order.individualId,
+      order.medicationName,
+    );
+    const overrideReason = (input?.allergyOverrideReason ?? "").trim();
+    if (conflicts.length > 0 && !overrideReason) {
+      throw new AllergyConflictError("activation", conflicts);
     }
     const fields = projectOrderToMedication(order);
     const now = new Date().toISOString();
@@ -15107,6 +15212,15 @@ export class HostedApi implements ComplyraApi {
         activated_by: session.userId,
         activated_by_name: session.fullName,
         activated_at: now,
+        ...(conflicts.length > 0
+          ? {
+              allergy_override_reason: overrideReason,
+              allergy_override_by: session.userId,
+              allergy_override_by_name: session.fullName,
+              allergy_override_at: now,
+              allergy_override_allergens: conflictAllergens(conflicts),
+            }
+          : {}),
       })
       .eq("id", orderId)
       .eq("agency_id", session.agencyId)
@@ -15114,6 +15228,20 @@ export class HostedApi implements ComplyraApi {
       .single();
     throwIf(upError, "Could not activate the order.");
     const activated = mapMedicationOrder(updated as Record<string, unknown>);
+    if (conflicts.length > 0) {
+      await this.audit(
+        session,
+        "medication.order_allergy_override",
+        allergyOverrideLogDetail(
+          session.fullName,
+          activated.medicationName,
+          conflicts,
+          overrideReason,
+        ),
+        "medication_order",
+        activated.id,
+      );
+    }
     await this.audit(
       session,
       "medication.order_activated",
@@ -15122,6 +15250,43 @@ export class HostedApi implements ComplyraApi {
       activated.id,
     );
     return activated;
+  }
+
+  async discardMedicationOrder(orderId: string, reason?: string): Promise<MedicationOrder> {
+    const { session, order } = await this.medOrderOrThrow(orderId);
+    if (!canManageMedicationOrders(session.roleKey)) {
+      throw new Error("Only a nurse or Program Manager discards medication orders.");
+    }
+    if (order.status !== "draft") {
+      throw new Error("Only a draft order can be discarded. Discontinue an active order instead.");
+    }
+    const trimmed = (reason ?? "").trim();
+    const { data, error } = await this.client
+      .from("medication_orders")
+      .update({
+        status: "discarded",
+        discarded_by: session.userId,
+        discarded_by_name: session.fullName,
+        discarded_at: new Date().toISOString(),
+        discard_reason: trimmed,
+      })
+      .eq("id", orderId)
+      .eq("agency_id", session.agencyId)
+      .eq("status", "draft")
+      .select("*")
+      .single();
+    throwIf(error, "Could not discard the draft order.");
+    const discarded = mapMedicationOrder(data as Record<string, unknown>);
+    await this.audit(
+      session,
+      "medication.order_discarded",
+      `${session.fullName} discarded the draft order for ${discarded.medicationName}${
+        trimmed ? `: ${trimmed}` : ""
+      }`,
+      "medication_order",
+      discarded.id,
+    );
+    return discarded;
   }
 
   async discontinueMedicationOrder(
@@ -17708,6 +17873,7 @@ function mapProfile(row: Record<string, unknown>) {
     jobTitle: (row.job_title as string) ?? "DSP",
     username: (row.username as string) ?? "",
     hiredOn: row.hired_on ? String(row.hired_on).slice(0, 10) : null,
+    supervisorId: (row.supervisor_id as string | null | undefined) ?? null,
   };
 }
 

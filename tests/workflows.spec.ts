@@ -232,7 +232,9 @@ test("site scope updates readiness and mobile navigation remains usable", async 
   await expect(band).toContainText("Willow House");
   // Consent currency counts in the house scores (founder decision
   // 2026-11-02, PR #248), so Willow's total includes its consent items.
-  await expect(band).toContainText("19 of 29");
+  // T44 (Phase 7 denominator call): its 1 pending-review item counts in
+  // the denominator as not yet complete — 19 of 30, and the band says so.
+  await expect(band).toContainText("19 of 30 requirements and consents complete · 1 awaiting review");
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,

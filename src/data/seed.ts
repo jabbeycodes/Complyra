@@ -470,6 +470,14 @@ export function createEvergreenSeed(): LocalDatabase {
       expiresOn: null,
     });
   });
+  // Demo supervision: the program manager supervises the house managers,
+  // so the PM Dashboard shows "the house managers under them".
+  const programManagerId = padId(208);
+  for (const profile of profiles) {
+    if (demoStaff.some((m) => m.name === profile.fullName && m.role === "House Manager" && m.name !== "Sarah Mitchell")) {
+      profile.supervisorId = programManagerId;
+    }
+  }
   const agencyRoles: AgencyRole[] = ROLE_TEMPLATES.map((template) => ({
     ...template,
     agencyId: AGENCY_ID,

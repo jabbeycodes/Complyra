@@ -10,6 +10,7 @@
  * Built from a TrainingSheetSnapshot: the frozen copy for an approved sheet,
  * or a live snapshot for a sheet still in progress (marked as a draft).
  */
+import { centralTodayIso } from "../data/menuRecords";
 import type { jsPDF } from "jspdf";
 import type { TrainingSheetSnapshot, TrainingSheetRecordLine } from "../data/types";
 import { IN_HOME_SECTIONS, INSTRUCTION_TEXT, formatHours } from "../features/training/inHomeTemplate";
@@ -26,6 +27,12 @@ function stamp(iso: string | null): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return `${d.toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "2-digit" })} ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
+}
+
+/** Agency (Central) calendar day of an ISO timestamp. */
+function centralDay(iso: string): string {
+  const parsed = new Date(iso);
+  return Number.isNaN(parsed.getTime()) ? iso.slice(0, 10) : centralTodayIso(parsed);
 }
 
 function shortDate(iso: string | null): string {
@@ -137,6 +144,40 @@ export function buildInHomeTrainingPdf(input: {
       y += height;
     }
     y += 6;
+  }
+
+  // Chart checklists (training_checklists) at this site, as the chart
+  // shows them: each item's check-off date, then both signatures.
+  for (const chart of s.chartChecklists ?? []) {
+    ensure(48);
+    drawSectionBar(doc, `Chart checklist — ${chart.individualName}`, margin, y);
+    y += 22;
+    doc.setFontSize(9);
+    for (const line of chart.lines) {
+      const title = doc.splitTextToSize(line.title, itemWidth) as string[];
+      const height = title.length * 11 + 6;
+      ensure(height);
+      doc.setFont("helvetica", "normal");
+      doc.setTextColor(36, 30, 24);
+      doc.text(title, margin, y);
+      doc.setFont("helvetica", "bold");
+      doc.text(line.initialedAt ? `Checked ${shortDate(centralDay(line.initialedAt))}` : "Not checked", cellX, y);
+      doc.setDrawColor(206, 196, 182);
+      doc.line(margin, y + height - 8, RIGHT, y + height - 8);
+      y += height;
+    }
+    ensure(16);
+    doc.setFont("helvetica", "italic");
+    doc.setTextColor(95, 81, 69);
+    doc.text(
+      `Staff: ${chart.staffSignedAt ? `${chart.staffSignatureName ?? "Signed"} · ${shortDate(centralDay(chart.staffSignedAt))}` : "not signed"}` +
+        ` · House Manager: ${chart.hmSignedAt ? `${chart.hmSignatureName ?? "Signed"} · ${shortDate(centralDay(chart.hmSignedAt))}` : "not countersigned"}`,
+      margin,
+      y,
+      { maxWidth: RIGHT - margin },
+    );
+    doc.setTextColor(36, 30, 24);
+    y += 18;
   }
 
   // Section 6 on its own page(s): one column per Individual.
