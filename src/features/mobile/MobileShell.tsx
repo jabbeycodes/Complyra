@@ -672,7 +672,10 @@ export default function MobileShell({
                       setHubStartSection("compliance");
                       setView("hub");
                     }}
-                    onOpenSite={pickSite}
+                    // Founder redesign (2026-12-07): from the Overview a
+                    // house opens its detail page (hero + Individuals with
+                    // indicators). Switching homes stays on "Switch home".
+                    onOpenSite={(id) => nav.openSite(id)}
                   />
                 }
               />

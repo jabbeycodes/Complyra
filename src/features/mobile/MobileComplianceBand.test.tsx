@@ -53,7 +53,7 @@ test("house card: untracked house renders only the empty state — no score anyw
   assert.match(html, /No requirements are tracked for this house yet\./);
   assert.match(
     html,
-    /aria-label="Maple House: no requirements tracked yet\. Switch the mobile view to this home"/,
+    /aria-label="Maple House: no requirements tracked yet\. Open the house page"/,
   );
   assert.ok(!html.includes("100%"), "no 100% score claim");
   assert.ok(!html.includes("% current"), "no percent-current line");
@@ -77,7 +77,7 @@ test("house card: tracked house still renders its score, counts, and label", () 
   assert.match(html, /1 needs attention/);
   assert.match(
     html,
-    /aria-label="Willow House: 67% current, 2 of 3 complete\. Switch the mobile view to this home"/,
+    /aria-label="Willow House: 67% current, 2 of 3 complete\. Open the house page"/,
   );
   // Requirements-only pool: the mini donut keeps the original prefix.
   assert.match(html, /aria-label="Requirement status mix\./);

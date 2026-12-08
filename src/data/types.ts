@@ -75,6 +75,12 @@ export interface Profile {
   platformAdmin?: boolean;
   /** First day with the agency. CPI and PBS are due this many days later. */
   hiredOn?: string | null;
+  /**
+   * The staff member's supervisor (profiles.supervisor_id, set at
+   * employee activation). A program manager's dashboard groups the house
+   * managers they supervise.
+   */
+  supervisorId?: string | null;
   /** Set when the person deleted their account (Apple 5.1.1(v)). */
   deletedAt?: string | null;
 }

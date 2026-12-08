@@ -152,3 +152,621 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ───────────── Role dashboard page (Dashboards v2) ─────────────
+ * Layout: one column on a phone; the page is a size container so the
+ * chart and list grids reflow by the space they actually get (sidebar
+ * open or not), not the viewport. Chart hues reuse the house chart
+ * palette (StatusMixDonut): Clay = overdue or missing, amber = due soon,
+ * Sage = coming up, deep Moss = complete. Every chart also prints its
+ * counts, so no reading depends on colour. */
+.role-dashboard {
+  container: role-dashboard / inline-size;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.role-dashboard > * {
+  min-width: 0;
+}
+.role-dashboard .panel {
+  margin: 0;
+}
+.role-dashboard-lede {
+  margin: 4px 0 0;
+  color: var(--color-muted);
+  font-size: 15px;
+}
+.role-dashboard-scope {
+  margin: 2px 0 0;
+  color: var(--color-text-quiet);
+  font-size: 13px;
+}
+
+.fill-attention { background: var(--color-clay); stroke: var(--color-clay); }
+.fill-dueSoon { background: var(--color-h-c49c60); stroke: var(--color-h-c49c60); }
+.fill-upcoming { background: var(--color-h-6f815c); stroke: var(--color-h-6f815c); }
+.fill-complete { background: var(--color-moss-deep); stroke: var(--color-moss-deep); }
+
+/* Status tags: icon + text, always. */
+.work-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.work-status-overdue,
+.work-status-missing {
+  color: var(--color-status-missing);
+  background: var(--color-status-missing-bg);
+}
+.work-status-dueSoon {
+  color: var(--color-status-due);
+  background: var(--color-status-due-bg);
+}
+.work-status-upcoming {
+  color: var(--color-ink-2);
+  background: var(--color-sheet-soft);
+}
+.work-status-complete {
+  color: var(--color-status-good);
+  background: var(--color-status-good-bg);
+}
+
+/* Shared button reset for every tappable dashboard element. */
+.dash-kpi,
+.dash-chip,
+.dash-row,
+.dash-legend-row,
+.dash-house-pick,
+.dash-column,
+.dash-type-bar,
+.dash-trend-column,
+.dash-manager-house,
+.dash-icon-button {
+  font: inherit;
+  color: var(--color-ink);
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--dur-quick) var(--ease-out), transform var(--dur-press) var(--ease-out);
+}
+:is(.dash-kpi, .dash-chip, .dash-row, .dash-legend-row, .dash-house-pick, .dash-column, .dash-type-bar,
+  .dash-trend-column, .dash-manager-house, .dash-icon-button, .dash-clear):focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  :is(.dash-row, .dash-legend-row, .dash-house-pick, .dash-column, .dash-type-bar, .dash-manager-house,
+    .dash-icon-button):hover {
+    background: var(--color-sheet-soft);
+  }
+  .dash-kpi:hover {
+    border-color: var(--color-rule);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.dash-kpi, .dash-chip, .dash-row):active {
+    transform: scale(0.985);
+  }
+}
+
+/* ── Filters ── */
+.dash-filters {
+  display: grid;
+  gap: 12px;
+  padding: 14px var(--panel-inline, 18px);
+}
+.dash-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.dash-filter-select,
+.dash-filter-search {
+  min-height: var(--tap-min);
+  border-radius: var(--radius-chip);
+  border: 1px solid var(--color-line);
+  background: var(--color-sheet);
+}
+.dash-filter-select select {
+  min-height: calc(var(--tap-min) - 2px);
+  font-size: 14px;
+  color: var(--color-ink);
+}
+.dash-filter-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  flex: 1 1 14rem;
+  color: var(--color-muted);
+}
+.dash-filter-search input {
+  flex: 1;
+  min-width: 0;
+  min-height: calc(var(--tap-min) - 2px);
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  color: var(--color-ink);
+}
+.dash-filter-search input:focus {
+  outline: none;
+}
+.dash-filter-search:focus-within,
+.dash-filter-select:focus-within {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 1px;
+}
+.dash-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dash-chip {
+  min-height: 40px;
+  padding: 6px 14px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet);
+  font-size: 13px;
+  font-weight: 600;
+}
+.dash-chip[aria-pressed="true"] {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+.dash-filter-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dash-filter-foot p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.dash-clear {
+  min-height: var(--tap-min);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.dash-failed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-chip);
+  color: var(--color-status-missing);
+  background: var(--color-status-missing-bg);
+  font-size: 14px;
+}
+
+/* ── KPI tiles ── */
+.dash-kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.dash-kpi {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+  min-height: 96px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-sheet);
+}
+.dash-kpi-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-muted);
+}
+.dash-kpi.tone-attention .dash-kpi-label { color: var(--color-status-missing); }
+.dash-kpi.tone-dueSoon .dash-kpi-label { color: var(--color-status-due); }
+.dash-kpi-value {
+  font-family: var(--font-display);
+  font-size: var(--text-figure);
+  font-weight: var(--display-weight-strong);
+  letter-spacing: var(--tracking-display);
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.dash-kpi small {
+  font-size: 12px;
+  color: var(--color-text-quiet);
+}
+@container role-dashboard (min-width: 640px) {
+  .dash-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+
+/* ── Chart grid ── */
+.dash-chart-grid,
+.dash-list-grid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+@container role-dashboard (min-width: 760px) {
+  .dash-chart-grid,
+  .dash-list-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dash-chart-wide { grid-column: 1 / -1; }
+}
+.dash-chart,
+.dash-list {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 14px;
+}
+.dash-chart > :not(.panel-heading),
+.dash-list > :not(.panel-heading) {
+  margin-inline: var(--panel-inline, 18px);
+}
+.dash-empty {
+  margin: 4px 0 0;
+  color: var(--color-text-quiet);
+  font-size: 14px;
+}
+
+/* Donut */
+.dash-donut {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+.dash-donut-svg {
+  width: 150px;
+  height: 150px;
+  flex: none;
+}
+.dash-donut-track {
+  fill: none;
+  stroke: var(--color-sheet-soft);
+  stroke-width: 16;
+}
+.dash-donut-arc {
+  fill: none;
+  stroke-width: 16;
+}
+.dash-donut-value {
+  font-family: var(--font-display);
+  font-size: 28px;
+  font-weight: 800;
+  fill: var(--color-ink);
+}
+.dash-donut-unit {
+  font-size: 12px;
+  fill: var(--color-text-quiet);
+}
+.dash-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1 1 12rem;
+  display: grid;
+  gap: 2px;
+}
+.dash-legend-row {
+  display: grid;
+  grid-template-columns: 12px 16px 1fr auto 3.2em;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--tap-min);
+  padding: 4px 8px;
+  border-radius: var(--radius-chip);
+  font-size: 14px;
+}
+.dash-legend-row strong { font-variant-numeric: tabular-nums; }
+.dash-legend-row small {
+  color: var(--color-text-quiet);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.dash-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+}
+
+/* Due timeline columns */
+.dash-columns-chart,
+.dash-trend-columns {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.dash-column {
+  display: grid;
+  grid-template-rows: auto 120px auto;
+  justify-items: center;
+  gap: 4px;
+  width: 100%;
+  min-height: var(--tap-min);
+  padding: 6px 2px;
+  border-radius: var(--radius-chip);
+}
+.dash-column-value {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.dash-column-track {
+  position: relative;
+  width: min(36px, 80%);
+  height: 100%;
+  border-radius: 8px 8px 4px 4px;
+  background: var(--color-sheet-soft);
+  overflow: hidden;
+}
+.dash-column-fill {
+  position: absolute;
+  inset: auto 0 0 0;
+  border-radius: 8px 8px 4px 4px;
+}
+.dash-column-label {
+  font-size: 12px;
+  color: var(--color-muted);
+  text-align: center;
+  line-height: 1.25;
+}
+
+/* Stacked bars (houses compared, manager houses) */
+.dash-house-bars {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.dash-house-bar,
+.dash-manager-houses li {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+.dash-house-pick,
+.dash-manager-house {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  min-height: var(--tap-min);
+  padding: 6px 8px;
+  border-radius: var(--radius-chip);
+}
+.dash-house-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 14px;
+}
+.dash-house-counts,
+.dash-manager-house small {
+  font-size: 12px;
+  color: var(--color-text-quiet);
+}
+.dash-stack {
+  display: flex;
+  gap: 2px;
+  height: 12px;
+}
+.dash-stack-seg {
+  min-width: 4px;
+  border-radius: 4px;
+}
+.dash-stack-rest {
+  border-radius: 4px;
+  background: var(--color-sheet-soft);
+}
+.dash-icon-button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--tap-min);
+  min-height: var(--tap-min);
+  border-radius: var(--radius-chip);
+  color: var(--color-link);
+}
+
+/* Ranked type bars */
+.dash-type-bars {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.dash-type-bar {
+  display: grid;
+  grid-template-columns: minmax(7rem, 11rem) 1fr 2.5em;
+  grid-template-areas: "label track count" "label foot foot";
+  align-items: center;
+  column-gap: 10px;
+  width: 100%;
+  min-height: var(--tap-min);
+  padding: 4px 8px;
+  border-radius: var(--radius-chip);
+}
+.dash-type-label { grid-area: label; font-size: 14px; font-weight: 600; }
+.dash-type-track {
+  grid-area: track;
+  height: 12px;
+  border-radius: 4px;
+  background: var(--color-sheet-soft);
+  overflow: hidden;
+}
+.dash-type-fill {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--color-accent);
+}
+.dash-type-bar strong { grid-area: count; text-align: right; font-variant-numeric: tabular-nums; }
+.dash-type-bar small { grid-area: foot; font-size: 12px; color: var(--color-text-quiet); }
+
+/* Completion trend */
+.dash-trend { display: grid; gap: 6px; }
+.dash-trend-columns { align-items: end; height: 120px; }
+.dash-trend-columns li { height: 100%; }
+.dash-trend-column {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-height: var(--tap-min);
+  padding: 0 2px;
+  border-radius: var(--radius-chip);
+}
+.dash-trend-fill {
+  display: block;
+  width: min(28px, 80%);
+  min-height: 2px;
+  border-radius: 6px 6px 2px 2px;
+}
+.dash-trend-axis {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-text-quiet);
+}
+
+/* ── Named lists ── */
+.dash-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.dash-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: var(--tap-min);
+  padding: 8px;
+  border-radius: var(--radius-chip);
+}
+.dash-row > svg { flex: none; color: var(--color-text-quiet); }
+.dash-row-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+.dash-row-main strong { font-size: 15px; }
+.dash-row-title { font-size: 14px; color: var(--color-ink-2); }
+.dash-row-main small { font-size: 12px; color: var(--color-text-quiet); }
+.dash-row-detail { overflow-wrap: anywhere; }
+.dash-person {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.dash-person > .dash-row { flex: 1; min-width: 0; }
+/* Name + place keep a readable column; the status chips wrap under them
+   instead of squeezing the name to one word per line. */
+.dash-person > .dash-row { flex-wrap: wrap; }
+.dash-person .dash-row-main { flex: 1 1 14rem; min-width: min(14rem, 100%); }
+.dash-person-counts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.dash-person-focus {
+  flex: none;
+  min-height: var(--tap-min);
+  padding: 0 8px;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-link);
+}
+.dash-show-all {
+  gap: 6px;
+  min-height: var(--tap-min);
+  margin-top: 4px;
+  font-weight: 600;
+  color: var(--color-link);
+}
+@container role-dashboard (max-width: 520px) {
+  .dash-person { flex-wrap: wrap; }
+  .dash-person-counts { justify-content: flex-start; }
+  .dash-row { flex-wrap: wrap; }
+  .dash-row .work-status { order: 3; }
+}
+
+/* ── House managers and their houses ── */
+.dash-managers { padding-bottom: 14px; }
+.dash-manager-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--panel-inline, 18px);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+  gap: 12px;
+}
+.dash-manager-card {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  padding: 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-sheet);
+}
+.dash-manager-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dash-manager-head .text-button {
+  min-height: var(--tap-min);
+  padding: 0 8px;
+  font-weight: 600;
+  color: var(--color-link);
+}
+.dash-manager-name {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+.dash-manager-name strong {
+  font-family: var(--font-display);
+  font-size: 16px;
+}
+.dash-manager-name small { font-size: 12px; color: var(--color-text-quiet); }
+.dash-manager-houses {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}

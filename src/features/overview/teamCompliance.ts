@@ -23,6 +23,7 @@ import {
   type TeamComplianceSummary,
   type TeamReadinessCounts,
 } from "../personalCompliance/personalCompliance";
+import type { StaffReadiness } from "../../data/staffReadiness";
 import {
   ReadinessDepsContext,
   readStaffReadiness,
@@ -56,7 +57,13 @@ export function useTeamComplianceBySiteState(
   session: SessionUser | null,
   staff: TeamStaffEntry[],
   sites: { id: string; name: string }[],
-): { bySite: Map<string, TeamHouseReadiness>; loaded: boolean; failed: boolean } {
+): {
+  bySite: Map<string, TeamHouseReadiness>;
+  /** Each in-scope staff member's verdict (named dashboard lists). */
+  byStaff: Map<string, StaffReadiness>;
+  loaded: boolean;
+  failed: boolean;
+} {
   const data = useContext(DataContext);
   const provided = useContext(ReadinessDepsContext);
   const api =
@@ -78,6 +85,7 @@ export function useTeamComplianceBySiteState(
   );
   const revision = useReadinessRevision();
   const [bySite, setBySite] = useState<Map<string, TeamHouseReadiness>>(new Map());
+  const [byStaff, setByStaff] = useState<Map<string, StaffReadiness>>(new Map());
   const [settledKey, setSettledKey] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -90,6 +98,7 @@ export function useTeamComplianceBySiteState(
   useEffect(() => {
     if (!store || !session || sites.length === 0) {
       setBySite(new Map());
+      setByStaff(new Map());
       setFailed(false);
       setSettledKey(inputKey);
       return;
@@ -120,6 +129,7 @@ export function useTeamComplianceBySiteState(
         }
         if (!cancelled) {
           setBySite(next);
+          setByStaff(verdicts);
           setFailed(false);
           setSettledKey(inputKey);
         }
@@ -128,6 +138,7 @@ export function useTeamComplianceBySiteState(
         // leaves it off rather than failing the Overview.
         if (!cancelled) {
           setBySite(new Map());
+          setByStaff(new Map());
           setFailed(true);
           setSettledKey(inputKey);
         }
@@ -139,5 +150,5 @@ export function useTeamComplianceBySiteState(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store, api, siteIdsKey, staffKey, revision]);
 
-  return { bySite, loaded: settledKey === inputKey, failed };
+  return { bySite, byStaff, loaded: settledKey === inputKey, failed };
 }

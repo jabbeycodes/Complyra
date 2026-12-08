@@ -248,7 +248,7 @@ export function MobileComplianceBandHouse({
         type="button"
         className="msh-band-house"
         onClick={() => onOpen(row.siteId)}
-        aria-label={`${row.siteName}: compliance score is not final yet — consent records are still loading. Switch the mobile view to this home`}
+        aria-label={`${row.siteName}: compliance score is not final yet — consent records are still loading. Open the house page`}
       >
         <span className="msh-band-house-name">{row.siteName}</span>
         <span className="msh-band-house-empty">
@@ -266,8 +266,8 @@ export function MobileComplianceBandHouse({
       onClick={() => onOpen(row.siteId)}
       aria-label={
         hasDonut
-          ? `${row.siteName}: ${row.score}% current, ${row.done} of ${row.total} complete. Switch the mobile view to this home`
-          : `${row.siteName}: no requirements tracked yet. Switch the mobile view to this home`
+          ? `${row.siteName}: ${row.score}% current, ${row.done} of ${row.total} complete. Open the house page`
+          : `${row.siteName}: no requirements tracked yet. Open the house page`
       }
     >
       <span className="msh-band-house-name">{row.siteName}</span>
