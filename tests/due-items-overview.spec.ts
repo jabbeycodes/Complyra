@@ -107,7 +107,9 @@ test("Site Overview shows the latest in-progress QA review with its decided coun
   await newReview.getByLabel("Year").fill("2027");
   await page.getByRole("button", { name: "Start review", exact: true }).click();
   await page.getByRole("button", { name: /Home environment/ }).click();
-  const yes = page.locator(".qa-item:not(.qa-item--locked)").first().getByRole("button", { name: "Yes", exact: true });
+  // #434: the QA answers read Available / Not available / Not applicable
+  // (stored yes / no / na); exact keeps "Available" off "Not available".
+  const yes = page.locator(".qa-item:not(.qa-item--locked)").first().getByRole("button", { name: "Available", exact: true });
   await yes.click();
   await expect(yes).toHaveAttribute("aria-pressed", "true");
 
