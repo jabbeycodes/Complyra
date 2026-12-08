@@ -1,4 +1,4 @@
-import { requirementPopulation } from "../overview/requirementPopulation";
+import { housePool } from "../overview/houseCompliance";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import SiteTrainingReadiness from "../training/SiteTrainingReadiness";
@@ -26,7 +26,6 @@ import { can, pageVisible } from "../../data/status";
 import { canAccessSite, individualsAtSite } from "../../data/dashboard";
 import { canEnterShiftNotes } from "../../data/permissions";
 import { shiftClockFromFacts, shiftScheduleSummary, type SiteDueItem, type SiteDueItemsResult } from "../../data/dueItems";
-import { metrics } from "../../domain";
 import { QA_SECTIONS, type QaAudit } from "../../data/qaAudit";
 import {
   SERVICE_TYPE_LABELS,
@@ -468,16 +467,17 @@ export default function SiteDetailPage({
   const heroQaStatus = openQa
     ? openQa.status === "in_progress" ? qaProgress || "In progress" : "Draft"
     : latestQaPct ?? (qaError ? "Unavailable" : qaReviews ? "None" : "Loading…");
-  const siteRequirements = [
-    ...(workspace.requirements ?? []).filter((r) => r.site === siteName),
-    ...(consentScore.kind === "ready"
-      ? consentScore.items.filter((r) => r.site === siteName)
-      : []),
-  ];
-  const siteReqMetrics = metrics(siteRequirements);
-  const consentUnknown = consentScore.kind === "unknown";
+  // T43: the hero sits above every tab, so it is the house's one score on
+  // this page. It reads the shared house pool (housePool) — the same one
+  // the Overview house donuts and site cards read — so the number and its
+  // basis match theirs. While consents load, it shows a loading state.
+  const { items: siteRequirements, population: sitePopulation } = housePool(
+    siteName,
+    workspace.requirements ?? [],
+    consentScore,
+  );
+  const consentUnknown = !sitePopulation.final;
   const siteConsentTallies = consentTalliesFromItems(siteRequirements);
-  const sitePopulation = requirementPopulation(siteRequirements, true, consentUnknown);
   // Hero insight indicators (founder redesign, 2026-12-07): one chip per
   // Individual — overdue / due soon / on track — read from the SAME pool
   // the house score reads (requirements + scored consents) plus the
@@ -622,9 +622,7 @@ export default function SiteDetailPage({
                   ? "Unavailable"
                   : loadingDue
                     ? "Loading"
-                : consentUnknown
-                  ? "Checking consents"
-                  : sitePopulation.status
+                : sitePopulation.status
             }
           />
         </div>
@@ -633,34 +631,30 @@ export default function SiteDetailPage({
           <StatusMixDonut
             items={siteRequirements}
             includesConsents={sitePopulation.includesConsents}
+            pending={sitePopulation.final ? undefined : sitePopulation.status}
           />
           <div className="site-hero-scores site-hero-kpis" aria-label={`${site.name} status`}>
-            <div className="site-hero-score">
+            <div className="site-hero-score" aria-busy={sitePopulation.load === "loading"}>
               <strong>
-                {consentUnknown ? (
-                  "—"
-                ) : siteReqMetrics.total ? (
+                {sitePopulation.assessed ? (
                   <>
-                    {siteReqMetrics.score}
+                    {sitePopulation.score}
                     <small>%</small>
                   </>
                 ) : (
                   sitePopulation.scoreText
                 )}
               </strong>
-              <span>{sitePopulation.includesConsents ? "Requirements and consents" : "Requirement register only"}</span>
+              <span>{sitePopulation.final ? sitePopulation.scopeName : "Compliance score"}</span>
               <div className="progress-track" aria-hidden="true">
                 <span
                   style={{
-                    width: `${consentUnknown || !siteReqMetrics.total ? 0 : siteReqMetrics.score}%`,
+                    width: `${sitePopulation.assessed ? sitePopulation.score : 0}%`,
                   }}
                 />
               </div>
-              {consentUnknown && (
-                <p className="stack-help">
-                  Consent records are still loading — this score does not
-                  include consents yet.
-                </p>
+              {sitePopulation.basis && (
+                <p className="stack-help">{sitePopulation.basis}</p>
               )}
             </div>
             <div className="site-hero-stat">
@@ -680,7 +674,7 @@ export default function SiteDetailPage({
               <span>Staff</span>
             </div>
             <div className="site-hero-stat">
-              <strong>{openRequirements.length}</strong>
+              <strong>{consentUnknown ? sitePopulation.scoreText : openRequirements.length}</strong>
               <span>Open</span>
             </div>
             <div className="site-hero-stat">

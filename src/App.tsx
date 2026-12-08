@@ -809,7 +809,10 @@ function WorkspaceApp() {
         }
       : consentRegisterState.kind === "excluded"
         ? { kind: "excluded" }
-        : { kind: "unknown" };
+        : {
+            kind: "unknown",
+            reason: consentRegisterState.kind === "error" ? "error" : "loading",
+          };
   const individuals = workspace.individuals.filter((person) =>
     sites.some((row) => row.name === person.site),
   );
@@ -1867,10 +1870,9 @@ function WorkspaceApp() {
                             )}
                             <div className="person-card-bottom">
                               <span>
-                                {pm.total}{" "}
-                                {personConsent.total > 0
-                                  ? "tracked items"
-                                  : "requirements"}
+                                {consentUnknown
+                                  ? "Counts pending"
+                                  : `${pm.total} ${personConsent.total > 0 ? "tracked items" : "requirements"}`}
                               </span>
                               {consentUnknown ? (
                                 <span>
@@ -1976,6 +1978,7 @@ function WorkspaceApp() {
                     sites={sites}
                     individuals={individuals}
                     requirements={data.requirements}
+                    consentScore={consentScore}
                     siteReviews={workspace.siteReviews}
                     siteFilter={site}
                     onSiteFilter={setSite}

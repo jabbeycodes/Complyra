@@ -1,4 +1,3 @@
-import { requirementPopulation } from "./requirementPopulation";
 /**
  * HouseComplianceDonuts — the first content on the manager Overview
  * (founder directive, 2026-10-28: "Manager overview should have the donut
@@ -106,20 +105,22 @@ export default function HouseComplianceDonuts({
                 >
                   {name}
                 </button>
-                {row && !row.consentUnknown && row.total + row.review > 0 && (
-                  <Badge status={requirementPopulation(row.items).status} />
+                {row && row.population.assessed && (
+                  <Badge status={row.population.status} />
                 )}
               </div>
-              {row && (row.consentUnknown ? (
-                <p className="house-compliance-empty">
-                  Consent records are still loading — this house's score is
-                  not final yet.
+              {row && (!row.population.final ? (
+                <p className="house-compliance-empty" role="status" aria-busy={row.population.load === "loading"}>
+                  {row.population.load === "error"
+                    ? "Consent records could not load, so this house's score cannot be shown. Reload the page to try again."
+                    : "Loading this house's score — it appears once requirements and consents are both in."}
                 </p>
-              ) : row.total + row.review > 0 ? (
+              ) : row.population.assessed ? (
                 <>
                   <p className="house-compliance-score">
                     <strong>{row.score}%</strong> current · {row.done} of{" "}
-                    {row.total} complete
+                    {row.total} {row.population.itemNoun} complete
+                    {row.review > 0 ? ` · ${row.review} awaiting review` : ""}
                     {row.overdue > 0
                       ? ` · ${row.overdue} need${row.overdue === 1 ? "s" : ""} attention`
                       : " · nothing overdue"}
@@ -127,7 +128,7 @@ export default function HouseComplianceDonuts({
                   </p>
                   <StatusMixDonut
                     items={row.items}
-                    includesConsents={requirementPopulation(row.items).includesConsents}
+                    includesConsents={row.population.includesConsents}
                   />
                   {row.consentTotal > 0 && (
                     <p className="house-compliance-team">
