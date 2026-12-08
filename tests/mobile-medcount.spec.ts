@@ -14,6 +14,10 @@ const shot = (name: string) => `${SHOT_DIR}/${name}`;
 async function signIn(page: Page, username: string) {
   await page.clock.setFixedTime(new Date("2026-09-12T13:30:00.000Z"));
   await page.goto("/");
+  await fillSignIn(page, username);
+}
+
+async function fillSignIn(page: Page, username: string) {
   await page.getByLabel("Provider code").fill("EVERGREEN-MO");
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
@@ -68,9 +72,19 @@ test("no Med Count tile; a refill count becomes the baseline and Given doses bur
   await page.screenshot({ path: shot("mar-countdown.png"), fullPage: true });
 
   // Move to the next Central day: the countdown still reads the full
-  // baseline (nothing recorded since the count).
+  // baseline (nothing recorded since the count). A day without activity
+  // is far past the 15-minute automatic logoff (InactivityGuard, which
+  // ticks every second), so the old session is signed out \u2014 wait for
+  // that rather than racing the tick with a click, then sign in again
+  // the way the next shift would. The MAR opens on the new Central day.
   await page.clock.setFixedTime(new Date("2026-09-13T13:30:00.000Z"));
-  await page.getByRole("button", { name: /^Tomorrow \u00b7/ }).click();
+  await expect(page.getByLabel("Username")).toBeVisible({ timeout: 10_000 });
+  await fillSignIn(page, "sarah.mitchell");
+  await toShellHome(page, "Cedar House");
+  await toPersonMar(page, "Ellis Hart");
+  await expect(
+    page.getByRole("button", { name: /^Today \u00b7 Sun, Sep 13/ }),
+  ).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: /8:00 AM/ }).click();
   await expect(
     page.getByRole("button", { name: /28 pills left/ }),

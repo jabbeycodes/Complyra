@@ -304,6 +304,10 @@ create index if not exists isp_program_acknowledgements_program_idx
 
 alter table public.isp_program_acknowledgements enable row level security;
 alter table public.isp_program_acknowledgements force row level security;
+-- Fail-closed family-viewer guard (20261206220000_family_viewer_access):
+-- every RLS table refuses viewer accounts; pgTAP family_viewer_access.sql
+-- asserts it on every table.
+select private.apply_viewer_guard('public.isp_program_acknowledgements');
 
 drop policy if exists isp_program_acknowledgements_select on public.isp_program_acknowledgements;
 create policy isp_program_acknowledgements_select on public.isp_program_acknowledgements
