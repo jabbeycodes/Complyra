@@ -58,6 +58,7 @@ import {
   ServerCog,
   Smartphone,
   Trophy,
+  ChartColumn,
 } from "lucide-react";
 import Dashboard from "./Dashboard";
 import MobileShell, { type ShellView } from "./features/mobile/MobileShell";
@@ -150,6 +151,7 @@ import StaffCompliancePage from "./features/training/StaffCompliancePage";
 // LIFEPATH-P3-IMPORT (delegation forms)
 import DelegationsPage from "./features/delegations/DelegationsPage";
 const QaAuditsPage = lazy(() => import("./features/qa/QaAuditsPage"));
+const RoleDashboardPage = lazy(() => import("./features/dashboards/RoleDashboardPage"));
 // LIFEPATH-P4-IMPORT (certificates)
 import { Award } from "lucide-react";
 import CertificateManager from "./features/certificates/CertificateManager";
@@ -350,6 +352,9 @@ function WorkspaceApp() {
   // "Med count & supply" row opens the chart AT the medication board).
   const [chartSection, setChartSection] = useState<string | null>(null);
   const [detailSiteId, setDetailSiteId] = useState<string | null>(null);
+  // Where a house's Back button returns: the Overview or Dashboard when
+  // the house was entered from there, otherwise Sites & programs.
+  const [siteReturnPage, setSiteReturnPage] = useState<string | null>(null);
   // NAV-AUDIT: a chart/site address waiting for the workspace to load.
   const [pendingRoute, setPendingRoute] = useState<Route | null>(null);
   // Where a chart's Back button returns: the page (and site) it was opened from.
@@ -1037,7 +1042,7 @@ function WorkspaceApp() {
     const back = chartReturn;
     setChartReturn(null);
     if (back?.page === "Site detail" && back.siteId) {
-      openSiteDetail(back.siteId);
+      openSiteDetail(back.siteId, siteReturnPage);
       return;
     }
     navigate(back && pageVisible(session!, back.page) ? back.page : "Individuals");
@@ -1052,7 +1057,8 @@ function WorkspaceApp() {
     const next = siteFilterForCreatedRecord(site, siteName);
     if (next !== site) setSite(next);
   }
-  function openSiteDetail(siteId: string) {
+  function openSiteDetail(siteId: string, from: string | null = null) {
+    setSiteReturnPage(from);
     setPerson(null);
     setChartSection(null);
     setDetailSiteId(siteId);
@@ -1218,6 +1224,8 @@ function WorkspaceApp() {
       title: "Programs",
       items: [
         ["Overview", LayoutDashboard],
+        // Role dashboards (2026-12-07): a separate page beside the Overview.
+        ["Dashboard", ChartColumn],
         ["Scheduling", CalendarClock],
         ["Individuals", Users],
         ["Appointments", CalendarDays],
@@ -1625,6 +1633,7 @@ function WorkspaceApp() {
               onNavigate={navigate}
               onRequirement={selectRequirement}
               onOpenPerson={openPersonChart}
+              onOpenHouse={(siteId) => openSiteDetail(siteId, "Overview")}
               onCopilot={() => setModal("copilot")}
               onActivity={
                 pageVisible(session, "Activity log")
@@ -1922,10 +1931,38 @@ function WorkspaceApp() {
                   onOpenExtraction={handleDocumentUploaded}
                 />
               )}
+              {page === "Dashboard" && (
+                <RoleDashboardPage
+                  sites={sites}
+                  requirements={visibleRequirements}
+                  consentScore={consentScore}
+                  onNavigate={(next, nextStatus) => navigate(next, nextStatus)}
+                  onOpenHouse={(siteId) => openSiteDetail(siteId, "Dashboard")}
+                  onOpenPerson={(name, section) => openPersonChart(name, section)}
+                  onOpenRequirement={(id) => {
+                    const row = visibleRequirements.find((r) => r.id === id);
+                    if (row) selectRequirement(row);
+                    else navigate("Requirements");
+                  }}
+                  onOpenStaff={(name) => {
+                    // The Staff list, narrowed to this person: their
+                    // readiness, open requirements and certificates.
+                    navigate("Staff");
+                    setQuery(name);
+                  }}
+                />
+              )}
               {page === "Site detail" && detailSiteId && (
                 <SiteDetailPage
                   siteId={detailSiteId}
-                  onBack={() => navigate("Sites & programs")}
+                  backLabel={siteReturnPage ? `Back to ${siteReturnPage}` : undefined}
+                  onBack={() =>
+                    navigate(
+                      siteReturnPage && pageVisible(session, siteReturnPage)
+                        ? siteReturnPage
+                        : "Sites & programs",
+                    )
+                  }
                   onOpenIndividual={(name) => openPersonChart(name)}
                   onOpenPage={(next) => navigate(next)}
                   onOpenReports={(siteId) => {

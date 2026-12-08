@@ -50,6 +50,7 @@ import PersonalComplianceOverviewCard, {
   PersonalComplianceStrip,
 } from "./features/personalCompliance/PersonalComplianceCard";
 import GerDashboardSections from "./features/ger/GerDashboardSections";
+import HouseRoster, { rosterInsights } from "./features/dashboards/HouseRoster";
 import "./features/overview/dashboard.css";
 
 interface SiteCard {
@@ -110,6 +111,8 @@ interface Props {
   onNavigate: (page: string, status?: string) => void;
   onRequirement: (r: Requirement) => void;
   onOpenPerson: (name: string) => void;
+  /** Open a house's detail page (the "Your houses" cards). */
+  onOpenHouse?: (siteId: string) => void;
   onCopilot: () => void;
   /**
    * Opens the full Activity log page. Optional: App passes it only when the
@@ -143,6 +146,7 @@ export default function Dashboard({
   onNavigate,
   onRequirement,
   onOpenPerson,
+  onOpenHouse,
   onCopilot,
   onActivity,
 }: Props) {
@@ -159,7 +163,8 @@ export default function Dashboard({
   // pool with no assessed records, is reported as such — never as a
   // passing score. (The API `scorecard` prop is still accepted for
   // compatibility but no longer drives this scoped Overview.)
-  const { session } = useData();
+  const consentUnknown = consentScore.kind === "unknown";
+  const { session, workspace } = useData();
   const canReadRequirements = Boolean(session && hasPermission(session, "individuals.view"));
   const scopedConsentItems =
     consentScore.kind === "ready"
@@ -173,6 +178,8 @@ export default function Dashboard({
   const figure = (n: number) => (agency.final ? n : agency.scoreText);
   const focusedSites = site === "All sites" ? sites : sites.filter(row => row.name === site);
   const risks = items.filter((r) => ["Overdue", "Expired"].includes(r.status));
+  const focusedSiteNames = new Set(focusedSites.map((row) => row.name));
+  const rosterPeople = (workspace?.individuals ?? []).filter((p) => focusedSiteNames.has(p.site));
 
   function openPersonal(item: PersonalWorkItem) {
     if (item.requirementId) {
@@ -249,6 +256,28 @@ export default function Dashboard({
         onSite={onSite}
         consentScore={consentScore}
       />
+      {/* Your houses (founder redesign, 2026-12-07): the Overview is the
+          home again — role dashboards moved to their own Dashboard page.
+          Each house opens its detail page; each Individual carries an
+          overdue / due soon / on track chip from the house-score pool. */}
+      {canReadRequirements && onOpenHouse && (
+        <HouseRoster
+          sites={focusedSites}
+          people={rosterPeople}
+          insights={rosterInsights({
+            people: rosterPeople,
+            sites: focusedSites,
+            requirements: [
+              ...allItems,
+              ...(consentScore.kind === "ready" ? consentScore.items : []),
+            ],
+            planStacks: workspace?.planStacks ?? [],
+            loading: consentUnknown,
+          })}
+          onOpenHouse={onOpenHouse}
+          onOpenPerson={onOpenPerson}
+        />
+      )}
       {agency.overdue > 0 && (
       <div className="readiness-banner">
         <div className="readiness-symbol">

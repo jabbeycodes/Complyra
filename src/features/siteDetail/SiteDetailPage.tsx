@@ -82,11 +82,19 @@ import GerTab from "../ger/GerTab";
 import SiteQaReview from "../qa/SiteQaReview";
 import SiteCoverageBoard from "../coverage/SiteCoverageBoard";
 import SiteMonthlyChecks from "../SiteMonthlyChecks";
+import InsightChip from "../dashboards/InsightChip";
+import {
+  individualWorkItems,
+  itemsBySubject,
+  personInsight,
+} from "../dashboards/workItems";
 import "./siteDetail.css";
 
 interface SiteDetailPageProps {
   siteId: string;
   onBack: () => void;
+  /** Back button text; defaults to "Back to sites". */
+  backLabel?: string;
   onOpenIndividual: (name: string) => void;
   /** Open the matching full page so site tabs stay a summary, not a gutted copy. */
   onOpenPage?: (page: string) => void;
@@ -166,6 +174,7 @@ interface TrainingRow {
 export default function SiteDetailPage({
   siteId,
   onBack,
+  backLabel = "Back to sites",
   onOpenIndividual,
   onOpenPage,
   onOpenReports,
@@ -429,7 +438,7 @@ export default function SiteDetailPage({
     return (
       <div>
         <button type="button" className="button" onClick={onBack}>
-          <ArrowLeft size={16} /> Back to sites
+          <ArrowLeft size={16} /> {backLabel}
         </button>
         <Empty
           title="Site not available"
@@ -469,6 +478,31 @@ export default function SiteDetailPage({
   );
   const consentUnknown = !sitePopulation.final;
   const siteConsentTallies = consentTalliesFromItems(siteRequirements);
+  // Hero insight indicators (founder redesign, 2026-12-07): one chip per
+  // Individual — overdue / due soon / on track — read from the SAME pool
+  // the house score reads (requirements + scored consents) plus the
+  // chart's clinical renewals, open appointments and delegations. While
+  // consents are still loading the chips say "Checking", never a verdict.
+  const heroWork = consentUnknown
+    ? null
+    : itemsBySubject(
+        individualWorkItems({
+          people: siteIndividuals,
+          sites: [site],
+          requirements: siteRequirements,
+          planStacks: workspace.planStacks,
+          today: todayIso(),
+        }),
+      );
+  const heroInsights = heroWork
+    ? new Map(siteIndividuals.map((p) => [p.id, personInsight(heroWork.get(p.id) ?? [])] as const))
+    : null;
+  const heroTally = heroInsights
+    ? [...heroInsights.values()].reduce(
+        (t, i) => ({ ...t, [i.tone]: t[i.tone] + 1 }),
+        { overdue: 0, dueSoon: 0, onTrack: 0 },
+      )
+    : null;
   // The same monthly site-review status the Overview site card summarizes as
   // "Review in place / Review open", carried here inside the home itself.
   const reviewInPlace = site
@@ -548,7 +582,7 @@ export default function SiteDetailPage({
     return (
       <div className="site-detail">
         <button type="button" className="text-button site-back" onClick={onBack}>
-          <ArrowLeft size={16} /> Back to sites
+          <ArrowLeft size={16} /> {backLabel}
         </button>
         <p>That site is not in this workspace.</p>
       </div>
@@ -558,7 +592,7 @@ export default function SiteDetailPage({
   return (
     <div className="site-detail">
       <button type="button" className="text-button site-back" onClick={onBack}>
-        <ArrowLeft size={16} /> Back to sites
+        <ArrowLeft size={16} /> {backLabel}
       </button>
 
       <header className="panel site-hero">
@@ -659,21 +693,41 @@ export default function SiteDetailPage({
             )}
           </div>
         </div>
+        {siteIndividuals.length > 0 && (
+          <p className="site-hero-people-summary" aria-live="polite">
+            {heroTally
+              ? `${heroTally.overdue} overdue · ${heroTally.dueSoon} due soon · ${heroTally.onTrack} on track`
+              : "Checking each Individual's items…"}
+          </p>
+        )}
         <div className="site-hero-people" aria-label="Individuals in this house">
           {siteIndividuals.length === 0 ? (
             <p className="site-hero-empty">No one is placed at this home yet.</p>
           ) : (
-            siteIndividuals.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                className="site-hero-person"
-                onClick={() => onOpenIndividual(p.name)}
-              >
-                <Avatar name={p.name} color={p.color} src={p.photoUrl} />
-                <span>{p.name.split(" ")[0]}</span>
-              </button>
-            ))
+            siteIndividuals.map((p) => {
+              const insight = heroInsights?.get(p.id) ?? null;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  className="site-hero-person"
+                  onClick={() => onOpenIndividual(p.name)}
+                  aria-label={`${p.name}: ${
+                    insight
+                      ? insight.tone === "overdue"
+                        ? `${insight.overdue} overdue`
+                        : insight.tone === "dueSoon"
+                          ? `${insight.dueSoon} due soon`
+                          : "on track"
+                      : "checking"
+                  }. Open chart`}
+                >
+                  <Avatar name={p.name} color={p.color} src={p.photoUrl} />
+                  <span>{p.name.split(" ")[0]}</span>
+                  <InsightChip insight={insight} />
+                </button>
+              );
+            })
           )}
         </div>
       </header>

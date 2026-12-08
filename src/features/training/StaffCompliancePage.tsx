@@ -56,7 +56,8 @@ import { formatHours, individualResources } from "./inHomeTemplate";
 import { routeHash } from "../../navigation/routes";
 import AssignTrainingModal from "./AssignTrainingModal";
 import InHomeSheetPanel from "./InHomeSheetPanel";
-import { summarizeSheets } from "./inHomeSheet";
+import { chartChecklistProgress, summarizeSheets } from "./inHomeSheet";
+import ChartChecklistList from "./ChartChecklistList";
 import { DEFAULT_TRAINING_HOUR_RULES } from "./gate";
 import type {
   AdoptedSignature,
@@ -553,6 +554,9 @@ function ProfilePanel({
     centralTodayIso(),
   );
   const rules = profile.hourRules ?? DEFAULT_TRAINING_HOUR_RULES;
+  const chartChecklists = profile.chartChecklists ?? [];
+  const chartItems = chartChecklistProgress(chartChecklists);
+  const chartSigned = chartChecklists.some((row) => row.staffSignedAt || row.hmSignedAt);
   const [showCertificates, setShowCertificates] = useState(false);
   const sessionAgencyName = session?.agencyName ?? "Agency";
   const sections = [1, 2, 3, 4, 5, 6].map((section) => ({
@@ -720,6 +724,16 @@ function ProfilePanel({
             {profile.counts.overdue} overdue · {profile.counts.waived} N/A
           </dd>
         </div>
+        {chartChecklists.length > 0 && (
+          <div>
+            <dt>Chart checklist items</dt>
+            <dd>
+              {chartItems.done} / {chartItems.total} checked ·{" "}
+              {chartChecklists.filter((row) => row.staffSignedAt && row.hmSignedAt).length} of{" "}
+              {chartChecklists.length} fully signed
+            </dd>
+          </div>
+        )}
       </dl>
       <p className="muted">
         Sites: {profile.siteNames.join(", ") || "—"}
@@ -970,9 +984,15 @@ function ProfilePanel({
         documentId={`training-checklist:${profile.userId}`}
         generatedAt={new Date().toISOString()}
       />
+      <ChartChecklistList
+        checklists={chartChecklists}
+        heading="Signed on Individuals' charts"
+      />
       {profile.countersignatures.length === 0 && (
         <>
-          <p className="muted">No signatures yet for this staff member.</p>
+          {!chartSigned && (
+            <p className="muted">No signatures yet for this staff member.</p>
+          )}
           {canInitialOwn && firstSiteId && (
             <TrainingSignField
               profile={profile}

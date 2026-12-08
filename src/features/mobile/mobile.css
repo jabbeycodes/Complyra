@@ -2471,3 +2471,8 @@ button.msh-site-chip:active,
 }
 
 
+
+/* Role dashboard entry on the phone home (2026-12-07). */
+.msh-dashboard-entry {
+  margin: 12px 0;
+}

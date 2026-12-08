@@ -4,7 +4,7 @@
  * link, and can change the relationship or end access. Every action is
  * audit-stamped by the server; the server also re-checks who may do it.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Copy, KeyRound, UserPlus } from "lucide-react";
 import { formatDateLong } from "../../components";
 import { useData } from "../../data/DataProvider";
@@ -23,35 +23,73 @@ import "./family.css";
 
 const EMPTY = { personName: "", relationshipKind: "legal_guardian" as RelationshipKind, username: "" };
 
+type CopyState = "idle" | "copied" | "failed";
+
+/**
+ * The one-time link, shown once. F8 run 2: the link used to sit in a
+ * one-line input that cut it off at the field's edge, so a link read off
+ * the screen lost the end of its token. It is now shown whole (wrapping),
+ * and Copy says plainly whether it worked — never a silent no-op.
+ */
 function LinkPanel({ link, personName, onDone }: { link: FamilyAccessLink; personName: string; onDone: () => void }) {
   const url = familyActivationUrl(link.token);
-  const [copied, setCopied] = useState(false);
+  const [copy, setCopy] = useState<CopyState>("idle");
+  const panelRef = useRef<HTMLDivElement>(null);
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
+
+  // A new link appears where the person is looking, not off-screen.
+  useEffect(() => {
+    setCopy("idle");
+    panelRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [url]);
+
+  async function copyLink() {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("no clipboard");
+      await navigator.clipboard.writeText(url);
+      setCopy("copied");
+    } catch {
+      // Blocked clipboard: select the whole link so the person copies it themself.
+      fieldRef.current?.focus();
+      fieldRef.current?.select();
+      setCopy("failed");
+    }
+  }
+
   return (
-    <div className="family-link-panel" role="status">
+    <div className="family-link-panel" role="status" ref={panelRef} data-testid="family-link-panel">
       <p>
         <strong>Give this link to {personName}.</strong> It works once and expires in 7 days. It is
         shown only now — if it is lost, make a new link.
       </p>
       <label>
         One-time link
-        <input readOnly value={url} onFocus={(event) => event.currentTarget.select()} />
+        <textarea
+          ref={fieldRef}
+          className="family-link-url"
+          readOnly
+          rows={3}
+          spellCheck={false}
+          value={url}
+          onFocus={(event) => event.currentTarget.select()}
+        />
       </label>
+      <p className="quiet-note">Send the whole link — it ends with a long code that must not be cut short.</p>
       <p>
         After they choose a password they sign in with provider code <strong>{link.agencyCode}</strong> and
         username <strong>{link.username}</strong>.
       </p>
       <div className="family-row-actions">
-        <button
-          type="button"
-          className="button"
-          onClick={() => {
-            void navigator.clipboard?.writeText(url).then(() => setCopied(true)).catch(() => {});
-          }}
-        >
-          <Copy size={16} /> {copied ? "Copied" : "Copy link"}
+        <button type="button" className="button" onClick={() => void copyLink()}>
+          <Copy size={16} /> {copy === "copied" ? "Copied" : "Copy link"}
         </button>
         <button type="button" className="button" onClick={onDone}>Done</button>
       </div>
+      {copy === "failed" && (
+        <p role="alert" className="family-error">
+          This browser did not allow copying. The whole link is selected — press Ctrl+C (⌘C on a Mac) to copy it.
+        </p>
+      )}
     </div>
   );
 }
@@ -66,7 +104,10 @@ export default function FamilyAccessCard({ individualId, personName }: { individ
   const [editing, setEditing] = useState<{ id: string; personName: string; relationshipKind: RelationshipKind } | null>(null);
   const [ending, setEnding] = useState<{ id: string; reason: string } | null>(null);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  // Errors from a grant's own buttons show in that grant's row, next to the
+  // button that was pressed — not at the top of the card, out of view.
+  const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -83,18 +124,26 @@ export default function FamilyAccessCard({ individualId, personName }: { individ
 
   if (!allowed) return null;
 
-  async function run(action: () => Promise<void>) {
-    setBusy(true);
+  async function run(action: () => Promise<void>, rowId?: string, label = "working") {
+    setBusy(rowId ? `${rowId}:${label}` : label);
     setError("");
+    setRowError(null);
     try {
       await action();
       await reload();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "That did not work. Please try again.");
+      const message = failure instanceof Error ? failure.message : "That did not work. Please try again.";
+      if (rowId) setRowError({ id: rowId, message });
+      else setError(message);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
+
+  const linkPanel = link ? (
+    <LinkPanel link={link.link} personName={link.personName} onDone={() => setLink(null)} />
+  ) : null;
+  const linkInList = Boolean(link && grants?.some((grant) => grant.id === link.link.relationshipId));
 
   return (
     <section className="chart-widget family-access-card" id="chart-family-access" aria-labelledby="family-access-heading">
@@ -112,9 +161,7 @@ export default function FamilyAccessCard({ individualId, personName }: { individ
       </p>
       {error && <p role="alert">{error}</p>}
 
-      {link && (
-        <LinkPanel link={link.link} personName={link.personName} onDone={() => setLink(null)} />
-      )}
+      {link && !linkInList && linkPanel}
 
       {adding && (
         <form
@@ -144,10 +191,15 @@ export default function FamilyAccessCard({ individualId, personName }: { individ
           <label>
             Username they will sign in with
             <input required minLength={3} maxLength={40} pattern="[A-Za-z0-9.]{3,40}" autoComplete="off"
+              aria-describedby="family-username-hint"
               value={draft.username} onChange={(event) => setDraft({ ...draft, username: event.target.value })} />
           </label>
+          <p id="family-username-hint" className="quiet-note">
+            3–40 letters or numbers. Use dots to separate words, for example jane.doe — no spaces, hyphens or
+            other marks.
+          </p>
           <div className="family-row-actions">
-            <button type="submit" className="button primary" disabled={busy}>Give access</button>
+            <button type="submit" className="button primary" disabled={busy !== null}>Give access</button>
             <button type="button" className="button" onClick={() => setAdding(false)}>Cancel</button>
           </div>
         </form>
@@ -181,7 +233,7 @@ export default function FamilyAccessCard({ individualId, personName }: { individ
                     void run(async () => {
                       await api.updateFamilyAccess(grant.id, { personName: editing.personName, relationshipKind: editing.relationshipKind });
                       setEditing(null);
-                    });
+                    }, grant.id, "save");
                   }}>
                     <label>
                       Their name
@@ -196,7 +248,7 @@ export default function FamilyAccessCard({ individualId, personName }: { individ
                       </select>
                     </label>
                     <div className="family-row-actions">
-                      <button type="submit" className="button primary" disabled={busy}>Save</button>
+                      <button type="submit" className="button primary" disabled={busy !== null}>Save</button>
                       <button type="button" className="button" onClick={() => setEditing(null)}>Cancel</button>
                     </div>
                   </form>
@@ -206,7 +258,8 @@ export default function FamilyAccessCard({ individualId, personName }: { individ
                     void run(async () => {
                       await api.revokeFamilyAccess(grant.id, ending.reason);
                       setEnding(null);
-                    });
+                      if (link?.link.relationshipId === grant.id) setLink(null);
+                    }, grant.id, "end");
                   }}>
                     <label>
                       Why is access ending? (optional)
@@ -215,31 +268,33 @@ export default function FamilyAccessCard({ individualId, personName }: { individ
                     </label>
                     <p className="quiet-note">{grant.personName} will be signed out right away and cannot sign in again.</p>
                     <div className="family-row-actions">
-                      <button type="submit" className="button danger" disabled={busy}>End access</button>
+                      <button type="submit" className="button danger" disabled={busy !== null}>End access</button>
                       <button type="button" className="button" onClick={() => setEnding(null)}>Keep access</button>
                     </div>
                   </form>
                 ) : status !== "ended" ? (
                   <div className="family-row-actions">
-                    <button type="button" className="button" disabled={busy}
+                    <button type="button" className="button" disabled={busy !== null}
                       onClick={() => setEditing({ id: grant.id, personName: grant.personName, relationshipKind: grant.relationshipKind })}>
                       Change relationship
                     </button>
                     {(status === "waiting" || status === "link_expired") && (
-                      <button type="button" className="button" disabled={busy}
+                      <button type="button" className="button" disabled={busy !== null}
                         onClick={() => void run(async () => {
                           const issued = await api.renewFamilyAccessLink(grant.id);
                           setLink({ link: issued, personName: grant.personName });
-                        })}>
-                        <KeyRound size={16} /> New link
+                        }, grant.id, "renew")}>
+                        <KeyRound size={16} /> {busy === `${grant.id}:renew` ? "Making a new link…" : "New link"}
                       </button>
                     )}
-                    <button type="button" className="button" disabled={busy}
+                    <button type="button" className="button" disabled={busy !== null}
                       onClick={() => setEnding({ id: grant.id, reason: "" })}>
                       End access
                     </button>
                   </div>
                 ) : null}
+                {rowError?.id === grant.id && <p role="alert" className="family-error">{rowError.message}</p>}
+                {link?.link.relationshipId === grant.id && linkPanel}
               </li>
             );
           })}
