@@ -14,6 +14,17 @@
  *     phase 2 / 3 destinations. They show as pending those phases — never
  *     as manual steps.
  *
+ * T135 — revisions without side effects, and a way back:
+ *   - Opening a PUBLISHED configuration for editing (startRevision, the
+ *     chart's "Edit ISP data") creates nothing. The draft revision begins at
+ *     the first save, through startIspConfigurationRevision (one step that
+ *     creates the revision and applies the edit).
+ *   - The status reads Published whenever a published version exists; an
+ *     open revision is a secondary "Draft revision in progress" state.
+ *   - Any draft can be discarded (isp.configure): confirmation + a required
+ *     reason, recorded and logged, published version untouched — the same
+ *     placement and wording as the T94 medication-draft discard.
+ *
  * Data-critical surface: solid Paper panels, no glass.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -28,6 +39,8 @@ import {
   ISP_SECTION_LABELS,
   ISP_TASK_FREQUENCIES,
   ISP_TASK_SECTIONS,
+  configurationStatusLabel,
+  revisionInProgress,
   type ConfigTaskInput,
   type IspConfigurationView,
   type IspScaleKey,
@@ -79,6 +92,8 @@ export default function IspConfigurationWorkspace({
   version,
   title = "Step 2 · Set up ISP data & assignments",
   onChanged,
+  startRevision = false,
+  onDiscarded,
 }: {
   uploadId: string;
   /** Bumped by the review step after an Add / undo, so this reloads. */
@@ -87,6 +102,14 @@ export default function IspConfigurationWorkspace({
   title?: string;
   /** Called after a save / publish lands, so a host list can refresh. */
   onChanged?: () => void;
+  /**
+   * T135: opened through "Edit ISP data" on a published configuration. The
+   * published version becomes editable here; nothing is created until the
+   * first save starts the draft revision.
+   */
+  startRevision?: boolean;
+  /** T135: called after a draft is discarded (the host closes / refreshes). */
+  onDiscarded?: (message: string) => void;
 }) {
   const { api, session } = useData();
   const canConfigure = Boolean(session && canConfigureIspData(session));
@@ -100,6 +123,10 @@ export default function IspConfigurationWorkspace({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  // T135: editing a published version before its revision exists.
+  const [revising, setRevising] = useState(startRevision);
+  const [discarding, setDiscarding] = useState(false);
+  const [discardReason, setDiscardReason] = useState("");
 
   const load = useCallback(async () => {
     setError("");
@@ -124,7 +151,9 @@ export default function IspConfigurationWorkspace({
     void load();
   }, [load, version]);
 
-  const editable = Boolean(view?.isDraft && canConfigure);
+  // An unsaved edit of a published version (no revision exists yet).
+  const pendingRevision = Boolean(revising && view && !view.isDraft && view.published && canConfigure);
+  const editable = Boolean(view && canConfigure && (view.isDraft || pendingRevision));
   const grouped = useMemo(
     () =>
       ISP_TASK_SECTIONS.map((section) => ({
@@ -169,6 +198,7 @@ export default function IspConfigurationWorkspace({
     setNotice("");
     try {
       await action();
+      setRevising(false);
       await load();
       setNotice(done);
       onChanged?.();
@@ -179,16 +209,30 @@ export default function IspConfigurationWorkspace({
     }
   }
 
+  function editedTasks() {
+    return tasks.filter((t) => t.title.trim()).map(({ key: _key, ...task }) => task);
+  }
+
+  /** T135: the first save of a published version's edit starts the revision. */
+  async function beginRevision(): Promise<string> {
+    return api.startIspConfigurationRevision(uploadId, { name, effectiveOn, expiresOn, tasks: editedTasks() });
+  }
+
   async function saveAll() {
     if (!view) return;
+    if (pendingRevision) {
+      await act(async () => {
+        await beginRevision();
+      }, "Draft revision saved. Staff keep the published version until you publish.");
+      return;
+    }
     const programId = view.program.id;
     await act(async () => {
       await api.updateIspConfiguration(programId, { name, effectiveOn, expiresOn });
-      await api.saveIspConfigurationTasks(
-        programId,
-        tasks.filter((t) => t.title.trim()).map(({ key: _key, ...task }) => task),
-      );
-    }, "Draft saved. Staff still see nothing until you publish.");
+      await api.saveIspConfigurationTasks(programId, editedTasks());
+    }, view.published
+      ? "Draft revision saved. Staff keep the published version until you publish."
+      : "Draft saved. Staff still see nothing until you publish.");
   }
 
   async function publish() {
@@ -200,16 +244,50 @@ export default function IspConfigurationWorkspace({
     });
     if (!ok) return;
     const programId = view.program.id;
+    const revisionFirst = pendingRevision;
     await act(async () => {
+      if (revisionFirst) {
+        await api.publishIspConfiguration(await beginRevision());
+        return;
+      }
       if (dirty) {
         await api.updateIspConfiguration(programId, { name, effectiveOn, expiresOn });
-        await api.saveIspConfigurationTasks(
-          programId,
-          tasks.filter((t) => t.title.trim()).map(({ key: _key, ...task }) => task),
-        );
+        await api.saveIspConfigurationTasks(programId, editedTasks());
       }
       await api.publishIspConfiguration(programId);
     }, "Published. Staff acknowledge it before their data entry opens.");
+  }
+
+  /** T135: leave an unsaved edit of a published version — nothing was created. */
+  async function cancelRevision() {
+    setRevising(false);
+    await load();
+  }
+
+  async function discard() {
+    if (!view?.isDraft) return;
+    const programId = view.program.id;
+    const wasRevision = view.published !== null;
+    const done = wasRevision
+      ? "Draft revision discarded. Staff keep the published version."
+      : "Draft discarded. Nothing was published to staff.";
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await api.discardIspConfigurationDraft(programId, discardReason);
+      setDiscarding(false);
+      setDiscardReason("");
+      setRevising(false);
+      await load();
+      setNotice(done);
+      onChanged?.();
+      onDiscarded?.(done);
+    } catch (err) {
+      setError((err as Error).message ?? "Could not discard the draft.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -243,17 +321,28 @@ export default function IspConfigurationWorkspace({
       {view && (
         <>
           <div className="isp-config-status isp-config-pad">
-            {view.isDraft ? (
-              <span className="isp-config-state" data-state="draft">
-                <Clock3 size={16} aria-hidden /> Draft — not visible to staff
-              </span>
-            ) : (
+            {view.published ? (
               <span className="isp-config-state" data-state="published">
                 <CheckCircle2 size={16} aria-hidden /> Published
               </span>
+            ) : (
+              <span className="isp-config-state" data-state="draft">
+                <Clock3 size={16} aria-hidden /> Draft — not visible to staff
+              </span>
             )}
-            <Badge status={view.isDraft ? "Draft" : "Published"} />
+            <Badge status={configurationStatusLabel(view)} />
+            {revisionInProgress(view) && (
+              <span className="isp-config-state" data-state="draft" data-testid="isp-revision-indicator">
+                <Clock3 size={16} aria-hidden /> Draft revision in progress — staff keep the published version
+              </span>
+            )}
           </div>
+          {pendingRevision && (
+            <p className="doc-hint isp-config-pad">
+              Editing the published ISP data. Nothing changes until you save: your first save starts a draft
+              revision, and staff keep the published version until you publish it.
+            </p>
+          )}
 
           <div className="isp-config-meta isp-config-pad">
             <label>
@@ -320,20 +409,82 @@ export default function IspConfigurationWorkspace({
             </div>
           ))}
 
-          {editable && (
+          {editable && !discarding && (
             <div className="doc-item-actions isp-config-pad">
               <button type="button" className="button" onClick={() => void saveAll()} disabled={busy || !dirty}>
-                {busy ? "Saving…" : "Save draft"}
+                {busy ? "Saving…" : view.published ? "Save draft revision" : "Save draft"}
               </button>
               <button
                 type="button"
                 className="button primary"
                 onClick={() => void publish()}
-                disabled={busy || tasks.filter((t) => t.title.trim()).length === 0}
+                disabled={busy || tasks.filter((t) => t.title.trim()).length === 0 || (pendingRevision && !dirty)}
               >
                 <Send size={16} aria-hidden /> Publish to staff
               </button>
+              {pendingRevision && (
+                <button type="button" className="button" onClick={() => void cancelRevision()} disabled={busy}>
+                  Cancel editing
+                </button>
+              )}
+              {view.isDraft && (
+                <button
+                  type="button"
+                  className="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setDiscarding(true);
+                    setDiscardReason("");
+                  }}
+                >
+                  <Trash2 size={16} aria-hidden /> Discard draft
+                </button>
+              )}
             </div>
+          )}
+          {editable && view.isDraft && discarding && (
+            <form
+              className="renewal-upload med-discard-confirm isp-config-pad"
+              aria-label={view.published ? "Discard the draft revision" : "Discard the draft ISP data"}
+              onSubmit={(event) => {
+                event.preventDefault();
+                void discard();
+              }}
+            >
+              <p className="med-discard-question">
+                <Trash2 size={16} aria-hidden="true" />
+                <span>
+                  {view.published
+                    ? "Discard this draft revision? Staff keep the published version — nothing they see changes. "
+                    : "Discard this draft ISP data? Staff never saw it, and you can set it up again from the PCSP. "}
+                  The discard is recorded in the Activity log.
+                </span>
+              </p>
+              <label>
+                Reason
+                <input
+                  value={discardReason}
+                  required
+                  onChange={(e) => setDiscardReason(e.target.value)}
+                  placeholder="e.g. Opened by mistake"
+                />
+              </label>
+              <div className="chart-actions">
+                <button className="button primary" type="submit" disabled={busy || !discardReason.trim()}>
+                  Confirm discard
+                </button>
+                <button
+                  className="button"
+                  type="button"
+                  onClick={() => {
+                    setDiscarding(false);
+                    setDiscardReason("");
+                  }}
+                >
+                  Keep draft
+                </button>
+              </div>
+            </form>
           )}
           {view.isDraft && !canConfigure && (
             <p className="doc-hint isp-config-pad">
@@ -341,7 +492,10 @@ export default function IspConfigurationWorkspace({
             </p>
           )}
 
-          {!view.isDraft && <IspReadinessPanel api={api} programId={view.program.id} version={version} />}
+          {/* T135: readiness follows the live published version, also while a revision is open. */}
+          {(view.published || !view.isDraft) && (
+            <IspReadinessPanel api={api} programId={view.published?.id ?? view.program.id} version={version} />
+          )}
         </>
       )}
 

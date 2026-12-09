@@ -394,6 +394,10 @@ import {
   type PipelineGrantableKey,
   type StaffPermissionGrant,
   isIspConfigSourceStatus,
+  configurationSourceState,
+  pickConfigurationPrograms,
+  publishedSummary,
+  type ConfigRevisionInput,
 } from "./ispConfiguration";
 import {
   canManageFamilyAccess,
@@ -2261,6 +2265,20 @@ export interface ComplyraApi {
    * draft's program id; an open draft is returned as-is. Logged.
    */
   openIspConfigurationDraft(uploadId: string): Promise<string>;
+  /**
+   * T135 — the FIRST save of an edit to a published configuration: creates
+   * the draft revision and applies the edit in one step (isp.configure; the
+   * Individual in scope). Opening the editor creates nothing; a revision
+   * begins only here. Refused when a revision is already open. Logged.
+   */
+  startIspConfigurationRevision(uploadId: string, input: import("./ispConfiguration").ConfigRevisionInput): Promise<string>;
+  /**
+   * T135 — discard a draft configuration or draft revision (isp.configure;
+   * the Individual in scope; drafts only). A reason is required. The draft
+   * moves to the terminal "discarded" status with who / when / why, is
+   * logged, and the published version is untouched.
+   */
+  discardIspConfigurationDraft(programId: string, reason: string): Promise<void>;
   /** The signed-in staff member acknowledges a published plan and tasks. */
   acknowledgeIspProgram(programId: string): Promise<void>;
   /** HM readiness view: who acknowledged, who is still blocking. */
@@ -4099,7 +4117,7 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
       const pcspFiled = store.db.documents.some((doc) => doc.individualId === person.id && doc.kind === "pcsp" &&
         versions.some((version) => version.documentId === doc.id && version.status !== "archived"));
       const ispGoalRecorded = store.db.ispPrograms.some((program) =>
-        program.individualId === person.id && program.status !== "superseded");
+        program.individualId === person.id && program.status !== "superseded" && program.status !== "discarded");
       return {
         id: person.id,
         name: person.fullName,
@@ -6737,6 +6755,7 @@ export class LocalApi implements ComplyraApi {
         (program) =>
           program.agencyId === session.agencyId &&
           program.individualId === individualId &&
+          program.status !== "discarded" &&
           (staffSeesAll || ispProgramVisibleToStaff(program)),
       )
       .sort((a, b) => b.planYear.localeCompare(a.planYear))
@@ -19265,18 +19284,17 @@ export class LocalApi implements ComplyraApi {
     if (!upload) throw new Error("Upload not found.");
     accessibleIndividual(this.store, session, upload.individualId);
     const programs = db.ispPrograms.filter(
-      (p) => p.sourceUploadId === uploadId && (configure || p.status !== "draft"),
+      (p) =>
+        p.sourceUploadId === uploadId &&
+        (configure || (p.status !== "draft" && p.status !== "discarded")),
     );
-    const program =
-      programs.find((p) => p.status === "draft") ??
-      [...programs]
-        .filter((p) => p.status !== "draft")
-        .sort((a, b) => b.approvedAt.localeCompare(a.approvedAt))[0];
+    const { program, published } = pickConfigurationPrograms(programs);
     if (!program) return null;
     return {
       program: this.ispProgramView(program),
       scoringMethods: db.ispScoringMethods.filter((m) => m.agencyId === session.agencyId),
       isDraft: program.status === "draft",
+      published: publishedSummary(published),
     };
   }
 
@@ -19386,19 +19404,13 @@ export class LocalApi implements ComplyraApi {
       )
       .map((upload): IspConfigurationSource | null => {
         const programs = db.ispPrograms.filter((p) => p.sourceUploadId === upload.id);
-        const draft = programs.find((p) => p.status === "draft");
-        const published = programs
-          .filter((p) => p.status === "approved")
-          .sort((a, b) => b.approvedAt.localeCompare(a.approvedAt))[0];
-        const current = draft ?? published ?? null;
-        if (!current && !isIspConfigSourceStatus(upload.status)) return null;
+        const state = configurationSourceState(programs);
+        if (!state.programId && !isIspConfigSourceStatus(upload.status)) return null;
         return {
           uploadId: upload.id,
           fileName: upload.originalFilename,
           uploadedAt: upload.uploadedAt,
-          state: draft ? "draft" : published ? "published" : "none",
-          programId: current?.id ?? null,
-          programName: current?.name ?? null,
+          ...state,
         };
       })
       .filter((row): row is IspConfigurationSource => row !== null)
@@ -19445,6 +19457,79 @@ export class LocalApi implements ComplyraApi {
     );
     await persistMeta(this.store);
     return program.id;
+  }
+
+  async startIspConfigurationRevision(uploadId: string, input: ConfigRevisionInput): Promise<string> {
+    const session = assertSession(this.store);
+    if (!canConfigureIspData(session)) {
+      throw new Error("You do not have permission to edit ISP data.");
+    }
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    const upload = db.documentUploads.find(
+      (u) => u.id === uploadId && u.agencyId === session.agencyId,
+    );
+    if (!upload || upload.documentType !== "pcsp") throw new Error("PCSP not found.");
+    const person = accessibleIndividual(this.store, session, upload.individualId);
+    const programs = db.ispPrograms.filter((p) => p.sourceUploadId === upload.id);
+    if (programs.some((p) => p.status === "draft")) {
+      throw new Error("A draft revision is already in progress. Reload to continue it.");
+    }
+    if (!programs.some((p) => p.status === "approved")) {
+      throw new Error("There is no published ISP data to revise.");
+    }
+    // Validate the edit BEFORE anything is created, so a refused first save
+    // leaves no revision behind (the hosted RPC is one transaction).
+    const name = input.name.trim();
+    if (!name) throw new Error("Give the configuration a name.");
+    assertCalendarDate(input.effectiveOn, "Use a valid effective date.");
+    assertCalendarDate(input.expiresOn, "Use a valid expiry date.");
+    if (input.expiresOn < input.effectiveOn) {
+      throw new Error("The expiry date must be on or after the effective date.");
+    }
+    normalizeConfigTasks(input.tasks);
+    const extraction = db.documentExtractions.find((e) => e.uploadId === upload.id);
+    const program = localDraftConfiguration(this.store, session, upload, extraction);
+    log(
+      this.store,
+      session,
+      "isp.configuration_revision_started",
+      `${session.fullName} started a draft revision of the ISP data for ${person.fullName}. Staff keep the published version until it is published again.`,
+      "isp_program",
+      program.id,
+    );
+    await this.updateIspConfiguration(program.id, input);
+    await this.saveIspConfigurationTasks(program.id, input.tasks);
+    return program.id;
+  }
+
+  async discardIspConfigurationDraft(programId: string, reason: string): Promise<void> {
+    const { session, program } = this.ispConfigForEdit(programId);
+    const trimmed = (reason ?? "").trim().slice(0, 500);
+    if (!trimmed) throw new Error("Give a reason for discarding this draft.");
+    const db = this.store.db;
+    const wasPublished = db.ispPrograms.some(
+      (p) => p.sourceUploadId === program.sourceUploadId && p.status === "approved",
+    );
+    const person = db.individuals.find((p) => p.id === program.individualId);
+    const now = new Date().toISOString();
+    program.status = "discarded";
+    program.discardedBy = session.userId;
+    program.discardedByName = session.fullName;
+    program.discardedAt = now;
+    program.discardReason = trimmed;
+    program.updatedAt = now;
+    log(
+      this.store,
+      session,
+      "isp.configuration_discarded",
+      `${session.fullName} discarded the draft ${wasPublished ? "revision" : "configuration"} of the ISP data for ${
+        person?.fullName ?? "an Individual"
+      }: ${trimmed}.${wasPublished ? " Staff keep the published version." : ""}`,
+      "isp_program",
+      program.id,
+    );
+    await persistMeta(this.store);
   }
 
   async acknowledgeIspProgram(programId: string) {

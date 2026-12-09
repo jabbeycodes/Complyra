@@ -313,6 +313,9 @@ import {
   type IspReadiness,
   type PipelineGrantableKey,
   type StaffPermissionGrant,
+  pickConfigurationPrograms,
+  publishedSummary,
+  type ConfigRevisionInput,
 } from "./ispConfiguration";
 import {
   canEditMenuEntryRow,
@@ -3643,7 +3646,7 @@ export class HostedApi implements ComplyraApi {
       : [];
     const ispGoals = canViewPeople && canConfigureIspTasks(session.roleKey)
       ? await this.client.from("isp_programs").select("individual_id")
-          .eq("agency_id", agencyId).neq("status", "superseded")
+          .eq("agency_id", agencyId).neq("status", "superseded").neq("status", "discarded")
       : null;
     const peopleWithGoals = new Set((ispGoals?.data ?? []).map((row) => row.individual_id));
     const peopleWithPcsp = new Set(versions.flatMap((version) => {
@@ -4485,6 +4488,10 @@ export class HostedApi implements ComplyraApi {
       sourceUploadId: row.source_upload_id ? String(row.source_upload_id) : null,
       siteId: row.site_id ? String(row.site_id) : null,
       requiresAcknowledgement: Boolean(row.requires_acknowledgement),
+      discardedBy: row.discarded_by ? String(row.discarded_by) : null,
+      discardedByName: String(row.discarded_by_name ?? ""),
+      discardedAt: row.discarded_at ? String(row.discarded_at) : null,
+      discardReason: String(row.discard_reason ?? ""),
     };
   }
 
@@ -4544,6 +4551,8 @@ export class HostedApi implements ComplyraApi {
       .eq("individual_id", individualId)
       .order("plan_year", { ascending: false });
     if (!staffSeesAll) programQuery = programQuery.eq("status", "approved");
+    // T135: a discarded draft is history, never one of the Individual's plans.
+    else programQuery = programQuery.neq("status", "discarded");
     const { data: programRows, error: programError } = await programQuery;
     throwIf(programError, "Could not load ISP programs.");
     const programs = (programRows ?? []).map((row) => this.mapIspProgram(row));
@@ -17571,11 +17580,9 @@ export class HostedApi implements ComplyraApi {
       .eq("source_upload_id", uploadId);
     throwIf(error, "Could not load the ISP data configuration.");
     const programs = (programRows ?? []).map((row) => this.mapIspProgram(row as Record<string, unknown>));
-    const program =
-      programs.find((p) => p.status === "draft") ??
-      programs
-        .filter((p) => p.status !== "draft")
-        .sort((a, b) => b.approvedAt.localeCompare(a.approvedAt))[0];
+    // T135: the open draft, else the live published version; discarded
+    // drafts are history and never shown as the configuration.
+    const { program, published } = pickConfigurationPrograms(programs);
     if (!program) return null;
     const [{ data: taskRows, error: taskError }, { data: methodRows, error: methodError }, { data: ackRows, error: ackError }] =
       await Promise.all([
@@ -17596,7 +17603,23 @@ export class HostedApi implements ComplyraApi {
       },
       scoringMethods,
       isDraft: program.status === "draft",
+      published: publishedSummary(published),
     };
+  }
+
+  private ispTaskPayload(tasks: ConfigTaskInput[]) {
+    return tasks.map((task) => ({
+      id: task.id ?? null,
+      title: task.title,
+      instructions: task.instructions,
+      section: task.section,
+      group_title: task.groupTitle,
+      scale_key: task.scaleKey,
+      frequency: task.frequency,
+      measure_target: task.measureTarget,
+      check_schedule: task.checkSchedule,
+      source_item_id: task.sourceItemId ?? null,
+    }));
   }
 
   async saveIspConfigurationTasks(programId: string, tasks: ConfigTaskInput[]) {
@@ -17604,18 +17627,7 @@ export class HostedApi implements ComplyraApi {
     if (!canConfigureIspData(session)) throw new Error("You do not have permission to edit ISP data.");
     const { error } = await this.client.rpc("save_isp_configuration_tasks", {
       p_program_id: programId,
-      p_tasks: tasks.map((task) => ({
-        id: task.id ?? null,
-        title: task.title,
-        instructions: task.instructions,
-        section: task.section,
-        group_title: task.groupTitle,
-        scale_key: task.scaleKey,
-        frequency: task.frequency,
-        measure_target: task.measureTarget,
-        check_schedule: task.checkSchedule,
-        source_item_id: task.sourceItemId ?? null,
-      })),
+      p_tasks: this.ispTaskPayload(tasks),
     });
     throwIf(error, "Could not save the ISP data tasks.");
   }
@@ -17663,6 +17675,9 @@ export class HostedApi implements ComplyraApi {
         state,
         programId: row.program_id ? String(row.program_id) : null,
         programName: row.program_name ? String(row.program_name) : null,
+        publishedProgramId: row.published_program_id ? String(row.published_program_id) : null,
+        draftProgramId: row.draft_program_id ? String(row.draft_program_id) : null,
+        revisionInProgress: row.revision_in_progress === true,
       };
     });
   }
@@ -17673,6 +17688,35 @@ export class HostedApi implements ComplyraApi {
     const { data, error } = await this.client.rpc("open_isp_configuration_draft", { p_upload_id: uploadId });
     throwIf(error, "Could not open the ISP data draft.");
     return String(data);
+  }
+
+  // T135: the first save of an edit to a published configuration creates the
+  // draft revision and applies the edit in ONE transaction (opening the
+  // editor creates nothing).
+  async startIspConfigurationRevision(uploadId: string, input: ConfigRevisionInput): Promise<string> {
+    const session = await this.requireSession();
+    if (!canConfigureIspData(session)) throw new Error("You do not have permission to edit ISP data.");
+    const { data, error } = await this.client.rpc("start_isp_configuration_revision", {
+      p_upload_id: uploadId,
+      p_name: input.name,
+      p_effective_on: input.effectiveOn,
+      p_expires_on: input.expiresOn,
+      p_tasks: this.ispTaskPayload(input.tasks),
+    });
+    throwIf(error, "Could not save the draft revision.");
+    return String(data);
+  }
+
+  // T135: discard a draft (terminal status + who / when / why, logged).
+  async discardIspConfigurationDraft(programId: string, reason: string): Promise<void> {
+    const session = await this.requireSession();
+    if (!canConfigureIspData(session)) throw new Error("You do not have permission to edit ISP data.");
+    if (!reason.trim()) throw new Error("Give a reason for discarding this draft.");
+    const { error } = await this.client.rpc("discard_isp_configuration_draft", {
+      p_program_id: programId,
+      p_reason: reason.trim(),
+    });
+    throwIf(error, "Could not discard the draft.");
   }
 
   async acknowledgeIspProgram(programId: string) {
