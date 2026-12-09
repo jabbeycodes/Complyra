@@ -121,6 +121,7 @@ import {
   PLAN_SIGNER_ROLE_KEYS,
   ROLE_TEMPLATES,
   canConfigureIspTasks,
+  canConfigureIspData,
   canCreateIndividual,
   canCreateSite,
   canEnterShiftNotes,
@@ -369,6 +370,28 @@ import {
   type ProviderContact,
 } from "./planStack";
 import { onboardingReadiness } from "./onboardingReadiness";
+import {
+  ACKNOWLEDGING_ROLE_KEYS,
+  ISP_SCALES,
+  computeReadiness,
+  configurationGoalSummary,
+  grantOverlay,
+  hasCurrentAcknowledgement,
+  isPipelineGrantableKey,
+  medicationsMatch,
+  normalizeConfigTasks,
+  planIspTasks,
+  provenanceNote,
+  providersMatch,
+  PIPELINE_GRANT_LABELS,
+  type ConfigTaskInput,
+  type IspAcknowledgement,
+  type IspConfigurationView,
+  type IspReadiness,
+  type IspScaleKey,
+  type PipelineGrantableKey,
+  type StaffPermissionGrant,
+} from "./ispConfiguration";
 import {
   canManageFamilyAccess,
   validateFamilyAccessGrant,
@@ -2186,6 +2209,48 @@ export interface ComplyraApi {
   }): Promise<TrackableItem>;
   /** Remove a proposed/edited item (documents.review; status → "removed"). */
   removeTrackableItem(itemId: string): Promise<TrackableItem>;
+  // ------------------------------------------------------------------
+  // ISP workflow P1 (2026-12-07): one-tap Add → distribution → draft ISP
+  // Data configuration → publish → acknowledge. Capability-gated
+  // (documents.review / isp.configure, role default or per-person grant).
+  // ------------------------------------------------------------------
+  /**
+   * The one-tap "Add": confirm a proposed / edited item and distribute it
+   * (documents.review). No whole-extraction approval needed first.
+   * Decline is removeTrackableItem().
+   */
+  acceptTrackableItem(itemId: string): Promise<TrackableItem>;
+  /** Undo what an added item placed (provider, DRAFT order, draft tasks). */
+  removePlacedRecord(itemId: string): Promise<TrackableItem>;
+  /**
+   * The ISP Data configuration built from one upload: its current draft,
+   * else the latest published one. Null when nothing was distributed yet.
+   */
+  getIspConfiguration(uploadId: string): Promise<import("./ispConfiguration").IspConfigurationView | null>;
+  /** Replace the draft configuration's tasks (isp.configure; drafts only). */
+  saveIspConfigurationTasks(
+    programId: string,
+    tasks: import("./ispConfiguration").ConfigTaskInput[],
+  ): Promise<void>;
+  /** Rename / re-date the draft configuration (isp.configure; drafts only). */
+  updateIspConfiguration(
+    programId: string,
+    patch: { name: string; effectiveOn: string; expiresOn: string },
+  ): Promise<void>;
+  /** Publish the draft: staff must acknowledge it before entering data. */
+  publishIspConfiguration(programId: string): Promise<void>;
+  /** The signed-in staff member acknowledges a published plan and tasks. */
+  acknowledgeIspProgram(programId: string): Promise<void>;
+  /** HM readiness view: who acknowledged, who is still blocking. */
+  getIspReadiness(programId: string): Promise<import("./ispConfiguration").IspReadiness>;
+  /** Pipeline permission grants in the agency (roles.manage). */
+  listPipelinePermissionGrants(): Promise<import("./ispConfiguration").StaffPermissionGrant[]>;
+  /** Grant or revoke one pipeline permission for one person (roles.manage). Logged. */
+  setPipelinePermissionGrant(
+    staffId: string,
+    permissionKey: import("./ispConfiguration").PipelineGrantableKey,
+    granted: boolean,
+  ): Promise<void>;
 }
 
 /**
@@ -2590,7 +2655,11 @@ function currentSession(store: MemoryStore): SessionUser | null {
     mustChangePassword: profile.mustChangePassword,
     expiresOn: membership.expiresOn ?? null,
     permissions: withQaAuditorGrant(
-      permissionsFor(store, membership.agencyId, membership.roleKey ?? membership.role),
+      {
+        ...permissionsFor(store, membership.agencyId, membership.roleKey ?? membership.role),
+        // ISP workflow P1: per-person grants of the pipeline permissions.
+        ...grantOverlay(store.db.staffPermissionGrants ?? [], membership.agencyId, profile.id),
+      },
       membership.roleKey ?? membership.role,
       Boolean(activeQaAuditorGrant(
         (store.db.qaAuditorGrants ?? []).filter((g) => g.agencyId === membership.agencyId),
@@ -2901,6 +2970,162 @@ function logDocumentAudit(
  * LOCAL DEMO fixture: a deterministic "AI extraction" for a PCSP. Clearly
  * marked simulated — the hosted path never uses this; it runs Gemini.
  */
+/* ------------------------------------------------------------------ */
+/* ISP workflow P1 — local mirror of the distribution RPC helpers       */
+/* (private.isp_scale_method / isp_draft_configuration /               */
+/* isp_append_item_tasks in 20261208100000_isp_configuration_p1.sql).  */
+/* ------------------------------------------------------------------ */
+
+function localScaleMethod(store: MemoryStore, agencyId: string, key: IspScaleKey): string {
+  const existing = store.db.ispScoringMethods.find(
+    (m) => m.agencyId === agencyId && m.scaleKey === key,
+  );
+  if (existing) return existing.id;
+  const scale = ISP_SCALES[key];
+  const method: IspScoringMethod = {
+    id: `ispm-${crypto.randomUUID().slice(0, 8)}`,
+    agencyId,
+    name: scale.name,
+    levels: scale.levels.map((level, i) => ({
+      id: `ispl-${crypto.randomUUID().slice(0, 8)}`,
+      ...level,
+      sortOrder: i,
+    })),
+    createdBy: "",
+    createdByName: "Complyrer",
+    createdAt: new Date().toISOString(),
+    scaleKey: key,
+  };
+  store.db.ispScoringMethods.push(method);
+  return method.id;
+}
+
+function refreshLocalGoalSummary(store: MemoryStore, program: IspProgram) {
+  const tasks = store.db.ispProgramTasks.filter((t) => t.programId === program.id);
+  program.goalService = configurationGoalSummary(tasks);
+  program.updatedAt = new Date().toISOString();
+}
+
+/** The upload's DRAFT configuration (a new revision after a publish). */
+function localDraftConfiguration(
+  store: MemoryStore,
+  session: SessionUser,
+  upload: import("./documents").DocumentUpload,
+  extraction: LocalDocumentExtraction | undefined,
+): IspProgram {
+  const db = store.db;
+  const draft = db.ispPrograms.find(
+    (p) => p.sourceUploadId === upload.id && p.status === "draft",
+  );
+  if (draft) return draft;
+  const plan = (extraction?.extractedData as PcspExtraction | undefined)?.plan;
+  const today = centralTodayIso();
+  const effectiveOn = isoDateOrNull(plan?.effective_date) ?? today;
+  let expiresOn = isoDateOrNull(plan?.expiry_date);
+  if (!expiresOn || expiresOn < effectiveOn) {
+    const end = new Date(`${addMonths(effectiveOn, 12)}T00:00:00Z`);
+    end.setUTCDate(end.getUTCDate() - 1);
+    expiresOn = end.toISOString().slice(0, 10);
+  }
+  const published = db.ispPrograms
+    .filter((p) => p.sourceUploadId === upload.id && p.status === "approved")
+    .sort((a, b) => b.approvedAt.localeCompare(a.approvedAt))[0];
+  const now = new Date().toISOString();
+  const program: IspProgram = {
+    id: `isp-${crypto.randomUUID().slice(0, 8)}`,
+    agencyId: upload.agencyId,
+    individualId: upload.individualId,
+    planYear: effectiveOn.slice(0, 4),
+    name: `ISP data — ${upload.originalFilename}`.slice(0, 200),
+    effectiveOn: published?.effectiveOn ?? effectiveOn,
+    expiresOn: published?.expiresOn ?? expiresOn,
+    schedule: "per_shift",
+    maxEntriesPerDay: 3,
+    scoringMethodId:
+      published?.scoringMethodId ?? localScaleMethod(store, upload.agencyId, "yes_no_refused"),
+    status: "draft",
+    approvedBy: "",
+    approvedByName: "",
+    approvedAt: "",
+    createdBy: session.userId,
+    createdByName: session.fullName,
+    createdAt: now,
+    updatedAt: now,
+    goalService: published?.goalService ?? "",
+    completionCriteria: "",
+    scheduleComment: "",
+    sourceUploadId: upload.id,
+    siteId: upload.siteId,
+    requiresAcknowledgement: true,
+  };
+  db.ispPrograms.unshift(program);
+  if (published) {
+    for (const task of db.ispProgramTasks.filter((t) => t.programId === published.id)) {
+      db.ispProgramTasks.push({ ...task, id: `ispt-${crypto.randomUUID().slice(0, 8)}`, programId: program.id });
+    }
+  }
+  return program;
+}
+
+/** planIspTasks() appended to the configuration; returns the task count. */
+function localAppendItemTasks(
+  store: MemoryStore,
+  program: IspProgram,
+  item: TrackableItem,
+): number {
+  const planned = planIspTasks(item);
+  let sort =
+    store.db.ispProgramTasks
+      .filter((t) => t.programId === program.id)
+      .reduce((max, t) => Math.max(max, t.sortOrder), -1) + 1;
+  for (const task of planned) {
+    store.db.ispProgramTasks.push({
+      id: `ispt-${crypto.randomUUID().slice(0, 8)}`,
+      programId: program.id,
+      title: task.title,
+      instructions: task.instructions,
+      sortOrder: sort++,
+      section: task.section,
+      groupTitle: task.groupTitle,
+      scoringMethodId: localScaleMethod(store, program.agencyId, task.scaleKey),
+      frequency: task.frequency,
+      measureTarget: task.measureTarget,
+      checkSchedule: task.checkSchedule,
+      sourceItemId: item.id,
+    });
+  }
+  if (planned.length > 0) refreshLocalGoalSummary(store, program);
+  return planned.length;
+}
+
+/** Staff expected to acknowledge an Individual's published plan. */
+function localAcknowledgingStaff(store: MemoryStore, individual: IndividualRecord) {
+  const today = centralTodayIso();
+  const ids = new Set<string>();
+  for (const m of store.db.memberships) {
+    if (m.agencyId !== individual.agencyId) continue;
+    if (m.expiresOn && m.expiresOn < today) continue;
+    const roleKey = m.roleKey ?? m.role;
+    if (!(ACKNOWLEDGING_ROLE_KEYS as readonly string[]).includes(roleKey)) continue;
+    const assigned = store.db.assignments.some(
+      (a) =>
+        a.userId === m.userId &&
+        a.individualId === individual.id &&
+        a.startsOn <= today &&
+        (!a.endsOn || a.endsOn >= today),
+    );
+    if (m.siteId === individual.siteId || assigned) ids.add(m.userId);
+  }
+  return [...ids].flatMap((userId) => {
+    const profile = store.db.profiles.find((p) => p.id === userId);
+    const membership = store.db.memberships.find(
+      (m) => m.userId === userId && m.agencyId === individual.agencyId,
+    );
+    if (!profile || profile.deletedAt) return [];
+    return [{ userId, name: profile.fullName, roleKey: membership?.roleKey ?? membership?.role ?? "" }];
+  });
+}
+
 function simulatedPcspFixture(
   individualName: string,
 ): PcspExtraction {
@@ -6430,7 +6655,10 @@ export class LocalApi implements ComplyraApi {
     const scoringMethod =
       this.store.db.ispScoringMethods.find((method) => method.id === program.scoringMethodId) ??
       null;
-    return { ...program, tasks, scoringMethod };
+    const acknowledgements = (this.store.db.ispAcknowledgements ?? []).filter(
+      (ack) => ack.programId === program.id,
+    );
+    return { ...program, tasks, scoringMethod, acknowledgements };
   }
 
   private shiftNoteView(note: ShiftNote): ShiftNoteView {
@@ -6457,7 +6685,8 @@ export class LocalApi implements ComplyraApi {
       throw new Error("You do not have access to shift notes.");
     }
     accessibleIndividual(this.store, session, individualId);
-    const staffSeesAll = canConfigureIspTasks(session.roleKey);
+    // Drafts stay with whoever can configure ISP data (role or grant).
+    const staffSeesAll = canConfigureIspData(session);
     const programs = this.store.db.ispPrograms
       .filter(
         (program) =>
@@ -6744,6 +6973,15 @@ export class LocalApi implements ComplyraApi {
     if (!program || !ispProgramVisibleToStaff(program)) {
       throw new Error("Notes can only be entered against an approved ISP program.");
     }
+    // ISP workflow P1: a published configuration unlocks data entry only
+    // after this person acknowledged it (mirrors shift_notes_isp_entry_gate).
+    if (
+      !input.noteId &&
+      program.requiresAcknowledgement &&
+      !hasCurrentAcknowledgement(program, this.store.db.ispAcknowledgements ?? [], session.userId)
+    ) {
+      throw new Error("Acknowledge this Individual's plan and tasks before entering data.");
+    }
     assertCalendarDate(input.noteDate, "Use a valid note date.");
     const shift = input.shift.trim().slice(0, 80);
     if (!shift) throw new Error("Choose the shift for this note.");
@@ -6794,11 +7032,17 @@ export class LocalApi implements ComplyraApi {
     const tasks = this.store.db.ispProgramTasks
       .filter((task) => task.programId === program.id)
       .sort((a, b) => a.sortOrder - b.sortOrder);
-    const levels = new Map(
-      this.store.db.ispScoringMethods
-        .find((method) => method.id === program.scoringMethodId)
-        ?.levels.map((level) => [level.id, level]) ?? [],
-    );
+    // Each task scores on its own scale when it has one (ISP workflow P1),
+    // else on the program's method.
+    const levelIdsFor = (taskId: string) => {
+      const task = tasks.find((t) => t.id === taskId);
+      const methodId = task?.scoringMethodId || program.scoringMethodId;
+      return new Set(
+        this.store.db.ispScoringMethods
+          .find((method) => method.id === methodId)
+          ?.levels.map((level) => level.id) ?? [],
+      );
+    };
     const cleanScores = input.scores
       .map((score) => ({
         taskId: score.taskId,
@@ -6807,7 +7051,7 @@ export class LocalApi implements ComplyraApi {
       }))
       .filter((score) => tasks.some((task) => task.id === score.taskId));
     for (const score of cleanScores) {
-      if (!levels.has(score.levelId)) {
+      if (!levelIdsFor(score.taskId).has(score.levelId)) {
         throw new Error("Choose a valid score for every scored task.");
       }
     }
@@ -18629,68 +18873,170 @@ export class LocalApi implements ComplyraApi {
       }
     }
 
-    if (item.itemType === "isp_goal" && individual) {
-      const plan = (extraction?.extractedData as PcspExtraction | undefined)?.plan;
-      const today = centralTodayIso();
-      const effectiveOn = isoDateOrNull(plan?.effective_date) ?? today;
-      let expiresOn = isoDateOrNull(plan?.expiry_date);
-      if (!expiresOn || expiresOn < effectiveOn) {
-        const end = new Date(`${addMonths(effectiveOn, 12)}T00:00:00Z`);
-        end.setUTCDate(end.getUTCDate() - 1);
-        expiresOn = end.toISOString().slice(0, 10);
+    // ISP workflow P1 — distribution (parity with activate_trackable_item()).
+    // Stage 3: outcomes, protocols, behavior supports and RECURRING orders
+    // land as tasks in the upload's DRAFT ISP Data configuration.
+    const note = provenanceNote(session.fullName, centralTodayIso());
+    if (upload && individual && upload.documentType === "pcsp") {
+      const planned = planIspTasks(item);
+      if (planned.length > 0) {
+        const program = localDraftConfiguration(this.store, session, upload, extraction);
+        const count = localAppendItemTasks(this.store, program, item);
+        item.detail = { ...item.detail, isp_program_id: program.id, isp_task_count: count };
+        log(
+          this.store,
+          session,
+          "pcsp.isp_tasks_added",
+          `${count} ISP data task(s) for ${individual.fullName} added to the draft configuration from "${item.title}". ${note}`,
+          "isp_program",
+          program.id,
+        );
       }
-      const frequency =
-        typeof item.detail.tracking_frequency === "string"
-          ? item.detail.tracking_frequency.trim().slice(0, 4000)
-          : "";
-      const schedule: IspProgram["schedule"] = /(per|each|every) shift/i.test(frequency)
-        ? "per_shift"
-        : /(daily|per day|each day|every day)/i.test(frequency)
-          ? "per_day"
-          : frequency
-            ? "custom"
-            : "per_shift";
-      const planYear = effectiveOn.slice(0, 4);
-      const name = item.title.trim().slice(0, 200);
-      let program = db.ispPrograms.find(
-        (p) =>
-          p.individualId === individual.id &&
-          p.agencyId === session.agencyId &&
-          p.status !== "superseded" &&
-          p.planYear === planYear &&
-          p.name.trim().toLowerCase() === name.toLowerCase(),
+    }
+
+    // Stage 2b: a provider joins the profile care team (deduped).
+    if (item.itemType === "provider" && individual) {
+      const d = item.detail;
+      const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+      const name =
+        text(d.name) || item.title.replace(/^provider\s*:\s*/i, "").split(" — ")[0].trim();
+      const profile = normalizeProfile(individual, individual.profile);
+      const existing = profile.providerContacts.find((c) => providersMatch(c.name, name));
+      if (existing) {
+        item.detail = { ...item.detail, already_on_chart: true, existing_record_id: existing.id };
+        log(
+          this.store,
+          session,
+          "pcsp.duplicate_skipped",
+          `${name} is already on ${individual.fullName}'s care team — not duplicated. Checked by ${session.fullName}.`,
+          "individual",
+          individual.id,
+        );
+      } else {
+        const organization = text(d.organization);
+        const contactId = crypto.randomUUID();
+        profile.providerContacts = [
+          ...profile.providerContacts,
+          {
+            id: contactId,
+            name: name.slice(0, 200),
+            role: text(d.role).slice(0, 200),
+            phone: text(d.phone).slice(0, 60),
+            email: "",
+            address: "",
+            notes: `${organization ? `Organization: ${organization}. ` : ""}${note}`.slice(0, 1000),
+            ...(organization ? { organization: organization.slice(0, 200) } : {}),
+            source: "pcsp",
+            sourceItemId: item.id,
+          },
+        ];
+        individual.profile = profile;
+        item.detail = {
+          ...item.detail,
+          provider_contact_id: contactId,
+          placed_by_name: session.fullName,
+          placed_on: centralTodayIso(),
+        };
+        log(
+          this.store,
+          session,
+          "pcsp.provider_added",
+          `${name} added to ${individual.fullName}'s care team. ${note}`,
+          "individual",
+          individual.id,
+        );
+      }
+    }
+
+    // Stage 2b: a medication becomes a DRAFT order (deduped; never active).
+    if (item.itemType === "medication" && individual) {
+      const d = item.detail;
+      const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+      const name = text(d.medication) || item.title.replace(/^medication\s*:\s*/i, "").trim();
+      const orders = this.medOrderRows();
+      const existingOrder = orders.find(
+        (o) =>
+          o.agencyId === session.agencyId &&
+          o.individualId === individual.id &&
+          (o.status === "draft" || o.status === "active") &&
+          medicationsMatch(o.medicationName, name),
       );
-      if (!program) {
-        const method = db.ispScoringMethods.find((m) => m.agencyId === session.agencyId);
+      const existingMar = existingOrder
+        ? undefined
+        : (this.store.db.medications ?? []).find(
+            (m) =>
+              m.agencyId === session.agencyId &&
+              m.individualId === individual.id &&
+              medicationsMatch(m.name, name),
+          );
+      const existingId = existingOrder?.id ?? existingMar?.id;
+      if (existingId) {
+        item.detail = { ...item.detail, already_on_chart: true, existing_record_id: existingId };
+        log(
+          this.store,
+          session,
+          "pcsp.duplicate_skipped",
+          `${name} is already on ${individual.fullName}'s chart — not duplicated. Checked by ${session.fullName}.`,
+          "individual",
+          individual.id,
+        );
+      } else {
+        const frequency = text(d.frequency);
+        const prn = /\bprn\b|as needed/i.test(frequency);
+        const times = (Array.isArray(d.times) ? d.times : typeof d.times === "string" ? d.times.split(/[;,\n]/) : [])
+          .filter((t): t is string => typeof t === "string")
+          .map((t) => t.trim())
+          .filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t));
         const now = new Date().toISOString();
-        program = {
-          id: `isp-${crypto.randomUUID().slice(0, 8)}`,
+        const order: MedicationOrder = {
+          id: `mo-${crypto.randomUUID().slice(0, 8)}`,
           agencyId: session.agencyId,
           individualId: individual.id,
-          planYear,
-          name,
-          effectiveOn,
-          expiresOn,
-          schedule,
-          maxEntriesPerDay: 1,
-          scoringMethodId: method?.id ?? "",
-          goalService:
-            typeof item.detail.description === "string" ? item.detail.description.slice(0, 4000) : "",
-          completionCriteria:
-            typeof item.detail.measurement === "string" ? item.detail.measurement.slice(0, 4000) : "",
-          scheduleComment: frequency,
+          medicationName: name.slice(0, 200),
+          dose: text(d.dose).slice(0, 200),
+          route: text(d.route).slice(0, 120),
+          schedule: frequency.slice(0, 200),
+          scheduleTimes: prn ? [] : [...new Set(times)].sort(),
+          isPrn: prn,
+          startDate: centralTodayIso(),
+          endReviewDate: null,
+          prescriberName: text(d.prescriber).slice(0, 200),
+          reason: text(d.purpose).slice(0, 500),
           status: "draft",
-          approvedBy: "",
-          approvedByName: "",
-          approvedAt: "",
+          medicationId: null,
           createdBy: session.userId,
           createdByName: session.fullName,
+          activatedBy: null,
+          activatedByName: "",
+          activatedAt: null,
+          discontinuedBy: null,
+          discontinuedByName: "",
+          discontinuedAt: null,
+          discontinueReason: "",
+          // T94 (#436): a PCSP draft starts with no allergy override and
+          // no discard record, like every other fresh draft.
+          ...EMPTY_ORDER_SAFETY_FIELDS,
           createdAt: now,
           updatedAt: now,
+          source: "pcsp",
+          sourceItemId: item.id,
         };
-        db.ispPrograms.unshift(program);
+        orders.push(order);
+        item.detail = {
+          ...item.detail,
+          medication_order_id: order.id,
+          placed_by_name: session.fullName,
+          placed_on: centralTodayIso(),
+        };
+        log(
+          this.store,
+          session,
+          "pcsp.medication_draft_created",
+          `Draft medication order for ${name} created for ${individual.fullName}. A nurse or PM completes and activates it. ${note}`,
+          "medication_order",
+          order.id,
+        );
       }
-      item.detail = { ...item.detail, isp_program_id: program.id };
     }
 
     item.status = "activated";
@@ -18733,6 +19079,362 @@ export class LocalApi implements ComplyraApi {
     }
     await persistMeta(this.store);
     return item;
+  }
+
+  // ------------------------------------------------------------------
+  // ISP workflow P1 — one-tap Add, undo, configuration workspace,
+  // publish / acknowledge, readiness, pipeline grants.
+  // ------------------------------------------------------------------
+
+  async acceptTrackableItem(itemId: string): Promise<TrackableItem> {
+    const session = assertSession(this.store);
+    assertCan(session, "documents.review");
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    const item = db.documentTrackableItems.find(
+      (i) => i.id === itemId && i.agencyId === session.agencyId,
+    );
+    if (!item) throw new Error("Trackable item not found.");
+    this.assertExtractionAccess(session, item.extractionId);
+    const extraction = db.documentExtractions.find((e) => e.id === item.extractionId);
+    const upload = extraction
+      ? db.documentUploads.find((u) => u.id === extraction.uploadId)
+      : undefined;
+    if (upload?.status === "rejected") {
+      throw new Error("This upload was rejected. Nothing from it can be added.");
+    }
+    if (item.status !== "proposed" && item.status !== "edited" && item.status !== "approved") {
+      throw new Error("This item was already added or declined.");
+    }
+    if (item.status !== "approved") item.status = "approved";
+    if (upload && upload.status === "extracted") upload.status = "in_review";
+    logDocumentAudit(this.store, {
+      agencyId: session.agencyId,
+      uploadId: upload?.id ?? null,
+      actor: session.userId,
+      action: "item_accepted",
+      detail: { item_id: item.id, item_type: item.itemType, title: item.title },
+    });
+    return this.activateTrackableItem(itemId);
+  }
+
+  async removePlacedRecord(itemId: string): Promise<TrackableItem> {
+    const session = assertSession(this.store);
+    assertCan(session, "documents.review");
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    const item = db.documentTrackableItems.find(
+      (i) => i.id === itemId && i.agencyId === session.agencyId,
+    );
+    if (!item) throw new Error("Trackable item not found.");
+    this.assertExtractionAccess(session, item.extractionId);
+    if (item.status !== "activated" || item.detail.already_on_chart) {
+      throw new Error("Nothing was placed from this item.");
+    }
+    if (item.detail.placement_removed_at) throw new Error("This placement was already removed.");
+    const extraction = db.documentExtractions.find((e) => e.id === item.extractionId);
+    const upload = extraction ? db.documentUploads.find((u) => u.id === extraction.uploadId) : undefined;
+    const individual = upload ? db.individuals.find((p) => p.id === upload.individualId) : undefined;
+    let removed = 0;
+    if (typeof item.detail.medication_order_id === "string") {
+      const orders = this.medOrderRows();
+      const order = orders.find((o) => o.id === item.detail.medication_order_id);
+      if (order && order.status !== "draft") {
+        throw new Error("This order is no longer a draft. Discontinue it through medication orders.");
+      }
+      const before = orders.length;
+      const kept = orders.filter((o) => !(o.id === item.detail.medication_order_id && o.status === "draft" && o.sourceItemId === item.id));
+      orders.splice(0, orders.length, ...kept);
+      removed += before - kept.length;
+    }
+    if (typeof item.detail.provider_contact_id === "string" && individual) {
+      const profile = normalizeProfile(individual, individual.profile);
+      profile.providerContacts = profile.providerContacts.filter((c) => c.id !== item.detail.provider_contact_id);
+      individual.profile = profile;
+      removed += 1;
+    }
+    const programs = db.ispPrograms.filter((p) => p.sourceUploadId === upload?.id);
+    const draftIds = new Set(programs.filter((p) => p.status === "draft").map((p) => p.id));
+    const publishedOnly =
+      draftIds.size === 0 &&
+      db.ispProgramTasks.some(
+        (t) => t.sourceItemId === item.id && programs.some((p) => p.id === t.programId && p.status === "approved"),
+      );
+    if (publishedOnly) {
+      throw new Error("These tasks are already published. Edit the configuration to change them.");
+    }
+    const before = db.ispProgramTasks.length;
+    db.ispProgramTasks = db.ispProgramTasks.filter(
+      (t) => !(t.sourceItemId === item.id && draftIds.has(t.programId)),
+    );
+    if (db.ispProgramTasks.length !== before) {
+      removed += 1;
+      for (const program of programs) if (draftIds.has(program.id)) refreshLocalGoalSummary(this.store, program);
+    }
+    item.detail = {
+      ...item.detail,
+      placement_removed_at: new Date().toISOString(),
+      placement_removed_by: session.userId,
+      placement_removed_by_name: session.fullName,
+    };
+    log(
+      this.store,
+      session,
+      "pcsp.placement_removed",
+      `${session.fullName} removed what "${item.title}" placed from the PCSP extraction.`,
+      "individual",
+      individual?.id,
+    );
+    void removed;
+    await persistMeta(this.store);
+    return item;
+  }
+
+  private ispConfigForEdit(programId: string) {
+    const session = assertSession(this.store);
+    if (!canConfigureIspData(session)) {
+      throw new Error("You do not have permission to edit ISP data.");
+    }
+    const program = this.store.db.ispPrograms.find(
+      (row) => row.id === programId && row.agencyId === session.agencyId,
+    );
+    if (!program) throw new Error("ISP data configuration not found.");
+    accessibleIndividual(this.store, session, program.individualId);
+    if (program.status !== "draft") {
+      throw new Error("Published ISP data is locked. Accepting a new item opens a draft revision.");
+    }
+    return { session, program };
+  }
+
+  async getIspConfiguration(uploadId: string): Promise<IspConfigurationView | null> {
+    const session = assertSession(this.store);
+    const configure = canConfigureIspData(session);
+    if (!configure && !hasPermission(session, "documents.review")) {
+      throw new Error("You do not have permission to do that.");
+    }
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    const upload = db.documentUploads.find(
+      (u) => u.id === uploadId && u.agencyId === session.agencyId,
+    );
+    if (!upload) throw new Error("Upload not found.");
+    accessibleIndividual(this.store, session, upload.individualId);
+    const programs = db.ispPrograms.filter(
+      (p) => p.sourceUploadId === uploadId && (configure || p.status !== "draft"),
+    );
+    const program =
+      programs.find((p) => p.status === "draft") ??
+      [...programs]
+        .filter((p) => p.status !== "draft")
+        .sort((a, b) => b.approvedAt.localeCompare(a.approvedAt))[0];
+    if (!program) return null;
+    return {
+      program: this.ispProgramView(program),
+      scoringMethods: db.ispScoringMethods.filter((m) => m.agencyId === session.agencyId),
+      isDraft: program.status === "draft",
+    };
+  }
+
+  async saveIspConfigurationTasks(programId: string, tasks: ConfigTaskInput[]) {
+    const { session, program } = this.ispConfigForEdit(programId);
+    const clean = normalizeConfigTasks(tasks);
+    const db = this.store.db;
+    db.ispProgramTasks = db.ispProgramTasks.filter((t) => t.programId !== program.id);
+    clean.forEach((task, i) => {
+      db.ispProgramTasks.push({
+        id: task.id && !db.ispProgramTasks.some((t) => t.id === task.id) ? task.id : `ispt-${crypto.randomUUID().slice(0, 8)}`,
+        programId: program.id,
+        title: task.title,
+        instructions: task.instructions,
+        sortOrder: i,
+        section: task.section,
+        groupTitle: task.groupTitle,
+        scoringMethodId: localScaleMethod(this.store, program.agencyId, task.scaleKey),
+        frequency: task.frequency,
+        measureTarget: task.measureTarget,
+        checkSchedule: task.checkSchedule,
+        sourceItemId: task.sourceItemId ?? null,
+      });
+    });
+    refreshLocalGoalSummary(this.store, program);
+    log(
+      this.store,
+      session,
+      "isp.configuration_edited",
+      `${session.fullName} saved ${clean.length} task(s) in the draft ISP data "${program.name}".`,
+      "isp_program",
+      program.id,
+    );
+    await persistMeta(this.store);
+  }
+
+  async updateIspConfiguration(
+    programId: string,
+    patch: { name: string; effectiveOn: string; expiresOn: string },
+  ) {
+    const { program } = this.ispConfigForEdit(programId);
+    const name = patch.name.trim();
+    if (!name) throw new Error("Give the configuration a name.");
+    assertCalendarDate(patch.effectiveOn, "Use a valid effective date.");
+    assertCalendarDate(patch.expiresOn, "Use a valid expiry date.");
+    if (patch.expiresOn < patch.effectiveOn) {
+      throw new Error("The expiry date must be on or after the effective date.");
+    }
+    program.name = name.slice(0, 200);
+    program.effectiveOn = patch.effectiveOn;
+    program.expiresOn = patch.expiresOn;
+    program.planYear = patch.effectiveOn.slice(0, 4);
+    program.updatedAt = new Date().toISOString();
+    await persistMeta(this.store);
+  }
+
+  async publishIspConfiguration(programId: string) {
+    const { session, program } = this.ispConfigForEdit(programId);
+    const db = this.store.db;
+    const taskCount = db.ispProgramTasks.filter((t) => t.programId === program.id).length;
+    if (taskCount === 0) throw new Error("Add at least one task before publishing.");
+    const now = new Date().toISOString();
+    for (const other of db.ispPrograms) {
+      if (
+        other.id !== program.id &&
+        other.agencyId === program.agencyId &&
+        other.individualId === program.individualId &&
+        other.planYear === program.planYear &&
+        other.status === "approved"
+      ) {
+        other.status = "superseded";
+        other.updatedAt = now;
+      }
+    }
+    program.status = "approved";
+    program.approvedBy = session.userId;
+    program.approvedByName = session.fullName;
+    program.approvedAt = now;
+    program.requiresAcknowledgement = true;
+    program.updatedAt = now;
+    const person = db.individuals.find((p) => p.id === program.individualId);
+    log(
+      this.store,
+      session,
+      "isp.configuration_published",
+      `${session.fullName} published ISP data for ${person?.fullName ?? "an Individual"} (${taskCount} tasks). Staff acknowledge it before entering data.`,
+      "isp_program",
+      program.id,
+    );
+    await persistMeta(this.store);
+  }
+
+  async acknowledgeIspProgram(programId: string) {
+    const session = assertSession(this.store);
+    const db = this.store.db;
+    const program = db.ispPrograms.find(
+      (row) => row.id === programId && row.agencyId === session.agencyId,
+    );
+    if (!program) throw new Error("ISP data not found.");
+    const person = accessibleIndividual(this.store, session, program.individualId);
+    if (program.status !== "approved" || !program.approvedAt) {
+      throw new Error("Only published ISP data can be acknowledged.");
+    }
+    db.ispAcknowledgements = db.ispAcknowledgements ?? [];
+    if (hasCurrentAcknowledgement(program, db.ispAcknowledgements, session.userId)) return;
+    const ack: IspAcknowledgement = {
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      programId: program.id,
+      staffUserId: session.userId,
+      staffName: session.fullName,
+      acknowledgedAt: new Date().toISOString(),
+      publishedAt: program.approvedAt,
+    };
+    db.ispAcknowledgements.push(ack);
+    log(
+      this.store,
+      session,
+      "isp.plan_acknowledged",
+      `${session.fullName} acknowledged ${person.fullName}'s ISP data plan and tasks.`,
+      "isp_program",
+      program.id,
+    );
+    await persistMeta(this.store);
+  }
+
+  async getIspReadiness(programId: string): Promise<IspReadiness> {
+    const session = assertSession(this.store);
+    const db = this.store.db;
+    const program = db.ispPrograms.find(
+      (row) => row.id === programId && row.agencyId === session.agencyId,
+    );
+    if (!program) throw new Error("ISP data not found.");
+    const person = accessibleIndividual(this.store, session, program.individualId);
+    if (!canConfigureIspData(session) && !hasPermission(session, "acknowledgments.manage")) {
+      throw new Error("You do not have permission to view readiness.");
+    }
+    if (program.status === "draft" && !canConfigureIspData(session)) {
+      throw new Error("ISP data not found.");
+    }
+    return computeReadiness(
+      program,
+      localAcknowledgingStaff(this.store, person),
+      db.ispAcknowledgements ?? [],
+    );
+  }
+
+  async listPipelinePermissionGrants(): Promise<StaffPermissionGrant[]> {
+    const session = assertSession(this.store);
+    if (!hasPermission(session, "roles.manage")) {
+      throw new Error("Only an administrator can view access grants.");
+    }
+    const names = new Map(this.store.db.profiles.map((p) => [p.id, p.fullName]));
+    return (this.store.db.staffPermissionGrants ?? [])
+      .filter((g) => g.agencyId === session.agencyId && isPipelineGrantableKey(g.permissionKey))
+      .map((g) => ({ ...g, grantedByName: g.grantedBy ? names.get(g.grantedBy) ?? "" : "" }))
+      .sort((a, b) => b.grantedAt.localeCompare(a.grantedAt));
+  }
+
+  async setPipelinePermissionGrant(
+    staffId: string,
+    permissionKey: PipelineGrantableKey,
+    granted: boolean,
+  ) {
+    const session = assertSession(this.store);
+    if (!isPipelineGrantableKey(permissionKey)) {
+      throw new Error("That permission cannot be granted here.");
+    }
+    if (!hasPermission(session, "roles.manage")) {
+      throw new Error("Only an administrator can change access.");
+    }
+    const member = this.store.db.memberships.find(
+      (m) => m.userId === staffId && m.agencyId === session.agencyId,
+    );
+    if (!member) throw new Error("Staff member not found in your agency.");
+    const staffName = this.store.db.profiles.find((p) => p.id === staffId)?.fullName ?? "a staff member";
+    const grants = (this.store.db.staffPermissionGrants ??= []);
+    const active = grants.find(
+      (g) =>
+        g.agencyId === session.agencyId &&
+        g.staffId === staffId &&
+        g.permissionKey === permissionKey &&
+        g.revokedAt === null,
+    );
+    const label = PIPELINE_GRANT_LABELS[permissionKey].title;
+    if (granted && !active) {
+      grants.push({
+        id: crypto.randomUUID(),
+        agencyId: session.agencyId,
+        staffId,
+        permissionKey,
+        grantedBy: session.userId,
+        grantedAt: new Date().toISOString(),
+        revokedAt: null,
+        revokedBy: null,
+      });
+      log(this.store, session, "access.permission_granted", `${session.fullName} granted ${staffName} the permission "${label}".`, "profile", staffId);
+    } else if (!granted && active) {
+      active.revokedAt = new Date().toISOString();
+      active.revokedBy = session.userId;
+      log(this.store, session, "access.permission_revoked", `${session.fullName} revoked the permission "${label}" from ${staffName}.`, "profile", staffId);
+    }
+    await persistMeta(this.store);
   }
 
   async listPhysicianOrders(individualId: string): Promise<PhysicianOrderLine[]> {

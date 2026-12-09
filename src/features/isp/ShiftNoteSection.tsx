@@ -30,6 +30,9 @@ import {
 } from "../../data/shiftNotes";
 import { centralTodayIso } from "../../data/menuRecords";
 import { currentPlanYear, type IspChartData } from "./useIspData";
+import { ispEntryUnlocked, levelsForTask, ISP_FREQUENCY_LABELS } from "../../data/ispConfiguration";
+import type { IspScoringMethod } from "../../data/shiftNotes";
+import IspReadinessPanel from "../documents/IspReadinessPanel";
 
 /**
  * Issue #80 — staff shift-note entry against the active approved ISP program.
@@ -60,6 +63,7 @@ function NoteForm({
   dateOfBirth,
   defaultWaiverService,
   onDone,
+  methods = [],
 }: {
   program: IspProgramView;
   api: ComplyraApi;
@@ -75,8 +79,10 @@ function NoteForm({
   dateOfBirth: string;
   defaultWaiverService: string;
   onDone?: () => void;
+  /** Agency scoring methods: a configured task scores on its own scale. */
+  methods?: IspScoringMethod[];
 }) {
-  const levels = [...(program.scoringMethod?.levels ?? [])].sort((a, b) => a.sortOrder - b.sortOrder);
+  const allMethods = program.scoringMethod ? [program.scoringMethod, ...methods] : methods;
   const choices = initial?.shift && !shiftOptions.includes(initial.shift)
     ? [initial.shift, ...shiftOptions]
     : shiftOptions;
@@ -267,6 +273,7 @@ function NoteForm({
       </p>
       {program.tasks.map((task) => {
         const draft = scores.find((s) => s.taskId === task.id)!;
+        const levels = levelsForTask(task, program, allMethods);
         return (
           <fieldset key={task.id} className="isp-score-field">
             <legend>
@@ -363,6 +370,7 @@ function NoteCard({
   legalName,
   dateOfBirth,
   defaultWaiverService,
+  methods = [],
 }: {
   note: ShiftNoteView;
   canEdit: boolean;
@@ -378,6 +386,7 @@ function NoteCard({
   legalName: string;
   dateOfBirth: string;
   defaultWaiverService: string;
+  methods?: IspScoringMethod[];
 }) {
   const [editing, setEditing] = useState(false);
   const times = clinicianTimes(note);
@@ -386,8 +395,11 @@ function NoteCard({
     location: note.location?.trim() || defaultLocation,
     staffTitle: note.staffTitle?.trim() || staffTitles[note.staffUserId] || "",
   };
+  // Every level of every scale this note could have used (per-task scales).
   const levelById = new Map(
-    (program?.scoringMethod?.levels ?? []).map((level) => [level.id, level]),
+    [...(program?.scoringMethod ? [program.scoringMethod] : []), ...methods]
+      .flatMap((method) => method.levels)
+      .map((level) => [level.id, level]),
   );
   return (
     <div className="isp-note-card">
@@ -444,6 +456,7 @@ function NoteCard({
           dateOfBirth={dateOfBirth}
           defaultWaiverService={defaultWaiverService}
           onDone={() => setEditing(false)}
+          methods={methods}
         />
       ) : (
         <>
@@ -492,6 +505,60 @@ function NoteCard({
   );
 }
 
+/**
+ * ISP workflow P1 — the staff acknowledgement that unlocks data entry on a
+ * published configuration: the plan's tasks, how each is scored and how
+ * often, then one "I have read and acknowledge" action.
+ */
+function PlanAcknowledgement({
+  program,
+  api,
+  runIsp,
+}: {
+  program: IspProgramView;
+  api: ComplyraApi;
+  runIsp: (action: () => Promise<unknown>) => Promise<boolean>;
+}) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="isp-ack-panel" role="region" aria-label="Acknowledge the plan">
+      <p className="isp-ack-status">
+        <span aria-hidden="true">●</span> Acknowledgement needed before you enter data
+      </p>
+      <p className="muted">
+        Read this Individual&apos;s plan tasks below. Data entry opens for you once you acknowledge them.
+      </p>
+      <ul className="isp-ack-tasks">
+        {program.tasks.map((task) => (
+          <li key={task.id}>
+            <strong>{task.title}</strong>
+            {task.frequency ? ` · ${ISP_FREQUENCY_LABELS[task.frequency]}` : ""}
+            {task.checkSchedule ? ` · ${task.checkSchedule}` : ""}
+            {task.instructions ? <span className="muted"> — {task.instructions}</span> : null}
+          </li>
+        ))}
+      </ul>
+      <div className="chart-actions">
+        <button
+          type="button"
+          className="button primary"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await runIsp(() => api.acknowledgeIspProgram(program.id));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {busy ? "Saving…" : "I have read the plan and tasks — acknowledge"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function ShiftNoteSection({
   individualId,
   data,
@@ -510,6 +577,7 @@ export default function ShiftNoteSection({
   dateOfBirth,
   defaultWaiverService,
   onOpenNotes,
+  canViewReadiness = false,
 }: {
   individualId: string;
   data: IspChartData;
@@ -528,6 +596,8 @@ export default function ShiftNoteSection({
   legalName: string;
   dateOfBirth: string;
   defaultWaiverService: string;
+  /** ISP workflow P1: HM / configurer readiness view on a published plan. */
+  canViewReadiness?: boolean;
   /** Print or download the selected window. Omitted when the chart has no session. */
   onOpenNotes?: (
     mode: "download" | "print",
@@ -546,6 +616,12 @@ export default function ShiftNoteSection({
     overnightEnd: "06:00",
   });
   const [showForm, setShowForm] = useState(false);
+  // ISP workflow P1: a configuration published from a PCSP unlocks entry
+  // only after this person acknowledged the plan and tasks (the database
+  // refuses the note otherwise — this just says why up front).
+  const entryUnlocked = program
+    ? ispEntryUnlocked(program, program.acknowledgements ?? [], sessionUserId)
+    : false;
   const [reportDescription, setReportDescription] = useState(program?.name ?? "");
   const [windowKey, setWindowKey] = useState("recent");
   const printed = shiftNotesForPrint(data.notes, todayIso());
@@ -577,14 +653,20 @@ export default function ShiftNoteSection({
           <p className="stack-help">
             Noting against <strong>{program.name}</strong> (plan year {program.planYear}).
           </p>
-          {canEnter && !showForm && (
+          {canViewReadiness && program.requiresAcknowledgement && (
+            <IspReadinessPanel api={api} programId={program.id} version={program.acknowledgements?.length ?? 0} />
+          )}
+          {canEnter && !entryUnlocked && (
+            <PlanAcknowledgement program={program} api={api} runIsp={runIsp} />
+          )}
+          {canEnter && entryUnlocked && !showForm && (
             <div className="chart-actions">
               <button type="button" className="button primary" onClick={() => setShowForm(true)}>
                 New shift note
               </button>
             </div>
           )}
-          {canEnter && showForm && (
+          {canEnter && entryUnlocked && showForm && (
             <NoteForm
               program={program}
               api={api}
@@ -598,6 +680,7 @@ export default function ShiftNoteSection({
               dateOfBirth={dateOfBirth}
               defaultWaiverService={defaultWaiverService}
               onDone={() => setShowForm(false)}
+              methods={data.scoringMethods}
             />
           )}
           {!canEnter && (
@@ -684,6 +767,7 @@ export default function ShiftNoteSection({
               legalName={legalName}
               dateOfBirth={dateOfBirth}
               defaultWaiverService={defaultWaiverService}
+              methods={data.scoringMethods}
             />
           ))}
           {recent.length > SHIFT_NOTES_PREVIEW && (

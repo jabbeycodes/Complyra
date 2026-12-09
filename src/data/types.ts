@@ -1427,6 +1427,10 @@ export interface MedicationOrder {
   discardReason: string;
   createdAt: string;
   updatedAt: string;
+  /** ISP workflow P1: "pcsp" when placed from an accepted PCSP proposal. */
+  source?: "manual" | "pcsp";
+  /** ISP workflow P1: the accepted proposal that placed this draft. */
+  sourceItemId?: string | null;
 }
 
 /** Input for creating a draft order. */

@@ -35,6 +35,9 @@ export const PERMISSION_KEYS = [
   "documents.upload",
   // PCSP-EXTRACTION (documents.review goes here)
   "documents.review",
+  // ISP WORKFLOW P1 (2026-12-07): edit + publish the ISP Data configuration
+  // built from an accepted PCSP. PM default; grantable to any one person.
+  "isp.configure",
   "requirements.approve",
   "requirements.complete",
   "acknowledgments.manage",
@@ -207,6 +210,8 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "documents.upload",
       // PCSP-EXTRACTION: review/approve AI-extracted items.
       "documents.review",
+      // ISP WORKFLOW P1: the PM owns the PCSP → ISP Data pipeline by default.
+      "isp.configure",
       "requirements.approve",
       "requirements.complete",
       "acknowledgments.manage",
@@ -457,6 +462,8 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   "documents.upload": "Create and upload plans",
   // PCSP-EXTRACTION (2026-09-14): review/approve AI-extracted document items.
   "documents.review": "Review and approve extracted document items",
+  // ISP WORKFLOW P1 (2026-12-07)
+  "isp.configure": "Edit and publish ISP data built from a PCSP",
   "requirements.approve": "Approve requirements",
   "requirements.complete": "Record completions",
   "acknowledgments.manage": "Manage acknowledgment sheets",
@@ -752,6 +759,20 @@ export function canCreateIndividual(roleKey: string) {
  */
 export function canConfigureIspTasks(roleKey: string) {
   return ["administrator", "program_manager"].includes(roleKey);
+}
+
+/**
+ * ISP workflow P1 — edit and publish the ISP Data configuration built from a
+ * PCSP. A capability check, not a role check: the isp.configure permission
+ * (PM / administrator by role default, or a per-person grant from Manage
+ * access), plus the Issue #80 configuring roles.
+ */
+export function canConfigureIspData(session: {
+  roleKey: string;
+  permissions?: Partial<PermissionMap>;
+  role?: string;
+}) {
+  return canConfigureIspTasks(session.roleKey) || hasPermission(session, "isp.configure");
 }
 
 /** Issue #80 — who may enter shift notes against an approved ISP program. */
