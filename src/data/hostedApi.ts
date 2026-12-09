@@ -287,6 +287,7 @@ import {
   type PermissionKey,
   type PermissionMap,
 } from "./permissions";
+import { activityLogScope, filterActivityRows, isPersonGrantableKey } from "./activityAccess";
 import {
   canEditShiftNoteRow,
   displayStaffTitle,
@@ -3451,7 +3452,13 @@ export class HostedApi implements ComplyraApi {
     const appointmentRows = appointmentsRes.error ? [] : (appointmentsRes.data ?? []);
 
     const canViewPeople = hasPermission(session, "individuals.view");
-    const canReadAudit = hasPermission(session, "audit.read") || canViewPeople;
+    // T110: activity.read holders (HR by default) read the workforce slice;
+    // the audit_events policies return only those rows to them, and the
+    // shared filter keeps the client to the same rule.
+    const activityScope = activityLogScope(
+      session,
+      hasPermission(session, "audit.read") || canViewPeople,
+    );
     const sites = (sitesRes.data ?? []).map(mapSite);
     const programs = programsRes.data ?? [];
     const individuals = canViewPeople
@@ -3768,7 +3775,14 @@ export class HostedApi implements ComplyraApi {
           } satisfies Plan,
         ];
       }),
-      activity: (canReadAudit ? auditRes.data ?? [] : []).map((event) => ({
+      activity: (activityScope === "own"
+        ? []
+        : filterActivityRows(
+            (auditRes.data ?? []).map((event) => ({ ...event, action: String(event.action) })),
+            activityScope,
+            session.userId,
+          )
+      ).map((event) => ({
         id: event.id as string,
         text: String(event.action).replaceAll(".", " "),
         detail: (event.detail as string) ?? "",
@@ -8710,39 +8724,30 @@ export class HostedApi implements ComplyraApi {
       .eq("agency_id", membership.agency_id)
       .eq("template_key", roleKey)
       .maybeSingle();
-    // ISP workflow P1: the staffer's own active pipeline grants (RLS lets a
-    // staffer read their own rows). Best-effort overlay for the UI only — a
-    // failed read must never block sign-in; the database still enforces
-    // every grant inside private.has_permission().
-    let grantRows: { permission_key?: unknown; revoked_at?: unknown }[] = [];
-    try {
-      const { data } = await this.client
-        .from("hr_staff_permission_grants")
-        .select("permission_key, revoked_at")
-        .eq("agency_id", membership.agency_id)
-        .eq("staff_id", profile.id);
-      if (Array.isArray(data)) {
-        grantRows = (data as { permission_key?: unknown; revoked_at?: unknown }[]).filter(
-          (row) => row.revoked_at == null,
-        );
-      }
-    } catch {
-      grantRows = [];
-    }
-    // QA AUDITOR GRANT: an administrator-given qa.audit grant joins the
-    // session (the database honours the same grant in has_permission).
-    // A failed read simply leaves the grant off — never widens access.
-    let qaAuditorGrant = false;
-    if (!qaAuditorGrantProblem(roleKey)) {
-      const { data: grantRow } = await this.client
-        .from("hr_staff_permission_grants")
-        .select("id")
-        .eq("agency_id", membership.agency_id)
-        .eq("staff_id", profile.id)
-        .eq("permission_key", "qa.audit")
-        .is("revoked_at", null)
-        .maybeSingle();
-      qaAuditorGrant = Boolean(grantRow);
+    // Per-person grants (hr_staff_permission_grants) join the session; the
+    // database honours the same rows. One read covers every kind, and a
+    // failed read simply leaves the grants off — it never widens access or
+    // blocks sign-in.
+    const personalGrants = await this.activePersonalGrants(membership.agency_id, profile.id);
+    const grantedKeys = personalGrants.map((grant) => String(grant.permission_key));
+    // QA AUDITOR GRANT: an administrator-given qa.audit grant (eligible roles only).
+    const qaAuditorGrant =
+      !qaAuditorGrantProblem(roleKey) && grantedKeys.includes("qa.audit");
+    const permissions: PermissionMap = withQaAuditorGrant(
+      {
+        ...((agencyRole?.permissions as PermissionMap) ?? defaultPermissions(roleKey)),
+        // ISP workflow P1: per-person grants of the pipeline permissions
+        // (the staffer may read their own grants; has_permission() honors them).
+        ...pipelineGrantOverlay(personalGrants),
+      },
+      roleKey,
+      qaAuditorGrant,
+    );
+    // T110: capabilities an administrator grants to one person
+    // (activity.read) open the same surfaces as a role grant
+    // (private.can_read_activity_log honours the same rows).
+    for (const key of grantedKeys) {
+      if (isPersonGrantableKey(key)) permissions[key] = true;
     }
     return {
       userId: profile.id,
@@ -8759,16 +8764,7 @@ export class HostedApi implements ComplyraApi {
       siteId: membership.site_id,
       mustChangePassword: Boolean(profile.must_change_password),
       expiresOn: membership.expires_on ? String(membership.expires_on).slice(0, 10) : null,
-      permissions: withQaAuditorGrant(
-        {
-          ...((agencyRole?.permissions as PermissionMap) ?? defaultPermissions(roleKey)),
-          // ISP workflow P1: per-person grants of the pipeline permissions
-          // (the staffer may read their own grants; has_permission() honors them).
-          ...pipelineGrantOverlay(grantRows),
-        },
-        roleKey,
-        qaAuditorGrant,
-      ),
+      permissions,
       platformAdmin: Boolean(profile.platform_admin),
       agencyProvisionedBy: agency?.provisioned_by === "self" || agency?.provisioned_by === "platform"
         ? agency.provisioned_by
@@ -8778,6 +8774,29 @@ export class HostedApi implements ComplyraApi {
           ? agency.status
           : "active",
     };
+  }
+
+  /**
+   * T110: this person's active per-person grants (hr_staff_permission_grants;
+   * the select policy shows a person their own rows). A failed read never
+   * blocks sign-in — it only withholds the extra surface; the database check
+   * is the enforcement either way.
+   */
+  private async activePersonalGrants(
+    agencyId: string,
+    userId: string,
+  ): Promise<{ permission_key: unknown }[]> {
+    try {
+      const { data, error } = await this.client
+        .from("hr_staff_permission_grants")
+        .select("permission_key")
+        .eq("agency_id", agencyId)
+        .eq("staff_id", userId)
+        .is("revoked_at", null);
+      return error ? [] : ((data ?? []) as { permission_key: unknown }[]);
+    } catch {
+      return [];
+    }
   }
 
   private async audit(

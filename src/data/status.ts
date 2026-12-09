@@ -120,7 +120,14 @@ export function pageVisible(session: SessionUser, page: string) {
     // all (nav hidden and direct navigation refused, like every other
     // pageVisible gate).
     if (session.roleKey === "dsp") return false;
-    return can(session, "audit.read") || can(session, "individuals.view");
+    // PAYROLL-INTEGRITY (T110): activity.read opens the workforce slice of
+    // the log (HR by default; grantable per person). The rows themselves
+    // are filtered by the audit_events select policies, not by this gate.
+    return (
+      can(session, "audit.read") ||
+      can(session, "individuals.view") ||
+      can(session, "activity.read")
+    );
   }
   // HR-ROLES (2026-09-13): editing role templates is roles.manage, separate
   // from assigning roles to people (members.assign_roles).

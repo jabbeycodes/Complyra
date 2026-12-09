@@ -148,6 +148,41 @@ export interface HrTimecardApproval {
   note: string | null;
 }
 
+/**
+ * PAYROLL-INTEGRITY (T108/T109): one entry in a timecard's append-only
+ * decision history. Each entry belongs to exactly one timecard (pay period +
+ * person) and carries who acted, when, and the note they wrote — the same
+ * attributed shape as the time-off history (HrTimeOffEvent). Hosted, the
+ * rows are written by a server trigger, never by the browser.
+ */
+export interface HrTimecardEvent {
+  id: string;
+  approvalId: string;
+  payPeriodId: string;
+  staffId: string;
+  actorId: string | null;
+  event: "submitted" | "approved" | "changes_requested";
+  note: string | null;
+  createdAt: string;
+}
+
+/**
+ * T111: which reviewer decisions a timecard still offers. An APPROVED
+ * timecard is settled: neither "Approve" (which would overwrite the
+ * approver, time and note) nor "Request changes" is offered. Reopening an
+ * approved timecard is a separate, recorded flow — not a reviewer decision.
+ * The stores and the database guard enforce the same rule.
+ */
+export function timecardDecisionActions(
+  approval: Pick<HrTimecardApproval, "status"> | null,
+): { canApprove: boolean; canRequestChanges: boolean } {
+  if (approval?.status === "approved") return { canApprove: false, canRequestChanges: false };
+  return { canApprove: true, canRequestChanges: true };
+}
+
+export const TIMECARD_ALREADY_APPROVED =
+  "This timecard is already approved. An approved timecard cannot be decided again.";
+
 export interface HrDocument {
   id: string;
   agencyId: string;

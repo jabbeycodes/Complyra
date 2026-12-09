@@ -12,7 +12,7 @@ export const PERMISSION_GROUPS: readonly PermissionGroup[] = [
   { title: "Clinical and health", keys: ["clinical.view", "health.record", "behavior.record", "behavior.plan"] },
   { title: "Delegations", keys: ["delegation.templates.view", "delegation.templates.manage", "delegation.activate", "delegation.assign", "delegation.training.review", "delegation.training.approve", "delegation.acknowledge"] },
   { title: "Event reports", keys: ["ger.create", "ger.review", "ger.resolve"] },
-  { title: "Audits and corrective actions", keys: ["audit.read", "audit.export", "qa.audit", "qa.dispute", "qa.schedule", "correctiveActions.manage"] },
+  { title: "Audits and corrective actions", keys: ["audit.read", "audit.export", "activity.read", "qa.audit", "qa.dispute", "qa.schedule", "correctiveActions.manage"] },
   { title: "Schedule, time and pay", keys: ["hub.access", "hub.view_team", "hub.manage_schedule", "hub.manage_staffing", "hub.review_timecards", "hub.approve_time_off", "hub.approve_payroll", "hub.manage_pay_settings", "hub.manage_documents", "hub.remote_punch"] },
   { title: "Recognition", keys: ["recognition.view_winners", "recognition.rate_hm", "recognition.review_dsp", "recognition.manage"] },
   { title: "Messages and mileage", keys: ["messages.use", "mileage.manage"] },

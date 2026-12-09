@@ -113,12 +113,14 @@ import {
   hrShiftSpanProblem,
   pairPunches,
   rollupCompliance,
+  timecardDecisionActions,
 } from "../../data/hr";
 import { agencyFileSlug } from "../../domain";
 import { useOperatingRules, useOvertimeLines } from "./useOvertimeLines";
 import { shiftFormFromSpan, shiftSpanFromForm } from "../../data/shiftForm";
 import { addIsoDays, coverageQueryWindow, currentWeekStart, dayHeading, shiftTimeOnDate, shiftTouchesDate, weekDates } from "../coverage/coverageWeek";
 import { shiftNotesForDisplay } from "../coverage/scheduleChecks";
+import { TimecardDecisionRecord, decisionByline } from "./TimecardDecisionRecord";
 import {
   paidLeaveHours,
   payPeriodPunchWindow,
@@ -140,6 +142,7 @@ import type {
   HrReadinessRequirement,
   HrShift,
   HrTimecardApproval,
+  HrTimecardEvent,
   HrTimeOffRequest,
   PayrollRow,
   ReadinessResult,
@@ -305,6 +308,12 @@ function statusClass(status: string): string {
 function staffName(staffList: HubStaffEntry[], userId: string | null): string {
   if (!userId) return "Open shift";
   return staffList.find((s) => s.userId === userId)?.fullName ?? "Unknown staff";
+}
+
+/** Who acted on a record; never "Open shift" (that fallback is for shifts). */
+function reviewerName(staffList: HubStaffEntry[], userId: string | null): string {
+  if (!userId) return "System";
+  return staffList.find((s) => s.userId === userId)?.fullName ?? "A reviewer";
 }
 
 function siteName(sites: HubSite[], siteId: string | null): string {
@@ -821,7 +830,7 @@ export function EmployeeHubShell({
           />
         </TabsPanel>
         <TabsPanel value="timecard">
-          <MyTimecardTab session={session} store={store} onChanged={refresh} />
+          <MyTimecardTab session={session} store={store} staffList={staffList} onChanged={refresh} />
         </TabsPanel>
         <TabsPanel value="compliance"><MyComplianceTab session={session} store={store} /></TabsPanel>
         <TabsPanel value="in-home-training">
@@ -1780,16 +1789,19 @@ export function TimeClockTab({
 function MyTimecardTab({
   session,
   store,
+  staffList,
   onChanged,
 }: {
   session: SessionUser;
   store: HrStore;
+  staffList: HubStaffEntry[];
   onChanged: () => void;
 }) {
   const [periods, setPeriods] = useState<HrPayPeriod[]>([]);
   const [periodId, setPeriodId] = useState("");
   const [windowPunches, setWindowPunches] = useState<HrPunch[]>([]);
   const [approval, setApproval] = useState<HrTimecardApproval | null>(null);
+  const [timecardEvents, setTimecardEvents] = useState<HrTimecardEvent[]>([]);
   const [corrections, setCorrections] = useState<HrPunchCorrection[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -1826,12 +1838,14 @@ function MyTimecardTab({
       store.listPunches(session.userId, punchWindow.from, punchWindow.to),
       store.getTimecardApproval(period.id, session.userId),
       store.listPunchCorrections({ staffId: session.userId }),
+      store.listTimecardEvents(period.id, session.userId).catch(() => [] as HrTimecardEvent[]),
     ])
-      .then(([p, a, c]) => {
+      .then(([p, a, c, ev]) => {
         if (cancelled) return;
         setWindowPunches(p);
         setApproval(a);
         setCorrections(c);
+        setTimecardEvents(ev);
         setLoading(false);
       })
       .catch((err) => {
@@ -1866,6 +1880,9 @@ function MyTimecardTab({
     try {
       const a = await store.submitTimecard(period.id);
       setApproval(a);
+      setTimecardEvents(
+        await store.listTimecardEvents(period.id, session.userId).catch(() => timecardEvents),
+      );
       onChanged();
     } catch (err) {
       setError(errMessage(err, "Could not submit your timecard."));
@@ -2044,7 +2061,12 @@ function MyTimecardTab({
                   : "Submit for approval"}
             </button>
           </div>
-          {approval?.note && <p className="hub-sub">Manager note: {approval.note}</p>}
+          <TimecardDecisionRecord
+            approval={approval}
+            events={timecardEvents}
+            nameOf={(id) => (id === session.userId ? "You" : reviewerName(staffList, id))}
+            noteLabel="Reviewer's note"
+          />
         </>
       )}
       {isKioskStoreAvailable(store) && (
@@ -3949,11 +3971,20 @@ function TimecardsTab({
   const [windowPunches, setWindowPunches] = useState<HrPunch[]>([]);
   const [shifts, setShifts] = useState<HrShift[]>([]);
   const [approval, setApproval] = useState<HrTimecardApproval | null>(null);
+  const [timecardEvents, setTimecardEvents] = useState<HrTimecardEvent[]>([]);
   const [corrections, setCorrections] = useState<HrPunchCorrection[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState("");
+  // T108: the decision note draft belongs to ONE timecard (pay period +
+  // person). It used to be a single component-wide value: whatever was typed
+  // for one person rode along to the next person or period picked, and into
+  // punch-correction decisions. Keyed by card, a draft can never be read
+  // for — or saved onto — any other timecard.
+  const cardKey = `${periodId}:${staffId}`;
+  const [noteDraft, setNoteDraft] = useState<{ key: string; text: string }>({ key: "", text: "" });
+  const note = noteDraft.key === cardKey ? noteDraft.text : "";
+  const setNote = (text: string) => setNoteDraft({ key: cardKey, text });
   // Bumped after a manager adds or edits a punch, to reload the card.
   const [reloadKey, setReloadKey] = useState(0);
   const overtimeRules = useOvertimeRules(store);
@@ -3991,13 +4022,16 @@ function TimecardsTab({
       store.listShifts(`${period.startsOn}T00:00:00`, `${period.endsOn}T23:59:59`),
       store.getTimecardApproval(period.id, staffId),
       store.listPunchCorrections({ staffId }),
+      // History is additive: a missing history never blocks the card.
+      store.listTimecardEvents(period.id, staffId).catch(() => [] as HrTimecardEvent[]),
     ])
-      .then(([p, sh, a, c]) => {
+      .then(([p, sh, a, c, ev]) => {
         if (cancelled) return;
         setWindowPunches(p);
         setShifts(sh);
         setApproval(a);
         setCorrections(c);
+        setTimecardEvents(ev);
         setLoading(false);
       })
       .catch((err) => {
@@ -4026,7 +4060,8 @@ function TimecardsTab({
   const pendingCorrections = corrections.filter((c) => c.status === "pending");
   const isOwn = staffId === session.userId;
   const exported = period?.status === "exported";
-  const returnsApproved = approval?.status === "approved";
+  const isApproved = approval?.status === "approved";
+  const decisionActions = timecardDecisionActions(approval);
 
   // Scheduled vs actual hours per day, with variance flags at ±15 minutes.
   const variance = useMemo(
@@ -4045,7 +4080,9 @@ function TimecardsTab({
     setBusy(true);
     setError("");
     try {
-      const updated = await store.decidePunchCorrection(id, approve, note);
+      // T108: a correction decision is its own record — it never borrows
+      // the timecard's decision note.
+      const updated = await store.decidePunchCorrection(id, approve);
       setCorrections((prev) => prev.map((c) => (c.id === id ? updated : c)));
       onChanged();
     } catch (err) {
@@ -4062,7 +4099,10 @@ function TimecardsTab({
     try {
       const updated = await store.decideTimecard(period.id, staffId, status, note);
       setApproval(updated);
-      setNote("");
+      setNoteDraft({ key: "", text: "" });
+      setTimecardEvents(
+        await store.listTimecardEvents(period.id, staffId).catch(() => timecardEvents),
+      );
       onChanged();
     } catch (err) {
       setError(errMessage(err, "Could not decide the timecard."));
@@ -4173,8 +4213,8 @@ function TimecardsTab({
                   ? "Someone else must change your own time."
                   : period.status !== "open"
                     ? "This pay period is closed. Reopen it under Payroll to change punches."
-                    : returnsApproved
-                      ? "This timecard is approved. Return it for changes to change punches."
+                    : isApproved
+                      ? "This timecard is approved, so its punches cannot change."
                       : null
               }
               onSaved={() => {
@@ -4218,33 +4258,46 @@ function TimecardsTab({
               <p className="hub-sub">
                 This pay period was already sent to payroll. Reopen it under Payroll first.
               </p>
+            ) : isApproved ? (
+              <p className="hub-sub">This timecard is approved. Approved timecards are not decided again.</p>
             ) : (
               <>
                 <div className="hub-form">
                   <label className="hub-form-wide">
-                    Note for {staffName(staffList, staffId)}{" "}
-                    {returnsApproved ? "(needed to return an approved timecard)" : "(optional)"}
-                    <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Thanks — approved" />
+                    Note for {staffName(staffList, staffId)} (optional)
+                    <input
+                      value={note}
+                      onChange={(e) => setNote(e.target.value)}
+                      aria-describedby="timecard-note-help"
+                    />
                   </label>
+                  <p className="hub-sub" id="timecard-note-help">
+                    Saved on this timecard only, with your name and the time.
+                  </p>
                 </div>
                 <div className="hub-form-actions">
-                  <button className="hub-btn primary" disabled={busy} onClick={() => decideTimecard("approved")}>
-                    <Check size={16} /> Approve timecard
-                  </button>
-                  <button
-                    className="hub-btn danger"
-                    disabled={busy || (returnsApproved && (!note.trim() || period.status === "locked"))}
-                    onClick={() => decideTimecard("changes_requested")}
-                  >
-                    Request changes
-                  </button>
+                  {decisionActions.canApprove && (
+                    <button className="hub-btn primary" disabled={busy} onClick={() => decideTimecard("approved")}>
+                      <Check size={16} /> Approve timecard
+                    </button>
+                  )}
+                  {decisionActions.canRequestChanges && (
+                    <button
+                      className="hub-btn danger"
+                      disabled={busy}
+                      onClick={() => decideTimecard("changes_requested")}
+                    >
+                      Request changes
+                    </button>
+                  )}
                 </div>
-                {returnsApproved && period.status === "locked" && (
-                  <p className="hub-sub">This pay period is locked. Reopen it under Payroll to return this timecard.</p>
-                )}
               </>
             )}
-            {approval?.note && <p className="hub-sub">Last note: {approval.note}</p>}
+            <TimecardDecisionRecord
+              approval={approval}
+              events={timecardEvents}
+              nameOf={(id) => reviewerName(staffList, id)}
+            />
           </div>
         </>
       )}
@@ -4732,6 +4785,7 @@ function PayrollTab({
                   </button>
                 </div>
               )}
+              <PayPeriodTimecards store={store} period={p} staffList={staffList} />
             </li>
           ))}
         </ul>
@@ -4739,6 +4793,61 @@ function PayrollTab({
       {canManagePaySettings && <PaySettingsSection store={store} />}
       {canManagePaySettings && <PunchRulesConfig store={store} />}
     </section>
+  );
+}
+
+/**
+ * T109: who approved each timecard in a pay period, and when. Loaded only
+ * when opened, from the stored approval rows (the record of truth the
+ * export reads).
+ */
+function PayPeriodTimecards({
+  store,
+  period,
+  staffList,
+}: {
+  store: HrStore;
+  period: HrPayPeriod;
+  staffList: HubStaffEntry[];
+}) {
+  const [rows, setRows] = useState<HrTimecardApproval[] | null>(null);
+  const [error, setError] = useState("");
+  const onToggle = (open: boolean) => {
+    if (!open || rows) return;
+    store
+      .listTimecardApprovals(period.id)
+      .then(setRows)
+      .catch((err) => setError(errMessage(err, "Could not load this period's timecards.")));
+  };
+  const nameOf = (id: string | null) => reviewerName(staffList, id);
+  return (
+    <details onToggle={(e) => onToggle((e.currentTarget as HTMLDetailsElement).open)}>
+      <summary>Timecards in this period</summary>
+      {error && <div className="hub-error" role="alert">{error}</div>}
+      {!rows && !error ? (
+        <p className="hub-sub">Loading timecards…</p>
+      ) : rows && rows.length === 0 ? (
+        <p className="hub-sub">No timecards submitted or decided yet.</p>
+      ) : (
+        <ul className="hub-list">
+          {(rows ?? [])
+            .slice()
+            .sort((a, b) => nameOf(a.staffId).localeCompare(nameOf(b.staffId)))
+            .map((a) => (
+              <li className="hub-list-item" key={a.id}>
+                <div className="hub-item-main">
+                  <span className="hub-item-title">{staffName(staffList, a.staffId)}</span>
+                  <span className="hub-item-sub">
+                    {decisionByline(a, nameOf) ?? "Not decided yet"}
+                    {a.note && decisionByline(a, nameOf) ? ` · Note: ${a.note}` : ""}
+                  </span>
+                </div>
+                <span className={statusClass(a.status)}>{a.status.replace("_", " ")}</span>
+              </li>
+            ))}
+        </ul>
+      )}
+    </details>
   );
 }
 
