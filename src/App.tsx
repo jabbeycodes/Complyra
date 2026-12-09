@@ -11,7 +11,7 @@ import {
   type ConsentScoreInput,
 } from "./features/overview/consentCompliance";
 import { watchLayout } from "./narrowLayout";
-import { Fragment, lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   LayoutDashboard,
   Users,
@@ -155,6 +155,7 @@ const QaAuditsPage = lazy(() => import("./features/qa/QaAuditsPage"));
 const RoleDashboardPage = lazy(() => import("./features/dashboards/RoleDashboardPage"));
 // LIFEPATH-P4-IMPORT (certificates)
 import { Award } from "lucide-react";
+import { ActivityLog } from "./features/ActivityLog";
 import CertificateManager from "./features/certificates/CertificateManager";
 const CommandCenter = lazy(() => import("./components/CommandCenter"));
 import StaffCertificatesModal from "./features/certificates/StaffCertificatesModal";
@@ -304,6 +305,15 @@ function WorkspaceApp() {
     usingHostedBackend,
   } = useData();
   const operating = useOperatingRules(session);
+  // Activity-log search asks the server (the page itself lists only the
+  // newest entries). Stable per api/session so the search effect settles.
+  const activitySearch = useMemo(
+    () =>
+      api?.searchActivity && session
+        ? (text: string) => api.searchActivity!(session, text)
+        : undefined,
+    [api, session],
+  );
   // CONSENT SCORE (founder decision, 2026-11-02): the consent register
   // feeds the compliance scores below; its state is adapted to a
   // ConsentScoreInput once the visible sites are known (after the
@@ -2585,38 +2595,10 @@ function WorkspaceApp() {
               {page === "Activity log" && (
                 <>
                   <PageHeading title="Activity" />
-                  <section className="panel timeline-panel">
-                    {data.activity.length === 0 && (
-                      <Empty title="No activity yet" text="Completed work, documents and alerts appear here." mark="quiet" />
-                    )}
-                    {data.activity.map((a) => (
-                      <div className="timeline-row" key={a.id}>
-                        <span
-                          className={`activity-icon ${a.kind === "complete" ? "green" : a.kind === "alert" ? "red" : "purple"}`}
-                        >
-                          {a.kind === "complete" ? (
-                            <Check size={17} />
-                          ) : a.kind === "alert" ? (
-                            <CircleAlert size={17} />
-                          ) : (
-                            <FileText size={17} />
-                          )}
-                        </span>
-                        <div>
-                          <h3>{a.text}</h3>
-                          <p>{a.detail}</p>
-                        </div>
-                        <time>
-                          {new Date(a.time).toLocaleString("en-US", {
-                            month: "short",
-                            day: "numeric",
-                            hour: "numeric",
-                            minute: "2-digit",
-                          })}
-                        </time>
-                      </div>
-                    ))}
-                  </section>
+                  <ActivityLog
+                    activity={data.activity}
+                    search={activitySearch}
+                  />
                   <p className="quiet-note">
                     Every entry here is written to your agency&apos;s server
                     audit trail the moment the work happens — who did it, what

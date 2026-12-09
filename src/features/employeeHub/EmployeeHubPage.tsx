@@ -114,13 +114,25 @@ import {
   pairPunches,
   rollupCompliance,
   timecardDecisionActions,
+  timecardState,
+  TIMECARD_STATE_LABEL,
 } from "../../data/hr";
+import {
+  approvedTimecardSummary,
+  timecardReview,
+  timecardReviewPunches,
+} from "../../data/timecardApproval";
 import { agencyFileSlug } from "../../domain";
 import { useOperatingRules, useOvertimeLines } from "./useOvertimeLines";
 import { shiftFormFromSpan, shiftSpanFromForm } from "../../data/shiftForm";
 import { addIsoDays, coverageQueryWindow, currentWeekStart, dayHeading, shiftTimeOnDate, shiftTouchesDate, weekDates } from "../coverage/coverageWeek";
 import { shiftNotesForDisplay } from "../coverage/scheduleChecks";
-import { TimecardDecisionRecord, decisionByline } from "./TimecardDecisionRecord";
+import {
+  TimecardDecisionRecord,
+  amendmentNotice,
+  approvedHoursLine,
+  decisionByline,
+} from "./TimecardDecisionRecord";
 import {
   paidLeaveHours,
   payPeriodPunchWindow,
@@ -146,6 +158,7 @@ import type {
   HrTimeOffRequest,
   PayrollRow,
   ReadinessResult,
+  TimecardSummary,
 } from "../../data/hr";
 import {
   createHrStore,
@@ -1872,6 +1885,16 @@ function MyTimecardTab({
     [windowPunches, period, overtimeRules, weekStartsOn],
   );
   const segments = useMemo(() => pairPunches(punches), [punches]);
+  // T136: an approved timecard shows the hours its approval covers — never
+  // hours recorded after it. Changes since approval are shown as such.
+  const approvedSummary = useMemo(
+    () =>
+      period
+        ? approvedTimecardSummary(approval, period, timecardOptions(overtimeRules, weekStartsOn))
+        : null,
+    [approval, period, overtimeRules, weekStartsOn],
+  );
+  const cardState = timecardState(approval);
 
   const submit = async () => {
     if (!period) return;
@@ -1940,11 +1963,18 @@ function MyTimecardTab({
       ) : (
         <>
           <div className="hub-row" style={{ marginBottom: 12 }}>
-            <div>
-              <strong>{fmtHours(summary.totalMinutes)}</strong> total ·{" "}
-              {fmtHours(summary.regularMinutes)} regular · {fmtHours(summary.overtimeMinutes)} OT
-            </div>
-            {approval && <span className={statusClass(approval.status)}>{approval.status.replace("_", " ")}</span>}
+            {approvedSummary ? (
+              <div>
+                <strong>{fmtHours(approvedSummary.totalMinutes)}</strong> approved ·{" "}
+                {fmtHours(approvedSummary.regularMinutes)} regular · {fmtHours(approvedSummary.overtimeMinutes)} OT
+              </div>
+            ) : (
+              <div>
+                <strong>{fmtHours(summary.totalMinutes)}</strong> total ·{" "}
+                {fmtHours(summary.regularMinutes)} regular · {fmtHours(summary.overtimeMinutes)} OT
+              </div>
+            )}
+            {approval && <span className={statusClass(cardState)}>{TIMECARD_STATE_LABEL[cardState]}</span>}
           </div>
           {segments.length === 0 ? (
             <Empty title="No punches in this period" text="Clock in from the Time Clock tab." mark="quiet" />
@@ -2050,15 +2080,26 @@ function MyTimecardTab({
           <div className="hub-form-actions" style={{ marginTop: 20 }}>
             <button
               className="hub-btn primary"
-              disabled={busy || !period || period.status !== "open" || approval?.status === "submitted" || approval?.status === "approved"}
+              disabled={
+                busy ||
+                !period ||
+                period.status !== "open" ||
+                cardState === "submitted" ||
+                cardState === "approved" ||
+                cardState === "resubmitted"
+              }
               onClick={submit}
             >
               <Check size={18} />
-              {approval?.status === "approved"
-                ? "Approved"
-                : approval?.status === "submitted"
-                  ? "Submitted"
-                  : "Submit for approval"}
+              {cardState === "changed"
+                ? "Re-submit for approval"
+                : cardState === "resubmitted"
+                  ? "Re-submitted"
+                  : cardState === "approved"
+                    ? "Approved"
+                    : cardState === "submitted"
+                      ? "Submitted"
+                      : "Submit for approval"}
             </button>
           </div>
           <TimecardDecisionRecord
@@ -2066,6 +2107,8 @@ function MyTimecardTab({
             events={timecardEvents}
             nameOf={(id) => (id === session.userId ? "You" : reviewerName(staffList, id))}
             noteLabel="Reviewer's note"
+            approvedSummary={approvedSummary}
+            currentSummary={amendmentNotice(approval) ? summary : null}
           />
         </>
       )}
@@ -4062,6 +4105,16 @@ function TimecardsTab({
   const exported = period?.status === "exported";
   const isApproved = approval?.status === "approved";
   const decisionActions = timecardDecisionActions(approval);
+  // T136: the approved figures are the frozen record, never the live punches.
+  const approvedSummary = useMemo(
+    () =>
+      period
+        ? approvedTimecardSummary(approval, period, timecardOptions(overtimeRules, weekStartsOn))
+        : null,
+    [approval, period, overtimeRules, weekStartsOn],
+  );
+  const cardState = timecardState(approval);
+  const resubmitted = cardState === "resubmitted";
 
   // Scheduled vs actual hours per day, with variance flags at ±15 minutes.
   const variance = useMemo(
@@ -4097,7 +4150,10 @@ function TimecardsTab({
     setBusy(true);
     setError("");
     try {
-      const updated = await store.decideTimecard(period.id, staffId, status, note);
+      // What the reviewer saw: the server refuses the approval if the
+      // punches changed underneath it.
+      const review = timecardReview(timecardReviewPunches(windowPunches, period, { weekStartsOn }), summary);
+      const updated = await store.decideTimecard(period.id, staffId, status, note, review);
       setApproval(updated);
       setNoteDraft({ key: "", text: "" });
       setTimecardEvents(
@@ -4144,12 +4200,19 @@ function TimecardsTab({
       ) : (
         <>
           <div className="hub-row" style={{ marginBottom: 12 }}>
-            <div>
-              <strong>{staffName(staffList, staffId)}</strong> · {fmtHours(summary.totalMinutes)} total ·{" "}
-              {fmtHours(summary.regularMinutes)} regular · {fmtHours(summary.overtimeMinutes)} OT
-            </div>
+            {approvedSummary ? (
+              <div>
+                <strong>{staffName(staffList, staffId)}</strong> · {fmtHours(approvedSummary.totalMinutes)} approved ·{" "}
+                {fmtHours(approvedSummary.regularMinutes)} regular · {fmtHours(approvedSummary.overtimeMinutes)} OT
+              </div>
+            ) : (
+              <div>
+                <strong>{staffName(staffList, staffId)}</strong> · {fmtHours(summary.totalMinutes)} total ·{" "}
+                {fmtHours(summary.regularMinutes)} regular · {fmtHours(summary.overtimeMinutes)} OT
+              </div>
+            )}
             {approval ? (
-              <span className={statusClass(approval.status)}>{approval.status.replace("_", " ")}</span>
+              <span className={statusClass(cardState)}>{TIMECARD_STATE_LABEL[cardState]}</span>
             ) : (
               <span className={statusClass("pending")}>Not submitted</span>
             )}
@@ -4202,6 +4265,12 @@ function TimecardsTab({
               </div>
             </>
           )}
+          {staffId && isApproved && !isOwn && period.status === "open" && (
+            <p className="hub-sub">
+              This timecard is approved. Adding or changing a punch here opens an amendment: the
+              approved hours stay as approved until the timecard is re-submitted and re-approved.
+            </p>
+          )}
           {staffId && (
             <ManagerPunchPanel
               store={store}
@@ -4213,9 +4282,7 @@ function TimecardsTab({
                   ? "Someone else must change your own time."
                   : period.status !== "open"
                     ? "This pay period is closed. Reopen it under Payroll to change punches."
-                    : isApproved
-                      ? "This timecard is approved, so its punches cannot change."
-                      : null
+                    : null
               }
               onSaved={() => {
                 setReloadKey((k) => k + 1);
@@ -4258,13 +4325,24 @@ function TimecardsTab({
               <p className="hub-sub">
                 This pay period was already sent to payroll. Reopen it under Payroll first.
               </p>
-            ) : isApproved ? (
+            ) : cardState === "changed" ? (
+              <p className="hub-sub">
+                This timecard changed since it was approved. It can be approved again once{" "}
+                {staffName(staffList, staffId)} re-submits it.
+              </p>
+            ) : isApproved && !resubmitted ? (
               <p className="hub-sub">This timecard is approved. Approved timecards are not decided again.</p>
             ) : (
               <>
+                {resubmitted && (
+                  <p className="hub-sub">
+                    Re-submitted with changes since approval. Re-approving records the hours shown
+                    above; returning the changes keeps the approved hours as they were.
+                  </p>
+                )}
                 <div className="hub-form">
                   <label className="hub-form-wide">
-                    Note for {staffName(staffList, staffId)} (optional)
+                    Note for {staffName(staffList, staffId)} ({resubmitted ? "required to return the changes" : "optional"})
                     <input
                       value={note}
                       onChange={(e) => setNote(e.target.value)}
@@ -4278,7 +4356,7 @@ function TimecardsTab({
                 <div className="hub-form-actions">
                   {decisionActions.canApprove && (
                     <button className="hub-btn primary" disabled={busy} onClick={() => decideTimecard("approved")}>
-                      <Check size={16} /> Approve timecard
+                      <Check size={16} /> {resubmitted ? "Re-approve with changes" : "Approve timecard"}
                     </button>
                   )}
                   {decisionActions.canRequestChanges && (
@@ -4287,7 +4365,7 @@ function TimecardsTab({
                       disabled={busy}
                       onClick={() => decideTimecard("changes_requested")}
                     >
-                      Request changes
+                      {resubmitted ? "Return changes" : "Request changes"}
                     </button>
                   )}
                 </div>
@@ -4297,6 +4375,8 @@ function TimecardsTab({
               approval={approval}
               events={timecardEvents}
               nameOf={(id) => reviewerName(staffList, id)}
+              approvedSummary={approvedSummary}
+              currentSummary={amendmentNotice(approval) ? summary : null}
             />
           </div>
         </>
@@ -4661,11 +4741,13 @@ function PayrollTab({
             store.listPunches(s.userId, punchWindow.from, punchWindow.to),
             store.getTimecardApproval(period.id, s.userId),
           ]);
-          const summary = summarizePayPeriod(
-            punches,
-            period,
-            timecardOptions(overtimeRules, weekStartsOn),
-          );
+          // T136: an approved timecard exports the hours its approval
+          // covers — never a punch recorded after it (that is an amendment
+          // until it is re-approved).
+          const options = timecardOptions(overtimeRules, weekStartsOn);
+          const summary =
+            approvedTimecardSummary(approval, period, options) ??
+            summarizePayPeriod(punches, period, options);
           const leave = paidLeaveHours(timeOff, s.userId, period);
           return {
             employeeId: s.userId,
@@ -4785,7 +4867,12 @@ function PayrollTab({
                   </button>
                 </div>
               )}
-              <PayPeriodTimecards store={store} period={p} staffList={staffList} />
+              <PayPeriodTimecards
+                store={store}
+                period={p}
+                staffList={staffList}
+                options={timecardOptions(overtimeRules, weekStartsOn)}
+              />
             </li>
           ))}
         </ul>
@@ -4799,25 +4886,47 @@ function PayrollTab({
 /**
  * T109: who approved each timecard in a pay period, and when. Loaded only
  * when opened, from the stored approval rows (the record of truth the
- * export reads).
+ * export reads). #437 remainder: each row also shows its hours and
+ * its decision note beside the approver line and badge. T136: an approved
+ * row's hours are the frozen approved hours; a timecard changed since
+ * approval says so and shows the hours now, not yet approved.
  */
-function PayPeriodTimecards({
+export function PayPeriodTimecards({
   store,
   period,
   staffList,
+  options = {},
 }: {
   store: HrStore;
   period: HrPayPeriod;
   staffList: HubStaffEntry[];
+  options?: PayPeriodOptions;
 }) {
   const [rows, setRows] = useState<HrTimecardApproval[] | null>(null);
+  const [liveMinutes, setLiveMinutes] = useState<Record<string, TimecardSummary>>({});
   const [error, setError] = useState("");
-  const onToggle = (open: boolean) => {
-    if (!open || rows) return;
+  const load = () => {
     store
       .listTimecardApprovals(period.id)
-      .then(setRows)
+      .then(async (approvals) => {
+        setRows(approvals);
+        // Live hours for timecards not (or no longer only) as approved.
+        const window = payPeriodPunchWindow(period, options);
+        const live = await Promise.all(
+          approvals
+            .filter((a) => a.status !== "approved" || a.amendmentStatus || a.approvedMinutes == null)
+            .map(async (a) => {
+              const punches = await store.listPunches(a.staffId, window.from, window.to).catch(() => null);
+              return punches ? ([a.id, summarizePayPeriod(punches, period, options)] as const) : null;
+            }),
+        );
+        setLiveMinutes(Object.fromEntries(live.filter((x) => x !== null)));
+      })
       .catch((err) => setError(errMessage(err, "Could not load this period's timecards.")));
+  };
+  const onToggle = (open: boolean) => {
+    if (!open || rows) return;
+    load();
   };
   const nameOf = (id: string | null) => reviewerName(staffList, id);
   return (
@@ -4833,18 +4942,35 @@ function PayPeriodTimecards({
           {(rows ?? [])
             .slice()
             .sort((a, b) => nameOf(a.staffId).localeCompare(nameOf(b.staffId)))
-            .map((a) => (
-              <li className="hub-list-item" key={a.id}>
-                <div className="hub-item-main">
-                  <span className="hub-item-title">{staffName(staffList, a.staffId)}</span>
-                  <span className="hub-item-sub">
-                    {decisionByline(a, nameOf) ?? "Not decided yet"}
-                    {a.note && decisionByline(a, nameOf) ? ` · Note: ${a.note}` : ""}
-                  </span>
-                </div>
-                <span className={statusClass(a.status)}>{a.status.replace("_", " ")}</span>
-              </li>
-            ))}
+            .map((a) => {
+              const state = timecardState(a);
+              const approved = approvedTimecardSummary(a, period, options);
+              const live = liveMinutes[a.id];
+              const byline = decisionByline(a, nameOf);
+              return (
+                <li className="hub-list-item" key={a.id} data-testid="payroll-timecard-row">
+                  <div className="hub-item-main">
+                    <span className="hub-item-title">{staffName(staffList, a.staffId)}</span>
+                    <span className="hub-item-sub">
+                      {approved
+                        ? approvedHoursLine(approved)
+                        : live
+                          ? `${fmtHours(live.totalMinutes)} recorded (${fmtHours(live.regularMinutes)} regular · ${fmtHours(live.overtimeMinutes)} OT)`
+                          : "Hours loading…"}
+                    </span>
+                    <span className="hub-item-sub">{byline ?? "Not decided yet"}</span>
+                    {a.note && byline && <span className="hub-item-sub">Note: {a.note}</span>}
+                    {a.amendmentStatus && (
+                      <span className="hub-item-sub">
+                        {amendmentNotice(a)}
+                        {live ? ` Hours now: ${fmtHours(live.totalMinutes)}.` : ""}
+                      </span>
+                    )}
+                  </div>
+                  <span className={statusClass(state)}>{TIMECARD_STATE_LABEL[state]}</span>
+                </li>
+              );
+            })}
         </ul>
       )}
     </details>

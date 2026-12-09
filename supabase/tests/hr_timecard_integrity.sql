@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(41);
+select plan(43);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id,name,agency_code,state_code,status) values
@@ -62,10 +62,19 @@ select lives_ok($$select request_punch_correction('e5100000-0000-0000-0000-00000
 select is((select staff_id from hr_punch_corrections where reason='Flagged'), 'd5100000-0000-0000-0000-000000000001'::uuid, 'as a request on that person''s time');
 select is((select (approve_punch_as_is('e5100000-0000-0000-0000-000000000021','Looked right')).status), 'approved', 'HR approves a punch as-is');
 select is((select punched_at from hr_punches where id='e5100000-0000-0000-0000-000000000021'), '2026-09-14T12:45:00Z'::timestamptz, 'and the punch does not change');
-select lives_ok($$update hr_timecard_approvals set status='approved' where id='e5100000-0000-0000-0000-000000000011'$$, 'HR approves a timecard');
+select lives_ok($$update hr_timecard_approvals set status='approved', approved_minutes=0,
+  approved_punch_ids=(select array_agg(id) from hr_punches where staff_id='d5100000-0000-0000-0000-000000000001'
+    and punched_at >= '2026-09-13T05:00:00Z' and punched_at < '2026-09-27T05:00:00Z')
+  where id='e5100000-0000-0000-0000-000000000011'$$, 'HR approves a timecard (naming the punches reviewed)');
 select is((select decided_by from hr_timecard_approvals where id='e5100000-0000-0000-0000-000000000011'), 'd5100000-0000-0000-0000-000000000003'::uuid, 'The server records who decided');
-select throws_ok($$update hr_punches set note='x' where id='e5100000-0000-0000-0000-000000000021'$$, 'P0001', null, 'Approved time cannot be edited');
-select throws_ok($$update hr_punch_corrections set status='approved' where id='e5100000-0000-0000-0000-000000000033'$$, 'P0001', null, 'nor changed through a correction');
+-- T136: approved time is no longer refused or absorbed — a change becomes an
+-- amendment and the approval keeps its own snapshot.
+select lives_ok($$update hr_punches set punched_at='2026-09-14T12:30:00Z' where id='e5100000-0000-0000-0000-000000000021'$$, 'A change to approved time is recorded');
+select is((select amendment_status from hr_timecard_approvals where id='e5100000-0000-0000-0000-000000000011'), 'open', 'as an amendment to the approved timecard');
+select ok((select (e->>'punched_at')::timestamptz = '2026-09-14T12:45:00Z'::timestamptz
+  from hr_timecard_approvals a, jsonb_array_elements(a.approved_punches) e
+  where a.id='e5100000-0000-0000-0000-000000000011' and e->>'id'='e5100000-0000-0000-0000-000000000021'), 'while the approval keeps the reviewed time');
+select lives_ok($$update hr_punch_corrections set status='approved' where id='e5100000-0000-0000-0000-000000000033'$$, 'A correction to approved time is an amendment too');
 select throws_ok($$update hr_timecard_approvals set status='changes_requested' where id='e5100000-0000-0000-0000-000000000011'$$, 'P0001', null, 'An approved card is settled: it cannot be returned for changes (T111)');
 reset role;
 

@@ -761,6 +761,16 @@ function asRole(value: string): AppRole {
   return "dsp";
 }
 
+function hostedActivity(event: Record<string, unknown>): Activity {
+  return {
+    id: event.id as string,
+    text: String(event.action).replaceAll(".", " "),
+    detail: (event.detail as string) ?? "",
+    time: event.created_at as string,
+    kind: activityKind(String(event.action)),
+  };
+}
+
 function activityKind(action: string): Activity["kind"] {
   if (action.includes("complete") || action.includes("signed")) return "complete";
   if (action.includes("review") || action.includes("approved")) return "review";
@@ -3337,6 +3347,39 @@ export class HostedApi implements ComplyraApi {
     this.forgetSession();
   }
 
+  async searchActivity(session: SessionUser, text: string): Promise<Activity[]> {
+    const needle = text.trim().slice(0, 100);
+    if (needle.length < 2) return [];
+    // The same reader rule as the workspace's activity list; the
+    // audit_events policies return only rows the caller may read.
+    const scope = activityLogScope(
+      session,
+      hasPermission(session, "audit.read") || hasPermission(session, "individuals.view"),
+    );
+    if (scope === "own") return [];
+    const pattern = `%${needle.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const query = (column: "action" | "detail") =>
+      this.client
+        .from("audit_events")
+        .select("*")
+        .eq("agency_id", session.agencyId)
+        .ilike(column, pattern)
+        .order("created_at", { ascending: false })
+        .limit(100);
+    const [byAction, byDetail] = await Promise.all([query("action"), query("detail")]);
+    throwIf(byAction.error, "Could not search the Activity log.");
+    throwIf(byDetail.error, "Could not search the Activity log.");
+    const rows = new Map<string, Record<string, unknown>>();
+    for (const row of [...(byAction.data ?? []), ...(byDetail.data ?? [])]) {
+      rows.set(String((row as Record<string, unknown>).id), row as Record<string, unknown>);
+    }
+    const merged = [...rows.values()]
+      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+      .slice(0, 100)
+      .map((event) => ({ ...event, action: String(event.action) }));
+    return filterActivityRows(merged, scope, session.userId).map(hostedActivity);
+  }
+
   async loadWorkspace(session: SessionUser): Promise<WorkspaceView> {
     const agencyId = session.agencyId;
     const [
@@ -3783,13 +3826,7 @@ export class HostedApi implements ComplyraApi {
             activityScope,
             session.userId,
           )
-      ).map((event) => ({
-        id: event.id as string,
-        text: String(event.action).replaceAll(".", " "),
-        detail: (event.detail as string) ?? "",
-        time: event.created_at as string,
-        kind: activityKind(String(event.action)),
-      })),
+      ).map(hostedActivity),
       packets: packets.flatMap((packet) => {
         const individual = individualById[packet.individualId];
         const version = versionById[packet.documentVersionId];

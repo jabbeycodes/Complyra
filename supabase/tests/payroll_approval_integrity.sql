@@ -45,7 +45,8 @@ select is((select count(*)::int from audit_events where action='timecard.submitt
 -- HR decides the two timecards.
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d9e10000-0000-0000-0000-000000000003"}',true);
 set local role authenticated;
-select lives_ok($$update hr_timecard_approvals set status='approved', note='  Hours match  ' where id='e9e10000-0000-0000-0000-000000000011'$$, 'HR approves one timecard with a note');
+-- (T136: an approval names the punches and hours reviewed — none here.)
+select lives_ok($$update hr_timecard_approvals set status='approved', note='  Hours match  ', approved_minutes=0, approved_punch_ids='{}' where id='e9e10000-0000-0000-0000-000000000011'$$, 'HR approves one timecard with a note');
 select lives_ok($$update hr_timecard_approvals set status='changes_requested', note='Missing Tuesday clock-out' where id='e9e10000-0000-0000-0000-000000000012'$$, 'HR returns the other with its own note');
 select is((select note from hr_timecard_approvals where id='e9e10000-0000-0000-0000-000000000011'), 'Hours match', 'T108: the note is stored on that timecard (trimmed)');
 select is((select note from hr_timecard_approvals where id='e9e10000-0000-0000-0000-000000000012'), 'Missing Tuesday clock-out', 'T108: the other timecard keeps its own note');
