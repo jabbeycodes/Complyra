@@ -26,6 +26,11 @@
  *     indicator, and "Open draft revision" continues it.
  * The chosen configuration opens in the same IspConfigurationWorkspace the
  * review page uses; a draft can be discarded there (T135).
+ *
+ * T146: the configuration and the chart's Issue #80 "ISP / PCSP tasks" card
+ * show the same isp_programs row. Every save, publish and discard here calls
+ * onConfigurationChanged so the chart reloads that card. Before this, a discarded
+ * draft stayed on the card with its Approve button until the page was reloaded.
  */
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Clock3 } from "lucide-react";
@@ -56,10 +61,13 @@ export default function IspDataEntry({
   api,
   session,
   individualId,
+  onConfigurationChanged,
 }: {
   api: Pick<ComplyraApi, "listIspConfigurationSources" | "openIspConfigurationDraft">;
   session: GateSession | null;
   individualId: string;
+  /** T146: the chart reloads its program surfaces (approval queue). */
+  onConfigurationChanged?: () => void;
 }) {
   const allowed = Boolean(session && canConfigureIspData(session));
   const [sources, setSources] = useState<IspConfigurationSource[] | null>(null);
@@ -111,6 +119,7 @@ export default function IspDataEntry({
       setOpenUploadId(uploadId);
       setVersion((v) => v + 1);
       await load();
+      onConfigurationChanged?.();
     } catch (err) {
       setError((err as Error).message || "Could not open the ISP data draft.");
     } finally {
@@ -222,7 +231,13 @@ export default function IspDataEntry({
               version={version}
               title="Set up ISP data & assignments"
               startRevision={openMode === "edit"}
-              onChanged={() => void load()}
+              onChanged={() => {
+                // T146: save / publish / discard all land here (the workspace
+                // calls onChanged before onDiscarded), so a discarded draft
+                // leaves this list AND the chart's program card together.
+                void load();
+                onConfigurationChanged?.();
+              }}
               onDiscarded={(message) => {
                 setOpenUploadId(null);
                 setNotice(message);
