@@ -255,6 +255,7 @@ import {
   ROLE_TEMPLATE_BY_KEY,
   capabilityForRoleKey,
   canConfigureIspTasks,
+  canConfigureIspData,
   canCreateIndividual,
   canEnterShiftNotes,
   canRecordLifeEvents,
@@ -296,11 +297,22 @@ import {
   shiftDurationMinutes,
   shiftNoteTimingProblem,
   type IspProgram,
+  type IspProgramTask,
   type IspProgramView,
   type IspScoringMethod,
   type ShiftNoteView,
   type SiteShiftNoteView,
 } from "./shiftNotes";
+import {
+  computeReadiness,
+  isPipelineGrantableKey,
+  type ConfigTaskInput,
+  type IspAcknowledgement,
+  type IspConfigurationView,
+  type IspReadiness,
+  type PipelineGrantableKey,
+  type StaffPermissionGrant,
+} from "./ispConfiguration";
 import {
   canEditMenuEntryRow,
   MEAL_SLOTS,
@@ -4405,6 +4417,7 @@ export class HostedApi implements ComplyraApi {
       createdBy: String(row.created_by ?? ""),
       createdByName: String(row.created_by_name ?? ""),
       createdAt: String(row.created_at ?? ""),
+      scaleKey: (row.scale_key as IspScoringMethod["scaleKey"]) ?? null,
     };
   }
 
@@ -4431,6 +4444,39 @@ export class HostedApi implements ComplyraApi {
       goalService: String(row.goal_service ?? ""),
       completionCriteria: String(row.completion_criteria ?? ""),
       scheduleComment: String(row.schedule_comment ?? ""),
+      sourceUploadId: row.source_upload_id ? String(row.source_upload_id) : null,
+      siteId: row.site_id ? String(row.site_id) : null,
+      requiresAcknowledgement: Boolean(row.requires_acknowledgement),
+    };
+  }
+
+  /** ISP workflow P1: a task row with its configuration fields. */
+  private mapIspProgramTask(row: Record<string, unknown>): IspProgramTask {
+    return {
+      id: String(row.id),
+      programId: String(row.program_id),
+      title: String(row.title ?? ""),
+      instructions: String(row.instructions ?? ""),
+      sortOrder: Number(row.sort_order ?? 0),
+      section: (row.section as IspProgramTask["section"]) ?? "outcome",
+      groupTitle: String(row.group_title ?? ""),
+      scoringMethodId: row.scoring_method_id ? String(row.scoring_method_id) : null,
+      frequency: (row.frequency as IspProgramTask["frequency"]) ?? "per_shift",
+      measureTarget: String(row.measure_target ?? ""),
+      checkSchedule: String(row.check_schedule ?? ""),
+      sourceItemId: row.source_item_id ? String(row.source_item_id) : null,
+    };
+  }
+
+  private mapIspAcknowledgement(row: Record<string, unknown>): IspAcknowledgement {
+    return {
+      id: String(row.id),
+      agencyId: String(row.agency_id),
+      programId: String(row.program_id),
+      staffUserId: String(row.staff_user_id),
+      staffName: String(row.staff_name ?? ""),
+      acknowledgedAt: String(row.acknowledged_at ?? ""),
+      publishedAt: String(row.published_at ?? ""),
     };
   }
 
@@ -4450,7 +4496,9 @@ export class HostedApi implements ComplyraApi {
       .single();
     throwIf(personError, "Individual not found.");
     void person;
-    const staffSeesAll = canConfigureIspTasks(session.roleKey);
+    // ISP workflow P1: drafts stay with whoever can configure ISP data
+    // (role default or per-person grant); RLS enforces the same.
+    const staffSeesAll = canConfigureIspData(session);
     let programQuery = this.client
       .from("isp_programs")
       .select("*")
@@ -4492,18 +4540,19 @@ export class HostedApi implements ComplyraApi {
       ? await this.client.from("shift_note_task_scores").select("*").in("note_id", noteIds)
       : { data: [], error: null };
     throwIf(scoreError, "Could not load note scores.");
-    const tasksByProgram = new Map<string, { id: string; programId: string; title: string; instructions: string; sortOrder: number }[]>();
+    const tasksByProgram = new Map<string, IspProgramTask[]>();
     for (const row of taskRows ?? []) {
       const list = tasksByProgram.get(String(row.program_id)) ?? [];
-      list.push({
-        id: String(row.id),
-        programId: String(row.program_id),
-        title: String(row.title ?? ""),
-        instructions: String(row.instructions ?? ""),
-        sortOrder: Number(row.sort_order ?? 0),
-      });
+      list.push(this.mapIspProgramTask(row as Record<string, unknown>));
       tasksByProgram.set(String(row.program_id), list);
     }
+    const { data: ackRows, error: ackError } = programIds.length
+      ? await this.client.from("isp_program_acknowledgements").select("*").in("program_id", programIds)
+      : { data: [], error: null };
+    throwIf(ackError, "Could not load plan acknowledgements.");
+    const acknowledgements = (ackRows ?? []).map((row) =>
+      this.mapIspAcknowledgement(row as Record<string, unknown>),
+    );
     const taskTitleById = new Map<string, string>();
     for (const tasks of tasksByProgram.values()) {
       for (const task of tasks) taskTitleById.set(task.id, task.title);
@@ -4527,6 +4576,7 @@ export class HostedApi implements ComplyraApi {
         ...program,
         tasks: tasksByProgram.get(program.id) ?? [],
         scoringMethod: methodById.get(program.scoringMethodId) ?? null,
+        acknowledgements: acknowledgements.filter((ack) => ack.programId === program.id),
       })),
       scoringMethods,
       notes: (noteRows ?? []).map((row) => {
@@ -4840,6 +4890,21 @@ export class HostedApi implements ComplyraApi {
     if (!ispProgramVisibleToStaff(program)) {
       throw new Error("Notes can only be entered against an approved ISP program.");
     }
+    // ISP workflow P1: an acknowledgement-required publish unlocks entry only
+    // after this person acknowledged it (the DB trigger enforces the same).
+    if (!input.noteId && program.requiresAcknowledgement) {
+      const { data: ackRow, error: ackError } = await this.client
+        .from("isp_program_acknowledgements")
+        .select("id")
+        .eq("program_id", program.id)
+        .eq("staff_user_id", session.userId)
+        .eq("published_at", program.approvedAt)
+        .maybeSingle();
+      throwIf(ackError, "Could not check the plan acknowledgement.");
+      if (!ackRow) {
+        throw new Error("Acknowledge this Individual's plan and tasks before entering data.");
+      }
+    }
     assertCalendarDate(input.noteDate, "Use a valid note date.");
     const shift = input.shift.trim().slice(0, 80);
     if (!shift) throw new Error("Choose the shift for this note.");
@@ -4883,20 +4948,33 @@ export class HostedApi implements ComplyraApi {
     }
     const { data: taskRows, error: taskError } = await this.client
       .from("isp_program_tasks")
-      .select("id")
+      .select("id, scoring_method_id")
       .eq("program_id", program.id);
     throwIf(taskError, "Could not load ISP tasks.");
     const taskIds = new Set((taskRows ?? []).map((row) => String(row.id)));
-    const { data: methodRow, error: methodError } = await this.client
+    // Each task scores on its own scale when it has one (ISP workflow P1),
+    // else on the program's method.
+    const methodIds = [
+      ...new Set([
+        program.scoringMethodId,
+        ...(taskRows ?? []).map((row) => String(row.scoring_method_id ?? "")).filter(Boolean),
+      ]),
+    ].filter(Boolean);
+    const { data: methodRows, error: methodError } = await this.client
       .from("isp_scoring_methods")
-      .select("levels")
-      .eq("id", program.scoringMethodId)
-      .single();
+      .select("id, levels")
+      .in("id", methodIds);
     throwIf(methodError, "Could not load the scoring method.");
-    const levelIds = new Set(
-      (Array.isArray(methodRow?.levels) ? methodRow.levels : []).map((level: { id: string }) =>
-        String(level.id),
-      ),
+    const levelsByMethod = new Map(
+      (methodRows ?? []).map((row) => [
+        String(row.id),
+        new Set(
+          (Array.isArray(row.levels) ? row.levels : []).map((level: { id: string }) => String(level.id)),
+        ),
+      ]),
+    );
+    const methodByTask = new Map(
+      (taskRows ?? []).map((row) => [String(row.id), String(row.scoring_method_id ?? "") || program.scoringMethodId]),
     );
     const cleanScores = input.scores
       .map((score) => ({
@@ -4906,7 +4984,7 @@ export class HostedApi implements ComplyraApi {
       }))
       .filter((score) => taskIds.has(score.taskId));
     for (const score of cleanScores) {
-      if (!levelIds.has(score.levelId)) {
+      if (!levelsByMethod.get(methodByTask.get(score.taskId) ?? "")?.has(score.levelId)) {
         throw new Error("Choose a valid score for every scored task.");
       }
     }
@@ -8647,15 +8725,21 @@ export class HostedApi implements ComplyraApi {
       .eq("template_key", roleKey)
       .maybeSingle();
     // Per-person grants (hr_staff_permission_grants) join the session; the
-    // database honours the same rows. One read covers both kinds, and a
-    // failed read simply leaves the grants off — it never widens access.
+    // database honours the same rows. One read covers every kind, and a
+    // failed read simply leaves the grants off — it never widens access or
+    // blocks sign-in.
     const personalGrants = await this.activePersonalGrants(membership.agency_id, profile.id);
     const grantedKeys = personalGrants.map((grant) => String(grant.permission_key));
     // QA AUDITOR GRANT: an administrator-given qa.audit grant (eligible roles only).
     const qaAuditorGrant =
       !qaAuditorGrantProblem(roleKey) && grantedKeys.includes("qa.audit");
     const permissions: PermissionMap = withQaAuditorGrant(
-      { ...((agencyRole?.permissions as PermissionMap) ?? defaultPermissions(roleKey)) },
+      {
+        ...((agencyRole?.permissions as PermissionMap) ?? defaultPermissions(roleKey)),
+        // ISP workflow P1: per-person grants of the pipeline permissions
+        // (the staffer may read their own grants; has_permission() honors them).
+        ...pipelineGrantOverlay(personalGrants),
+      },
       roleKey,
       qaAuditorGrant,
     );
@@ -17410,6 +17494,158 @@ export class HostedApi implements ComplyraApi {
     return mapTrackableItem(result.item);
   }
 
+  // ------------------------------------------------------------------
+  // ISP workflow P1 — one-tap Add, undo, configuration workspace,
+  // publish / acknowledge, readiness, pipeline grants. Every gate is
+  // re-checked inside the RPCs (capability checks, not role checks).
+  // ------------------------------------------------------------------
+
+  async acceptTrackableItem(itemId: string): Promise<TrackableItem> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "documents.review");
+    const { data, error } = await this.client.rpc("accept_trackable_item", { p_item_id: itemId });
+    throwIf(error, "Could not add the item.");
+    const result = data as { item?: Record<string, unknown> } | null;
+    if (!result?.item) throw new Error("Could not add the item.");
+    return mapTrackableItem(result.item);
+  }
+
+  async removePlacedRecord(itemId: string): Promise<TrackableItem> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "documents.review");
+    const { data, error } = await this.client.rpc("remove_placed_record", { p_item_id: itemId });
+    throwIf(error, "Could not remove what this item placed.");
+    if (!data) throw new Error("Could not remove what this item placed.");
+    return mapTrackableItem(data as Record<string, unknown>);
+  }
+
+  async getIspConfiguration(uploadId: string): Promise<IspConfigurationView | null> {
+    const session = await this.requireSession();
+    const configure = canConfigureIspData(session);
+    if (!configure && !hasPermission(session, "documents.review")) {
+      throw new Error("You do not have permission to do that.");
+    }
+    // RLS hides drafts from anyone without isp.configure.
+    const { data: programRows, error } = await this.client
+      .from("isp_programs")
+      .select("*")
+      .eq("agency_id", session.agencyId)
+      .eq("source_upload_id", uploadId);
+    throwIf(error, "Could not load the ISP data configuration.");
+    const programs = (programRows ?? []).map((row) => this.mapIspProgram(row as Record<string, unknown>));
+    const program =
+      programs.find((p) => p.status === "draft") ??
+      programs
+        .filter((p) => p.status !== "draft")
+        .sort((a, b) => b.approvedAt.localeCompare(a.approvedAt))[0];
+    if (!program) return null;
+    const [{ data: taskRows, error: taskError }, { data: methodRows, error: methodError }, { data: ackRows, error: ackError }] =
+      await Promise.all([
+        this.client.from("isp_program_tasks").select("*").eq("program_id", program.id).order("sort_order", { ascending: true }),
+        this.client.from("isp_scoring_methods").select("*").eq("agency_id", session.agencyId).order("name", { ascending: true }),
+        this.client.from("isp_program_acknowledgements").select("*").eq("program_id", program.id),
+      ]);
+    throwIf(taskError, "Could not load ISP tasks.");
+    throwIf(methodError, "Could not load scoring methods.");
+    throwIf(ackError, "Could not load plan acknowledgements.");
+    const scoringMethods = (methodRows ?? []).map((row) => this.mapIspScoringMethod(row as Record<string, unknown>));
+    return {
+      program: {
+        ...program,
+        tasks: (taskRows ?? []).map((row) => this.mapIspProgramTask(row as Record<string, unknown>)),
+        scoringMethod: scoringMethods.find((m) => m.id === program.scoringMethodId) ?? null,
+        acknowledgements: (ackRows ?? []).map((row) => this.mapIspAcknowledgement(row as Record<string, unknown>)),
+      },
+      scoringMethods,
+      isDraft: program.status === "draft",
+    };
+  }
+
+  async saveIspConfigurationTasks(programId: string, tasks: ConfigTaskInput[]) {
+    const session = await this.requireSession();
+    if (!canConfigureIspData(session)) throw new Error("You do not have permission to edit ISP data.");
+    const { error } = await this.client.rpc("save_isp_configuration_tasks", {
+      p_program_id: programId,
+      p_tasks: tasks.map((task) => ({
+        id: task.id ?? null,
+        title: task.title,
+        instructions: task.instructions,
+        section: task.section,
+        group_title: task.groupTitle,
+        scale_key: task.scaleKey,
+        frequency: task.frequency,
+        measure_target: task.measureTarget,
+        check_schedule: task.checkSchedule,
+        source_item_id: task.sourceItemId ?? null,
+      })),
+    });
+    throwIf(error, "Could not save the ISP data tasks.");
+  }
+
+  async updateIspConfiguration(
+    programId: string,
+    patch: { name: string; effectiveOn: string; expiresOn: string },
+  ) {
+    const session = await this.requireSession();
+    if (!canConfigureIspData(session)) throw new Error("You do not have permission to edit ISP data.");
+    const { error } = await this.client.rpc("update_isp_configuration", {
+      p_program_id: programId,
+      p_name: patch.name,
+      p_effective_on: patch.effectiveOn,
+      p_expires_on: patch.expiresOn,
+    });
+    throwIf(error, "Could not update the ISP data configuration.");
+  }
+
+  async publishIspConfiguration(programId: string) {
+    const session = await this.requireSession();
+    if (!canConfigureIspData(session)) throw new Error("You do not have permission to publish ISP data.");
+    const { error } = await this.client.rpc("publish_isp_configuration", { p_program_id: programId });
+    throwIf(error, "Could not publish the ISP data.");
+  }
+
+  async acknowledgeIspProgram(programId: string) {
+    await this.requireSession();
+    const { error } = await this.client.rpc("acknowledge_isp_program", { p_program_id: programId });
+    throwIf(error, "Could not record the acknowledgement.");
+  }
+
+  async getIspReadiness(programId: string): Promise<IspReadiness> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("isp_configuration_readiness", { p_program_id: programId });
+    throwIf(error, "Could not load readiness.");
+    return mapIspReadiness((data ?? {}) as Record<string, unknown>);
+  }
+
+  async listPipelinePermissionGrants(): Promise<StaffPermissionGrant[]> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "roles.manage");
+    const { data, error } = await this.client.rpc("list_pipeline_permission_grants");
+    throwIf(error, "Could not load access grants.");
+    return ((data ?? []) as Record<string, unknown>[]).map((row) => ({
+      id: String(row.id),
+      agencyId: String(row.agency_id),
+      staffId: String(row.staff_id),
+      permissionKey: String(row.permission_key),
+      grantedBy: row.granted_by ? String(row.granted_by) : null,
+      grantedByName: String(row.granted_by_name ?? ""),
+      grantedAt: String(row.granted_at ?? ""),
+      revokedAt: row.revoked_at ? String(row.revoked_at) : null,
+      revokedBy: row.revoked_by ? String(row.revoked_by) : null,
+    }));
+  }
+
+  async setPipelinePermissionGrant(staffId: string, permissionKey: PipelineGrantableKey, granted: boolean) {
+    const session = await this.requireSession();
+    this.requirePermission(session, "roles.manage");
+    const { error } = await this.client.rpc("set_pipeline_permission_grant", {
+      p_staff_id: staffId,
+      p_permission_key: permissionKey,
+      p_granted: granted,
+    });
+    throwIf(error, "Could not change access.");
+  }
+
   async listPhysicianOrders(individualId: string): Promise<PhysicianOrderLine[]> {
     await this.requireSession();
     // RLS: individual_physician_orders_select follows chart read access.
@@ -17823,6 +18059,43 @@ function mapDocumentUpload(row: Record<string, unknown>): DocumentUpload {
     uploadedAt: row.uploaded_at as string,
     status: row.status as DocumentStatus,
   };
+}
+
+/** ISP workflow P1: isp_configuration_readiness() → the shared readiness view. */
+function mapIspReadiness(row: Record<string, unknown>): IspReadiness {
+  const programId = String(row.program_id ?? "");
+  const approvedAt = String(row.approved_at ?? "");
+  const staff = Array.isArray(row.staff) ? (row.staff as Record<string, unknown>[]) : [];
+  return computeReadiness(
+    {
+      id: programId,
+      status: (row.status as IspProgram["status"]) ?? "draft",
+      approvedAt,
+      requiresAcknowledgement: Boolean(row.requires_acknowledgement),
+    },
+    staff.map((s) => ({ userId: String(s.user_id), name: String(s.name ?? ""), roleKey: String(s.role_key ?? "") })),
+    staff
+      .filter((s) => s.acknowledged_at)
+      .map((s) => ({
+        id: `${programId}-${String(s.user_id)}`,
+        agencyId: "",
+        programId,
+        staffUserId: String(s.user_id),
+        staffName: String(s.name ?? ""),
+        acknowledgedAt: String(s.acknowledged_at),
+        publishedAt: approvedAt,
+      })),
+  );
+}
+
+/** ISP workflow P1: active pipeline grants → a permission overlay. */
+function pipelineGrantOverlay(rows: { permission_key?: unknown }[]): Partial<PermissionMap> {
+  const overlay: Partial<PermissionMap> = {};
+  for (const row of rows) {
+    const key = String(row.permission_key ?? "");
+    if (isPipelineGrantableKey(key)) overlay[key] = true;
+  }
+  return overlay;
 }
 
 function mapTrackableItem(row: Record<string, unknown>): TrackableItem {

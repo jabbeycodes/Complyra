@@ -45,7 +45,7 @@ function renderCard(item: TrackableItem): string {
   const context = { api: {} } as unknown as DataContextValue;
   return renderToStaticMarkup(
     <DataContext.Provider value={context}>
-      <TrackableItemCard item={item} approved={false} onChanged={() => {}} />
+      <TrackableItemCard item={item} canReview={false} onChanged={() => {}} />
     </DataContext.Provider>,
   );
 }

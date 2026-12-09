@@ -119,8 +119,10 @@ import IspConfigSection from "./isp/IspConfigSection";
 import ShiftNoteSection from "./isp/ShiftNoteSection";
 import { useIspData } from "./isp/useIspData";
 import {
+  canConfigureIspData,
   canConfigureIspTasks,
   canEnterShiftNotes,
+  hasPermission,
   canSeeShiftNotes,
   canSeeMenuEntries,
   canViewMedicationOrders,
@@ -1201,6 +1203,9 @@ export default function IndividualChart({
             roleKey={chartSession.roleKey}
             canEnter={enterShiftNotes}
             canConfigure={configureIsp}
+            canViewReadiness={
+              canConfigureIspData(chartSession) || hasPermission(chartSession, "acknowledgments.manage")
+            }
             shiftClock={shiftClockFromFacts(
               workspace?.sites.find((site) => site.id === chartPerson.siteId) ?? {
                 dayShiftStart: "06:00",

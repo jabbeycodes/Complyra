@@ -138,6 +138,7 @@ import { DeleteAccountSection } from "./features/settings/DeleteAccountSection";
 import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
+import PipelineGrantsControl from "./features/roles/PipelineGrantsControl";
 import {
   canReviewDocuments,
 } from "./features/documents/documents";
@@ -860,6 +861,8 @@ function WorkspaceApp() {
   const canViewCerts =
     can(session, "hr.view_staff") || can(session, "certificates.manage");
   const canAssign = can(session, "members.assign_roles");
+  // ISP workflow P1: per-person grants of the PCSP pipeline permissions.
+  const canManagePipelineGrants = can(session, "roles.manage");
   // HR-ROLES (2026-09-13): the Roles & access page edits role templates —
   // HR can assign roles to people but cannot redefine the roles themselves.
   const canManageRoles = can(session, "roles.manage");
@@ -2048,7 +2051,7 @@ function WorkspaceApp() {
                             <th>Open requirements</th>
                             {/* LIFEPATH-P4 (certificates) */}
                             {canViewCerts && <th>Certificates</th>}
-                            {(canAssign || canResetPassword) && <th>Access</th>}
+                            {(canAssign || canResetPassword || canManagePipelineGrants) && <th>Access</th>}
                             <th />
                           </tr>
                         </thead>
@@ -2117,7 +2120,7 @@ function WorkspaceApp() {
                                     )}
                                   </td>
                                 )}
-                                {(canAssign || canResetPassword) && (
+                                {(canAssign || canResetPassword || canManagePipelineGrants) && (
                                   <td>
                                     <button
                                       type="button"
@@ -2176,6 +2179,21 @@ function WorkspaceApp() {
                                 siteId={member.siteId}
                                 expiresOn={member.expiresOn}
                                 onAssigned={notify}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>PCSP pipeline permissions</h3>
+                              <p className="cell-sub">
+                                Grant these to anyone, whatever their role. Every change is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={member.id}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
                               />
                             </section>
                           )}

@@ -1,0 +1,673 @@
+/**
+ * ISP workflow P1 — PCSP extraction → ISP Data configuration.
+ *
+ * Founder spec (PCSP_EXTRACTION_ISP_WORKFLOW_2026-12-07): the AI proposes,
+ * the Program Manager (or anyone granted the capability) taps Add / Decline,
+ * and on acceptance the system DISTRIBUTES each item to where it belongs:
+ *
+ *   outcome / goal          → ISP Data task set in the draft configuration
+ *   protocol                → protocol tasks (steps + scheduled checks)
+ *   behavior support        → behavior data item
+ *   recurring diet/MD order → per-shift standing task (informational orders
+ *                             stay chart orders only)
+ *   provider                → profile care team (deduped, provenance)
+ *   medication              → DRAFT medication order (deduped, provenance)
+ *
+ * The configuration REUSES the Issue #80 ISP Data model — it is an
+ * isp_programs row (status draft → approved = "published") whose
+ * isp_program_tasks carry a section, a group (the outcome it came from), a
+ * per-task scoring scale, a frequency and an optional target. Shift notes
+ * keep scoring against those tasks exactly as before.
+ *
+ * This module is the pure core both APIs share; the SQL RPCs in
+ * 20261208100000_isp_configuration_p1.sql mirror the same rules (scale and
+ * frequency inference, recurring-order detection, dedupe keys).
+ */
+import type { IspProgram, IspProgramTask, IspProgramView, IspScoringMethod } from "./shiftNotes";
+
+/** One upload's ISP Data configuration as the workspace shows it. */
+export interface IspConfigurationView {
+  program: IspProgramView;
+  scoringMethods: IspScoringMethod[];
+  /** True when a draft revision is open (edits allowed with isp.configure). */
+  isDraft: boolean;
+}
+
+/* ------------------------------------------------------------------ */
+/* Grantable pipeline capabilities                                     */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Permissions in this pipeline are GRANTABLE, never role-locked (Joshua,
+ * 2026-12-07). Each is a normal permission key whose role-template default
+ * gives it to the Program Manager (and administrator); an administrator can
+ * additionally grant it to ANY one staff member from Manage access. The
+ * database honors the same grants inside private.has_permission().
+ */
+export const PIPELINE_GRANTABLE_KEYS = [
+  "documents.upload",
+  "documents.review",
+  "isp.configure",
+] as const;
+export type PipelineGrantableKey = (typeof PIPELINE_GRANTABLE_KEYS)[number];
+
+export const PIPELINE_GRANT_LABELS: Record<PipelineGrantableKey, { title: string; help: string }> = {
+  "documents.upload": {
+    title: "Upload a PCSP",
+    help: "Upload a plan so the AI can propose items from it.",
+  },
+  "documents.review": {
+    title: "Review PCSP proposals",
+    help: "Tap Add or Decline on each proposed item. Added items are placed automatically.",
+  },
+  "isp.configure": {
+    title: "Edit and publish ISP data",
+    help: "Change the draft ISP data tasks, then publish them to staff.",
+  },
+};
+
+export function isPipelineGrantableKey(key: string): key is PipelineGrantableKey {
+  return (PIPELINE_GRANTABLE_KEYS as readonly string[]).includes(key);
+}
+
+/** One per-person grant (mirrors public.hr_staff_permission_grants). */
+export interface StaffPermissionGrant {
+  id: string;
+  agencyId: string;
+  staffId: string;
+  permissionKey: string;
+  grantedBy: string | null;
+  grantedByName?: string;
+  grantedAt: string;
+  revokedAt: string | null;
+  revokedBy: string | null;
+}
+
+/** Active grants for one person, as a permission overlay. */
+export function grantOverlay(
+  grants: StaffPermissionGrant[],
+  agencyId: string,
+  staffId: string,
+): Partial<Record<PipelineGrantableKey, true>> {
+  const overlay: Partial<Record<PipelineGrantableKey, true>> = {};
+  for (const grant of grants) {
+    if (
+      grant.agencyId === agencyId &&
+      grant.staffId === staffId &&
+      grant.revokedAt === null &&
+      isPipelineGrantableKey(grant.permissionKey)
+    ) {
+      overlay[grant.permissionKey] = true;
+    }
+  }
+  return overlay;
+}
+
+/* ------------------------------------------------------------------ */
+/* Sections, frequency, scoring scales                                 */
+/* ------------------------------------------------------------------ */
+
+export type IspTaskSection = "outcome" | "protocol" | "behavior" | "standing_order";
+export type IspTaskFrequency = "per_shift" | "daily" | "weekly";
+export type IspScaleKey = "independence" | "yes_no_refused" | "numeric";
+
+export const ISP_TASK_SECTIONS: IspTaskSection[] = ["outcome", "protocol", "behavior", "standing_order"];
+export const ISP_TASK_FREQUENCIES: IspTaskFrequency[] = ["per_shift", "daily", "weekly"];
+export const ISP_SCALE_KEYS: IspScaleKey[] = ["independence", "yes_no_refused", "numeric"];
+
+export const ISP_SECTION_LABELS: Record<IspTaskSection, string> = {
+  outcome: "Outcomes and goals",
+  protocol: "Protocols",
+  behavior: "Behavior data",
+  standing_order: "Standing tasks from orders",
+};
+
+export const ISP_FREQUENCY_LABELS: Record<IspTaskFrequency, string> = {
+  per_shift: "Each shift",
+  daily: "Daily",
+  weekly: "Weekly",
+};
+
+/**
+ * The scoring scales a plan states. Names are stable: materialization finds
+ * (or creates) the agency's method by scale_key, so every Individual's
+ * "Independence scale" is the same method and reports line up.
+ */
+export const ISP_SCALES: Record<
+  IspScaleKey,
+  { name: string; levels: { caption: string; shortLabel: string; reportable: boolean }[] }
+> = {
+  independence: {
+    name: "Independence scale",
+    levels: [
+      { caption: "Independent", shortLabel: "I", reportable: true },
+      { caption: "Verbal prompt", shortLabel: "VP", reportable: true },
+      { caption: "Partial assist", shortLabel: "PA", reportable: true },
+      { caption: "Full assist", shortLabel: "FA", reportable: true },
+    ],
+  },
+  yes_no_refused: {
+    name: "Yes / No / Refused",
+    levels: [
+      { caption: "Yes", shortLabel: "Y", reportable: true },
+      { caption: "No", shortLabel: "N", reportable: true },
+      { caption: "Refused", shortLabel: "R", reportable: true },
+    ],
+  },
+  numeric: {
+    name: "Count toward a target",
+    levels: [
+      { caption: "Completed", shortLabel: "C", reportable: true },
+      { caption: "Not completed", shortLabel: "NC", reportable: true },
+      { caption: "Refused", shortLabel: "R", reportable: true },
+    ],
+  },
+};
+
+export function ispScaleLabel(key: IspScaleKey): string {
+  return ISP_SCALES[key].name;
+}
+
+function asText(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (Array.isArray(value)) return value.filter((v) => typeof v === "string").join("; ").trim();
+  return "";
+}
+
+/** The plan's OWN scoring method, read from how it says progress is measured. */
+export function inferScale(text: string): IspScaleKey {
+  const t = text.toLowerCase();
+  if (/independen|verbal prompt|physical prompt|partial assist|full assist|hand[- ]over[- ]hand|level of (assist|support|prompt)|prompt level/.test(t)) {
+    return "independence";
+  }
+  if (/\d+\s*(x|times?)\b|\bnumber of\b|\bcount\b|\bat least \d|≥|>=|\b\d+\s*(oz|ounces|ml|minutes?|steps|percent)\b|%/.test(t)) {
+    return "numeric";
+  }
+  return "yes_no_refused";
+}
+
+/** Per shift / daily / weekly, read from the plan's frequency wording. */
+export function inferFrequency(text: string): IspTaskFrequency {
+  const t = text.toLowerCase();
+  if (/(per|each|every|all) shifts?/.test(t)) return "per_shift";
+  if (/weekly|per week|a week|each week|every week|\/\s*week|\/wk/.test(t)) return "weekly";
+  if (/daily|per day|a day|each day|every day|\bqd\b|nightly|each (morning|evening|night)|every (morning|evening|night)/.test(t)) {
+    return "daily";
+  }
+  return "per_shift";
+}
+
+/** A recurring action staff perform (fluids ≥64oz, reposition every 2h …). */
+export function isRecurringOrder(text: string): boolean {
+  return /(per|each|every) shift|daily|every day|each day|\bq\s?\d+\s?h\b|every \d+ hours?|times? (a|per) day|\bbid\b|\btid\b|\bqid\b|each (meal|morning|evening|night)|with (each|every) meal|at least|≥|>=|minimum of|\d+\s*(oz|ounces|ml|cups?)\b|reposition|turn(ed)? every/i.test(
+    text,
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Materialization plan (Stage 3)                                      */
+/* ------------------------------------------------------------------ */
+
+export interface MaterializedTask {
+  section: IspTaskSection;
+  groupTitle: string;
+  title: string;
+  instructions: string;
+  scaleKey: IspScaleKey;
+  frequency: IspTaskFrequency;
+  measureTarget: string;
+  checkSchedule: string;
+  sourceItemId: string | null;
+}
+
+/** Strips the extractor's "Protocol needs delegation: " / "Diet: " prefixes. */
+export function cleanItemTitle(title: string): string {
+  return title
+    .replace(/^(protocol needs delegation|behavior support|diet|provider|medication|diagnosis|allergy)\s*:\s*/i, "")
+    .trim();
+}
+
+function stringList(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.filter((v): v is string => typeof v === "string").map((v) => v.trim()).filter(Boolean);
+  }
+  if (typeof value === "string") {
+    return value
+      .split(/\n|;/)
+      .map((v) => v.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function scaleFrom(value: unknown, fallback: IspScaleKey): IspScaleKey {
+  return typeof value === "string" && (ISP_SCALE_KEYS as string[]).includes(value)
+    ? (value as IspScaleKey)
+    : fallback;
+}
+
+function frequencyFrom(value: unknown, fallback: IspTaskFrequency): IspTaskFrequency {
+  return typeof value === "string" && (ISP_TASK_FREQUENCIES as string[]).includes(value)
+    ? (value as IspTaskFrequency)
+    : fallback;
+}
+
+/**
+ * The ISP Data tasks one accepted proposal distributes into. Empty for kinds
+ * that do not feed ISP Data (providers, medications, diagnoses, …) and for
+ * informational orders. Reviewer edits made in Stage 2 (detail.scoring_scale,
+ * detail.frequency_key, detail.measure_target, detail.check_schedule,
+ * detail.standing_task) always win over inference.
+ */
+export function planIspTasks(item: {
+  id: string;
+  itemType: string;
+  title: string;
+  detail: Record<string, unknown>;
+}): MaterializedTask[] {
+  const d = item.detail ?? {};
+  const title = cleanItemTitle(item.title).slice(0, 200);
+  if (item.itemType === "isp_goal") {
+    const measurement = asText(d.measurement);
+    const tracking = asText(d.tracking_frequency);
+    const description = asText(d.description);
+    const scaleKey = scaleFrom(d.scoring_scale, inferScale(`${measurement} ${description}`));
+    const frequency = frequencyFrom(d.frequency_key, inferFrequency(`${tracking} ${measurement}`));
+    const target =
+      typeof d.measure_target === "string"
+        ? d.measure_target.trim()
+        : scaleKey === "numeric"
+          ? [measurement, tracking].filter(Boolean).join(" — ")
+          : "";
+    const steps = stringList(d.support_strategies);
+    const rows = steps.length > 0 ? steps : [title];
+    return rows.map((step) => ({
+      section: "outcome" as const,
+      groupTitle: title,
+      title: step.slice(0, 200),
+      instructions: description.slice(0, 500),
+      scaleKey,
+      frequency,
+      measureTarget: target.slice(0, 200),
+      checkSchedule: asText(d.check_schedule).slice(0, 200),
+      sourceItemId: item.id,
+    }));
+  }
+  if (item.itemType === "protocol_needs_delegation") {
+    const name = asText(d.protocol_name) || title;
+    const steps = stringList(d.steps);
+    const rows = steps.length > 0 ? steps : [`Follow the ${name}`];
+    return rows.map((step) => ({
+      section: "protocol" as const,
+      groupTitle: name.slice(0, 200),
+      title: step.slice(0, 200),
+      instructions: asText(d.description).slice(0, 500),
+      scaleKey: scaleFrom(d.scoring_scale, "yes_no_refused"),
+      frequency: frequencyFrom(d.frequency_key, "per_shift"),
+      measureTarget: "",
+      checkSchedule: asText(d.check_schedule).slice(0, 200),
+      sourceItemId: item.id,
+    }));
+  }
+  if (item.itemType === "behavior_support") {
+    const behavior = asText(d.behavior) || asText(d.description) || title;
+    const strategies = stringList(d.strategies);
+    return [
+      {
+        section: "behavior",
+        groupTitle: behavior.slice(0, 200),
+        title: `Did ${behavior.slice(0, 160)} occur?`,
+        instructions: [
+          "If yes, record what happened before, what the person did, and the support used.",
+          strategies.length ? `Supports: ${strategies.join("; ")}` : "",
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .slice(0, 500),
+        scaleKey: scaleFrom(d.scoring_scale, "yes_no_refused"),
+        frequency: frequencyFrom(d.frequency_key, "per_shift"),
+        measureTarget: "",
+        checkSchedule: (asText(d.record_when) || "Each occurrence").slice(0, 200),
+        sourceItemId: item.id,
+      },
+    ];
+  }
+  if (item.itemType === "diet_order" || item.itemType === "physician_order") {
+    const description = asText(d.description) || title;
+    const frequencyText = asText(d.frequency);
+    const standing =
+      typeof d.standing_task === "boolean"
+        ? d.standing_task
+        : isRecurringOrder(`${description} ${frequencyText}`);
+    if (!standing) return [];
+    return [
+      {
+        section: "standing_order",
+        groupTitle: item.itemType === "diet_order" ? "Diet order" : "Physician order",
+        title: description.slice(0, 200),
+        instructions: frequencyText.slice(0, 500),
+        scaleKey: scaleFrom(d.scoring_scale, "yes_no_refused"),
+        frequency: frequencyFrom(d.frequency_key, "per_shift"),
+        measureTarget: "",
+        checkSchedule: asText(d.check_schedule).slice(0, 200),
+        sourceItemId: item.id,
+      },
+    ];
+  }
+  return [];
+}
+
+/* ------------------------------------------------------------------ */
+/* Stage 2b dedupe keys                                                */
+/* ------------------------------------------------------------------ */
+
+/** "Metformin ER 500 mg tablet" → "metformin er". Mirrors private.med_match_key. */
+export function medicationMatchKey(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/\b\d+(\.\d+)?\s*(mg|mcg|g|ml|units?|iu|%)\b/g, " ")
+    .replace(/\b(tablets?|tabs?|capsules?|caps?|oral|solution|suspension|liquid)\b/g, " ")
+    .replace(/[^a-z0-9 ]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Same drug when one key equals or word-prefixes the other. */
+export function medicationsMatch(a: string, b: string): boolean {
+  const x = medicationMatchKey(a);
+  const y = medicationMatchKey(b);
+  if (!x || !y) return false;
+  return x === y || x.startsWith(`${y} `) || y.startsWith(`${x} `);
+}
+
+/** "Dr. Ana Ruiz, MD" → "ana ruiz". Mirrors private.provider_match_key. */
+export function providerMatchKey(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/^\s*(dr\.?|doctor)\s+/, "")
+    .replace(/,?\s*\b(md|do|np|pa-?c|aprn|rn|dds|dmd|phd)\b\.?/g, " ")
+    .replace(/[^a-z0-9 ]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function providersMatch(a: string, b: string): boolean {
+  const x = providerMatchKey(a);
+  return x.length > 0 && x === providerMatchKey(b);
+}
+
+/** The provenance line written on every materialized record. */
+export function provenanceNote(acceptedByName: string, onDate: string): string {
+  return `From PCSP extraction, accepted by ${acceptedByName || "a reviewer"} on ${onDate}.`;
+}
+
+/* ------------------------------------------------------------------ */
+/* Distribution status (one PM-facing flow)                            */
+/* ------------------------------------------------------------------ */
+
+export type DistributionState =
+  | "placed"
+  | "already_on_chart"
+  | "confirmed_only"
+  | "pending_phase"
+  | "declined"
+  | "removed_after_placing";
+
+export interface DistributionStatus {
+  state: DistributionState;
+  /** Where the item went, in plain words. */
+  label: string;
+}
+
+/**
+ * Where an accepted item went, read from what the server wrote on the item
+ * (detail.*). Training needs and equipment show "pending" for their phase —
+ * they are never a manual step.
+ */
+export function distributionStatus(item: {
+  itemType: string;
+  status: string;
+  detail: Record<string, unknown>;
+}): DistributionStatus | null {
+  const d = item.detail ?? {};
+  if (d.placement_removed_at) {
+    return { state: "removed_after_placing", label: "Placed, then removed by a reviewer." };
+  }
+  if (item.status === "removed") return { state: "declined", label: "Declined — nothing was placed." };
+  if (item.status !== "activated") return null;
+  if (d.already_on_chart) {
+    return {
+      state: "already_on_chart",
+      label:
+        item.itemType === "medication"
+          ? "Already on chart — not duplicated."
+          : "Already on the care team — not duplicated.",
+    };
+  }
+  switch (item.itemType) {
+    case "provider":
+      return { state: "placed", label: "Added to the profile care team." };
+    case "medication":
+      return {
+        state: "placed",
+        label: "Draft medication order created. A nurse or PM completes and activates it.",
+      };
+    case "isp_goal":
+    case "behavior_support":
+      return { state: "placed", label: "Added to the draft ISP data." };
+    case "protocol_needs_delegation":
+      return {
+        state: "placed",
+        label: "Added to the draft ISP data. Delegation training draft is with the nurse.",
+      };
+    case "physician_order":
+    case "diet_order":
+      return d.isp_task_count
+        ? { state: "placed", label: "Added to physician orders and as a standing task in the draft ISP data." }
+        : { state: "placed", label: "Added to the physician orders." };
+    case "training_requirement":
+      return { state: "pending_phase", label: "Training assignment arrives with ISP phase 3." };
+    case "diagnosis":
+    case "allergy":
+      return { state: "confirmed_only", label: "Confirmed from the plan. Update the chart yourself." };
+    default:
+      return { state: "placed", label: "Tracked." };
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Publish & acknowledge (Stage 6, P1 portion)                         */
+/* ------------------------------------------------------------------ */
+
+export interface IspAcknowledgement {
+  id: string;
+  agencyId: string;
+  programId: string;
+  staffUserId: string;
+  staffName: string;
+  acknowledgedAt: string;
+  /** The publish this acknowledgement answers (program.approvedAt at the time). */
+  publishedAt: string;
+}
+
+/** True when the staff member acknowledged THIS publish of the program. */
+export function hasCurrentAcknowledgement(
+  program: Pick<IspProgram, "id" | "approvedAt">,
+  acks: IspAcknowledgement[],
+  staffUserId: string,
+): boolean {
+  return acks.some(
+    (ack) =>
+      ack.programId === program.id &&
+      ack.staffUserId === staffUserId &&
+      ack.publishedAt === program.approvedAt,
+  );
+}
+
+/**
+ * Data entry is open for this person on this program. Drafts never are;
+ * a published configuration needs this person's acknowledgement first.
+ */
+export function ispEntryUnlocked(
+  program: Pick<IspProgram, "id" | "status" | "approvedAt" | "requiresAcknowledgement">,
+  acks: IspAcknowledgement[],
+  staffUserId: string,
+): boolean {
+  if (program.status !== "approved") return false;
+  if (!program.requiresAcknowledgement) return true;
+  return hasCurrentAcknowledgement(program, acks, staffUserId);
+}
+
+export interface ReadinessStaff {
+  userId: string;
+  name: string;
+  roleKey: string;
+}
+
+export interface ReadinessRow extends ReadinessStaff {
+  state: "acknowledged" | "pending";
+  acknowledgedAt: string | null;
+  /** Plain-words reasons data entry is still blocked for this person. */
+  blocking: string[];
+}
+
+export interface IspReadiness {
+  programId: string;
+  status: IspProgram["status"];
+  published: boolean;
+  rows: ReadinessRow[];
+  acknowledgedCount: number;
+  pendingCount: number;
+  /** Plan-level blockers ("Not published yet", P3 pending items). */
+  blocking: string[];
+}
+
+/** Roles that write shift notes and so must acknowledge a published plan. */
+export const ACKNOWLEDGING_ROLE_KEYS = ["dsp", "house_manager", "nurse"] as const;
+
+export function computeReadiness(
+  program: Pick<IspProgram, "id" | "status" | "approvedAt" | "requiresAcknowledgement">,
+  staff: ReadinessStaff[],
+  acks: IspAcknowledgement[],
+): IspReadiness {
+  const published = program.status === "approved";
+  const rows: ReadinessRow[] = staff
+    .map((person) => {
+      const ack = acks.find(
+        (a) =>
+          a.programId === program.id &&
+          a.staffUserId === person.userId &&
+          a.publishedAt === program.approvedAt,
+      );
+      const blocking: string[] = [];
+      if (!published) blocking.push("Plan is not published yet.");
+      else if (!ack) blocking.push("Has not acknowledged the plan and tasks.");
+      return {
+        ...person,
+        state: ack && published ? ("acknowledged" as const) : ("pending" as const),
+        acknowledgedAt: ack && published ? ack.acknowledgedAt : null,
+        blocking,
+      };
+    })
+    .sort((a, b) => (a.state === b.state ? a.name.localeCompare(b.name) : a.state === "pending" ? -1 : 1));
+  const acknowledgedCount = rows.filter((r) => r.state === "acknowledged").length;
+  return {
+    programId: program.id,
+    status: program.status,
+    published,
+    rows,
+    acknowledgedCount,
+    pendingCount: rows.length - acknowledgedCount,
+    blocking: published ? [] : ["Publish the configuration before staff can acknowledge it."],
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Workspace helpers                                                   */
+/* ------------------------------------------------------------------ */
+
+export interface ConfigTaskInput {
+  id?: string;
+  section: IspTaskSection;
+  groupTitle: string;
+  title: string;
+  instructions: string;
+  scaleKey: IspScaleKey;
+  frequency: IspTaskFrequency;
+  measureTarget: string;
+  checkSchedule: string;
+  sourceItemId?: string | null;
+}
+
+/** Upper bound on tasks in one configuration (outcomes × steps + protocols …). */
+export const MAX_CONFIG_TASKS = 150;
+
+/** Validate + normalize the workspace's task list before it is saved. */
+export function normalizeConfigTasks(tasks: ConfigTaskInput[]): ConfigTaskInput[] {
+  const clean = tasks
+    .map((task) => ({
+      ...task,
+      section: (ISP_TASK_SECTIONS as string[]).includes(task.section) ? task.section : "outcome",
+      groupTitle: task.groupTitle.trim().slice(0, 200),
+      title: task.title.trim().slice(0, 200),
+      instructions: task.instructions.trim().slice(0, 500),
+      scaleKey: scaleFrom(task.scaleKey, "yes_no_refused"),
+      frequency: frequencyFrom(task.frequency, "per_shift"),
+      measureTarget: task.measureTarget.trim().slice(0, 200),
+      checkSchedule: task.checkSchedule.trim().slice(0, 200),
+      sourceItemId: task.sourceItemId ?? null,
+    }))
+    .filter((task) => task.title.length > 0);
+  if (clean.length > MAX_CONFIG_TASKS) {
+    throw new Error(`An ISP data configuration holds at most ${MAX_CONFIG_TASKS} tasks.`);
+  }
+  return clean;
+}
+
+/** Tasks grouped by section, then by group title, in saved order. */
+export function groupConfigTasks<T extends Pick<IspProgramTask, "sortOrder"> & { section?: IspTaskSection; groupTitle?: string }>(
+  tasks: T[],
+): { section: IspTaskSection; groups: { title: string; tasks: T[] }[] }[] {
+  const sorted = [...tasks].sort((a, b) => a.sortOrder - b.sortOrder);
+  return ISP_TASK_SECTIONS.map((section) => {
+    const inSection = sorted.filter((t) => (t.section ?? "outcome") === section);
+    const groups: { title: string; tasks: T[] }[] = [];
+    for (const task of inSection) {
+      const title = task.groupTitle ?? "";
+      let group = groups.find((g) => g.title === title);
+      if (!group) {
+        group = { title, tasks: [] };
+        groups.push(group);
+      }
+      group.tasks.push(task);
+    }
+    return { section, groups };
+  }).filter((s) => s.groups.length > 0);
+}
+
+/** The levels staff score a task with: its own scale, else the program's. */
+export function levelsForTask(
+  task: Pick<IspProgramTask, "scoringMethodId">,
+  program: Pick<IspProgram, "scoringMethodId">,
+  methods: IspScoringMethod[],
+) {
+  const method =
+    methods.find((m) => m.id === task.scoringMethodId) ??
+    methods.find((m) => m.id === program.scoringMethodId) ??
+    null;
+  return [...(method?.levels ?? [])].sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+/** goalService line for a configuration: the outcomes it carries. */
+export function configurationGoalSummary(tasks: { section?: IspTaskSection; groupTitle?: string }[]): string {
+  const outcomes = [
+    ...new Set(
+      tasks.filter((t) => (t.section ?? "outcome") === "outcome").map((t) => (t.groupTitle ?? "").trim()).filter(Boolean),
+    ),
+  ];
+  // A configuration with no outcomes (protocols / behavior / standing tasks
+  // only) still carries a goal line, so progress notes can be saved.
+  return outcomes.length
+    ? `PCSP outcomes: ${outcomes.join("; ")}`.slice(0, 4000)
+    : "ISP data from the current PCSP";
+}
