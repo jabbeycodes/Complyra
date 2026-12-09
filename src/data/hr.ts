@@ -146,6 +146,42 @@ export interface HrTimecardApproval {
   decidedBy: string | null;
   decidedAt: string | null;
   note: string | null;
+  /**
+   * T136: what an approval covers, frozen at approval. Paid minutes and
+   * overtime minutes as the approver reviewed them, the exact punches
+   * (verified by the server) and a server snapshot of those punches. A punch
+   * recorded or changed later never alters these; it opens an amendment.
+   * Null on a timecard that is not approved (and approvedMinutes on approvals
+   * made before the freeze existed).
+   */
+  approvedMinutes?: number | null;
+  approvedOvertimeMinutes?: number | null;
+  approvedPunchIds?: string[] | null;
+  approvedPunches?: HrApprovedPunch[] | null;
+  /**
+   * T136: null = exactly as approved. "open" = changed since approval,
+   * waiting for the owner to re-submit; "submitted" = waiting for someone
+   * else to re-approve (or return) the changes.
+   */
+  amendmentStatus?: "open" | "submitted" | null;
+  amendmentOpenedAt?: string | null;
+  amendmentSubmittedAt?: string | null;
+  /** The reviewer's reason when they returned the changes. */
+  amendmentNote?: string | null;
+}
+
+/** One covered punch as it stood when the timecard was approved. */
+export interface HrApprovedPunch {
+  id: string;
+  kind: HrPunch["kind"];
+  punchedAt: string;
+}
+
+/** What a reviewer saw when approving: the punches and the hours. */
+export interface TimecardReview {
+  punchIds: string[];
+  minutes: number;
+  overtimeMinutes: number;
 }
 
 /**
@@ -161,9 +197,25 @@ export interface HrTimecardEvent {
   payPeriodId: string;
   staffId: string;
   actorId: string | null;
-  event: "submitted" | "approved" | "changes_requested";
+  /**
+   * T136 adds the amendment steps: "amended" (a punch recorded, changed or
+   * removed after approval — `detail` says which), "resubmitted",
+   * "amendment_returned" (with the reviewer's note) and "reapproved".
+   */
+  event:
+    | "submitted"
+    | "approved"
+    | "changes_requested"
+    | "amended"
+    | "resubmitted"
+    | "reapproved"
+    | "amendment_returned";
   note: string | null;
   createdAt: string;
+  /** Approved minutes recorded with an approval or re-approval. */
+  minutes?: number | null;
+  /** What changed, for an "amended" entry. */
+  detail?: string | null;
 }
 
 /**
@@ -174,14 +226,60 @@ export interface HrTimecardEvent {
  * The stores and the database guard enforce the same rule.
  */
 export function timecardDecisionActions(
-  approval: Pick<HrTimecardApproval, "status"> | null,
+  approval: Pick<HrTimecardApproval, "status" | "amendmentStatus"> | null,
 ): { canApprove: boolean; canRequestChanges: boolean } {
-  if (approval?.status === "approved") return { canApprove: false, canRequestChanges: false };
+  // T136: changes made since approval and re-submitted by the owner are
+  // decided like a submission — re-approve them, or return them.
+  if (approval?.status === "approved") {
+    const resubmitted = approval.amendmentStatus === "submitted";
+    return { canApprove: resubmitted, canRequestChanges: resubmitted };
+  }
   return { canApprove: true, canRequestChanges: true };
 }
 
 export const TIMECARD_ALREADY_APPROVED =
   "This timecard is already approved. An approved timecard cannot be decided again.";
+export const TIMECARD_CHANGED_SINCE_APPROVAL =
+  "This timecard changed since it was approved. It must be re-submitted before it can be approved again.";
+export const TIMECARD_CHANGED_WHILE_REVIEWING =
+  "This timecard changed while you were reviewing it. Reload it and review the hours again.";
+export const TIMECARD_RETURN_NEEDS_REASON =
+  "Say what needs to change before returning the timecard.";
+
+/**
+ * T136: where a timecard stands, including changes since its approval.
+ * "changed" = a punch was recorded, edited or removed after approval and
+ * the owner has not re-submitted; "resubmitted" = waiting for re-approval.
+ */
+export type TimecardState =
+  | "not_submitted"
+  | "pending"
+  | "submitted"
+  | "changes_requested"
+  | "approved"
+  | "changed"
+  | "resubmitted";
+
+export function timecardState(
+  approval: Pick<HrTimecardApproval, "status" | "amendmentStatus"> | null,
+): TimecardState {
+  if (!approval) return "not_submitted";
+  if (approval.status === "approved") {
+    if (approval.amendmentStatus === "open") return "changed";
+    if (approval.amendmentStatus === "submitted") return "resubmitted";
+  }
+  return approval.status;
+}
+
+export const TIMECARD_STATE_LABEL: Record<TimecardState, string> = {
+  not_submitted: "Not submitted",
+  pending: "pending",
+  submitted: "submitted",
+  changes_requested: "changes requested",
+  approved: "approved",
+  changed: "Changed since approval",
+  resubmitted: "Re-submitted since approval",
+};
 
 export interface HrDocument {
   id: string;

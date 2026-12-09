@@ -853,6 +853,12 @@ export interface ComplyraApi {
   updateAgencyIdentity(identity: AgencyIdentity): Promise<void>;
   setAgencyStatus(agencyId: string, status: AgencyStatus): Promise<void>;
   loadWorkspace(session: SessionUser): Promise<WorkspaceView>;
+  /**
+   * Search the Activity log the caller may read (same scope as the
+   * workspace's activity list), newest first, at most 100 entries. The
+   * workspace lists only the newest entries; this finds older ones.
+   */
+  searchActivity?(session: SessionUser, text: string): Promise<Activity[]>;
   createRequirementDraft(input: {
     individualId: string;
     title: string;
@@ -3964,6 +3970,33 @@ function packetDetail(store: MemoryStore, packet: AcknowledgmentPacket): PacketD
   return { packet, individual, site, version, document, rows };
 }
 
+function localActivity(event: { id: string; action: string; detail: string; createdAt: string }): Activity {
+  return {
+    id: event.id,
+    text: event.action.replaceAll(".", " "),
+    detail: event.detail,
+    time: event.createdAt,
+    kind:
+      event.action.includes("complete") || event.action.includes("signed")
+        ? "complete"
+        : event.action.includes("review") || event.action.includes("approved")
+          ? "review"
+          : event.action.includes("overdue")
+            ? "alert"
+            : "document",
+  };
+}
+
+/** The Activity-log entries a session may read (the workspace's own rule). */
+function readableAudit(store: MemoryStore, session: SessionUser) {
+  const canReadAudit = hasPermission(session, "audit.read") && isAgencyWideViewer(session);
+  return filterActivityRows(
+    store.db.audit.filter((row) => row.agencyId === session.agencyId),
+    activityLogScope(session, canReadAudit),
+    session.userId,
+  );
+}
+
 function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
   ensurePlanCollections(store);
   ensureClinicalRenewals(store);
@@ -4022,11 +4055,7 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
     : [];
   // T110: activity.read opens the workforce slice (shared rule with the
   // hosted policy — see activityAccess.ts); everyone else keeps their own.
-  const audit = filterActivityRows(
-    store.db.audit.filter((row) => row.agencyId === session.agencyId),
-    activityLogScope(session, canReadAudit),
-    session.userId,
-  );
+  const audit = readableAudit(store, session);
   const managerBySite = Object.fromEntries(
     memberships
       .filter((m) => m.role === "manager" && m.siteId)
@@ -4123,20 +4152,7 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
     }),
     requirements: requirements.map((row) => mapRequirement(store, row)),
     plans: versions.map((version) => mapPlan(store, version)),
-    activity: audit.map((event) => ({
-      id: event.id,
-      text: event.action.replaceAll(".", " "),
-      detail: event.detail,
-      time: event.createdAt,
-      kind:
-        event.action.includes("complete") || event.action.includes("signed")
-          ? "complete"
-          : event.action.includes("review") || event.action.includes("approved")
-            ? "review"
-            : event.action.includes("overdue")
-              ? "alert"
-              : "document",
-    })),
+    activity: audit.map(localActivity),
     packets: packets.map((packet) => packetDetail(store, packet)),
     planStacks: individuals.map((person) =>
       mapPlanStack(store, session, person, orderReminderDays),
@@ -6212,6 +6228,17 @@ export class LocalApi implements ComplyraApi {
       agency.id,
     );
     await persistMeta(this.store);
+  }
+
+  async searchActivity(session: SessionUser, text: string): Promise<Activity[]> {
+    await hydrate();
+    const needle = text.trim().toLowerCase();
+    if (needle.length < 2) return [];
+    return readableAudit(this.store, session)
+      .filter((row) => row.action.toLowerCase().includes(needle) || row.detail.toLowerCase().includes(needle))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 100)
+      .map(localActivity);
   }
 
   async loadWorkspace(session: SessionUser) {

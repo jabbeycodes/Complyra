@@ -75,6 +75,7 @@ import type {
   HrShift,
   HrShiftSwap,
   HrStaffingPattern,
+  HrApprovedPunch,
   HrTimecardApproval,
   HrTimecardEvent,
   HrTimeOffEvent,
@@ -82,6 +83,7 @@ import type {
   HrTimeOffRequestDay,
   KioskVerifyResult,
   LedgerEntryInput,
+  TimecardReview,
   LeaveType,
   OvertimeRulesInput,
   ShiftSwapInput,
@@ -90,6 +92,9 @@ import type {
 import {
   DEFAULT_PUNCH_RULES,
   TIMECARD_ALREADY_APPROVED,
+  TIMECARD_CHANGED_SINCE_APPROVAL,
+  TIMECARD_CHANGED_WHILE_REVIEWING,
+  TIMECARD_RETURN_NEEDS_REASON,
   dateKeyOf,
   hrShiftSpanProblem,
   rollPayPeriodsForward,
@@ -124,6 +129,8 @@ import {
   type StaffCorrectiveActionInput,
 } from "./performanceRecords";
 import { AGENCY_ID as EVERGREEN_DEMO_AGENCY_ID } from "./seed";
+import { approvedPunchSnapshot } from "./timecardApproval";
+import { summarizePayPeriod } from "./payPeriod";
 import { notifyReadinessChanged } from "./readinessSignal";
 import {
   DOCUMENT_INACTIVE_ERROR,
@@ -460,12 +467,24 @@ export interface HrStore {
    * first. Scoped to exactly one pay period + person.
    */
   listTimecardEvents(periodId: string, staffId: string): Promise<HrTimecardEvent[]>;
+  /**
+   * Submit one's own timecard. T136: on an approved timecard that changed
+   * since approval, this RE-SUBMITS the changes for re-approval.
+   */
   submitTimecard(periodId: string): Promise<HrTimecardApproval>;
+  /**
+   * Decide a timecard. Approving records what was reviewed (`review`: the
+   * punch ids shown and the totals computed from them) — required to
+   * approve. T136: on a re-submitted approved timecard, "approved"
+   * re-approves the changes and "changes_requested" returns them (a note
+   * is then required); the approved record is untouched until re-approval.
+   */
   decideTimecard(
     periodId: string,
     staffId: string,
     status: "approved" | "changes_requested",
     note?: string,
+    review?: TimecardReview,
   ): Promise<HrTimecardApproval>;
   /* HR documents */
   listDocuments(): Promise<HrDocument[]>;
@@ -856,6 +875,24 @@ function mapApproval(r: Record<string, unknown>): HrTimecardApproval {
     decidedBy: r.decided_by == null ? null : String(r.decided_by),
     decidedAt: r.decided_at == null ? null : String(r.decided_at),
     note: r.note == null ? null : String(r.note),
+    approvedMinutes: r.approved_minutes == null ? null : Number(r.approved_minutes),
+    approvedOvertimeMinutes:
+      r.approved_overtime_minutes == null ? null : Number(r.approved_overtime_minutes),
+    approvedPunchIds: Array.isArray(r.approved_punch_ids) ? r.approved_punch_ids.map(String) : null,
+    approvedPunches: Array.isArray(r.approved_punches)
+      ? (r.approved_punches as Record<string, unknown>[]).map(
+          (p): HrApprovedPunch => ({
+            id: String(p.id),
+            kind: p.kind as HrApprovedPunch["kind"],
+            punchedAt: String(p.punched_at),
+          }),
+        )
+      : null,
+    amendmentStatus:
+      r.amendment_status === "open" || r.amendment_status === "submitted" ? r.amendment_status : null,
+    amendmentOpenedAt: r.amendment_opened_at == null ? null : String(r.amendment_opened_at),
+    amendmentSubmittedAt: r.amendment_submitted_at == null ? null : String(r.amendment_submitted_at),
+    amendmentNote: r.amendment_note == null ? null : String(r.amendment_note),
   };
 }
 
@@ -1118,6 +1155,8 @@ function mapTimecardEvent(r: Record<string, unknown>): HrTimecardEvent {
     event: r.event as HrTimecardEvent["event"],
     note: r.note == null ? null : String(r.note),
     createdAt: String(r.created_at),
+    minutes: r.minutes == null ? null : Number(r.minutes),
+    detail: r.detail == null ? null : String(r.detail),
   };
 }
 
@@ -1961,6 +2000,19 @@ export class SupabaseHrStore implements HrStore {
 
   async submitTimecard(periodId: string): Promise<HrTimecardApproval> {
     const existing = await this.getTimecardApproval(periodId, this.userId);
+    if (existing?.status === "approved") {
+      // T136: an approved timecard is only ever re-submitted with its changes
+      // since approval (the database guard admits nothing else).
+      if (existing.amendmentStatus !== "open") throw new Error(TIMECARD_ALREADY_APPROVED);
+      const { data, error } = await this.client
+        .from("hr_timecard_approvals")
+        .update({ amendment_status: "submitted" })
+        .eq("id", existing.id)
+        .select()
+        .single();
+      throwIf(error, "Could not re-submit the timecard");
+      return mapApproval(data as Record<string, unknown>);
+    }
     if (existing) {
       const { data, error } = await this.client
         .from("hr_timecard_approvals")
@@ -1990,16 +2042,46 @@ export class SupabaseHrStore implements HrStore {
     staffId: string,
     status: "approved" | "changes_requested",
     note?: string,
+    review?: TimecardReview,
   ): Promise<HrTimecardApproval> {
     const existing = await this.getTimecardApproval(periodId, staffId);
-    // T111: an approved timecard is settled. The database guard refuses
-    // this too; checking here gives the reviewer the plain reason.
-    if (existing?.status === "approved") throw new Error(TIMECARD_ALREADY_APPROVED);
+    const trimmed = note?.trim() ? note.trim() : null;
+    // The approval records what the reviewer saw; the server verifies the
+    // punch set and freezes it (20261209150000).
+    const frozen = (r: TimecardReview | undefined) => {
+      if (!r) throw new Error("Review the timecard's hours before approving it.");
+      return {
+        approved_punch_ids: r.punchIds,
+        approved_minutes: r.minutes,
+        approved_overtime_minutes: r.overtimeMinutes,
+      };
+    };
+    if (existing?.status === "approved") {
+      // T111: an approved timecard is settled. T136: unless it changed since
+      // approval and its owner re-submitted the changes. The database guard
+      // enforces both; checking here gives the reviewer the plain reason.
+      if (existing.amendmentStatus === "open") throw new Error(TIMECARD_CHANGED_SINCE_APPROVAL);
+      if (existing.amendmentStatus !== "submitted") throw new Error(TIMECARD_ALREADY_APPROVED);
+      if (status === "changes_requested" && !trimmed) throw new Error(TIMECARD_RETURN_NEEDS_REASON);
+      const patch =
+        status === "approved"
+          ? { amendment_status: null, note: trimmed, ...frozen(review) }
+          : { amendment_status: "open", amendment_note: trimmed };
+      const { data, error } = await this.client
+        .from("hr_timecard_approvals")
+        .update(patch)
+        .eq("id", existing.id)
+        .select()
+        .single();
+      throwIf(error, "Could not decide the timecard");
+      return mapApproval(data as Record<string, unknown>);
+    }
     const base = {
       status,
       decided_by: this.userId,
       decided_at: nowIso(),
-      note: note?.trim() ? note.trim() : null,
+      note: trimmed,
+      ...(status === "approved" ? frozen(review) : {}),
     };
     if (existing) {
       const { data, error } = await this.client
@@ -5115,7 +5197,32 @@ type LocalRoot = Record<string, Record<string, LocalBucket>>;
 const PERIOD_LOCKED = "This pay period is locked. Reopen it first.";
 const PERIOD_EXPORTED = "This pay period was already sent to payroll. Reopen it first.";
 /** Mirrors private.punch_lock_reason for an approved timecard (T111: no return path). */
-const APPROVED_TIME_SETTLED = "This timecard is approved, so its time cannot change.";
+
+/** "a clock-in at Dec 9, 2026, 12:13 AM" — mirrors private.describe_punch. */
+function describeLocalPunch(kind: HrPunch["kind"], iso: string): string {
+  const label =
+    kind === "in"
+      ? "a clock-in"
+      : kind === "out"
+        ? "a clock-out"
+        : kind === "break_in"
+          ? "a break start"
+          : kind === "break_out"
+            ? "a break end"
+            : "a punch";
+  const d = new Date(iso);
+  const when = Number.isNaN(d.getTime())
+    ? iso
+    : d.toLocaleString("en-US", {
+        timeZone: "America/Chicago",
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      });
+  return `${label} at ${when}`;
+}
 
 class LocalHrStore implements HrStore {
   private memory: LocalBucket | null = null;
@@ -5530,18 +5637,77 @@ class LocalHrStore implements HrStore {
     for (const period of rollPayPeriodsForward(b.periods, dateKeyOf(punch.punchedAt, "America/Chicago"))) {
       b.periods.push({ ...period, id: newId(), agencyId: this.agencyId });
     }
+    this.noteTimecardAmendment(b, null, punch, punch.createdBy ?? this.userId);
   }
 
-  /** Mirrors private.punch_lock_reason: why this time cannot change. */
-  private assertTimeOpen(b: LocalBucket, staffId: string, atIso: string) {
+  /**
+   * Mirrors private.punch_lock_reason: why this time cannot change. T136: an
+   * approved timecard no longer refuses the change — the change becomes an
+   * amendment (noteTimecardAmendment) and the approval keeps its snapshot.
+   */
+  private assertTimeOpen(b: LocalBucket, _staffId: string, atIso: string) {
     const day = dateKeyOf(atIso, "America/Chicago");
     for (const p of b.periods) {
       if (day < p.startsOn || day > p.endsOn) continue;
       if (p.status === "exported") throw new Error(PERIOD_EXPORTED);
       if (p.status === "locked") throw new Error(PERIOD_LOCKED);
-      if (b.approvals.some((a) => a.payPeriodId === p.id && a.staffId === staffId && a.status === "approved")) {
-        throw new Error(APPROVED_TIME_SETTLED);
-      }
+    }
+  }
+
+  /**
+   * T136 — mirrors private.open_timecard_amendment: a punch recorded,
+   * changed or removed after a timecard's approval never touches the
+   * approved record. It marks the timecard "changed since approval" and
+   * writes what changed to the timecard's history.
+   */
+  private noteTimecardAmendment(
+    b: LocalBucket,
+    before: HrApprovedPunch | null,
+    after: HrPunch | null,
+    actorId: string,
+  ) {
+    const staffId = after?.staffId ?? null;
+    const inPeriod = (period: HrPayPeriod | undefined, iso: string | undefined) => {
+      if (!period || !iso) return false;
+      const day = dateKeyOf(iso, "America/Chicago");
+      return day >= period.startsOn && day <= period.endsOn;
+    };
+    if (before && after && before.kind === after.kind && Date.parse(before.punchedAt) === Date.parse(after.punchedAt)) {
+      return;
+    }
+    const change = !before && after
+      ? `${describeLocalPunch(after.kind, after.punchedAt)} was recorded`
+      : before && after
+        ? `${describeLocalPunch(before.kind, before.punchedAt)} was changed to ${describeLocalPunch(after.kind, after.punchedAt)}`
+        : before
+          ? `${describeLocalPunch(before.kind, before.punchedAt)} was removed`
+          : "";
+    if (!change) return;
+    const at = nowIso();
+    for (const approval of b.approvals) {
+      if (approval.status !== "approved") continue;
+      const period = b.periods.find((p) => p.id === approval.payPeriodId);
+      const touches =
+        (approval.staffId === staffId && inPeriod(period, after?.punchedAt)) ||
+        (before != null &&
+          (approval.approvedPunchIds?.includes(before.id) ||
+            (approval.staffId === staffId && inPeriod(period, before.punchedAt))));
+      if (!touches) continue;
+      approval.amendmentStatus = "open";
+      approval.amendmentOpenedAt = approval.amendmentOpenedAt ?? at;
+      approval.amendmentSubmittedAt = null;
+      b.timecardEvents.push({
+        id: newId(),
+        approvalId: approval.id,
+        payPeriodId: approval.payPeriodId,
+        staffId: approval.staffId,
+        actorId,
+        event: "amended",
+        note: null,
+        createdAt: at,
+        minutes: null,
+        detail: `Changed since approval: ${change}.`,
+      });
     }
   }
 
@@ -5614,6 +5780,7 @@ class LocalHrStore implements HrStore {
       if (punch.staffId === this.userId) throw new Error("Someone else must change your own time.");
       this.assertTimeOpen(b, punch.staffId, punch.punchedAt);
       this.assertTimeOpen(b, punch.staffId, change.punchedAt);
+      const before: HrApprovedPunch = { id: punch.id, kind: punch.kind, punchedAt: punch.punchedAt };
       b.corrections.push({
         id: newId(),
         punchId,
@@ -5633,6 +5800,7 @@ class LocalHrStore implements HrStore {
       for (const period of rollPayPeriodsForward(b.periods, dateKeyOf(change.punchedAt, "America/Chicago"))) {
         b.periods.push({ ...period, id: newId(), agencyId: this.agencyId });
       }
+      this.noteTimecardAmendment(b, before, punch, this.userId);
       return { ...punch };
     });
   }
@@ -5675,8 +5843,10 @@ class LocalHrStore implements HrStore {
         const nextAt = c.requestedAt ?? punch.punchedAt;
         this.assertTimeOpen(b, punch.staffId, punch.punchedAt);
         this.assertTimeOpen(b, punch.staffId, nextAt);
+        const before: HrApprovedPunch = { id: punch.id, kind: punch.kind, punchedAt: punch.punchedAt };
         punch.kind = c.requestedKind ?? punch.kind;
         punch.punchedAt = nextAt;
+        this.noteTimecardAmendment(b, before, punch, this.userId);
       }
       c.status = approve ? "approved" : "denied";
       c.reviewedBy = this.userId;
@@ -5761,6 +5931,12 @@ class LocalHrStore implements HrStore {
     event: HrTimecardEvent["event"],
     at: string,
   ) {
+    const note =
+      event === "submitted" || event === "resubmitted"
+        ? null
+        : event === "amendment_returned"
+          ? (approval.amendmentNote ?? null)
+          : approval.note;
     b.timecardEvents.push({
       id: newId(),
       approvalId: approval.id,
@@ -5768,9 +5944,51 @@ class LocalHrStore implements HrStore {
       staffId: approval.staffId,
       actorId: this.userId,
       event,
-      note: event === "submitted" ? null : approval.note,
+      note,
       createdAt: at,
+      minutes: event === "approved" || event === "reapproved" ? (approval.approvedMinutes ?? null) : null,
+      detail: null,
     });
+  }
+
+  /**
+   * T136 — mirrors private.freeze_timecard_approval: the reviewed punch set
+   * must cover every punch of the period, and the snapshot is taken here.
+   */
+  private freezeApproval(b: LocalBucket, approval: HrTimecardApproval, given: TimecardReview | undefined) {
+    const period = b.periods.find((p) => p.id === approval.payPeriodId);
+    const own = b.punches.filter((p) => p.staffId === approval.staffId);
+    const current = own.filter((p) => {
+      if (!period) return false;
+      const day = dateKeyOf(p.punchedAt, "America/Chicago");
+      return day >= period.startsOn && day <= period.endsOn;
+    });
+    // The app always sends what the reviewer saw. A scripted local caller
+    // that sends nothing is reviewed against the punches as they are now —
+    // the same as the server's no-user path (the hosted store and the
+    // database require the review).
+    const review: TimecardReview = given ?? {
+      punchIds: current.map((p) => p.id),
+      ...(() => {
+        const summary = period ? summarizePayPeriod(own, period) : null;
+        return { minutes: summary?.totalMinutes ?? 0, overtimeMinutes: summary?.overtimeMinutes ?? 0 };
+      })(),
+    };
+    const reviewed = new Set(review.punchIds);
+    if (
+      current.some((p) => !reviewed.has(p.id)) ||
+      review.punchIds.some((id) => !own.some((p) => p.id === id))
+    ) {
+      throw new Error(TIMECARD_CHANGED_WHILE_REVIEWING);
+    }
+    if (review.minutes < 0 || review.overtimeMinutes < 0 || review.overtimeMinutes > review.minutes) {
+      throw new Error("The approved hours are not valid.");
+    }
+    const ids = [...reviewed].sort();
+    approval.approvedPunchIds = ids;
+    approval.approvedPunches = approvedPunchSnapshot(own, ids);
+    approval.approvedMinutes = review.minutes;
+    approval.approvedOvertimeMinutes = review.overtimeMinutes;
   }
 
   async submitTimecard(periodId: string): Promise<HrTimecardApproval> {
@@ -5782,7 +6000,14 @@ class LocalHrStore implements HrStore {
         (a) => a.payPeriodId === periodId && a.staffId === this.userId,
       );
       if (approval?.status === "approved") {
-        throw new Error("This timecard is already approved.");
+        // T136: only the changes since approval are re-submitted; the
+        // approved record stays as it is until someone re-approves them.
+        if (approval.amendmentStatus !== "open") throw new Error("This timecard is already approved.");
+        const at = nowIso();
+        approval.amendmentStatus = "submitted";
+        approval.amendmentSubmittedAt = at;
+        this.recordTimecardEvent(b, approval, "resubmitted", at);
+        return { ...approval };
       }
       const at = nowIso();
       if (approval) {
@@ -5811,6 +6036,7 @@ class LocalHrStore implements HrStore {
     staffId: string,
     status: "approved" | "changes_requested",
     note?: string,
+    review?: TimecardReview,
   ): Promise<HrTimecardApproval> {
     if (staffId === this.userId) throw new Error("Someone else must decide your own timecard.");
     return this.mutate((b) => {
@@ -5819,12 +6045,37 @@ class LocalHrStore implements HrStore {
       );
       const period = b.periods.find((p) => p.id === periodId);
       if (period?.status === "exported") throw new Error(PERIOD_EXPORTED);
-      // T111: an approved timecard is settled — no second approval (which
-      // would overwrite who approved it, when, and why) and no request for
-      // changes. Reopening is a separate, recorded flow.
-      if (approval?.status === "approved") throw new Error(TIMECARD_ALREADY_APPROVED);
       const at = nowIso();
       const trimmed = note?.trim() ? note.trim() : null;
+      // T111: an approved timecard is settled — no second approval (which
+      // would overwrite who approved it, when, and why) and no request for
+      // changes. T136: unless it changed since approval and its owner
+      // re-submitted the changes; then they are re-approved or returned.
+      if (approval?.status === "approved") {
+        if (approval.amendmentStatus === "open") throw new Error(TIMECARD_CHANGED_SINCE_APPROVAL);
+        if (approval.amendmentStatus !== "submitted") throw new Error(TIMECARD_ALREADY_APPROVED);
+        if (status === "changes_requested") {
+          if (!trimmed) throw new Error(TIMECARD_RETURN_NEEDS_REASON);
+          approval.amendmentStatus = "open";
+          approval.amendmentNote = trimmed;
+          approval.amendmentSubmittedAt = null;
+          this.recordTimecardEvent(b, approval, "amendment_returned", at);
+          return { ...approval };
+        }
+        const next = { ...approval };
+        this.freezeApproval(b, next, review);
+        Object.assign(approval, next, {
+          decidedBy: this.userId,
+          decidedAt: at,
+          note: trimmed,
+          amendmentStatus: null,
+          amendmentOpenedAt: null,
+          amendmentSubmittedAt: null,
+          amendmentNote: null,
+        });
+        this.recordTimecardEvent(b, approval, "reapproved", at);
+        return { ...approval };
+      }
       if (!approval) {
         approval = {
           id: newId(),
@@ -5836,12 +6087,12 @@ class LocalHrStore implements HrStore {
           decidedAt: at,
           note: trimmed,
         };
+        if (status === "approved") this.freezeApproval(b, approval, review);
         b.approvals.push(approval);
       } else {
-        approval.status = status;
-        approval.decidedBy = this.userId;
-        approval.decidedAt = at;
-        approval.note = trimmed;
+        const next: HrTimecardApproval = { ...approval, status };
+        if (status === "approved") this.freezeApproval(b, next, review);
+        Object.assign(approval, next, { decidedBy: this.userId, decidedAt: at, note: trimmed });
       }
       this.recordTimecardEvent(b, approval, status, at);
       return { ...approval };
