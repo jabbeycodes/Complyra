@@ -13,6 +13,13 @@ import { emptyCareData, canViewCare, canViewScreening, canManageCare, canApprove
 import { recheckQaItemForScoring } from "./qaAudit";
 import type { Activity, Plan, Requirement } from "../domain";
 import { addMarMonthHistory, SHOWCASE_REVISION } from "./demoShowcase";
+import {
+  activeQaAuditorGrant,
+  canManageQaAuditorGrants,
+  qaAuditorGrantProblem,
+  withQaAuditorGrant,
+  type QaAuditorGrant,
+} from "./qaAuditorGrant";
 import { AGENCY_ID, createEvergreenSeed, DEMO_AGENCY_CODE, type LocalDatabase } from "./seed";
 import { assertChartPdf } from "./documentLimits";
 import {
@@ -396,6 +403,7 @@ import {
   qaQuarterMonths,
   qaUndecidedItems,
   raiseQaDisputeState,
+  qaEvidenceCountText,
   rankQaSites,
   resolveQaDisputeState,
   scoreQaAudit,
@@ -1977,6 +1985,15 @@ export interface ComplyraApi {
     year: number,
     quarter: number,
   ): Promise<QaAudit>;
+  /**
+   * QA AUDITOR GRANT: per-person qa.audit grants (active and revoked, newest
+   * first). Administrators only.
+   */
+  listQaAuditorGrants(): Promise<QaAuditorGrant[]>;
+  /** Grant QA auditing to an eligible person (administrator only; idempotent). */
+  grantQaAuditor(staffId: string): Promise<QaAuditorGrant>;
+  /** Revoke a person's QA-auditor grant (administrator only; history kept). */
+  revokeQaAuditor(staffId: string): Promise<void>;
   /** Audits visible to the session user (qa.audit / audit.read / audit.export). */
   listQaAudits(filter?: {
     siteId?: string;
@@ -2006,7 +2023,7 @@ export interface ComplyraApi {
     signature: { name: string; mark: string },
   ): Promise<QaAudit>;
   /**
-   * Challenge a scored item with a note + at least one photo. qa.dispute
+   * Challenge a scored item with a note + at least one picture or file. qa.dispute
    * (PM / HM). Locked system items cannot be disputed.
    */
   raiseQaDispute(
@@ -2573,7 +2590,14 @@ function currentSession(store: MemoryStore): SessionUser | null {
     siteId: membership.siteId,
     mustChangePassword: profile.mustChangePassword,
     expiresOn: membership.expiresOn ?? null,
-    permissions: permissionsFor(store, membership.agencyId, membership.roleKey ?? membership.role),
+    permissions: withQaAuditorGrant(
+      permissionsFor(store, membership.agencyId, membership.roleKey ?? membership.role),
+      membership.roleKey ?? membership.role,
+      Boolean(activeQaAuditorGrant(
+        (store.db.qaAuditorGrants ?? []).filter((g) => g.agencyId === membership.agencyId),
+        profile.id,
+      )),
+    ),
     platformAdmin: Boolean(profile.platformAdmin),
     agencyStatus: agency.status ?? "active",
     agencyProvisionedBy: agency.provisionedBy,
@@ -5687,6 +5711,59 @@ export class LocalApi implements ComplyraApi {
       fullName: input.fullName.trim(),
       role: capability,
     };
+  }
+
+  async listQaAuditorGrants(): Promise<QaAuditorGrant[]> {
+    const session = assertSession(this.store);
+    if (!canManageQaAuditorGrants(session)) throw new Error("Only an administrator can manage QA auditors.");
+    return (this.store.db.qaAuditorGrants ?? [])
+      .filter((g) => g.agencyId === session.agencyId)
+      .sort((a, b) => b.grantedAt.localeCompare(a.grantedAt))
+      .map((g) => ({ ...g }));
+  }
+
+  async grantQaAuditor(staffId: string): Promise<QaAuditorGrant> {
+    const session = assertSession(this.store);
+    if (!canManageQaAuditorGrants(session)) throw new Error("Only an administrator can grant QA auditing.");
+    const membership = this.store.db.memberships.find(
+      (row) => row.userId === staffId && row.agencyId === session.agencyId,
+    );
+    if (!membership) throw new Error("Staff member not found.");
+    const problem = qaAuditorGrantProblem(membership.roleKey ?? membership.role);
+    if (problem) throw new Error(problem);
+    const grants = (this.store.db.qaAuditorGrants = this.store.db.qaAuditorGrants ?? []);
+    const existing = activeQaAuditorGrant(grants.filter((g) => g.agencyId === session.agencyId), staffId);
+    if (existing) return { ...existing };
+    const grant: QaAuditorGrant = {
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      staffId,
+      grantedBy: session.userId,
+      grantedAt: new Date().toISOString(),
+      revokedAt: null,
+      revokedBy: null,
+    };
+    grants.push(grant);
+    log(this.store, session, "member.qa_auditor_granted", "QA auditing granted", "membership", membership.id);
+    await persistMeta(this.store);
+    return { ...grant };
+  }
+
+  async revokeQaAuditor(staffId: string): Promise<void> {
+    const session = assertSession(this.store);
+    if (!canManageQaAuditorGrants(session)) throw new Error("Only an administrator can revoke QA auditing.");
+    const grant = activeQaAuditorGrant(
+      (this.store.db.qaAuditorGrants ?? []).filter((g) => g.agencyId === session.agencyId),
+      staffId,
+    );
+    if (!grant) return;
+    grant.revokedAt = new Date().toISOString();
+    grant.revokedBy = session.userId;
+    const membership = this.store.db.memberships.find(
+      (row) => row.userId === staffId && row.agencyId === session.agencyId,
+    );
+    log(this.store, session, "member.qa_auditor_revoked", "QA auditing revoked", "membership", membership?.id ?? staffId);
+    await persistMeta(this.store);
   }
 
   async assignMemberRole(
@@ -17799,7 +17876,7 @@ export class LocalApi implements ComplyraApi {
       roleKey: "auditor",
       type: "qa.dispute_raised",
       title: "QA finding disputed",
-      body: `${updated.individualName ? `${updated.individualName} — ` : ""}${this.qaItemLabel(updated.itemId)} was disputed with photo evidence.`,
+      body: `${updated.individualName ? `${updated.individualName} — ` : ""}${this.qaItemLabel(updated.itemId)} was disputed with supporting evidence (${qaEvidenceCountText(photos)}).`,
       deepLink: `/qa-audits/${auditId}`,
       entityType: "qa_audit",
       entityId: auditId,

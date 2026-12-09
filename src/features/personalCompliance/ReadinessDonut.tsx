@@ -17,6 +17,7 @@ export default function ReadinessDonut({
   variant = "full",
   label = "Personal compliance",
   unit = "items",
+  center,
 }: {
   segments: ComplianceSegment[];
   total: number;
@@ -29,6 +30,11 @@ export default function ReadinessDonut({
   label?: string;
   /** Word under the center total ("items", "staff", "doses"). */
   unit?: string;
+  /**
+   * Optional center override (score donuts show the score, e.g. "82%",
+   * over a short word such as "in place"). Defaults to total + unit.
+   */
+  center?: { value: string; label: string };
 }) {
   let offset = 0;
   const arcs = segments.map((segment) => {
@@ -84,7 +90,7 @@ export default function ReadinessDonut({
           ),
         )}
         <text x="48" y="46" textAnchor="middle" className="status-mix-total">
-          {total}
+          {center ? center.value : total}
         </text>
         <text
           x="48"
@@ -92,7 +98,7 @@ export default function ReadinessDonut({
           textAnchor="middle"
           className="status-mix-total-label"
         >
-          {unit}
+          {center ? center.label : unit}
         </text>
       </svg>
       {variant === "full" && (

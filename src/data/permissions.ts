@@ -475,7 +475,7 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   "activity.read": "Read the Activity log (timecards, time clock, payroll, onboarding)",
   // QA-AUDIT (2026-09-14)
   "qa.audit": "Conduct QA audits (score items, finalize)",
-  "qa.dispute": "Dispute QA findings with photo evidence",
+  "qa.dispute": "Dispute QA findings with a picture or file as evidence",
   "qa.schedule": "Schedule QA audits for program sites",
   "sites.create": "Add program sites",
   // AUDIT-READINESS (corrective actions)

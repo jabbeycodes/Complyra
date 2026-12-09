@@ -3,6 +3,13 @@ import {
   seesHousePhoneClock,
   type HousePhoneClock,
 } from "./housePhoneClock";
+import {
+  activeQaAuditorGrant,
+  canManageQaAuditorGrants,
+  qaAuditorGrantProblem,
+  withQaAuditorGrant,
+  type QaAuditorGrant,
+} from "./qaAuditorGrant";
 import { notifyReadinessChanged } from "./readinessSignal";
 import { agencyIdentityFromRow, normalizeAgencyIdentity, type AgencyIdentity } from "./agencyIdentity";
 import { parseRequirementScorecard } from "./scorecard";
@@ -802,6 +809,18 @@ export function edgeErrorFromBody(
   const err = new EdgeFunctionError(message, code);
   (err as { cause?: unknown }).cause = cause;
   return err;
+}
+
+function mapQaAuditorGrantRow(row: Record<string, unknown>): QaAuditorGrant {
+  return {
+    id: String(row.id),
+    agencyId: String(row.agency_id),
+    staffId: String(row.staff_id),
+    grantedBy: row.granted_by ? String(row.granted_by) : null,
+    grantedAt: String(row.granted_at),
+    revokedAt: row.revoked_at ? String(row.revoked_at) : null,
+    revokedBy: row.revoked_by ? String(row.revoked_by) : null,
+  };
 }
 
 export class HostedApi implements ComplyraApi {
@@ -8627,14 +8646,23 @@ export class HostedApi implements ComplyraApi {
       .eq("agency_id", membership.agency_id)
       .eq("template_key", roleKey)
       .maybeSingle();
-    const permissions: PermissionMap = {
-      ...((agencyRole?.permissions as PermissionMap) ?? defaultPermissions(roleKey)),
-    };
+    // Per-person grants (hr_staff_permission_grants) join the session; the
+    // database honours the same rows. One read covers both kinds, and a
+    // failed read simply leaves the grants off — it never widens access.
+    const personalGrants = await this.activePersonalGrants(membership.agency_id, profile.id);
+    const grantedKeys = personalGrants.map((grant) => String(grant.permission_key));
+    // QA AUDITOR GRANT: an administrator-given qa.audit grant (eligible roles only).
+    const qaAuditorGrant =
+      !qaAuditorGrantProblem(roleKey) && grantedKeys.includes("qa.audit");
+    const permissions: PermissionMap = withQaAuditorGrant(
+      { ...((agencyRole?.permissions as PermissionMap) ?? defaultPermissions(roleKey)) },
+      roleKey,
+      qaAuditorGrant,
+    );
     // T110: capabilities an administrator grants to one person
-    // (hr_staff_permission_grants) open the same surfaces as a role grant.
-    // The database honours the same rows (private.can_read_activity_log).
-    for (const grant of await this.activePersonalGrants(membership.agency_id, profile.id)) {
-      const key = String((grant as { permission_key: unknown }).permission_key);
+    // (activity.read) open the same surfaces as a role grant
+    // (private.can_read_activity_log honours the same rows).
+    for (const key of grantedKeys) {
       if (isPersonGrantableKey(key)) permissions[key] = true;
     }
     return {
@@ -11109,6 +11137,67 @@ export class HostedApi implements ComplyraApi {
         .eq("id", String((schedule as Record<string, unknown>).id));
     }
     return finalized;
+  }
+
+  async listQaAuditorGrants(): Promise<QaAuditorGrant[]> {
+    const session = await this.requireSession();
+    if (!canManageQaAuditorGrants(session)) throw new Error("Only an administrator can manage QA auditors.");
+    const { data, error } = await this.client
+      .from("hr_staff_permission_grants")
+      .select("id, agency_id, staff_id, granted_by, granted_at, revoked_at, revoked_by")
+      .eq("agency_id", session.agencyId)
+      .eq("permission_key", "qa.audit")
+      .order("granted_at", { ascending: false });
+    if (error) throw new Error("Could not load QA auditors.");
+    return ((data ?? []) as Record<string, unknown>[]).map(mapQaAuditorGrantRow);
+  }
+
+  async grantQaAuditor(staffId: string): Promise<QaAuditorGrant> {
+    const session = await this.requireSession();
+    if (!canManageQaAuditorGrants(session)) throw new Error("Only an administrator can grant QA auditing.");
+    const { data: member, error: memberError } = await this.client
+      .from("memberships")
+      .select("id, role_key, role")
+      .eq("agency_id", session.agencyId)
+      .eq("user_id", staffId)
+      .maybeSingle();
+    if (memberError || !member) throw new Error("Staff member not found.");
+    const problem = qaAuditorGrantProblem(String(member.role_key ?? member.role));
+    if (problem) throw new Error(problem);
+    const existing = activeQaAuditorGrant(await this.listQaAuditorGrants(), staffId);
+    if (existing) return existing;
+    // The database re-checks: administrator only, eligible role,
+    // granted_by = the caller (qa_auditor_grant migration).
+    const { data, error } = await this.client
+      .from("hr_staff_permission_grants")
+      .insert({
+        agency_id: session.agencyId,
+        staff_id: staffId,
+        permission_key: "qa.audit",
+        granted_by: session.userId,
+      })
+      .select("id, agency_id, staff_id, granted_by, granted_at, revoked_at, revoked_by")
+      .single();
+    if (error || !data) throw new Error("Could not grant QA auditing.");
+    await this.audit(session, "member.qa_auditor_granted", "QA auditing granted", "membership", String(member.id));
+    return mapQaAuditorGrantRow(data as Record<string, unknown>);
+  }
+
+  async revokeQaAuditor(staffId: string): Promise<void> {
+    const session = await this.requireSession();
+    if (!canManageQaAuditorGrants(session)) throw new Error("Only an administrator can revoke QA auditing.");
+    const { data, error } = await this.client
+      .from("hr_staff_permission_grants")
+      .update({ revoked_at: new Date().toISOString(), revoked_by: session.userId })
+      .eq("agency_id", session.agencyId)
+      .eq("staff_id", staffId)
+      .eq("permission_key", "qa.audit")
+      .is("revoked_at", null)
+      .select("id");
+    if (error) throw new Error("Could not revoke QA auditing.");
+    if ((data ?? []).length) {
+      await this.audit(session, "member.qa_auditor_revoked", "QA auditing revoked", "membership", staffId);
+    }
   }
 
   async raiseQaDispute(

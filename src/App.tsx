@@ -183,6 +183,8 @@ import SiteDetailPage from "./features/siteDetail/SiteDetailPage";
 import SitesList, { programSiteCountLabel } from "./features/sites/SitesList";
 import InactivityGuard from "./security/InactivityGuard";
 import HelpPage from "./features/help/HelpPage";
+import QaAuditorGrantControl from "./features/QaAuditorGrantControl";
+import { canManageQaAuditorGrants } from "./data/qaAuditorGrant";
 import AssignRoleControl from "./features/AssignRoleControl";
 import InviteMemberForm from "./features/InviteMemberForm";
 import OperatorHome from "./features/operator/OperatorHome";
@@ -2174,6 +2176,16 @@ function WorkspaceApp() {
                                 siteId={member.siteId}
                                 expiresOn={member.expiresOn}
                                 onAssigned={notify}
+                              />
+                            </section>
+                          )}
+                          {canManageQaAuditorGrants(session) && (
+                            <section>
+                              <h3>QA auditor</h3>
+                              <QaAuditorGrantControl
+                                userId={member.id}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
                               />
                             </section>
                           )}
