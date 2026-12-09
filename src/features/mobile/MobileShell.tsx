@@ -262,7 +262,11 @@ export default function MobileShell({
       }),
     [session],
   );
-  const navItems = useMemo(() => bottomNavItems(tiles), [tiles]);
+  const navItems = useMemo(
+    () =>
+      bottomNavItems(tiles, { dashboard: pageVisible(session, "Dashboard") }),
+    [tiles, session],
+  );
   const sheetTiles = useMemo(() => moreSheetTiles(tiles), [tiles]);
 
   const people = useMemo(
@@ -492,7 +496,9 @@ export default function MobileShell({
       setSheetOpen(true);
       return;
     }
-    if (id === "home") setView("home");
+    // The Dashboard is a platform page (PR #430), not a shell view.
+    if (id === "dashboard") nav.openPage("Dashboard");
+    else if (id === "home") setView("home");
     else if (id === "tasks") setView("tasks");
     else if (id === "people") setView("people");
   };
@@ -545,14 +551,18 @@ export default function MobileShell({
         {/* The agency leads; Complyrer is the small mark beside it
             (founder, 2026-12-05). A logo usually carries the agency's
             name, so the name shows only when there is no logo. */}
+        {/* Lockup sized to the band (founder, 2026-12-09: "too huge"):
+            the agency logo at 28px and the Complyrer mark at 20px sit at
+            the scale of the bell and avatar glyphs, not over them, and the
+            logo carries no box of its own (chrome.css, section 7). */}
         <div className="msh-brand">
           <span className="msh-brand-platform">
-            <ComplyRerMark size={22} />
+            <ComplyRerMark size={20} />
           </span>
           <AgencyMark
             name={session.agencyName}
             logoUrl={workspace.branding?.logoUrl ?? null}
-            size={34}
+            size={28}
             wide
           />
           {!workspace.branding?.logoUrl && (

@@ -445,6 +445,12 @@ function WorkspaceApp() {
     sheet: boolean;
   }>({ view: "home", sheet: false });
   const goShellDestination = (id: BottomNavId) => {
+    // The Dashboard tab opens the Dashboard page itself (PR #430) — it is
+    // a platform page, so the pill stays on the page layout.
+    if (id === "dashboard") {
+      navigate("Dashboard");
+      return;
+    }
     setShellStart({
       view:
         id === "tasks"
@@ -1402,7 +1408,9 @@ function WorkspaceApp() {
           onClick={() => navigate(session.platformAdmin ? "Platform" : "Overview")}
           aria-label="Complyrer home"
         >
-          <ComplyRerWordmark size={33} />
+          {/* At the scale of the 48px nav rows below it (chrome rollout,
+              2026-12-09) — chrome.css section 9. */}
+          <ComplyRerWordmark size={28} />
         </button>
         <button className="agency-picker" onClick={() => setModal("agency")}>
           <AgencyMark name={session.agencyName} logoUrl={workspace.branding.logoUrl} />
@@ -3591,7 +3599,9 @@ function WorkspaceApp() {
                 ? "people"
                 : page === "Overview"
                   ? "home"
-                  : null
+                  : page === "Dashboard"
+                    ? "dashboard"
+                    : null
             }
             onDestination={goShellDestination}
           />

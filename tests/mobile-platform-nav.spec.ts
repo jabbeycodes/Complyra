@@ -318,3 +318,40 @@ test("a link to a page opens that page on the phone, not the home picker", async
   );
   await expect(page.locator(".mobile-return-bar")).toBeVisible();
 });
+
+// Founder order (2026-12-09): the phone dock carries a Dashboard tab next
+// to Home for the roles that have a Dashboard page (PR #430). It routes
+// to that page, takes the selection, and roles without a Dashboard keep
+// the four-item dock. Every tab stays a 48px+ target.
+test("dock: Dashboard tab beside Home routes to the Dashboard page", async ({ page }) => {
+  await signIn(page, "sarah.mitchell");
+  await toShellHome(page);
+  const nav = page.getByRole("navigation", { name: "Mobile" });
+  const labels = await nav.locator(".msh-nav-item").evaluateAll((els) =>
+    els.map((el) => el.getAttribute("aria-label")),
+  );
+  expect(labels).toEqual(["Home", "Dashboard", "Tasks", "People", "More"]);
+  for (const box of await nav.locator(".msh-nav-item").evaluateAll((els) =>
+    els.map((el) => el.getBoundingClientRect().toJSON()),
+  )) {
+    expect(box.width).toBeGreaterThanOrEqual(48);
+    expect(box.height).toBeGreaterThanOrEqual(48);
+  }
+  await nav.getByRole("button", { name: "Dashboard", exact: true }).click();
+  await expect(page).toHaveURL(/#\/dashboard/, { timeout: 30_000 });
+  await expect(page.locator(".breadcrumb strong")).toHaveText("Dashboard");
+  await expect(
+    page
+      .getByRole("navigation", { name: "Mobile" })
+      .getByRole("button", { name: "Dashboard", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+});
+
+test("dock: a role without a Dashboard page keeps four tabs", async ({ page }) => {
+  await signIn(page, "alex.morgan");
+  await toShellHome(page);
+  const nav = page.getByRole("navigation", { name: "Mobile" });
+  await expect(nav.getByRole("button", { name: "Home", exact: true })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "Dashboard", exact: true })).toHaveCount(0);
+  await expect(nav.locator(".msh-nav-item")).toHaveCount(4);
+});

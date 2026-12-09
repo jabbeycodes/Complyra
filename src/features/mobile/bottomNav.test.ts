@@ -42,6 +42,31 @@ test("a DSP gets the full pill: Home, Tasks, People, More (no Meds)", () => {
   assert.deepEqual(ids, ["home", "tasks", "people", "more"]);
 });
 
+test("Dashboard tab (2026-12-09): next to Home, only for roles with a Dashboard page", () => {
+  const context = ctx({
+    roleKey: "house_manager",
+    permissions: { "hub.access": true, "individuals.view": true },
+  });
+  const tiles = mobileTiles(context);
+  const withDashboard = bottomNavItems(tiles, { dashboard: true });
+  assert.deepEqual(
+    withDashboard.map((item) => item.id),
+    ["home", "dashboard", "tasks", "people", "more"],
+  );
+  assert.equal(withDashboard[1].label, "Dashboard");
+  // No Dashboard page, no tab: the dock stays at four.
+  assert.deepEqual(
+    bottomNavItems(tiles, { dashboard: false }).map((item) => item.id),
+    ["home", "tasks", "people", "more"],
+  );
+  assert.deepEqual(
+    bottomNavItems(tiles).map((item) => item.id),
+    ["home", "tasks", "people", "more"],
+  );
+  // The Dashboard is a page, not a More-sheet tile.
+  assert.ok(!moreSheetTiles(tiles).some((tile) => String(tile.id) === "dashboard"));
+});
+
 test("a role without a surface loses that pill destination", () => {
   // HR: only the My Tasks tile exists, so no People either.
   const ids = navIds(ctx({ roleKey: "hr_admin", permissions: {} }));
@@ -77,21 +102,21 @@ const SEEDED_MATRIX: {
     username: "sarah.mitchell",
     roleKey: "administrator",
     tiles: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "myTasks", "individuals", "appointments", "checklists", "houseCard", "reports", "qaReview"],
-    pill: ["home", "tasks", "people", "more"],
+    pill: ["home", "dashboard", "tasks", "people", "more"],
     more: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "appointments", "checklists", "houseCard", "reports", "qaReview"],
   },
   {
     username: "melissa.grant",
     roleKey: "program_manager",
     tiles: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "myTasks", "individuals", "appointments", "houseCard", "reports", "qaReview"],
-    pill: ["home", "tasks", "people", "more"],
+    pill: ["home", "dashboard", "tasks", "people", "more"],
     more: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "appointments", "houseCard", "reports", "qaReview"],
   },
   {
     username: "james.wilson",
     roleKey: "house_manager",
     tiles: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "myTasks", "individuals", "appointments", "checklists", "houseCard", "reports", "qaReview"],
-    pill: ["home", "tasks", "people", "more"],
+    pill: ["home", "dashboard", "tasks", "people", "more"],
     more: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "appointments", "checklists", "houseCard", "reports", "qaReview"],
   },
   {
@@ -105,7 +130,7 @@ const SEEDED_MATRIX: {
     username: "cameron.price",
     roleKey: "nurse",
     tiles: ["ispData", "health", "quickLog", "messages", "timeClock", "myHub", "myTasks", "individuals", "appointments", "reports", "qaReview"],
-    pill: ["home", "tasks", "people", "more"],
+    pill: ["home", "dashboard", "tasks", "people", "more"],
     more: ["ispData", "health", "quickLog", "messages", "timeClock", "myHub", "appointments", "reports", "qaReview"],
   },
   {
@@ -121,7 +146,7 @@ const SEEDED_MATRIX: {
     // (founder decision) and its holders became administrators.
     roleKey: "administrator",
     tiles: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "myTasks", "individuals", "appointments", "checklists", "houseCard", "reports", "qaReview"],
-    pill: ["home", "tasks", "people", "more"],
+    pill: ["home", "dashboard", "tasks", "people", "more"],
     more: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "appointments", "checklists", "houseCard", "reports", "qaReview"],
   },
   {
@@ -152,7 +177,9 @@ test("seeded demo roles: exact pill + tile + More composition per role", async (
       row.tiles,
       `${row.roleKey} tiles`,
     );
-    const pill = bottomNavItems(tiles);
+    const pill = bottomNavItems(tiles, {
+      dashboard: pageVisible(session, "Dashboard"),
+    });
     assert.deepEqual(
       pill.map((item) => item.id),
       row.pill,
