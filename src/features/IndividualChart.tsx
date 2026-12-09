@@ -607,7 +607,12 @@ export default function IndividualChart({
             per-person grant) — deliberately outside the role-only widget
             gate, since a grant may be given to a DSP. Renders nothing for
             a non-holder; the database re-checks every call. */}
-        <IspDataEntry api={api} session={chartSession} individualId={individualId} />
+        <IspDataEntry
+          api={api}
+          session={chartSession}
+          individualId={individualId}
+          onConfigurationChanged={() => void isp.reload()}
+        />
 
         {widgets && (
           <section className="chart-widget" aria-labelledby="delegations-heading">

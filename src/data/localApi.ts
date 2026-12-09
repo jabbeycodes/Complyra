@@ -974,10 +974,13 @@ export interface ComplyraApi {
   approveIspProgram(programId: string): Promise<void>;
   /**
    * Issue #80 — replace a program's task list. Gated by canConfigureIspTasks.
+   * T151: tasks are kept by id (edited in place), new ones added, the rest
+   * removed — every removed / added / edited task is in the Activity log.
+   * A discarded program is refused (T146).
    */
   saveIspProgramTasks(
     programId: string,
-    tasks: { title: string; instructions: string }[],
+    tasks: { id?: string; title: string; instructions: string }[],
   ): Promise<void>;
   /**
    * Issue #80 — create an agency ISP scoring method. Gated by
@@ -3510,6 +3513,33 @@ function mapPlan(store: MemoryStore, version: DocumentVersion): Plan {
 
 function relationshipPhrase(kind: RelationshipKind) {
   return kind === "self" ? "the person themself" : kind === "legal_guardian" ? "legal guardian" : kind === "parent" ? "parent" : kind === "sibling" ? "sibling" : "family member";
+}
+
+/** T146: a discarded ISP program is history — mirrors the isp_programs trigger. */
+function assertIspProgramNotDiscarded(program: IspProgram) {
+  if (program.status === "discarded") {
+    throw new Error("This ISP draft was discarded. It is kept as history and cannot be changed or approved.");
+  }
+}
+
+/**
+ * T146: a draft that existed when its configuration (same PCSP) was
+ * discarded — mirrors private.isp_program_orphaned(). A configuration started
+ * again after the discard is created later and is not an orphan.
+ */
+export function ispProgramOrphaned(
+  program: Pick<IspProgram, "id" | "sourceUploadId" | "createdAt">,
+  programs: Pick<IspProgram, "id" | "sourceUploadId" | "status" | "discardedAt">[],
+): boolean {
+  if (!program.sourceUploadId) return false;
+  return programs.some(
+    (other) =>
+      other.id !== program.id &&
+      other.sourceUploadId === program.sourceUploadId &&
+      other.status === "discarded" &&
+      Boolean(other.discardedAt) &&
+      String(other.discardedAt) > program.createdAt,
+  );
 }
 
 function log(
@@ -6851,6 +6881,15 @@ export class LocalApi implements ComplyraApi {
       updatedAt: now,
     };
     this.store.db.ispPrograms.unshift(program);
+    // T151: every Issue #80 program mutation is in the Activity log.
+    log(
+      this.store,
+      session,
+      "isp.program_created",
+      `${session.fullName} created the draft ISP program "${name}" (plan year ${program.planYear}).`,
+      "isp_program",
+      program.id,
+    );
     await persistMeta(this.store);
     return program.id;
   }
@@ -6868,6 +6907,12 @@ export class LocalApi implements ComplyraApi {
     );
     if (!program) throw new Error("ISP program not found.");
     accessibleIndividual(this.store, session, program.individualId);
+    assertIspProgramNotDiscarded(program);
+    const before = JSON.stringify({ ...program, updatedAt: "" });
+    const changed: string[] = [];
+    for (const key of Object.keys(patch) as (keyof typeof patch)[]) {
+      if (patch[key] !== undefined) changed.push(key.replace(/[A-Z]/g, (c) => ` ${c.toLowerCase()}`));
+    }
     if (patch.name !== undefined) {
       const name = patch.name.trim();
       if (!name) throw new Error("Give the ISP program a name.");
@@ -6907,6 +6952,16 @@ export class LocalApi implements ComplyraApi {
       program.scheduleComment = patch.scheduleComment.trim().slice(0, 4000);
     }
     program.updatedAt = new Date().toISOString();
+    if (changed.length && JSON.stringify({ ...program, updatedAt: "" }) !== before) {
+      log(
+        this.store,
+        session,
+        "isp.program_updated",
+        `${session.fullName} updated the ${program.status === "draft" ? "draft " : ""}ISP program "${program.name}" (${changed.join(", ")}).`,
+        "isp_program",
+        program.id,
+      );
+    }
     await persistMeta(this.store);
   }
 
@@ -6920,7 +6975,17 @@ export class LocalApi implements ComplyraApi {
     );
     if (!program) throw new Error("ISP program not found.");
     accessibleIndividual(this.store, session, program.individualId);
+    // T146: mirrors approve_isp_program() + the isp_programs status trigger.
+    if (program.status === "discarded") {
+      throw new Error(
+        `This draft was discarded (${program.discardReason || "no reason recorded"}). A discarded draft cannot be approved.`,
+      );
+    }
     if (program.status === "approved") throw new Error("This program is already approved.");
+    if (program.status !== "draft") throw new Error("Only a draft ISP program can be approved.");
+    if (ispProgramOrphaned(program, this.store.db.ispPrograms)) {
+      throw new Error("This draft came from ISP data that was discarded. It cannot be approved.");
+    }
     const tasks = this.store.db.ispProgramTasks.filter((task) => task.programId === program.id);
     if (tasks.length === 0) {
       throw new Error("Add at least one task before approving the program.");
@@ -6944,6 +7009,17 @@ export class LocalApi implements ComplyraApi {
     program.approvedByName = session.fullName;
     program.approvedAt = now;
     program.updatedAt = now;
+    // A program generated from a PCSP always needs staff acknowledgement.
+    if (program.sourceUploadId) program.requiresAcknowledgement = true;
+    const person = this.store.db.individuals.find((p) => p.id === program.individualId);
+    log(
+      this.store,
+      session,
+      "isp.program_approved",
+      `${session.fullName} approved the ISP program "${program.name}" for ${person?.fullName ?? "an Individual"} (${tasks.length} tasks). Staff can enter shift notes against it.`,
+      "isp_program",
+      program.id,
+    );
     await persistMeta(this.store);
   }
 
@@ -6960,25 +7036,47 @@ export class LocalApi implements ComplyraApi {
     );
     if (!program) throw new Error("ISP program not found.");
     accessibleIndividual(this.store, session, program.individualId);
+    assertIspProgramNotDiscarded(program);
     const clean = tasks
       .map((task) => ({
+        id: task.id,
         title: normalizeTaskTitle(task.title),
         instructions: task.instructions.trim().slice(0, 500),
       }))
       .filter((task) => task.title.length > 0);
     if (clean.length > 60) throw new Error("An ISP program holds at most 60 tasks.");
-    this.store.db.ispProgramTasks = this.store.db.ispProgramTasks.filter(
-      (task) => task.programId !== program.id,
-    );
+    // T151: mirrors save_isp_program_tasks() — keep by id, add, remove; log each.
+    const db = this.store.db;
+    const person = db.individuals.find((p) => p.id === program.individualId);
+    const who = person?.fullName ?? "an Individual";
+    const kind = program.status === "draft" ? "draft ISP program" : program.status === "approved" ? "approved ISP program" : "ISP program";
+    const existing = db.ispProgramTasks.filter((task) => task.programId === program.id);
+    const kept = new Set<string>();
+    const next: typeof db.ispProgramTasks = [];
     clean.forEach((task, i) => {
-      this.store.db.ispProgramTasks.push({
-        id: `ispt-${crypto.randomUUID().slice(0, 8)}`,
-        programId: program.id,
-        title: task.title,
-        instructions: task.instructions,
-        sortOrder: i,
-      });
+      const old = task.id ? existing.find((row) => row.id === task.id && !kept.has(row.id)) : undefined;
+      if (old) {
+        kept.add(old.id);
+        if (old.title !== task.title || old.instructions !== task.instructions) {
+          log(this.store, session, "isp.program_task_edited",
+            `${session.fullName} edited the task "${task.title}" in the ${kind} "${program.name}" for ${who}.`,
+            "isp_program", program.id);
+        }
+        next.push({ ...old, title: task.title, instructions: task.instructions, sortOrder: i });
+      } else {
+        const id = `ispt-${crypto.randomUUID().slice(0, 8)}`;
+        next.push({ id, programId: program.id, title: task.title, instructions: task.instructions, sortOrder: i });
+        log(this.store, session, "isp.program_task_added",
+          `${session.fullName} added the task "${task.title}" to the ${kind} "${program.name}" for ${who}.`,
+          "isp_program", program.id);
+      }
     });
+    for (const old of existing.filter((row) => !kept.has(row.id)).sort((a, b) => a.sortOrder - b.sortOrder)) {
+      log(this.store, session, "isp.program_task_removed",
+        `${session.fullName} removed the task "${old.title}" from the ${kind} "${program.name}" for ${who}.`,
+        "isp_program", program.id);
+    }
+    db.ispProgramTasks = [...db.ispProgramTasks.filter((task) => task.programId !== program.id), ...next];
     program.updatedAt = new Date().toISOString();
     await persistMeta(this.store);
   }
@@ -7017,6 +7115,14 @@ export class LocalApi implements ComplyraApi {
       createdAt: new Date().toISOString(),
     };
     this.store.db.ispScoringMethods.unshift(method);
+    log(
+      this.store,
+      session,
+      "isp.scoring_method_created",
+      `${session.fullName} created the ISP scoring method "${name}" (${levels.length} levels).`,
+      "isp_scoring_method",
+      method.id,
+    );
     await persistMeta(this.store);
     return method.id;
   }
@@ -19513,12 +19619,33 @@ export class LocalApi implements ComplyraApi {
     );
     const person = db.individuals.find((p) => p.id === program.individualId);
     const now = new Date().toISOString();
-    program.status = "discarded";
-    program.discardedBy = session.userId;
-    program.discardedByName = session.fullName;
-    program.discardedAt = now;
-    program.discardReason = trimmed;
-    program.updatedAt = now;
+    // T146: the configuration draft and every other draft program generated
+    // from the same PCSP — one discard record (same reason, actor, time) each,
+    // and an Activity entry per program. Mirrors discard_isp_configuration_draft().
+    const cascade = db.ispPrograms.filter(
+      (p) =>
+        p.status === "draft" &&
+        p.agencyId === program.agencyId &&
+        (p.id === program.id || (program.sourceUploadId && p.sourceUploadId === program.sourceUploadId)),
+    );
+    for (const row of cascade) {
+      row.status = "discarded";
+      row.discardedBy = session.userId;
+      row.discardedByName = session.fullName;
+      row.discardedAt = now;
+      row.discardReason = trimmed;
+      row.updatedAt = now;
+      log(
+        this.store,
+        session,
+        "isp.program_discarded",
+        `${session.fullName} discarded the draft ISP program "${row.name}" for ${
+          person?.fullName ?? "an Individual"
+        } with its ISP data configuration: ${trimmed}. It was never approved and has left the approval queue.`,
+        "isp_program",
+        row.id,
+      );
+    }
     log(
       this.store,
       session,

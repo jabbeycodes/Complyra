@@ -4670,7 +4670,12 @@ export class HostedApi implements ComplyraApi {
       .eq("agency_id", session.agencyId)
       .single();
     throwIf(error, "ISP program not found.");
-    return { session, program: this.mapIspProgram(data as Record<string, unknown>) };
+    const program = this.mapIspProgram(data as Record<string, unknown>);
+    // T146: a discarded draft is history (the database refuses the write too).
+    if (program.status === "discarded") {
+      throw new Error("This ISP draft was discarded. It is kept as history and cannot be changed or approved.");
+    }
+    return { session, program };
   }
 
   async createIspProgram(
@@ -4730,7 +4735,16 @@ export class HostedApi implements ComplyraApi {
       .select("id")
       .single();
     throwIf(error, "Could not create the ISP program.");
-    return String((data as { id: string }).id);
+    const id = String((data as { id: string }).id);
+    // T151: every Issue #80 program mutation is in the Activity log.
+    await this.audit(
+      session,
+      "isp.program_created",
+      `${session.fullName} created the draft ISP program "${name}" (plan year ${input.planYear.trim()}).`,
+      "isp_program",
+      id,
+    );
+    return id;
   }
 
   async updateIspProgram(
@@ -4738,7 +4752,6 @@ export class HostedApi implements ComplyraApi {
     patch: Parameters<ComplyraApi["updateIspProgram"]>[1],
   ) {
     const { session, program } = await this.requireIspProgram(programId);
-    void program;
     const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
     if (patch.name !== undefined) {
       const name = patch.name.trim();
@@ -4775,40 +4788,37 @@ export class HostedApi implements ComplyraApi {
     }
     const { error } = await this.client.from("isp_programs").update(update).eq("id", programId);
     throwIf(error, "Could not update the ISP program.");
+    const changed = Object.keys(update).filter((key) => key !== "updated_at");
+    if (changed.length) {
+      await this.audit(
+        session,
+        "isp.program_updated",
+        `${session.fullName} updated the ${program.status === "draft" ? "draft " : ""}ISP program "${program.name}" (${changed
+          .map((key) => key.replace(/_/g, " "))
+          .join(", ")}).`,
+        "isp_program",
+        programId,
+      );
+    }
   }
 
+  /**
+   * Issue #80 Approve (T146): through approve_isp_program(), which refuses a
+   * discarded or orphaned draft at the data layer (a table trigger refuses the
+   * same for any direct UPDATE), supersedes the prior approval and writes the
+   * Activity entry in one transaction.
+   */
   async approveIspProgram(programId: string) {
-    const { session, program } = await this.requireIspProgram(programId);
-    if (program.status === "approved") throw new Error("This program is already approved.");
-    const { data: tasks, error: taskError } = await this.client
-      .from("isp_program_tasks")
-      .select("id")
-      .eq("program_id", programId);
-    throwIf(taskError, "Could not load ISP tasks.");
-    if (!tasks?.length) throw new Error("Add at least one task before approving the program.");
-    const now = new Date().toISOString();
-    const { error: supersedeError } = await this.client
-      .from("isp_programs")
-      .update({ status: "superseded", updated_at: now })
-      .eq("agency_id", session.agencyId)
-      .eq("individual_id", program.individualId)
-      .eq("plan_year", program.planYear)
-      .eq("status", "approved")
-      .neq("id", programId);
-    throwIf(supersedeError, "Could not supersede the prior program.");
-    const { error } = await this.client
-      .from("isp_programs")
-      .update({
-        status: "approved",
-        approved_by: session.userId,
-        approved_by_name: session.fullName,
-        approved_at: now,
-        updated_at: now,
-      })
-      .eq("id", programId);
+    await this.requireIspProgram(programId);
+    const { error } = await this.client.rpc("approve_isp_program", { p_program_id: programId });
     throwIf(error, "Could not approve the ISP program.");
   }
 
+  /**
+   * Issue #80 task editor (T151): through save_isp_program_tasks(), which
+   * keeps tasks by id (edits in place, adds new, removes the rest) and logs
+   * every removed / added / edited task. Discarded programs are refused.
+   */
   async saveIspProgramTasks(
     programId: string,
     tasks: Parameters<ComplyraApi["saveIspProgramTasks"]>[1],
@@ -4816,27 +4826,17 @@ export class HostedApi implements ComplyraApi {
     await this.requireIspProgram(programId);
     const clean = tasks
       .map((task) => ({
+        id: task.id ?? null,
         title: normalizeTaskTitle(task.title),
         instructions: task.instructions.trim().slice(0, 500),
       }))
       .filter((task) => task.title.length > 0);
     if (clean.length > 60) throw new Error("An ISP program holds at most 60 tasks.");
-    const { error: deleteError } = await this.client
-      .from("isp_program_tasks")
-      .delete()
-      .eq("program_id", programId);
-    throwIf(deleteError, "Could not replace the task list.");
-    if (clean.length) {
-      const { error } = await this.client.from("isp_program_tasks").insert(
-        clean.map((task, i) => ({
-          program_id: programId,
-          title: task.title,
-          instructions: task.instructions,
-          sort_order: i,
-        })),
-      );
-      throwIf(error, "Could not save the tasks.");
-    }
+    const { error } = await this.client.rpc("save_isp_program_tasks", {
+      p_program_id: programId,
+      p_tasks: clean,
+    });
+    throwIf(error, "Could not save the tasks.");
   }
 
   async createIspScoringMethod(
@@ -4869,7 +4869,15 @@ export class HostedApi implements ComplyraApi {
       .select("id")
       .single();
     throwIf(error, "Could not create the scoring method.");
-    return String((data as { id: string }).id);
+    const id = String((data as { id: string }).id);
+    await this.audit(
+      session,
+      "isp.scoring_method_created",
+      `${session.fullName} created the ISP scoring method "${name}" (${levels.length} levels).`,
+      "isp_scoring_method",
+      id,
+    );
+    return id;
   }
 
   /** The published staff shift this note belongs to, or null when the house has no schedule. */
