@@ -387,11 +387,13 @@ import {
   PIPELINE_GRANT_LABELS,
   type ConfigTaskInput,
   type IspAcknowledgement,
+  type IspConfigurationSource,
   type IspConfigurationView,
   type IspReadiness,
   type IspScaleKey,
   type PipelineGrantableKey,
   type StaffPermissionGrant,
+  isIspConfigSourceStatus,
 } from "./ispConfiguration";
 import {
   canManageFamilyAccess,
@@ -2240,6 +2242,19 @@ export interface ComplyraApi {
   ): Promise<void>;
   /** Publish the draft: staff must acknowledge it before entering data. */
   publishIspConfiguration(programId: string): Promise<void>;
+  /**
+   * T134 — the chart's PCSPs a configuration can be built from, with each
+   * one's configuration state (isp.configure; the Individual in scope).
+   */
+  listIspConfigurationSources(
+    individualId: string,
+  ): Promise<import("./ispConfiguration").IspConfigurationSource[]>;
+  /**
+   * T134 — start a configuration from a PCSP, or open a draft revision of a
+   * published one (isp.configure; the Individual in scope). Returns the
+   * draft's program id; an open draft is returned as-is. Logged.
+   */
+  openIspConfigurationDraft(uploadId: string): Promise<string>;
   /** The signed-in staff member acknowledges a published plan and tasks. */
   acknowledgeIspProgram(programId: string): Promise<void>;
   /** HM readiness view: who acknowledged, who is still blocking. */
@@ -19325,6 +19340,84 @@ export class LocalApi implements ComplyraApi {
       program.id,
     );
     await persistMeta(this.store);
+  }
+
+  async listIspConfigurationSources(individualId: string): Promise<IspConfigurationSource[]> {
+    const session = assertSession(this.store);
+    if (!canConfigureIspData(session)) {
+      throw new Error("You do not have permission to edit ISP data.");
+    }
+    accessibleIndividual(this.store, session, individualId);
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    return db.documentUploads
+      .filter(
+        (u) =>
+          u.agencyId === session.agencyId &&
+          u.individualId === individualId &&
+          u.documentType === "pcsp",
+      )
+      .map((upload): IspConfigurationSource | null => {
+        const programs = db.ispPrograms.filter((p) => p.sourceUploadId === upload.id);
+        const draft = programs.find((p) => p.status === "draft");
+        const published = programs
+          .filter((p) => p.status === "approved")
+          .sort((a, b) => b.approvedAt.localeCompare(a.approvedAt))[0];
+        const current = draft ?? published ?? null;
+        if (!current && !isIspConfigSourceStatus(upload.status)) return null;
+        return {
+          uploadId: upload.id,
+          fileName: upload.originalFilename,
+          uploadedAt: upload.uploadedAt,
+          state: draft ? "draft" : published ? "published" : "none",
+          programId: current?.id ?? null,
+          programName: current?.name ?? null,
+        };
+      })
+      .filter((row): row is IspConfigurationSource => row !== null)
+      .sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
+  }
+
+  async openIspConfigurationDraft(uploadId: string): Promise<string> {
+    const session = assertSession(this.store);
+    if (!canConfigureIspData(session)) {
+      throw new Error("You do not have permission to edit ISP data.");
+    }
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    const upload = db.documentUploads.find(
+      (u) => u.id === uploadId && u.agencyId === session.agencyId,
+    );
+    if (!upload || upload.documentType !== "pcsp") throw new Error("PCSP not found.");
+    const person = accessibleIndividual(this.store, session, upload.individualId);
+    const existing = db.ispPrograms.find(
+      (p) => p.sourceUploadId === upload.id && p.status === "draft",
+    );
+    if (existing) return existing.id;
+    if (!isIspConfigSourceStatus(upload.status)) {
+      throw new Error(
+        upload.status === "rejected"
+          ? "This PCSP was rejected. Upload a corrected plan to set up ISP data."
+          : "This PCSP is still being read. Try again when it is ready.",
+      );
+    }
+    const extraction = db.documentExtractions.find((e) => e.uploadId === upload.id);
+    const wasPublished = db.ispPrograms.some(
+      (p) => p.sourceUploadId === upload.id && p.status === "approved",
+    );
+    const program = localDraftConfiguration(this.store, session, upload, extraction);
+    log(
+      this.store,
+      session,
+      "isp.configuration_opened",
+      wasPublished
+        ? `${session.fullName} opened a draft revision of the ISP data for ${person.fullName}. Staff keep the published version until it is published again.`
+        : `${session.fullName} started ISP data for ${person.fullName} from "${upload.originalFilename}".`,
+      "isp_program",
+      program.id,
+    );
+    await persistMeta(this.store);
+    return program.id;
   }
 
   async acknowledgeIspProgram(programId: string) {

@@ -117,6 +117,7 @@ import MedInventoryCard from "./medInventory/MedInventoryCard";
 // Issue #80: ISP / PCSP task config + shift-note entry.
 import IspConfigSection from "./isp/IspConfigSection";
 import ShiftNoteSection from "./isp/ShiftNoteSection";
+import IspDataEntry from "./isp/IspDataEntry";
 import { useIspData } from "./isp/useIspData";
 import {
   canConfigureIspData,
@@ -600,6 +601,13 @@ export default function IndividualChart({
             pcspSeedTitles={pcspSeedTitles}
           />
         )}
+
+        {/* T134: ISP data configuration from the PCSP (P1). Gated on the
+            session's effective isp.configure (role default OR an active
+            per-person grant) — deliberately outside the role-only widget
+            gate, since a grant may be given to a DSP. Renders nothing for
+            a non-holder; the database re-checks every call. */}
+        <IspDataEntry api={api} session={chartSession} individualId={individualId} />
 
         {widgets && (
           <section className="chart-widget" aria-labelledby="delegations-heading">

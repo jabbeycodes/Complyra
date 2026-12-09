@@ -33,6 +33,36 @@ export interface IspConfigurationView {
   isDraft: boolean;
 }
 
+/**
+ * T134 — the chart's entry to ISP data configuration. One row per PCSP on
+ * the Individual's chart that a configuration can be built from, with where
+ * its configuration stands. Read through isp.configure (role default or a
+ * per-person grant), never documents.review, so a grant holder sees it.
+ */
+export type IspConfigurationState = "none" | "draft" | "published";
+
+export interface IspConfigurationSource {
+  uploadId: string;
+  fileName: string;
+  uploadedAt: string;
+  state: IspConfigurationState;
+  /** The draft when one is open, else the latest published configuration. */
+  programId: string | null;
+  programName: string | null;
+}
+
+/**
+ * Upload statuses a configuration can start from: the PCSP has been read
+ * (an extraction exists). Still-uploading / extracting and rejected uploads
+ * cannot. Mirrors open_isp_configuration_draft() in
+ * 20261209100000_isp_configuration_grant_entry.sql.
+ */
+export const ISP_CONFIG_SOURCE_STATUSES = ["extracted", "in_review", "approved", "activated"] as const;
+
+export function isIspConfigSourceStatus(status: string): boolean {
+  return (ISP_CONFIG_SOURCE_STATUSES as readonly string[]).includes(status);
+}
+
 /* ------------------------------------------------------------------ */
 /* Grantable pipeline capabilities                                     */
 /* ------------------------------------------------------------------ */
