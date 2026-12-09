@@ -8,7 +8,8 @@
  * date), add-new, remove.
  *
  * Confidence is shown per field; low-confidence fields are flagged
- * "Needs human check" with icon + text (never color alone).
+ * "Needs human check" with icon + text (never color alone). Allergy and
+ * medication rows/proposals carry the flag ALWAYS, whatever the confidence.
  *
  * ISP workflow P1 (founder spec 2026-12-07): ONE Program-Manager-facing
  * flow — review → one tap per item (Add / Decline, with "Edit first" for
@@ -73,9 +74,18 @@ import {
   type UploadStatus,
 } from "./documents";
 
-function ConfidenceNote({ confidence }: { confidence?: number | null }) {
-  if (confidence == null) return null;
-  const flag = needsHumanCheck(confidence);
+/** Confidence label + "Needs human check" flag. Pass `kind` wherever the
+ *  proposal kind is known: allergy and medication rows are always flagged,
+ *  even at high confidence or with no score at all. */
+export function ConfidenceNote({
+  confidence,
+  kind,
+}: {
+  confidence?: number | null;
+  kind?: TrackableItemKind | null;
+}) {
+  const flag = needsHumanCheck(confidence, kind);
+  if (confidence == null && !flag) return null;
   return (
     <span style={{ whiteSpace: "nowrap" }}>
       <span className="doc-confidence">{confidenceLabel(confidence)}</span>
@@ -99,14 +109,16 @@ function FieldLine<T>({ label, field }: { label: string; field: ExtractedField<T
   );
 }
 
-function ItemList({
+export function ItemList({
   title,
   items,
   emptyText,
+  kind,
 }: {
   title: string;
   items: ExtractionListItem[];
   emptyText: string;
+  kind?: TrackableItemKind;
 }) {
   return (
     <div className="doc-section">
@@ -119,7 +131,7 @@ function ItemList({
             <li key={i}>
               <strong>{item.title}</strong>
               {item.detail ? ` — ${item.detail}` : ""}
-              <ConfidenceNote confidence={item.confidence} />
+              <ConfidenceNote confidence={item.confidence} kind={kind} />
             </li>
           ))}
         </ul>
@@ -235,7 +247,7 @@ const ADD_DESTINATION: Partial<Record<TrackableItemKind, string>> = {
   allergy: "Add confirms it from the plan. The chart is not changed.",
 };
 
-function TrackableItemCard({
+export function TrackableItemCard({
   item,
   canReview,
   onChanged,
@@ -315,7 +327,7 @@ function TrackableItemCard({
       <div className="doc-item-head">
         <span className="doc-item-kind">{trackableItemKindLabel(item.kind)}</span>
         <Badge status={TRACKABLE_ITEM_STATUS_LABELS[item.status]} />
-        <ConfidenceNote confidence={item.confidence} />
+        <ConfidenceNote confidence={item.confidence} kind={item.kind} />
       </div>
       {editing ? (
         <div className="doc-form" style={{ marginTop: 0 }}>
@@ -814,6 +826,7 @@ export default function ExtractionReviewPage({
                   title={section.title}
                   items={extraction.structured[section.key]}
                   emptyText={section.emptyText}
+                  kind={section.kind}
                 />
               ))}
               <div className="doc-section">

@@ -163,7 +163,6 @@ export default function Dashboard({
   // pool with no assessed records, is reported as such — never as a
   // passing score. (The API `scorecard` prop is still accepted for
   // compatibility but no longer drives this scoped Overview.)
-  const consentUnknown = consentScore.kind === "unknown";
   const { session, workspace } = useData();
   const canReadRequirements = Boolean(session && hasPermission(session, "individuals.view"));
   const scopedConsentItems =
@@ -272,7 +271,7 @@ export default function Dashboard({
               ...(consentScore.kind === "ready" ? consentScore.items : []),
             ],
             planStacks: workspace?.planStacks ?? [],
-            loading: consentUnknown,
+            loading: consentScore.kind === "unknown",
           })}
           onOpenHouse={onOpenHouse}
           onOpenPerson={onOpenPerson}

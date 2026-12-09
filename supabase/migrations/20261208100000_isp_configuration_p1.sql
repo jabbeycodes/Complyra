@@ -13,7 +13,11 @@
 --      administrator can grant any one staff member — HM, nurse, even a
 --      DSP — the capability without changing their role. PM holds them by
 --      role default. set_pipeline_permission_grant() grants / revokes,
---      logged to the Activity log with actor + time.
+--      logged to the Activity log with actor + time. The definition also
+--      carries #434's qa.audit (QA auditor, program managers) grant branch
+--      — the same union as 20261208160000_qa_auditor_grant.sql — so the
+--      hosted function honours all four grantable keys whichever of the
+--      two migrations is applied last.
 --   2. Schema: isp_programs gains source_upload_id / site_id /
 --      requires_acknowledgement; isp_program_tasks gains section,
 --      group_title, a per-task scoring method, frequency, measure target,
@@ -78,6 +82,27 @@ as $$
         and g.staff_id = auth.uid()
         and g.permission_key = p_key
         and g.revoked_at is null
+        and (m.expires_on is null or m.expires_on >= (now() at time zone 'America/Chicago')::date)
+    )
+  )
+  or (
+    -- QA auditor grant (#434, 20261208160000_qa_auditor_grant.sql):
+    -- program managers only. Carried here so this definition is the same
+    -- union as #434's — whichever of the two migrations is applied last
+    -- (hosted applies this one by hand after #434), all four grantable
+    -- keys stay honoured.
+    p_key = 'qa.audit'
+    and exists (
+      select 1
+      from public.memberships m
+      join public.hr_staff_permission_grants g
+        on g.agency_id = m.agency_id
+       and g.staff_id = m.user_id
+       and g.permission_key = 'qa.audit'
+       and g.revoked_at is null
+      where m.user_id = auth.uid()
+        and m.agency_id = p_agency_id
+        and coalesce(m.role_key, m.role::text) = 'program_manager'
         and (m.expires_on is null or m.expires_on >= (now() at time zone 'America/Chicago')::date)
     )
   );

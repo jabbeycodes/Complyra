@@ -89,6 +89,8 @@ import {
   personInsight,
 } from "../dashboards/workItems";
 import "./siteDetail.css";
+import { useScoreSet } from "../scores/useScoreSet";
+import { ScoreCardRow } from "../scores/ScoreCards";
 
 interface SiteDetailPageProps {
   siteId: string;
@@ -196,6 +198,11 @@ export default function SiteDetailPage({
   const [qaError, setQaError] = useState(false);
   const [qaProgress, setQaProgress] = useState("");
   const [qaVersion, setQaVersion] = useState(0);
+  // Two compliance scores + the QA grade (founder spec, 2026-12-07): the
+  // shared score model for this one house. qaVersion re-reads the QA
+  // audit after a score or dispute decision, so the grade updates here.
+  const siteScoreIds = useMemo(() => [siteId], [siteId]);
+  const scoreSet = useScoreSet(siteScoreIds, qaVersion);
   const [overviewError, setOverviewError] = useState("");
   const [checklists, setChecklists] = useState<HmWeeklyChecklist[] | null>(null);
   const [delegations, setDelegations] = useState<SiteDelegationActivation[] | null>(null);
@@ -731,6 +738,19 @@ export default function SiteDetailPage({
           )}
         </div>
       </header>
+      {scoreSet && (
+        <section className="panel site-scores" aria-label={`${site.name} compliance scores`}>
+          <div className="panel-heading">
+            <div>
+              <h2>Compliance scores</h2>
+              <p className="cell-sub">
+                Agency expectations, what a DMH surveyor checks, and the latest QA audit grade for this house.
+              </p>
+            </div>
+          </div>
+          <ScoreCardRow set={scoreSet} filter={{ siteIds: [siteId] }} />
+        </section>
+      )}
 
       <Tabs
         value={activeTab}

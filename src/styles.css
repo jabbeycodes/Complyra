@@ -8333,6 +8333,27 @@ button.qa-row:hover {
   position: relative;
   display: inline-block;
 }
+/* Dispute evidence that is a file, not a picture: a named download tile. */
+.qa-evidence-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  max-width: 220px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--color-h-d8cfc0);
+  background: var(--color-h-fff);
+  color: var(--moss);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.qa-evidence-file span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .qa-photo-thumb button {
   position: absolute;
   top: -6px;
@@ -10003,3 +10024,9 @@ button.qa-row:hover {
 .pipeline-grant .cell-sub {
   display: block;
 }
+
+/* QA auditor grant (Manage access). */
+.qa-auditor-grant { display: grid; gap: 10px; justify-items: start; }
+.qa-auditor-grant .button { min-height: 48px; }
+.qa-auditor-grant-status { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--moss); font-weight: 600; }
+.qa-auditor-grant-history { margin: 0; padding-left: 18px; }
