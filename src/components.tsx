@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import type { Requirement, Status } from "./domain";
 import { AppSelect } from "./components/AppSelect";
+import { agencyDateKey } from "./data/agencyTime";
 export function Badge({ status }: { status: string }) {
   return (
     <span className={`badge ${status.toLowerCase().replaceAll(" ", "-")}`}>
@@ -231,14 +232,21 @@ export function RequirementTable({
     </div>
   );
 }
+/*
+ * Date labels read the AGENCY calendar day (agencyDateKey): a full instant
+ * such as a signature's signedAt ("…T01:50:00Z") is converted into the agency
+ * zone first — slicing its UTC date put every evening signature on the next
+ * day (T1: the same delegation read Dec 6 in its dialog and Dec 7 in the
+ * packet). Plain dates are read as written.
+ */
 export function formatDate(date: string) {
-  return new Date(`${date.slice(0, 10)}T12:00:00`).toLocaleDateString("en-US", {
+  return new Date(`${agencyDateKey(date)}T12:00:00`).toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
   });
 }
 export function formatDateLong(date: string) {
-  return new Date(`${date.slice(0, 10)}T12:00:00`).toLocaleDateString("en-US", {
+  return new Date(`${agencyDateKey(date)}T12:00:00`).toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -246,7 +254,7 @@ export function formatDateLong(date: string) {
 }
 
 export function dateParts(date: string) {
-  const parsed = new Date(`${date.slice(0, 10)}T12:00:00`);
+  const parsed = new Date(`${agencyDateKey(date)}T12:00:00`);
   return {
     month: parsed.toLocaleDateString("en-US", { month: "short" }),
     day: String(parsed.getDate()),

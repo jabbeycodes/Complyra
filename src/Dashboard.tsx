@@ -52,6 +52,7 @@ import PersonalComplianceOverviewCard, {
 import GerDashboardSections from "./features/ger/GerDashboardSections";
 import HouseRoster, { rosterInsights } from "./features/dashboards/HouseRoster";
 import "./features/overview/dashboard.css";
+import { agencyZoneLabel, formatAgencyTime } from "./data/agencyTime";
 
 interface SiteCard {
   id: string;
@@ -757,10 +758,7 @@ export default function Dashboard({
                     <small>
                       {i === 0
                         ? "Most recent"
-                        : new Date(a.time).toLocaleTimeString("en-US", {
-                            hour: "numeric",
-                            minute: "2-digit",
-                          })}
+                        : `${formatAgencyTime(a.time)} ${agencyZoneLabel(a.time)}`.trim()}
                     </small>
                   </div>
                 </div>

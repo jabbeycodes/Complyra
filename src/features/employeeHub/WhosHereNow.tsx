@@ -24,12 +24,11 @@ import {
   isKioskStoreAvailable,
 } from "./kioskContracts";
 import type { HubSite, HubStaffEntry } from "./EmployeeHubPage";
+import { agencyDayRange, formatAgencyTime } from "../../data/agencyTime";
 
+/** Clock-in time on the agency clock, whoever is looking. */
 function fmtTime(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return formatAgencyTime(iso);
 }
 
 /** "3h 12m" / "45m" — tabular figures so the tick doesn't jitter. */
@@ -89,7 +88,7 @@ export function WhosHereNow({
       const siteIds = siteId ? [siteId] : sites.map((s) => s.id);
       Promise.all([
         Promise.all(siteIds.map((id) => kiosk.listOpenPunches(id).catch(() => [] as HrPunch[]))),
-        store.listShifts(`${today}T00:00:00`, `${today}T23:59:59`).catch(() => [] as HrShift[]),
+        store.listShifts(agencyDayRange(today).from, agencyDayRange(today).to).catch(() => [] as HrShift[]),
       ])
         .then(([lists, dayShifts]) => {
           if (cancelled) return;

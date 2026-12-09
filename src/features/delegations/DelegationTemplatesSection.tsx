@@ -25,6 +25,7 @@ import {
   delegationStatusForTemplate,
   delegationStatusLabel,
 } from "../../data/delegationStatus";
+import { formatAgencyDateTime } from "../../data/agencyTime";
 
 /**
  * Delegation template library UI: common templates -> site activation
@@ -1270,7 +1271,7 @@ function MyAckCard({
               <Check size={20} />
               <div>
                 <strong>You signed this material</strong>
-                <p>{new Date(ack.signedAt!).toLocaleString()}</p>
+                <p>{formatAgencyDateTime(ack.signedAt!)}</p>
               </div>
             </div>
           )}

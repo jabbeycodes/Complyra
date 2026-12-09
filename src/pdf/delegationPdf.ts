@@ -7,6 +7,7 @@ import {
   type DelegationRosterRow,
 } from "../data/types";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { agencyDateKey, formatAgencyTime } from "../data/agencyTime";
 
 const PAGE_BOTTOM = 740;
 
@@ -28,11 +29,11 @@ function heading(doc: ReturnType<typeof startBrandedDoc>["doc"], y: number, text
 }
 
 /** Format an ISO timestamp as "M/D/YY h:mm AM/PM" for signature lines. */
-function formatSignatureTimestamp(iso: string): string {
-  const d = new Date(iso);
-  const date = d.toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "2-digit" });
-  const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  return `${date} ${time}`;
+/** "12/6/26 7:50 PM" on the agency clock — the same day the signature dialog and packet view show (T1). */
+export function formatSignatureTimestamp(iso: string): string {
+  if (Number.isNaN(new Date(iso).getTime())) return iso;
+  const [y, m, d] = agencyDateKey(iso).split("-").map(Number);
+  return `${m}/${d}/${String(y).slice(-2)} ${formatAgencyTime(iso)}`;
 }
 
 function fieldLine(

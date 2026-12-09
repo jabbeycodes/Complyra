@@ -10,6 +10,7 @@ import {
 } from "../employeeHub/kioskContracts";
 import { PHONE_CLOCK_OFF_MESSAGE } from "../../data/housePhoneClock";
 import { centralTodayIso, formatCentralTime } from "./mar";
+import { agencyDayRange } from "../../data/agencyTime";
 
 /**
  * Mobile Time Clock — the phone Time Clock tile's home (batches
@@ -71,7 +72,7 @@ export default function MobileTimeClock({
     setLoading(true);
     setError("");
     store
-      .listPunches(session.userId, `${stamp}T00:00:00`, `${stamp}T23:59:59`)
+      .listPunches(session.userId, agencyDayRange(stamp).from, agencyDayRange(stamp).to)
       .then((rows) => {
         setPunches(rows);
         setLoading(false);

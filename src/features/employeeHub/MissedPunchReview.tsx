@@ -22,19 +22,15 @@ import {
   isKioskStoreAvailable,
 } from "./kioskContracts";
 import type { HubStaffEntry } from "./EmployeeHubPage";
+import { formatAgencyDate, formatAgencyTime } from "../../data/agencyTime";
 
+/** Claimed / filed times on the agency clock, whoever is reviewing. */
 function fmtDateTime(iso: string): string {
-  const d = new Date(iso.length <= 10 ? `${iso}T12:00:00` : iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : `${d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })} · ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  return `${formatAgencyDate(iso)} · ${formatAgencyTime(iso)}`;
 }
 
 function fmtDate(stamp: string): string {
-  const d = new Date(stamp.length <= 10 ? `${stamp}T12:00:00` : stamp);
-  return Number.isNaN(d.getTime())
-    ? stamp
-    : d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+  return formatAgencyDate(stamp);
 }
 
 /** "Clock in → 8:05 AM" / "Clock out → 4:02 PM" from the claimed times. */

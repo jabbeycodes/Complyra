@@ -212,6 +212,7 @@ import { DEMO_TOUR_SEEN_KEY, isDemoSession } from "./demo/tourSteps";
 // KIOSK-TIME-CLOCK (2026-09-16): standalone punch-only page, no app shell.
 import KioskClockPage from "./features/kiosk/KioskClockPage";
 import { StaffReadinessLoaderCell } from "./features/readiness/ReadinessVerdict";
+import { formatAgencyDateTime } from "./data/agencyTime";
 
 const KIOSK_HASH_PREFIX = "#/clock/k/";
 
@@ -2606,14 +2607,9 @@ function WorkspaceApp() {
                           <h3>{a.text}</h3>
                           <p>{a.detail}</p>
                         </div>
-                        <time>
-                          {new Date(a.time).toLocaleString("en-US", {
-                            month: "short",
-                            day: "numeric",
-                            hour: "numeric",
-                            minute: "2-digit",
-                          })}
-                        </time>
+                        {/* Agency clock with the zone named — the same clock the
+                            detail text is written in, so the two never disagree. */}
+                        <time dateTime={a.time}>{formatAgencyDateTime(a.time)}</time>
                       </div>
                     ))}
                   </section>

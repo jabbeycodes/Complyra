@@ -45,6 +45,7 @@ import {
   rightsPacketSummary,
 } from "./chartSections";
 import type { WorkspaceIndividual } from "./types";
+import { agencyDateKey } from "../../data/agencyTime";
 
 const emptyRightsCompletion = (): RightsPacketCompletion => ({
   reviewedBy: "",
@@ -532,7 +533,7 @@ export default function MobileConsents({
                     Generated {packet.generatedAt?.slice(0, 10) ?? "—"}; sent{" "}
                     {packet.sentAt?.slice(0, 10) ?? "—"}; opened{" "}
                     {packet.openedAt?.slice(0, 10) ?? "—"}; signed{" "}
-                    {packet.signedAt?.slice(0, 10) ?? "—"}; filed{" "}
+                    {packet.signedAt ? agencyDateKey(packet.signedAt) : "—"}; filed{" "}
                     {packet.filedAt?.slice(0, 10) ?? "—"}
                   </small>
                   {packet.signer && (

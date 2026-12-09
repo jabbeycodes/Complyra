@@ -18,8 +18,8 @@
  */
 import { PHONE_CLOCK_OFF_MESSAGE } from "./housePhoneClock";
 import { scheduledStartIso } from "./lateness";
-import { centralTodayIso } from "./menuRecords";
-import { zonedWallTimeMs } from "./dueItems";
+import { addDaysIso, centralTodayIso } from "./menuRecords";
+import { agencyDayRange, agencyDaysRange } from "./agencyTime";
 import { claimedCoverageShifts, forgetClaimedShift, rememberClaimedShift } from "./localSchedule";
 import { staffVisibleTo, type StaffSiteRef } from "./dashboard";
 import { createSupabaseBrowserClient } from "./index";
@@ -151,11 +151,20 @@ import {
  * "today" in the product.
  */
 export function punchDayRange(d: Date = new Date()): { from: string; to: string } {
+  return agencyDayRange(centralTodayIso(d));
+}
+
+/**
+ * The window "Who's here now" scans for open sessions: the start of
+ * YESTERDAY's agency day through the end of today's, as real UTC instants.
+ * An overnight shift that clocked in at 10 PM is still here at 2 AM; the
+ * old zone-less `${today}T00:00:00` text was read in UTC by the hosted store
+ * (and compared as text by the local one), so evening sessions were judged
+ * against the wrong day (T1).
+ */
+export function openPunchWindow(d: Date = new Date()): { from: string; to: string } {
   const today = centralTodayIso(d);
-  return {
-    from: new Date(zonedWallTimeMs(today, 0, "America/Chicago")).toISOString(),
-    to: new Date(zonedWallTimeMs(today, 24 * 60, "America/Chicago") - 1).toISOString(),
-  };
+  return agencyDaysRange(addDaysIso(today, -1), today);
 }
 
 export type HrShiftInput = Omit<HrShift, "id" | "agencyId" | "createdBy"> & {
@@ -3651,8 +3660,7 @@ export class SupabaseHrStore implements HrStore {
   private kioskDayRange(punchedAt: string): { from: string; to: string } {
     const d = new Date(punchedAt);
     if (Number.isNaN(d.getTime())) throw new Error("Invalid punch time.");
-    const stamp = todayStamp(d);
-    return { from: `${stamp}T00:00:00`, to: `${stamp}T23:59:59.999` };
+    return agencyDayRange(todayStamp(d));
   }
 
   async submitKioskPunch(
@@ -3820,11 +3828,8 @@ export class SupabaseHrStore implements HrStore {
   ): Promise<KioskShiftSuggestion | null> {
     const now = new Date();
     const stamp = todayStamp(now);
-    const shifts = await this.listShifts(
-      `${stamp}T00:00:00`,
-      `${stamp}T23:59:59.999`,
-      siteId,
-    );
+    const day = agencyDayRange(stamp);
+    const shifts = await this.listShifts(day.from, day.to, siteId);
     const mine = shifts
       .filter((s) => s.staffId === staffId)
       .sort((a, b) => (a.startsAt < b.startsAt ? -1 : 1))[0];
@@ -3838,7 +3843,8 @@ export class SupabaseHrStore implements HrStore {
       };
     }
     const patterns = await this.listStaffingPatterns({ staffId });
-    const weekday = now.getDay();
+    // The agency day's weekday, not the device's.
+    const weekday = new Date(`${stamp}T12:00:00Z`).getUTCDay();
     const pattern = patterns.find(
       (p) =>
         p.active &&
@@ -4013,13 +4019,14 @@ export class SupabaseHrStore implements HrStore {
   private async listSitePunchesToday(
     siteId: string,
   ): Promise<Record<string, unknown>[]> {
-    const stamp = todayStamp();
+    const { from, to } = openPunchWindow();
     const { data, error } = await this.client
       .from("hr_punches")
       .select("*")
       .eq("agency_id", this.agencyId)
       .eq("site_id", siteId)
-      .gte("punched_at", `${stamp}T00:00:00`)
+      .gte("punched_at", from)
+      .lte("punched_at", to)
       .order("punched_at", { ascending: true });
     throwIf(error, "Could not load site punches");
     return (data ?? []) as Record<string, unknown>[];
@@ -7338,12 +7345,8 @@ class LocalHrStore implements HrStore {
     if (!tokenRow) {
       throw new Error("Invalid kiosk token.");
     }
-    const stamp = todayStamp(d);
-    const todays = await this.listPunches(
-      input.staffId,
-      `${stamp}T00:00:00`,
-      `${stamp}T23:59:59.999`,
-    );
+    const day = agencyDayRange(todayStamp(d));
+    const todays = await this.listPunches(input.staffId, day.from, day.to);
     guardKioskPunch(todays, input.kind, input.punchedAt);
     const punch: HrPunch = {
       id: newId(),
@@ -7466,11 +7469,8 @@ class LocalHrStore implements HrStore {
   ): Promise<KioskShiftSuggestion | null> {
     const now = new Date();
     const stamp = todayStamp(now);
-    const shifts = await this.listShifts(
-      `${stamp}T00:00:00`,
-      `${stamp}T23:59:59.999`,
-      siteId,
-    );
+    const day = agencyDayRange(stamp);
+    const shifts = await this.listShifts(day.from, day.to, siteId);
     const mine = shifts
       .filter((s) => s.staffId === staffId)
       .sort((a, b) => (a.startsAt < b.startsAt ? -1 : 1))[0];
@@ -7484,7 +7484,8 @@ class LocalHrStore implements HrStore {
       };
     }
     const patterns = await this.listStaffingPatterns({ staffId });
-    const weekday = now.getDay();
+    // The agency day's weekday, not the device's.
+    const weekday = new Date(`${stamp}T12:00:00Z`).getUTCDay();
     const pattern = patterns.find(
       (p) =>
         p.active &&
@@ -7634,16 +7635,16 @@ class LocalHrStore implements HrStore {
   }
 
   async listOpenPunches(siteId: string): Promise<HrPunch[]> {
-    const stamp = todayStamp();
-    const from = `${stamp}T00:00:00`;
-    const to = `${stamp}T23:59:59.999`;
+    const { from, to } = openPunchWindow();
+    const fromMs = Date.parse(from);
+    const toMs = Date.parse(to);
     const bucket = this.load();
     const siteRows = bucket.punches.filter(
       (p) =>
         p.agencyId === this.agencyId &&
         p.siteId === siteId &&
-        p.punchedAt >= from &&
-        p.punchedAt <= to,
+        Date.parse(p.punchedAt) >= fromMs &&
+        Date.parse(p.punchedAt) <= toMs,
     );
     const byStaff = new Map<string, HrPunch[]>();
     for (const r of siteRows) {

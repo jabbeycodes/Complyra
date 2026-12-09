@@ -51,6 +51,15 @@ import {
   type PunchExceptionKind,
 } from "./punchInsights";
 import type { HubSite, HubStaffEntry } from "./EmployeeHubPage";
+import { addDaysIso } from "../../data/menuRecords";
+import {
+  agencyDaysRange,
+  agencyInputToIso,
+  agencyToday,
+  formatAgencyDate,
+  formatAgencyTime,
+  isoToAgencyInput,
+} from "../../data/agencyTime";
 
 /** Display kinds: Worker 1's flags plus legacy overlap (kiosk detection
  *  doesn't flag overlaps; the legacy signal still does). */
@@ -87,32 +96,22 @@ const LEGACY_KIND_MAP: Record<string, DisplayKind | null> = {
   timecard_unapproved_at_lock: null,
 };
 
+/** The agency calendar day of an instant (never the device-local day). */
 function dayStamp(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+  return agencyToday(d);
 }
 
 function fmtTime(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return formatAgencyTime(iso);
 }
 
 function fmtDateTime(iso: string): string {
-  const d = new Date(iso.length <= 10 ? `${iso}T12:00:00` : iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} · ${fmtTime(iso)}`;
+  return `${formatAgencyDate(iso, { year: false })} · ${fmtTime(iso)}`;
 }
 
+/** datetime-local value on the agency clock (pairs with agencyInputToIso). */
 function toLocalInputValue(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return isoToAgencyInput(iso);
 }
 
 function errMessage(err: unknown, fallback: string): string {
@@ -174,10 +173,8 @@ export function PunchExceptions({
     let cancelled = false;
     setLoading(true);
     setError("");
-    const windowStart = new Date(`${date}T00:00:00`);
-    windowStart.setDate(windowStart.getDate() - 6);
-    const fromIso = `${dayStamp(windowStart)}T00:00:00`;
-    const toIso = `${date}T23:59:59`;
+    // Seven agency days ending on the selected one, as real instants.
+    const { from: fromIso, to: toIso } = agencyDaysRange(addDaysIso(date, -6), date);
     const nowIso = new Date().toISOString();
 
     (async () => {
@@ -402,7 +399,7 @@ export function PunchExceptions({
     try {
       const correction = await store.requestPunchCorrection(ex.punchId, {
         requestedKind: flagKind,
-        requestedAt: new Date(flagAt).toISOString(),
+        requestedAt: agencyInputToIso(flagAt) ?? new Date(flagAt).toISOString(),
         reason: flagReason.trim(),
       });
       if (notifyClient) {

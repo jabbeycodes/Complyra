@@ -512,7 +512,7 @@ export default function MobileHouseCard({
           {close ? (
             <p className="hc-close-note">
               <strong>{monthLabel(month)} is closed and signed</strong> by{" "}
-              {close.printedName} on {formatDate(close.signedAt.slice(0, 10))}.
+              {close.printedName} on {formatDate(close.signedAt)}.
               Closing balance at sign-off:{" "}
               {formatCents(close.closingBalanceCents)}.
               {postCloseCount > 0 &&
@@ -910,7 +910,7 @@ export default function MobileHouseCard({
             <br />
             Signature: {close.signatureText}
             <br />
-            Date signed: {formatDate(close.signedAt.slice(0, 10))}
+            Date signed: {formatDate(close.signedAt)}
           </p>
         ) : (
           <p>Not yet signed.</p>

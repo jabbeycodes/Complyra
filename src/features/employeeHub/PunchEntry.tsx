@@ -14,6 +14,13 @@ import { AppSelect } from "../../components/AppSelect";
 import type { HrMissedPunchReport, HrPunch } from "../../data/hr";
 import type { HrStore, ManagerPunchKind } from "../../data/hrStore";
 import type { SessionUser } from "../../data/types";
+import {
+  agencyDateKey,
+  agencyInputToIso,
+  formatAgencyDate,
+  formatAgencyTime,
+  isoToAgencyInput,
+} from "../../data/agencyTime";
 
 const KIND_OPTIONS: Array<{ value: ManagerPunchKind; label: string }> = [
   { value: "in", label: "Clock in" },
@@ -34,21 +41,16 @@ function fmtDateTime(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime())
     ? iso
-    : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} · ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+    : `${formatAgencyDate(iso, { year: false })} · ${formatAgencyTime(iso)}`;
 }
 
-/** "2026-12-04T08:05" (datetime-local, the device's zone) → ISO instant. */
+/** "2026-12-04T08:05" (datetime-local, AGENCY wall clock) → ISO instant. */
 function localInputToIso(value: string): string | null {
-  if (!value) return null;
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  return value ? agencyInputToIso(value) : null;
 }
 
 function isoToLocalInput(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return isoToAgencyInput(iso);
 }
 
 /* --------------------------- staff: missed punch -------------------------- */
@@ -92,8 +94,9 @@ export function MissedPunchReportForm({
     setBusy(true);
     setError("");
     try {
-      // The work date is the day the first claimed punch falls on.
-      const workDate = (inAt || outAt).slice(0, 10);
+      // The work date is the agency day the first claimed punch falls on
+      // (the form's wall-clock date — the inputs are agency time).
+      const workDate = agencyDateKey(claimedInAt ?? claimedOutAt ?? "");
       await store.reportMissedPunch({
         staffId: session.userId,
         siteId: session.siteId ?? null,

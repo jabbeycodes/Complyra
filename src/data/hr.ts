@@ -8,10 +8,11 @@
  * the UI workstream, the API workstream, and tests all share one contract.
  *
  * Design choices (documented here so callers don't have to guess):
- *  - Timestamps are ISO-8601 strings. Date bucketing uses the calendar date
- *    written in the timestamp by default ("local date parts"), because the
- *    API layer stores punch/shift times as agency wall-clock time. Callers
- *    that store UTC stamps can pass an IANA timeZone to convert instead.
+ *  - Timestamps are ISO-8601 strings. Date bucketing is on the AGENCY
+ *    calendar (agencyTime.ts): zone-qualified instants ("…Z", what the
+ *    stores write) are converted into the agency zone; zone-less wall-clock
+ *    text is read as written. Callers may pass an IANA timeZone to force a
+ *    specific zone.
  *  - A work segment is attributed to the calendar date its CLOCK-IN falls
  *    on (night-shift rule): a 22:00–06:00 shift counts toward the day it
  *    started, so daily totals never split one shift across two days.
@@ -30,6 +31,7 @@
  *    in summarizeTimecard; the exporter only escapes and formats.
  */
 
+import { agencyClockHHMM, agencyDateKey } from "./agencyTime";
 import { evidenceNames, looselyNames } from "./evidenceMatch";
 import { DEFAULT_OVERTIME_LINES, type OvertimeLines } from "./rules";
 
@@ -372,15 +374,18 @@ function addDaysIso(iso: string, days: number): string {
 }
 
 /**
- * Calendar-date key ("YYYY-MM-DD") for a timestamp.
- * Default (no timeZone): uses the date parts written in the ISO string —
- * the API stores punch/shift times as agency wall-clock time, so no
- * conversion is needed or wanted. With timeZone (IANA name): converts the
- * instant into that zone first — use this when timestamps are stored as UTC
- * ("Z") instants rather than wall-clock strings.
+ * Calendar-date key ("YYYY-MM-DD") for a timestamp, on the AGENCY calendar.
+ * Default (no timeZone): agencyDateKey — a zone-qualified instant ("…Z" /
+ * "…+00:00", which is what both stores actually write) is converted into the
+ * agency zone; zone-less wall-clock text is read as written. The old default
+ * sliced the UTC date off every instant, so an evening punch (after 6 PM
+ * Central the UTC date has rolled over) landed on the NEXT day in Hours by
+ * day / exceptions / missed-punch checks while the timecard (which passed
+ * the zone) put it on the right day (T1). With timeZone (IANA name): always
+ * converts the instant into that zone.
  */
 export function dateKeyOf(iso: string, timeZone?: string): string {
-  if (!timeZone) return iso.slice(0, 10);
+  if (!timeZone) return agencyDateKey(iso);
   return new Intl.DateTimeFormat("en-CA", {
     timeZone,
     year: "numeric",
@@ -778,8 +783,9 @@ function findPublishedShiftForPunch(
   return best;
 }
 
+/** "HH:MM" on the agency clock — never the UTC hour of a stored instant. */
 function fmtTime(iso: string): string {
-  return iso.slice(11, 16);
+  return agencyClockHHMM(iso);
 }
 
 /**
