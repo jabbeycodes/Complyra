@@ -115,6 +115,12 @@ describe("T109 — approving a timecard leaves a trace", () => {
     // The browser cannot write (or forge) a timecard event.
     assert.match(migration, /create policy timecard_audit_server_only on public\.audit_events as restrictive\s+for insert/);
     assert.ok(!/grant (insert|update|delete)[^;]*hr_timecard_events/.test(migration), "no write grant on the history");
+    // Family-viewer accounts never read the history (every RLS table carries
+    // the restrictive viewer guard; pgTAP family_viewer_access test 67).
+    assert.ok(
+      migration.includes("select private.apply_viewer_guard('public.hr_timecard_events');"),
+      "the history table carries the viewer guard",
+    );
   });
 });
 

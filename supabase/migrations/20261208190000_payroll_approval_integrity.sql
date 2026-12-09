@@ -54,6 +54,11 @@ create index if not exists hr_timecard_events_approval_idx
 alter table public.hr_timecard_events enable row level security;
 alter table public.hr_timecard_events force row level security;
 
+-- Family-viewer accounts never read workforce history: every RLS table
+-- carries the restrictive viewer guard (20261206220000_family_viewer_access;
+-- new tables call it in their own migration). Idempotent.
+select private.apply_viewer_guard('public.hr_timecard_events');
+
 -- Read: the timecard's owner, and the reviewers who can see that timecard
 -- (the same rule as hr_timecard_approvals_select).
 drop policy if exists hr_timecard_events_select on public.hr_timecard_events;
