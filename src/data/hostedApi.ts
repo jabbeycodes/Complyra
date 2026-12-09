@@ -307,6 +307,7 @@ import {
   isPipelineGrantableKey,
   type ConfigTaskInput,
   type IspAcknowledgement,
+  type IspConfigurationSource,
   type IspConfigurationView,
   type IspReadiness,
   type PipelineGrantableKey,
@@ -17583,6 +17584,39 @@ export class HostedApi implements ComplyraApi {
     if (!canConfigureIspData(session)) throw new Error("You do not have permission to publish ISP data.");
     const { error } = await this.client.rpc("publish_isp_configuration", { p_program_id: programId });
     throwIf(error, "Could not publish the ISP data.");
+  }
+
+  // T134: the chart entry reads through a security-definer RPC gated on
+  // isp.configure (live has_permission, so a revoked grant stops here even
+  // with a stale session) — not document_uploads, which RLS opens only to
+  // documents.review / documents.view.
+  async listIspConfigurationSources(individualId: string): Promise<IspConfigurationSource[]> {
+    const session = await this.requireSession();
+    if (!canConfigureIspData(session)) throw new Error("You do not have permission to edit ISP data.");
+    const { data, error } = await this.client.rpc("list_isp_configuration_sources", {
+      p_individual_id: individualId,
+    });
+    throwIf(error, "Could not load the ISP data configurations.");
+    return (Array.isArray(data) ? data : []).map((raw) => {
+      const row = raw as Record<string, unknown>;
+      const state = row.state === "draft" || row.state === "published" ? row.state : "none";
+      return {
+        uploadId: String(row.upload_id),
+        fileName: String(row.file_name ?? ""),
+        uploadedAt: String(row.uploaded_at ?? ""),
+        state,
+        programId: row.program_id ? String(row.program_id) : null,
+        programName: row.program_name ? String(row.program_name) : null,
+      };
+    });
+  }
+
+  async openIspConfigurationDraft(uploadId: string): Promise<string> {
+    const session = await this.requireSession();
+    if (!canConfigureIspData(session)) throw new Error("You do not have permission to edit ISP data.");
+    const { data, error } = await this.client.rpc("open_isp_configuration_draft", { p_upload_id: uploadId });
+    throwIf(error, "Could not open the ISP data draft.");
+    return String(data);
   }
 
   async acknowledgeIspProgram(programId: string) {

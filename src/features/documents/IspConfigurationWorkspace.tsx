@@ -77,10 +77,16 @@ function toDrafts(view: IspConfigurationView): DraftTask[] {
 export default function IspConfigurationWorkspace({
   uploadId,
   version,
+  title = "Step 2 · Set up ISP data & assignments",
+  onChanged,
 }: {
   uploadId: string;
   /** Bumped by the review step after an Add / undo, so this reloads. */
   version: number;
+  /** Heading; the chart entry (T134) drops the review page's "Step 2". */
+  title?: string;
+  /** Called after a save / publish lands, so a host list can refresh. */
+  onChanged?: () => void;
 }) {
   const { api, session } = useData();
   const canConfigure = Boolean(session && canConfigureIspData(session));
@@ -165,6 +171,7 @@ export default function IspConfigurationWorkspace({
       await action();
       await load();
       setNotice(done);
+      onChanged?.();
     } catch (err) {
       setError((err as Error).message ?? "That did not save.");
     } finally {
@@ -208,7 +215,7 @@ export default function IspConfigurationWorkspace({
   return (
     <section className="panel isp-config" style={{ marginTop: 16 }} aria-labelledby="isp-config-heading">
       <div className="panel-heading">
-        <h2 id="isp-config-heading">Step 2 · Set up ISP data &amp; assignments</h2>
+        <h2 id="isp-config-heading">{title}</h2>
         <p>
           The draft ISP data staff will write notes against. Edit anything, then publish.
         </p>
