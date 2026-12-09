@@ -18,7 +18,12 @@
 import { roleLabel } from "./status";
 import { centralTodayIso } from "./menuRecords";
 
-export type IspProgramStatus = "draft" | "approved" | "superseded";
+/**
+ * T135: "discarded" is the terminal state of a draft (first configuration or
+ * revision) that was abandoned. It is history only — never offered for data
+ * entry and never listed with the Individual's plans.
+ */
+export type IspProgramStatus = "draft" | "approved" | "superseded" | "discarded";
 
 export type IspSchedule = "per_shift" | "per_day" | "custom";
 
@@ -104,6 +109,11 @@ export interface IspProgram {
    * staff member acknowledges the plan before their data entry unlocks.
    */
   requiresAcknowledgement?: boolean;
+  /** T135: the discard record of a discarded draft (who / when / why). */
+  discardedBy?: string | null;
+  discardedByName?: string;
+  discardedAt?: string | null;
+  discardReason?: string;
 }
 
 export interface ShiftNote {

@@ -19,13 +19,16 @@
  *   - no configuration yet → "Set up ISP data & assignments" STARTS one
  *     (fix-lane ruling 2026-12-08: the grant authorizes starting);
  *   - a draft            → "Open draft";
- *   - published          → "View" and "Edit ISP data" (opens a draft
- *     revision; staff keep the published version until it is republished).
+ *   - published          → "View" and "Edit ISP data". T135: Edit opens the
+ *     editor on the published version and creates NOTHING; the draft
+ *     revision begins at the first save. While a revision is open the badge
+ *     stays "Published" with a secondary "Draft revision in progress"
+ *     indicator, and "Open draft revision" continues it.
  * The chosen configuration opens in the same IspConfigurationWorkspace the
- * review page uses.
+ * review page uses; a draft can be discarded there (T135).
  */
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock3 } from "lucide-react";
 import { Badge } from "../../components";
 import type { ComplyraApi } from "../../data/localApi";
 import type { IspConfigurationSource } from "../../data/ispConfiguration";
@@ -62,6 +65,9 @@ export default function IspDataEntry({
   const [sources, setSources] = useState<IspConfigurationSource[] | null>(null);
   const [refused, setRefused] = useState(false);
   const [openUploadId, setOpenUploadId] = useState<string | null>(null);
+  // T135: "edit" opens a published version for editing without creating a revision.
+  const [openMode, setOpenMode] = useState<"view" | "edit">("view");
+  const [notice, setNotice] = useState("");
   const [version, setVersion] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -89,11 +95,19 @@ export default function IspDataEntry({
 
   if (!allowed || refused) return null;
 
+  function open(uploadId: string, mode: "view" | "edit") {
+    setNotice("");
+    setOpenMode(mode);
+    setOpenUploadId(uploadId);
+  }
+
   async function openDraft(uploadId: string) {
     setBusy(uploadId);
     setError("");
+    setNotice("");
     try {
       await api.openIspConfigurationDraft(uploadId);
+      setOpenMode("view");
       setOpenUploadId(uploadId);
       setVersion((v) => v + 1);
       await load();
@@ -117,6 +131,11 @@ export default function IspDataEntry({
           <span>{error}</span>
         </div>
       )}
+      {notice && (
+        <p className="isp-config-notice" role="status">
+          <CheckCircle2 size={16} aria-hidden /> {notice}
+        </p>
+      )}
       {sources === null && !error && <p className="muted">Loading ISP data…</p>}
       {sources !== null && sources.length === 0 && !error && (
         <p className="muted">
@@ -128,6 +147,14 @@ export default function IspDataEntry({
           <p>
             <strong>{source.programName ?? source.fileName}</strong>{" "}
             <Badge status={STATE_BADGE[source.state]} />
+            {source.revisionInProgress && (
+              <>
+                {" "}
+                <span className="isp-config-state" data-state="draft">
+                  <Clock3 size={14} aria-hidden /> Draft revision in progress
+                </span>
+              </>
+            )}
             <br />
             <small className="muted">From {source.fileName}</small>
           </p>
@@ -147,18 +174,28 @@ export default function IspDataEntry({
                 type="button"
                 className="button primary"
                 disabled={busy !== null}
-                onClick={() => setOpenUploadId(source.uploadId)}
+                onClick={() => open(source.uploadId, "view")}
               >
                 Open draft
               </button>
             )}
-            {source.state === "published" && (
+            {source.state === "published" && source.revisionInProgress && (
+              <button
+                type="button"
+                className="button primary"
+                disabled={busy !== null}
+                onClick={() => open(source.uploadId, "view")}
+              >
+                Open draft revision
+              </button>
+            )}
+            {source.state === "published" && !source.revisionInProgress && (
               <>
                 <button
                   type="button"
                   className="button"
                   disabled={busy !== null}
-                  onClick={() => setOpenUploadId(source.uploadId)}
+                  onClick={() => open(source.uploadId, "view")}
                 >
                   View
                 </button>
@@ -166,9 +203,9 @@ export default function IspDataEntry({
                   type="button"
                   className="button primary"
                   disabled={busy !== null}
-                  onClick={() => void openDraft(source.uploadId)}
+                  onClick={() => open(source.uploadId, "edit")}
                 >
-                  {busy === source.uploadId ? "Opening…" : "Edit ISP data"}
+                  Edit ISP data
                 </button>
               </>
             )}
@@ -180,10 +217,16 @@ export default function IspDataEntry({
           </div>
           {openUploadId === source.uploadId && (
             <IspConfigurationWorkspace
+              key={`${source.uploadId}-${openMode}`}
               uploadId={source.uploadId}
               version={version}
               title="Set up ISP data & assignments"
+              startRevision={openMode === "edit"}
               onChanged={() => void load()}
+              onDiscarded={(message) => {
+                setOpenUploadId(null);
+                setNotice(message);
+              }}
             />
           )}
         </div>

@@ -32,6 +32,9 @@ function source(state: IspConfigurationSource["state"]): IspConfigurationSource 
     state,
     programId: state === "none" ? null : "program-1",
     programName: state === "none" ? null : "ISP data — pcsp-2026.pdf",
+    publishedProgramId: state === "published" ? "program-1" : null,
+    draftProgramId: state === "draft" ? "program-1" : null,
+    revisionInProgress: false,
   };
 }
 
@@ -150,7 +153,8 @@ describe("IspDataEntry grant gating (T134)", () => {
     assert.match(container.textContent ?? "", /Published/);
 
     await click(container, act, "Edit ISP data");
-    assert.deepEqual(calls.open, ["upload-1"], "Edit opens a draft revision");
+    // T135: opening the editor creates nothing — the revision begins at the first save.
+    assert.deepEqual(calls.open, [], "Edit opens the editor without creating a draft revision");
     assert.ok(container.querySelector("#isp-config-heading"), "the configuration workspace opens on the chart");
     assert.equal(container.querySelector("#isp-config-heading")?.textContent, "Set up ISP data & assignments");
     await act(async () => root.unmount());

@@ -25,12 +25,46 @@
  */
 import type { IspProgram, IspProgramTask, IspProgramView, IspScoringMethod } from "./shiftNotes";
 
+/** T135: the live, published version of a configuration (what staff use). */
+export interface IspPublishedSummary {
+  id: string;
+  name: string;
+  approvedAt: string;
+  approvedByName: string;
+}
+
 /** One upload's ISP Data configuration as the workspace shows it. */
 export interface IspConfigurationView {
+  /** The open draft when there is one, else the latest published version. */
   program: IspProgramView;
   scoringMethods: IspScoringMethod[];
-  /** True when a draft revision is open (edits allowed with isp.configure). */
+  /** True when a draft (first configuration or revision) is open. */
   isDraft: boolean;
+  /**
+   * T135: the published version staff enter data against, or null when the
+   * configuration was never published. While a draft revision is open this is
+   * still set — the configuration stays "Published"; the revision is a
+   * secondary state, never a replacement.
+   */
+  published: IspPublishedSummary | null;
+}
+
+/** T135: Published while any published version exists; Draft only before. */
+export function configurationStatusLabel(view: Pick<IspConfigurationView, "published">): "Published" | "Draft" {
+  return view.published ? "Published" : "Draft";
+}
+
+/** T135: a draft revision is open on top of a published version. */
+export function revisionInProgress(view: Pick<IspConfigurationView, "isDraft" | "published">): boolean {
+  return view.isDraft && view.published !== null;
+}
+
+/** T135: one tasks/meta payload for the first save that starts a revision. */
+export interface ConfigRevisionInput {
+  name: string;
+  effectiveOn: string;
+  expiresOn: string;
+  tasks: ConfigTaskInput[];
 }
 
 /**
@@ -45,10 +79,72 @@ export interface IspConfigurationSource {
   uploadId: string;
   fileName: string;
   uploadedAt: string;
+  /**
+   * T135: "published" whenever a published version exists — even while a
+   * draft revision is open (see revisionInProgress); "draft" only for a
+   * configuration that was never published; "none" before one is started.
+   */
   state: IspConfigurationState;
   /** The draft when one is open, else the latest published configuration. */
   programId: string | null;
   programName: string | null;
+  /** T135: the live published version, when there is one. */
+  publishedProgramId: string | null;
+  /** T135: the open draft (first configuration or revision), when there is one. */
+  draftProgramId: string | null;
+  /** T135: a draft revision is open on top of the published version. */
+  revisionInProgress: boolean;
+}
+
+/**
+ * T135: a source row from the programs on one upload. "draft" and "approved"
+ * are the only statuses that count — superseded and discarded are history.
+ */
+export function configurationSourceState(
+  programs: Pick<IspProgram, "id" | "name" | "status" | "approvedAt" | "createdAt">[],
+): Pick<IspConfigurationSource, "state" | "programId" | "programName" | "publishedProgramId" | "draftProgramId" | "revisionInProgress"> {
+  const draft = [...programs]
+    .filter((p) => p.status === "draft")
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  const published = [...programs]
+    .filter((p) => p.status === "approved")
+    .sort((a, b) => b.approvedAt.localeCompare(a.approvedAt))[0];
+  const current = draft ?? published ?? null;
+  return {
+    state: published ? "published" : draft ? "draft" : "none",
+    programId: current?.id ?? null,
+    programName: current?.name ?? null,
+    publishedProgramId: published?.id ?? null,
+    draftProgramId: draft?.id ?? null,
+    revisionInProgress: Boolean(draft && published),
+  };
+}
+
+/**
+ * T135: which of an upload's programs the workspace shows. The open draft
+ * when there is one, else the latest published (then superseded) version;
+ * `published` is the live version staff use, kept even while a revision is
+ * open. Discarded drafts are history and never picked.
+ */
+export function pickConfigurationPrograms<
+  T extends Pick<IspProgram, "status" | "approvedAt" | "createdAt">,
+>(programs: T[]): { program: T | null; published: T | null } {
+  const byApproval = (a: T, b: T) => b.approvedAt.localeCompare(a.approvedAt);
+  const draft = [...programs]
+    .filter((p) => p.status === "draft")
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  const published = [...programs].filter((p) => p.status === "approved").sort(byApproval)[0] ?? null;
+  const superseded = [...programs].filter((p) => p.status === "superseded").sort(byApproval)[0] ?? null;
+  return { program: draft ?? published ?? superseded, published };
+}
+
+/** T135: the published summary the workspace shows next to a revision. */
+export function publishedSummary(
+  program: Pick<IspProgram, "id" | "name" | "approvedAt" | "approvedByName"> | null,
+): IspPublishedSummary | null {
+  return program
+    ? { id: program.id, name: program.name, approvedAt: program.approvedAt, approvedByName: program.approvedByName }
+    : null;
 }
 
 /**
