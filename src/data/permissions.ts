@@ -42,6 +42,11 @@ export const PERMISSION_KEYS = [
   "clinical.view",
   "audit.read",
   "audit.export",
+  // PAYROLL-INTEGRITY (T110): read the Activity log's workforce events
+  // (timecards, time clock, payroll, onboarding) without the care-record
+  // audit access that audit.read carries. HR holds it by default; it is
+  // grantable per person (hr_staff_permission_grants) by an administrator.
+  "activity.read",
   // QA-AUDIT (qa.* goes here)
   "qa.audit",
   "qa.dispute",
@@ -371,6 +376,9 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       // MESSAGING: HR is an operational staff role for internal messaging
       // (messaging is staff communication, not a care-record surface).
       "messages.use",
+      // PAYROLL-INTEGRITY (T110): the approving role reads the audit trail
+      // of the work it owns — the workforce slice of the Activity log.
+      "activity.read",
     ]),
   },
   {
@@ -464,6 +472,7 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   "clinical.view": "View clinical / delegation records",
   "audit.read": "Open Audit center",
   "audit.export": "Export audit packets",
+  "activity.read": "Read the Activity log (timecards, time clock, payroll, onboarding)",
   // QA-AUDIT (2026-09-14)
   "qa.audit": "Conduct QA audits (score items, finalize)",
   "qa.dispute": "Dispute QA findings with photo evidence",

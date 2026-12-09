@@ -279,6 +279,7 @@ import {
   type PermissionKey,
   type PermissionMap,
 } from "./permissions";
+import { activityLogScope, filterActivityRows, isPersonGrantableKey } from "./activityAccess";
 import {
   canEditShiftNoteRow,
   displayStaffTitle,
@@ -3420,7 +3421,13 @@ export class HostedApi implements ComplyraApi {
     const appointmentRows = appointmentsRes.error ? [] : (appointmentsRes.data ?? []);
 
     const canViewPeople = hasPermission(session, "individuals.view");
-    const canReadAudit = hasPermission(session, "audit.read") || canViewPeople;
+    // T110: activity.read holders (HR by default) read the workforce slice;
+    // the audit_events policies return only those rows to them, and the
+    // shared filter keeps the client to the same rule.
+    const activityScope = activityLogScope(
+      session,
+      hasPermission(session, "audit.read") || canViewPeople,
+    );
     const sites = (sitesRes.data ?? []).map(mapSite);
     const programs = programsRes.data ?? [];
     const individuals = canViewPeople
@@ -3737,7 +3744,14 @@ export class HostedApi implements ComplyraApi {
           } satisfies Plan,
         ];
       }),
-      activity: (canReadAudit ? auditRes.data ?? [] : []).map((event) => ({
+      activity: (activityScope === "own"
+        ? []
+        : filterActivityRows(
+            (auditRes.data ?? []).map((event) => ({ ...event, action: String(event.action) })),
+            activityScope,
+            session.userId,
+          )
+      ).map((event) => ({
         id: event.id as string,
         text: String(event.action).replaceAll(".", " "),
         detail: (event.detail as string) ?? "",
@@ -8613,6 +8627,16 @@ export class HostedApi implements ComplyraApi {
       .eq("agency_id", membership.agency_id)
       .eq("template_key", roleKey)
       .maybeSingle();
+    const permissions: PermissionMap = {
+      ...((agencyRole?.permissions as PermissionMap) ?? defaultPermissions(roleKey)),
+    };
+    // T110: capabilities an administrator grants to one person
+    // (hr_staff_permission_grants) open the same surfaces as a role grant.
+    // The database honours the same rows (private.can_read_activity_log).
+    for (const grant of await this.activePersonalGrants(membership.agency_id, profile.id)) {
+      const key = String((grant as { permission_key: unknown }).permission_key);
+      if (isPersonGrantableKey(key)) permissions[key] = true;
+    }
     return {
       userId: profile.id,
       email: profile.email || email,
@@ -8628,7 +8652,7 @@ export class HostedApi implements ComplyraApi {
       siteId: membership.site_id,
       mustChangePassword: Boolean(profile.must_change_password),
       expiresOn: membership.expires_on ? String(membership.expires_on).slice(0, 10) : null,
-      permissions: (agencyRole?.permissions as PermissionMap) ?? defaultPermissions(roleKey),
+      permissions,
       platformAdmin: Boolean(profile.platform_admin),
       agencyProvisionedBy: agency?.provisioned_by === "self" || agency?.provisioned_by === "platform"
         ? agency.provisioned_by
@@ -8638,6 +8662,29 @@ export class HostedApi implements ComplyraApi {
           ? agency.status
           : "active",
     };
+  }
+
+  /**
+   * T110: this person's active per-person grants (hr_staff_permission_grants;
+   * the select policy shows a person their own rows). A failed read never
+   * blocks sign-in — it only withholds the extra surface; the database check
+   * is the enforcement either way.
+   */
+  private async activePersonalGrants(
+    agencyId: string,
+    userId: string,
+  ): Promise<{ permission_key: unknown }[]> {
+    try {
+      const { data, error } = await this.client
+        .from("hr_staff_permission_grants")
+        .select("permission_key")
+        .eq("agency_id", agencyId)
+        .eq("staff_id", userId)
+        .is("revoked_at", null);
+      return error ? [] : ((data ?? []) as { permission_key: unknown }[]);
+    } catch {
+      return [];
+    }
   }
 
   private async audit(

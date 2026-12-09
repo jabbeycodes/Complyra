@@ -76,6 +76,7 @@ import type {
   HrShiftSwap,
   HrStaffingPattern,
   HrTimecardApproval,
+  HrTimecardEvent,
   HrTimeOffEvent,
   HrTimeOffRequest,
   HrTimeOffRequestDay,
@@ -86,7 +87,13 @@ import type {
   ShiftSwapInput,
   ShiftSwapStatus,
 } from "./hr";
-import { DEFAULT_PUNCH_RULES, dateKeyOf, hrShiftSpanProblem, rollPayPeriodsForward } from "./hr";
+import {
+  DEFAULT_PUNCH_RULES,
+  TIMECARD_ALREADY_APPROVED,
+  dateKeyOf,
+  hrShiftSpanProblem,
+  rollPayPeriodsForward,
+} from "./hr";
 import {
   DEFAULT_BINDER_TEMPLATE,
   binderTemplateForRole,
@@ -445,6 +452,14 @@ export interface HrStore {
   markPayPeriodExported(id: string): Promise<HrPayPeriod>;
   reopenPayPeriod(id: string): Promise<HrPayPeriod>;
   getTimecardApproval(periodId: string, staffId: string): Promise<HrTimecardApproval | null>;
+  /** Every visible timecard approval row in one pay period (Payroll tab). */
+  listTimecardApprovals(periodId: string): Promise<HrTimecardApproval[]>;
+  /**
+   * T108/T109: one timecard's append-only decision history (submitted /
+   * approved / changes requested, each with actor, time and note), oldest
+   * first. Scoped to exactly one pay period + person.
+   */
+  listTimecardEvents(periodId: string, staffId: string): Promise<HrTimecardEvent[]>;
   submitTimecard(periodId: string): Promise<HrTimecardApproval>;
   decideTimecard(
     periodId: string,
@@ -1090,6 +1105,19 @@ function mapTimeOff(
     cancelReason: r.cancel_reason == null ? null : String(r.cancel_reason),
     createdAt: String(r.created_at ?? r.decided_at ?? new Date(0).toISOString()),
     updatedAt: String(r.updated_at ?? r.created_at ?? new Date(0).toISOString()),
+  };
+}
+
+function mapTimecardEvent(r: Record<string, unknown>): HrTimecardEvent {
+  return {
+    id: String(r.id),
+    approvalId: String(r.approval_id),
+    payPeriodId: String(r.pay_period_id),
+    staffId: String(r.staff_id),
+    actorId: r.actor_id == null ? null : String(r.actor_id),
+    event: r.event as HrTimecardEvent["event"],
+    note: r.note == null ? null : String(r.note),
+    createdAt: String(r.created_at),
   };
 }
 
@@ -1907,6 +1935,30 @@ export class SupabaseHrStore implements HrStore {
     return data ? mapApproval(data as Record<string, unknown>) : null;
   }
 
+  async listTimecardApprovals(periodId: string): Promise<HrTimecardApproval[]> {
+    // RLS limits the rows to the people the caller may review (and their own).
+    const { data, error } = await this.client
+      .from("hr_timecard_approvals")
+      .select("*")
+      .eq("pay_period_id", periodId);
+    throwIf(error, "Could not load timecard approvals");
+    return (data ?? []).map((r) => mapApproval(r as Record<string, unknown>));
+  }
+
+  async listTimecardEvents(periodId: string, staffId: string): Promise<HrTimecardEvent[]> {
+    // hr_timecard_events is written only by the server trigger on
+    // hr_timecard_approvals (no browser insert policy exists).
+    const { data, error } = await this.client
+      .from("hr_timecard_events")
+      .select("*")
+      .eq("agency_id", this.agencyId)
+      .eq("pay_period_id", periodId)
+      .eq("staff_id", staffId)
+      .order("created_at", { ascending: true });
+    throwIf(error, "Could not load the timecard history");
+    return (data ?? []).map((r) => mapTimecardEvent(r as Record<string, unknown>));
+  }
+
   async submitTimecard(periodId: string): Promise<HrTimecardApproval> {
     const existing = await this.getTimecardApproval(periodId, this.userId);
     if (existing) {
@@ -1940,6 +1992,9 @@ export class SupabaseHrStore implements HrStore {
     note?: string,
   ): Promise<HrTimecardApproval> {
     const existing = await this.getTimecardApproval(periodId, staffId);
+    // T111: an approved timecard is settled. The database guard refuses
+    // this too; checking here gives the reviewer the plain reason.
+    if (existing?.status === "approved") throw new Error(TIMECARD_ALREADY_APPROVED);
     const base = {
       status,
       decided_by: this.userId,
@@ -4120,6 +4175,8 @@ interface LocalBucket {
   corrections: HrPunchCorrection[];
   periods: HrPayPeriod[];
   approvals: HrTimecardApproval[];
+  /** T108/T109: append-only timecard decision history (absent in older buckets). */
+  timecardEvents: HrTimecardEvent[];
   documents: HrDocument[];
   acks: HrDocumentAck[];
   timeOff: HrTimeOffRequest[];
@@ -4211,6 +4268,7 @@ function emptyBucket(): LocalBucket {
     corrections: [],
     periods: [],
     approvals: [],
+    timecardEvents: [],
     documents: [],
     acks: [],
     timeOff: [],
@@ -5056,6 +5114,8 @@ type LocalRoot = Record<string, Record<string, LocalBucket>>;
 
 const PERIOD_LOCKED = "This pay period is locked. Reopen it first.";
 const PERIOD_EXPORTED = "This pay period was already sent to payroll. Reopen it first.";
+/** Mirrors private.punch_lock_reason for an approved timecard (T111: no return path). */
+const APPROVED_TIME_SETTLED = "This timecard is approved, so its time cannot change.";
 
 class LocalHrStore implements HrStore {
   private memory: LocalBucket | null = null;
@@ -5109,6 +5169,7 @@ class LocalHrStore implements HrStore {
         if (!Array.isArray(bucket.remoteGrants)) bucket.remoteGrants = [];
         // Buckets written before the time-off lifecycle existed have no events array.
         if (!Array.isArray(bucket.timeOffEvents)) bucket.timeOffEvents = [];
+        if (!Array.isArray(bucket.timecardEvents)) bucket.timecardEvents = [];
         // Buckets written before compliance evidence existed have no evidence map.
         if (!bucket.evidence || typeof bucket.evidence !== "object") bucket.evidence = {};
         // Buckets written before the New Hire Binder existed have no binder data.
@@ -5479,7 +5540,7 @@ class LocalHrStore implements HrStore {
       if (p.status === "exported") throw new Error(PERIOD_EXPORTED);
       if (p.status === "locked") throw new Error(PERIOD_LOCKED);
       if (b.approvals.some((a) => a.payPeriodId === p.id && a.staffId === staffId && a.status === "approved")) {
-        throw new Error("This timecard is approved. Return it for changes first.");
+        throw new Error(APPROVED_TIME_SETTLED);
       }
     }
   }
@@ -5672,11 +5733,44 @@ class LocalHrStore implements HrStore {
     periodId: string,
     staffId: string,
   ): Promise<HrTimecardApproval | null> {
-    return (
-      this.load().approvals.find(
-        (a) => a.payPeriodId === periodId && a.staffId === staffId,
-      ) ?? null
+    const found = this.load().approvals.find(
+      (a) => a.payPeriodId === periodId && a.staffId === staffId,
     );
+    // A copy: a caller holding this row must never see a later decision on
+    // the stored object change under it.
+    return found ? { ...found } : null;
+  }
+
+  async listTimecardApprovals(periodId: string): Promise<HrTimecardApproval[]> {
+    return this.load()
+      .approvals.filter((a) => a.payPeriodId === periodId)
+      .map((a) => ({ ...a }));
+  }
+
+  async listTimecardEvents(periodId: string, staffId: string): Promise<HrTimecardEvent[]> {
+    return this.load()
+      .timecardEvents.filter((e) => e.payPeriodId === periodId && e.staffId === staffId)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map((e) => ({ ...e }));
+  }
+
+  /** T108/T109: append one attributed entry to a timecard's history. */
+  private recordTimecardEvent(
+    b: LocalBucket,
+    approval: HrTimecardApproval,
+    event: HrTimecardEvent["event"],
+    at: string,
+  ) {
+    b.timecardEvents.push({
+      id: newId(),
+      approvalId: approval.id,
+      payPeriodId: approval.payPeriodId,
+      staffId: approval.staffId,
+      actorId: this.userId,
+      event,
+      note: event === "submitted" ? null : approval.note,
+      createdAt: at,
+    });
   }
 
   async submitTimecard(periodId: string): Promise<HrTimecardApproval> {
@@ -5688,25 +5782,27 @@ class LocalHrStore implements HrStore {
         (a) => a.payPeriodId === periodId && a.staffId === this.userId,
       );
       if (approval?.status === "approved") {
-        throw new Error("This timecard is approved. Ask a reviewer to return it first.");
+        throw new Error("This timecard is already approved.");
       }
+      const at = nowIso();
       if (approval) {
         approval.status = "submitted";
-        approval.submittedAt = nowIso();
-        return approval;
+        approval.submittedAt = at;
+      } else {
+        approval = {
+          id: newId(),
+          payPeriodId: periodId,
+          staffId: this.userId,
+          status: "submitted",
+          submittedAt: at,
+          decidedBy: null,
+          decidedAt: null,
+          note: null,
+        };
+        b.approvals.push(approval);
       }
-      approval = {
-        id: newId(),
-        payPeriodId: periodId,
-        staffId: this.userId,
-        status: "submitted",
-        submittedAt: nowIso(),
-        decidedBy: null,
-        decidedAt: null,
-        note: null,
-      };
-      b.approvals.push(approval);
-      return approval;
+      this.recordTimecardEvent(b, approval, "submitted", at);
+      return { ...approval };
     });
   }
 
@@ -5723,10 +5819,12 @@ class LocalHrStore implements HrStore {
       );
       const period = b.periods.find((p) => p.id === periodId);
       if (period?.status === "exported") throw new Error(PERIOD_EXPORTED);
-      if (approval?.status === "approved" && status === "changes_requested") {
-        if (period?.status === "locked") throw new Error(PERIOD_LOCKED);
-        if (!note?.trim()) throw new Error("Say why this approved timecard is being returned.");
-      }
+      // T111: an approved timecard is settled — no second approval (which
+      // would overwrite who approved it, when, and why) and no request for
+      // changes. Reopening is a separate, recorded flow.
+      if (approval?.status === "approved") throw new Error(TIMECARD_ALREADY_APPROVED);
+      const at = nowIso();
+      const trimmed = note?.trim() ? note.trim() : null;
       if (!approval) {
         approval = {
           id: newId(),
@@ -5735,17 +5833,18 @@ class LocalHrStore implements HrStore {
           status,
           submittedAt: null,
           decidedBy: this.userId,
-          decidedAt: nowIso(),
-          note: note?.trim() ? note.trim() : null,
+          decidedAt: at,
+          note: trimmed,
         };
         b.approvals.push(approval);
-        return approval;
+      } else {
+        approval.status = status;
+        approval.decidedBy = this.userId;
+        approval.decidedAt = at;
+        approval.note = trimmed;
       }
-      approval.status = status;
-      approval.decidedBy = this.userId;
-      approval.decidedAt = nowIso();
-      approval.note = note?.trim() ? note.trim() : null;
-      return approval;
+      this.recordTimecardEvent(b, approval, status, at);
+      return { ...approval };
     });
   }
 
@@ -6388,6 +6487,7 @@ class LocalHrStore implements HrStore {
       for (const bucket of Object.values(buckets)) {
         if (!Array.isArray(bucket.timeOff)) bucket.timeOff = [];
         if (!Array.isArray(bucket.timeOffEvents)) bucket.timeOffEvents = [];
+        if (!Array.isArray(bucket.timecardEvents)) bucket.timecardEvents = [];
         bucket.timeOff = bucket.timeOff.map((r) => this.normalizeLocalTimeOff(r));
       }
       if (buckets[this.userId]) {

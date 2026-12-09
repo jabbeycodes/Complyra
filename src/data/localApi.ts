@@ -147,6 +147,7 @@ import {
   type PermissionKey,
   type PermissionMap,
 } from "./permissions";
+import { activityLogScope, filterActivityRows } from "./activityAccess";
 import {
   sortLifeEvents,
   toLifeEventView,
@@ -3755,11 +3756,13 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
   const packets = canViewPeople
     ? store.db.packets.filter((row) => row.agencyId === session.agencyId && personIds.has(row.individualId))
     : [];
-  const audit = canReadAudit
-    ? store.db.audit.filter((row) => row.agencyId === session.agencyId)
-    : store.db.audit.filter(
-        (row) => row.agencyId === session.agencyId && row.actorId === session.userId,
-      );
+  // T110: activity.read opens the workforce slice (shared rule with the
+  // hosted policy — see activityAccess.ts); everyone else keeps their own.
+  const audit = filterActivityRows(
+    store.db.audit.filter((row) => row.agencyId === session.agencyId),
+    activityLogScope(session, canReadAudit),
+    session.userId,
+  );
   const managerBySite = Object.fromEntries(
     memberships
       .filter((m) => m.role === "manager" && m.siteId)

@@ -66,7 +66,7 @@ select lives_ok($$update hr_timecard_approvals set status='approved' where id='e
 select is((select decided_by from hr_timecard_approvals where id='e5100000-0000-0000-0000-000000000011'), 'd5100000-0000-0000-0000-000000000003'::uuid, 'The server records who decided');
 select throws_ok($$update hr_punches set note='x' where id='e5100000-0000-0000-0000-000000000021'$$, 'P0001', null, 'Approved time cannot be edited');
 select throws_ok($$update hr_punch_corrections set status='approved' where id='e5100000-0000-0000-0000-000000000033'$$, 'P0001', null, 'nor changed through a correction');
-select throws_ok($$update hr_timecard_approvals set status='changes_requested' where id='e5100000-0000-0000-0000-000000000011'$$, 'P0001', null, 'Returning an approved card needs a reason');
+select throws_ok($$update hr_timecard_approvals set status='changes_requested' where id='e5100000-0000-0000-0000-000000000011'$$, 'P0001', null, 'An approved card is settled: it cannot be returned for changes (T111)');
 reset role;
 
 -- The employee.
