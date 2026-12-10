@@ -7,7 +7,8 @@ import { DEMO_ADMIN_USERNAME, DEMO_AGENCY_CODE } from "../data/seed";
 import { DEMO_PASSWORD } from "../data/types";
 import type { CreateAgencyResult } from "../data/types";
 import { normalizeAgencyCode } from "../data/agencyCode";
-import loginPanelPhoto from "../assets/login-panel.webp";
+import loginPanelTall from "../assets/login-panel-tall.webp";
+import loginPanelWide from "../assets/login-panel-wide.webp";
 
 export default function LoginScreen({
   onSetup,
@@ -51,7 +52,10 @@ export default function LoginScreen({
             <ComplyRerWordmark size={36} />
           </div>
           <div className="login-panel-photo" aria-hidden="true">
-            <img src={loginPanelPhoto} alt="" />
+            <picture>
+              <source media="(min-width: 900px)" srcSet={loginPanelTall} width={960} height={2880} />
+              <img src={loginPanelWide} alt="" width={2160} height={1080} />
+            </picture>
           </div>
           <div className="login-panel-copy">
             <p className="login-panel-lede">
