@@ -16,6 +16,8 @@ import {
   type LatenessLedger,
   type LatenessWriteup,
 } from "../../data/lateness";
+import HowScoredLink from "../scoresGuide/HowScoredLink";
+import type { GuideSectionId } from "../scoresGuide/scoresGuide";
 import "./employeeHub.css";
 import "./points.css";
 
@@ -150,12 +152,15 @@ export function PointsPanel({
   session,
   staffNames,
   initialLedger,
+  onHowScored,
 }: {
   api: PointsApi;
   session: SessionUser;
   staffNames?: ReadonlyMap<string, string>;
   /** Test seed. */
   initialLedger?: LatenessLedger;
+  /** Shells that host the scores guide themselves (the phone's My Hub). */
+  onHowScored?: (section: GuideSectionId | undefined) => void;
 }) {
   const [ledger, setLedger] = useState<LatenessLedger | null>(initialLedger ?? null);
   const [error, setError] = useState("");
@@ -375,6 +380,7 @@ export function PointsPanel({
               ? "A write-up is due. A manager will review it with you."
               : `A write-up is due at −${ledger.writeupThreshold}.`}
           </p>
+          <HowScoredLink section="points" onOpen={onHowScored} />
           {mine.length === 0 ? (
             <p className="hub-sub">No late items.</p>
           ) : (

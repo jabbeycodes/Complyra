@@ -6,6 +6,7 @@ import {
   FileText,
   FolderCheck,
   FolderOpen,
+  Gauge,
   Monitor,
   ShieldCheck,
   Star,
@@ -24,11 +25,15 @@ import MobileTimeClock from "./MobileTimeClock";
 import MobileTimeOff from "./MobileTimeOff";
 import MobileBinder from "./MobileBinder";
 import { PointsPanel } from "../employeeHub/PointsPanel";
+import HowScoredLink from "../scoresGuide/HowScoredLink";
+import { ScoresGuideView } from "../scoresGuide/ScoresGuidePage";
+import { GUIDE_ANCHORS, type GuideSectionId } from "../scoresGuide/scoresGuide";
+import { useGuideFacts } from "../scoresGuide/useGuideFacts";
 import MobilePerformance from "./MobilePerformance";
 import MobileDocuments from "./MobileDocuments";
 import type { ComplyraApi } from "../../data/localApi";
 
-export type HubSection = "home" | "compliance" | "timeclock" | "timeoff" | "binder" | "points" | "performance" | "documents";
+export type HubSection = "home" | "compliance" | "timeclock" | "timeoff" | "binder" | "points" | "performance" | "documents" | "scores";
 
 /**
  * Mobile Employee Hub — the employee's self-service hub on the phone:
@@ -82,6 +87,24 @@ export default function MobileHub({
   const phoneClockCheck = useCallback(() => api.phoneClockAllowed(), [api]);
   const [section, setSection] = useState<HubSection>(startSection ?? "home");
   const isAuditor = session.roleKey === "auditor";
+  /** Scores guide: which section to land on, and where Back returns. */
+  const [guide, setGuide] = useState<{ anchor: string | null; from: HubSection }>({ anchor: null, from: "home" });
+  const guideFacts = useGuideFacts(session);
+  const openGuide = (from: HubSection) => (target: GuideSectionId | undefined) => {
+    setGuide({ anchor: target ? GUIDE_ANCHORS[target] : null, from });
+    setSection("scores");
+  };
+
+  if (section === "scores") {
+    return (
+      <ScoresGuideView
+        facts={guideFacts}
+        initialAnchor={guide.anchor}
+        onBack={() => setSection(guide.from)}
+        backLabel={guide.from === "home" ? "My Hub" : "Back"}
+      />
+    );
+  }
 
   if (section === "timeclock") {
     return (
@@ -118,7 +141,7 @@ export default function MobileHub({
         <button type="button" className="msh-text-button" onClick={() => setSection("home")}>
           ‹ My Hub
         </button>
-        <PointsPanel api={api} session={session} />
+        <PointsPanel api={api} session={session} onHowScored={openGuide("points")} />
       </div>
     );
   }
@@ -146,6 +169,7 @@ export default function MobileHub({
         session={session}
         onBack={() => setSection("home")}
         onOpenFullHub={onOpenFullHub}
+        onHowScored={openGuide("compliance")}
       />
     );
   }
@@ -201,6 +225,12 @@ export default function MobileHub({
       icon: FolderOpen,
       label: "Documents",
       hint: "Handbooks and policies — acknowledge what is assigned",
+    },
+    {
+      id: "scores",
+      icon: Gauge,
+      label: "Scores & what they mean",
+      hint: "What each score counts and what 100% takes",
     },
   ];
 
@@ -261,7 +291,7 @@ export default function MobileHub({
               key={row.id}
               type="button"
               className="msh-row"
-              onClick={() => setSection(row.id)}
+              onClick={() => (row.id === "scores" ? openGuide("home")(undefined) : setSection(row.id))}
             >
               <span className="msh-tile-icon" aria-hidden="true">
                 <Icon size={22} />
@@ -328,10 +358,12 @@ function ComplianceDetail({
   session,
   onBack,
   onOpenFullHub,
+  onHowScored,
 }: {
   session: SessionUser;
   onBack: () => void;
   onOpenFullHub: () => void;
+  onHowScored: (section: GuideSectionId | undefined) => void;
 }) {
   const state = usePersonalCompliance(session);
   const { loading, error, items, summary } = state;
@@ -341,6 +373,7 @@ function ComplianceDetail({
         ‹ My Hub
       </button>
       <h3 className="msh-pass-title">My compliance</h3>
+      <HowScoredLink section="readiness" onOpen={onHowScored} />
       {error && (
         <p className="msh-alert" role="alert">
           {error}

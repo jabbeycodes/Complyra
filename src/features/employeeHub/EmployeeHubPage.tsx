@@ -44,6 +44,7 @@ import {
   X,
 } from "lucide-react";
 import { Empty, PageHeading } from "../../components";
+import HowScoredLink from "../scoresGuide/HowScoredLink";
 import { AppSelect } from "../../components/AppSelect";
 import { PersonFilter } from "../../components/PersonFilter";
 import { frequentPeople } from "../../components/personFilterMatch";
@@ -794,7 +795,11 @@ export function EmployeeHubShell({
           eyebrow="HR"
           title="Employee Hub"
           description="Schedules, time clock, timecards, compliance, and HR documents — one place."
-        />
+        >
+          {/* Scores guide entry point (2026-12-10): header level only —
+              the tab bodies are untouched. */}
+          <HowScoredLink label="Scores & what they mean" className="hub-scores-guide-link" />
+        </PageHeading>
       </div>
       <MyEmployeeOnboarding key={session.userId} agencyId={session.agencyId} onOpenBinder={() => {
         setBinderFocusId(null);

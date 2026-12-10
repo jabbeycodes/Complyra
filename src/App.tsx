@@ -153,6 +153,7 @@ import StaffCompliancePage from "./features/training/StaffCompliancePage";
 import DelegationsPage from "./features/delegations/DelegationsPage";
 const QaAuditsPage = lazy(() => import("./features/qa/QaAuditsPage"));
 const RoleDashboardPage = lazy(() => import("./features/dashboards/RoleDashboardPage"));
+const ScoresGuidePage = lazy(() => import("./features/scoresGuide/ScoresGuidePage"));
 // LIFEPATH-P4-IMPORT (certificates)
 import { Award } from "lucide-react";
 import { ActivityLog } from "./features/ActivityLog";
@@ -2860,6 +2861,9 @@ function WorkspaceApp() {
                   demoMode={demoMode}
                   onRestartTour={() => setTourOpen(true)}
                 />
+              )}
+              {page === "Scores guide" && session && (
+                <ScoresGuidePage session={session} onBack={() => navigate("Employee Hub")} />
               )}
             </>
           )}

@@ -91,6 +91,7 @@ import {
 import "./siteDetail.css";
 import { useScoreSet } from "../scores/useScoreSet";
 import { ScoreCardRow } from "../scores/ScoreCards";
+import HowScoredLink from "../scoresGuide/HowScoredLink";
 
 interface SiteDetailPageProps {
   siteId: string;
@@ -663,6 +664,7 @@ export default function SiteDetailPage({
               {sitePopulation.basis && (
                 <p className="stack-help">{sitePopulation.basis}</p>
               )}
+              <HowScoredLink section="house" />
             </div>
             <div className="site-hero-stat">
               <strong>{siteIndividuals.length}</strong>
@@ -925,6 +927,7 @@ export default function SiteDetailPage({
             {latestQaPct != null && (
               <div className="panel qa-review-badge">
                 <h2>QA Review score</h2>
+                <HowScoredLink section="qa-audit" />
                 <div className="site-kpi-grid">
                   <div>
                     <strong>{latestQaPct}%</strong>

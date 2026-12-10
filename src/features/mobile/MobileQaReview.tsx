@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import HowScoredLink from "../scoresGuide/HowScoredLink";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import { can } from "../../data/status";
@@ -253,6 +254,7 @@ function AuditDetail({
             : ""}
         </p>
       )}
+      {score && <HowScoredLink section="qa-audit" />}
       {error && (
         <p className="msh-alert" role="alert">
           {error}

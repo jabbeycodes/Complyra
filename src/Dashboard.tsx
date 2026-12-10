@@ -1,4 +1,5 @@
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
+import HowScoredLink from "./features/scoresGuide/HowScoredLink";
 import { useData } from "./data/DataProvider";
 import { hasPermission } from "./data/permissions";
 import { poolLoadState, requirementPopulation } from "./features/overview/requirementPopulation";
@@ -517,6 +518,9 @@ export default function Dashboard({
             <div className="agency-hero-bar" aria-hidden="true">
               <span style={{ width: `${agency.assessed ? agency.score : 0}%` }} />
             </div>
+            <p className="agency-hero-help">
+              <HowScoredLink section="house" />
+            </p>
             <CollapsiblePanel className="site-score-block" id="site-compliance-grid">
                 <div className="panel-heading site-score-heading">
                   <div>

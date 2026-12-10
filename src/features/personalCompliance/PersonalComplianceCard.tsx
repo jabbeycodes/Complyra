@@ -19,6 +19,7 @@
 import { ArrowRight, ShieldCheck } from "lucide-react";
 import { useData } from "../../data/DataProvider";
 import ReadinessDonut from "./ReadinessDonut";
+import HowScoredLink from "../scoresGuide/HowScoredLink";
 import { ReadinessVerdictBlock } from "../readiness/ReadinessVerdict";
 import {
   HOUSE_DONUT_ROLES,
@@ -55,9 +56,12 @@ export function PersonalComplianceCardView({
             what you need to complete and what is coming up.
           </p>
         </div>
-        <button type="button" className="text-button" onClick={onView}>
-          View my compliance <ArrowRight size={14} />
-        </button>
+        <span className="personal-compliance-actions">
+          <HowScoredLink section="readiness" />
+          <button type="button" className="text-button" onClick={onView}>
+            View my compliance <ArrowRight size={14} />
+          </button>
+        </span>
       </div>
       {state.readiness && !error && (
         <div className="readiness-self" aria-label="My readiness">
@@ -173,9 +177,12 @@ export function PersonalComplianceStripView({
           </span>
         )}
       </div>
-      <button type="button" className="text-button" onClick={onView}>
-        View my compliance <ArrowRight size={14} />
-      </button>
+      <span className="personal-compliance-actions">
+        <HowScoredLink section="readiness" />
+        <button type="button" className="text-button" onClick={onView}>
+          View my compliance <ArrowRight size={14} />
+        </button>
+      </span>
     </section>
   );
 }
