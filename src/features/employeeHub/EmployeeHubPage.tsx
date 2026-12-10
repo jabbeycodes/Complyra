@@ -178,6 +178,11 @@ import {
   StaffingPatternRow,
 } from "./StaffingBoard";
 import { BinderTab } from "../newHireBinder/BinderPanel";
+import ReadinessDonut from "../personalCompliance/ReadinessDonut";
+import {
+  personalComplianceSegments,
+  summarizePersonalCompliance,
+} from "../personalCompliance/personalCompliance";
 import {
   useOwnReadiness,
   useReadinessRevision,
@@ -2146,6 +2151,11 @@ export function MyComplianceTab({
   const attention = items.filter(
     (i) => i.status === "missing_or_expired" || i.status === "due_soon",
   );
+  // The same roll-up of the same loaded requirements that the Dashboard's
+  // My compliance card and the phone band draw their donut from — no
+  // second scoring path, no extra fetch.
+  const summary = summarizePersonalCompliance(items);
+  const showDonut = !loading && !!evidence && items.length > 0;
 
   return (
     <section className="hub-card" aria-label="My compliance">
@@ -2155,38 +2165,52 @@ export function MyComplianceTab({
         within {DUE_SOON_DAYS} days are flagged.
       </p>
       {error && <div className="hub-error" role="alert">{error}</div>}
-      {!loading && evidence && (
-        <div className="readiness-self" aria-label="My readiness">
-          <span className="readiness-self-label">Ready to work:</span>{" "}
-          <ReadinessVerdictBlock readiness={evidence} />
-        </div>
-      )}
-      {loading || !evidence ? (
-        error ? null : <p>Loading…</p>
-      ) : items.length === 0 ? (
-        <Empty title="No requirements assigned" text="No readiness requirements are assigned to your role. Your readiness verdict above also reads your New Hire Binder." mark="quiet" />
-      ) : (
-        <>
-          {attention.length > 0 && (
-            <p><strong>{attention.length}</strong> item{attention.length === 1 ? "" : "s"} need{attention.length === 1 ? "s" : ""} your attention.</p>
+      <div className={`hub-compliance-layout${showDonut ? " has-donut" : ""}`}>
+        {!loading && evidence && (
+          <div className="readiness-self hub-compliance-verdict" aria-label="My readiness">
+            <span className="readiness-self-label">Ready to work:</span>{" "}
+            <ReadinessVerdictBlock readiness={evidence} />
+          </div>
+        )}
+        {showDonut && (
+          <div className="hub-compliance-donut">
+            <ReadinessDonut
+              segments={personalComplianceSegments(summary)}
+              total={summary.total}
+              label="Ready to work requirements"
+              center={{ value: `${summary.percentCurrent}%`, label: "current" }}
+            />
+          </div>
+        )}
+        <div className="hub-compliance-body">
+          {loading || !evidence ? (
+            error ? null : <p>Loading…</p>
+          ) : items.length === 0 ? (
+            <Empty title="No requirements assigned" text="No readiness requirements are assigned to your role. Your readiness verdict above also reads your New Hire Binder." mark="quiet" />
+          ) : (
+            <>
+              {attention.length > 0 && (
+                <p><strong>{attention.length}</strong> item{attention.length === 1 ? "" : "s"} need{attention.length === 1 ? "s" : ""} your attention.</p>
+              )}
+              <ul className="hub-list">
+                {items.map((item) => (
+                  <li className="hub-list-item" key={item.requirement.id}>
+                    <div className="hub-item-main">
+                      <span className="hub-item-title">{item.requirement.label}</span>
+                      <span className="hub-item-sub">
+                        {item.requirement.kind}
+                        {item.evidenceNote ? ` · ${item.evidenceNote}` : ""}
+                        {item.dueOn ? ` · due ${fmtDate(item.dueOn)}` : ""}
+                      </span>
+                    </div>
+                    <span className={statusClass(item.status)}>{item.status.replace(/_/g, " ")}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
-          <ul className="hub-list">
-            {items.map((item) => (
-              <li className="hub-list-item" key={item.requirement.id}>
-                <div className="hub-item-main">
-                  <span className="hub-item-title">{item.requirement.label}</span>
-                  <span className="hub-item-sub">
-                    {item.requirement.kind}
-                    {item.evidenceNote ? ` · ${item.evidenceNote}` : ""}
-                    {item.dueOn ? ` · due ${fmtDate(item.dueOn)}` : ""}
-                  </span>
-                </div>
-                <span className={statusClass(item.status)}>{item.status.replace(/_/g, " ")}</span>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+        </div>
+      </div>
     </section>
   );
 }
