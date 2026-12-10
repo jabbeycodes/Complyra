@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(27);
+select plan(28);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 -- T154 / F-ISP-9 (20261209180000_isp_configuration_task_activity.sql): the ISP
@@ -91,11 +91,15 @@ select is((select metadata->>'task_id' from audit_events where action='isp.progr
   (select v#>>'{}' from t154 where k='brush'), '…naming the removed task''s id');
 select is((select detail from audit_events where action='isp.program_task_edited'
            and target_id=(select (v#>>'{}')::uuid from t154 where k='draft')),
-  'Admin One edited the task "Take evening walk (20 min)" in the draft ISP program "ISP data — pcsp-2026.pdf" for Person A.',
+  'Admin One edited the task "Take evening walk (20 min)" (previously "Take evening walk") in the draft ISP program "ISP data — pcsp-2026.pdf" for Person A.',
   'The edit is logged with the card editor''s sentence');
 select is((select metadata->>'title_before' || ' | ' || (metadata->'changed')::text from audit_events where action='isp.program_task_edited'
            and target_id=(select (v#>>'{}')::uuid from t154 where k='draft')),
   'Take evening walk | ["title"]', '…with the title before and the changed fields');
+select is((select count(*)::int from audit_events where action='isp.program_task_edited'
+           and target_id=(select (v#>>'{}')::uuid from t154 where k='draft')
+           and detail ilike '%Take evening walk"%'),
+  1, 'An Activity search for the OLD task name finds the configuration edit (#443 nit)');
 select is((select count(*)::int from audit_events where action='isp.program_task_added'
            and target_id=(select (v#>>'{}')::uuid from t154 where k='draft')
            and detail = 'Admin One added the task "Water the plants" to the draft ISP program "ISP data — pcsp-2026.pdf" for Person A.'),

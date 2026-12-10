@@ -118,7 +118,7 @@ test("T154: a configuration save that removes, edits and adds logs one entry per
   assert.equal(byAction("isp.program_task_removed").detail,
     `${session.fullName} removed the task "Brush teeth" from the draft ISP program "${program.name}" for ${who}.`);
   assert.equal(byAction("isp.program_task_edited").detail,
-    `${session.fullName} edited the task "Take evening walk (20 min)" in the draft ISP program "${program.name}" for ${who}.`);
+    `${session.fullName} edited the task "Take evening walk (20 min)" (previously "Take evening walk") in the draft ISP program "${program.name}" for ${who}.`);
   assert.equal(byAction("isp.program_task_added").detail,
     `${session.fullName} added the task "Water the plants" to the draft ISP program "${program.name}" for ${who}.`);
   assert.ok(s.db.audit.slice(0, s.db.audit.length - mark).some((e) => e.action === "isp.configuration_edited"),

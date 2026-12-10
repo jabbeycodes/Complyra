@@ -289,6 +289,12 @@ import {
 } from "./permissions";
 import { activityLogScope, filterActivityRows, isPersonGrantableKey } from "./activityAccess";
 import {
+  ACTIVITY_LATEST_LIMIT,
+  ACTIVITY_SEARCH_LIMIT,
+  activitySearchTerms,
+  type ActivityQuery,
+} from "./activityQuery";
+import {
   canEditShiftNoteRow,
   displayStaffTitle,
   ispProgramVisibleToStaff,
@@ -3351,36 +3357,60 @@ export class HostedApi implements ComplyraApi {
   }
 
   async searchActivity(session: SessionUser, text: string): Promise<Activity[]> {
-    const needle = text.trim().slice(0, 100);
-    if (needle.length < 2) return [];
+    if (text.trim().length < 2) return [];
+    return this.listActivity(session, { text, limit: ACTIVITY_SEARCH_LIMIT });
+  }
+
+  async listActivity(session: SessionUser, query: ActivityQuery = {}): Promise<Activity[]> {
     // The same reader rule as the workspace's activity list; the
     // audit_events policies return only rows the caller may read.
-    const scope = activityLogScope(
+    const scope = this.activityScope(session);
+    if (scope === "own") return [];
+    const terms = activitySearchTerms(query.text ?? "");
+    if (query.text !== undefined && terms.length === 0) return [];
+    const { data, error } = await this.activityRows(session.agencyId, query, terms);
+    throwIf(error, query.text ? "Could not search the Activity log." : "Could not load the Activity log.");
+    return this.readableActivity(data ?? [], scope, session);
+  }
+
+  /**
+   * ACTIVITY-LOG CORRECTNESS: the one audit_events reader — the workspace's
+   * latest list, the page's refresh, the word search (T147: every word must
+   * appear in the action or the detail; one AND-ed or() filter per word) and a
+   * target's entries (T149: a person's permission changes).
+   */
+  private activityRows(agencyId: string, query: ActivityQuery, terms: readonly string[]) {
+    let rows = this.client.from("audit_events").select("*").eq("agency_id", agencyId);
+    if (query.actions) rows = rows.in("action", [...query.actions]);
+    if (query.targetType !== undefined) rows = rows.eq("target_type", query.targetType);
+    if (query.targetId !== undefined) rows = rows.eq("target_id", query.targetId);
+    // Terms are letter/digit runs only (activitySearchTerms), so they can
+    // carry neither filter syntax nor LIKE wildcards.
+    for (const term of terms) rows = rows.or(`action.ilike.%${term}%,detail.ilike.%${term}%`);
+    return rows.order("created_at", { ascending: false }).limit(query.limit ?? ACTIVITY_LATEST_LIMIT);
+  }
+
+  private activityScope(session: SessionUser) {
+    // T110: activity.read holders (HR by default) read the workforce slice;
+    // the audit_events policies return only those rows to them, and the
+    // shared filter keeps the client to the same rule.
+    return activityLogScope(
       session,
       hasPermission(session, "audit.read") || hasPermission(session, "individuals.view"),
     );
+  }
+
+  private readableActivity(
+    rows: readonly Record<string, unknown>[],
+    scope: ReturnType<typeof activityLogScope>,
+    session: SessionUser,
+  ): Activity[] {
     if (scope === "own") return [];
-    const pattern = `%${needle.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-    const query = (column: "action" | "detail") =>
-      this.client
-        .from("audit_events")
-        .select("*")
-        .eq("agency_id", session.agencyId)
-        .ilike(column, pattern)
-        .order("created_at", { ascending: false })
-        .limit(100);
-    const [byAction, byDetail] = await Promise.all([query("action"), query("detail")]);
-    throwIf(byAction.error, "Could not search the Activity log.");
-    throwIf(byDetail.error, "Could not search the Activity log.");
-    const rows = new Map<string, Record<string, unknown>>();
-    for (const row of [...(byAction.data ?? []), ...(byDetail.data ?? [])]) {
-      rows.set(String((row as Record<string, unknown>).id), row as Record<string, unknown>);
-    }
-    const merged = [...rows.values()]
-      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
-      .slice(0, 100)
-      .map((event) => ({ ...event, action: String(event.action) }));
-    return filterActivityRows(merged, scope, session.userId).map(hostedActivity);
+    return filterActivityRows(
+      rows.map((event) => ({ ...event, action: String(event.action) })),
+      scope,
+      session.userId,
+    ).map(hostedActivity);
   }
 
   async loadWorkspace(session: SessionUser): Promise<WorkspaceView> {
@@ -3428,12 +3458,7 @@ export class HostedApi implements ComplyraApi {
       this.client.from("requirement_definitions").select("*").eq("agency_id", agencyId),
       this.client.from("acknowledgment_packets").select("*").eq("agency_id", agencyId),
       this.client.from("acknowledgment_rows").select("*").eq("agency_id", agencyId),
-      this.client
-        .from("audit_events")
-        .select("*")
-        .eq("agency_id", agencyId)
-        .order("created_at", { ascending: false })
-        .limit(40),
+      this.activityRows(agencyId, {}, []),
       this.client.from("agency_roles").select("*").eq("agency_id", agencyId),
       this.client.rpc("agency_scorecard", { p_agency_id: agencyId }),
       this.client.from("individual_profiles").select("*").eq("agency_id", agencyId),
@@ -3499,13 +3524,7 @@ export class HostedApi implements ComplyraApi {
     const appointmentRows = appointmentsRes.error ? [] : (appointmentsRes.data ?? []);
 
     const canViewPeople = hasPermission(session, "individuals.view");
-    // T110: activity.read holders (HR by default) read the workforce slice;
-    // the audit_events policies return only those rows to them, and the
-    // shared filter keeps the client to the same rule.
-    const activityScope = activityLogScope(
-      session,
-      hasPermission(session, "audit.read") || canViewPeople,
-    );
+    const activityScope = this.activityScope(session);
     const sites = (sitesRes.data ?? []).map(mapSite);
     const programs = programsRes.data ?? [];
     const individuals = canViewPeople
@@ -3822,14 +3841,7 @@ export class HostedApi implements ComplyraApi {
           } satisfies Plan,
         ];
       }),
-      activity: (activityScope === "own"
-        ? []
-        : filterActivityRows(
-            (auditRes.data ?? []).map((event) => ({ ...event, action: String(event.action) })),
-            activityScope,
-            session.userId,
-          )
-      ).map(hostedActivity),
+      activity: this.readableActivity(auditRes.data ?? [], activityScope, session),
       packets: packets.flatMap((packet) => {
         const individual = individualById[packet.individualId];
         const version = versionById[packet.documentVersionId];

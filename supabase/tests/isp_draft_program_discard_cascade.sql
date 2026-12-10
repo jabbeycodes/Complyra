@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(40);
+select plan(42);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 -- T146 / F-ISP-1 + T151 / F-ISP-6 (20261209170000_isp_draft_program_discard_cascade.sql):
@@ -175,6 +175,17 @@ select is((select count(*)::int from audit_events where action='isp.program_task
            and target_id='a9c00000-0000-0000-0000-000000000002'
            and metadata->>'title_before' = 'Morning walk' and metadata->>'title' = 'Morning walk (20 min)'),
   1,'The edit is logged with before and after');
+-- #443 retest nit (20261210090000): the edit names the previous title, so an
+-- Activity search for the OLD name (detail ILIKE) finds it.
+select ok((select detail from audit_events where action='isp.program_task_edited'
+           and target_id='a9c00000-0000-0000-0000-000000000002'
+           and metadata->>'title_before' = 'Morning walk')
+  like '% edited the task "Morning walk (20 min)" (previously "Morning walk") in the draft ISP program %',
+  'The card editor''s edit sentence names the previous title');
+select is((select count(*)::int from audit_events where action='isp.program_task_edited'
+           and target_id='a9c00000-0000-0000-0000-000000000002'
+           and detail ilike '%Morning walk"%' and detail ilike '%previously%'),
+  1,'An Activity search for the OLD task name finds the card edit');
 select is((select id from isp_program_tasks where program_id='a9c00000-0000-0000-0000-000000000002'),
   (select id from t146_tasks where title='Morning walk'),
   'The kept task keeps its id (its recorded scores survive), instead of the old delete-all and re-insert');

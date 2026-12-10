@@ -10043,6 +10043,21 @@ button.qa-row:hover {
 .pipeline-grant .cell-sub {
   display: block;
 }
+.pipeline-grant-history {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.pipeline-grant-history h4 {
+  margin: 0 0 6px;
+  font-size: 0.9375rem;
+}
+.pipeline-grant-history ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+}
 
 /* QA auditor grant (Manage access). */
 .qa-auditor-grant { display: grid; gap: 10px; justify-items: start; }
