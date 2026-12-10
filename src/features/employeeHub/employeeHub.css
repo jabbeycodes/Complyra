@@ -1751,6 +1751,11 @@
   overflow: hidden;
 }
 
+/* Design sample (2026-12-06): the Team Schedule person filter row. */
+.hub-person-filter {
+  margin-bottom: 16px;
+}
+
 /* ===================== Component standard (2026-12-05) =====================
  * One predictable treatment for the hub's existing filters, edit panels and
  * pop-ups. Presentation only: no behaviour, no new controls. Every duration

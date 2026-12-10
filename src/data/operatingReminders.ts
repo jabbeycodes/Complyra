@@ -336,7 +336,13 @@ export interface UnattendedAgencyInput {
   }>;
   aloneTime: AloneTimeWindow[];
   medications: Array<{ id: string; name: string; individualId: string; kind: string; strength: string }>;
-  doseTimes: Array<{ medicationId: string; doseTimes: string[] }>;
+  /** T119: firstDose* = the activated order's first scheduled dose (null = no cutoff). */
+  doseTimes: Array<{
+    medicationId: string;
+    doseTimes: string[];
+    firstDoseDate?: string | null;
+    firstDoseTime?: string | null;
+  }>;
   marks: Array<{ medicationId: string; doseDate: string; doseTime: string; status: string }>;
   /**
    * Hosted and the unattended job treat medication.prn and
@@ -392,14 +398,19 @@ export function noticesForAgency(input: UnattendedAgencyInput): OperatingNotice[
     });
     const doses = input.medications
       .filter((med) => med.kind === "scheduled" && peopleIds.has(med.individualId))
-      .map((med) => ({
-        individualId: med.individualId,
-        individualName: people.find((person) => person.id === med.individualId)?.name ?? "",
-        medicationId: med.id,
-        medName: med.name,
-        strength: med.strength,
-        doseTimes: input.doseTimes.find((row) => row.medicationId === med.id)?.doseTimes ?? [],
-      }))
+      .map((med) => {
+        const schedule = input.doseTimes.find((row) => row.medicationId === med.id);
+        return {
+          individualId: med.individualId,
+          individualName: people.find((person) => person.id === med.individualId)?.name ?? "",
+          medicationId: med.id,
+          medName: med.name,
+          strength: med.strength,
+          doseTimes: schedule?.doseTimes ?? [],
+          firstDoseDate: schedule?.firstDoseDate ?? null,
+          firstDoseTime: schedule?.firstDoseTime ?? null,
+        };
+      })
       .filter((dose) => dose.doseTimes.length > 0);
     const medItems = computeMedDueItems({
       doseDate: clock.doseDate,

@@ -45,6 +45,8 @@ import {
 } from "lucide-react";
 import { Empty, PageHeading } from "../../components";
 import { AppSelect } from "../../components/AppSelect";
+import { PersonFilter } from "../../components/PersonFilter";
+import { frequentPeople } from "../../components/personFilterMatch";
 import { ROLE_TEMPLATES } from "../../data/permissions";
 import { STAFF_RECORD_CHECKS } from "../../data/readinessEvidence";
 import {
@@ -3412,6 +3414,9 @@ function TeamScheduleTab({
   const formSiteOptions = formSites ?? sites;
   const [weekOffset, setWeekOffset] = useState(0);
   const [siteFilter, setSiteFilter] = useState("");
+  // Design sample (2026-12-06): filter the week by person — multi-select,
+  // applied live, no Apply step (see components/PersonFilter.tsx).
+  const [staffFilter, setStaffFilter] = useState<string[]>([]);
   const [shifts, setShifts] = useState<HrShift[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -3457,6 +3462,34 @@ function TeamScheduleTab({
   };
 
   useEffect(load, [store, weekStart, days, siteFilter]);
+
+  // The person filter: everyone this viewer can schedule, with their home
+  // as the second line; the most-scheduled people this week are pinned.
+  const filterPeople = useMemo(
+    () =>
+      assignableStaff.map((s) => ({
+        id: s.userId,
+        name: s.fullName,
+        detail: s.siteName ?? (s.siteId ? siteName(sites, s.siteId) : null),
+      })),
+    [assignableStaff, sites],
+  );
+  const frequentStaff = useMemo(
+    () => frequentPeople(shifts.map((s) => ({ personId: s.staffId, at: s.startsAt }))),
+    [shifts],
+  );
+  const shiftsFor = (ids: string[]) => {
+    if (!ids.length) return shifts;
+    const wanted = new Set(ids);
+    return shifts.filter((s) => s.staffId !== null && wanted.has(s.staffId));
+  };
+  const visibleShifts = shiftsFor(staffFilter);
+  const staffResultLabel = (ids: string[]) => {
+    const n = shiftsFor(ids).length;
+    const shiftsText = `${n} shift${n === 1 ? "" : "s"}`;
+    if (!ids.length) return `Show all ${shiftsText}`;
+    return `Show ${shiftsText} for ${ids.length} ${ids.length === 1 ? "person" : "people"}`;
+  };
 
   // Recurring coverage comes from staffing patterns, shown alongside the
   // dated one-off shifts.
@@ -3679,13 +3712,29 @@ function TeamScheduleTab({
           </div>
         </div>
       )}
+      {/* The person filter sits directly above the dated shifts it filters
+          (the recurring strip above is the plan, not filtered). */}
+      <h3 style={{ margin: "20px 0 8px" }}>Shifts this week</h3>
+      <div className="hub-person-filter">
+        <PersonFilter
+          label="Staff"
+          people={filterPeople}
+          frequentIds={frequentStaff}
+          frequentLabel="Most scheduled this week"
+          selected={staffFilter}
+          onChange={setStaffFilter}
+          resultLabel={staffResultLabel}
+        />
+      </div>
       {loading ? (
         <p>Loading shifts…</p>
       ) : shifts.length === 0 ? (
         <Empty title="No shifts this week" text="Add the first shift to get the week scheduled." mark="quiet" />
+      ) : visibleShifts.length === 0 ? (
+        <Empty title="No shifts for the people you picked" text="Nobody you picked works this week. Remove a name or use Clear all." mark="quiet" />
       ) : (
         days.map((stamp) => {
-          const dayShifts = shifts.filter((s) => shiftTouchesDate(s.startsAt, s.endsAt, stamp));
+          const dayShifts = visibleShifts.filter((s) => shiftTouchesDate(s.startsAt, s.endsAt, stamp));
           if (!dayShifts.length) return null;
           return (
             <div className="hub-day-group" key={stamp}>

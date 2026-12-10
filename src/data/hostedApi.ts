@@ -13690,6 +13690,29 @@ export class HostedApi implements ComplyraApi {
     return await import("./medInventory");
   }
 
+  /**
+   * T119: each med's dose times plus its activation first dose. Falls back to
+   * the pre-T119 columns if the hosted migration has not landed yet, so a
+   * code deploy ahead of the migration never drops the unmarked-dose checks.
+   */
+  private async medScheduleRows(
+    agencyId: string,
+    medIds: string[],
+  ): Promise<Array<Record<string, unknown>>> {
+    const withFirst = await this.client
+      .from("med_inventory")
+      .select("medication_id, dose_times, first_dose_date, first_dose_time")
+      .eq("agency_id", agencyId)
+      .in("medication_id", medIds);
+    if (!withFirst.error) return (withFirst.data ?? []) as Array<Record<string, unknown>>;
+    const legacy = await this.client
+      .from("med_inventory")
+      .select("medication_id, dose_times")
+      .eq("agency_id", agencyId)
+      .in("medication_id", medIds);
+    return (legacy.data ?? []) as Array<Record<string, unknown>>;
+  }
+
   private mapMedInventoryRecord(
     row: Record<string, unknown>,
   ): import("./types").MedInventoryRecord {
@@ -13702,6 +13725,8 @@ export class HostedApi implements ComplyraApi {
       doseTimes: Array.isArray(row.dose_times)
         ? (row.dose_times as string[])
         : [],
+      firstDoseDate: (row.first_dose_date as string | null) ?? null,
+      firstDoseTime: (row.first_dose_time as string | null) ?? null,
       reorderAcknowledgedOn: (row.reorder_acknowledged_on as string | null) ?? null,
       updatedAt: (row.updated_at as string | null) ?? new Date().toISOString(),
     };
@@ -14321,17 +14346,19 @@ export class HostedApi implements ComplyraApi {
       const meds = (medRows ?? []) as Array<Record<string, unknown>>;
       const medIds = meds.map((m) => String(m.id));
       const doseByMed = new Map<string, string[]>();
+      // T119: each med's first scheduled dose (activation cutoff).
+      const firstDoseByMed = new Map<string, { firstDoseDate: string | null; firstDoseTime: string | null }>();
       if (medIds.length) {
-        const { data: invRows } = await this.client
-          .from("med_inventory")
-          .select("medication_id, dose_times")
-          .eq("agency_id", session.agencyId)
-          .in("medication_id", medIds);
-        for (const inv of (invRows ?? []) as Array<Record<string, unknown>>) {
+        const invRows = await this.medScheduleRows(session.agencyId, medIds);
+        for (const inv of invRows) {
           doseByMed.set(
             String(inv.medication_id),
             Array.isArray(inv.dose_times) ? (inv.dose_times as string[]) : [],
           );
+          firstDoseByMed.set(String(inv.medication_id), {
+            firstDoseDate: (inv.first_dose_date as string | null) ?? null,
+            firstDoseTime: (inv.first_dose_time as string | null) ?? null,
+          });
         }
       }
       const scheduledDoses: ScheduledDose[] = meds
@@ -14342,6 +14369,7 @@ export class HostedApi implements ComplyraApi {
           medName: String(m.name ?? ""),
           strength: String(m.strength ?? ""),
           doseTimes: doseByMed.get(String(m.id)) ?? [],
+          ...firstDoseByMed.get(String(m.id)),
         }))
         .filter((d) => d.doseTimes.length > 0);
       const { data: markRows } = medIds.length
@@ -14457,17 +14485,19 @@ export class HostedApi implements ComplyraApi {
       const meds = (medRows ?? []) as Array<Record<string, unknown>>;
       const medIds = meds.map((m) => String(m.id));
       const doseByMed = new Map<string, string[]>();
+      // T119: each med's first scheduled dose (activation cutoff).
+      const firstDoseByMed = new Map<string, { firstDoseDate: string | null; firstDoseTime: string | null }>();
       if (medIds.length) {
-        const { data: invRows } = await this.client
-          .from("med_inventory")
-          .select("medication_id, dose_times")
-          .eq("agency_id", session.agencyId)
-          .in("medication_id", medIds);
-        for (const inv of (invRows ?? []) as Array<Record<string, unknown>>) {
+        const invRows = await this.medScheduleRows(session.agencyId, medIds);
+        for (const inv of invRows) {
           doseByMed.set(
             String(inv.medication_id),
             Array.isArray(inv.dose_times) ? (inv.dose_times as string[]) : [],
           );
+          firstDoseByMed.set(String(inv.medication_id), {
+            firstDoseDate: (inv.first_dose_date as string | null) ?? null,
+            firstDoseTime: (inv.first_dose_time as string | null) ?? null,
+          });
         }
       }
       const scheduledDoses: ScheduledDose[] = meds
@@ -14478,6 +14508,7 @@ export class HostedApi implements ComplyraApi {
           medName: String(m.name ?? ""),
           strength: String(m.strength ?? ""),
           doseTimes: doseByMed.get(String(m.id)) ?? [],
+          ...firstDoseByMed.get(String(m.id)),
         }))
         .filter((d) => d.doseTimes.length > 0);
       const { data: markRows } = medIds.length

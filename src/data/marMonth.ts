@@ -12,6 +12,7 @@
  * "Not due" vs "No record" for a dose without a mark uses the agency's own
  * dose window (medication.window_after_minutes), never a hard-coded hour.
  */
+import { doseSlotScheduled, type DoseScheduleStart } from "./doseSchedule";
 import type {
   MedDoseException,
   MedDoseMark,
@@ -175,7 +176,7 @@ function formatDoseTime(hhmm: string): string {
   return `${hour12}:${String(minutes % 60).padStart(2, "0")} ${hour24 < 12 ? "AM" : "PM"}`;
 }
 
-interface MedInfo {
+interface MedInfo extends DoseScheduleStart {
   medicationId: string;
   name: string;
   strength: string;
@@ -232,6 +233,8 @@ function medInfos(input: BuildMarMonthInput): MedInfo[] {
       offMar: false,
       startsOn: order?.startDate?.slice(0, 10) ?? inferredStart(view, input.marks),
       endsOn: order?.discontinuedAt ? order.discontinuedAt.slice(0, 10) : null,
+      firstDoseDate: view.firstDoseDate ?? null,
+      firstDoseTime: view.firstDoseTime ?? null,
     });
   }
   // Records for a med no longer on the MAR (discontinued) still belong on
@@ -366,6 +369,7 @@ export function buildMarMonth(input: BuildMarMonthInput): MarMonth {
       for (const doseTime of med.doseTimes) {
         if (pending.length === 0) break;
         if (markByKey.has(`${med.medicationId}|${date}|${doseTime}`)) continue;
+        if (!doseSlotScheduled(med, date, doseTime)) continue;
         exceptionFill.set(`${date}|${doseTime}`, pending.shift()!);
       }
     }
@@ -409,6 +413,10 @@ export function buildMarMonth(input: BuildMarMonthInput): MarMonth {
           };
         }
         if (!onOrder(date)) return blankCell(date, "not_ordered", "Not on order this day");
+        // T119: a slot before the activated order's first dose was never owed.
+        if (!doseSlotScheduled(med, date, doseTime)) {
+          return blankCell(date, "not_ordered", `Before the first scheduled dose · ${timeText}`);
+        }
         const future =
           date > input.todayIso ||
           (date === input.todayIso &&
