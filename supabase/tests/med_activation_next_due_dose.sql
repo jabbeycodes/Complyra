@@ -61,32 +61,20 @@ insert into med_inventory(agency_id,individual_id,medication_id,dose_times) valu
  ('a1190000-0000-0000-0000-000000000001','e1190000-0000-0000-0000-000000000001','f1190000-0000-0000-0000-000000000103','{}'),
  ('a1190000-0000-0000-0000-000000000001','e1190000-0000-0000-0000-000000000001','f1190000-0000-0000-0000-000000000104',ARRAY['09:00']);
 
--- ── Activation stamps the first dose (as the activating nurse) ──
+-- ── Activation as the nurse (the stamp runs inside the flip) ──
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d1190000-0000-0000-0000-000000000001"}',true);
 select lives_ok($$update medication_orders set status='active', medication_id='f1190000-0000-0000-0000-000000000101', activated_by='d1190000-0000-0000-0000-000000000001', activated_by_name='Nurse One', activated_at=now() where id='f1190000-0000-0000-0000-000000000001'$$,
   'A scheduled order activates');
-select is((select row(first_dose_date, first_dose_time)::text from med_inventory where medication_id='f1190000-0000-0000-0000-000000000101'),
-  (select row(first_date, first_time)::text from private.med_first_due_dose(ARRAY['08:00','20:00'], (now() at time zone 'America/Chicago')::date, now())),
-  'Activation stamps the next due dose from the database clock');
-select ok((select (first_dose_date, split_part(first_dose_time,':',1)::int * 60 + split_part(first_dose_time,':',2)::int)
-             >= ((now() at time zone 'America/Chicago')::date,
-                 extract(hour from now() at time zone 'America/Chicago')::int * 60 + extract(minute from now() at time zone 'America/Chicago')::int)
-           from med_inventory where medication_id='f1190000-0000-0000-0000-000000000101'),
-  'The first scheduled dose is never earlier than the activation minute (no back-filled, instantly overdue dose)');
 select lives_ok($$update medication_orders set status='active', medication_id='f1190000-0000-0000-0000-000000000102', activated_by='d1190000-0000-0000-0000-000000000001', activated_by_name='Nurse One', activated_at=now() where id='f1190000-0000-0000-0000-000000000002'$$,
   'A future-start order activates');
-select is((select row(first_dose_date, first_dose_time)::text from med_inventory where medication_id='f1190000-0000-0000-0000-000000000102'),
-  row((now() at time zone 'America/Chicago')::date + 3, '08:00'::text)::text,
-  'A future-start order''s first dose is the start date''s first time');
 select lives_ok($$update medication_orders set status='active', medication_id='f1190000-0000-0000-0000-000000000103', activated_by='d1190000-0000-0000-0000-000000000001', activated_by_name='Nurse One', activated_at=now() where id='f1190000-0000-0000-0000-000000000003'$$,
   'A PRN order activates');
-select ok((select first_dose_date is null and first_dose_time is null from med_inventory where medication_id='f1190000-0000-0000-0000-000000000103'),
-  'A PRN order has no first scheduled dose (nothing is scheduled to back-fill)');
-select ok((select first_dose_date is null and first_dose_time is null from med_inventory where medication_id='f1190000-0000-0000-0000-000000000104'),
-  'A medication not activated through an order keeps no cutoff (existing schedules unchanged)');
 
--- ── Only activation may set or move the first dose ──
+-- ── Only activation may set or move the first dose: the guard fires for
+-- every writer, even one that bypasses RLS ──
+reset role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 select throws_ok($$update med_inventory set first_dose_date = first_dose_date + 30 where medication_id='f1190000-0000-0000-0000-000000000101'$$,
   '23514', null, 'A direct write cannot move the first dose (it would hide doses from the overdue checks)');
 select throws_ok($$insert into med_inventory(agency_id,individual_id,medication_id,dose_times,first_dose_date,first_dose_time)
@@ -94,7 +82,24 @@ select throws_ok($$insert into med_inventory(agency_id,individual_id,medication_
   on conflict (agency_id, medication_id) do update set first_dose_date = excluded.first_dose_date, first_dose_time = excluded.first_dose_time$$,
   '23514', null, 'A first dose cannot be invented outside activation');
 select lives_ok($$update med_inventory set dose_times = ARRAY['08:00','14:00','20:00'] where medication_id='f1190000-0000-0000-0000-000000000101'$$,
-  'A later MAR schedule edit still works and leaves the first dose alone');
+  'A later MAR schedule edit still works');
+
+-- ── What the activation stamped ──
+select is((select row(first_dose_date, first_dose_time)::text from med_inventory where medication_id='f1190000-0000-0000-0000-000000000101'),
+  (select row(first_date, first_time)::text from private.med_first_due_dose(ARRAY['08:00','20:00'], (now() at time zone 'America/Chicago')::date, now())),
+  'Activation stamped the next due dose from the database clock, and the later schedule edit left it alone');
+select ok((select (first_dose_date, split_part(first_dose_time,':',1)::int * 60 + split_part(first_dose_time,':',2)::int)
+             >= ((now() at time zone 'America/Chicago')::date,
+                 extract(hour from now() at time zone 'America/Chicago')::int * 60 + extract(minute from now() at time zone 'America/Chicago')::int)
+           from med_inventory where medication_id='f1190000-0000-0000-0000-000000000101'),
+  'The first scheduled dose is never earlier than the activation minute (no back-filled, instantly overdue dose)');
+select is((select row(first_dose_date, first_dose_time)::text from med_inventory where medication_id='f1190000-0000-0000-0000-000000000102'),
+  row((now() at time zone 'America/Chicago')::date + 3, '08:00'::text)::text,
+  'A future-start order''s first dose is the start date''s first time');
+select ok((select first_dose_date is null and first_dose_time is null from med_inventory where medication_id='f1190000-0000-0000-0000-000000000103'),
+  'A PRN order has no first scheduled dose (nothing is scheduled to back-fill)');
+select ok((select first_dose_date is null and first_dose_time is null from med_inventory where medication_id='f1190000-0000-0000-0000-000000000104'),
+  'A medication not activated through an order keeps no cutoff (existing schedules unchanged)');
 
 select * from finish();
 rollback;
