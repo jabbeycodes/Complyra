@@ -5151,7 +5151,13 @@ th {
 
 /* Brand panel: a band on phones, a panel beside the form on wide screens. */
 .login-split .login-panel {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   display: grid;
+  /* lockup / story window / lede: the window row keeps the artwork's
+   * subjects clear of the words (the artwork itself fills the whole band). */
+  grid-template-rows: auto 128px auto;
   gap: 16px;
   padding: 28px var(--panel-inline) 26px;
   background: var(--band-bg);
@@ -5160,36 +5166,61 @@ th {
 .login-split .login-brand {
   margin: 0;
 }
-/* Panel photo (Joshua's pick, 2026-12-06): a compliance still life in the
- * panel's own moss/beige tones. Decorative — the lede carries the words.
- * On phones it is a short wide crop inside the band so the form stays
- * close; on wide screens it sits between the lockup and the panel copy. */
+.login-split .login-panel-copy {
+  grid-row: 3;
+}
+/* Panel artwork (Joshua's pick 2026-12-06; full-bleed per his 2026-12-09
+ * call): the binder-to-tablet scene on an extended studio stage that falls
+ * off into the panel's moss. Decorative — the lede carries the words. It is
+ * a full-bleed layer behind the panel content, art-directed per layout:
+ * phones get a wide stage (cover fits its height, so the subjects keep one
+ * size at every band width), wide screens get a tall stage (cover fits its
+ * width, so the subjects are never cut at any panel height). */
 .login-split .login-panel-photo {
-  overflow: hidden;
-  border-radius: var(--radius-card);
+  position: absolute;
+  inset: 0;
+  z-index: -2; /* under the shades below, which sit at -1 */
 }
 .login-split .login-panel-photo img {
   display: block;
   width: 100%;
-  height: 128px;
+  height: 100%;
   object-fit: cover;
-  object-position: 50% 38%;
-  /* The artifact's backdrop is already --band-bg at its edges; this feathers
-   * whatever crop the box takes (the short phone band cuts through the
-   * binder and tablet, so the bottom uses a long eased fade, not a linear
-   * ramp, to dissolve them) so no image edge shows against the panel. */
-  -webkit-mask-image:
-    linear-gradient(to bottom, transparent, #000 22%, #000 44%, rgba(0, 0, 0, 0.8) 57%,
-      rgba(0, 0, 0, 0.55) 69%, rgba(0, 0, 0, 0.3) 80%, rgba(0, 0, 0, 0.12) 89%,
-      rgba(0, 0, 0, 0.03) 96%, transparent),
-    linear-gradient(to right, transparent, #000 7%, #000 93%, transparent);
-  -webkit-mask-composite: source-in;
-  mask-image:
-    linear-gradient(to bottom, transparent, #000 22%, #000 44%, rgba(0, 0, 0, 0.8) 57%,
-      rgba(0, 0, 0, 0.55) 69%, rgba(0, 0, 0, 0.3) 80%, rgba(0, 0, 0, 0.12) 89%,
-      rgba(0, 0, 0, 0.03) 96%, transparent),
-    linear-gradient(to right, transparent, #000 7%, #000 93%, transparent);
-  mask-composite: intersect;
+  object-position: 50% 50%;
+}
+/* Legibility: the panel's own moss deepens behind the lockup and the copy
+ * (part of the artwork's darkening, not a frame). Each shade is anchored to
+ * the element it protects, so it follows the real text height at every
+ * width and wrap, and ramps in over a long eased curve so it reads as the
+ * stage's light falling off rather than a band. Overshoot is clipped by the
+ * panel. */
+.login-split .login-brand,
+.login-split .login-panel-copy {
+  position: relative;
+}
+.login-split .login-brand::before,
+.login-split .login-panel-copy::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset-inline: -100vw;
+  pointer-events: none;
+}
+/* Phone band: the story window is only 128px tall, so the shades ramp in
+ * short; the wide-screen panel (below) uses long ramps. */
+.login-split .login-brand::before {
+  inset-block: -120px -36px;
+  background: linear-gradient(to top, transparent,
+    color-mix(in srgb, var(--band-bg) 24%, transparent) 12px,
+    color-mix(in srgb, var(--band-bg) 58%, transparent) 26px,
+    color-mix(in srgb, var(--band-bg) 82%, transparent) 44px);
+}
+.login-split .login-panel-copy::before {
+  inset-block: -48px -120px;
+  background: linear-gradient(to bottom, transparent,
+    color-mix(in srgb, var(--band-bg) 24%, transparent) 14px,
+    color-mix(in srgb, var(--band-bg) 60%, transparent) 30px,
+    color-mix(in srgb, var(--band-bg) 88%, transparent) 48px);
 }
 .login-split .login-panel .complyrer-lockup {
   gap: 12px;
@@ -5501,7 +5532,9 @@ th {
     padding: 8px;
   }
   .login-split .login-panel {
-    align-content: space-between;
+    /* the window row keeps the panel at least as tall as the #403 photo box
+     * did, so short form states (recovery) still give the subjects room */
+    grid-template-rows: auto minmax(248px, 1fr) auto;
     gap: 32px;
     padding: 40px 36px;
     border-radius: var(--radius-card-lg);
@@ -5509,16 +5542,29 @@ th {
   .login-split .login-panel-copy {
     gap: 32px;
   }
+  /* Tall stage: 56.9% places the subjects in the open space between the
+   * lockup and the copy for the panel's real heights (≈717px recovering,
+   * ≈1007px signing in) at 371–446px wide. */
   .login-split .login-panel-photo img {
-    height: 248px;
-    object-position: 50% 45%;
-    /* The tall box holds the whole light pool, so only a light edge guard. */
-    -webkit-mask-image:
-      linear-gradient(to bottom, transparent, #000 22%, #000 78%, transparent),
-      linear-gradient(to right, transparent, #000 7%, #000 93%, transparent);
-    mask-image:
-      linear-gradient(to bottom, transparent, #000 22%, #000 78%, transparent),
-      linear-gradient(to right, transparent, #000 7%, #000 93%, transparent);
+    object-position: 50% 56.9%;
+  }
+  .login-split .login-brand::before {
+    inset-block: -120px -96px;
+    background: linear-gradient(to top, transparent,
+      color-mix(in srgb, var(--band-bg) 8%, transparent) 20px,
+      color-mix(in srgb, var(--band-bg) 26%, transparent) 42px,
+      color-mix(in srgb, var(--band-bg) 50%, transparent) 64px,
+      color-mix(in srgb, var(--band-bg) 70%, transparent) 86px,
+      color-mix(in srgb, var(--band-bg) 82%, transparent) 108px);
+  }
+  .login-split .login-panel-copy::before {
+    inset-block: -150px -120px;
+    background: linear-gradient(to bottom, transparent,
+      color-mix(in srgb, var(--band-bg) 8%, transparent) 30px,
+      color-mix(in srgb, var(--band-bg) 28%, transparent) 62px,
+      color-mix(in srgb, var(--band-bg) 56%, transparent) 94px,
+      color-mix(in srgb, var(--band-bg) 78%, transparent) 124px,
+      color-mix(in srgb, var(--band-bg) 88%, transparent) 150px);
   }
   .login-split .login-panel-lede {
     font-family: var(--font-display);
