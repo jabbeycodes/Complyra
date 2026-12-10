@@ -157,6 +157,13 @@ import {
 } from "./permissions";
 import { activityLogScope, filterActivityRows } from "./activityAccess";
 import {
+  ACTIVITY_LATEST_LIMIT,
+  ACTIVITY_SEARCH_LIMIT,
+  activityMatchesQuery,
+  activitySearchTerms,
+  type ActivityQuery,
+} from "./activityQuery";
+import {
   sortLifeEvents,
   toLifeEventView,
   validateLifeEventDraft,
@@ -863,6 +870,12 @@ export interface ComplyraApi {
    * workspace lists only the newest entries; this finds older ones.
    */
   searchActivity?(session: SessionUser, text: string): Promise<Activity[]>;
+  /**
+   * The Activity log's one reader (T148/T149): the latest entries, a word
+   * search, or one target's entries (e.g. a person's permission changes) —
+   * always under the caller's Activity-log scope.
+   */
+  listActivity?(session: SessionUser, query?: ActivityQuery): Promise<Activity[]>;
   createRequirementDraft(input: {
     individualId: string;
     title: string;
@@ -3549,6 +3562,7 @@ function log(
   detail: string,
   targetType: string,
   targetId?: string,
+  metadata?: Record<string, unknown>,
 ) {
   store.db.audit.unshift({
     id: crypto.randomUUID(),
@@ -3559,7 +3573,25 @@ function log(
     targetId: targetId ?? null,
     detail,
     createdAt: new Date().toISOString(),
+    ...(metadata ? { metadata } : {}),
   });
+}
+
+/**
+ * The isp.program_task_edited sentence, shared by the card editor and the
+ * configuration editor (mirrors 20261210090000). A renamed task also names
+ * its previous title, so an Activity search for the OLD name finds the edit.
+ */
+export function ispTaskEditedDetail(
+  actor: string,
+  titleBefore: string,
+  title: string,
+  kind: string,
+  programName: string,
+  who: string,
+): string {
+  const previously = titleBefore !== title ? ` (previously "${titleBefore}")` : "";
+  return `${actor} edited the task "${title}"${previously} in the ${kind} "${programName}" for ${who}.`;
 }
 
 function assignedUserIds(store: MemoryStore, individual: IndividualRecord) {
@@ -6279,13 +6311,19 @@ export class LocalApi implements ComplyraApi {
   }
 
   async searchActivity(session: SessionUser, text: string): Promise<Activity[]> {
+    if (text.trim().length < 2) return [];
+    return this.listActivity(session, { text, limit: ACTIVITY_SEARCH_LIMIT });
+  }
+
+  async listActivity(session: SessionUser, query: ActivityQuery = {}): Promise<Activity[]> {
     await hydrate();
-    const needle = text.trim().toLowerCase();
-    if (needle.length < 2) return [];
+    // The same reader rule as the workspace's list, then the shared query.
+    const terms = activitySearchTerms(query.text ?? "");
+    if (query.text !== undefined && terms.length === 0) return [];
     return readableAudit(this.store, session)
-      .filter((row) => row.action.toLowerCase().includes(needle) || row.detail.toLowerCase().includes(needle))
+      .filter((row) => activityMatchesQuery(row, query, terms))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .slice(0, 100)
+      .slice(0, query.limit ?? ACTIVITY_LATEST_LIMIT)
       .map(localActivity);
   }
 
@@ -7059,8 +7097,9 @@ export class LocalApi implements ComplyraApi {
         kept.add(old.id);
         if (old.title !== task.title || old.instructions !== task.instructions) {
           log(this.store, session, "isp.program_task_edited",
-            `${session.fullName} edited the task "${task.title}" in the ${kind} "${program.name}" for ${who}.`,
-            "isp_program", program.id);
+            ispTaskEditedDetail(session.fullName, old.title, task.title, kind, program.name, who),
+            "isp_program", program.id,
+            { task_id: old.id, program_id: program.id, title_before: old.title, title: task.title });
         }
         next.push({ ...old, title: task.title, instructions: task.instructions, sortOrder: i });
       } else {
@@ -19460,8 +19499,9 @@ export class LocalApi implements ComplyraApi {
           (old.checkSchedule ?? "") !== fields.checkSchedule;
         if (changed) {
           log(this.store, session, "isp.program_task_edited",
-            `${session.fullName} edited the task "${fields.title}" in the ${kind} "${program.name}" for ${who}.`,
-            "isp_program", program.id);
+            ispTaskEditedDetail(session.fullName, old.title, fields.title, kind, program.name, who),
+            "isp_program", program.id,
+            { task_id: old.id, program_id: program.id, title_before: old.title, title: fields.title, source: "isp_configuration" });
         }
         next.push({ ...old, ...fields });
       } else {

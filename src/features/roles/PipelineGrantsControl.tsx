@@ -6,10 +6,16 @@
  * The role default still applies on top (a PM holds all three by default).
  * Each grant and revoke is logged with actor + time by the backend; the
  * database honors the grants in private.has_permission().
+ *
+ * T149: the section says "Every change is logged", so it shows that log —
+ * this person's grant / revoke entries, read from the Activity log itself
+ * (api.listActivity, the same reader as the Activity page; no second store).
  */
 import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Circle } from "lucide-react";
 import { useData } from "../../data/DataProvider";
+import { PERMISSION_CHANGE_ACTIONS } from "../../data/activityQuery";
+import type { Activity } from "../../domain";
 import {
   PIPELINE_GRANTABLE_KEYS,
   PIPELINE_GRANT_LABELS,
@@ -29,11 +35,31 @@ export default function PipelineGrantsControl({
   roleKey: string;
   onChanged: (message: string) => void;
 }) {
-  const { api } = useData();
+  const { api, session } = useData();
   const [grants, setGrants] = useState<StaffPermissionGrant[] | null>(null);
+  const [history, setHistory] = useState<Activity[] | null>(null);
+  const [historyError, setHistoryError] = useState("");
   const [busyKey, setBusyKey] = useState<PipelineGrantableKey | null>(null);
   const [error, setError] = useState("");
   const rolePermissions = ROLE_TEMPLATES.find((t) => t.key === roleKey)?.permissions;
+  const canReadHistory = Boolean(api.listActivity && session);
+
+  const loadHistory = useCallback(async () => {
+    if (!api.listActivity || !session) return;
+    try {
+      setHistory(
+        await api.listActivity(session, {
+          actions: PERMISSION_CHANGE_ACTIONS,
+          targetType: "profile",
+          targetId: userId,
+          limit: 20,
+        }),
+      );
+      setHistoryError("");
+    } catch (err) {
+      setHistoryError((err as Error).message || "Could not load the change history.");
+    }
+  }, [api, session, userId]);
 
   const load = useCallback(async () => {
     try {
@@ -41,7 +67,8 @@ export default function PipelineGrantsControl({
     } catch (err) {
       setError((err as Error).message ?? "Could not load access grants.");
     }
-  }, [api]);
+    await loadHistory();
+  }, [api, loadHistory]);
 
   useEffect(() => {
     void load();
@@ -116,6 +143,37 @@ export default function PipelineGrantsControl({
           );
         })}
       </ul>
+      {canReadHistory && (
+        <div className="pipeline-grant-history">
+          <h4 id={`grant-history-${userId}`}>Change history</h4>
+          {historyError ? (
+            <p className="cell-sub" role="alert">
+              {historyError}
+            </p>
+          ) : history === null ? (
+            <p className="cell-sub">Loading the change history…</p>
+          ) : history.length === 0 ? (
+            <p className="cell-sub">No permission changes for {name} yet.</p>
+          ) : (
+            <ul aria-labelledby={`grant-history-${userId}`}>
+              {history.map((entry) => (
+                <li key={entry.id}>
+                  <span>{entry.detail}</span>{" "}
+                  <time className="cell-sub" dateTime={entry.time}>
+                    {new Date(entry.time).toLocaleString("en-US", {
+                      month: "short",
+                      day: "numeric",
+                      year: "numeric",
+                      hour: "numeric",
+                      minute: "2-digit",
+                    })}
+                  </time>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
     </div>
   );
 }

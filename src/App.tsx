@@ -314,6 +314,14 @@ function WorkspaceApp() {
         : undefined,
     [api, session],
   );
+  // T148: the page reads its own latest entries (same shared reader).
+  const activityLoad = useMemo(
+    () =>
+      api?.listActivity && session
+        ? () => api.listActivity!(session)
+        : undefined,
+    [api, session],
+  );
   // CONSENT SCORE (founder decision, 2026-11-02): the consent register
   // feeds the compliance scores below; its state is adapted to a
   // ConsentScoreInput once the visible sites are known (after the
@@ -2598,6 +2606,7 @@ function WorkspaceApp() {
                   <ActivityLog
                     activity={data.activity}
                     search={activitySearch}
+                    load={activityLoad}
                   />
                   <p className="quiet-note">
                     Every entry here is written to your agency&apos;s server

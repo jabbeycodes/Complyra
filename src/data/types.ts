@@ -187,6 +187,8 @@ export interface AuditEvent {
   targetId: string | null;
   detail: string;
   createdAt: string;
+  /** Structured context (hosted audit_events.metadata); optional locally. */
+  metadata?: Record<string, unknown>;
 }
 
 export interface SessionUser {
