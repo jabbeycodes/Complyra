@@ -19408,11 +19408,34 @@ export class LocalApi implements ComplyraApi {
     const { session, program } = this.ispConfigForEdit(programId);
     const clean = normalizeConfigTasks(tasks);
     const db = this.store.db;
-    db.ispProgramTasks = db.ispProgramTasks.filter((t) => t.programId !== program.id);
+    // T154: mirrors save_isp_configuration_tasks() — diff by id like the card
+    // editor (save_isp_program_tasks): keep / edit in place, add, remove; one
+    // Activity entry per task, same action names and sentences.
+    const person = db.individuals.find((p) => p.id === program.individualId);
+    const who = person?.fullName ?? "an Individual";
+    const kind = "draft ISP program";
+    const existing = db.ispProgramTasks.filter((t) => t.programId === program.id);
+    const published = db.ispPrograms.filter(
+      (p) => p.id !== program.id && p.agencyId === program.agencyId && p.status === "approved" &&
+        !!program.sourceUploadId && p.sourceUploadId === program.sourceUploadId,
+    );
+    const kept = new Set<string>();
+    const next: typeof db.ispProgramTasks = [];
     clean.forEach((task, i) => {
-      db.ispProgramTasks.push({
-        id: task.id && !db.ispProgramTasks.some((t) => t.id === task.id) ? task.id : `ispt-${crypto.randomUUID().slice(0, 8)}`,
-        programId: program.id,
+      let old = task.id ? existing.find((row) => row.id === task.id && !kept.has(row.id)) : undefined;
+      if (!old && task.id) {
+        // A revision's first save carries the published version's task ids.
+        const pub = db.ispProgramTasks.find(
+          (row) => row.id === task.id && published.some((p) => p.id === row.programId),
+        );
+        if (pub) {
+          old = existing.find(
+            (row) => !kept.has(row.id) && row.sortOrder === pub.sortOrder && row.title === pub.title &&
+              (row.section ?? null) === (pub.section ?? null) && (row.groupTitle ?? null) === (pub.groupTitle ?? null),
+          );
+        }
+      }
+      const fields = {
         title: task.title,
         instructions: task.instructions,
         sortOrder: i,
@@ -19423,8 +19446,37 @@ export class LocalApi implements ComplyraApi {
         measureTarget: task.measureTarget,
         checkSchedule: task.checkSchedule,
         sourceItemId: task.sourceItemId ?? null,
-      });
+      };
+      if (old) {
+        kept.add(old.id);
+        const changed =
+          old.title !== fields.title ||
+          old.instructions !== fields.instructions ||
+          (old.section ?? "outcome") !== fields.section ||
+          (old.groupTitle ?? "") !== fields.groupTitle ||
+          (old.scoringMethodId ?? null) !== fields.scoringMethodId ||
+          (old.frequency ?? "per_shift") !== fields.frequency ||
+          (old.measureTarget ?? "") !== fields.measureTarget ||
+          (old.checkSchedule ?? "") !== fields.checkSchedule;
+        if (changed) {
+          log(this.store, session, "isp.program_task_edited",
+            `${session.fullName} edited the task "${fields.title}" in the ${kind} "${program.name}" for ${who}.`,
+            "isp_program", program.id);
+        }
+        next.push({ ...old, ...fields });
+      } else {
+        next.push({ id: `ispt-${crypto.randomUUID().slice(0, 8)}`, programId: program.id, ...fields });
+        log(this.store, session, "isp.program_task_added",
+          `${session.fullName} added the task "${fields.title}" to the ${kind} "${program.name}" for ${who}.`,
+          "isp_program", program.id);
+      }
     });
+    for (const old of existing.filter((row) => !kept.has(row.id)).sort((a, b) => a.sortOrder - b.sortOrder)) {
+      log(this.store, session, "isp.program_task_removed",
+        `${session.fullName} removed the task "${old.title}" from the ${kind} "${program.name}" for ${who}.`,
+        "isp_program", program.id);
+    }
+    db.ispProgramTasks = [...db.ispProgramTasks.filter((t) => t.programId !== program.id), ...next];
     refreshLocalGoalSummary(this.store, program);
     log(
       this.store,
