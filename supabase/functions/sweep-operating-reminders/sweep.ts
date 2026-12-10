@@ -161,14 +161,23 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string, now =
   const medIds = (medRows ?? []).map((row: Record<string, unknown>) => String(row.id));
   const shiftStaffIds = [...new Set((shiftRows ?? []).map((row) => String(row.staff_id)))];
   const missingStaff = shiftStaffIds.filter((id) => !(profileRows ?? []).some((row) => String(row.id) === id));
+  // T119: read each med's activation first dose; fall back to the pre-T119
+  // columns if the migration has not landed, so the sweep never goes quiet.
+  const inventoryRead = async () => {
+    const withFirst = await admin
+      .from("med_inventory")
+      .select("medication_id, dose_times, first_dose_date, first_dose_time")
+      .eq("agency_id", agencyId)
+      .in("medication_id", medIds);
+    if (!withFirst.error) return withFirst;
+    return admin
+      .from("med_inventory")
+      .select("medication_id, dose_times")
+      .eq("agency_id", agencyId)
+      .in("medication_id", medIds);
+  };
   const [{ data: inventoryRows }, { data: markRows }, { data: extraProfiles }] = await Promise.all([
-    medIds.length
-      ? admin
-          .from("med_inventory")
-          .select("medication_id, dose_times")
-          .eq("agency_id", agencyId)
-          .in("medication_id", medIds)
-      : none,
+    medIds.length ? inventoryRead() : none,
     medIds.length
       ? admin
           .from("med_dose_marks")
@@ -240,6 +249,9 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string, now =
     doseTimes: (inventoryRows ?? []).map((row) => ({
       medicationId: String(row.medication_id),
       doseTimes: Array.isArray(row.dose_times) ? row.dose_times.map(String) : [],
+      // T119: no unmarked-dose notice for a slot before the first dose.
+      firstDoseDate: row.first_dose_date ? String(row.first_dose_date) : null,
+      firstDoseTime: row.first_dose_time ? String(row.first_dose_time) : null,
     })),
     marks: (markRows ?? []).map((row) => ({
       medicationId: String(row.medication_id),

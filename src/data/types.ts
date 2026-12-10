@@ -1084,6 +1084,12 @@ export interface MedInventoryRecord {
   medicationId: string;
   lowThresholdDays: number;
   doseTimes: string[];
+  /**
+   * T119: the activated order's first scheduled dose (agency day + HH:MM).
+   * Slots before it are not on the schedule. Null/absent = no cutoff.
+   */
+  firstDoseDate?: string | null;
+  firstDoseTime?: string | null;
   reorderAcknowledgedOn: string | null;
   updatedAt: string | null;
 }

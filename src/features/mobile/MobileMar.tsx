@@ -797,8 +797,8 @@ export default function MobileMar({
   }, [inventory, marksRange, todayIso]);
 
   const passes = useMemo(
-    () => groupPasses(inventory, marks),
-    [inventory, marks],
+    () => groupPasses(inventory, marks, dateIso),
+    [inventory, marks, dateIso],
   );
   const activePass = passes.find((pass) => pass.doseTime === passTime) ?? null;
   const ringReady =

@@ -127,7 +127,7 @@ export function useTodayTracking({
                 api.getMedInventory(person.id),
                 api.getMedDoseMarks(person.id, todayIso),
               ]);
-              const personPasses = groupPasses(inventory, marks);
+              const personPasses = groupPasses(inventory, marks, todayIso);
               // Marks only: pass.recorded counts doses carrying a dose
               // mark. Dose exceptions on the inventory are not read here
               // at all — they never complete a scheduled dose.

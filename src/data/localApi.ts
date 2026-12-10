@@ -465,6 +465,7 @@ import {
   validateOrderInput,
   validateReconciliationItems,
 } from "./medicationOrders";
+import { firstDueDose } from "./doseSchedule";
 import {
   AllergyConflictError,
   allergyOverrideLogDetail,
@@ -7694,6 +7695,8 @@ export class LocalApi implements ComplyraApi {
         medName: med.name,
         strength: med.strength,
         doseTimes: inv.get(med.id)?.doseTimes ?? [],
+        firstDoseDate: inv.get(med.id)?.firstDoseDate ?? null,
+        firstDoseTime: inv.get(med.id)?.firstDoseTime ?? null,
       }))
       .filter((dose) => dose.doseTimes.length > 0);
   }
@@ -8603,11 +8606,20 @@ export class LocalApi implements ComplyraApi {
       });
     }
     // Project the order's dose times onto the MAR schedule (med_inventory).
+    // T119: the schedule starts at the NEXT DUE DOSE on the agency clock —
+    // times already passed today are never back-filled (the hosted twin is
+    // the database trigger on the draft -> active flip).
     if (medicationId) {
+      const doseTimes = fields.kind === "scheduled" ? fields.doseTimes : [];
+      const first = firstDueDose({ doseTimes, now: new Date(now), startDate: order.startDate });
       this.p6upsertRow(
         { agencyId: session.agencyId },
         { id: medicationId, individualId: order.individualId },
-        { doseTimes: fields.kind === "scheduled" ? fields.doseTimes : [] },
+        {
+          doseTimes,
+          firstDoseDate: first?.date ?? null,
+          firstDoseTime: first?.time ?? null,
+        },
       );
     }
     if (medicationId && initialCount !== undefined) {
