@@ -5009,6 +5009,19 @@ th {
   padding: 24px;
   background: var(--color-h-e8dcc8);
 }
+/* Phone app: a solid strip in the screen's own ground behind the status bar
+ * and Dynamic Island, so the card never scrolls up under the clock — the
+ * same treatment the signed-in shell's header gives that inset. Zero tall
+ * wherever there is no top inset (every desktop and mobile browser tab). */
+.login-shell::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 40;
+  height: env(safe-area-inset-top, 0px);
+  background: inherit;
+  pointer-events: none;
+}
 .login-card {
   width: min(460px, 100%);
   background: var(--color-h-faf6ef);
@@ -5306,7 +5319,8 @@ th {
   line-height: 1.3;
   color: var(--color-ink);
 }
-.login-split .form-label input {
+.login-split .form-label input,
+.login-split .form-label select {
   min-height: 52px;
   padding: 14px 16px;
   font-family: var(--font-body);
@@ -5327,10 +5341,12 @@ th {
   color: var(--color-text-quiet);
   opacity: 1;
 }
-.login-split .form-label input:hover {
+.login-split .form-label input:hover,
+.login-split .form-label select:hover {
   border-color: var(--color-ink-2);
 }
-.login-split .form-label input:focus {
+.login-split .form-label input:focus,
+.login-split .form-label select:focus {
   outline: 2px solid transparent; /* keeps a ring in forced-colors mode */
   outline-offset: 0;
   border-color: var(--color-accent);
@@ -5410,7 +5426,7 @@ th {
   color: var(--color-accent);
 }
 
-/* Quiet text-style actions: Forgot password / Back to sign in / Set up an agency. */
+/* Quiet text-style actions: Forgot password / Back to sign in. */
 .login-split .login-quiet {
   min-height: var(--tap-min);
   margin-top: 8px;
@@ -5440,14 +5456,9 @@ th {
   padding-top: 24px;
   border-top: 1px solid var(--color-line);
 }
-.login-split .login-secondary .login-quiet {
-  margin-top: 0;
-}
-.login-split .login-demo {
-  margin: 0;
-  gap: 8px;
-}
-.login-split .login-demo button {
+/* Secondary pill action (the setup form's Back to sign in): outlined, so it
+ * reads as a button beside the filled primary but never competes with it. */
+.login-split .login-outline {
   min-height: var(--tap-min);
   justify-content: center;
   text-align: center;
@@ -5460,17 +5471,11 @@ th {
   border-radius: var(--radius-pill);
   box-shadow: none;
 }
-.login-split .login-demo button > svg {
+.login-split .login-outline > svg {
   color: var(--color-accent);
 }
-.login-split .login-demo button:hover:not(:disabled) {
+.login-split .login-outline:hover:not(:disabled) {
   background: var(--color-sheet-soft);
-}
-.login-split .login-demo small {
-  font-size: 14px;
-  line-height: 1.45;
-  text-align: center;
-  color: var(--color-text-quiet);
 }
 .login-split .login-legal {
   gap: 0 8px;
@@ -5518,6 +5523,65 @@ th {
 }
 .login-split .login-demo-cred dd {
   color: var(--color-ink);
+}
+
+/* One-column sheet in the same system (the agency setup form and its
+ * confirmation): no brand panel, the lockup sits on the sheet. */
+.login-split.login-solo .login-brand {
+  margin: 0 0 24px;
+}
+.login-split.login-solo .login-main h1 {
+  margin-bottom: 12px;
+}
+.login-split .login-intro {
+  margin: 0 0 28px;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--color-ink-2);
+}
+/* Help line under a field: tucked to the field it explains, then the
+ * form's standard 20px to the next field. */
+.login-split .login-form > .form-help {
+  margin: -12px 0 20px;
+  line-height: 1.5;
+}
+.login-split .form-label .form-help {
+  margin: 0;
+  font-weight: 400;
+  line-height: 1.5;
+}
+/* Optional organization details: the native disclosure (arrow kept), on
+ * its own soft sheet so it reads as one section with the form's 20px gap
+ * above and below, open or closed. */
+.login-split .login-disclosure {
+  margin: 0 0 20px;
+  padding: 0 16px;
+  background: var(--color-sheet-soft);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+}
+.login-split .login-disclosure > summary {
+  display: list-item;
+  padding: 13px 0;
+  min-height: var(--tap-min);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--color-ink);
+  cursor: pointer;
+  border-radius: var(--radius-chip);
+}
+.login-split .login-disclosure[open] > summary {
+  margin-bottom: 8px;
+}
+.login-split .login-disclosure .form-two {
+  gap: 0 16px;
+}
+.login-split .login-back {
+  margin-top: 16px;
+}
+.login-split.login-solo .ack-meta {
+  margin: 0 0 24px;
 }
 
 /* Wide screens: split card. Moss panel inset on the left, form on the right. */
@@ -5581,6 +5645,14 @@ th {
     max-width: 464px;
     justify-self: center;
     padding: 40px var(--panel-inline) 32px;
+  }
+  .login-card.login-split.login-solo {
+    width: min(560px, 100%);
+    display: block;
+    padding: 0;
+  }
+  .login-split.login-solo .login-main {
+    max-width: none;
   }
 }
 .setup-who {

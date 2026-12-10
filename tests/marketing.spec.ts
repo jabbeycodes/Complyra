@@ -89,15 +89,21 @@ test.describe("app host copies", () => {
   test("login footer opens Privacy, Terms, and Security", async ({ page }) => {
     await page.goto(app);
     await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
-    await page.getByRole("navigation", { name: "Legal" }).getByRole("link", { name: "Privacy" }).click();
-    await expect(page.getByRole("heading", { name: "Privacy Policy" })).toBeVisible();
+    // The sign-in footer opens legal pages in a new tab (in-app browser on the phone).
+    const [privacy] = await Promise.all([
+      page.waitForEvent("popup"),
+      page.getByRole("navigation", { name: "Legal" }).getByRole("link", { name: "Privacy" }).click(),
+    ]);
+    await expect(privacy).toHaveURL(`${app}/privacy`);
+    await expect(privacy.getByRole("heading", { name: "Privacy Policy" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
     await page.goto(`${app}/terms`);
     await expect(page.getByRole("heading", { name: "Terms of Service" })).toBeVisible();
     await page.goto(`${app}/security`);
     await expect(page.getByRole("heading", { name: "Security" })).toBeVisible();
   });
 
-  test("Book a demo on legal pages and login goes to /site#contact, not SPA /#contact", async ({
+  test("Book a demo: legal pages go to /site#contact, the login footer to the marketing contact form", async ({
     page,
   }) => {
     await page.goto(`${app}/privacy`);
@@ -111,7 +117,7 @@ test.describe("app host copies", () => {
     await page.goto(app);
     await expect(
       page.getByRole("navigation", { name: "Legal" }).getByRole("link", { name: "Book a demo" }),
-    ).toHaveAttribute("href", "/site#contact");
+    ).toHaveAttribute("href", "https://complyrer.com/#contact");
   });
 
   test("app host /site#contact prepares the same demo email", async ({ page }) => {
