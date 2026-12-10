@@ -24,6 +24,7 @@ import {
   shiftIsoDate,
 } from "./mobile/mar";
 import { formatClock, hhmmToMinutes } from "../data/dueItems";
+import { doseSlotScheduled } from "../data/doseSchedule";
 import {
   medOnHand,
   onHandDaysLeftLabel,
@@ -165,6 +166,10 @@ export default function MarCard({
     for (const v of views ?? []) {
       if (v.kind !== "scheduled") continue;
       for (const t of v.doseTimes) {
+        // T119: a slot before an activated order's first dose is not on
+        // the schedule unless someone recorded a mark against it anyway.
+        const marked = marks.some((m) => m.medicationId === v.medicationId && m.doseTime === t);
+        if (!marked && !doseSlotScheduled(v, dateIso, t)) continue;
         rows.push({
           medicationId: v.medicationId,
           medName: v.medicationName,
@@ -175,7 +180,7 @@ export default function MarCard({
       }
     }
     return rows.sort((a, b) => a.minutes - b.minutes);
-  }, [views]);
+  }, [views, marks, dateIso]);
 
   // Exceptions (refused / held / wasted) recorded on the viewed day —
   // the phone MAR's "Other" list, filtered the same way.
