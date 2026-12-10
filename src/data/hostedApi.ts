@@ -3,6 +3,13 @@ import {
   seesHousePhoneClock,
   type HousePhoneClock,
 } from "./housePhoneClock";
+import {
+  activeQaAuditorGrant,
+  canManageQaAuditorGrants,
+  qaAuditorGrantProblem,
+  withQaAuditorGrant,
+  type QaAuditorGrant,
+} from "./qaAuditorGrant";
 import { notifyReadinessChanged } from "./readinessSignal";
 import { agencyIdentityFromRow, normalizeAgencyIdentity, type AgencyIdentity } from "./agencyIdentity";
 import { parseRequirementScorecard } from "./scorecard";
@@ -10,6 +17,17 @@ import { assertChartPdf } from "./documentLimits";
 import { mapOperatorAiSetup, validateAiModel, type AiConnectionCheck, type OperatorAgencyAiInput, type OperatorAiSetup } from "./operatorAi";
 import { assertPacketDates, packetOutstanding, validatePacketSubmission, packetFile, type ConsentPacket, type PacketCreateInput, type PacketEvidence, type PacketChoices, type PacketSignature, type PacketPublicView } from "./consentPackets";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, validateRightsCompletion, validateRightsPacketStart } from "./rightsPackets";
+import {
+  canManageFamilyAccess,
+  mapFamilyAccessGrant,
+  mapViewerHome,
+  validateFamilyAccessGrant,
+  type FamilyAccessGrant,
+  type FamilyAccessGrantInput,
+  type FamilyAccessLink,
+  type RelationshipKind,
+  type ViewerHome,
+} from "./familyAccess";
 import { DEFAULT_CONSENT_TYPES, assertConsentRole, canConfigureConsentTypes, canManageConsents, canSeeConsents, consentAlertPairs, isStaleConsentNotification, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
 import type { CareAction, CareScreeningData } from "./careScreening";
 import { recheckQaItemForScoring } from "./qaAudit";
@@ -111,6 +129,7 @@ import {
 import {
   buildSheetSnapshot,
   buildTrainingProfile,
+  chartChecklistViews,
   snapshotHash,
   summarizeSheet,
   validateSessionInput,
@@ -236,6 +255,7 @@ import {
   ROLE_TEMPLATE_BY_KEY,
   capabilityForRoleKey,
   canConfigureIspTasks,
+  canConfigureIspData,
   canCreateIndividual,
   canEnterShiftNotes,
   canRecordLifeEvents,
@@ -267,6 +287,13 @@ import {
   type PermissionKey,
   type PermissionMap,
 } from "./permissions";
+import { activityLogScope, filterActivityRows, isPersonGrantableKey } from "./activityAccess";
+import {
+  ACTIVITY_LATEST_LIMIT,
+  ACTIVITY_SEARCH_LIMIT,
+  activitySearchTerms,
+  type ActivityQuery,
+} from "./activityQuery";
 import {
   canEditShiftNoteRow,
   displayStaffTitle,
@@ -276,11 +303,26 @@ import {
   shiftDurationMinutes,
   shiftNoteTimingProblem,
   type IspProgram,
+  type IspProgramTask,
   type IspProgramView,
   type IspScoringMethod,
   type ShiftNoteView,
   type SiteShiftNoteView,
 } from "./shiftNotes";
+import {
+  computeReadiness,
+  isPipelineGrantableKey,
+  type ConfigTaskInput,
+  type IspAcknowledgement,
+  type IspConfigurationSource,
+  type IspConfigurationView,
+  type IspReadiness,
+  type PipelineGrantableKey,
+  type StaffPermissionGrant,
+  pickConfigurationPrograms,
+  publishedSummary,
+  type ConfigRevisionInput,
+} from "./ispConfiguration";
 import {
   canEditMenuEntryRow,
   MEAL_SLOTS,
@@ -417,8 +459,9 @@ import type {
   TrackableItemType,
   AddPhysicianOrderInput,
   PhysicianOrderLine,
+  ExtractionPage,
 } from "./documents";
-import { normalizeOrderCategory } from "./documents";
+import { normalizeOrderCategory, toDocumentPagesPayload } from "./documents";
 import {
   itemsToRow,
   mapLetterText,
@@ -658,6 +701,14 @@ import {
   validateReconciliationItems,
 } from "./medicationOrders";
 import { medicationOrderReminders } from "./medicationOrderReminders";
+import {
+  AllergyConflictError,
+  allergyOverrideLogDetail,
+  allergyWarningLogDetail,
+  conflictAllergens,
+  findAllergyConflicts,
+  type AllergyConflict,
+} from "./medicationAllergy";
 // LIFEPATH-P2: training engine seeds + pure gate logic (supporting import for the P2 markers).
 import {
   TRAINING_TOPICS,
@@ -717,6 +768,16 @@ function asRole(value: string): AppRole {
     return value;
   }
   return "dsp";
+}
+
+function hostedActivity(event: Record<string, unknown>): Activity {
+  return {
+    id: event.id as string,
+    text: String(event.action).replaceAll(".", " "),
+    detail: (event.detail as string) ?? "",
+    time: event.created_at as string,
+    kind: activityKind(String(event.action)),
+  };
 }
 
 function activityKind(action: string): Activity["kind"] {
@@ -780,6 +841,18 @@ export function edgeErrorFromBody(
   const err = new EdgeFunctionError(message, code);
   (err as { cause?: unknown }).cause = cause;
   return err;
+}
+
+function mapQaAuditorGrantRow(row: Record<string, unknown>): QaAuditorGrant {
+  return {
+    id: String(row.id),
+    agencyId: String(row.agency_id),
+    staffId: String(row.staff_id),
+    grantedBy: row.granted_by ? String(row.granted_by) : null,
+    grantedAt: String(row.granted_at),
+    revokedAt: row.revoked_at ? String(row.revoked_at) : null,
+    revokedBy: row.revoked_by ? String(row.revoked_by) : null,
+  };
 }
 
 export class HostedApi implements ComplyraApi {
@@ -2956,6 +3029,69 @@ export class HostedApi implements ComplyraApi {
     this.forgetSession();
   }
 
+  // ── PHASE 8 FAMILY ACCESS ───────────────────────────────────────────────
+  // Grants are written only by the audited SECURITY DEFINER functions; the
+  // server re-checks the role and the Individual on every call.
+  async listFamilyAccess(individualId: string): Promise<FamilyAccessGrant[]> {
+    const session = await this.requireSession();
+    if (!canManageFamilyAccess(session)) return [];
+    const { data, error } = await this.client.rpc("viewer_access_list", { p_individual: individualId });
+    throwIf(error, "Could not load family access.");
+    return ((data ?? []) as Record<string, unknown>[]).map(mapFamilyAccessGrant);
+  }
+
+  async grantFamilyAccess(input: FamilyAccessGrantInput): Promise<FamilyAccessLink> {
+    const session = await this.requireSession();
+    if (!canManageFamilyAccess(session)) {
+      throw new Error("Only an administrator or house manager can give family access.");
+    }
+    const problem = validateFamilyAccessGrant(input);
+    if (problem) throw new Error(problem);
+    const { data, error } = await this.client.rpc("viewer_access_grant", {
+      p_individual: input.individualId,
+      p_input: {
+        personName: input.personName.trim(),
+        relationshipKind: input.relationshipKind,
+        username: input.username.trim().toLowerCase(),
+      },
+    });
+    throwIf(error, "Could not give family access.");
+    return data as FamilyAccessLink;
+  }
+
+  async updateFamilyAccess(id: string, patch: { personName?: string; relationshipKind?: RelationshipKind }) {
+    const session = await this.requireSession();
+    if (!canManageFamilyAccess(session)) throw new Error("You cannot change family access.");
+    const { error } = await this.client.rpc("viewer_access_update", {
+      p_relationship: id,
+      p_input: { personName: patch.personName?.trim() || null, relationshipKind: patch.relationshipKind ?? null },
+    });
+    throwIf(error, "Could not save the relationship.");
+  }
+
+  async renewFamilyAccessLink(id: string): Promise<FamilyAccessLink> {
+    const session = await this.requireSession();
+    if (!canManageFamilyAccess(session)) throw new Error("You cannot change family access.");
+    const { data, error } = await this.client.rpc("viewer_access_renew", { p_relationship: id });
+    throwIf(error, "Could not make a new link.");
+    return data as FamilyAccessLink;
+  }
+
+  async revokeFamilyAccess(id: string, reason: string) {
+    const session = await this.requireSession();
+    if (!canManageFamilyAccess(session)) throw new Error("You cannot change family access.");
+    const { error } = await this.client.rpc("viewer_access_revoke", { p_relationship: id, p_reason: reason.trim() });
+    throwIf(error, "Could not end family access.");
+  }
+
+  async getViewerHome(): Promise<ViewerHome | null> {
+    const { data: auth } = await this.client.auth.getUser();
+    if (!auth.user) return null;
+    const { data, error } = await this.client.rpc("viewer_home");
+    if (error) return null;
+    return mapViewerHome(data);
+  }
+
   async deleteMyAccount() {
     await this.requireSession();
     const { data, error } = await this.client.functions.invoke("delete-account", { body: {} });
@@ -3220,6 +3356,63 @@ export class HostedApi implements ComplyraApi {
     this.forgetSession();
   }
 
+  async searchActivity(session: SessionUser, text: string): Promise<Activity[]> {
+    if (text.trim().length < 2) return [];
+    return this.listActivity(session, { text, limit: ACTIVITY_SEARCH_LIMIT });
+  }
+
+  async listActivity(session: SessionUser, query: ActivityQuery = {}): Promise<Activity[]> {
+    // The same reader rule as the workspace's activity list; the
+    // audit_events policies return only rows the caller may read.
+    const scope = this.activityScope(session);
+    if (scope === "own") return [];
+    const terms = activitySearchTerms(query.text ?? "");
+    if (query.text !== undefined && terms.length === 0) return [];
+    const { data, error } = await this.activityRows(session.agencyId, query, terms);
+    throwIf(error, query.text ? "Could not search the Activity log." : "Could not load the Activity log.");
+    return this.readableActivity(data ?? [], scope, session);
+  }
+
+  /**
+   * ACTIVITY-LOG CORRECTNESS: the one audit_events reader — the workspace's
+   * latest list, the page's refresh, the word search (T147: every word must
+   * appear in the action or the detail; one AND-ed or() filter per word) and a
+   * target's entries (T149: a person's permission changes).
+   */
+  private activityRows(agencyId: string, query: ActivityQuery, terms: readonly string[]) {
+    let rows = this.client.from("audit_events").select("*").eq("agency_id", agencyId);
+    if (query.actions) rows = rows.in("action", [...query.actions]);
+    if (query.targetType !== undefined) rows = rows.eq("target_type", query.targetType);
+    if (query.targetId !== undefined) rows = rows.eq("target_id", query.targetId);
+    // Terms are letter/digit runs only (activitySearchTerms), so they can
+    // carry neither filter syntax nor LIKE wildcards.
+    for (const term of terms) rows = rows.or(`action.ilike.%${term}%,detail.ilike.%${term}%`);
+    return rows.order("created_at", { ascending: false }).limit(query.limit ?? ACTIVITY_LATEST_LIMIT);
+  }
+
+  private activityScope(session: SessionUser) {
+    // T110: activity.read holders (HR by default) read the workforce slice;
+    // the audit_events policies return only those rows to them, and the
+    // shared filter keeps the client to the same rule.
+    return activityLogScope(
+      session,
+      hasPermission(session, "audit.read") || hasPermission(session, "individuals.view"),
+    );
+  }
+
+  private readableActivity(
+    rows: readonly Record<string, unknown>[],
+    scope: ReturnType<typeof activityLogScope>,
+    session: SessionUser,
+  ): Activity[] {
+    if (scope === "own") return [];
+    return filterActivityRows(
+      rows.map((event) => ({ ...event, action: String(event.action) })),
+      scope,
+      session.userId,
+    ).map(hostedActivity);
+  }
+
   async loadWorkspace(session: SessionUser): Promise<WorkspaceView> {
     const agencyId = session.agencyId;
     const [
@@ -3265,12 +3458,7 @@ export class HostedApi implements ComplyraApi {
       this.client.from("requirement_definitions").select("*").eq("agency_id", agencyId),
       this.client.from("acknowledgment_packets").select("*").eq("agency_id", agencyId),
       this.client.from("acknowledgment_rows").select("*").eq("agency_id", agencyId),
-      this.client
-        .from("audit_events")
-        .select("*")
-        .eq("agency_id", agencyId)
-        .order("created_at", { ascending: false })
-        .limit(40),
+      this.activityRows(agencyId, {}, []),
       this.client.from("agency_roles").select("*").eq("agency_id", agencyId),
       this.client.rpc("agency_scorecard", { p_agency_id: agencyId }),
       this.client.from("individual_profiles").select("*").eq("agency_id", agencyId),
@@ -3336,7 +3524,7 @@ export class HostedApi implements ComplyraApi {
     const appointmentRows = appointmentsRes.error ? [] : (appointmentsRes.data ?? []);
 
     const canViewPeople = hasPermission(session, "individuals.view");
-    const canReadAudit = hasPermission(session, "audit.read") || canViewPeople;
+    const activityScope = this.activityScope(session);
     const sites = (sitesRes.data ?? []).map(mapSite);
     const programs = programsRes.data ?? [];
     const individuals = canViewPeople
@@ -3477,7 +3665,7 @@ export class HostedApi implements ComplyraApi {
       : [];
     const ispGoals = canViewPeople && canConfigureIspTasks(session.roleKey)
       ? await this.client.from("isp_programs").select("individual_id")
-          .eq("agency_id", agencyId).neq("status", "superseded")
+          .eq("agency_id", agencyId).neq("status", "superseded").neq("status", "discarded")
       : null;
     const peopleWithGoals = new Set((ispGoals?.data ?? []).map((row) => row.individual_id));
     const peopleWithPcsp = new Set(versions.flatMap((version) => {
@@ -3602,6 +3790,7 @@ export class HostedApi implements ComplyraApi {
             ? String(membership.expires_on).slice(0, 10)
             : null,
           hiredOn: profile?.hiredOn ?? null,
+          supervisorId: profile?.supervisorId ?? null,
         };
       }),
       requirements: requirements.map((row) => {
@@ -3652,13 +3841,7 @@ export class HostedApi implements ComplyraApi {
           } satisfies Plan,
         ];
       }),
-      activity: (canReadAudit ? auditRes.data ?? [] : []).map((event) => ({
-        id: event.id as string,
-        text: String(event.action).replaceAll(".", " "),
-        detail: (event.detail as string) ?? "",
-        time: event.created_at as string,
-        kind: activityKind(String(event.action)),
-      })),
+      activity: this.readableActivity(auditRes.data ?? [], activityScope, session),
       packets: packets.flatMap((packet) => {
         const individual = individualById[packet.individualId];
         const version = versionById[packet.documentVersionId];
@@ -4287,6 +4470,7 @@ export class HostedApi implements ComplyraApi {
       createdBy: String(row.created_by ?? ""),
       createdByName: String(row.created_by_name ?? ""),
       createdAt: String(row.created_at ?? ""),
+      scaleKey: (row.scale_key as IspScoringMethod["scaleKey"]) ?? null,
     };
   }
 
@@ -4313,6 +4497,43 @@ export class HostedApi implements ComplyraApi {
       goalService: String(row.goal_service ?? ""),
       completionCriteria: String(row.completion_criteria ?? ""),
       scheduleComment: String(row.schedule_comment ?? ""),
+      sourceUploadId: row.source_upload_id ? String(row.source_upload_id) : null,
+      siteId: row.site_id ? String(row.site_id) : null,
+      requiresAcknowledgement: Boolean(row.requires_acknowledgement),
+      discardedBy: row.discarded_by ? String(row.discarded_by) : null,
+      discardedByName: String(row.discarded_by_name ?? ""),
+      discardedAt: row.discarded_at ? String(row.discarded_at) : null,
+      discardReason: String(row.discard_reason ?? ""),
+    };
+  }
+
+  /** ISP workflow P1: a task row with its configuration fields. */
+  private mapIspProgramTask(row: Record<string, unknown>): IspProgramTask {
+    return {
+      id: String(row.id),
+      programId: String(row.program_id),
+      title: String(row.title ?? ""),
+      instructions: String(row.instructions ?? ""),
+      sortOrder: Number(row.sort_order ?? 0),
+      section: (row.section as IspProgramTask["section"]) ?? "outcome",
+      groupTitle: String(row.group_title ?? ""),
+      scoringMethodId: row.scoring_method_id ? String(row.scoring_method_id) : null,
+      frequency: (row.frequency as IspProgramTask["frequency"]) ?? "per_shift",
+      measureTarget: String(row.measure_target ?? ""),
+      checkSchedule: String(row.check_schedule ?? ""),
+      sourceItemId: row.source_item_id ? String(row.source_item_id) : null,
+    };
+  }
+
+  private mapIspAcknowledgement(row: Record<string, unknown>): IspAcknowledgement {
+    return {
+      id: String(row.id),
+      agencyId: String(row.agency_id),
+      programId: String(row.program_id),
+      staffUserId: String(row.staff_user_id),
+      staffName: String(row.staff_name ?? ""),
+      acknowledgedAt: String(row.acknowledged_at ?? ""),
+      publishedAt: String(row.published_at ?? ""),
     };
   }
 
@@ -4332,7 +4553,9 @@ export class HostedApi implements ComplyraApi {
       .single();
     throwIf(personError, "Individual not found.");
     void person;
-    const staffSeesAll = canConfigureIspTasks(session.roleKey);
+    // ISP workflow P1: drafts stay with whoever can configure ISP data
+    // (role default or per-person grant); RLS enforces the same.
+    const staffSeesAll = canConfigureIspData(session);
     let programQuery = this.client
       .from("isp_programs")
       .select("*")
@@ -4340,6 +4563,8 @@ export class HostedApi implements ComplyraApi {
       .eq("individual_id", individualId)
       .order("plan_year", { ascending: false });
     if (!staffSeesAll) programQuery = programQuery.eq("status", "approved");
+    // T135: a discarded draft is history, never one of the Individual's plans.
+    else programQuery = programQuery.neq("status", "discarded");
     const { data: programRows, error: programError } = await programQuery;
     throwIf(programError, "Could not load ISP programs.");
     const programs = (programRows ?? []).map((row) => this.mapIspProgram(row));
@@ -4374,18 +4599,19 @@ export class HostedApi implements ComplyraApi {
       ? await this.client.from("shift_note_task_scores").select("*").in("note_id", noteIds)
       : { data: [], error: null };
     throwIf(scoreError, "Could not load note scores.");
-    const tasksByProgram = new Map<string, { id: string; programId: string; title: string; instructions: string; sortOrder: number }[]>();
+    const tasksByProgram = new Map<string, IspProgramTask[]>();
     for (const row of taskRows ?? []) {
       const list = tasksByProgram.get(String(row.program_id)) ?? [];
-      list.push({
-        id: String(row.id),
-        programId: String(row.program_id),
-        title: String(row.title ?? ""),
-        instructions: String(row.instructions ?? ""),
-        sortOrder: Number(row.sort_order ?? 0),
-      });
+      list.push(this.mapIspProgramTask(row as Record<string, unknown>));
       tasksByProgram.set(String(row.program_id), list);
     }
+    const { data: ackRows, error: ackError } = programIds.length
+      ? await this.client.from("isp_program_acknowledgements").select("*").in("program_id", programIds)
+      : { data: [], error: null };
+    throwIf(ackError, "Could not load plan acknowledgements.");
+    const acknowledgements = (ackRows ?? []).map((row) =>
+      this.mapIspAcknowledgement(row as Record<string, unknown>),
+    );
     const taskTitleById = new Map<string, string>();
     for (const tasks of tasksByProgram.values()) {
       for (const task of tasks) taskTitleById.set(task.id, task.title);
@@ -4409,6 +4635,7 @@ export class HostedApi implements ComplyraApi {
         ...program,
         tasks: tasksByProgram.get(program.id) ?? [],
         scoringMethod: methodById.get(program.scoringMethodId) ?? null,
+        acknowledgements: acknowledgements.filter((ack) => ack.programId === program.id),
       })),
       scoringMethods,
       notes: (noteRows ?? []).map((row) => {
@@ -4455,7 +4682,12 @@ export class HostedApi implements ComplyraApi {
       .eq("agency_id", session.agencyId)
       .single();
     throwIf(error, "ISP program not found.");
-    return { session, program: this.mapIspProgram(data as Record<string, unknown>) };
+    const program = this.mapIspProgram(data as Record<string, unknown>);
+    // T146: a discarded draft is history (the database refuses the write too).
+    if (program.status === "discarded") {
+      throw new Error("This ISP draft was discarded. It is kept as history and cannot be changed or approved.");
+    }
+    return { session, program };
   }
 
   async createIspProgram(
@@ -4515,7 +4747,16 @@ export class HostedApi implements ComplyraApi {
       .select("id")
       .single();
     throwIf(error, "Could not create the ISP program.");
-    return String((data as { id: string }).id);
+    const id = String((data as { id: string }).id);
+    // T151: every Issue #80 program mutation is in the Activity log.
+    await this.audit(
+      session,
+      "isp.program_created",
+      `${session.fullName} created the draft ISP program "${name}" (plan year ${input.planYear.trim()}).`,
+      "isp_program",
+      id,
+    );
+    return id;
   }
 
   async updateIspProgram(
@@ -4523,7 +4764,6 @@ export class HostedApi implements ComplyraApi {
     patch: Parameters<ComplyraApi["updateIspProgram"]>[1],
   ) {
     const { session, program } = await this.requireIspProgram(programId);
-    void program;
     const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
     if (patch.name !== undefined) {
       const name = patch.name.trim();
@@ -4560,40 +4800,37 @@ export class HostedApi implements ComplyraApi {
     }
     const { error } = await this.client.from("isp_programs").update(update).eq("id", programId);
     throwIf(error, "Could not update the ISP program.");
+    const changed = Object.keys(update).filter((key) => key !== "updated_at");
+    if (changed.length) {
+      await this.audit(
+        session,
+        "isp.program_updated",
+        `${session.fullName} updated the ${program.status === "draft" ? "draft " : ""}ISP program "${program.name}" (${changed
+          .map((key) => key.replace(/_/g, " "))
+          .join(", ")}).`,
+        "isp_program",
+        programId,
+      );
+    }
   }
 
+  /**
+   * Issue #80 Approve (T146): through approve_isp_program(), which refuses a
+   * discarded or orphaned draft at the data layer (a table trigger refuses the
+   * same for any direct UPDATE), supersedes the prior approval and writes the
+   * Activity entry in one transaction.
+   */
   async approveIspProgram(programId: string) {
-    const { session, program } = await this.requireIspProgram(programId);
-    if (program.status === "approved") throw new Error("This program is already approved.");
-    const { data: tasks, error: taskError } = await this.client
-      .from("isp_program_tasks")
-      .select("id")
-      .eq("program_id", programId);
-    throwIf(taskError, "Could not load ISP tasks.");
-    if (!tasks?.length) throw new Error("Add at least one task before approving the program.");
-    const now = new Date().toISOString();
-    const { error: supersedeError } = await this.client
-      .from("isp_programs")
-      .update({ status: "superseded", updated_at: now })
-      .eq("agency_id", session.agencyId)
-      .eq("individual_id", program.individualId)
-      .eq("plan_year", program.planYear)
-      .eq("status", "approved")
-      .neq("id", programId);
-    throwIf(supersedeError, "Could not supersede the prior program.");
-    const { error } = await this.client
-      .from("isp_programs")
-      .update({
-        status: "approved",
-        approved_by: session.userId,
-        approved_by_name: session.fullName,
-        approved_at: now,
-        updated_at: now,
-      })
-      .eq("id", programId);
+    await this.requireIspProgram(programId);
+    const { error } = await this.client.rpc("approve_isp_program", { p_program_id: programId });
     throwIf(error, "Could not approve the ISP program.");
   }
 
+  /**
+   * Issue #80 task editor (T151): through save_isp_program_tasks(), which
+   * keeps tasks by id (edits in place, adds new, removes the rest) and logs
+   * every removed / added / edited task. Discarded programs are refused.
+   */
   async saveIspProgramTasks(
     programId: string,
     tasks: Parameters<ComplyraApi["saveIspProgramTasks"]>[1],
@@ -4601,27 +4838,17 @@ export class HostedApi implements ComplyraApi {
     await this.requireIspProgram(programId);
     const clean = tasks
       .map((task) => ({
+        id: task.id ?? null,
         title: normalizeTaskTitle(task.title),
         instructions: task.instructions.trim().slice(0, 500),
       }))
       .filter((task) => task.title.length > 0);
     if (clean.length > 60) throw new Error("An ISP program holds at most 60 tasks.");
-    const { error: deleteError } = await this.client
-      .from("isp_program_tasks")
-      .delete()
-      .eq("program_id", programId);
-    throwIf(deleteError, "Could not replace the task list.");
-    if (clean.length) {
-      const { error } = await this.client.from("isp_program_tasks").insert(
-        clean.map((task, i) => ({
-          program_id: programId,
-          title: task.title,
-          instructions: task.instructions,
-          sort_order: i,
-        })),
-      );
-      throwIf(error, "Could not save the tasks.");
-    }
+    const { error } = await this.client.rpc("save_isp_program_tasks", {
+      p_program_id: programId,
+      p_tasks: clean,
+    });
+    throwIf(error, "Could not save the tasks.");
   }
 
   async createIspScoringMethod(
@@ -4654,7 +4881,15 @@ export class HostedApi implements ComplyraApi {
       .select("id")
       .single();
     throwIf(error, "Could not create the scoring method.");
-    return String((data as { id: string }).id);
+    const id = String((data as { id: string }).id);
+    await this.audit(
+      session,
+      "isp.scoring_method_created",
+      `${session.fullName} created the ISP scoring method "${name}" (${levels.length} levels).`,
+      "isp_scoring_method",
+      id,
+    );
+    return id;
   }
 
   /** The published staff shift this note belongs to, or null when the house has no schedule. */
@@ -4722,6 +4957,21 @@ export class HostedApi implements ComplyraApi {
     if (!ispProgramVisibleToStaff(program)) {
       throw new Error("Notes can only be entered against an approved ISP program.");
     }
+    // ISP workflow P1: an acknowledgement-required publish unlocks entry only
+    // after this person acknowledged it (the DB trigger enforces the same).
+    if (!input.noteId && program.requiresAcknowledgement) {
+      const { data: ackRow, error: ackError } = await this.client
+        .from("isp_program_acknowledgements")
+        .select("id")
+        .eq("program_id", program.id)
+        .eq("staff_user_id", session.userId)
+        .eq("published_at", program.approvedAt)
+        .maybeSingle();
+      throwIf(ackError, "Could not check the plan acknowledgement.");
+      if (!ackRow) {
+        throw new Error("Acknowledge this Individual's plan and tasks before entering data.");
+      }
+    }
     assertCalendarDate(input.noteDate, "Use a valid note date.");
     const shift = input.shift.trim().slice(0, 80);
     if (!shift) throw new Error("Choose the shift for this note.");
@@ -4765,20 +5015,33 @@ export class HostedApi implements ComplyraApi {
     }
     const { data: taskRows, error: taskError } = await this.client
       .from("isp_program_tasks")
-      .select("id")
+      .select("id, scoring_method_id")
       .eq("program_id", program.id);
     throwIf(taskError, "Could not load ISP tasks.");
     const taskIds = new Set((taskRows ?? []).map((row) => String(row.id)));
-    const { data: methodRow, error: methodError } = await this.client
+    // Each task scores on its own scale when it has one (ISP workflow P1),
+    // else on the program's method.
+    const methodIds = [
+      ...new Set([
+        program.scoringMethodId,
+        ...(taskRows ?? []).map((row) => String(row.scoring_method_id ?? "")).filter(Boolean),
+      ]),
+    ].filter(Boolean);
+    const { data: methodRows, error: methodError } = await this.client
       .from("isp_scoring_methods")
-      .select("levels")
-      .eq("id", program.scoringMethodId)
-      .single();
+      .select("id, levels")
+      .in("id", methodIds);
     throwIf(methodError, "Could not load the scoring method.");
-    const levelIds = new Set(
-      (Array.isArray(methodRow?.levels) ? methodRow.levels : []).map((level: { id: string }) =>
-        String(level.id),
-      ),
+    const levelsByMethod = new Map(
+      (methodRows ?? []).map((row) => [
+        String(row.id),
+        new Set(
+          (Array.isArray(row.levels) ? row.levels : []).map((level: { id: string }) => String(level.id)),
+        ),
+      ]),
+    );
+    const methodByTask = new Map(
+      (taskRows ?? []).map((row) => [String(row.id), String(row.scoring_method_id ?? "") || program.scoringMethodId]),
     );
     const cleanScores = input.scores
       .map((score) => ({
@@ -4788,7 +5051,7 @@ export class HostedApi implements ComplyraApi {
       }))
       .filter((score) => taskIds.has(score.taskId));
     for (const score of cleanScores) {
-      if (!levelIds.has(score.levelId)) {
+      if (!levelsByMethod.get(methodByTask.get(score.taskId) ?? "")?.has(score.levelId)) {
         throw new Error("Choose a valid score for every scored task.");
       }
     }
@@ -8528,6 +8791,31 @@ export class HostedApi implements ComplyraApi {
       .eq("agency_id", membership.agency_id)
       .eq("template_key", roleKey)
       .maybeSingle();
+    // Per-person grants (hr_staff_permission_grants) join the session; the
+    // database honours the same rows. One read covers every kind, and a
+    // failed read simply leaves the grants off — it never widens access or
+    // blocks sign-in.
+    const personalGrants = await this.activePersonalGrants(membership.agency_id, profile.id);
+    const grantedKeys = personalGrants.map((grant) => String(grant.permission_key));
+    // QA AUDITOR GRANT: an administrator-given qa.audit grant (eligible roles only).
+    const qaAuditorGrant =
+      !qaAuditorGrantProblem(roleKey) && grantedKeys.includes("qa.audit");
+    const permissions: PermissionMap = withQaAuditorGrant(
+      {
+        ...((agencyRole?.permissions as PermissionMap) ?? defaultPermissions(roleKey)),
+        // ISP workflow P1: per-person grants of the pipeline permissions
+        // (the staffer may read their own grants; has_permission() honors them).
+        ...pipelineGrantOverlay(personalGrants),
+      },
+      roleKey,
+      qaAuditorGrant,
+    );
+    // T110: capabilities an administrator grants to one person
+    // (activity.read) open the same surfaces as a role grant
+    // (private.can_read_activity_log honours the same rows).
+    for (const key of grantedKeys) {
+      if (isPersonGrantableKey(key)) permissions[key] = true;
+    }
     return {
       userId: profile.id,
       email: profile.email || email,
@@ -8543,7 +8831,7 @@ export class HostedApi implements ComplyraApi {
       siteId: membership.site_id,
       mustChangePassword: Boolean(profile.must_change_password),
       expiresOn: membership.expires_on ? String(membership.expires_on).slice(0, 10) : null,
-      permissions: (agencyRole?.permissions as PermissionMap) ?? defaultPermissions(roleKey),
+      permissions,
       platformAdmin: Boolean(profile.platform_admin),
       agencyProvisionedBy: agency?.provisioned_by === "self" || agency?.provisioned_by === "platform"
         ? agency.provisioned_by
@@ -8553,6 +8841,29 @@ export class HostedApi implements ComplyraApi {
           ? agency.status
           : "active",
     };
+  }
+
+  /**
+   * T110: this person's active per-person grants (hr_staff_permission_grants;
+   * the select policy shows a person their own rows). A failed read never
+   * blocks sign-in — it only withholds the extra surface; the database check
+   * is the enforcement either way.
+   */
+  private async activePersonalGrants(
+    agencyId: string,
+    userId: string,
+  ): Promise<{ permission_key: unknown }[]> {
+    try {
+      const { data, error } = await this.client
+        .from("hr_staff_permission_grants")
+        .select("permission_key")
+        .eq("agency_id", agencyId)
+        .eq("staff_id", userId)
+        .is("revoked_at", null);
+      return error ? [] : ((data ?? []) as { permission_key: unknown }[]);
+    } catch {
+      return [];
+    }
   }
 
   private async audit(
@@ -9021,7 +9332,10 @@ export class HostedApi implements ComplyraApi {
     session: SessionUser,
   ): Promise<void> {
     if (!roleRequiresMedClearance(session.roleKey)) return;
-    const profile = await this.staffTrainingProfileFor(session, session.userId);
+    // Chart checklists never feed clearance, so the dose path skips them.
+    const profile = await this.staffTrainingProfileFor(session, session.userId, {
+      chartChecklists: false,
+    });
     if (!profile.clearedForInRatio) {
       throw new Error(MED_ADMIN_CLEARANCE_MESSAGE);
     }
@@ -9051,6 +9365,7 @@ export class HostedApi implements ComplyraApi {
   private async staffTrainingProfileFor(
     session: SessionUser,
     userId: string,
+    opts: { chartChecklists?: boolean } = {},
   ): Promise<StaffTrainingProfile> {
     const fullName = await this.profileName(userId);
     const today = centralTodayIso();
@@ -9070,14 +9385,37 @@ export class HostedApi implements ComplyraApi {
       this.mapTrainingSignoff(row),
     );
     const signoffsByRequirement = new Map(signoffs.map((row) => [row.requirementId, row]));
+    // The in-home checklists on Individuals' charts — the same
+    // training_checklists rows the chart's "Assigned staff" card shows and
+    // the signing flow writes. Read here so the profile reflects them
+    // (RLS: the staffer's own rows, hr.view_staff, or the Individual's
+    // readers — the same audience allowed to open this profile).
+    const { data: checklistRows, error: checklistError } =
+      opts.chartChecklists === false
+        ? { data: [] as Record<string, unknown>[], error: null }
+        : await this.client
+            .from("training_checklists")
+            .select("*")
+            .eq("agency_id", session.agencyId)
+            .eq("staff_user_id", userId);
+    throwIf(checklistError, "Could not load chart training checklists.");
+    const chartRows = ((checklistRows ?? []) as Record<string, unknown>[]).map((row) =>
+      mapTrainingChecklist(row),
+    );
     const individualIds = [
       ...new Set(requirements.map((row) => row.individualId).filter(Boolean)),
     ] as string[];
-    const { data: people } = individualIds.length
-      ? await this.client.from("individuals").select("id, full_name").in("id", individualIds)
-      : { data: [] as { id: string; full_name: string }[] };
-    const individualNames = new Map(
-      ((people ?? []) as { id: string; full_name: string }[]).map((row) => [row.id, row.full_name]),
+    const lookupIds = [...new Set([...individualIds, ...chartRows.map((row) => row.individualId)])];
+    const { data: people } = lookupIds.length
+      ? await this.client.from("individuals").select("id, full_name, site_id").in("id", lookupIds)
+      : { data: [] as { id: string; full_name: string; site_id: string | null }[] };
+    const peopleRows = (people ?? []) as { id: string; full_name: string; site_id: string | null }[];
+    const individualNames = new Map(peopleRows.map((row) => [row.id, row.full_name]));
+    const chartChecklists = chartChecklistViews(
+      chartRows,
+      new Map(
+        peopleRows.map((row) => [row.id, { fullName: row.full_name, siteId: row.site_id ?? null }]),
+      ),
     );
     const views: TrainingRequirementView[] = [];
     for (const requirement of requirements) {
@@ -9113,6 +9451,7 @@ export class HostedApi implements ComplyraApi {
         ...requirements.map((row) => row.siteId).filter(Boolean),
         ...countersignatures.map((row) => row.siteId),
         ...sessions.map((row) => row.siteId),
+        ...chartChecklists.map((row) => row.siteId).filter(Boolean),
       ]),
     ] as string[];
     const { data: siteRows } = siteIds.length
@@ -9135,6 +9474,7 @@ export class HostedApi implements ComplyraApi {
       returns: returnRows.map((row) => this.mapTrainingReturn(row)),
       records: recordRows.map((row) => this.mapTrainingRecord(row)),
       hourRules,
+      chartChecklists,
     });
   }
 
@@ -10948,6 +11288,67 @@ export class HostedApi implements ComplyraApi {
         .eq("id", String((schedule as Record<string, unknown>).id));
     }
     return finalized;
+  }
+
+  async listQaAuditorGrants(): Promise<QaAuditorGrant[]> {
+    const session = await this.requireSession();
+    if (!canManageQaAuditorGrants(session)) throw new Error("Only an administrator can manage QA auditors.");
+    const { data, error } = await this.client
+      .from("hr_staff_permission_grants")
+      .select("id, agency_id, staff_id, granted_by, granted_at, revoked_at, revoked_by")
+      .eq("agency_id", session.agencyId)
+      .eq("permission_key", "qa.audit")
+      .order("granted_at", { ascending: false });
+    if (error) throw new Error("Could not load QA auditors.");
+    return ((data ?? []) as Record<string, unknown>[]).map(mapQaAuditorGrantRow);
+  }
+
+  async grantQaAuditor(staffId: string): Promise<QaAuditorGrant> {
+    const session = await this.requireSession();
+    if (!canManageQaAuditorGrants(session)) throw new Error("Only an administrator can grant QA auditing.");
+    const { data: member, error: memberError } = await this.client
+      .from("memberships")
+      .select("id, role_key, role")
+      .eq("agency_id", session.agencyId)
+      .eq("user_id", staffId)
+      .maybeSingle();
+    if (memberError || !member) throw new Error("Staff member not found.");
+    const problem = qaAuditorGrantProblem(String(member.role_key ?? member.role));
+    if (problem) throw new Error(problem);
+    const existing = activeQaAuditorGrant(await this.listQaAuditorGrants(), staffId);
+    if (existing) return existing;
+    // The database re-checks: administrator only, eligible role,
+    // granted_by = the caller (qa_auditor_grant migration).
+    const { data, error } = await this.client
+      .from("hr_staff_permission_grants")
+      .insert({
+        agency_id: session.agencyId,
+        staff_id: staffId,
+        permission_key: "qa.audit",
+        granted_by: session.userId,
+      })
+      .select("id, agency_id, staff_id, granted_by, granted_at, revoked_at, revoked_by")
+      .single();
+    if (error || !data) throw new Error("Could not grant QA auditing.");
+    await this.audit(session, "member.qa_auditor_granted", "QA auditing granted", "membership", String(member.id));
+    return mapQaAuditorGrantRow(data as Record<string, unknown>);
+  }
+
+  async revokeQaAuditor(staffId: string): Promise<void> {
+    const session = await this.requireSession();
+    if (!canManageQaAuditorGrants(session)) throw new Error("Only an administrator can revoke QA auditing.");
+    const { data, error } = await this.client
+      .from("hr_staff_permission_grants")
+      .update({ revoked_at: new Date().toISOString(), revoked_by: session.userId })
+      .eq("agency_id", session.agencyId)
+      .eq("staff_id", staffId)
+      .eq("permission_key", "qa.audit")
+      .is("revoked_at", null)
+      .select("id");
+    if (error) throw new Error("Could not revoke QA auditing.");
+    if ((data ?? []).length) {
+      await this.audit(session, "member.qa_auditor_revoked", "QA auditing revoked", "membership", staffId);
+    }
   }
 
   async raiseQaDispute(
@@ -14723,6 +15124,24 @@ export class HostedApi implements ComplyraApi {
     );
   }
 
+  /**
+   * T94: the ACTIVE chart allergies (individual_profiles.profile.allergies,
+   * read fresh) that an order's medication name matches. The hosted
+   * medication_orders workflow trigger repeats this check at activation.
+   */
+  private async orderAllergyConflicts(
+    session: SessionUser,
+    individualId: string,
+    medicationName: string,
+  ): Promise<AllergyConflict[]> {
+    const person = await this.individualRecord(individualId);
+    if (!person || person.agencyId !== session.agencyId) {
+      throw new Error("Individual not found or outside your assigned access.");
+    }
+    const profile = await this.individualProfile(person);
+    return findAllergyConflicts(medicationName, profile.allergies);
+  }
+
   async createMedicationOrder(
     input: CreateMedicationOrderInput,
   ): Promise<MedicationOrder> {
@@ -14731,6 +15150,16 @@ export class HostedApi implements ComplyraApi {
       throw new Error("Only a nurse or Program Manager creates medication orders.");
     }
     const draft = validateOrderInput(input);
+    // T94 entry gate: a medication matching an active chart allergy is not
+    // saved until the person entering it has seen the warning.
+    const conflicts = await this.orderAllergyConflicts(
+      session,
+      input.individualId,
+      draft.medicationName,
+    );
+    if (conflicts.length > 0 && !input.allergyWarningAcknowledged) {
+      throw new AllergyConflictError("entry", conflicts);
+    }
     const { data, error } = await this.client
       .from("medication_orders")
       .insert({
@@ -14761,6 +15190,15 @@ export class HostedApi implements ComplyraApi {
       "medication_order",
       order.id,
     );
+    if (conflicts.length > 0) {
+      await this.audit(
+        session,
+        "medication.order_allergy_warning",
+        allergyWarningLogDetail(session.fullName, draft.medicationName, conflicts),
+        "medication_order",
+        order.id,
+      );
+    }
     return order;
   }
 
@@ -14789,6 +15227,14 @@ export class HostedApi implements ComplyraApi {
       prescriberName: patch.prescriberName ?? order.prescriberName,
       reason: patch.reason ?? order.reason,
     });
+    const conflicts = await this.orderAllergyConflicts(
+      session,
+      order.individualId,
+      draft.medicationName,
+    );
+    if (conflicts.length > 0 && !patch.allergyWarningAcknowledged) {
+      throw new AllergyConflictError("entry", conflicts);
+    }
     const { data, error } = await this.client
       .from("medication_orders")
       .update({
@@ -14808,12 +15254,21 @@ export class HostedApi implements ComplyraApi {
       .select("*")
       .single();
     throwIf(error, "Could not update the medication order.");
+    if (conflicts.length > 0) {
+      await this.audit(
+        session,
+        "medication.order_allergy_warning",
+        allergyWarningLogDetail(session.fullName, draft.medicationName, conflicts),
+        "medication_order",
+        orderId,
+      );
+    }
     return mapMedicationOrder(data as Record<string, unknown>);
   }
 
   async activateMedicationOrder(
     orderId: string,
-    input?: { initialCount?: number },
+    input?: { initialCount?: number; allergyOverrideReason?: string },
   ): Promise<MedicationOrder> {
     const { session, order } = await this.medOrderOrThrow(orderId);
     if (!canManageMedicationOrders(session.roleKey)) {
@@ -14821,6 +15276,18 @@ export class HostedApi implements ComplyraApi {
     }
     if (order.status !== "draft") {
       throw new Error("Only a draft order can be activated.");
+    }
+    // T94 activation gate: re-read the chart's allergies NOW and refuse a
+    // matching order without an override reason — before any MAR write.
+    // The database trigger re-checks the same rule on the status flip.
+    const conflicts = await this.orderAllergyConflicts(
+      session,
+      order.individualId,
+      order.medicationName,
+    );
+    const overrideReason = (input?.allergyOverrideReason ?? "").trim();
+    if (conflicts.length > 0 && !overrideReason) {
+      throw new AllergyConflictError("activation", conflicts);
     }
     const fields = projectOrderToMedication(order);
     const now = new Date().toISOString();
@@ -14930,6 +15397,15 @@ export class HostedApi implements ComplyraApi {
         activated_by: session.userId,
         activated_by_name: session.fullName,
         activated_at: now,
+        ...(conflicts.length > 0
+          ? {
+              allergy_override_reason: overrideReason,
+              allergy_override_by: session.userId,
+              allergy_override_by_name: session.fullName,
+              allergy_override_at: now,
+              allergy_override_allergens: conflictAllergens(conflicts),
+            }
+          : {}),
       })
       .eq("id", orderId)
       .eq("agency_id", session.agencyId)
@@ -14937,6 +15413,20 @@ export class HostedApi implements ComplyraApi {
       .single();
     throwIf(upError, "Could not activate the order.");
     const activated = mapMedicationOrder(updated as Record<string, unknown>);
+    if (conflicts.length > 0) {
+      await this.audit(
+        session,
+        "medication.order_allergy_override",
+        allergyOverrideLogDetail(
+          session.fullName,
+          activated.medicationName,
+          conflicts,
+          overrideReason,
+        ),
+        "medication_order",
+        activated.id,
+      );
+    }
     await this.audit(
       session,
       "medication.order_activated",
@@ -14945,6 +15435,43 @@ export class HostedApi implements ComplyraApi {
       activated.id,
     );
     return activated;
+  }
+
+  async discardMedicationOrder(orderId: string, reason?: string): Promise<MedicationOrder> {
+    const { session, order } = await this.medOrderOrThrow(orderId);
+    if (!canManageMedicationOrders(session.roleKey)) {
+      throw new Error("Only a nurse or Program Manager discards medication orders.");
+    }
+    if (order.status !== "draft") {
+      throw new Error("Only a draft order can be discarded. Discontinue an active order instead.");
+    }
+    const trimmed = (reason ?? "").trim();
+    const { data, error } = await this.client
+      .from("medication_orders")
+      .update({
+        status: "discarded",
+        discarded_by: session.userId,
+        discarded_by_name: session.fullName,
+        discarded_at: new Date().toISOString(),
+        discard_reason: trimmed,
+      })
+      .eq("id", orderId)
+      .eq("agency_id", session.agencyId)
+      .eq("status", "draft")
+      .select("*")
+      .single();
+    throwIf(error, "Could not discard the draft order.");
+    const discarded = mapMedicationOrder(data as Record<string, unknown>);
+    await this.audit(
+      session,
+      "medication.order_discarded",
+      `${session.fullName} discarded the draft order for ${discarded.medicationName}${
+        trimmed ? `: ${trimmed}` : ""
+      }`,
+      "medication_order",
+      discarded.id,
+    );
+    return discarded;
   }
 
   async discontinueMedicationOrder(
@@ -16961,12 +17488,14 @@ export class HostedApi implements ComplyraApi {
   async extractDocumentUpload(
     uploadId: string,
     documentText: string,
-  ): Promise<{ ok: boolean; fallbackUsed: boolean }> {
+    pages?: ExtractionPage[] | null,
+  ): Promise<{ ok: boolean; fallbackUsed: boolean; needsAttention?: boolean }> {
     const session = await this.requireSession();
     this.requirePermission(session, "documents.review");
     const result = await invokeEdgeFunction<{
       ok?: boolean;
       fallback_used?: boolean;
+      needs_attention?: boolean;
       error?: string;
     }>(this.client, "extract-pcsp", {
       upload_id: uploadId,
@@ -16974,10 +17503,14 @@ export class HostedApi implements ComplyraApi {
         await this.listDocumentUploads()
       ).find((u) => u.id === uploadId)?.documentType,
       document_text: documentText,
+      // The document page by page, in order: typed pages as text, scanned
+      // pages as page images (read by the AI under the Google Cloud BAA).
+      ...(pages && pages.length > 0 ? { document_pages: toDocumentPagesPayload(pages) } : {}),
     });
     return {
       ok: result.ok !== false,
       fallbackUsed: Boolean(result.fallback_used),
+      needsAttention: Boolean(result.needs_attention),
     };
   }
 
@@ -17026,6 +17559,226 @@ export class HostedApi implements ComplyraApi {
     const result = data as { item?: Record<string, unknown> } | null;
     if (!result?.item) throw new Error("Could not activate the trackable item.");
     return mapTrackableItem(result.item);
+  }
+
+  // ------------------------------------------------------------------
+  // ISP workflow P1 — one-tap Add, undo, configuration workspace,
+  // publish / acknowledge, readiness, pipeline grants. Every gate is
+  // re-checked inside the RPCs (capability checks, not role checks).
+  // ------------------------------------------------------------------
+
+  async acceptTrackableItem(itemId: string): Promise<TrackableItem> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "documents.review");
+    const { data, error } = await this.client.rpc("accept_trackable_item", { p_item_id: itemId });
+    throwIf(error, "Could not add the item.");
+    const result = data as { item?: Record<string, unknown> } | null;
+    if (!result?.item) throw new Error("Could not add the item.");
+    return mapTrackableItem(result.item);
+  }
+
+  async removePlacedRecord(itemId: string): Promise<TrackableItem> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "documents.review");
+    const { data, error } = await this.client.rpc("remove_placed_record", { p_item_id: itemId });
+    throwIf(error, "Could not remove what this item placed.");
+    if (!data) throw new Error("Could not remove what this item placed.");
+    return mapTrackableItem(data as Record<string, unknown>);
+  }
+
+  async getIspConfiguration(uploadId: string): Promise<IspConfigurationView | null> {
+    const session = await this.requireSession();
+    const configure = canConfigureIspData(session);
+    if (!configure && !hasPermission(session, "documents.review")) {
+      throw new Error("You do not have permission to do that.");
+    }
+    // RLS hides drafts from anyone without isp.configure.
+    const { data: programRows, error } = await this.client
+      .from("isp_programs")
+      .select("*")
+      .eq("agency_id", session.agencyId)
+      .eq("source_upload_id", uploadId);
+    throwIf(error, "Could not load the ISP data configuration.");
+    const programs = (programRows ?? []).map((row) => this.mapIspProgram(row as Record<string, unknown>));
+    // T135: the open draft, else the live published version; discarded
+    // drafts are history and never shown as the configuration.
+    const { program, published } = pickConfigurationPrograms(programs);
+    if (!program) return null;
+    const [{ data: taskRows, error: taskError }, { data: methodRows, error: methodError }, { data: ackRows, error: ackError }] =
+      await Promise.all([
+        this.client.from("isp_program_tasks").select("*").eq("program_id", program.id).order("sort_order", { ascending: true }),
+        this.client.from("isp_scoring_methods").select("*").eq("agency_id", session.agencyId).order("name", { ascending: true }),
+        this.client.from("isp_program_acknowledgements").select("*").eq("program_id", program.id),
+      ]);
+    throwIf(taskError, "Could not load ISP tasks.");
+    throwIf(methodError, "Could not load scoring methods.");
+    throwIf(ackError, "Could not load plan acknowledgements.");
+    const scoringMethods = (methodRows ?? []).map((row) => this.mapIspScoringMethod(row as Record<string, unknown>));
+    return {
+      program: {
+        ...program,
+        tasks: (taskRows ?? []).map((row) => this.mapIspProgramTask(row as Record<string, unknown>)),
+        scoringMethod: scoringMethods.find((m) => m.id === program.scoringMethodId) ?? null,
+        acknowledgements: (ackRows ?? []).map((row) => this.mapIspAcknowledgement(row as Record<string, unknown>)),
+      },
+      scoringMethods,
+      isDraft: program.status === "draft",
+      published: publishedSummary(published),
+    };
+  }
+
+  private ispTaskPayload(tasks: ConfigTaskInput[]) {
+    return tasks.map((task) => ({
+      id: task.id ?? null,
+      title: task.title,
+      instructions: task.instructions,
+      section: task.section,
+      group_title: task.groupTitle,
+      scale_key: task.scaleKey,
+      frequency: task.frequency,
+      measure_target: task.measureTarget,
+      check_schedule: task.checkSchedule,
+      source_item_id: task.sourceItemId ?? null,
+    }));
+  }
+
+  async saveIspConfigurationTasks(programId: string, tasks: ConfigTaskInput[]) {
+    const session = await this.requireSession();
+    if (!canConfigureIspData(session)) throw new Error("You do not have permission to edit ISP data.");
+    const { error } = await this.client.rpc("save_isp_configuration_tasks", {
+      p_program_id: programId,
+      p_tasks: this.ispTaskPayload(tasks),
+    });
+    throwIf(error, "Could not save the ISP data tasks.");
+  }
+
+  async updateIspConfiguration(
+    programId: string,
+    patch: { name: string; effectiveOn: string; expiresOn: string },
+  ) {
+    const session = await this.requireSession();
+    if (!canConfigureIspData(session)) throw new Error("You do not have permission to edit ISP data.");
+    const { error } = await this.client.rpc("update_isp_configuration", {
+      p_program_id: programId,
+      p_name: patch.name,
+      p_effective_on: patch.effectiveOn,
+      p_expires_on: patch.expiresOn,
+    });
+    throwIf(error, "Could not update the ISP data configuration.");
+  }
+
+  async publishIspConfiguration(programId: string) {
+    const session = await this.requireSession();
+    if (!canConfigureIspData(session)) throw new Error("You do not have permission to publish ISP data.");
+    const { error } = await this.client.rpc("publish_isp_configuration", { p_program_id: programId });
+    throwIf(error, "Could not publish the ISP data.");
+  }
+
+  // T134: the chart entry reads through a security-definer RPC gated on
+  // isp.configure (live has_permission, so a revoked grant stops here even
+  // with a stale session) — not document_uploads, which RLS opens only to
+  // documents.review / documents.view.
+  async listIspConfigurationSources(individualId: string): Promise<IspConfigurationSource[]> {
+    const session = await this.requireSession();
+    if (!canConfigureIspData(session)) throw new Error("You do not have permission to edit ISP data.");
+    const { data, error } = await this.client.rpc("list_isp_configuration_sources", {
+      p_individual_id: individualId,
+    });
+    throwIf(error, "Could not load the ISP data configurations.");
+    return (Array.isArray(data) ? data : []).map((raw) => {
+      const row = raw as Record<string, unknown>;
+      const state = row.state === "draft" || row.state === "published" ? row.state : "none";
+      return {
+        uploadId: String(row.upload_id),
+        fileName: String(row.file_name ?? ""),
+        uploadedAt: String(row.uploaded_at ?? ""),
+        state,
+        programId: row.program_id ? String(row.program_id) : null,
+        programName: row.program_name ? String(row.program_name) : null,
+        publishedProgramId: row.published_program_id ? String(row.published_program_id) : null,
+        draftProgramId: row.draft_program_id ? String(row.draft_program_id) : null,
+        revisionInProgress: row.revision_in_progress === true,
+      };
+    });
+  }
+
+  async openIspConfigurationDraft(uploadId: string): Promise<string> {
+    const session = await this.requireSession();
+    if (!canConfigureIspData(session)) throw new Error("You do not have permission to edit ISP data.");
+    const { data, error } = await this.client.rpc("open_isp_configuration_draft", { p_upload_id: uploadId });
+    throwIf(error, "Could not open the ISP data draft.");
+    return String(data);
+  }
+
+  // T135: the first save of an edit to a published configuration creates the
+  // draft revision and applies the edit in ONE transaction (opening the
+  // editor creates nothing).
+  async startIspConfigurationRevision(uploadId: string, input: ConfigRevisionInput): Promise<string> {
+    const session = await this.requireSession();
+    if (!canConfigureIspData(session)) throw new Error("You do not have permission to edit ISP data.");
+    const { data, error } = await this.client.rpc("start_isp_configuration_revision", {
+      p_upload_id: uploadId,
+      p_name: input.name,
+      p_effective_on: input.effectiveOn,
+      p_expires_on: input.expiresOn,
+      p_tasks: this.ispTaskPayload(input.tasks),
+    });
+    throwIf(error, "Could not save the draft revision.");
+    return String(data);
+  }
+
+  // T135: discard a draft (terminal status + who / when / why, logged).
+  async discardIspConfigurationDraft(programId: string, reason: string): Promise<void> {
+    const session = await this.requireSession();
+    if (!canConfigureIspData(session)) throw new Error("You do not have permission to edit ISP data.");
+    if (!reason.trim()) throw new Error("Give a reason for discarding this draft.");
+    const { error } = await this.client.rpc("discard_isp_configuration_draft", {
+      p_program_id: programId,
+      p_reason: reason.trim(),
+    });
+    throwIf(error, "Could not discard the draft.");
+  }
+
+  async acknowledgeIspProgram(programId: string) {
+    await this.requireSession();
+    const { error } = await this.client.rpc("acknowledge_isp_program", { p_program_id: programId });
+    throwIf(error, "Could not record the acknowledgement.");
+  }
+
+  async getIspReadiness(programId: string): Promise<IspReadiness> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("isp_configuration_readiness", { p_program_id: programId });
+    throwIf(error, "Could not load readiness.");
+    return mapIspReadiness((data ?? {}) as Record<string, unknown>);
+  }
+
+  async listPipelinePermissionGrants(): Promise<StaffPermissionGrant[]> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "roles.manage");
+    const { data, error } = await this.client.rpc("list_pipeline_permission_grants");
+    throwIf(error, "Could not load access grants.");
+    return ((data ?? []) as Record<string, unknown>[]).map((row) => ({
+      id: String(row.id),
+      agencyId: String(row.agency_id),
+      staffId: String(row.staff_id),
+      permissionKey: String(row.permission_key),
+      grantedBy: row.granted_by ? String(row.granted_by) : null,
+      grantedByName: String(row.granted_by_name ?? ""),
+      grantedAt: String(row.granted_at ?? ""),
+      revokedAt: row.revoked_at ? String(row.revoked_at) : null,
+      revokedBy: row.revoked_by ? String(row.revoked_by) : null,
+    }));
+  }
+
+  async setPipelinePermissionGrant(staffId: string, permissionKey: PipelineGrantableKey, granted: boolean) {
+    const session = await this.requireSession();
+    this.requirePermission(session, "roles.manage");
+    const { error } = await this.client.rpc("set_pipeline_permission_grant", {
+      p_staff_id: staffId,
+      p_permission_key: permissionKey,
+      p_granted: granted,
+    });
+    throwIf(error, "Could not change access.");
   }
 
   async listPhysicianOrders(individualId: string): Promise<PhysicianOrderLine[]> {
@@ -17373,6 +18126,7 @@ function mapProfile(row: Record<string, unknown>) {
     jobTitle: (row.job_title as string) ?? "DSP",
     username: (row.username as string) ?? "",
     hiredOn: row.hired_on ? String(row.hired_on).slice(0, 10) : null,
+    supervisorId: (row.supervisor_id as string | null | undefined) ?? null,
   };
 }
 
@@ -17440,6 +18194,43 @@ function mapDocumentUpload(row: Record<string, unknown>): DocumentUpload {
     uploadedAt: row.uploaded_at as string,
     status: row.status as DocumentStatus,
   };
+}
+
+/** ISP workflow P1: isp_configuration_readiness() → the shared readiness view. */
+function mapIspReadiness(row: Record<string, unknown>): IspReadiness {
+  const programId = String(row.program_id ?? "");
+  const approvedAt = String(row.approved_at ?? "");
+  const staff = Array.isArray(row.staff) ? (row.staff as Record<string, unknown>[]) : [];
+  return computeReadiness(
+    {
+      id: programId,
+      status: (row.status as IspProgram["status"]) ?? "draft",
+      approvedAt,
+      requiresAcknowledgement: Boolean(row.requires_acknowledgement),
+    },
+    staff.map((s) => ({ userId: String(s.user_id), name: String(s.name ?? ""), roleKey: String(s.role_key ?? "") })),
+    staff
+      .filter((s) => s.acknowledged_at)
+      .map((s) => ({
+        id: `${programId}-${String(s.user_id)}`,
+        agencyId: "",
+        programId,
+        staffUserId: String(s.user_id),
+        staffName: String(s.name ?? ""),
+        acknowledgedAt: String(s.acknowledged_at),
+        publishedAt: approvedAt,
+      })),
+  );
+}
+
+/** ISP workflow P1: active pipeline grants → a permission overlay. */
+function pipelineGrantOverlay(rows: { permission_key?: unknown }[]): Partial<PermissionMap> {
+  const overlay: Partial<PermissionMap> = {};
+  for (const row of rows) {
+    const key = String(row.permission_key ?? "");
+    if (isPipelineGrantableKey(key)) overlay[key] = true;
+  }
+  return overlay;
 }
 
 function mapTrackableItem(row: Record<string, unknown>): TrackableItem {

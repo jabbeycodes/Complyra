@@ -35,6 +35,9 @@ export const PERMISSION_KEYS = [
   "documents.upload",
   // PCSP-EXTRACTION (documents.review goes here)
   "documents.review",
+  // ISP WORKFLOW P1 (2026-12-07): edit + publish the ISP Data configuration
+  // built from an accepted PCSP. PM default; grantable to any one person.
+  "isp.configure",
   "requirements.approve",
   "requirements.complete",
   "acknowledgments.manage",
@@ -42,6 +45,11 @@ export const PERMISSION_KEYS = [
   "clinical.view",
   "audit.read",
   "audit.export",
+  // PAYROLL-INTEGRITY (T110): read the Activity log's workforce events
+  // (timecards, time clock, payroll, onboarding) without the care-record
+  // audit access that audit.read carries. HR holds it by default; it is
+  // grantable per person (hr_staff_permission_grants) by an administrator.
+  "activity.read",
   // QA-AUDIT (qa.* goes here)
   "qa.audit",
   "qa.dispute",
@@ -207,6 +215,8 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "documents.upload",
       // PCSP-EXTRACTION: review/approve AI-extracted items.
       "documents.review",
+      // ISP WORKFLOW P1: the PM owns the PCSP → ISP Data pipeline by default.
+      "isp.configure",
       "requirements.approve",
       "requirements.complete",
       "acknowledgments.manage",
@@ -371,6 +381,9 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       // MESSAGING: HR is an operational staff role for internal messaging
       // (messaging is staff communication, not a care-record surface).
       "messages.use",
+      // PAYROLL-INTEGRITY (T110): the approving role reads the audit trail
+      // of the work it owns — the workforce slice of the Activity log.
+      "activity.read",
     ]),
   },
   {
@@ -457,6 +470,8 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   "documents.upload": "Create and upload plans",
   // PCSP-EXTRACTION (2026-09-14): review/approve AI-extracted document items.
   "documents.review": "Review and approve extracted document items",
+  // ISP WORKFLOW P1 (2026-12-07)
+  "isp.configure": "Edit and publish ISP data built from a PCSP",
   "requirements.approve": "Approve requirements",
   "requirements.complete": "Record completions",
   "acknowledgments.manage": "Manage acknowledgment sheets",
@@ -464,9 +479,10 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   "clinical.view": "View clinical / delegation records",
   "audit.read": "Open Audit center",
   "audit.export": "Export audit packets",
+  "activity.read": "Read the Activity log (timecards, time clock, payroll, onboarding)",
   // QA-AUDIT (2026-09-14)
   "qa.audit": "Conduct QA audits (score items, finalize)",
-  "qa.dispute": "Dispute QA findings with photo evidence",
+  "qa.dispute": "Dispute QA findings with a picture or file as evidence",
   "qa.schedule": "Schedule QA audits for program sites",
   "sites.create": "Add program sites",
   // AUDIT-READINESS (corrective actions)
@@ -752,6 +768,20 @@ export function canCreateIndividual(roleKey: string) {
  */
 export function canConfigureIspTasks(roleKey: string) {
   return ["administrator", "program_manager"].includes(roleKey);
+}
+
+/**
+ * ISP workflow P1 — edit and publish the ISP Data configuration built from a
+ * PCSP. A capability check, not a role check: the isp.configure permission
+ * (PM / administrator by role default, or a per-person grant from Manage
+ * access), plus the Issue #80 configuring roles.
+ */
+export function canConfigureIspData(session: {
+  roleKey: string;
+  permissions?: Partial<PermissionMap>;
+  role?: string;
+}) {
+  return canConfigureIspTasks(session.roleKey) || hasPermission(session, "isp.configure");
 }
 
 /** Issue #80 — who may enter shift notes against an approved ISP program. */

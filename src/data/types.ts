@@ -75,6 +75,12 @@ export interface Profile {
   platformAdmin?: boolean;
   /** First day with the agency. CPI and PBS are due this many days later. */
   hiredOn?: string | null;
+  /**
+   * The staff member's supervisor (profiles.supervisor_id, set at
+   * employee activation). A program manager's dashboard groups the house
+   * managers they supervise.
+   */
+  supervisorId?: string | null;
   /** Set when the person deleted their account (Apple 5.1.1(v)). */
   deletedAt?: string | null;
 }
@@ -181,6 +187,8 @@ export interface AuditEvent {
   targetId: string | null;
   detail: string;
   createdAt: string;
+  /** Structured context (hosted audit_events.metadata); optional locally. */
+  metadata?: Record<string, unknown>;
 }
 
 export interface SessionUser {
@@ -488,6 +496,29 @@ export interface StaffTrainingProfile {
   records?: TrainingSheetRecord[];
   /** The minimums this profile was judged against (agency rules). */
   hourRules?: TrainingHourRules;
+  /**
+   * In-home checklists this staff member has on Individuals' charts — the
+   * very training_checklists rows the chart's "Assigned staff" card shows
+   * and signs, read at profile time (never copied into the engine tables).
+   * Shown on the profile and its site sheets; they do NOT feed the in-ratio
+   * clearance gate, which stays on the engine records exactly as
+   * private.med_admin_cleared evaluates them server-side.
+   */
+  chartChecklists?: ChartTrainingChecklistView[];
+}
+
+/** One chart in-home checklist (training_checklists), as the profile reads it. */
+export interface ChartTrainingChecklistView {
+  id: string;
+  individualId: string;
+  individualName: string;
+  /** The Individual's home; null when the reader cannot see the Individual row. */
+  siteId: string | null;
+  lines: { id: string; title: string; initialedAt: string | null }[];
+  staffSignedAt: string | null;
+  staffSignatureName: string | null;
+  hmSignedAt: string | null;
+  hmSignatureName: string | null;
 }
 
 // ===== IN-HOME TRAINING & SITE READINESS =====
@@ -591,6 +622,12 @@ export interface TrainingSheetSnapshot {
   staffSignedAt: string | null;
   hmSignatureName: string | null;
   hmSignedAt: string | null;
+  /**
+   * The chart in-home checklists at this site, as they stood when the sheet
+   * was approved. Present only when the staff member has any — so records
+   * frozen before chart checklists were read keep their exact shape (and hash).
+   */
+  chartChecklists?: ChartTrainingChecklistView[];
 }
 export interface TrainingSheetRecord {
   id: string;
@@ -1341,9 +1378,10 @@ export interface PrnDoseLog {
  * Lifecycle of a prescriber order. A draft is reviewed and activated by a
  * nurse / Program Manager; activating a scheduled order projects it onto the
  * MAR. Discontinuing it removes the dose from the MAR but keeps the order on
- * the chart.
+ * the chart. A draft that should never go live is DISCARDED (T94): it keeps
+ * its audit trail but never reaches the MAR and can no longer be activated.
  */
-export type MedicationOrderStatus = "draft" | "active" | "discontinued";
+export type MedicationOrderStatus = "draft" | "active" | "discontinued" | "discarded";
 
 /** Per-Individual prescriber order (source of truth for the MAR medication list). */
 export interface MedicationOrder {
@@ -1375,8 +1413,26 @@ export interface MedicationOrder {
   discontinuedByName: string;
   discontinuedAt: string | null;
   discontinueReason: string;
+  /**
+   * T94 allergy override: set only when the order was activated over an
+   * active chart allergy. Who / when / why, plus the allergens it overrode.
+   */
+  allergyOverrideReason: string;
+  allergyOverrideBy: string | null;
+  allergyOverrideByName: string;
+  allergyOverrideAt: string | null;
+  allergyOverrideAllergens: string[];
+  /** T94: set when a draft is discarded (never reaches the MAR). */
+  discardedBy: string | null;
+  discardedByName: string;
+  discardedAt: string | null;
+  discardReason: string;
   createdAt: string;
   updatedAt: string;
+  /** ISP workflow P1: "pcsp" when placed from an accepted PCSP proposal. */
+  source?: "manual" | "pcsp";
+  /** ISP workflow P1: the accepted proposal that placed this draft. */
+  sourceItemId?: string | null;
 }
 
 /** Input for creating a draft order. */
@@ -1392,6 +1448,12 @@ export interface CreateMedicationOrderInput {
   endReviewDate?: string | null;
   prescriberName: string;
   reason: string;
+  /**
+   * T94: the person entering the order has read the allergy warning for
+   * it. Required (true) when the medication matches an active chart
+   * allergy; ignored otherwise.
+   */
+  allergyWarningAcknowledged?: boolean;
 }
 
 /** Narrow patch for editing a draft order (active/discontinued orders are frozen). */
@@ -1406,6 +1468,8 @@ export interface UpdateMedicationOrderInput {
   endReviewDate?: string | null;
   prescriberName?: string;
   reason?: string;
+  /** T94: see CreateMedicationOrderInput.allergyWarningAcknowledged. */
+  allergyWarningAcknowledged?: boolean;
 }
 
 /** How close an active order is to its end / review date. */

@@ -5,6 +5,7 @@ import type { HrStore } from "../../data/hrStore";
 import {
   BINDER_STATUS_LABELS,
   deriveBinder,
+  type BinderDocument,
   type BinderEvidence,
   type DerivedBinder,
   type EmergencyContactInput,
@@ -16,6 +17,13 @@ import {
   type ReadinessApi,
 } from "../../data/staffReadiness";
 import { todayIso } from "../../data/chart";
+import { hasPermission } from "../../data/permissions";
+import {
+  canEditObtainedDate,
+  obtainedDateForUpload,
+  obtainedDateNeedsSave,
+  obtainedDateShown,
+} from "../newHireBinder/obtainedDate";
 
 /**
  * Mobile New Hire Binder — the signed-in staff member's own binder,
@@ -51,8 +59,17 @@ export default function MobileBinder({
     relationship: "",
     phone: "",
     alternatePhone: "",
+    address: "",
   });
   const subjectId = session.userId;
+  // Same verify gate as the desktop binder: only a verifier may change the
+  // date on a verified file.
+  const canVerify =
+    session.roleKey !== "auditor" &&
+    (hasPermission(session, "certificates.manage") ||
+      session.roleKey === "administrator" ||
+      session.roleKey === "hr");
+  const canUpload = session.roleKey !== "auditor";
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -92,12 +109,39 @@ export default function MobileBinder({
         staffId: subjectId,
         itemKey,
         file,
-        obtainedOn: withObtainedDate ? obtainedDates[itemKey] || null : null,
+        // Nothing typed → the store keeps the date already on file.
+        obtainedOn: withObtainedDate ? obtainedDateForUpload(obtainedDates[itemKey]) : null,
         uploaderName: session.fullName,
       });
+      clearObtainedDraft(itemKey);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not upload the document.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clearObtainedDraft = (key: string) =>
+    setObtainedDates((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+
+  // BINDER-INTEGRITY item 1: a date entered on a file already on file is
+  // saved on its own — it no longer waits for an upload that never comes.
+  const saveObtainedDate = async (doc: BinderDocument, key: string) => {
+    const draft = obtainedDates[key];
+    if (!obtainedDateNeedsSave(draft, doc)) return;
+    setBusy(true);
+    setError("");
+    try {
+      await store.setBinderDocumentObtainedOn(doc.id, obtainedDateForUpload(draft) ?? null);
+      clearObtainedDraft(key);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the obtained date.");
     } finally {
       setBusy(false);
     }
@@ -171,13 +215,17 @@ export default function MobileBinder({
                                 <span>Obtained</span>
                                 <input
                                   type="date"
-                                  value={(obtainedDates[row.item.key] ?? doc?.obtainedOn) || ""}
+                                  value={obtainedDateShown(obtainedDates[row.item.key], doc)}
+                                  disabled={busy || !canEditObtainedDate(doc, canUpload, canVerify)}
                                   onChange={(event) =>
                                     setObtainedDates((prev) => ({
                                       ...prev,
                                       [row.item.key]: event.target.value,
                                     }))
                                   }
+                                  onBlur={() => {
+                                    if (doc) void saveObtainedDate(doc, row.item.key);
+                                  }}
                                 />
                               </label>
                             )}
@@ -218,6 +266,7 @@ export default function MobileBinder({
                       <small>
                         {contact.relationship} · {contact.phone}
                         {contact.alternatePhone ? ` · ${contact.alternatePhone}` : ""}
+                        {contact.address ? ` · ${contact.address}` : ""}
                       </small>
                     </>
                   ) : (
@@ -236,6 +285,7 @@ export default function MobileBinder({
                           relationship: contact?.relationship ?? "",
                           phone: contact?.phone ?? "",
                           alternatePhone: contact?.alternatePhone ?? "",
+                          address: contact?.address ?? "",
                         });
                         setEditingContact(true);
                       }}
@@ -259,14 +309,15 @@ export default function MobileBinder({
                   ["contactName", "Contact name"],
                   ["relationship", "Relationship"],
                   ["phone", "Phone"],
-                  ["alternatePhone", "Alternate phone"],
+                  ["alternatePhone", "Alternate phone (optional)"],
+                  ["address", "Address (optional)"],
                 ] as const
               ).map(([key, label]) => (
                 <label key={key} className="msh-field">
                   <span>{label}</span>
                   <input
                     type="text"
-                    required={key !== "alternatePhone"}
+                    required={key !== "alternatePhone" && key !== "address"}
                     value={contactForm[key] ?? ""}
                     onChange={(event) =>
                       setContactForm({ ...contactForm, [key]: event.target.value })

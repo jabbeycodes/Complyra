@@ -16,6 +16,7 @@ import { notificationDestination } from "../features/notifications/notify";
 /** One slug per page. The page label stays the in-app key. */
 export const PAGE_SLUGS: Record<string, string> = {
   Overview: "overview",
+  Dashboard: "dashboard",
   Scheduling: "scheduling",
   Platform: "platform",
   Agencies: "agencies",

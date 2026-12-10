@@ -18,7 +18,12 @@
 import { roleLabel } from "./status";
 import { centralTodayIso } from "./menuRecords";
 
-export type IspProgramStatus = "draft" | "approved" | "superseded";
+/**
+ * T135: "discarded" is the terminal state of a draft (first configuration or
+ * revision) that was abandoned. It is history only — never offered for data
+ * entry and never listed with the Individual's plans.
+ */
+export type IspProgramStatus = "draft" | "approved" | "superseded" | "discarded";
 
 export type IspSchedule = "per_shift" | "per_day" | "custom";
 
@@ -44,6 +49,8 @@ export interface IspScoringMethod {
   createdBy: string;
   createdByName: string;
   createdAt: string;
+  /** ISP workflow P1: the stable scale this method implements, when it is one. */
+  scaleKey?: import("./ispConfiguration").IspScaleKey | null;
 }
 
 export interface IspProgramTask {
@@ -52,6 +59,19 @@ export interface IspProgramTask {
   title: string;
   instructions: string;
   sortOrder: number;
+  /** ISP workflow P1 (configuration tasks). Absent on Issue #80 manual tasks. */
+  section?: import("./ispConfiguration").IspTaskSection;
+  /** The outcome / protocol / behavior this task belongs to. */
+  groupTitle?: string;
+  /** Per-task scoring scale; falls back to the program's method. */
+  scoringMethodId?: string | null;
+  frequency?: import("./ispConfiguration").IspTaskFrequency;
+  /** Numeric measure the plan states, e.g. "3 times per week". */
+  measureTarget?: string;
+  /** Scheduled checks / when to record, e.g. "Every 2 hours overnight". */
+  checkSchedule?: string;
+  /** The accepted PCSP proposal this task came from. */
+  sourceItemId?: string | null;
 }
 
 export interface IspProgram {
@@ -80,6 +100,20 @@ export interface IspProgram {
   completionCriteria?: string;
   /** Printed under Schedule and Frequency Comment. */
   scheduleComment?: string;
+  /** ISP workflow P1: the PCSP upload this configuration was built from. */
+  sourceUploadId?: string | null;
+  /** ISP workflow P1: the site the configuration's tasks belong to. */
+  siteId?: string | null;
+  /**
+   * ISP workflow P1: published through the configuration workspace, so each
+   * staff member acknowledges the plan before their data entry unlocks.
+   */
+  requiresAcknowledgement?: boolean;
+  /** T135: the discard record of a discarded draft (who / when / why). */
+  discardedBy?: string | null;
+  discardedByName?: string;
+  discardedAt?: string | null;
+  discardReason?: string;
 }
 
 export interface ShiftNote {
@@ -124,6 +158,8 @@ export interface ShiftNoteTaskScore {
 export interface IspProgramView extends IspProgram {
   tasks: IspProgramTask[];
   scoringMethod: IspScoringMethod | null;
+  /** ISP workflow P1: acknowledgements of this program (any publish). */
+  acknowledgements?: import("./ispConfiguration").IspAcknowledgement[];
 }
 
 export interface ShiftNoteScoreView extends ShiftNoteTaskScore {

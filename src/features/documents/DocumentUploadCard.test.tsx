@@ -7,13 +7,16 @@ import type { DataContextValue } from "../../data/DataProvider";
 import type { PdfJsModule, TextExtractLoaders } from "./extractText";
 
 /**
- * Document upload — the scanned-PCSP outcome, end to end in the card.
+ * Document upload — the scanned-PCSP outcomes, end to end in the card.
  *
  * The sim's proof document was a 20-page SCAN with no text layer. This
  * mounts the real DocumentUploadCard on the local API with AI turned on,
  * reads a real 20-page scanned PDF through the real pdf.js, and pins what
  * the user sees and what is stored:
- *  - the read finishes (no "a.destroy is not a function"), the flow STOPS
+ *  - with page rendering available (a canvas, as in every browser), the
+ *    scan is READ as page images and goes to review — it does not stop;
+ *  - where pages can be neither read as text nor rendered as images, the
+ *    read finishes (no "a.destroy is not a function"), the flow STOPS
  *    with the plain-language no-text outcome, and nothing is uploaded for
  *    AI (no upload/extraction row — the review queue stays empty);
  *  - "Save to chart without AI processing" files the original PDF on the
@@ -112,7 +115,11 @@ describe("DocumentUploadCard: scanned PDF with no readable text", () => {
     return { api, store, context, person: workspace.individuals[0] };
   }
 
-  async function mount(context: DataContextValue, onUploaded: (id: string) => void = () => {}) {
+  async function mount(
+    context: DataContextValue,
+    onUploaded: (id: string) => void = () => {},
+    loaders: TextExtractLoaders = realLoaders,
+  ) {
     const { DataContext } = await import("../../data/DataProvider");
     const host = document.createElement("div");
     document.body.append(host);
@@ -120,7 +127,7 @@ describe("DocumentUploadCard: scanned PDF with no readable text", () => {
     await act(async () => {
       root.render(
         <DataContext.Provider value={context}>
-          <DocumentUploadCard onUploaded={onUploaded} textLoaders={realLoaders} />
+          <DocumentUploadCard onUploaded={onUploaded} textLoaders={loaders} />
         </DataContext.Provider>,
       );
     });
@@ -158,7 +165,7 @@ describe("DocumentUploadCard: scanned PDF with no readable text", () => {
   const button = (host: HTMLElement, label: string) =>
     [...host.querySelectorAll("button")].find((b) => (b.textContent ?? "").trim() === label);
 
-  it("a 20-page scan stops with the plain-language outcome and uploads nothing for AI", async () => {
+  it("a 20-page scan that cannot be rendered stops with the plain-language outcome and uploads nothing for AI", async () => {
     const { api, context, person } = await aiOnContext();
     const uploaded: string[] = [];
     const { host, root } = await mount(context, (id) => uploaded.push(id));
@@ -187,6 +194,12 @@ describe("DocumentUploadCard: scanned PDF with no readable text", () => {
   it("Save to chart without AI processing files the PDF on the chart, labelled not AI-processed", async () => {
     const { api, store, context, person } = await aiOnContext();
     const docsBefore = store.db.documents.length;
+    // The app's workspace must reload after filing, or the Documents page
+    // and Activity log keep showing the pre-filing snapshot.
+    let refreshed: Awaited<ReturnType<typeof api.loadWorkspace>> | null = null;
+    (context as { refresh: () => Promise<void> }).refresh = async () => {
+      refreshed = await api.loadWorkspace((await api.getSession())!);
+    };
     const { host, root } = await mount(context);
     const bytes = fixtures.scannedPdf(20);
     await chooseAndSubmit(host, person.id, bytes, "scanned-pcsp.pdf");
@@ -212,6 +225,19 @@ describe("DocumentUploadCard: scanned PDF with no readable text", () => {
     assert.ok(notice.querySelector("svg"));
     assert.deepEqual(await api.listDocumentUploads(), [], "still nothing in the AI review queue");
 
+    // The workspace was reloaded after filing and now lists the filing on
+    // the Documents page and the upload in the Activity log.
+    assert.ok(refreshed, "the workspace is refreshed after filing");
+    const view = refreshed as unknown as Awaited<ReturnType<typeof api.loadWorkspace>>;
+    assert.ok(
+      view.plans.some((p) => p.name === title && p.person === person.name),
+      "the Documents page list includes the not-AI-processed filing",
+    );
+    assert.ok(
+      view.activity.some((a) => a.detail.includes(title)),
+      "the Activity log includes the filing",
+    );
+
     // Start over returns to an empty form.
     await act(async () => {
       button(host, "Upload another document")!.click();
@@ -233,6 +259,68 @@ describe("DocumentUploadCard: scanned PDF with no readable text", () => {
     assert.equal(uploads.length, 1);
     assert.equal(uploads[0].originalFilename, "typed-pcsp.pdf");
     assert.doesNotMatch(host.textContent ?? "", /No readable text|is not a function/);
+    await act(async () => root.unmount());
+    host.remove();
+  });
+
+  it("the upload page says how pages are read (exact copy, review line kept)", async () => {
+    const { context } = await aiOnContext();
+    const { host, root } = await mount(context);
+    const text = (host.textContent ?? "").replace(/\s+/g, " ");
+    assert.ok(
+      text.includes(
+        "Your document is read page by page for AI processing — typed text is extracted in your browser, and scanned pages are read as page images by the AI under our signed privacy agreement (BAA). The original file is stored securely for retention.",
+      ),
+    );
+    assert.doesNotMatch(text, /only the text is sent/);
+    assert.ok(text.includes("A person reviews every proposed item before anything is tracked."));
+    await act(async () => root.unmount());
+    host.remove();
+  });
+
+  it("a readable 20-page scan is read as page images and goes to review (no stop)", async () => {
+    const { api, context, person } = await aiOnContext();
+    const { createCanvas } = require("@napi-rs/canvas") as {
+      createCanvas(w: number, h: number): {
+        getContext(kind: "2d"): { getImageData(x: number, y: number, w: number, h: number): ImageData };
+        encode(format: "jpeg", quality: number): Promise<Buffer>;
+      };
+    };
+    const withCanvas: TextExtractLoaders = {
+      ...realLoaders,
+      rasterizer: {
+        createSurface(width, height) {
+          const canvas = createCanvas(width, height);
+          const ctx = canvas.getContext("2d");
+          return {
+            canvas,
+            canvasContext: ctx,
+            getImageData: () => ctx.getImageData(0, 0, width, height),
+            encodeJpeg: async (q) => new Uint8Array(await canvas.encode("jpeg", Math.round(q * 100))),
+            release() {},
+          };
+        },
+      },
+    };
+    const sentPages: unknown[] = [];
+    const original = api.extractDocumentUpload.bind(api);
+    api.extractDocumentUpload = (async (id: string, text: string, pages?: unknown[] | null) => {
+      sentPages.push(...(pages ?? []));
+      return original(id, text, pages as never);
+    }) as typeof api.extractDocumentUpload;
+
+    const uploaded: string[] = [];
+    const { host, root } = await mount(context, (id) => uploaded.push(id), withCanvas);
+    await chooseAndSubmit(host, person.id, fixtures.scannedPdf(20), "scanned-pcsp.pdf");
+    await waitFor(() => uploaded.length > 0, 60_000);
+
+    assert.equal(uploaded.length, 1, "handed to the review queue");
+    assert.doesNotMatch(host.textContent ?? "", /No readable text found/);
+    assert.equal(sentPages.length, 20);
+    assert.ok(sentPages.every((p) => (p as { kind: string }).kind === "image"));
+    assert.deepEqual(sentPages.map((p) => (p as { page: number }).page), Array.from({ length: 20 }, (_, i) => i + 1));
+    const uploads = await api.listDocumentUploads();
+    assert.equal(uploads.length, 1);
     await act(async () => root.unmount());
     host.remove();
   });

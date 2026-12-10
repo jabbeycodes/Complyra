@@ -173,7 +173,7 @@ export default function RightsPackets({ individualId, attentionOnly = false, sit
         }
     }); }}>
       <h3>{completing.paper ? 'File the signed paper Rights packet' : 'Record the Rights packet signature'}</h3>
-      <RightsPacketForm paper={completing.paper} value={completion} onChange={setCompletion} />
+      <RightsPacketForm paper={completing.paper} copyVersion={completing.packet.copyVersion} value={completion} onChange={setCompletion} />
       {completing.paper && <label>Signed copy (PDF, PNG, JPEG; up to 4 MB)<input required type="file" accept="application/pdf,image/png,image/jpeg" onChange={e => setFile(e.target.files?.[0])} /></label>}
       <div className="cx-form-actions"><button type="button" className="button" onClick={() => setCompleting(null)}>Cancel</button><button className="button primary" disabled={busy || (completing.paper && !file)}>{completing.paper ? 'File signed packet' : 'Complete packet'}</button></div>
     </form>}

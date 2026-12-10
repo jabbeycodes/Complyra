@@ -1,4 +1,4 @@
-import { requirementPopulation } from "../overview/requirementPopulation";
+import { housePool } from "../overview/houseCompliance";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import SiteTrainingReadiness from "../training/SiteTrainingReadiness";
@@ -26,7 +26,6 @@ import { can, pageVisible } from "../../data/status";
 import { canAccessSite, individualsAtSite } from "../../data/dashboard";
 import { canEnterShiftNotes } from "../../data/permissions";
 import { shiftClockFromFacts, shiftScheduleSummary, type SiteDueItem, type SiteDueItemsResult } from "../../data/dueItems";
-import { metrics } from "../../domain";
 import { QA_SECTIONS, type QaAudit } from "../../data/qaAudit";
 import {
   SERVICE_TYPE_LABELS,
@@ -83,11 +82,21 @@ import GerTab from "../ger/GerTab";
 import SiteQaReview from "../qa/SiteQaReview";
 import SiteCoverageBoard from "../coverage/SiteCoverageBoard";
 import SiteMonthlyChecks from "../SiteMonthlyChecks";
+import InsightChip from "../dashboards/InsightChip";
+import {
+  individualWorkItems,
+  itemsBySubject,
+  personInsight,
+} from "../dashboards/workItems";
 import "./siteDetail.css";
+import { useScoreSet } from "../scores/useScoreSet";
+import { ScoreCardRow } from "../scores/ScoreCards";
 
 interface SiteDetailPageProps {
   siteId: string;
   onBack: () => void;
+  /** Back button text; defaults to "Back to sites". */
+  backLabel?: string;
   onOpenIndividual: (name: string) => void;
   /** Open the matching full page so site tabs stay a summary, not a gutted copy. */
   onOpenPage?: (page: string) => void;
@@ -167,6 +176,7 @@ interface TrainingRow {
 export default function SiteDetailPage({
   siteId,
   onBack,
+  backLabel = "Back to sites",
   onOpenIndividual,
   onOpenPage,
   onOpenReports,
@@ -188,6 +198,11 @@ export default function SiteDetailPage({
   const [qaError, setQaError] = useState(false);
   const [qaProgress, setQaProgress] = useState("");
   const [qaVersion, setQaVersion] = useState(0);
+  // Two compliance scores + the QA grade (founder spec, 2026-12-07): the
+  // shared score model for this one house. qaVersion re-reads the QA
+  // audit after a score or dispute decision, so the grade updates here.
+  const siteScoreIds = useMemo(() => [siteId], [siteId]);
+  const scoreSet = useScoreSet(siteScoreIds, qaVersion);
   const [overviewError, setOverviewError] = useState("");
   const [checklists, setChecklists] = useState<HmWeeklyChecklist[] | null>(null);
   const [delegations, setDelegations] = useState<SiteDelegationActivation[] | null>(null);
@@ -430,7 +445,7 @@ export default function SiteDetailPage({
     return (
       <div>
         <button type="button" className="button" onClick={onBack}>
-          <ArrowLeft size={16} /> Back to sites
+          <ArrowLeft size={16} /> {backLabel}
         </button>
         <Empty
           title="Site not available"
@@ -459,16 +474,42 @@ export default function SiteDetailPage({
   const heroQaStatus = openQa
     ? openQa.status === "in_progress" ? qaProgress || "In progress" : "Draft"
     : latestQaPct ?? (qaError ? "Unavailable" : qaReviews ? "None" : "Loading…");
-  const siteRequirements = [
-    ...(workspace.requirements ?? []).filter((r) => r.site === siteName),
-    ...(consentScore.kind === "ready"
-      ? consentScore.items.filter((r) => r.site === siteName)
-      : []),
-  ];
-  const siteReqMetrics = metrics(siteRequirements);
-  const consentUnknown = consentScore.kind === "unknown";
+  // T43: the hero sits above every tab, so it is the house's one score on
+  // this page. It reads the shared house pool (housePool) — the same one
+  // the Overview house donuts and site cards read — so the number and its
+  // basis match theirs. While consents load, it shows a loading state.
+  const { items: siteRequirements, population: sitePopulation } = housePool(
+    siteName,
+    workspace.requirements ?? [],
+    consentScore,
+  );
+  const consentUnknown = !sitePopulation.final;
   const siteConsentTallies = consentTalliesFromItems(siteRequirements);
-  const sitePopulation = requirementPopulation(siteRequirements, true, consentUnknown);
+  // Hero insight indicators (founder redesign, 2026-12-07): one chip per
+  // Individual — overdue / due soon / on track — read from the SAME pool
+  // the house score reads (requirements + scored consents) plus the
+  // chart's clinical renewals, open appointments and delegations. While
+  // consents are still loading the chips say "Checking", never a verdict.
+  const heroWork = consentUnknown
+    ? null
+    : itemsBySubject(
+        individualWorkItems({
+          people: siteIndividuals,
+          sites: [site],
+          requirements: siteRequirements,
+          planStacks: workspace.planStacks,
+          today: todayIso(),
+        }),
+      );
+  const heroInsights = heroWork
+    ? new Map(siteIndividuals.map((p) => [p.id, personInsight(heroWork.get(p.id) ?? [])] as const))
+    : null;
+  const heroTally = heroInsights
+    ? [...heroInsights.values()].reduce(
+        (t, i) => ({ ...t, [i.tone]: t[i.tone] + 1 }),
+        { overdue: 0, dueSoon: 0, onTrack: 0 },
+      )
+    : null;
   // The same monthly site-review status the Overview site card summarizes as
   // "Review in place / Review open", carried here inside the home itself.
   const reviewInPlace = site
@@ -548,7 +589,7 @@ export default function SiteDetailPage({
     return (
       <div className="site-detail">
         <button type="button" className="text-button site-back" onClick={onBack}>
-          <ArrowLeft size={16} /> Back to sites
+          <ArrowLeft size={16} /> {backLabel}
         </button>
         <p>That site is not in this workspace.</p>
       </div>
@@ -558,7 +599,7 @@ export default function SiteDetailPage({
   return (
     <div className="site-detail">
       <button type="button" className="text-button site-back" onClick={onBack}>
-        <ArrowLeft size={16} /> Back to sites
+        <ArrowLeft size={16} /> {backLabel}
       </button>
 
       <header className="panel site-hero">
@@ -588,9 +629,7 @@ export default function SiteDetailPage({
                   ? "Unavailable"
                   : loadingDue
                     ? "Loading"
-                : consentUnknown
-                  ? "Checking consents"
-                  : sitePopulation.status
+                : sitePopulation.status
             }
           />
         </div>
@@ -599,34 +638,30 @@ export default function SiteDetailPage({
           <StatusMixDonut
             items={siteRequirements}
             includesConsents={sitePopulation.includesConsents}
+            pending={sitePopulation.final ? undefined : sitePopulation.status}
           />
           <div className="site-hero-scores site-hero-kpis" aria-label={`${site.name} status`}>
-            <div className="site-hero-score">
+            <div className="site-hero-score" aria-busy={sitePopulation.load === "loading"}>
               <strong>
-                {consentUnknown ? (
-                  "—"
-                ) : siteReqMetrics.total ? (
+                {sitePopulation.assessed ? (
                   <>
-                    {siteReqMetrics.score}
+                    {sitePopulation.score}
                     <small>%</small>
                   </>
                 ) : (
                   sitePopulation.scoreText
                 )}
               </strong>
-              <span>{sitePopulation.includesConsents ? "Requirements and consents" : "Requirement register only"}</span>
+              <span>{sitePopulation.final ? sitePopulation.scopeName : "Compliance score"}</span>
               <div className="progress-track" aria-hidden="true">
                 <span
                   style={{
-                    width: `${consentUnknown || !siteReqMetrics.total ? 0 : siteReqMetrics.score}%`,
+                    width: `${sitePopulation.assessed ? sitePopulation.score : 0}%`,
                   }}
                 />
               </div>
-              {consentUnknown && (
-                <p className="stack-help">
-                  Consent records are still loading — this score does not
-                  include consents yet.
-                </p>
+              {sitePopulation.basis && (
+                <p className="stack-help">{sitePopulation.basis}</p>
               )}
             </div>
             <div className="site-hero-stat">
@@ -646,7 +681,7 @@ export default function SiteDetailPage({
               <span>Staff</span>
             </div>
             <div className="site-hero-stat">
-              <strong>{openRequirements.length}</strong>
+              <strong>{consentUnknown ? sitePopulation.scoreText : openRequirements.length}</strong>
               <span>Open</span>
             </div>
             <div className="site-hero-stat">
@@ -665,24 +700,57 @@ export default function SiteDetailPage({
             )}
           </div>
         </div>
+        {siteIndividuals.length > 0 && (
+          <p className="site-hero-people-summary" aria-live="polite">
+            {heroTally
+              ? `${heroTally.overdue} overdue · ${heroTally.dueSoon} due soon · ${heroTally.onTrack} on track`
+              : "Checking each Individual's items…"}
+          </p>
+        )}
         <div className="site-hero-people" aria-label="Individuals in this house">
           {siteIndividuals.length === 0 ? (
             <p className="site-hero-empty">No one is placed at this home yet.</p>
           ) : (
-            siteIndividuals.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                className="site-hero-person"
-                onClick={() => onOpenIndividual(p.name)}
-              >
-                <Avatar name={p.name} color={p.color} src={p.photoUrl} />
-                <span>{p.name.split(" ")[0]}</span>
-              </button>
-            ))
+            siteIndividuals.map((p) => {
+              const insight = heroInsights?.get(p.id) ?? null;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  className="site-hero-person"
+                  onClick={() => onOpenIndividual(p.name)}
+                  aria-label={`${p.name}: ${
+                    insight
+                      ? insight.tone === "overdue"
+                        ? `${insight.overdue} overdue`
+                        : insight.tone === "dueSoon"
+                          ? `${insight.dueSoon} due soon`
+                          : "on track"
+                      : "checking"
+                  }. Open chart`}
+                >
+                  <Avatar name={p.name} color={p.color} src={p.photoUrl} />
+                  <span>{p.name.split(" ")[0]}</span>
+                  <InsightChip insight={insight} />
+                </button>
+              );
+            })
           )}
         </div>
       </header>
+      {scoreSet && (
+        <section className="panel site-scores" aria-label={`${site.name} compliance scores`}>
+          <div className="panel-heading">
+            <div>
+              <h2>Compliance scores</h2>
+              <p className="cell-sub">
+                Agency expectations, what a DMH surveyor checks, and the latest QA audit grade for this house.
+              </p>
+            </div>
+          </div>
+          <ScoreCardRow set={scoreSet} filter={{ siteIds: [siteId] }} />
+        </section>
+      )}
 
       <Tabs
         value={activeTab}

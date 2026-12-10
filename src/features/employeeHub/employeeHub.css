@@ -298,9 +298,19 @@
   color: var(--color-h-2f4630);
 }
 
-.hub-status.due_soon {
+.hub-status.due_soon,
+.hub-status.changed,
+.hub-status.resubmitted {
   background: var(--color-h-f3e3c2);
   color: var(--color-h-7a5a1e);
+}
+
+/* T136: a timecard changed since its approval. */
+.hub-amendment {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  margin: 8px 0;
 }
 
 .hub-status.missing,

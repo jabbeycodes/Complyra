@@ -21,6 +21,7 @@ import type {
   StaffCertificate,
 } from "../../data/types";
 import ComplyrerRecordMark from "../../components/ComplyrerRecordMark";
+import { certificatesByStaffCopy } from "./certificatesCopy";
 
 // LIFEPATH-P4 (certificates): HR certificate management page — per-staff
 // certificate lists with the days-remaining countdown, file upload + manual
@@ -177,6 +178,9 @@ export default function CertificateManager() {
   }
 
   const selectedStaff = staff.find((s) => s.id === activeStaffId);
+  // The expiring list reads the agency's furthest certificate reminder
+  // (60 days by default), so the copy names that window, not a fixed one.
+  const expiringWindowDays = furthestReminderDay(operating.certificationReminderDays);
 
   return (
     <div data-tour="certificates">
@@ -186,14 +190,16 @@ export default function CertificateManager() {
       <section className="panel cert-expiring-panel">
         <div className="panel-heading">
           <h2>Expiring soon</h2>
-          <p>Agency-wide — every certificate renewing within 90 days.</p>
+          <p>Agency-wide — every certificate renewing within {expiringWindowDays} days.</p>
         </div>
         {error ? (
           <p role="alert">Certificate alerts unavailable. This is not an all-clear result.</p>
         ) : loading ? (
           <p className="muted">Loading certificates…</p>
         ) : expiring.length === 0 ? (
-          <p className="muted">Nothing expiring within 90 days. No certificate alerts in this list.</p>
+          <p className="muted">
+            Nothing expiring within {expiringWindowDays} days. No certificate alerts in this list.
+          </p>
         ) : (
           <div className="cert-list">
             {expiring.map((cert) => (
@@ -215,7 +221,10 @@ export default function CertificateManager() {
         <div className="panel-heading cert-heading">
           <div>
             <h2>Certificates by staff</h2>
-            <p>Select a team member to view and manage their certificates.</p>
+            {/* BINDER-INTEGRITY item 4: the heading promises only what this
+                seat can do — manage language for certificates.manage
+                holders, view language for every other seat. */}
+            <p>{certificatesByStaffCopy(canManage)}</p>
           </div>
           {canManage && activeStaffId && (
             <button

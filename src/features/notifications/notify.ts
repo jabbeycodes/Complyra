@@ -488,7 +488,7 @@ export function certificateExpiredPayload(input: {
     userId: input.userId,
     type: "certificate.expired",
     title: "Certificate expired",
-    body: `${input.certName} has expired. Upload a renewed certificate to restore clearance.`,
+    body: `${input.certName} has expired. A renewed certificate must be on file to restore clearance.`,
     deepLink: `/certificates/${input.certificateId}`,
     entityType: "certificate",
     entityId: input.certificateId,

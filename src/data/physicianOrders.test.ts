@@ -93,7 +93,9 @@ test("activating a diet order fills the profile diet field once", async () => {
   assert.ok(orders.some((o) => o.category === "diet"));
 });
 
-test("activating an ISP goal creates a DRAFT program with its tracking frequency", async () => {
+test("activating an ISP goal adds its task set to the upload's DRAFT ISP data configuration", async () => {
+  // ISP workflow P1: one configuration per upload (not one program per goal);
+  // each action step becomes a task scored on the plan's own scale.
   const { s, api, individual, upload, items } = await setup();
   await api.approveDocumentExtraction(upload.id);
   const goal = items.find((i) => i.itemType === "isp_goal")!;
@@ -101,10 +103,13 @@ test("activating an ISP goal creates a DRAFT program with its tracking frequency
   const program = s.db.ispPrograms.find((p) => p.id === activated.detail.isp_program_id)!;
   assert.equal(program.individualId, individual.id);
   assert.equal(program.status, "draft");
-  assert.equal(program.schedule, "custom");
-  assert.equal(program.scheduleComment, "Weekly");
-  assert.equal(program.completionCriteria, "Number of community activities attended");
+  assert.equal(program.sourceUploadId, upload.id);
+  assert.equal(program.requiresAcknowledgement, true);
   assert.equal(program.planYear, "2026");
+  const tasks = s.db.ispProgramTasks.filter((t) => t.programId === program.id);
+  assert.equal(tasks.length, 2, "one task per support strategy");
+  assert.ok(tasks.every((t) => t.groupTitle === "Community participation" && t.frequency === "weekly"));
+  assert.match(program.goalService ?? "", /Community participation/);
 });
 
 test("approving a signed annual order restarts the physician-orders renewal", async () => {

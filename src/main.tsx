@@ -5,6 +5,8 @@ import App from "./App";
 import PublicEmployeeActivation from "./features/candidates/PublicEmployeeActivation";
 import { employeeActivationToken } from "./features/candidates/activation";
 import PublicCandidateIntake from "./features/candidates/PublicCandidateIntake";
+import PublicFamilyActivation from "./features/family/PublicFamilyActivation";
+import { familyActivationRoute } from "./data/familyAccess";
 import { candidateIntakeToken } from "./features/candidates/intake";
 import { DataProvider } from "./data/DataProvider";
 import ErrorBoundary from "./ErrorBoundary";
@@ -27,13 +29,17 @@ function subscribePublicRoutes(onChange: () => void) {
 
 function publicRouteSnapshot() {
   const hash = window.location.hash;
-  return employeeActivationToken(hash) || candidateIntakeToken(hash) ? hash : "";
+  return employeeActivationToken(hash) || candidateIntakeToken(hash) || familyActivationRoute(hash) ? hash : "";
 }
 
 function ApplicationRoot() {
   const hash = useSyncExternalStore(subscribePublicRoutes, publicRouteSnapshot);
   const activationToken = employeeActivationToken(hash);
   const intakeToken = candidateIntakeToken(hash);
+  // Any family-activate address — whole or cut short — opens the family
+  // page, which explains a broken link instead of showing staff sign-in.
+  const family = familyActivationRoute(hash);
+  if (family) return <PublicFamilyActivation key={hash} token={family.token} />;
   if (activationToken) return <PublicEmployeeActivation key={activationToken} token={activationToken} />;
   if (intakeToken) return <PublicCandidateIntake key={intakeToken} token={intakeToken} />;
   return <DataProvider><App /></DataProvider>;
