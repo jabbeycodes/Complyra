@@ -149,6 +149,7 @@ const pages = [
       <ul>
         <li><strong>Cloudflare</strong> — hosts the marketing site and the web application.</li>
         <li><strong>Supabase</strong> — authentication, Postgres with row-level security, and private file storage for hosted workspaces.</li>
+        <li><strong>Google Cloud (Vertex AI)</strong> — only for agencies where AI document reading is turned on, which is off by default. When a staff member uploads a care plan (PCSP) or physician order, its text is sent to Google’s Gemini model through Vertex AI to suggest tasks and details that staff then review. Nothing is sent to Google while the setting is off, and it is not turned on for documents with personal health information until a Google HIPAA Business Associate Addendum is in place.</li>
       </ul>
       <p>We may disclose information if required by law, to protect a person from serious harm, or to defend a legal claim. We do not sell personal information or share it for cross-context behavioral advertising.</p>
 
@@ -159,7 +160,7 @@ const pages = [
       <p>Transport is encrypted (HTTPS). Hosted databases use deny-by-default row-level security and agency scoping. Uploaded source files are stored privately, not in a public bucket. Privileged product actions are written to an append-only audit log. Details and customer responsibilities are on the <a href="/security">Security</a> page.</p>
 
       <h2>Your rights</h2>
-      <p>You may request access, correction, or deletion of personal information we hold about you, or ask us to close an account. Agency administrators control workforce accounts inside their tenant. For App Store / Play users, account deletion is requested through the agency administrator or by emailing <a href="mailto:privacy@complyrer.com">privacy@complyrer.com</a>. We will need enough information to verify the request and will not delete records an agency is legally required to keep unless the agency directs us to do so.</p>
+      <p>You may request access, correction, or deletion of personal information we hold about you, or ask us to close an account. Agency administrators control workforce accounts inside their tenant. In the app, you can delete your own account under Settings, Your account, Delete my account: your sign-in and personal details are removed, and records you already signed stay with your agency as the law requires. You can also ask your agency administrator or email <a href="mailto:privacy@complyrer.com">privacy@complyrer.com</a>. We will need enough information to verify the request and will not delete records an agency is legally required to keep unless the agency directs us to do so.</p>
       <p>You may also lodge a complaint with your data protection authority. U.S. state privacy rights (access, deletion, opt-out of sale—we do not sell) can be exercised at the same email.</p>
 
       <h2>Children</h2>

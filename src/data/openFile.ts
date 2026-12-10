@@ -29,6 +29,11 @@ export function downloadBlob(name: string, blob: Blob) {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
+/** Save a text file (CSV, plain text) the same way on the website and in the app. */
+export function downloadText(name: string, text: string, type = "text/csv;charset=utf-8") {
+  downloadBlob(name, new Blob([text], { type }));
+}
+
 /*
  * Printing a PDF (T29, 2026-12-07).
  *

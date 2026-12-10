@@ -313,6 +313,7 @@ function errMessage(err: unknown, fallback: string): string {
 }
 
 function downloadText(filename: string, text: string, mime: string): void {
+  // Shared helper: a normal download on the website, the share sheet in the store app.
   downloadBlob(filename, new Blob([text], { type: mime }));
 }
 

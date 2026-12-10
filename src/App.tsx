@@ -226,6 +226,7 @@ function kioskTokenFromHash(hash: string): string | null {
   return decodeURIComponent(hash.slice(KIOSK_HASH_PREFIX.length));
 }
 function download(name: string, body: string, type = "text/csv;charset=utf-8") {
+  // Shared helper: a normal download on the website, the share sheet in the store app.
   downloadBlob(name, new Blob([body], { type }));
 }
 /**

@@ -68,3 +68,5 @@ After changing `public/favicon.svg`, run `npm run mobile:icons`.
 - **Deploy first:** the `20261204234000_account_deletion.sql` migration and the `delete-account` function must be live before the app build goes to review.
 - **Reviewer sign-in:** "Explore the interactive demo" opens the fictional Evergreen agency. Also make one throwaway account in a separate test agency, with a second administrator, so the reviewer can try Delete my account; put its provider code, username and password in the review notes.
 - No HIPAA-certified or "compliant" claims in store text.
+
+For the App Store checklist, listing copy and assets, see [docs/app-store.md](./app-store.md).
