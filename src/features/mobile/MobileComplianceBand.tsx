@@ -240,20 +240,23 @@ export function MobileComplianceBandHouse({
   onOpen: (siteId: string) => void;
 }) {
   if (row.consentUnknown) {
-    // The consent register has not loaded: the row's figures would be
-    // requirements-only, so the band withholds the score entirely
-    // rather than present a partial figure as the house's standing.
+    // The consent register has not loaded (or failed): the row carries no
+    // figures, so the band shows the load state rather than a partial
+    // figure as the house's standing (T43).
+    const failed = row.population?.load === "error";
     return (
       <button
         type="button"
         className="msh-band-house"
         onClick={() => onOpen(row.siteId)}
-        aria-label={`${row.siteName}: compliance score is not final yet — consent records are still loading. Switch the mobile view to this home`}
+        aria-busy={!failed}
+        aria-label={`${row.siteName}: compliance score ${failed ? "unavailable — consent records could not load" : "is loading — consent records are still loading"}. Open the house page`}
       >
         <span className="msh-band-house-name">{row.siteName}</span>
         <span className="msh-band-house-empty">
-          Consent records are still loading — this house's score is not
-          final yet.
+          {failed
+            ? "Consent records could not load, so this house's score cannot be shown."
+            : "Loading this house's score — it appears once consent records are in."}
         </span>
       </button>
     );
@@ -266,8 +269,8 @@ export function MobileComplianceBandHouse({
       onClick={() => onOpen(row.siteId)}
       aria-label={
         hasDonut
-          ? `${row.siteName}: ${row.score}% current, ${row.done} of ${row.total} complete. Switch the mobile view to this home`
-          : `${row.siteName}: no requirements tracked yet. Switch the mobile view to this home`
+          ? `${row.siteName}: ${row.score}% current, ${row.done} of ${row.total} ${requirementPopulation(row.items).itemNoun} complete. Open the house page`
+          : `${row.siteName}: no requirements tracked yet. Open the house page`
       }
     >
       <span className="msh-band-house-name">{row.siteName}</span>
@@ -281,7 +284,8 @@ export function MobileComplianceBandHouse({
             <strong>{row.score}%</strong> current
           </span>
           <small>
-            {row.done} of {row.total} complete
+            {row.done} of {row.total} {requirementPopulation(row.items).itemNoun} complete
+            {row.review > 0 ? ` · ${row.review} awaiting review` : ""}
           </small>
           <small className="msh-status-text">
             {row.overdue > 0

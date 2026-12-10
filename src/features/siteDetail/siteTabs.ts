@@ -80,7 +80,7 @@ const SITE_DETAIL_TABS: readonly SiteDetailTab[] = [
   },
   {
     id: "training",
-    label: "Training",
+    label: "Training & Readiness",
     visible: (s) =>
       !!s && (pageVisible(s, "Training") || pageVisible(s, "Delegations")),
   },

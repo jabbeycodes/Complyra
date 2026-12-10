@@ -7,10 +7,11 @@
  *    own data. Those items are LOCKED: the auditor cannot change, skip, or
  *    dispute them. Auto-verification is pass-only — anything the system cannot
  *    prove stays auditor-scored (never an automatic fail).
- *  - The auditor scores the rest Yes / No / N/A, or skips an item (skipped =
+ *  - The auditor marks the rest Available / Not available / Not applicable
+ *    (stored yes / no / na — QA_RESULT_LABELS), or skips an item (skipped =
  *    excluded from scoring, tracked as not-assessed).
- *  - PMs and HMs may dispute an auditor-scored item with photo evidence + a
- *    note. The auditor approves (score flips) or rejects (score stands, reason
+ *  - PMs and HMs may dispute an auditor-scored item with a note and
+ *    supporting evidence — a picture OR a file (founder, 2026-12-07). The auditor approves (score flips) or rejects (score stands, reason
  *    recorded). Locked system items cannot be disputed.
  *  - Scoring: Yes = pass, No = fail, N/A and skipped excluded. Section scores
  *    plus one overall score per audit; critical fails are flagged as blockers
@@ -247,13 +248,31 @@ export const QA_COVERAGE_MAP: Record<string, string> = {
 
 export type QaItemSource = "system" | "auditor";
 export type QaItemResult = "yes" | "no" | "na" | "skipped";
+
+/**
+ * What every QA answer is CALLED, wherever it is shown (founder wording,
+ * 2026-12-07: the auditor marks each item Available / Not available / Not
+ * applicable after the visit). Display only — the stored values and the
+ * scoring (yes = pass, no = fail, na / skipped excluded) are unchanged.
+ */
+export const QA_RESULT_LABELS: Record<QaItemResult, string> = {
+  yes: "Available",
+  no: "Not available",
+  na: "Not applicable",
+  skipped: "Skipped",
+};
 export type QaItemStatus = "pending" | "scored" | "disputed" | "resolved";
 export type QaAuditStatus = "draft" | "in_progress" | "finalized";
 
+/**
+ * One piece of dispute evidence: a picture or a file (founder, 2026-12-07:
+ * "provide a supporting document — a picture or file upload"). The name
+ * stays QaPhotoInput because stored rows (dispute_photos jsonb) use it.
+ */
 export interface QaPhotoInput {
   id: string;
   name: string;
-  /** Local: data URL. Hosted: data URL under the per-photo size cap. */
+  /** Local: data URL. Hosted: data URL under the per-file size cap. */
   dataUrl: string;
   capturedAt: string;
   capturedBy: string;
@@ -284,7 +303,7 @@ export interface QaAuditItemState {
   scoredBy: string | null;
   scoredByName: string | null;
   scoredAt: string | null;
-  /** Dispute raised by PM/HM with photo evidence. */
+  /** Dispute raised by PM/HM with picture or file evidence. */
   disputeNote: string | null;
   disputePhotos: QaPhotoInput[];
   disputeRaisedBy: string | null;
@@ -710,7 +729,7 @@ export function skipQaItemState(
 }
 
 /**
- * PM/HM raises a dispute on an auditor-scored item with photo evidence.
+ * PM/HM raises a dispute on an auditor-scored item with picture or file evidence.
  * Locked system items cannot be disputed — they are system facts.
  */
 export function raiseQaDisputeState(
@@ -726,7 +745,11 @@ export function raiseQaDisputeState(
   }
   if (item.status === "disputed") throw new Error("A dispute is already open on this item.");
   if (!note.trim()) throw new Error("A dispute needs a note explaining the challenge.");
-  if (photos.length === 0) throw new Error("A dispute needs at least one photo as evidence.");
+  if (photos.length === 0) throw new Error("A dispute needs supporting evidence: add at least one picture or file.");
+  for (const evidence of photos) {
+    const problem = qaEvidenceDataUrlProblem(evidence);
+    if (problem) throw new Error(problem);
+  }
   return {
     ...item,
     status: "disputed",
@@ -738,7 +761,7 @@ export function raiseQaDisputeState(
     disputeResolution: null,
     history: [
       ...item.history,
-      historyEntry(raiserId, raiserName, "dispute_raised", `${note.trim()} (${photos.length} photo${photos.length === 1 ? "" : "s"})`),
+      historyEntry(raiserId, raiserName, "dispute_raised", `${note.trim()} (${qaEvidenceCountText(photos)})`),
     ],
   };
 }
@@ -808,8 +831,72 @@ export function qaScheduleTone(nextDue: string, todayIso: string): QaScheduleTon
   return days <= 14 ? "due_soon" : "current";
 }
 
-/** Max photo payload per dispute photo (hosted jsonb guardrail). */
+/** Max payload per dispute picture or file (hosted jsonb guardrail). */
 export const QA_MAX_PHOTO_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Dispute evidence types: pictures plus the documents a house keeps as
+ * proof (PDF scans, Word / Excel files, plain text). Anything else —
+ * HTML, scripts, archives — is refused, so evidence can never be active
+ * content when an auditor opens it.
+ */
+export const QA_EVIDENCE_TYPES: readonly string[] = [
+  "image/jpeg",
+  "image/png",
+  "image/gif",
+  "image/webp",
+  "image/heic",
+  "image/heif",
+  "application/pdf",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "text/plain",
+];
+
+/** The file input's accept list for dispute evidence. */
+export const QA_EVIDENCE_ACCEPT = `image/*,${QA_EVIDENCE_TYPES.filter((t) => !t.startsWith("image/")).join(",")},.pdf,.doc,.docx,.xls,.xlsx,.txt`;
+
+/** True when the evidence is a picture (shown inline) rather than a file (a download link). */
+export function isQaEvidenceImage(evidence: Pick<QaPhotoInput, "dataUrl">): boolean {
+  return /^data:image\//i.test(evidence.dataUrl);
+}
+
+/** Problem with a chosen file, in plain words, or null when it can be attached. */
+export function qaEvidenceFileProblem(file: { name: string; type: string; size: number }): string | null {
+  if (!QA_EVIDENCE_TYPES.includes(file.type)) {
+    return `${file.name}: attach a picture, PDF, Word, Excel or text file.`;
+  }
+  if (file.size > QA_MAX_PHOTO_BYTES) return `${file.name}: each picture or file must be 2 MB or smaller.`;
+  return null;
+}
+
+/** Re-check stored evidence (the API layers run this through raiseQaDisputeState). */
+export function qaEvidenceDataUrlProblem(evidence: Pick<QaPhotoInput, "name" | "dataUrl">): string | null {
+  const match = /^data:([^;,]+)[;,]/i.exec(evidence.dataUrl ?? "");
+  const type = match?.[1]?.toLowerCase() ?? "";
+  if (!QA_EVIDENCE_TYPES.includes(type)) {
+    return `${evidence.name || "Evidence"}: attach a picture, PDF, Word, Excel or text file.`;
+  }
+  // base64 payload ≈ 3/4 of its length.
+  const payload = evidence.dataUrl.slice(evidence.dataUrl.indexOf(",") + 1);
+  if (Math.floor((payload.length * 3) / 4) > QA_MAX_PHOTO_BYTES) {
+    return `${evidence.name || "Evidence"}: each picture or file must be 2 MB or smaller.`;
+  }
+  return null;
+}
+
+/** "2 pictures and 1 file" — evidence counts in plain words. */
+export function qaEvidenceCountText(evidence: Pick<QaPhotoInput, "dataUrl">[]): string {
+  const pictures = evidence.filter(isQaEvidenceImage).length;
+  const files = evidence.length - pictures;
+  const parts = [
+    pictures ? `${pictures} picture${pictures === 1 ? "" : "s"}` : "",
+    files ? `${files} file${files === 1 ? "" : "s"}` : "",
+  ].filter(Boolean);
+  return parts.join(" and ");
+}
 
 export function qaFileName(siteName: string, year: number, quarter: number): string {
   const slug = siteName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "site";

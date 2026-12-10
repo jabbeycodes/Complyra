@@ -75,6 +75,12 @@ export interface Profile {
   platformAdmin?: boolean;
   /** First day with the agency. CPI and PBS are due this many days later. */
   hiredOn?: string | null;
+  /**
+   * The staff member's supervisor (profiles.supervisor_id, set at
+   * employee activation). A program manager's dashboard groups the house
+   * managers they supervise.
+   */
+  supervisorId?: string | null;
   /** Set when the person deleted their account (Apple 5.1.1(v)). */
   deletedAt?: string | null;
 }
@@ -181,6 +187,8 @@ export interface AuditEvent {
   targetId: string | null;
   detail: string;
   createdAt: string;
+  /** Structured context (hosted audit_events.metadata); optional locally. */
+  metadata?: Record<string, unknown>;
 }
 
 export interface SessionUser {
@@ -318,6 +326,16 @@ export interface TrainingTopic {
   source: TrainingTopicSourceKind;
   /** Display set name, e.g. "In-home training checklist", "G-tube competency template". */
   setName: string;
+  /**
+   * Agency policy this item cites (e.g. "call_in"). The agency's own policy
+   * number comes from its checklist template — never from code.
+   */
+  policyKey?: string;
+  /**
+   * Wording lines were signed under before templates were configurable. Lines
+   * without a title snapshot keep reading this so their seals stay valid.
+   */
+  legacyTitle?: string;
 }
 export type TrainingRequirementSource = "checklist" | "plan_version" | "corrective" | "delegation";
 export type TrainingRequirementStatus =
@@ -343,6 +361,16 @@ export interface TrainingRequirement {
   status: TrainingRequirementStatus;
   dueOn: string | null;
   createdAt: string;
+  /**
+   * The line's wording as the agency's checklist template rendered it when the
+   * line was assigned (policy references included). Frozen so later template
+   * edits never rewrite — or break the seal of — a line already assigned or
+   * signed. Null on lines assigned before templates were configurable; those
+   * read the built-in wording they were signed under.
+   */
+  titleSnapshot?: string | null;
+  /** Agency checklist template version the line was assigned under (0 = built-in). */
+  templateVersion?: number | null;
 }
 export interface TrainingSignoff {
   id: string;
@@ -391,6 +419,10 @@ export interface TrainingCountersignature {
   hmSignatureName: string | null;
   hmSignatureMark: string | null;
   hmSignedAt: string | null;
+  /** Acknowledgment statement the staff member signed (frozen at signing). */
+  acknowledgmentText?: string | null;
+  /** Checklist template version in force when the staff member signed. */
+  templateVersion?: number | null;
 }
 /** Full per-line sign-off payload for a training requirement line. */
 export interface RequirementLineSignoffInput {
@@ -456,6 +488,185 @@ export interface StaffTrainingProfile {
   gateReasons: string[];
   /** Extension point for Phase 4 (certificate tracking). */
   certificates: never[];
+  /** Logged training sessions (dates, duration, trainer, type). */
+  sessions?: TrainingSession[];
+  /** House-manager returns for correction (open and resolved). */
+  returns?: TrainingSheetReturn[];
+  /** Frozen, approved copies of each signed sheet (audit evidence). */
+  records?: TrainingSheetRecord[];
+  /** The minimums this profile was judged against (agency rules). */
+  hourRules?: TrainingHourRules;
+  /**
+   * In-home checklists this staff member has on Individuals' charts — the
+   * very training_checklists rows the chart's "Assigned staff" card shows
+   * and signs, read at profile time (never copied into the engine tables).
+   * Shown on the profile and its site sheets; they do NOT feed the in-ratio
+   * clearance gate, which stays on the engine records exactly as
+   * private.med_admin_cleared evaluates them server-side.
+   */
+  chartChecklists?: ChartTrainingChecklistView[];
+}
+
+/** One chart in-home checklist (training_checklists), as the profile reads it. */
+export interface ChartTrainingChecklistView {
+  id: string;
+  individualId: string;
+  individualName: string;
+  /** The Individual's home; null when the reader cannot see the Individual row. */
+  siteId: string | null;
+  lines: { id: string; title: string; initialedAt: string | null }[];
+  staffSignedAt: string | null;
+  staffSignatureName: string | null;
+  hmSignedAt: string | null;
+  hmSignatureName: string | null;
+}
+
+// ===== IN-HOME TRAINING & SITE READINESS =====
+export type TrainingSessionType =
+  | "orientation"
+  | "shadowing"
+  | "hands-on"
+  | "classroom"
+  | "video"
+  | "reading";
+/**
+ * One dated training session on a staff member's in-home sheet. Session hours
+ * count toward the in-ratio minimums alongside any hours recorded on lines.
+ */
+export interface TrainingSession {
+  id: string;
+  agencyId: string;
+  userId: string;
+  siteId: string;
+  sessionDate: string;
+  hours: number;
+  /** Hours of this session delivered by the house manager. */
+  hoursWithHm: number;
+  trainerUserId: string;
+  trainerName: string;
+  sessionType: TrainingSessionType;
+  notes: string | null;
+  recordedByUserId: string;
+  createdAt: string;
+  /** Voided sessions stay for audit but no longer count. */
+  voidedAt: string | null;
+  voidReason: string | null;
+}
+export interface RecordTrainingSessionInput {
+  userId: string;
+  siteId: string;
+  sessionDate: string;
+  hours: number;
+  hoursWithHm: number;
+  trainerUserId: string;
+  sessionType: TrainingSessionType;
+  notes?: string;
+}
+/** A house manager sent a submitted sheet back for correction. */
+export interface TrainingSheetReturn {
+  id: string;
+  agencyId: string;
+  userId: string;
+  siteId: string;
+  reason: string;
+  /** Lines the reviewer flagged; their sign-offs were cleared to redo. */
+  requirementIds: string[];
+  returnedByUserId: string;
+  returnedByName: string;
+  returnedAt: string;
+  /** Set when the staff member re-signs and re-submits. */
+  resolvedAt: string | null;
+}
+export interface ReturnTrainingSheetInput {
+  userId: string;
+  siteId: string;
+  reason: string;
+  requirementIds?: string[];
+}
+/** One line inside a frozen sheet record. */
+export interface TrainingSheetRecordLine {
+  requirementId: string;
+  topicId: string;
+  section: TrainingSectionNumber;
+  title: string;
+  individualId: string | null;
+  individualName: string | null;
+  initials: string | null;
+  acknowledgedAt: string | null;
+  signedOn: string | null;
+  na: boolean;
+  naReason: string | null;
+  naByStaff: boolean;
+  trainerName: string | null;
+  hours: number;
+}
+/** Frozen copy of an approved in-home sheet. Append-only; never edited. */
+export interface TrainingSheetSnapshot {
+  agencyName: string;
+  staffName: string;
+  siteName: string;
+  individuals: { id: string; fullName: string }[];
+  templateVersion: number;
+  acknowledgmentText: string;
+  hourRuleText: string;
+  firstTrainingDate: string | null;
+  lastTrainingDate: string | null;
+  hoursTotal: number;
+  hoursWithHm: number;
+  lines: TrainingSheetRecordLine[];
+  sessions: Pick<
+    TrainingSession,
+    "sessionDate" | "hours" | "hoursWithHm" | "trainerName" | "sessionType" | "notes"
+  >[];
+  staffSignatureName: string | null;
+  staffSignedAt: string | null;
+  hmSignatureName: string | null;
+  hmSignedAt: string | null;
+  /**
+   * The chart in-home checklists at this site, as they stood when the sheet
+   * was approved. Present only when the staff member has any — so records
+   * frozen before chart checklists were read keep their exact shape (and hash).
+   */
+  chartChecklists?: ChartTrainingChecklistView[];
+}
+export interface TrainingSheetRecord {
+  id: string;
+  agencyId: string;
+  userId: string;
+  siteId: string;
+  /** 1 for the first approval; a correction and re-approval adds version 2, … */
+  version: number;
+  snapshot: TrainingSheetSnapshot;
+  /** SHA-256 of the canonical snapshot JSON (tamper evidence). */
+  contentHash: string;
+  approvedByUserId: string;
+  approvedAt: string;
+}
+/** Agency minimums before in-ratio work (rule store; defaults 20 / 8). */
+export interface TrainingHourRules {
+  minHours: number;
+  minHmHours: number;
+}
+/**
+ * Agency-configured wording of the in-home checklist. Versions are
+ * append-only: lines and signatures keep the version they were made under.
+ */
+export interface TrainingTemplateSettings {
+  agencyId: string;
+  /** 0 = Complyrer's built-in template (nothing saved yet). */
+  version: number;
+  /** Policy key -> the agency's own reference, e.g. call_in -> "HR-110". */
+  policyRefs: Record<string, string>;
+  /** topicId -> the agency's own wording for that item. */
+  itemWording: Record<string, string>;
+  acknowledgmentText: string;
+  savedByName: string | null;
+  savedAt: string | null;
+}
+export interface SaveTrainingTemplateInput {
+  policyRefs: Record<string, string>;
+  itemWording: Record<string, string>;
+  acknowledgmentText: string;
 }
 export interface StaffClearanceRow {
   userId: string;
@@ -1167,9 +1378,10 @@ export interface PrnDoseLog {
  * Lifecycle of a prescriber order. A draft is reviewed and activated by a
  * nurse / Program Manager; activating a scheduled order projects it onto the
  * MAR. Discontinuing it removes the dose from the MAR but keeps the order on
- * the chart.
+ * the chart. A draft that should never go live is DISCARDED (T94): it keeps
+ * its audit trail but never reaches the MAR and can no longer be activated.
  */
-export type MedicationOrderStatus = "draft" | "active" | "discontinued";
+export type MedicationOrderStatus = "draft" | "active" | "discontinued" | "discarded";
 
 /** Per-Individual prescriber order (source of truth for the MAR medication list). */
 export interface MedicationOrder {
@@ -1201,8 +1413,26 @@ export interface MedicationOrder {
   discontinuedByName: string;
   discontinuedAt: string | null;
   discontinueReason: string;
+  /**
+   * T94 allergy override: set only when the order was activated over an
+   * active chart allergy. Who / when / why, plus the allergens it overrode.
+   */
+  allergyOverrideReason: string;
+  allergyOverrideBy: string | null;
+  allergyOverrideByName: string;
+  allergyOverrideAt: string | null;
+  allergyOverrideAllergens: string[];
+  /** T94: set when a draft is discarded (never reaches the MAR). */
+  discardedBy: string | null;
+  discardedByName: string;
+  discardedAt: string | null;
+  discardReason: string;
   createdAt: string;
   updatedAt: string;
+  /** ISP workflow P1: "pcsp" when placed from an accepted PCSP proposal. */
+  source?: "manual" | "pcsp";
+  /** ISP workflow P1: the accepted proposal that placed this draft. */
+  sourceItemId?: string | null;
 }
 
 /** Input for creating a draft order. */
@@ -1218,6 +1448,12 @@ export interface CreateMedicationOrderInput {
   endReviewDate?: string | null;
   prescriberName: string;
   reason: string;
+  /**
+   * T94: the person entering the order has read the allergy warning for
+   * it. Required (true) when the medication matches an active chart
+   * allergy; ignored otherwise.
+   */
+  allergyWarningAcknowledged?: boolean;
 }
 
 /** Narrow patch for editing a draft order (active/discontinued orders are frozen). */
@@ -1232,6 +1468,8 @@ export interface UpdateMedicationOrderInput {
   endReviewDate?: string | null;
   prescriberName?: string;
   reason?: string;
+  /** T94: see CreateMedicationOrderInput.allergyWarningAcknowledged. */
+  allergyWarningAcknowledged?: boolean;
 }
 
 /** How close an active order is to its end / review date. */

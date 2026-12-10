@@ -13,6 +13,13 @@ import { emptyCareData, canViewCare, canViewScreening, canManageCare, canApprove
 import { recheckQaItemForScoring } from "./qaAudit";
 import type { Activity, Plan, Requirement } from "../domain";
 import { addMarMonthHistory, SHOWCASE_REVISION } from "./demoShowcase";
+import {
+  activeQaAuditorGrant,
+  canManageQaAuditorGrants,
+  qaAuditorGrantProblem,
+  withQaAuditorGrant,
+  type QaAuditorGrant,
+} from "./qaAuditorGrant";
 import { AGENCY_ID, createEvergreenSeed, DEMO_AGENCY_CODE, type LocalDatabase } from "./seed";
 import { assertChartPdf } from "./documentLimits";
 import {
@@ -32,12 +39,14 @@ import type {
   DocumentStatus,
   DocumentType,
   DocumentUpload,
+  PcspBehavioralSupport,
   PcspExtraction,
   TrackableItem,
   TrackableItemType,
   AddPhysicianOrderInput,
   PhysicianOrderCategory,
   PhysicianOrderLine,
+  ExtractionPage,
 } from "./documents";
 import {
   itemsToRow,
@@ -112,6 +121,7 @@ import {
   PLAN_SIGNER_ROLE_KEYS,
   ROLE_TEMPLATES,
   canConfigureIspTasks,
+  canConfigureIspData,
   canCreateIndividual,
   canCreateSite,
   canEnterShiftNotes,
@@ -145,6 +155,14 @@ import {
   type PermissionKey,
   type PermissionMap,
 } from "./permissions";
+import { activityLogScope, filterActivityRows } from "./activityAccess";
+import {
+  ACTIVITY_LATEST_LIMIT,
+  ACTIVITY_SEARCH_LIMIT,
+  activityMatchesQuery,
+  activitySearchTerms,
+  type ActivityQuery,
+} from "./activityQuery";
 import {
   sortLifeEvents,
   toLifeEventView,
@@ -272,6 +290,13 @@ import type {
   TrainingRequirementView,
   TrainingSignoff,
   TrainingTopic,
+  RecordTrainingSessionInput,
+  ReturnTrainingSheetInput,
+  SaveTrainingTemplateInput,
+  TrainingSession,
+  TrainingSheetRecord,
+  TrainingSheetReturn,
+  TrainingTemplateSettings,
   UpdateCertificateInput,
   UploadCertificateFileInput,
   UploadDocumentInput,
@@ -354,6 +379,44 @@ import {
 } from "./planStack";
 import { onboardingReadiness } from "./onboardingReadiness";
 import {
+  ACKNOWLEDGING_ROLE_KEYS,
+  ISP_SCALES,
+  computeReadiness,
+  configurationGoalSummary,
+  grantOverlay,
+  hasCurrentAcknowledgement,
+  isPipelineGrantableKey,
+  medicationsMatch,
+  normalizeConfigTasks,
+  planIspTasks,
+  provenanceNote,
+  providersMatch,
+  PIPELINE_GRANT_LABELS,
+  type ConfigTaskInput,
+  type IspAcknowledgement,
+  type IspConfigurationSource,
+  type IspConfigurationView,
+  type IspReadiness,
+  type IspScaleKey,
+  type PipelineGrantableKey,
+  type StaffPermissionGrant,
+  isIspConfigSourceStatus,
+  configurationSourceState,
+  pickConfigurationPrograms,
+  publishedSummary,
+  type ConfigRevisionInput,
+} from "./ispConfiguration";
+import {
+  canManageFamilyAccess,
+  validateFamilyAccessGrant,
+  type FamilyAccessGrant,
+  type FamilyAccessGrantInput,
+  type FamilyAccessLink,
+  type LocalFamilyAccessRow,
+  type RelationshipKind,
+  type ViewerHome,
+} from "./familyAccess";
+import {
   DIGITAL_RECORD_MARK,
   acknowledgmentDueAt,
   instantiateDraft,
@@ -376,6 +439,7 @@ import {
   qaQuarterMonths,
   qaUndecidedItems,
   raiseQaDisputeState,
+  qaEvidenceCountText,
   rankQaSites,
   resolveQaDisputeState,
   scoreQaAudit,
@@ -394,12 +458,20 @@ import {
   compareOrderExpiry,
   daysUntilReview,
   isReconciliationTrigger,
+  EMPTY_ORDER_SAFETY_FIELDS,
   medicationStaysOnMar,
   orderExpiry,
   projectOrderToMedication,
   validateOrderInput,
   validateReconciliationItems,
 } from "./medicationOrders";
+import {
+  AllergyConflictError,
+  allergyOverrideLogDetail,
+  allergyWarningLogDetail,
+  conflictAllergens,
+  findAllergyConflicts,
+} from "./medicationAllergy";
 import { medicationOrderReminders } from "./medicationOrderReminders";
 import { latestCertificateReminders } from "./certificateReminders";
 // LIFEPATH-P2: training engine seeds + pure gate logic (supporting import for the P2 markers).
@@ -418,8 +490,23 @@ import {
   lineStatusWithSignoff,
   resolveRequirementStatus,
   sumHours,
+  trainingHourRulesFrom,
+  trainingDueOnFrom,
   validateTrainingLineInput,
 } from "../features/training/gate";
+import {
+  buildSheetSnapshot,
+  buildTrainingProfile,
+  chartChecklistViews,
+  snapshotHash,
+  summarizeSheet,
+  validateSessionInput,
+} from "../features/training/inHomeSheet";
+import {
+  builtInTemplate,
+  normalizeTemplateInput,
+  renderTemplateTitle,
+} from "../features/training/inHomeTemplate";
 import {
   allLinesInitialed,
   applyDailyMedDrop,
@@ -434,6 +521,7 @@ import {
   canRequestTrainingCorrection,
   canSeeMeds,
   canSignTrainingAsHm,
+  canReviewTrainingSheet,
   mergeTrainingLines,
   toMedicationView,
   todayIso,
@@ -511,6 +599,9 @@ import {
 } from "./correctiveActions";
 import {
   canDecideGerReport,
+  formatGerDue,
+  gerDeadlines,
+  gerDeadlineStamps,
   canEditGerReportBody,
   canViewGerReports,
   gerNeedsFollowUp,
@@ -742,6 +833,17 @@ export interface ComplyraApi {
    * signature cleared. Records they signed are kept.
    */
   deleteMyAccount(): Promise<void>;
+  // PHASE 8 FAMILY ACCESS — staff (administrator / house manager) manage a
+  // read-only family view for ONE Individual; the viewer reads it through
+  // getViewerHome(). Enforcement is in the database (viewer_home and the
+  // viewer_account_guard policies); these calls only carry it.
+  listFamilyAccess(individualId: string): Promise<import("./familyAccess").FamilyAccessGrant[]>;
+  grantFamilyAccess(input: import("./familyAccess").FamilyAccessGrantInput): Promise<import("./familyAccess").FamilyAccessLink>;
+  updateFamilyAccess(id: string, patch: { personName?: string; relationshipKind?: import("./familyAccess").RelationshipKind }): Promise<void>;
+  renewFamilyAccessLink(id: string): Promise<import("./familyAccess").FamilyAccessLink>;
+  revokeFamilyAccess(id: string, reason: string): Promise<void>;
+  /** The signed-in family viewer's read-only view, or null for anyone else. */
+  getViewerHome(): Promise<import("./familyAccess").ViewerHome | null>;
   changePassword(currentPassword: string, nextPassword: string): Promise<void>;
   createAgency(input: CreateAgencyInput): Promise<CreateAgencyResult>;
   assignMemberRole(
@@ -762,6 +864,18 @@ export interface ComplyraApi {
   updateAgencyIdentity(identity: AgencyIdentity): Promise<void>;
   setAgencyStatus(agencyId: string, status: AgencyStatus): Promise<void>;
   loadWorkspace(session: SessionUser): Promise<WorkspaceView>;
+  /**
+   * Search the Activity log the caller may read (same scope as the
+   * workspace's activity list), newest first, at most 100 entries. The
+   * workspace lists only the newest entries; this finds older ones.
+   */
+  searchActivity?(session: SessionUser, text: string): Promise<Activity[]>;
+  /**
+   * The Activity log's one reader (T148/T149): the latest entries, a word
+   * search, or one target's entries (e.g. a person's permission changes) —
+   * always under the caller's Activity-log scope.
+   */
+  listActivity?(session: SessionUser, query?: ActivityQuery): Promise<Activity[]>;
   createRequirementDraft(input: {
     individualId: string;
     title: string;
@@ -873,10 +987,13 @@ export interface ComplyraApi {
   approveIspProgram(programId: string): Promise<void>;
   /**
    * Issue #80 — replace a program's task list. Gated by canConfigureIspTasks.
+   * T151: tasks are kept by id (edited in place), new ones added, the rest
+   * removed — every removed / added / edited task is in the Activity log.
+   * A discarded program is refused (T146).
    */
   saveIspProgramTasks(
     programId: string,
-    tasks: { title: string; instructions: string }[],
+    tasks: { id?: string; title: string; instructions: string }[],
   ): Promise<void>;
   /**
    * Issue #80 — create an agency ISP scoring method. Gated by
@@ -1044,10 +1161,20 @@ export interface ComplyraApi {
   /** Activate a draft order: project it onto the MAR medication list.
    * When the medication has no count on file yet, an initial count (pills
    * on hand) is required and is recorded as its first delivery/count
-   * record; when a count already exists the initial count is optional. */
+   * record; when a count already exists the initial count is optional.
+   * T94: the chart's ACTIVE allergies are re-checked at this moment; a
+   * matching order throws AllergyConflictError unless
+   * `allergyOverrideReason` is given, and the override is written to the
+   * order and the Activity log. */
   activateMedicationOrder(
     orderId: string,
-    input?: { initialCount?: number },
+    input?: { initialCount?: number; allergyOverrideReason?: string },
+  ): Promise<import("./types").MedicationOrder>;
+  /** T94: discard a DRAFT order (with an optional reason). The order stays
+   * on the chart as discarded history, is logged, and never reaches the MAR. */
+  discardMedicationOrder(
+    orderId: string,
+    reason?: string,
   ): Promise<import("./types").MedicationOrder>;
   /** Discontinue an active order and clear its dose from the MAR. */
   discontinueMedicationOrder(
@@ -1339,6 +1466,27 @@ export interface ComplyraApi {
     signatureName: string;
     signatureMark?: string;
   }): Promise<void>;
+  // ===== IN-HOME TRAINING & SITE READINESS API =====
+  /** The agency's current in-home checklist template (version 0 = built-in). */
+  getTrainingTemplate(): Promise<TrainingTemplateSettings>;
+  /** Every saved template version, newest first (history is never rewritten). */
+  listTrainingTemplateVersions(): Promise<TrainingTemplateSettings[]>;
+  /** Administrators save a new template version; signed sheets keep theirs. */
+  saveTrainingTemplate(input: SaveTrainingTemplateInput): Promise<TrainingTemplateSettings>;
+  /** Log a dated training session (staff for themselves; managers for anyone). */
+  recordTrainingSession(input: RecordTrainingSessionInput): Promise<TrainingSession>;
+  /** Void a session logged in error (kept for audit, no longer counted). */
+  voidTrainingSession(sessionId: string, reason: string): Promise<void>;
+  /**
+   * House Manager (or PM/admin) returns a submitted sheet for correction:
+   * clears the staff signature, reopens the flagged lines, notifies the staff member.
+   */
+  returnTrainingSheet(input: ReturnTrainingSheetInput): Promise<void>;
+  /**
+   * Freeze an approved sheet into an append-only record (idempotent: one
+   * record per approval). Returns null while the sheet is not approved.
+   */
+  finalizeTrainingSheet(userId: string, siteId: string): Promise<TrainingSheetRecord | null>;
   // ===== LIFEPATH-P3 API (delegation forms) =====
   /** Create a new RN delegation of a specified nursing task (one form per individual per task). */
   createDelegation(input: {
@@ -1888,6 +2036,15 @@ export interface ComplyraApi {
     year: number,
     quarter: number,
   ): Promise<QaAudit>;
+  /**
+   * QA AUDITOR GRANT: per-person qa.audit grants (active and revoked, newest
+   * first). Administrators only.
+   */
+  listQaAuditorGrants(): Promise<QaAuditorGrant[]>;
+  /** Grant QA auditing to an eligible person (administrator only; idempotent). */
+  grantQaAuditor(staffId: string): Promise<QaAuditorGrant>;
+  /** Revoke a person's QA-auditor grant (administrator only; history kept). */
+  revokeQaAuditor(staffId: string): Promise<void>;
   /** Audits visible to the session user (qa.audit / audit.read / audit.export). */
   listQaAudits(filter?: {
     siteId?: string;
@@ -1917,7 +2074,7 @@ export interface ComplyraApi {
     signature: { name: string; mark: string },
   ): Promise<QaAudit>;
   /**
-   * Challenge a scored item with a note + at least one photo. qa.dispute
+   * Challenge a scored item with a note + at least one picture or file. qa.dispute
    * (PM / HM). Locked system items cannot be disputed.
    */
   raiseQaDispute(
@@ -1986,11 +2143,16 @@ export interface ComplyraApi {
     extraction: LocalDocumentExtraction;
     items: TrackableItem[];
   }>;
-  /** HOSTED ONLY: invoke the extract-pcsp edge function for real AI extraction. */
+  /**
+   * HOSTED ONLY: invoke the extract-pcsp edge function for real AI
+   * extraction. `pages` (PDFs) is the document page by page — typed pages
+   * as text, scanned pages as page images; null sends `documentText` only.
+   */
   extractDocumentUpload(
     uploadId: string,
     documentText: string,
-  ): Promise<{ ok: boolean; fallbackUsed: boolean }>;
+    pages?: ExtractionPage[] | null,
+  ): Promise<{ ok: boolean; fallbackUsed: boolean; needsAttention?: boolean }>;
   /** Edit a proposed/edited item (documents.review; status → "edited"). */
   updateTrackableItem(
     itemId: string,
@@ -2076,6 +2238,75 @@ export interface ComplyraApi {
   }): Promise<TrackableItem>;
   /** Remove a proposed/edited item (documents.review; status → "removed"). */
   removeTrackableItem(itemId: string): Promise<TrackableItem>;
+  // ------------------------------------------------------------------
+  // ISP workflow P1 (2026-12-07): one-tap Add → distribution → draft ISP
+  // Data configuration → publish → acknowledge. Capability-gated
+  // (documents.review / isp.configure, role default or per-person grant).
+  // ------------------------------------------------------------------
+  /**
+   * The one-tap "Add": confirm a proposed / edited item and distribute it
+   * (documents.review). No whole-extraction approval needed first.
+   * Decline is removeTrackableItem().
+   */
+  acceptTrackableItem(itemId: string): Promise<TrackableItem>;
+  /** Undo what an added item placed (provider, DRAFT order, draft tasks). */
+  removePlacedRecord(itemId: string): Promise<TrackableItem>;
+  /**
+   * The ISP Data configuration built from one upload: its current draft,
+   * else the latest published one. Null when nothing was distributed yet.
+   */
+  getIspConfiguration(uploadId: string): Promise<import("./ispConfiguration").IspConfigurationView | null>;
+  /** Replace the draft configuration's tasks (isp.configure; drafts only). */
+  saveIspConfigurationTasks(
+    programId: string,
+    tasks: import("./ispConfiguration").ConfigTaskInput[],
+  ): Promise<void>;
+  /** Rename / re-date the draft configuration (isp.configure; drafts only). */
+  updateIspConfiguration(
+    programId: string,
+    patch: { name: string; effectiveOn: string; expiresOn: string },
+  ): Promise<void>;
+  /** Publish the draft: staff must acknowledge it before entering data. */
+  publishIspConfiguration(programId: string): Promise<void>;
+  /**
+   * T134 — the chart's PCSPs a configuration can be built from, with each
+   * one's configuration state (isp.configure; the Individual in scope).
+   */
+  listIspConfigurationSources(
+    individualId: string,
+  ): Promise<import("./ispConfiguration").IspConfigurationSource[]>;
+  /**
+   * T134 — start a configuration from a PCSP, or open a draft revision of a
+   * published one (isp.configure; the Individual in scope). Returns the
+   * draft's program id; an open draft is returned as-is. Logged.
+   */
+  openIspConfigurationDraft(uploadId: string): Promise<string>;
+  /**
+   * T135 — the FIRST save of an edit to a published configuration: creates
+   * the draft revision and applies the edit in one step (isp.configure; the
+   * Individual in scope). Opening the editor creates nothing; a revision
+   * begins only here. Refused when a revision is already open. Logged.
+   */
+  startIspConfigurationRevision(uploadId: string, input: import("./ispConfiguration").ConfigRevisionInput): Promise<string>;
+  /**
+   * T135 — discard a draft configuration or draft revision (isp.configure;
+   * the Individual in scope; drafts only). A reason is required. The draft
+   * moves to the terminal "discarded" status with who / when / why, is
+   * logged, and the published version is untouched.
+   */
+  discardIspConfigurationDraft(programId: string, reason: string): Promise<void>;
+  /** The signed-in staff member acknowledges a published plan and tasks. */
+  acknowledgeIspProgram(programId: string): Promise<void>;
+  /** HM readiness view: who acknowledged, who is still blocking. */
+  getIspReadiness(programId: string): Promise<import("./ispConfiguration").IspReadiness>;
+  /** Pipeline permission grants in the agency (roles.manage). */
+  listPipelinePermissionGrants(): Promise<import("./ispConfiguration").StaffPermissionGrant[]>;
+  /** Grant or revoke one pipeline permission for one person (roles.manage). Logged. */
+  setPipelinePermissionGrant(
+    staffId: string,
+    permissionKey: import("./ispConfiguration").PipelineGrantableKey,
+    granted: boolean,
+  ): Promise<void>;
 }
 
 /**
@@ -2148,6 +2379,8 @@ export interface WorkspaceView {
     roleKey: string;
     expiresOn: string | null;
     hiredOn: string | null;
+    /** profiles.supervisor_id — who supervises this staff member. */
+    supervisorId?: string | null;
   }[];
   roles: AgencyRole[];
   requirements: Requirement[];
@@ -2477,7 +2710,18 @@ function currentSession(store: MemoryStore): SessionUser | null {
     siteId: membership.siteId,
     mustChangePassword: profile.mustChangePassword,
     expiresOn: membership.expiresOn ?? null,
-    permissions: permissionsFor(store, membership.agencyId, membership.roleKey ?? membership.role),
+    permissions: withQaAuditorGrant(
+      {
+        ...permissionsFor(store, membership.agencyId, membership.roleKey ?? membership.role),
+        // ISP workflow P1: per-person grants of the pipeline permissions.
+        ...grantOverlay(store.db.staffPermissionGrants ?? [], membership.agencyId, profile.id),
+      },
+      membership.roleKey ?? membership.role,
+      Boolean(activeQaAuditorGrant(
+        (store.db.qaAuditorGrants ?? []).filter((g) => g.agencyId === membership.agencyId),
+        profile.id,
+      )),
+    ),
     platformAdmin: Boolean(profile.platformAdmin),
     agencyStatus: agency.status ?? "active",
     agencyProvisionedBy: agency.provisionedBy,
@@ -2782,6 +3026,162 @@ function logDocumentAudit(
  * LOCAL DEMO fixture: a deterministic "AI extraction" for a PCSP. Clearly
  * marked simulated — the hosted path never uses this; it runs Gemini.
  */
+/* ------------------------------------------------------------------ */
+/* ISP workflow P1 — local mirror of the distribution RPC helpers       */
+/* (private.isp_scale_method / isp_draft_configuration /               */
+/* isp_append_item_tasks in 20261208100000_isp_configuration_p1.sql).  */
+/* ------------------------------------------------------------------ */
+
+function localScaleMethod(store: MemoryStore, agencyId: string, key: IspScaleKey): string {
+  const existing = store.db.ispScoringMethods.find(
+    (m) => m.agencyId === agencyId && m.scaleKey === key,
+  );
+  if (existing) return existing.id;
+  const scale = ISP_SCALES[key];
+  const method: IspScoringMethod = {
+    id: `ispm-${crypto.randomUUID().slice(0, 8)}`,
+    agencyId,
+    name: scale.name,
+    levels: scale.levels.map((level, i) => ({
+      id: `ispl-${crypto.randomUUID().slice(0, 8)}`,
+      ...level,
+      sortOrder: i,
+    })),
+    createdBy: "",
+    createdByName: "Complyrer",
+    createdAt: new Date().toISOString(),
+    scaleKey: key,
+  };
+  store.db.ispScoringMethods.push(method);
+  return method.id;
+}
+
+function refreshLocalGoalSummary(store: MemoryStore, program: IspProgram) {
+  const tasks = store.db.ispProgramTasks.filter((t) => t.programId === program.id);
+  program.goalService = configurationGoalSummary(tasks);
+  program.updatedAt = new Date().toISOString();
+}
+
+/** The upload's DRAFT configuration (a new revision after a publish). */
+function localDraftConfiguration(
+  store: MemoryStore,
+  session: SessionUser,
+  upload: import("./documents").DocumentUpload,
+  extraction: LocalDocumentExtraction | undefined,
+): IspProgram {
+  const db = store.db;
+  const draft = db.ispPrograms.find(
+    (p) => p.sourceUploadId === upload.id && p.status === "draft",
+  );
+  if (draft) return draft;
+  const plan = (extraction?.extractedData as PcspExtraction | undefined)?.plan;
+  const today = centralTodayIso();
+  const effectiveOn = isoDateOrNull(plan?.effective_date) ?? today;
+  let expiresOn = isoDateOrNull(plan?.expiry_date);
+  if (!expiresOn || expiresOn < effectiveOn) {
+    const end = new Date(`${addMonths(effectiveOn, 12)}T00:00:00Z`);
+    end.setUTCDate(end.getUTCDate() - 1);
+    expiresOn = end.toISOString().slice(0, 10);
+  }
+  const published = db.ispPrograms
+    .filter((p) => p.sourceUploadId === upload.id && p.status === "approved")
+    .sort((a, b) => b.approvedAt.localeCompare(a.approvedAt))[0];
+  const now = new Date().toISOString();
+  const program: IspProgram = {
+    id: `isp-${crypto.randomUUID().slice(0, 8)}`,
+    agencyId: upload.agencyId,
+    individualId: upload.individualId,
+    planYear: effectiveOn.slice(0, 4),
+    name: `ISP data — ${upload.originalFilename}`.slice(0, 200),
+    effectiveOn: published?.effectiveOn ?? effectiveOn,
+    expiresOn: published?.expiresOn ?? expiresOn,
+    schedule: "per_shift",
+    maxEntriesPerDay: 3,
+    scoringMethodId:
+      published?.scoringMethodId ?? localScaleMethod(store, upload.agencyId, "yes_no_refused"),
+    status: "draft",
+    approvedBy: "",
+    approvedByName: "",
+    approvedAt: "",
+    createdBy: session.userId,
+    createdByName: session.fullName,
+    createdAt: now,
+    updatedAt: now,
+    goalService: published?.goalService ?? "",
+    completionCriteria: "",
+    scheduleComment: "",
+    sourceUploadId: upload.id,
+    siteId: upload.siteId,
+    requiresAcknowledgement: true,
+  };
+  db.ispPrograms.unshift(program);
+  if (published) {
+    for (const task of db.ispProgramTasks.filter((t) => t.programId === published.id)) {
+      db.ispProgramTasks.push({ ...task, id: `ispt-${crypto.randomUUID().slice(0, 8)}`, programId: program.id });
+    }
+  }
+  return program;
+}
+
+/** planIspTasks() appended to the configuration; returns the task count. */
+function localAppendItemTasks(
+  store: MemoryStore,
+  program: IspProgram,
+  item: TrackableItem,
+): number {
+  const planned = planIspTasks(item);
+  let sort =
+    store.db.ispProgramTasks
+      .filter((t) => t.programId === program.id)
+      .reduce((max, t) => Math.max(max, t.sortOrder), -1) + 1;
+  for (const task of planned) {
+    store.db.ispProgramTasks.push({
+      id: `ispt-${crypto.randomUUID().slice(0, 8)}`,
+      programId: program.id,
+      title: task.title,
+      instructions: task.instructions,
+      sortOrder: sort++,
+      section: task.section,
+      groupTitle: task.groupTitle,
+      scoringMethodId: localScaleMethod(store, program.agencyId, task.scaleKey),
+      frequency: task.frequency,
+      measureTarget: task.measureTarget,
+      checkSchedule: task.checkSchedule,
+      sourceItemId: item.id,
+    });
+  }
+  if (planned.length > 0) refreshLocalGoalSummary(store, program);
+  return planned.length;
+}
+
+/** Staff expected to acknowledge an Individual's published plan. */
+function localAcknowledgingStaff(store: MemoryStore, individual: IndividualRecord) {
+  const today = centralTodayIso();
+  const ids = new Set<string>();
+  for (const m of store.db.memberships) {
+    if (m.agencyId !== individual.agencyId) continue;
+    if (m.expiresOn && m.expiresOn < today) continue;
+    const roleKey = m.roleKey ?? m.role;
+    if (!(ACKNOWLEDGING_ROLE_KEYS as readonly string[]).includes(roleKey)) continue;
+    const assigned = store.db.assignments.some(
+      (a) =>
+        a.userId === m.userId &&
+        a.individualId === individual.id &&
+        a.startsOn <= today &&
+        (!a.endsOn || a.endsOn >= today),
+    );
+    if (m.siteId === individual.siteId || assigned) ids.add(m.userId);
+  }
+  return [...ids].flatMap((userId) => {
+    const profile = store.db.profiles.find((p) => p.id === userId);
+    const membership = store.db.memberships.find(
+      (m) => m.userId === userId && m.agencyId === individual.agencyId,
+    );
+    if (!profile || profile.deletedAt) return [];
+    return [{ userId, name: profile.fullName, roleKey: membership?.roleKey ?? membership?.role ?? "" }];
+  });
+}
+
 function simulatedPcspFixture(
   individualName: string,
 ): PcspExtraction {
@@ -2846,6 +3246,7 @@ function simulatedItemsFor(
     detail: Record<string, unknown>,
     dueDate: string | null,
     confidence: number | null,
+    alwaysCheck = false,
   ) => {
     const conf =
       confidence === null || confidence === undefined ? null : confidence;
@@ -2858,7 +3259,7 @@ function simulatedItemsFor(
       detail,
       dueDate,
       confidence: conf,
-      needsHumanCheck: conf === null || conf < 0.6,
+      needsHumanCheck: alwaysCheck || conf === null || conf < 0.6,
       status: "proposed",
     });
   };
@@ -2920,6 +3321,103 @@ function simulatedItemsFor(
       { description: extraction.dietary.description, category: "diet" },
       null,
       extraction.dietary.confidence ?? null,
+    );
+  }
+  // Diagnoses / allergies / medications / providers / behavior supports —
+  // mirrors toTrackableItems() in extract-pcsp/extraction.ts. Allergies and
+  // medications always need a person's check.
+  const clean = (v: string | null | undefined) => (typeof v === "string" ? v.trim() : "") || null;
+  for (const d of extraction.diagnoses ?? []) {
+    const name = clean(d?.name);
+    if (!name) continue;
+    const code = clean(d.icd_code);
+    push(
+      "diagnosis",
+      `Diagnosis: ${name.slice(0, 140)}${code ? ` (${code.slice(0, 16)})` : ""}`,
+      { diagnosis: name, icd_code: code, description: code ? `${name} (${code})` : name },
+      null,
+      d.confidence ?? null,
+    );
+  }
+  for (const a of extraction.allergies ?? []) {
+    const allergen = clean(a?.allergen);
+    if (!allergen || /^(?:none|n\/a|nka|nkda|nkfa|no|denies)\b/i.test(allergen)) continue;
+    const reaction = clean(a.reaction);
+    push(
+      "allergy",
+      `Allergy: ${allergen.slice(0, 120)}${reaction ? ` — ${reaction.slice(0, 30)}` : ""}`,
+      {
+        allergen,
+        allergy_type: a.allergy_type ?? null,
+        reaction,
+        severity: clean(a.severity),
+        description: reaction ? `${allergen} (${reaction})` : allergen,
+      },
+      null,
+      a.confidence ?? null,
+      true,
+    );
+  }
+  for (const m of extraction.medications ?? []) {
+    const name = clean(m?.name);
+    if (!name) continue;
+    const summary = [name, clean(m.dose), clean(m.frequency)].filter(Boolean).join(" ");
+    push(
+      "medication",
+      `Medication: ${summary.slice(0, 148)}`,
+      {
+        medication: name,
+        dose: clean(m.dose),
+        route: clean(m.route),
+        frequency: clean(m.frequency),
+        purpose: clean(m.purpose),
+        prescriber: clean(m.prescriber),
+        description: summary,
+      },
+      null,
+      m.confidence ?? null,
+      true,
+    );
+  }
+  for (const p of extraction.providers ?? []) {
+    const name = clean(p?.name);
+    if (!name) continue;
+    const role = clean(p.role);
+    push(
+      "provider",
+      `Provider: ${name.slice(0, 100)}${role ? ` — ${role.slice(0, 50)}` : ""}`,
+      {
+        name,
+        role,
+        organization: clean(p.organization),
+        phone: clean(p.phone),
+        description: [name, role].filter(Boolean).join(" — "),
+      },
+      null,
+      p.confidence ?? null,
+    );
+  }
+  const supports: PcspBehavioralSupport[] = Array.isArray(extraction.behavioral_supports)
+    ? extraction.behavioral_supports
+    : extraction.behavioral_supports
+      ? [extraction.behavioral_supports]
+      : [];
+  for (const b of supports) {
+    if (!b) continue;
+    const behavior = clean(b.behavior);
+    const description = clean(b.description);
+    const label = behavior ?? description;
+    if (!label) continue;
+    push(
+      "behavior_support",
+      `Behavior support: ${label.slice(0, 140)}`,
+      {
+        behavior,
+        description,
+        strategies: b.strategies ?? null,
+      },
+      null,
+      b.confidence ?? null,
     );
   }
   for (const o of extraction.outcomes ?? []) {
@@ -3026,6 +3524,37 @@ function mapPlan(store: MemoryStore, version: DocumentVersion): Plan {
   };
 }
 
+function relationshipPhrase(kind: RelationshipKind) {
+  return kind === "self" ? "the person themself" : kind === "legal_guardian" ? "legal guardian" : kind === "parent" ? "parent" : kind === "sibling" ? "sibling" : "family member";
+}
+
+/** T146: a discarded ISP program is history — mirrors the isp_programs trigger. */
+function assertIspProgramNotDiscarded(program: IspProgram) {
+  if (program.status === "discarded") {
+    throw new Error("This ISP draft was discarded. It is kept as history and cannot be changed or approved.");
+  }
+}
+
+/**
+ * T146: a draft that existed when its configuration (same PCSP) was
+ * discarded — mirrors private.isp_program_orphaned(). A configuration started
+ * again after the discard is created later and is not an orphan.
+ */
+export function ispProgramOrphaned(
+  program: Pick<IspProgram, "id" | "sourceUploadId" | "createdAt">,
+  programs: Pick<IspProgram, "id" | "sourceUploadId" | "status" | "discardedAt">[],
+): boolean {
+  if (!program.sourceUploadId) return false;
+  return programs.some(
+    (other) =>
+      other.id !== program.id &&
+      other.sourceUploadId === program.sourceUploadId &&
+      other.status === "discarded" &&
+      Boolean(other.discardedAt) &&
+      String(other.discardedAt) > program.createdAt,
+  );
+}
+
 function log(
   store: MemoryStore,
   session: SessionUser,
@@ -3033,6 +3562,7 @@ function log(
   detail: string,
   targetType: string,
   targetId?: string,
+  metadata?: Record<string, unknown>,
 ) {
   store.db.audit.unshift({
     id: crypto.randomUUID(),
@@ -3043,7 +3573,25 @@ function log(
     targetId: targetId ?? null,
     detail,
     createdAt: new Date().toISOString(),
+    ...(metadata ? { metadata } : {}),
   });
+}
+
+/**
+ * The isp.program_task_edited sentence, shared by the card editor and the
+ * configuration editor (mirrors 20261210090000). A renamed task also names
+ * its previous title, so an Activity search for the OLD name finds the edit.
+ */
+export function ispTaskEditedDetail(
+  actor: string,
+  titleBefore: string,
+  title: string,
+  kind: string,
+  programName: string,
+  who: string,
+): string {
+  const previously = titleBefore !== title ? ` (previously "${titleBefore}")` : "";
+  return `${actor} edited the task "${title}"${previously} in the ${kind} "${programName}" for ${who}.`;
 }
 
 function assignedUserIds(store: MemoryStore, individual: IndividualRecord) {
@@ -3502,6 +4050,33 @@ function packetDetail(store: MemoryStore, packet: AcknowledgmentPacket): PacketD
   return { packet, individual, site, version, document, rows };
 }
 
+function localActivity(event: { id: string; action: string; detail: string; createdAt: string }): Activity {
+  return {
+    id: event.id,
+    text: event.action.replaceAll(".", " "),
+    detail: event.detail,
+    time: event.createdAt,
+    kind:
+      event.action.includes("complete") || event.action.includes("signed")
+        ? "complete"
+        : event.action.includes("review") || event.action.includes("approved")
+          ? "review"
+          : event.action.includes("overdue")
+            ? "alert"
+            : "document",
+  };
+}
+
+/** The Activity-log entries a session may read (the workspace's own rule). */
+function readableAudit(store: MemoryStore, session: SessionUser) {
+  const canReadAudit = hasPermission(session, "audit.read") && isAgencyWideViewer(session);
+  return filterActivityRows(
+    store.db.audit.filter((row) => row.agencyId === session.agencyId),
+    activityLogScope(session, canReadAudit),
+    session.userId,
+  );
+}
+
 function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
   ensurePlanCollections(store);
   ensureClinicalRenewals(store);
@@ -3558,11 +4133,9 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
   const packets = canViewPeople
     ? store.db.packets.filter((row) => row.agencyId === session.agencyId && personIds.has(row.individualId))
     : [];
-  const audit = canReadAudit
-    ? store.db.audit.filter((row) => row.agencyId === session.agencyId)
-    : store.db.audit.filter(
-        (row) => row.agencyId === session.agencyId && row.actorId === session.userId,
-      );
+  // T110: activity.read opens the workforce slice (shared rule with the
+  // hosted policy — see activityAccess.ts); everyone else keeps their own.
+  const audit = readableAudit(store, session);
   const managerBySite = Object.fromEntries(
     memberships
       .filter((m) => m.role === "manager" && m.siteId)
@@ -3606,7 +4179,7 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
       const pcspFiled = store.db.documents.some((doc) => doc.individualId === person.id && doc.kind === "pcsp" &&
         versions.some((version) => version.documentId === doc.id && version.status !== "archived"));
       const ispGoalRecorded = store.db.ispPrograms.some((program) =>
-        program.individualId === person.id && program.status !== "superseded");
+        program.individualId === person.id && program.status !== "superseded" && program.status !== "discarded");
       return {
         id: person.id,
         name: person.fullName,
@@ -3654,24 +4227,12 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
         roleKey: membership.roleKey ?? membership.role,
         expiresOn: membership.expiresOn ?? null,
         hiredOn: profile.hiredOn ?? null,
+        supervisorId: profile.supervisorId ?? null,
       };
     }),
     requirements: requirements.map((row) => mapRequirement(store, row)),
     plans: versions.map((version) => mapPlan(store, version)),
-    activity: audit.map((event) => ({
-      id: event.id,
-      text: event.action.replaceAll(".", " "),
-      detail: event.detail,
-      time: event.createdAt,
-      kind:
-        event.action.includes("complete") || event.action.includes("signed")
-          ? "complete"
-          : event.action.includes("review") || event.action.includes("approved")
-            ? "review"
-            : event.action.includes("overdue")
-              ? "alert"
-              : "document",
-    })),
+    activity: audit.map(localActivity),
     packets: packets.map((packet) => packetDetail(store, packet)),
     planStacks: individuals.map((person) =>
       mapPlanStack(store, session, person, orderReminderDays),
@@ -4866,8 +5427,17 @@ export class LocalApi implements ComplyraApi {
       (row) => row.userId === profile.id && row.agencyId === agency.id,
     );
     if (!membership || (membership.expiresOn && membership.expiresOn < todayIso())) {
+      // PHASE 8: a family-access viewer has no membership by design. Mark the
+      // viewer session (never a staff session) and let the caller open the
+      // family view through getViewerHome().
+      if (!membership && this.liveViewerRow(profile.id)) {
+        this.store.sessionUserId = null;
+        this.store.db.viewerSessionUserId = profile.id;
+        await persistMeta(this.store);
+      }
       throw new Error(LOGIN_NO_MEMBERSHIP_MESSAGE);
     }
+    this.store.db.viewerSessionUserId = null;
     this.store.sessionUserId = credential.userId;
     const session = currentSession(this.store)!;
     // 13 CSR 65-3.050: track user log-in.
@@ -4932,6 +5502,7 @@ export class LocalApi implements ComplyraApi {
       ? currentSession(this.store)
       : null;
     this.store.sessionUserId = null;
+    this.store.db.viewerSessionUserId = null;
     this.store.signingReauthAt.clear();
     if (session) {
       // 13 CSR 65-3.050: track user log-out. Re-auth state is cleared so a
@@ -5074,6 +5645,288 @@ export class LocalApi implements ComplyraApi {
     return { employeeId: id, token, emailSent: false };
   }
 
+  // ── PHASE 8 FAMILY ACCESS (demo store; mirrors 20261206220000) ─────────
+  private familyRows(): LocalFamilyAccessRow[] {
+    return (this.store.db.familyAccess ??= []);
+  }
+
+  private liveViewerRow(userId: string): LocalFamilyAccessRow | undefined {
+    return this.familyRows().find(
+      (row) => row.viewerUserId === userId && row.activatedAt && !row.revokedAt,
+    );
+  }
+
+  private familyManagerFor(individualId: string) {
+    const session = assertSession(this.store);
+    if (!canManageFamilyAccess(session)) {
+      throw new Error("Only an administrator or house manager for this person can give family access.");
+    }
+    const person = accessibleIndividual(this.store, session, individualId);
+    return { session, person };
+  }
+
+  private familyRow(id: string) {
+    const row = this.familyRows().find((item) => item.id === id);
+    if (!row) throw new Error("Family access is unavailable.");
+    const { session, person } = this.familyManagerFor(row.individualId);
+    if (row.agencyId !== session.agencyId) throw new Error("Family access is unavailable.");
+    return { session, person, row };
+  }
+
+  private async issueFamilyLink(row: LocalFamilyAccessRow): Promise<FamilyAccessLink> {
+    const invitations = (this.store.db.demoViewerInvitations ??= {});
+    for (const [hash, invite] of Object.entries(invitations)) {
+      if (invite.grantId === row.id) delete invitations[hash];
+    }
+    const token = newPacketToken();
+    const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    invitations[await tokenHash(token)] = { grantId: row.id, expiresAt };
+    row.linkExpiresAt = new Date(expiresAt).toISOString();
+    const agency = this.store.db.agencies.find((item) => item.id === row.agencyId);
+    return { relationshipId: row.id, token, username: row.username, agencyCode: agency?.agencyCode ?? "" };
+  }
+
+  private familyGrantView(row: LocalFamilyAccessRow): FamilyAccessGrant {
+    const { agencyId: _agency, viewerUserId: _viewer, grantedBy: _by, revokedBy: _rb, ...grant } = row;
+    return { ...grant, linkExpiresAt: row.activatedAt || row.revokedAt ? null : row.linkExpiresAt };
+  }
+
+  async listFamilyAccess(individualId: string) {
+    await hydrate();
+    const session = assertSession(this.store);
+    if (!canManageFamilyAccess(session)) return [];
+    try {
+      accessibleIndividual(this.store, session, individualId);
+    } catch {
+      return [];
+    }
+    return this.familyRows()
+      .filter((row) => row.agencyId === session.agencyId && row.individualId === individualId)
+      .sort((a, b) => Number(Boolean(a.revokedAt)) - Number(Boolean(b.revokedAt)) || b.grantedAt.localeCompare(a.grantedAt))
+      .map((row) => this.familyGrantView(row));
+  }
+
+  async grantFamilyAccess(input: FamilyAccessGrantInput) {
+    await hydrate();
+    const { session, person } = this.familyManagerFor(input.individualId);
+    const problem = validateFamilyAccessGrant(input);
+    if (problem) throw new Error(problem);
+    const username = normalizeUsername(input.username);
+    const taken =
+      this.store.db.profiles.some(
+        (row) => row.homeAgencyId === session.agencyId && normalizeUsername(row.username) === username,
+      ) ||
+      this.familyRows().some(
+        (row) => row.agencyId === session.agencyId && row.username === username && !row.revokedAt,
+      );
+    if (taken) throw new Error("That username is already used in this agency.");
+    if (
+      input.relationshipKind === "self" &&
+      this.familyRows().some((row) => row.individualId === person.id && row.relationshipKind === "self" && !row.revokedAt)
+    ) {
+      throw new Error("This person already has their own access.");
+    }
+    const actor = this.store.db.profiles.find((row) => row.id === session.userId);
+    const row: LocalFamilyAccessRow = {
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      individualId: person.id,
+      personName: input.personName.trim(),
+      relationshipKind: input.relationshipKind,
+      username,
+      grantedAt: new Date().toISOString(),
+      grantedBy: session.userId,
+      grantedByName: actor?.fullName ?? "",
+      activatedAt: null,
+      revokedAt: null,
+      revokedBy: null,
+      revokedByName: "",
+      revokeReason: "",
+      linkExpiresAt: null,
+      viewerUserId: null,
+    };
+    this.familyRows().push(row);
+    const link = await this.issueFamilyLink(row);
+    log(this.store, session, "viewer.access_granted",
+      `${session.fullName} gave ${row.personName} (${relationshipPhrase(row.relationshipKind)}) read-only family access to ${person.fullName}'s record. Sign-in name: ${username}.`,
+      "individual", person.id);
+    await persistMeta(this.store);
+    return link;
+  }
+
+  async updateFamilyAccess(id: string, patch: { personName?: string; relationshipKind?: RelationshipKind }) {
+    await hydrate();
+    const { session, person, row } = this.familyRow(id);
+    if (row.revokedAt) throw new Error("This access has ended.");
+    const name = patch.personName?.trim() || row.personName;
+    const kind = patch.relationshipKind ?? row.relationshipKind;
+    const problem = validateFamilyAccessGrant({ individualId: row.individualId, personName: name, relationshipKind: kind, username: row.username });
+    if (problem) throw new Error(problem);
+    if (kind === "self" && row.relationshipKind !== "self" &&
+      this.familyRows().some((item) => item.individualId === row.individualId && item.relationshipKind === "self" && !item.revokedAt && item.id !== row.id)) {
+      throw new Error("This person already has their own access.");
+    }
+    if (name === row.personName && kind === row.relationshipKind) return;
+    const before = `${row.personName} (${relationshipPhrase(row.relationshipKind)})`;
+    row.personName = name;
+    row.relationshipKind = kind;
+    const viewer = row.viewerUserId ? this.store.db.profiles.find((item) => item.id === row.viewerUserId) : undefined;
+    if (viewer) viewer.fullName = name;
+    log(this.store, session, "viewer.relationship_changed",
+      `${session.fullName} changed a family access relationship on ${person.fullName}'s record: ${before} is now ${name} (${relationshipPhrase(kind)}).`,
+      "individual", person.id);
+    await persistMeta(this.store);
+  }
+
+  async renewFamilyAccessLink(id: string) {
+    await hydrate();
+    const { session, person, row } = this.familyRow(id);
+    if (row.revokedAt) throw new Error("This access has ended.");
+    if (row.activatedAt) throw new Error("This account is already active.");
+    const link = await this.issueFamilyLink(row);
+    log(this.store, session, "viewer.activation_renewed",
+      `${session.fullName} sent ${row.personName} (${relationshipPhrase(row.relationshipKind)}) a new family access activation link for ${person.fullName}'s record. Earlier links no longer work.`,
+      "individual", person.id);
+    await persistMeta(this.store);
+    return link;
+  }
+
+  async revokeFamilyAccess(id: string, reason: string) {
+    await hydrate();
+    const { session, person, row } = this.familyRow(id);
+    if (row.revokedAt) throw new Error("This access has already ended.");
+    const why = reason.trim().slice(0, 500);
+    row.revokedAt = new Date().toISOString();
+    row.revokedBy = session.userId;
+    row.revokedByName = session.fullName;
+    row.revokeReason = why;
+    row.linkExpiresAt = null;
+    const invitations = this.store.db.demoViewerInvitations ?? {};
+    for (const [hash, invite] of Object.entries(invitations)) {
+      if (invite.grantId === row.id) delete invitations[hash];
+    }
+    if (row.viewerUserId) {
+      const credential = this.store.db.credentials.find((item) => item.userId === row.viewerUserId);
+      if (credential) credential.password = "";
+      if (this.store.db.viewerSessionUserId === row.viewerUserId) this.store.db.viewerSessionUserId = null;
+    }
+    log(this.store, session, "viewer.access_revoked",
+      `${session.fullName} ended ${row.personName}'s (${relationshipPhrase(row.relationshipKind)}) family access to ${person.fullName}'s record.${why ? ` Reason: ${why}` : ""}`,
+      "individual", person.id);
+    await persistMeta(this.store);
+  }
+
+  /** Opening a demo link: can it still be used? Reads only; never uses it up. */
+  async checkDemoViewerLink(token: string): Promise<boolean> {
+    await hydrate();
+    if (!/^[0-9a-f]{64}$/.test(token)) return false;
+    const invite = (this.store.db.demoViewerInvitations ?? {})[await tokenHash(token)];
+    const row = invite ? this.familyRows().find((item) => item.id === invite.grantId) : undefined;
+    return Boolean(invite && row && invite.expiresAt > Date.now() && !row.revokedAt && !row.activatedAt);
+  }
+
+  async activateDemoViewer(token: string, password: string) {
+    await hydrate();
+    if (password.length < 12 || new TextEncoder().encode(password).length > 72) {
+      throw new Error("Choose a password with at least 12 characters and at most 72 UTF-8 bytes.");
+    }
+    const unavailable = "This link has expired, was already used, or was turned off. Ask the agency for a new link.";
+    if (!/^[0-9a-f]{64}$/.test(token)) throw new Error(unavailable);
+    const invitations = (this.store.db.demoViewerInvitations ??= {});
+    const hash = await tokenHash(token);
+    const invite = invitations[hash];
+    const row = invite ? this.familyRows().find((item) => item.id === invite.grantId) : undefined;
+    if (!invite || !row || invite.expiresAt <= Date.now() || row.revokedAt || row.activatedAt) {
+      throw new Error(unavailable);
+    }
+    const agency = this.store.db.agencies.find((item) => item.id === row.agencyId);
+    if (!agency) throw new Error(unavailable);
+    const userId = crypto.randomUUID();
+    const email = `${row.username}@${agency.agencyCode.toLowerCase()}.complyrer.user`;
+    this.store.db.profiles.push({
+      id: userId, fullName: row.personName, email, jobTitle: "Family access",
+      username: row.username, homeAgencyId: row.agencyId, mustChangePassword: false,
+    });
+    this.store.db.credentials.push({ userId, email, password });
+    row.viewerUserId = userId;
+    row.activatedAt = new Date().toISOString();
+    row.linkExpiresAt = null;
+    delete invitations[hash];
+    const person = this.store.db.individuals.find((item) => item.id === row.individualId);
+    this.store.db.audit.unshift({
+      id: crypto.randomUUID(), agencyId: row.agencyId, actorId: userId, action: "viewer.activated",
+      targetType: "individual", targetId: row.individualId,
+      detail: `${row.personName} (${relationshipPhrase(row.relationshipKind)}) activated read-only family access to ${person?.fullName ?? "the person"}'s record.`,
+      createdAt: new Date().toISOString(),
+    });
+    await persistMeta(this.store);
+    return { agencyCode: agency.agencyCode, username: row.username };
+  }
+
+  async getViewerHome(): Promise<ViewerHome | null> {
+    await hydrate();
+    const userId = this.store.db.viewerSessionUserId;
+    if (!userId) return null;
+    const row = this.liveViewerRow(userId);
+    if (!row || this.store.db.memberships.some((item) => item.userId === userId)) return null;
+    const person = this.store.db.individuals.find((item) => item.id === row.individualId && item.agencyId === row.agencyId);
+    if (!person) return null;
+    const today = centralTodayIso();
+    const site = this.store.db.sites.find((item) => item.id === person.siteId);
+    const agency = this.store.db.agencies.find((item) => item.id === row.agencyId);
+    const profile = person.profile;
+    const orders = this.store.db.medicationOrders ?? [];
+    return {
+      viewer: { name: row.personName, relationshipKind: row.relationshipKind },
+      agencyName: agency?.name ?? "",
+      profile: {
+        fullName: person.fullName,
+        preferredName: profile?.goesBy ?? "",
+        dateOfBirth: person.dateOfBirth,
+        home: site?.name ?? "",
+        language: profile?.language ?? "",
+        serviceCoordinator: profile?.serviceCoordinator ?? "",
+        planStart: profile?.implementationStart ?? "",
+        planEnd: profile?.implementationEnd ?? "",
+        specializedDiet: profile?.specializedDiet ?? "",
+        allergies: (profile?.allergies ?? [])
+          .filter((item) => item.status === "active" && item.allergen.trim())
+          .map((item) => ({ allergen: item.allergen, reaction: item.reaction })),
+      },
+      programs: this.store.db.ispPrograms
+        .filter((item) => item.individualId === person.id && item.status === "approved" && item.expiresOn >= today)
+        .sort((a, b) => b.effectiveOn.localeCompare(a.effectiveOn) || a.name.localeCompare(b.name))
+        .map((item) => ({
+          name: item.name, planYear: item.planYear, effectiveOn: item.effectiveOn, expiresOn: item.expiresOn,
+          goals: this.store.db.ispProgramTasks
+            .filter((task) => task.programId === item.id)
+            .sort((a, b) => a.sortOrder - b.sortOrder || a.title.localeCompare(b.title))
+            .map((task) => task.title),
+        })),
+      appointments: this.store.db.appointments
+        .filter((item) => item.individualId === person.id && !item.deletedAt && item.startsOn >= today)
+        .sort((a, b) => a.startsOn.localeCompare(b.startsOn) || a.startTime.localeCompare(b.startTime))
+        .slice(0, 25)
+        .map((item) => ({
+          date: item.startsOn, startTime: item.startTime.slice(0, 5), endTime: item.endTime.slice(0, 5),
+          provider: item.consultant, specialty: item.specialty, reason: item.reason, place: item.visitAddress,
+        })),
+      medications: this.store.db.medications
+        .filter((item) => item.individualId === person.id)
+        .flatMap((item) => {
+          const order = item.sourceOrderId ? orders.find((o) => o.id === item.sourceOrderId) : undefined;
+          if (order && order.status !== "active") return [];
+          return [{
+            name: item.name, strength: item.strength, asNeeded: item.kind === "prn",
+            dose: order?.dose ?? "", schedule: order?.schedule ?? "",
+            times: item.kind === "prn" ? [] : [...(order?.scheduleTimes ?? [])],
+            purpose: order?.reason ?? "",
+          }];
+        })
+        .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase())),
+    };
+  }
+
   async activateDemoEmployee(token: string, password: string) {
     await hydrate();
     if (password.length < 12 || new TextEncoder().encode(password).length > 72) {
@@ -5196,6 +6049,59 @@ export class LocalApi implements ComplyraApi {
     };
   }
 
+  async listQaAuditorGrants(): Promise<QaAuditorGrant[]> {
+    const session = assertSession(this.store);
+    if (!canManageQaAuditorGrants(session)) throw new Error("Only an administrator can manage QA auditors.");
+    return (this.store.db.qaAuditorGrants ?? [])
+      .filter((g) => g.agencyId === session.agencyId)
+      .sort((a, b) => b.grantedAt.localeCompare(a.grantedAt))
+      .map((g) => ({ ...g }));
+  }
+
+  async grantQaAuditor(staffId: string): Promise<QaAuditorGrant> {
+    const session = assertSession(this.store);
+    if (!canManageQaAuditorGrants(session)) throw new Error("Only an administrator can grant QA auditing.");
+    const membership = this.store.db.memberships.find(
+      (row) => row.userId === staffId && row.agencyId === session.agencyId,
+    );
+    if (!membership) throw new Error("Staff member not found.");
+    const problem = qaAuditorGrantProblem(membership.roleKey ?? membership.role);
+    if (problem) throw new Error(problem);
+    const grants = (this.store.db.qaAuditorGrants = this.store.db.qaAuditorGrants ?? []);
+    const existing = activeQaAuditorGrant(grants.filter((g) => g.agencyId === session.agencyId), staffId);
+    if (existing) return { ...existing };
+    const grant: QaAuditorGrant = {
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      staffId,
+      grantedBy: session.userId,
+      grantedAt: new Date().toISOString(),
+      revokedAt: null,
+      revokedBy: null,
+    };
+    grants.push(grant);
+    log(this.store, session, "member.qa_auditor_granted", "QA auditing granted", "membership", membership.id);
+    await persistMeta(this.store);
+    return { ...grant };
+  }
+
+  async revokeQaAuditor(staffId: string): Promise<void> {
+    const session = assertSession(this.store);
+    if (!canManageQaAuditorGrants(session)) throw new Error("Only an administrator can revoke QA auditing.");
+    const grant = activeQaAuditorGrant(
+      (this.store.db.qaAuditorGrants ?? []).filter((g) => g.agencyId === session.agencyId),
+      staffId,
+    );
+    if (!grant) return;
+    grant.revokedAt = new Date().toISOString();
+    grant.revokedBy = session.userId;
+    const membership = this.store.db.memberships.find(
+      (row) => row.userId === staffId && row.agencyId === session.agencyId,
+    );
+    log(this.store, session, "member.qa_auditor_revoked", "QA auditing revoked", "membership", membership?.id ?? staffId);
+    await persistMeta(this.store);
+  }
+
   async assignMemberRole(
     userId: string,
     roleKey: string,
@@ -5296,7 +6202,7 @@ export class LocalApi implements ComplyraApi {
     };
     profile.mustChangePassword = true;
     log(this.store, session, "member.password_reset",
-      `${session.fullName} requested a password reset. Reason: ${reason.trim()}`, "profile", userId);
+      `${session.fullName} requested a password reset for ${profile.fullName}. Reason: ${reason.trim()}`, "profile", userId);
     await persistMeta(this.store);
     return { link: passwordResetLink(token) };
   }
@@ -5402,6 +6308,23 @@ export class LocalApi implements ComplyraApi {
       agency.id,
     );
     await persistMeta(this.store);
+  }
+
+  async searchActivity(session: SessionUser, text: string): Promise<Activity[]> {
+    if (text.trim().length < 2) return [];
+    return this.listActivity(session, { text, limit: ACTIVITY_SEARCH_LIMIT });
+  }
+
+  async listActivity(session: SessionUser, query: ActivityQuery = {}): Promise<Activity[]> {
+    await hydrate();
+    // The same reader rule as the workspace's list, then the shared query.
+    const terms = activitySearchTerms(query.text ?? "");
+    if (query.text !== undefined && terms.length === 0) return [];
+    return readableAudit(this.store, session)
+      .filter((row) => activityMatchesQuery(row, query, terms))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, query.limit ?? ACTIVITY_LATEST_LIMIT)
+      .map(localActivity);
   }
 
   async loadWorkspace(session: SessionUser) {
@@ -5863,7 +6786,10 @@ export class LocalApi implements ComplyraApi {
     const scoringMethod =
       this.store.db.ispScoringMethods.find((method) => method.id === program.scoringMethodId) ??
       null;
-    return { ...program, tasks, scoringMethod };
+    const acknowledgements = (this.store.db.ispAcknowledgements ?? []).filter(
+      (ack) => ack.programId === program.id,
+    );
+    return { ...program, tasks, scoringMethod, acknowledgements };
   }
 
   private shiftNoteView(note: ShiftNote): ShiftNoteView {
@@ -5890,12 +6816,14 @@ export class LocalApi implements ComplyraApi {
       throw new Error("You do not have access to shift notes.");
     }
     accessibleIndividual(this.store, session, individualId);
-    const staffSeesAll = canConfigureIspTasks(session.roleKey);
+    // Drafts stay with whoever can configure ISP data (role or grant).
+    const staffSeesAll = canConfigureIspData(session);
     const programs = this.store.db.ispPrograms
       .filter(
         (program) =>
           program.agencyId === session.agencyId &&
           program.individualId === individualId &&
+          program.status !== "discarded" &&
           (staffSeesAll || ispProgramVisibleToStaff(program)),
       )
       .sort((a, b) => b.planYear.localeCompare(a.planYear))
@@ -5991,6 +6919,15 @@ export class LocalApi implements ComplyraApi {
       updatedAt: now,
     };
     this.store.db.ispPrograms.unshift(program);
+    // T151: every Issue #80 program mutation is in the Activity log.
+    log(
+      this.store,
+      session,
+      "isp.program_created",
+      `${session.fullName} created the draft ISP program "${name}" (plan year ${program.planYear}).`,
+      "isp_program",
+      program.id,
+    );
     await persistMeta(this.store);
     return program.id;
   }
@@ -6008,6 +6945,12 @@ export class LocalApi implements ComplyraApi {
     );
     if (!program) throw new Error("ISP program not found.");
     accessibleIndividual(this.store, session, program.individualId);
+    assertIspProgramNotDiscarded(program);
+    const before = JSON.stringify({ ...program, updatedAt: "" });
+    const changed: string[] = [];
+    for (const key of Object.keys(patch) as (keyof typeof patch)[]) {
+      if (patch[key] !== undefined) changed.push(key.replace(/[A-Z]/g, (c) => ` ${c.toLowerCase()}`));
+    }
     if (patch.name !== undefined) {
       const name = patch.name.trim();
       if (!name) throw new Error("Give the ISP program a name.");
@@ -6047,6 +6990,16 @@ export class LocalApi implements ComplyraApi {
       program.scheduleComment = patch.scheduleComment.trim().slice(0, 4000);
     }
     program.updatedAt = new Date().toISOString();
+    if (changed.length && JSON.stringify({ ...program, updatedAt: "" }) !== before) {
+      log(
+        this.store,
+        session,
+        "isp.program_updated",
+        `${session.fullName} updated the ${program.status === "draft" ? "draft " : ""}ISP program "${program.name}" (${changed.join(", ")}).`,
+        "isp_program",
+        program.id,
+      );
+    }
     await persistMeta(this.store);
   }
 
@@ -6060,7 +7013,17 @@ export class LocalApi implements ComplyraApi {
     );
     if (!program) throw new Error("ISP program not found.");
     accessibleIndividual(this.store, session, program.individualId);
+    // T146: mirrors approve_isp_program() + the isp_programs status trigger.
+    if (program.status === "discarded") {
+      throw new Error(
+        `This draft was discarded (${program.discardReason || "no reason recorded"}). A discarded draft cannot be approved.`,
+      );
+    }
     if (program.status === "approved") throw new Error("This program is already approved.");
+    if (program.status !== "draft") throw new Error("Only a draft ISP program can be approved.");
+    if (ispProgramOrphaned(program, this.store.db.ispPrograms)) {
+      throw new Error("This draft came from ISP data that was discarded. It cannot be approved.");
+    }
     const tasks = this.store.db.ispProgramTasks.filter((task) => task.programId === program.id);
     if (tasks.length === 0) {
       throw new Error("Add at least one task before approving the program.");
@@ -6084,6 +7047,17 @@ export class LocalApi implements ComplyraApi {
     program.approvedByName = session.fullName;
     program.approvedAt = now;
     program.updatedAt = now;
+    // A program generated from a PCSP always needs staff acknowledgement.
+    if (program.sourceUploadId) program.requiresAcknowledgement = true;
+    const person = this.store.db.individuals.find((p) => p.id === program.individualId);
+    log(
+      this.store,
+      session,
+      "isp.program_approved",
+      `${session.fullName} approved the ISP program "${program.name}" for ${person?.fullName ?? "an Individual"} (${tasks.length} tasks). Staff can enter shift notes against it.`,
+      "isp_program",
+      program.id,
+    );
     await persistMeta(this.store);
   }
 
@@ -6100,25 +7074,48 @@ export class LocalApi implements ComplyraApi {
     );
     if (!program) throw new Error("ISP program not found.");
     accessibleIndividual(this.store, session, program.individualId);
+    assertIspProgramNotDiscarded(program);
     const clean = tasks
       .map((task) => ({
+        id: task.id,
         title: normalizeTaskTitle(task.title),
         instructions: task.instructions.trim().slice(0, 500),
       }))
       .filter((task) => task.title.length > 0);
     if (clean.length > 60) throw new Error("An ISP program holds at most 60 tasks.");
-    this.store.db.ispProgramTasks = this.store.db.ispProgramTasks.filter(
-      (task) => task.programId !== program.id,
-    );
+    // T151: mirrors save_isp_program_tasks() — keep by id, add, remove; log each.
+    const db = this.store.db;
+    const person = db.individuals.find((p) => p.id === program.individualId);
+    const who = person?.fullName ?? "an Individual";
+    const kind = program.status === "draft" ? "draft ISP program" : program.status === "approved" ? "approved ISP program" : "ISP program";
+    const existing = db.ispProgramTasks.filter((task) => task.programId === program.id);
+    const kept = new Set<string>();
+    const next: typeof db.ispProgramTasks = [];
     clean.forEach((task, i) => {
-      this.store.db.ispProgramTasks.push({
-        id: `ispt-${crypto.randomUUID().slice(0, 8)}`,
-        programId: program.id,
-        title: task.title,
-        instructions: task.instructions,
-        sortOrder: i,
-      });
+      const old = task.id ? existing.find((row) => row.id === task.id && !kept.has(row.id)) : undefined;
+      if (old) {
+        kept.add(old.id);
+        if (old.title !== task.title || old.instructions !== task.instructions) {
+          log(this.store, session, "isp.program_task_edited",
+            ispTaskEditedDetail(session.fullName, old.title, task.title, kind, program.name, who),
+            "isp_program", program.id,
+            { task_id: old.id, program_id: program.id, title_before: old.title, title: task.title });
+        }
+        next.push({ ...old, title: task.title, instructions: task.instructions, sortOrder: i });
+      } else {
+        const id = `ispt-${crypto.randomUUID().slice(0, 8)}`;
+        next.push({ id, programId: program.id, title: task.title, instructions: task.instructions, sortOrder: i });
+        log(this.store, session, "isp.program_task_added",
+          `${session.fullName} added the task "${task.title}" to the ${kind} "${program.name}" for ${who}.`,
+          "isp_program", program.id);
+      }
     });
+    for (const old of existing.filter((row) => !kept.has(row.id)).sort((a, b) => a.sortOrder - b.sortOrder)) {
+      log(this.store, session, "isp.program_task_removed",
+        `${session.fullName} removed the task "${old.title}" from the ${kind} "${program.name}" for ${who}.`,
+        "isp_program", program.id);
+    }
+    db.ispProgramTasks = [...db.ispProgramTasks.filter((task) => task.programId !== program.id), ...next];
     program.updatedAt = new Date().toISOString();
     await persistMeta(this.store);
   }
@@ -6157,6 +7154,14 @@ export class LocalApi implements ComplyraApi {
       createdAt: new Date().toISOString(),
     };
     this.store.db.ispScoringMethods.unshift(method);
+    log(
+      this.store,
+      session,
+      "isp.scoring_method_created",
+      `${session.fullName} created the ISP scoring method "${name}" (${levels.length} levels).`,
+      "isp_scoring_method",
+      method.id,
+    );
     await persistMeta(this.store);
     return method.id;
   }
@@ -6176,6 +7181,15 @@ export class LocalApi implements ComplyraApi {
     );
     if (!program || !ispProgramVisibleToStaff(program)) {
       throw new Error("Notes can only be entered against an approved ISP program.");
+    }
+    // ISP workflow P1: a published configuration unlocks data entry only
+    // after this person acknowledged it (mirrors shift_notes_isp_entry_gate).
+    if (
+      !input.noteId &&
+      program.requiresAcknowledgement &&
+      !hasCurrentAcknowledgement(program, this.store.db.ispAcknowledgements ?? [], session.userId)
+    ) {
+      throw new Error("Acknowledge this Individual's plan and tasks before entering data.");
     }
     assertCalendarDate(input.noteDate, "Use a valid note date.");
     const shift = input.shift.trim().slice(0, 80);
@@ -6227,11 +7241,17 @@ export class LocalApi implements ComplyraApi {
     const tasks = this.store.db.ispProgramTasks
       .filter((task) => task.programId === program.id)
       .sort((a, b) => a.sortOrder - b.sortOrder);
-    const levels = new Map(
-      this.store.db.ispScoringMethods
-        .find((method) => method.id === program.scoringMethodId)
-        ?.levels.map((level) => [level.id, level]) ?? [],
-    );
+    // Each task scores on its own scale when it has one (ISP workflow P1),
+    // else on the program's method.
+    const levelIdsFor = (taskId: string) => {
+      const task = tasks.find((t) => t.id === taskId);
+      const methodId = task?.scoringMethodId || program.scoringMethodId;
+      return new Set(
+        this.store.db.ispScoringMethods
+          .find((method) => method.id === methodId)
+          ?.levels.map((level) => level.id) ?? [],
+      );
+    };
     const cleanScores = input.scores
       .map((score) => ({
         taskId: score.taskId,
@@ -6240,7 +7260,7 @@ export class LocalApi implements ComplyraApi {
       }))
       .filter((score) => tasks.some((task) => task.id === score.taskId));
     for (const score of cleanScores) {
-      if (!levels.has(score.levelId)) {
+      if (!levelIdsFor(score.taskId).has(score.levelId)) {
         throw new Error("Choose a valid score for every scored task.");
       }
     }
@@ -7231,6 +8251,13 @@ export class LocalApi implements ComplyraApi {
       medicationOrders?: MedicationOrder[];
     };
     if (!db.medicationOrders) db.medicationOrders = [];
+    // T94: rows saved by an older build lack the override / discard fields.
+    for (const row of db.medicationOrders) {
+      const fields = row as unknown as Record<string, unknown>;
+      for (const [key, value] of Object.entries(EMPTY_ORDER_SAFETY_FIELDS)) {
+        if (fields[key] === undefined) fields[key] = Array.isArray(value) ? [] : value;
+      }
+    }
     return db.medicationOrders;
   }
 
@@ -7402,8 +8429,14 @@ export class LocalApi implements ComplyraApi {
     if (!canManageMedicationOrders(session.roleKey)) {
       throw new Error("Only a nurse or Program Manager creates medication orders.");
     }
-    accessibleIndividual(this.store, session, input.individualId);
+    const person = accessibleIndividual(this.store, session, input.individualId);
     const draft = validateOrderInput(input);
+    // T94 entry gate: a medication matching an active chart allergy is not
+    // saved until the person entering it has seen the warning.
+    const conflicts = findAllergyConflicts(draft.medicationName, person.profile?.allergies);
+    if (conflicts.length > 0 && !input.allergyWarningAcknowledged) {
+      throw new AllergyConflictError("entry", conflicts);
+    }
     const now = new Date().toISOString();
     const order: MedicationOrder = {
       id: `mo-${crypto.randomUUID().slice(0, 8)}`,
@@ -7430,10 +8463,29 @@ export class LocalApi implements ComplyraApi {
       discontinuedByName: "",
       discontinuedAt: null,
       discontinueReason: "",
+      ...EMPTY_ORDER_SAFETY_FIELDS,
       createdAt: now,
       updatedAt: now,
     };
     this.medOrderRows().push(order);
+    log(
+      this.store,
+      session,
+      "medication.order_created",
+      `${session.fullName} drafted an order for ${draft.medicationName}`,
+      "medication_order",
+      order.id,
+    );
+    if (conflicts.length > 0) {
+      log(
+        this.store,
+        session,
+        "medication.order_allergy_warning",
+        allergyWarningLogDetail(session.fullName, draft.medicationName, conflicts),
+        "medication_order",
+        order.id,
+      );
+    }
     await persistMeta(this.store);
     return { ...order };
   }
@@ -7463,14 +8515,29 @@ export class LocalApi implements ComplyraApi {
       prescriberName: patch.prescriberName ?? order.prescriberName,
       reason: patch.reason ?? order.reason,
     });
+    const person = accessibleIndividual(this.store, session, order.individualId);
+    const conflicts = findAllergyConflicts(draft.medicationName, person.profile?.allergies);
+    if (conflicts.length > 0 && !patch.allergyWarningAcknowledged) {
+      throw new AllergyConflictError("entry", conflicts);
+    }
     Object.assign(order, draft, { updatedAt: new Date().toISOString() });
+    if (conflicts.length > 0) {
+      log(
+        this.store,
+        session,
+        "medication.order_allergy_warning",
+        allergyWarningLogDetail(session.fullName, draft.medicationName, conflicts),
+        "medication_order",
+        order.id,
+      );
+    }
     await persistMeta(this.store);
     return { ...order };
   }
 
   async activateMedicationOrder(
     orderId: string,
-    input?: { initialCount?: number },
+    input?: { initialCount?: number; allergyOverrideReason?: string },
   ): Promise<MedicationOrder> {
     const { session, order } = this.medOrderOrThrow(orderId);
     if (!canManageMedicationOrders(session.roleKey)) {
@@ -7478,6 +8545,16 @@ export class LocalApi implements ComplyraApi {
     }
     if (order.status !== "draft") {
       throw new Error("Only a draft order can be activated.");
+    }
+    // T94 activation gate: re-read the chart's allergies NOW (an allergy
+    // recorded after the draft was written still counts) and refuse a
+    // matching order unless an override reason is recorded. Runs before
+    // any MAR write, so a refused activation leaves nothing behind.
+    const person = accessibleIndividual(this.store, session, order.individualId);
+    const conflicts = findAllergyConflicts(order.medicationName, person.profile?.allergies);
+    const overrideReason = (input?.allergyOverrideReason ?? "").trim();
+    if (conflicts.length > 0 && !overrideReason) {
+      throw new AllergyConflictError("activation", conflicts);
     }
     const fields = projectOrderToMedication(order);
     const now = new Date().toISOString();
@@ -7565,6 +8642,59 @@ export class LocalApi implements ComplyraApi {
     order.activatedByName = session.fullName;
     order.activatedAt = now;
     order.updatedAt = now;
+    if (conflicts.length > 0) {
+      order.allergyOverrideReason = overrideReason;
+      order.allergyOverrideBy = session.userId;
+      order.allergyOverrideByName = session.fullName;
+      order.allergyOverrideAt = now;
+      order.allergyOverrideAllergens = conflictAllergens(conflicts);
+      log(
+        this.store,
+        session,
+        "medication.order_allergy_override",
+        allergyOverrideLogDetail(session.fullName, order.medicationName, conflicts, overrideReason),
+        "medication_order",
+        order.id,
+      );
+    }
+    log(
+      this.store,
+      session,
+      "medication.order_activated",
+      `${session.fullName} activated the order for ${order.medicationName}`,
+      "medication_order",
+      order.id,
+    );
+    await persistMeta(this.store);
+    return { ...order };
+  }
+
+  async discardMedicationOrder(orderId: string, reason?: string): Promise<MedicationOrder> {
+    const { session, order } = this.medOrderOrThrow(orderId);
+    if (!canManageMedicationOrders(session.roleKey)) {
+      throw new Error("Only a nurse or Program Manager discards medication orders.");
+    }
+    if (order.status !== "draft") {
+      throw new Error("Only a draft order can be discarded. Discontinue an active order instead.");
+    }
+    const trimmed = (reason ?? "").trim();
+    const now = new Date().toISOString();
+    order.status = "discarded";
+    order.discardedBy = session.userId;
+    order.discardedByName = session.fullName;
+    order.discardedAt = now;
+    order.discardReason = trimmed;
+    order.updatedAt = now;
+    log(
+      this.store,
+      session,
+      "medication.order_discarded",
+      `${session.fullName} discarded the draft order for ${order.medicationName}${
+        trimmed ? `: ${trimmed}` : ""
+      }`,
+      "medication_order",
+      order.id,
+    );
     await persistMeta(this.store);
     return { ...order };
   }
@@ -9784,6 +10914,10 @@ export class LocalApi implements ComplyraApi {
     trainingCountersignatures: TrainingCountersignature[];
     trainingLegacyLineSignoffs: Record<string, LegacyLineSignoffInput & { initialedAt: string }>;
     trainingLegacyChecklistMarks: Record<string, { staffMark?: string; hmMark?: string }>;
+    trainingSessions: TrainingSession[];
+    trainingSheetReturns: TrainingSheetReturn[];
+    trainingSheetRecords: TrainingSheetRecord[];
+    trainingTemplateVersions: TrainingTemplateSettings[];
   } {
     const db = this.store.db as unknown as {
       trainingRequirements?: TrainingRequirement[];
@@ -9791,19 +10925,106 @@ export class LocalApi implements ComplyraApi {
       trainingCountersignatures?: TrainingCountersignature[];
       trainingLegacyLineSignoffs?: Record<string, LegacyLineSignoffInput & { initialedAt: string }>;
       trainingLegacyChecklistMarks?: Record<string, { staffMark?: string; hmMark?: string }>;
+      trainingSessions?: TrainingSession[];
+      trainingSheetReturns?: TrainingSheetReturn[];
+      trainingSheetRecords?: TrainingSheetRecord[];
+      trainingTemplateVersions?: TrainingTemplateSettings[];
     };
     db.trainingRequirements ??= [];
     db.trainingSignoffs ??= [];
     db.trainingCountersignatures ??= [];
     db.trainingLegacyLineSignoffs ??= {};
     db.trainingLegacyChecklistMarks ??= {};
-    return db as {
-      trainingRequirements: TrainingRequirement[];
-      trainingSignoffs: TrainingSignoff[];
-      trainingCountersignatures: TrainingCountersignature[];
-      trainingLegacyLineSignoffs: Record<string, LegacyLineSignoffInput & { initialedAt: string }>;
-      trainingLegacyChecklistMarks: Record<string, { staffMark?: string; hmMark?: string }>;
-    };
+    db.trainingSessions ??= [];
+    db.trainingSheetReturns ??= [];
+    db.trainingSheetRecords ??= [];
+    db.trainingTemplateVersions ??= [];
+    return db as ReturnType<LocalApi["p2Collections"]>;
+  }
+
+  /** The agency's current checklist template (built-in when none saved). */
+  private p2Template(agencyId: string): TrainingTemplateSettings {
+    const versions = this.p2Collections().trainingTemplateVersions.filter(
+      (row) => row.agencyId === agencyId,
+    );
+    return versions.sort((a, b) => b.version - a.version)[0] ?? builtInTemplate(agencyId);
+  }
+
+  /** The agency's in-ratio hour minimums (rule store; defaults 20 / 8). */
+  private p2ChecklistDueOn(agencyId: string): string {
+    const rules = new LocalRulesStore({
+      userId: "training",
+      fullName: "Training",
+      isOperator: false,
+      adminOfAgencyId: null,
+      memberOfAgencyIds: [agencyId],
+    });
+    return trainingDueOnFrom(rules.effectiveNow(agencyId), todayIso());
+  }
+
+  private p2HourRules(agencyId: string) {
+    const rules = new LocalRulesStore({
+      userId: "training",
+      fullName: "Training",
+      isOperator: false,
+      adminOfAgencyId: null,
+      memberOfAgencyIds: [agencyId],
+    });
+    return trainingHourRulesFrom(rules.effectiveNow(agencyId));
+  }
+
+  /**
+   * A countersignature row on (user, site) is cleared when new lines land on
+   * the sheet: the new lines must be acknowledged and the sheet signed
+   * again. An approved sheet's frozen record stays. Mirrors the hosted
+   * training_lines_reopen_sheet trigger.
+   */
+  private p2ReopenSheetForNewLines(
+    agencyId: string,
+    userId: string,
+    siteId: string,
+    actor: SessionUser | null,
+  ) {
+    const coll = this.p2Collections();
+    const index = coll.trainingCountersignatures.findIndex(
+      (row) => row.agencyId === agencyId && row.userId === userId && row.siteId === siteId,
+    );
+    if (index < 0) return;
+    const [removed] = coll.trainingCountersignatures.splice(index, 1);
+    const sigColl = this.sigCollections();
+    sigColl.signatureEvents = sigColl.signatureEvents.filter(
+      (row) =>
+        !(
+          row.agencyId === agencyId &&
+          row.documentType === "training_checklist" &&
+          row.documentId === trainingChecklistDocId(userId, siteId) &&
+          (row.fieldName === "staff_sign" || row.fieldName === "hm_countersign")
+        ),
+    );
+    if (removed.hmSignedAt) {
+      this.pushRecognitionNotification({
+        agencyId,
+        userId,
+        roleKey: null,
+        type: "training.reopened",
+        title: "New in-home training assigned",
+        body: "New training items were added to your approved checklist. Acknowledge them and sign again.",
+        deepLink: "/training",
+        entityType: "training_sheet",
+        entityId: removed.id,
+        dedupeKey: `training.reopened:${removed.id}`,
+      });
+      if (actor) {
+        log(
+          this.store,
+          actor,
+          "training.sheet_reopened",
+          `${ownerName(this.store, userId)}'s approved training sheet reopened for newly assigned lines; the approved record is kept`,
+          "training_sheet",
+          removed.id,
+        );
+      }
+    }
   }
 
   /** Internal generator — no permission check; callers gate access. */
@@ -9821,6 +11042,10 @@ export class LocalApi implements ComplyraApi {
     const coll = this.p2Collections();
     const now = new Date().toISOString();
     const created: TrainingRequirement[] = [];
+    const template = this.p2Template(input.agencyId);
+    const individualName = input.individualId
+      ? (this.store.db.individuals.find((row) => row.id === input.individualId)?.fullName ?? null)
+      : null;
     for (const topicId of input.topicIds) {
       if (!TRAINING_TOPIC_BY_ID[topicId]) continue;
       const duplicate = coll.trainingRequirements.some(
@@ -9845,9 +11070,19 @@ export class LocalApi implements ComplyraApi {
         status: "pending",
         dueOn: input.dueOn ?? null,
         createdAt: now,
+        titleSnapshot: renderTemplateTitle(TRAINING_TOPIC_BY_ID[topicId], template, individualName),
+        templateVersion: template.version,
       };
       coll.trainingRequirements.push(row);
       created.push(row);
+    }
+    if (created.length > 0 && input.siteId) {
+      this.p2ReopenSheetForNewLines(
+        input.agencyId,
+        input.userId,
+        input.siteId,
+        currentSession(this.store) ?? null,
+      );
     }
     return created;
   }
@@ -9938,6 +11173,8 @@ export class LocalApi implements ComplyraApi {
     const individualId = input.individualId ?? null;
     let created: TrainingRequirement[];
     if (input.source === "checklist" && !input.topicIds) {
+      // The agency's completion window sets the due date unless one was given.
+      input = { ...input, dueOn: input.dueOn ?? this.p2ChecklistDueOn(session.agencyId) };
       // Sections 1–5 once per staff per site; section 6 once per staff per individual.
       created = this.p2GenerateTraining({
         agencyId: session.agencyId,
@@ -10036,7 +11273,7 @@ export class LocalApi implements ComplyraApi {
     const signoff = this.p2SignoffFor(requirement.id);
     return {
       ...requirement,
-      topicTitle: renderTopicTitle(topic, individual?.fullName),
+      topicTitle: requirement.titleSnapshot ?? renderTopicTitle(topic, individual?.fullName),
       section: topic?.section ?? 5,
       perIndividual: topic?.perIndividual ?? false,
       individualName: individual?.fullName ?? null,
@@ -10069,9 +11306,6 @@ export class LocalApi implements ComplyraApi {
       (row) => row.agencyId === session.agencyId && row.userId === userId,
     );
     const siteIds = [...new Set(requirements.map((row) => row.siteId).filter(Boolean))] as string[];
-    const siteNames = siteIds.map(
-      (siteId) => this.store.db.sites.find((row) => row.id === siteId)?.name ?? "Unknown site",
-    );
     const individualIds = [
       ...new Set(requirements.map((row) => row.individualId).filter(Boolean)),
     ] as string[];
@@ -10079,64 +11313,47 @@ export class LocalApi implements ComplyraApi {
       .map((id) => this.store.db.individuals.find((row) => row.id === id))
       .filter((row): row is IndividualRecord => Boolean(row))
       .map((row) => ({ id: row.id, fullName: row.fullName }));
-    const signoffs = requirements
-      .map((row) => row.signoff)
-      .filter((row): row is TrainingSignoff => Boolean(row));
-    const { hoursTotal, hoursWithHm } = sumHours(
-      signoffs.map((row) => ({
-        hoursTotal: row.hoursTotal,
-        hoursWithHm: row.hoursWithHm,
-        na: row.na,
-      })),
+    const mine = <T extends { agencyId: string; userId: string }>(rows: T[]) =>
+      rows.filter((row) => row.agencyId === session.agencyId && row.userId === userId);
+    const sessions = mine(coll.trainingSessions);
+    // The in-home checklists on Individuals' charts — the same rows the
+    // chart's "Assigned staff" card shows and signs (read, never copied).
+    const chartChecklists = chartChecklistViews(
+      this.store.db.trainingChecklists.filter(
+        (row) => row.agencyId === session.agencyId && row.staffUserId === userId,
+      ),
+      new Map(
+        this.store.db.individuals.map((row) => [
+          row.id,
+          { fullName: row.fullName, siteId: row.siteId ?? null },
+        ]),
+      ),
     );
-    let complete = 0;
-    let pending = 0;
-    let overdue = 0;
-    let waived = 0;
-    for (const row of requirements) {
-      if (row.resolvedStatus === "complete") complete += 1;
-      else if (row.resolvedStatus === "waived_na") waived += 1;
-      else if (row.resolvedStatus === "overdue") overdue += 1;
-      else pending += 1;
-    }
-    const required = complete + pending + overdue;
-    // Countersignature is per site: the gate needs every assigned site countersigned.
-    let staffCountersigned = siteIds.length > 0;
-    let hmCountersigned = siteIds.length > 0;
-    for (const siteId of siteIds) {
-      const counter = countersignatures.find((row) => row.siteId === siteId);
-      if (!counter?.staffSignedAt) staffCountersigned = false;
-      if (!counter?.hmSignedAt) hmCountersigned = false;
-    }
-    const gate = evaluateInRatioGate({
-      signoffs: signoffs.map((row) => ({
-        hoursTotal: row.hoursTotal,
-        hoursWithHm: row.hoursWithHm,
-        na: row.na,
-      })),
-      requiredTotal: required,
-      completeCount: complete,
-      pendingCount: pending,
-      overdueCount: overdue,
-      staffCountersigned,
-      hmCountersigned,
-    });
-    const reasons = [...gate.reasons];
-    if (requirements.length === 0) reasons.unshift("No training assigned yet");
-    return {
+    const sheetSiteIds = new Set([
+      ...siteIds,
+      ...countersignatures.map((row) => row.siteId),
+      ...sessions.map((row) => row.siteId),
+      ...(chartChecklists.map((row) => row.siteId).filter(Boolean) as string[]),
+    ]);
+    const siteNameById = new Map(
+      [...sheetSiteIds].map((id) => [
+        id,
+        this.store.db.sites.find((row) => row.id === id)?.name ?? "Unknown site",
+      ]),
+    );
+    return buildTrainingProfile({
       userId,
       fullName: profile.fullName,
-      siteNames,
-      individualNames,
       requirements,
       countersignatures,
-      hoursTotal: gate.hoursTotal,
-      hoursWithHm: gate.hoursWithHm,
-      counts: { required, complete, pending, overdue, waived },
-      clearedForInRatio: gate.cleared && requirements.length > 0,
-      gateReasons: reasons,
-      certificates: [],
-    };
+      siteNameById,
+      individualNames,
+      sessions,
+      returns: mine(coll.trainingSheetReturns),
+      records: mine(coll.trainingSheetRecords),
+      hourRules: this.p2HourRules(session.agencyId),
+      chartChecklists,
+    });
   }
 
   async listStaffNeedingClearance(siteId?: string): Promise<StaffClearanceRow[]> {
@@ -10289,12 +11506,14 @@ export class LocalApi implements ComplyraApi {
 
   async waiveRequirementLine(requirementId: string, reason: string): Promise<void> {
     const session = assertSession(this.store);
-    assertCan(session, "hr.view_staff");
     const coll = this.p2Collections();
     const requirement = coll.trainingRequirements.find(
       (row) => row.id === requirementId && row.agencyId === session.agencyId,
     );
     if (!requirement) throw new Error("Training line not found.");
+    // The staff member may mark their own line N/A with a reason — the House
+    // Manager reviews every N/A before countersigning (and can return it).
+    if (session.userId !== requirement.userId) assertCan(session, "hr.view_staff");
     this.assertTrainingUnlocked(requirement);
     await this.assertDocumentUnlocked(
       "training_checklist",
@@ -10444,6 +11663,20 @@ export class LocalApi implements ComplyraApi {
       counter.staffSignedAt = now;
       counter.staffSignatureName = name;
       counter.staffSignatureMark = input.signatureMark ?? null;
+      const template = this.p2Template(session.agencyId);
+      counter.acknowledgmentText = template.acknowledgmentText;
+      counter.templateVersion = template.version;
+      for (const open of coll.trainingSheetReturns) {
+        if (
+          open.agencyId === session.agencyId &&
+          open.userId === input.userId &&
+          open.siteId === input.siteId &&
+          !open.resolvedAt
+        ) {
+          open.resolvedAt = now;
+        }
+      }
+      this.p2NotifySubmitted(session, counter, site.name);
     } else {
       if (!canSignTrainingAsHm(session.roleKey)) {
         throw new Error("Only a house manager can counter-sign training.");
@@ -10462,6 +11695,18 @@ export class LocalApi implements ComplyraApi {
       counter.hmSignedAt = now;
       counter.hmSignatureName = name;
       counter.hmSignatureMark = input.signatureMark ?? null;
+      this.pushRecognitionNotification({
+        agencyId: session.agencyId,
+        userId: input.userId,
+        roleKey: null,
+        type: "training.approved",
+        title: "In-home training approved",
+        body: `Your ${site.name} training checklist was countersigned by ${name}.`,
+        deepLink: "/training",
+        entityType: "training_sheet",
+        entityId: counter.id,
+        dedupeKey: `training.approved:${counter.id}:${now}`,
+      });
     }
     log(
       this.store,
@@ -10471,7 +11716,330 @@ export class LocalApi implements ComplyraApi {
       "training_requirement",
       counter.id,
     );
+    if (input.role === "hm") await this.p2FinalizeRecord(session, input.userId, input.siteId);
     await persistMeta(this.store);
+  }
+
+  /** Tell the home's House Manager(s) a sheet is waiting; PMs when there is none. */
+  private p2NotifySubmitted(
+    session: SessionUser,
+    counter: TrainingCountersignature,
+    siteName: string,
+  ) {
+    const staffName = ownerName(this.store, counter.userId);
+    const hms = this.store.db.memberships.filter(
+      (row) =>
+        row.agencyId === session.agencyId &&
+        row.siteId === counter.siteId &&
+        row.roleKey === "house_manager" &&
+        row.userId !== counter.userId,
+    );
+    const body = `${staffName} signed and submitted the in-home checklist for ${siteName}. Verify hours, then countersign or return it.`;
+    const base = {
+      agencyId: session.agencyId,
+      type: "training.submitted",
+      title: "Training checklist ready for your review",
+      body,
+      deepLink: "/training",
+      entityType: "training_sheet",
+      entityId: counter.id,
+    };
+    if (hms.length === 0) {
+      this.pushRecognitionNotification({
+        ...base,
+        userId: null,
+        roleKey: "program_manager",
+        dedupeKey: `training.submitted:${counter.id}:pm:${counter.staffSignedAt}`,
+      });
+      return;
+    }
+    for (const hm of hms) {
+      this.pushRecognitionNotification({
+        ...base,
+        userId: hm.userId,
+        roleKey: null,
+        dedupeKey: `training.submitted:${counter.id}:${hm.userId}:${counter.staffSignedAt}`,
+      });
+    }
+  }
+
+  /** Write the frozen record of an approval (idempotent per approval). */
+  private async p2FinalizeRecord(
+    session: SessionUser,
+    userId: string,
+    siteId: string,
+  ): Promise<TrainingSheetRecord | null> {
+    const coll = this.p2Collections();
+    const counter = coll.trainingCountersignatures.find(
+      (row) => row.agencyId === session.agencyId && row.userId === userId && row.siteId === siteId,
+    );
+    if (!counter?.hmSignedAt) return null;
+    const existing = coll.trainingSheetRecords.find(
+      (row) =>
+        row.agencyId === session.agencyId &&
+        row.userId === userId &&
+        row.siteId === siteId &&
+        row.approvedAt === counter.hmSignedAt,
+    );
+    if (existing) return existing;
+    const profile = await this.getStaffTrainingProfile(userId);
+    const siteName = this.store.db.sites.find((row) => row.id === siteId)?.name ?? "Program site";
+    const sheet = summarizeSheet(profile, siteId, siteName, centralTodayIso());
+    const acknowledgedAt: Record<string, string> = {};
+    for (const event of this.sigCollections().signatureEvents) {
+      if (
+        event.agencyId === session.agencyId &&
+        event.documentType === "training_checklist" &&
+        event.documentId === trainingChecklistDocId(userId, siteId)
+      ) {
+        const match = /^line:(.+):v(\d+)$/.exec(event.fieldName);
+        if (match) acknowledgedAt[match[1]] = event.signedAt;
+      }
+    }
+    const template = this.p2Template(session.agencyId);
+    const snapshot = buildSheetSnapshot({
+      sheet,
+      agencyName: session.agencyName ?? "Agency",
+      templateVersion: counter.templateVersion ?? template.version,
+      acknowledgmentText: counter.acknowledgmentText ?? template.acknowledgmentText,
+      acknowledgedAt,
+    });
+    const version =
+      coll.trainingSheetRecords.filter(
+        (row) => row.agencyId === session.agencyId && row.userId === userId && row.siteId === siteId,
+      ).length + 1;
+    const record: TrainingSheetRecord = {
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      userId,
+      siteId,
+      version,
+      snapshot,
+      contentHash: await snapshotHash(snapshot),
+      approvedByUserId: session.userId,
+      approvedAt: counter.hmSignedAt,
+    };
+    coll.trainingSheetRecords.push(record);
+    log(
+      this.store,
+      session,
+      "training.sheet_recorded",
+      `Approved training record v${version} preserved for ${ownerName(this.store, userId)} at ${siteName}`,
+      "training_sheet",
+      record.id,
+    );
+    return record;
+  }
+
+  // ===== IN-HOME TRAINING & SITE READINESS IMPL =====
+  async getTrainingTemplate(): Promise<TrainingTemplateSettings> {
+    const session = assertSession(this.store);
+    return this.p2Template(session.agencyId);
+  }
+
+  async listTrainingTemplateVersions(): Promise<TrainingTemplateSettings[]> {
+    const session = assertSession(this.store);
+    return this.p2Collections()
+      .trainingTemplateVersions.filter((row) => row.agencyId === session.agencyId)
+      .sort((a, b) => b.version - a.version);
+  }
+
+  async saveTrainingTemplate(input: SaveTrainingTemplateInput): Promise<TrainingTemplateSettings> {
+    const session = assertSession(this.store);
+    if (!["administrator", "compliance_admin"].includes(session.roleKey)) {
+      throw new Error("Only an agency administrator can change the training checklist template.");
+    }
+    const clean = normalizeTemplateInput(input);
+    const current = this.p2Template(session.agencyId);
+    const saved: TrainingTemplateSettings = {
+      agencyId: session.agencyId,
+      version: current.version + 1,
+      ...clean,
+      savedByName: session.fullName,
+      savedAt: new Date().toISOString(),
+    };
+    this.p2Collections().trainingTemplateVersions.push(saved);
+    log(
+      this.store,
+      session,
+      "training.template_saved",
+      `In-home training checklist template saved as version ${saved.version}`,
+      "training_template",
+    );
+    await persistMeta(this.store);
+    return saved;
+  }
+
+  async recordTrainingSession(input: RecordTrainingSessionInput): Promise<TrainingSession> {
+    const session = assertSession(this.store);
+    if (session.userId !== input.userId) assertCan(session, "hr.view_staff");
+    const site = this.store.db.sites.find(
+      (row) => row.id === input.siteId && row.agencyId === session.agencyId,
+    );
+    if (!site) throw new Error("Site not found.");
+    validateSessionInput(input, centralTodayIso());
+    const counter = this.p2Collections().trainingCountersignatures.find(
+      (row) =>
+        row.agencyId === session.agencyId &&
+        row.userId === input.userId &&
+        row.siteId === input.siteId,
+    );
+    if (counter?.hmSignedAt) throw new Error(LOCKED_TRAINING_SHEET_MESSAGE);
+    const trainerName = this.p2TrainerName(session, input.trainerUserId);
+    const row: TrainingSession = {
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      userId: input.userId,
+      siteId: input.siteId,
+      sessionDate: input.sessionDate,
+      hours: input.hours,
+      hoursWithHm: input.hoursWithHm,
+      trainerUserId: input.trainerUserId,
+      trainerName,
+      sessionType: input.sessionType,
+      notes: input.notes?.trim() || null,
+      recordedByUserId: session.userId,
+      createdAt: new Date().toISOString(),
+      voidedAt: null,
+      voidReason: null,
+    };
+    this.p2Collections().trainingSessions.push(row);
+    log(
+      this.store,
+      session,
+      "training.session_logged",
+      `${input.hours}h ${input.sessionType} session with ${trainerName} logged for ${ownerName(this.store, input.userId)} at ${site.name}`,
+      "training_session",
+      row.id,
+    );
+    await persistMeta(this.store);
+    return row;
+  }
+
+  async voidTrainingSession(sessionId: string, reason: string): Promise<void> {
+    const session = assertSession(this.store);
+    const row = this.p2Collections().trainingSessions.find(
+      (item) => item.id === sessionId && item.agencyId === session.agencyId,
+    );
+    if (!row) throw new Error("Training session not found.");
+    if (row.recordedByUserId !== session.userId && !canEditTrainingLine(session.roleKey)) {
+      throw new Error("Only the person who logged a session, a House Manager, PM or administrator can void it.");
+    }
+    if (row.voidedAt) throw new Error("This training session is already voided.");
+    const counter = this.p2Collections().trainingCountersignatures.find(
+      (item) =>
+        item.agencyId === session.agencyId && item.userId === row.userId && item.siteId === row.siteId,
+    );
+    if (counter?.hmSignedAt) throw new Error(LOCKED_TRAINING_SHEET_MESSAGE);
+    const trimmed = reason.trim();
+    if (!trimmed) throw new Error("Write why this session is being voided.");
+    row.voidedAt = new Date().toISOString();
+    row.voidReason = trimmed;
+    log(
+      this.store,
+      session,
+      "training.session_voided",
+      `Training session on ${row.sessionDate} voided for ${ownerName(this.store, row.userId)}: ${trimmed}`,
+      "training_session",
+      row.id,
+    );
+    await persistMeta(this.store);
+  }
+
+  async returnTrainingSheet(input: ReturnTrainingSheetInput): Promise<void> {
+    const session = assertSession(this.store);
+    if (!canReviewTrainingSheet(session.roleKey)) {
+      throw new Error("Only a House Manager, PM or administrator can return a training sheet.");
+    }
+    if (session.userId === input.userId) throw new Error("You can't review your own training sheet.");
+    const coll = this.p2Collections();
+    const counter = coll.trainingCountersignatures.find(
+      (row) =>
+        row.agencyId === session.agencyId &&
+        row.userId === input.userId &&
+        row.siteId === input.siteId,
+    );
+    if (!counter?.staffSignedAt) throw new Error("This training sheet has not been submitted.");
+    if (counter.hmSignedAt) {
+      throw new Error("This sheet is already approved — request a correction instead.");
+    }
+    const reason = input.reason.trim();
+    if (!reason) throw new Error("Write what needs to be corrected.");
+    const sheetLineIds = new Set(
+      coll.trainingRequirements
+        .filter(
+          (row) =>
+            row.agencyId === session.agencyId &&
+            row.userId === input.userId &&
+            row.siteId === input.siteId,
+        )
+        .map((row) => row.id),
+    );
+    const flagged = (input.requirementIds ?? []).filter((id) => sheetLineIds.has(id));
+    const sigColl = this.sigCollections();
+    sigColl.signatureEvents = sigColl.signatureEvents.filter(
+      (row) =>
+        !(
+          row.agencyId === session.agencyId &&
+          row.documentType === "training_checklist" &&
+          row.documentId === trainingChecklistDocId(input.userId, input.siteId) &&
+          (row.fieldName === "staff_sign" || row.fieldName === "hm_countersign")
+        ),
+    );
+    counter.staffSignedAt = null;
+    counter.staffSignatureName = null;
+    counter.staffSignatureMark = null;
+    counter.acknowledgmentText = null;
+    counter.templateVersion = null;
+    coll.trainingSignoffs = coll.trainingSignoffs.filter(
+      (row) => !flagged.includes(row.requirementId),
+    );
+    for (const row of coll.trainingRequirements) {
+      if (flagged.includes(row.id)) row.status = "pending";
+    }
+    const record: TrainingSheetReturn = {
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      userId: input.userId,
+      siteId: input.siteId,
+      reason,
+      requirementIds: flagged,
+      returnedByUserId: session.userId,
+      returnedByName: session.fullName,
+      returnedAt: new Date().toISOString(),
+      resolvedAt: null,
+    };
+    coll.trainingSheetReturns.push(record);
+    const siteName = this.store.db.sites.find((row) => row.id === input.siteId)?.name ?? "in-home";
+    this.pushRecognitionNotification({
+      agencyId: session.agencyId,
+      userId: input.userId,
+      roleKey: null,
+      type: "training.returned",
+      title: "Training checklist returned for correction",
+      body: `${session.fullName} returned your ${siteName} checklist: ${reason.slice(0, 200)}`,
+      deepLink: "/training",
+      entityType: "training_sheet",
+      entityId: record.id,
+      dedupeKey: `training.returned:${record.id}`,
+    });
+    log(
+      this.store,
+      session,
+      "training.sheet_returned",
+      `${ownerName(this.store, input.userId)}'s training sheet returned for correction (${flagged.length} lines flagged): ${reason}`,
+      "training_sheet",
+      record.id,
+    );
+    await persistMeta(this.store);
+  }
+
+  async finalizeTrainingSheet(userId: string, siteId: string): Promise<TrainingSheetRecord | null> {
+    const session = assertSession(this.store);
+    if (!canReviewTrainingSheet(session.roleKey)) return null;
+    const record = await this.p2FinalizeRecord(session, userId, siteId);
+    await persistMeta(this.store);
+    return record;
   }
   // ===== LIFEPATH-P3 IMPL (delegation forms) =====
 
@@ -11460,8 +13028,47 @@ export class LocalApi implements ComplyraApi {
     }
   }
 
+  /** First submission starts the clocks; resubmitting keeps that time. */
+  private stampGerDeadlines(report: GerReport) {
+    Object.assign(
+      report,
+      gerDeadlineStamps(
+        report.severity,
+        report.submittedAt ?? new Date().toISOString(),
+        this.rulesForAgency(report.agencyId).eventDeadlines,
+      ),
+    );
+  }
+
+  /** Demo mirror of private.sweep_event_deadlines: one notice per missed deadline. */
+  private queueGerDeadlineNotifications(session: SessionUser, report: GerReport) {
+    for (const deadline of gerDeadlines(report)) {
+      if (deadline.state !== "overdue") continue;
+      const title =
+        deadline.kind === "approve"
+          ? "Event approval overdue"
+          : deadline.kind === "followUp"
+            ? "Event follow-up overdue"
+            : "Event not closed on time";
+      for (const roleKey of ["program_manager", "administrator"]) {
+        this.queueFollowupAlert({
+          agencyId: session.agencyId,
+          userId: null,
+          roleKey,
+          title,
+          body: `${this.individualName(report.individualId)}: the ${report.severity} event report (${report.eventType}) was due ${formatGerDue(deadline.dueAt)}.`,
+          deepLink: `/plans/${report.individualId}`,
+          entityType: "ger_report",
+          entityId: report.id,
+          dedupeKey: `incident.deadline:${report.id}:${deadline.kind}:${roleKey}`,
+        });
+      }
+    }
+  }
+
   /** Overdue follow-ups alert the assigned manager (or the HM/PM/nurse set). */
   private queueGerOverdueNotifications(session: SessionUser, report: GerReport) {
+    this.queueGerDeadlineNotifications(session, report);
     if (!gerNeedsFollowUp(report)) return;
     const display = report.resolutionDueOn && report.resolutionDueOn < todayIso();
     if (!display) return;
@@ -11644,6 +13251,7 @@ export class LocalApi implements ComplyraApi {
     const errors = validateGerDraft(report);
     if (errors.length > 0) throw new Error(errors[0]);
     report.status = "submitted";
+    this.stampGerDeadlines(report);
     if (report.resolutionStatus === "resolved") {
       report.resolutionStatus = "unaddressed";
       report.resolvedAt = null;
@@ -11708,6 +13316,10 @@ export class LocalApi implements ComplyraApi {
     }
     if (patch.resolutionStatus !== undefined) {
       report.resolutionStatus = patch.resolutionStatus;
+      report.followUpStartedAt =
+        patch.resolutionStatus === "unaddressed"
+          ? null
+          : report.followUpStartedAt ?? new Date().toISOString();
     }
     if (patch.investigationRequired !== undefined) {
       report.investigationRequired = patch.investigationRequired;
@@ -16714,7 +18326,7 @@ export class LocalApi implements ComplyraApi {
       roleKey: "auditor",
       type: "qa.dispute_raised",
       title: "QA finding disputed",
-      body: `${updated.individualName ? `${updated.individualName} — ` : ""}${this.qaItemLabel(updated.itemId)} was disputed with photo evidence.`,
+      body: `${updated.individualName ? `${updated.individualName} — ` : ""}${this.qaItemLabel(updated.itemId)} was disputed with supporting evidence (${qaEvidenceCountText(photos)}).`,
       deepLink: `/qa-audits/${auditId}`,
       entityType: "qa_audit",
       entityId: auditId,
@@ -17124,7 +18736,8 @@ export class LocalApi implements ComplyraApi {
   async extractDocumentUpload(
     _uploadId: string,
     _documentText: string,
-  ): Promise<{ ok: boolean; fallbackUsed: boolean }> {
+    _pages?: ExtractionPage[] | null,
+  ): Promise<{ ok: boolean; fallbackUsed: boolean; needsAttention?: boolean }> {
     // The local/demo backend has no Gemini key — the hosted API calls the
     // extract-pcsp edge function instead. See simulatePcspExtraction().
     throw new Error(
@@ -17469,68 +19082,170 @@ export class LocalApi implements ComplyraApi {
       }
     }
 
-    if (item.itemType === "isp_goal" && individual) {
-      const plan = (extraction?.extractedData as PcspExtraction | undefined)?.plan;
-      const today = centralTodayIso();
-      const effectiveOn = isoDateOrNull(plan?.effective_date) ?? today;
-      let expiresOn = isoDateOrNull(plan?.expiry_date);
-      if (!expiresOn || expiresOn < effectiveOn) {
-        const end = new Date(`${addMonths(effectiveOn, 12)}T00:00:00Z`);
-        end.setUTCDate(end.getUTCDate() - 1);
-        expiresOn = end.toISOString().slice(0, 10);
+    // ISP workflow P1 — distribution (parity with activate_trackable_item()).
+    // Stage 3: outcomes, protocols, behavior supports and RECURRING orders
+    // land as tasks in the upload's DRAFT ISP Data configuration.
+    const note = provenanceNote(session.fullName, centralTodayIso());
+    if (upload && individual && upload.documentType === "pcsp") {
+      const planned = planIspTasks(item);
+      if (planned.length > 0) {
+        const program = localDraftConfiguration(this.store, session, upload, extraction);
+        const count = localAppendItemTasks(this.store, program, item);
+        item.detail = { ...item.detail, isp_program_id: program.id, isp_task_count: count };
+        log(
+          this.store,
+          session,
+          "pcsp.isp_tasks_added",
+          `${count} ISP data task(s) for ${individual.fullName} added to the draft configuration from "${item.title}". ${note}`,
+          "isp_program",
+          program.id,
+        );
       }
-      const frequency =
-        typeof item.detail.tracking_frequency === "string"
-          ? item.detail.tracking_frequency.trim().slice(0, 4000)
-          : "";
-      const schedule: IspProgram["schedule"] = /(per|each|every) shift/i.test(frequency)
-        ? "per_shift"
-        : /(daily|per day|each day|every day)/i.test(frequency)
-          ? "per_day"
-          : frequency
-            ? "custom"
-            : "per_shift";
-      const planYear = effectiveOn.slice(0, 4);
-      const name = item.title.trim().slice(0, 200);
-      let program = db.ispPrograms.find(
-        (p) =>
-          p.individualId === individual.id &&
-          p.agencyId === session.agencyId &&
-          p.status !== "superseded" &&
-          p.planYear === planYear &&
-          p.name.trim().toLowerCase() === name.toLowerCase(),
+    }
+
+    // Stage 2b: a provider joins the profile care team (deduped).
+    if (item.itemType === "provider" && individual) {
+      const d = item.detail;
+      const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+      const name =
+        text(d.name) || item.title.replace(/^provider\s*:\s*/i, "").split(" — ")[0].trim();
+      const profile = normalizeProfile(individual, individual.profile);
+      const existing = profile.providerContacts.find((c) => providersMatch(c.name, name));
+      if (existing) {
+        item.detail = { ...item.detail, already_on_chart: true, existing_record_id: existing.id };
+        log(
+          this.store,
+          session,
+          "pcsp.duplicate_skipped",
+          `${name} is already on ${individual.fullName}'s care team — not duplicated. Checked by ${session.fullName}.`,
+          "individual",
+          individual.id,
+        );
+      } else {
+        const organization = text(d.organization);
+        const contactId = crypto.randomUUID();
+        profile.providerContacts = [
+          ...profile.providerContacts,
+          {
+            id: contactId,
+            name: name.slice(0, 200),
+            role: text(d.role).slice(0, 200),
+            phone: text(d.phone).slice(0, 60),
+            email: "",
+            address: "",
+            notes: `${organization ? `Organization: ${organization}. ` : ""}${note}`.slice(0, 1000),
+            ...(organization ? { organization: organization.slice(0, 200) } : {}),
+            source: "pcsp",
+            sourceItemId: item.id,
+          },
+        ];
+        individual.profile = profile;
+        item.detail = {
+          ...item.detail,
+          provider_contact_id: contactId,
+          placed_by_name: session.fullName,
+          placed_on: centralTodayIso(),
+        };
+        log(
+          this.store,
+          session,
+          "pcsp.provider_added",
+          `${name} added to ${individual.fullName}'s care team. ${note}`,
+          "individual",
+          individual.id,
+        );
+      }
+    }
+
+    // Stage 2b: a medication becomes a DRAFT order (deduped; never active).
+    if (item.itemType === "medication" && individual) {
+      const d = item.detail;
+      const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+      const name = text(d.medication) || item.title.replace(/^medication\s*:\s*/i, "").trim();
+      const orders = this.medOrderRows();
+      const existingOrder = orders.find(
+        (o) =>
+          o.agencyId === session.agencyId &&
+          o.individualId === individual.id &&
+          (o.status === "draft" || o.status === "active") &&
+          medicationsMatch(o.medicationName, name),
       );
-      if (!program) {
-        const method = db.ispScoringMethods.find((m) => m.agencyId === session.agencyId);
+      const existingMar = existingOrder
+        ? undefined
+        : (this.store.db.medications ?? []).find(
+            (m) =>
+              m.agencyId === session.agencyId &&
+              m.individualId === individual.id &&
+              medicationsMatch(m.name, name),
+          );
+      const existingId = existingOrder?.id ?? existingMar?.id;
+      if (existingId) {
+        item.detail = { ...item.detail, already_on_chart: true, existing_record_id: existingId };
+        log(
+          this.store,
+          session,
+          "pcsp.duplicate_skipped",
+          `${name} is already on ${individual.fullName}'s chart — not duplicated. Checked by ${session.fullName}.`,
+          "individual",
+          individual.id,
+        );
+      } else {
+        const frequency = text(d.frequency);
+        const prn = /\bprn\b|as needed/i.test(frequency);
+        const times = (Array.isArray(d.times) ? d.times : typeof d.times === "string" ? d.times.split(/[;,\n]/) : [])
+          .filter((t): t is string => typeof t === "string")
+          .map((t) => t.trim())
+          .filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t));
         const now = new Date().toISOString();
-        program = {
-          id: `isp-${crypto.randomUUID().slice(0, 8)}`,
+        const order: MedicationOrder = {
+          id: `mo-${crypto.randomUUID().slice(0, 8)}`,
           agencyId: session.agencyId,
           individualId: individual.id,
-          planYear,
-          name,
-          effectiveOn,
-          expiresOn,
-          schedule,
-          maxEntriesPerDay: 1,
-          scoringMethodId: method?.id ?? "",
-          goalService:
-            typeof item.detail.description === "string" ? item.detail.description.slice(0, 4000) : "",
-          completionCriteria:
-            typeof item.detail.measurement === "string" ? item.detail.measurement.slice(0, 4000) : "",
-          scheduleComment: frequency,
+          medicationName: name.slice(0, 200),
+          dose: text(d.dose).slice(0, 200),
+          route: text(d.route).slice(0, 120),
+          schedule: frequency.slice(0, 200),
+          scheduleTimes: prn ? [] : [...new Set(times)].sort(),
+          isPrn: prn,
+          startDate: centralTodayIso(),
+          endReviewDate: null,
+          prescriberName: text(d.prescriber).slice(0, 200),
+          reason: text(d.purpose).slice(0, 500),
           status: "draft",
-          approvedBy: "",
-          approvedByName: "",
-          approvedAt: "",
+          medicationId: null,
           createdBy: session.userId,
           createdByName: session.fullName,
+          activatedBy: null,
+          activatedByName: "",
+          activatedAt: null,
+          discontinuedBy: null,
+          discontinuedByName: "",
+          discontinuedAt: null,
+          discontinueReason: "",
+          // T94 (#436): a PCSP draft starts with no allergy override and
+          // no discard record, like every other fresh draft.
+          ...EMPTY_ORDER_SAFETY_FIELDS,
           createdAt: now,
           updatedAt: now,
+          source: "pcsp",
+          sourceItemId: item.id,
         };
-        db.ispPrograms.unshift(program);
+        orders.push(order);
+        item.detail = {
+          ...item.detail,
+          medication_order_id: order.id,
+          placed_by_name: session.fullName,
+          placed_on: centralTodayIso(),
+        };
+        log(
+          this.store,
+          session,
+          "pcsp.medication_draft_created",
+          `Draft medication order for ${name} created for ${individual.fullName}. A nurse or PM completes and activates it. ${note}`,
+          "medication_order",
+          order.id,
+        );
       }
-      item.detail = { ...item.detail, isp_program_id: program.id };
     }
 
     item.status = "activated";
@@ -17573,6 +19288,580 @@ export class LocalApi implements ComplyraApi {
     }
     await persistMeta(this.store);
     return item;
+  }
+
+  // ------------------------------------------------------------------
+  // ISP workflow P1 — one-tap Add, undo, configuration workspace,
+  // publish / acknowledge, readiness, pipeline grants.
+  // ------------------------------------------------------------------
+
+  async acceptTrackableItem(itemId: string): Promise<TrackableItem> {
+    const session = assertSession(this.store);
+    assertCan(session, "documents.review");
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    const item = db.documentTrackableItems.find(
+      (i) => i.id === itemId && i.agencyId === session.agencyId,
+    );
+    if (!item) throw new Error("Trackable item not found.");
+    this.assertExtractionAccess(session, item.extractionId);
+    const extraction = db.documentExtractions.find((e) => e.id === item.extractionId);
+    const upload = extraction
+      ? db.documentUploads.find((u) => u.id === extraction.uploadId)
+      : undefined;
+    if (upload?.status === "rejected") {
+      throw new Error("This upload was rejected. Nothing from it can be added.");
+    }
+    if (item.status !== "proposed" && item.status !== "edited" && item.status !== "approved") {
+      throw new Error("This item was already added or declined.");
+    }
+    if (item.status !== "approved") item.status = "approved";
+    if (upload && upload.status === "extracted") upload.status = "in_review";
+    logDocumentAudit(this.store, {
+      agencyId: session.agencyId,
+      uploadId: upload?.id ?? null,
+      actor: session.userId,
+      action: "item_accepted",
+      detail: { item_id: item.id, item_type: item.itemType, title: item.title },
+    });
+    return this.activateTrackableItem(itemId);
+  }
+
+  async removePlacedRecord(itemId: string): Promise<TrackableItem> {
+    const session = assertSession(this.store);
+    assertCan(session, "documents.review");
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    const item = db.documentTrackableItems.find(
+      (i) => i.id === itemId && i.agencyId === session.agencyId,
+    );
+    if (!item) throw new Error("Trackable item not found.");
+    this.assertExtractionAccess(session, item.extractionId);
+    if (item.status !== "activated" || item.detail.already_on_chart) {
+      throw new Error("Nothing was placed from this item.");
+    }
+    if (item.detail.placement_removed_at) throw new Error("This placement was already removed.");
+    const extraction = db.documentExtractions.find((e) => e.id === item.extractionId);
+    const upload = extraction ? db.documentUploads.find((u) => u.id === extraction.uploadId) : undefined;
+    const individual = upload ? db.individuals.find((p) => p.id === upload.individualId) : undefined;
+    let removed = 0;
+    if (typeof item.detail.medication_order_id === "string") {
+      const orders = this.medOrderRows();
+      const order = orders.find((o) => o.id === item.detail.medication_order_id);
+      if (order && order.status !== "draft") {
+        throw new Error("This order is no longer a draft. Discontinue it through medication orders.");
+      }
+      const before = orders.length;
+      const kept = orders.filter((o) => !(o.id === item.detail.medication_order_id && o.status === "draft" && o.sourceItemId === item.id));
+      orders.splice(0, orders.length, ...kept);
+      removed += before - kept.length;
+    }
+    if (typeof item.detail.provider_contact_id === "string" && individual) {
+      const profile = normalizeProfile(individual, individual.profile);
+      profile.providerContacts = profile.providerContacts.filter((c) => c.id !== item.detail.provider_contact_id);
+      individual.profile = profile;
+      removed += 1;
+    }
+    const programs = db.ispPrograms.filter((p) => p.sourceUploadId === upload?.id);
+    const draftIds = new Set(programs.filter((p) => p.status === "draft").map((p) => p.id));
+    const publishedOnly =
+      draftIds.size === 0 &&
+      db.ispProgramTasks.some(
+        (t) => t.sourceItemId === item.id && programs.some((p) => p.id === t.programId && p.status === "approved"),
+      );
+    if (publishedOnly) {
+      throw new Error("These tasks are already published. Edit the configuration to change them.");
+    }
+    const before = db.ispProgramTasks.length;
+    db.ispProgramTasks = db.ispProgramTasks.filter(
+      (t) => !(t.sourceItemId === item.id && draftIds.has(t.programId)),
+    );
+    if (db.ispProgramTasks.length !== before) {
+      removed += 1;
+      for (const program of programs) if (draftIds.has(program.id)) refreshLocalGoalSummary(this.store, program);
+    }
+    item.detail = {
+      ...item.detail,
+      placement_removed_at: new Date().toISOString(),
+      placement_removed_by: session.userId,
+      placement_removed_by_name: session.fullName,
+    };
+    log(
+      this.store,
+      session,
+      "pcsp.placement_removed",
+      `${session.fullName} removed what "${item.title}" placed from the PCSP extraction.`,
+      "individual",
+      individual?.id,
+    );
+    void removed;
+    await persistMeta(this.store);
+    return item;
+  }
+
+  private ispConfigForEdit(programId: string) {
+    const session = assertSession(this.store);
+    if (!canConfigureIspData(session)) {
+      throw new Error("You do not have permission to edit ISP data.");
+    }
+    const program = this.store.db.ispPrograms.find(
+      (row) => row.id === programId && row.agencyId === session.agencyId,
+    );
+    if (!program) throw new Error("ISP data configuration not found.");
+    accessibleIndividual(this.store, session, program.individualId);
+    if (program.status !== "draft") {
+      throw new Error("Published ISP data is locked. Accepting a new item opens a draft revision.");
+    }
+    return { session, program };
+  }
+
+  async getIspConfiguration(uploadId: string): Promise<IspConfigurationView | null> {
+    const session = assertSession(this.store);
+    const configure = canConfigureIspData(session);
+    if (!configure && !hasPermission(session, "documents.review")) {
+      throw new Error("You do not have permission to do that.");
+    }
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    const upload = db.documentUploads.find(
+      (u) => u.id === uploadId && u.agencyId === session.agencyId,
+    );
+    if (!upload) throw new Error("Upload not found.");
+    accessibleIndividual(this.store, session, upload.individualId);
+    const programs = db.ispPrograms.filter(
+      (p) =>
+        p.sourceUploadId === uploadId &&
+        (configure || (p.status !== "draft" && p.status !== "discarded")),
+    );
+    const { program, published } = pickConfigurationPrograms(programs);
+    if (!program) return null;
+    return {
+      program: this.ispProgramView(program),
+      scoringMethods: db.ispScoringMethods.filter((m) => m.agencyId === session.agencyId),
+      isDraft: program.status === "draft",
+      published: publishedSummary(published),
+    };
+  }
+
+  async saveIspConfigurationTasks(programId: string, tasks: ConfigTaskInput[]) {
+    const { session, program } = this.ispConfigForEdit(programId);
+    const clean = normalizeConfigTasks(tasks);
+    const db = this.store.db;
+    // T154: mirrors save_isp_configuration_tasks() — diff by id like the card
+    // editor (save_isp_program_tasks): keep / edit in place, add, remove; one
+    // Activity entry per task, same action names and sentences.
+    const person = db.individuals.find((p) => p.id === program.individualId);
+    const who = person?.fullName ?? "an Individual";
+    const kind = "draft ISP program";
+    const existing = db.ispProgramTasks.filter((t) => t.programId === program.id);
+    const published = db.ispPrograms.filter(
+      (p) => p.id !== program.id && p.agencyId === program.agencyId && p.status === "approved" &&
+        !!program.sourceUploadId && p.sourceUploadId === program.sourceUploadId,
+    );
+    const kept = new Set<string>();
+    const next: typeof db.ispProgramTasks = [];
+    clean.forEach((task, i) => {
+      let old = task.id ? existing.find((row) => row.id === task.id && !kept.has(row.id)) : undefined;
+      if (!old && task.id) {
+        // A revision's first save carries the published version's task ids.
+        const pub = db.ispProgramTasks.find(
+          (row) => row.id === task.id && published.some((p) => p.id === row.programId),
+        );
+        if (pub) {
+          old = existing.find(
+            (row) => !kept.has(row.id) && row.sortOrder === pub.sortOrder && row.title === pub.title &&
+              (row.section ?? null) === (pub.section ?? null) && (row.groupTitle ?? null) === (pub.groupTitle ?? null),
+          );
+        }
+      }
+      const fields = {
+        title: task.title,
+        instructions: task.instructions,
+        sortOrder: i,
+        section: task.section,
+        groupTitle: task.groupTitle,
+        scoringMethodId: localScaleMethod(this.store, program.agencyId, task.scaleKey),
+        frequency: task.frequency,
+        measureTarget: task.measureTarget,
+        checkSchedule: task.checkSchedule,
+        sourceItemId: task.sourceItemId ?? null,
+      };
+      if (old) {
+        kept.add(old.id);
+        const changed =
+          old.title !== fields.title ||
+          old.instructions !== fields.instructions ||
+          (old.section ?? "outcome") !== fields.section ||
+          (old.groupTitle ?? "") !== fields.groupTitle ||
+          (old.scoringMethodId ?? null) !== fields.scoringMethodId ||
+          (old.frequency ?? "per_shift") !== fields.frequency ||
+          (old.measureTarget ?? "") !== fields.measureTarget ||
+          (old.checkSchedule ?? "") !== fields.checkSchedule;
+        if (changed) {
+          log(this.store, session, "isp.program_task_edited",
+            ispTaskEditedDetail(session.fullName, old.title, fields.title, kind, program.name, who),
+            "isp_program", program.id,
+            { task_id: old.id, program_id: program.id, title_before: old.title, title: fields.title, source: "isp_configuration" });
+        }
+        next.push({ ...old, ...fields });
+      } else {
+        next.push({ id: `ispt-${crypto.randomUUID().slice(0, 8)}`, programId: program.id, ...fields });
+        log(this.store, session, "isp.program_task_added",
+          `${session.fullName} added the task "${fields.title}" to the ${kind} "${program.name}" for ${who}.`,
+          "isp_program", program.id);
+      }
+    });
+    for (const old of existing.filter((row) => !kept.has(row.id)).sort((a, b) => a.sortOrder - b.sortOrder)) {
+      log(this.store, session, "isp.program_task_removed",
+        `${session.fullName} removed the task "${old.title}" from the ${kind} "${program.name}" for ${who}.`,
+        "isp_program", program.id);
+    }
+    db.ispProgramTasks = [...db.ispProgramTasks.filter((t) => t.programId !== program.id), ...next];
+    refreshLocalGoalSummary(this.store, program);
+    log(
+      this.store,
+      session,
+      "isp.configuration_edited",
+      `${session.fullName} saved ${clean.length} task(s) in the draft ISP data "${program.name}".`,
+      "isp_program",
+      program.id,
+    );
+    await persistMeta(this.store);
+  }
+
+  async updateIspConfiguration(
+    programId: string,
+    patch: { name: string; effectiveOn: string; expiresOn: string },
+  ) {
+    const { program } = this.ispConfigForEdit(programId);
+    const name = patch.name.trim();
+    if (!name) throw new Error("Give the configuration a name.");
+    assertCalendarDate(patch.effectiveOn, "Use a valid effective date.");
+    assertCalendarDate(patch.expiresOn, "Use a valid expiry date.");
+    if (patch.expiresOn < patch.effectiveOn) {
+      throw new Error("The expiry date must be on or after the effective date.");
+    }
+    program.name = name.slice(0, 200);
+    program.effectiveOn = patch.effectiveOn;
+    program.expiresOn = patch.expiresOn;
+    program.planYear = patch.effectiveOn.slice(0, 4);
+    program.updatedAt = new Date().toISOString();
+    await persistMeta(this.store);
+  }
+
+  async publishIspConfiguration(programId: string) {
+    const { session, program } = this.ispConfigForEdit(programId);
+    const db = this.store.db;
+    const taskCount = db.ispProgramTasks.filter((t) => t.programId === program.id).length;
+    if (taskCount === 0) throw new Error("Add at least one task before publishing.");
+    const now = new Date().toISOString();
+    for (const other of db.ispPrograms) {
+      if (
+        other.id !== program.id &&
+        other.agencyId === program.agencyId &&
+        other.individualId === program.individualId &&
+        other.planYear === program.planYear &&
+        other.status === "approved"
+      ) {
+        other.status = "superseded";
+        other.updatedAt = now;
+      }
+    }
+    program.status = "approved";
+    program.approvedBy = session.userId;
+    program.approvedByName = session.fullName;
+    program.approvedAt = now;
+    program.requiresAcknowledgement = true;
+    program.updatedAt = now;
+    const person = db.individuals.find((p) => p.id === program.individualId);
+    log(
+      this.store,
+      session,
+      "isp.configuration_published",
+      `${session.fullName} published ISP data for ${person?.fullName ?? "an Individual"} (${taskCount} tasks). Staff acknowledge it before entering data.`,
+      "isp_program",
+      program.id,
+    );
+    await persistMeta(this.store);
+  }
+
+  async listIspConfigurationSources(individualId: string): Promise<IspConfigurationSource[]> {
+    const session = assertSession(this.store);
+    if (!canConfigureIspData(session)) {
+      throw new Error("You do not have permission to edit ISP data.");
+    }
+    accessibleIndividual(this.store, session, individualId);
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    return db.documentUploads
+      .filter(
+        (u) =>
+          u.agencyId === session.agencyId &&
+          u.individualId === individualId &&
+          u.documentType === "pcsp",
+      )
+      .map((upload): IspConfigurationSource | null => {
+        const programs = db.ispPrograms.filter((p) => p.sourceUploadId === upload.id);
+        const state = configurationSourceState(programs);
+        if (!state.programId && !isIspConfigSourceStatus(upload.status)) return null;
+        return {
+          uploadId: upload.id,
+          fileName: upload.originalFilename,
+          uploadedAt: upload.uploadedAt,
+          ...state,
+        };
+      })
+      .filter((row): row is IspConfigurationSource => row !== null)
+      .sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
+  }
+
+  async openIspConfigurationDraft(uploadId: string): Promise<string> {
+    const session = assertSession(this.store);
+    if (!canConfigureIspData(session)) {
+      throw new Error("You do not have permission to edit ISP data.");
+    }
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    const upload = db.documentUploads.find(
+      (u) => u.id === uploadId && u.agencyId === session.agencyId,
+    );
+    if (!upload || upload.documentType !== "pcsp") throw new Error("PCSP not found.");
+    const person = accessibleIndividual(this.store, session, upload.individualId);
+    const existing = db.ispPrograms.find(
+      (p) => p.sourceUploadId === upload.id && p.status === "draft",
+    );
+    if (existing) return existing.id;
+    if (!isIspConfigSourceStatus(upload.status)) {
+      throw new Error(
+        upload.status === "rejected"
+          ? "This PCSP was rejected. Upload a corrected plan to set up ISP data."
+          : "This PCSP is still being read. Try again when it is ready.",
+      );
+    }
+    const extraction = db.documentExtractions.find((e) => e.uploadId === upload.id);
+    const wasPublished = db.ispPrograms.some(
+      (p) => p.sourceUploadId === upload.id && p.status === "approved",
+    );
+    const program = localDraftConfiguration(this.store, session, upload, extraction);
+    log(
+      this.store,
+      session,
+      "isp.configuration_opened",
+      wasPublished
+        ? `${session.fullName} opened a draft revision of the ISP data for ${person.fullName}. Staff keep the published version until it is published again.`
+        : `${session.fullName} started ISP data for ${person.fullName} from "${upload.originalFilename}".`,
+      "isp_program",
+      program.id,
+    );
+    await persistMeta(this.store);
+    return program.id;
+  }
+
+  async startIspConfigurationRevision(uploadId: string, input: ConfigRevisionInput): Promise<string> {
+    const session = assertSession(this.store);
+    if (!canConfigureIspData(session)) {
+      throw new Error("You do not have permission to edit ISP data.");
+    }
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    const upload = db.documentUploads.find(
+      (u) => u.id === uploadId && u.agencyId === session.agencyId,
+    );
+    if (!upload || upload.documentType !== "pcsp") throw new Error("PCSP not found.");
+    const person = accessibleIndividual(this.store, session, upload.individualId);
+    const programs = db.ispPrograms.filter((p) => p.sourceUploadId === upload.id);
+    if (programs.some((p) => p.status === "draft")) {
+      throw new Error("A draft revision is already in progress. Reload to continue it.");
+    }
+    if (!programs.some((p) => p.status === "approved")) {
+      throw new Error("There is no published ISP data to revise.");
+    }
+    // Validate the edit BEFORE anything is created, so a refused first save
+    // leaves no revision behind (the hosted RPC is one transaction).
+    const name = input.name.trim();
+    if (!name) throw new Error("Give the configuration a name.");
+    assertCalendarDate(input.effectiveOn, "Use a valid effective date.");
+    assertCalendarDate(input.expiresOn, "Use a valid expiry date.");
+    if (input.expiresOn < input.effectiveOn) {
+      throw new Error("The expiry date must be on or after the effective date.");
+    }
+    normalizeConfigTasks(input.tasks);
+    const extraction = db.documentExtractions.find((e) => e.uploadId === upload.id);
+    const program = localDraftConfiguration(this.store, session, upload, extraction);
+    log(
+      this.store,
+      session,
+      "isp.configuration_revision_started",
+      `${session.fullName} started a draft revision of the ISP data for ${person.fullName}. Staff keep the published version until it is published again.`,
+      "isp_program",
+      program.id,
+    );
+    await this.updateIspConfiguration(program.id, input);
+    await this.saveIspConfigurationTasks(program.id, input.tasks);
+    return program.id;
+  }
+
+  async discardIspConfigurationDraft(programId: string, reason: string): Promise<void> {
+    const { session, program } = this.ispConfigForEdit(programId);
+    const trimmed = (reason ?? "").trim().slice(0, 500);
+    if (!trimmed) throw new Error("Give a reason for discarding this draft.");
+    const db = this.store.db;
+    const wasPublished = db.ispPrograms.some(
+      (p) => p.sourceUploadId === program.sourceUploadId && p.status === "approved",
+    );
+    const person = db.individuals.find((p) => p.id === program.individualId);
+    const now = new Date().toISOString();
+    // T146: the configuration draft and every other draft program generated
+    // from the same PCSP — one discard record (same reason, actor, time) each,
+    // and an Activity entry per program. Mirrors discard_isp_configuration_draft().
+    const cascade = db.ispPrograms.filter(
+      (p) =>
+        p.status === "draft" &&
+        p.agencyId === program.agencyId &&
+        (p.id === program.id || (program.sourceUploadId && p.sourceUploadId === program.sourceUploadId)),
+    );
+    for (const row of cascade) {
+      row.status = "discarded";
+      row.discardedBy = session.userId;
+      row.discardedByName = session.fullName;
+      row.discardedAt = now;
+      row.discardReason = trimmed;
+      row.updatedAt = now;
+      log(
+        this.store,
+        session,
+        "isp.program_discarded",
+        `${session.fullName} discarded the draft ISP program "${row.name}" for ${
+          person?.fullName ?? "an Individual"
+        } with its ISP data configuration: ${trimmed}. It was never approved and has left the approval queue.`,
+        "isp_program",
+        row.id,
+      );
+    }
+    log(
+      this.store,
+      session,
+      "isp.configuration_discarded",
+      `${session.fullName} discarded the draft ${wasPublished ? "revision" : "configuration"} of the ISP data for ${
+        person?.fullName ?? "an Individual"
+      }: ${trimmed}.${wasPublished ? " Staff keep the published version." : ""}`,
+      "isp_program",
+      program.id,
+    );
+    await persistMeta(this.store);
+  }
+
+  async acknowledgeIspProgram(programId: string) {
+    const session = assertSession(this.store);
+    const db = this.store.db;
+    const program = db.ispPrograms.find(
+      (row) => row.id === programId && row.agencyId === session.agencyId,
+    );
+    if (!program) throw new Error("ISP data not found.");
+    const person = accessibleIndividual(this.store, session, program.individualId);
+    if (program.status !== "approved" || !program.approvedAt) {
+      throw new Error("Only published ISP data can be acknowledged.");
+    }
+    db.ispAcknowledgements = db.ispAcknowledgements ?? [];
+    if (hasCurrentAcknowledgement(program, db.ispAcknowledgements, session.userId)) return;
+    const ack: IspAcknowledgement = {
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      programId: program.id,
+      staffUserId: session.userId,
+      staffName: session.fullName,
+      acknowledgedAt: new Date().toISOString(),
+      publishedAt: program.approvedAt,
+    };
+    db.ispAcknowledgements.push(ack);
+    log(
+      this.store,
+      session,
+      "isp.plan_acknowledged",
+      `${session.fullName} acknowledged ${person.fullName}'s ISP data plan and tasks.`,
+      "isp_program",
+      program.id,
+    );
+    await persistMeta(this.store);
+  }
+
+  async getIspReadiness(programId: string): Promise<IspReadiness> {
+    const session = assertSession(this.store);
+    const db = this.store.db;
+    const program = db.ispPrograms.find(
+      (row) => row.id === programId && row.agencyId === session.agencyId,
+    );
+    if (!program) throw new Error("ISP data not found.");
+    const person = accessibleIndividual(this.store, session, program.individualId);
+    if (!canConfigureIspData(session) && !hasPermission(session, "acknowledgments.manage")) {
+      throw new Error("You do not have permission to view readiness.");
+    }
+    if (program.status === "draft" && !canConfigureIspData(session)) {
+      throw new Error("ISP data not found.");
+    }
+    return computeReadiness(
+      program,
+      localAcknowledgingStaff(this.store, person),
+      db.ispAcknowledgements ?? [],
+    );
+  }
+
+  async listPipelinePermissionGrants(): Promise<StaffPermissionGrant[]> {
+    const session = assertSession(this.store);
+    if (!hasPermission(session, "roles.manage")) {
+      throw new Error("Only an administrator can view access grants.");
+    }
+    const names = new Map(this.store.db.profiles.map((p) => [p.id, p.fullName]));
+    return (this.store.db.staffPermissionGrants ?? [])
+      .filter((g) => g.agencyId === session.agencyId && isPipelineGrantableKey(g.permissionKey))
+      .map((g) => ({ ...g, grantedByName: g.grantedBy ? names.get(g.grantedBy) ?? "" : "" }))
+      .sort((a, b) => b.grantedAt.localeCompare(a.grantedAt));
+  }
+
+  async setPipelinePermissionGrant(
+    staffId: string,
+    permissionKey: PipelineGrantableKey,
+    granted: boolean,
+  ) {
+    const session = assertSession(this.store);
+    if (!isPipelineGrantableKey(permissionKey)) {
+      throw new Error("That permission cannot be granted here.");
+    }
+    if (!hasPermission(session, "roles.manage")) {
+      throw new Error("Only an administrator can change access.");
+    }
+    const member = this.store.db.memberships.find(
+      (m) => m.userId === staffId && m.agencyId === session.agencyId,
+    );
+    if (!member) throw new Error("Staff member not found in your agency.");
+    const staffName = this.store.db.profiles.find((p) => p.id === staffId)?.fullName ?? "a staff member";
+    const grants = (this.store.db.staffPermissionGrants ??= []);
+    const active = grants.find(
+      (g) =>
+        g.agencyId === session.agencyId &&
+        g.staffId === staffId &&
+        g.permissionKey === permissionKey &&
+        g.revokedAt === null,
+    );
+    const label = PIPELINE_GRANT_LABELS[permissionKey].title;
+    if (granted && !active) {
+      grants.push({
+        id: crypto.randomUUID(),
+        agencyId: session.agencyId,
+        staffId,
+        permissionKey,
+        grantedBy: session.userId,
+        grantedAt: new Date().toISOString(),
+        revokedAt: null,
+        revokedBy: null,
+      });
+      log(this.store, session, "access.permission_granted", `${session.fullName} granted ${staffName} the permission "${label}".`, "profile", staffId);
+    } else if (!granted && active) {
+      active.revokedAt = new Date().toISOString();
+      active.revokedBy = session.userId;
+      log(this.store, session, "access.permission_revoked", `${session.fullName} revoked the permission "${label}" from ${staffName}.`, "profile", staffId);
+    }
+    await persistMeta(this.store);
   }
 
   async listPhysicianOrders(individualId: string): Promise<PhysicianOrderLine[]> {

@@ -29,28 +29,143 @@ export function downloadBlob(name: string, blob: Blob) {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
-export function printBlob(blob: Blob) {
-  const url = URL.createObjectURL(blob);
+/*
+ * Printing a PDF (T29, 2026-12-07).
+ *
+ * The browser's print dialog is modal to the tab it opens on. The old
+ * printBlob printed through a hidden iframe on the app's own tab, so
+ * until that dialog was dismissed every click in the app — Download
+ * PDF, the nav — was swallowed with no error, and it then removed the
+ * iframe on a blind 2-second timer while the dialog was still open on
+ * it, cutting the dialog off from its document. When the dialog was not
+ * in view the app looked alive but did nothing until a reload.
+ *
+ * Now the PDF prints in its own tab, so the app's tab is never put
+ * under the dialog. If the browser refuses the new tab (pop-up
+ * blocking), the in-page frame is the fallback, and it is kept until
+ * the person is back in the app (their next click or key press) or the
+ * next print — never torn down under an open dialog. A browser that
+ * downloads PDFs instead of showing them cannot print one in-page at
+ * all; it gets a properly named download instead of a stray one.
+ */
+
+/** Whatever the current print set up; torn down before the next one. */
+let printTeardown: (() => void) | null = null;
+
+/** Tear down the last print's frame / timers / blob URL, if any. */
+export function endPrintSession() {
+  const teardown = printTeardown;
+  printTeardown = null;
+  teardown?.();
+}
+
+/** How long the print tab is given to load before it is left to the person. */
+const PRINT_TAB_LOAD_MS = 20_000;
+/** The print tab's PDF stays readable this long (the person may print it again). */
+const PRINT_TAB_URL_MS = 10 * 60_000;
+
+function printInTab(tab: Window, url: string) {
+  const started = Date.now();
+  const revoke = setTimeout(() => URL.revokeObjectURL(url), PRINT_TAB_URL_MS);
+  const stopPolling = () => clearInterval(poll);
+  const poll = setInterval(() => {
+    let ready = false;
+    try {
+      if (tab.closed || Date.now() - started > PRINT_TAB_LOAD_MS) return stopPolling();
+      ready = tab.location.href === url && tab.document.readyState === "complete";
+    } catch {
+      // Not scriptable: the PDF is open in its own viewer, which has a print button.
+      return stopPolling();
+    }
+    if (!ready) return;
+    stopPolling();
+    try {
+      tab.focus();
+      tab.print();
+    } catch {
+      // The tab still shows the PDF; the person prints it from the viewer.
+    }
+  }, 100);
+  printTeardown = () => {
+    stopPolling();
+    clearTimeout(revoke);
+    URL.revokeObjectURL(url);
+  };
+}
+
+function printInFrame(url: string) {
   const frame = document.createElement("iframe");
+  frame.setAttribute("aria-hidden", "true");
+  frame.tabIndex = -1;
   frame.style.position = "fixed";
   frame.style.right = "0";
   frame.style.bottom = "0";
   frame.style.width = "0";
   frame.style.height = "0";
   frame.style.border = "0";
+  const returnFocusTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   frame.src = url;
   frame.onload = () => {
-    frame.contentWindow?.focus();
-    frame.contentWindow?.print();
-    setTimeout(() => {
-      frame.remove();
-      URL.revokeObjectURL(url);
-    }, 2000);
+    // Print once: some viewers fire load again; never re-open the dialog.
+    frame.onload = null;
+    try {
+      frame.contentWindow?.print();
+    } catch {
+      endPrintSession();
+    }
+  };
+  // The dialog is modal, so no click or key press reaches the app while
+  // it is open: the first one that does means the person is back.
+  const back = (event: Event) => {
+    if (event.isTrusted) endPrintSession();
+  };
+  document.addEventListener("pointerdown", back, true);
+  document.addEventListener("keydown", back, true);
+  printTeardown = () => {
+    document.removeEventListener("pointerdown", back, true);
+    document.removeEventListener("keydown", back, true);
+    frame.onload = null;
+    const focusWasInFrame = document.activeElement === frame;
+    frame.remove();
+    URL.revokeObjectURL(url);
+    if (focusWasInFrame && returnFocusTo?.isConnected) returnFocusTo.focus();
   };
   document.body.appendChild(frame);
 }
 
-export async function openPrintable(name: string, blob: Blob, mode: "download" | "print") {
-  if (mode === "print" && !isNativeApp()) printBlob(blob);
-  else downloadBlob(name, blob);
+/**
+ * Print a PDF without leaving the app's tab under the print dialog.
+ * Returns "download" when the browser can only download PDFs (the file
+ * was downloaded under its name for the person to print from there).
+ */
+export function printBlob(name: string, blob: Blob): "print" | "download" {
+  endPrintSession();
+  if (typeof navigator !== "undefined" && navigator.pdfViewerEnabled === false) {
+    downloadBlob(name, blob);
+    return "download";
+  }
+  const url = URL.createObjectURL(blob);
+  const tab = window.open(url, "_blank");
+  if (tab) printInTab(tab, url);
+  else printInFrame(url);
+  return "print";
+}
+
+/** The confirmation line for a Download / Print button, by what really happened. */
+export function printableDoneMessage(mode: "download" | "print", outcome: "print" | "download") {
+  if (mode === "download") return "Downloaded.";
+  return outcome === "print"
+    ? "Opened for printing."
+    : "Downloaded — this browser saves PDFs instead of showing them, so print it from the downloaded file.";
+}
+
+export async function openPrintable(
+  name: string,
+  blob: Blob,
+  mode: "download" | "print",
+): Promise<"print" | "download"> {
+  if (mode === "print" && !isNativeApp()) return printBlob(name, blob);
+  downloadBlob(name, blob);
+  // Phone app: the share sheet it opens is where Print lives.
+  return mode === "print" ? "print" : "download";
 }

@@ -13,6 +13,7 @@
 import { downloadBlob } from "../../data/openFile";
 import { useEffect, useMemo, useState } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import InHomeTrainingHubTab from "../training/InHomeTrainingHubTab";
 import {
   ArrowLeftRight,
   CalendarCheck,
@@ -29,6 +30,7 @@ import {
   FileText,
   FolderCheck,
   FolderOpen,
+  GraduationCap,
   Lock,
   MonitorSmartphone,
   Pencil,
@@ -79,6 +81,7 @@ import {
   currentLeaveBalance,
   DEFAULT_OVERTIME_RULES,
   LEAVE_TYPES,
+  ledgerHistory,
   leaveTypeDebitsBalance,
   pendingTimeOffHours,
   TIME_OFF_NOTE_MAX,
@@ -89,6 +92,7 @@ import {
   type AccrualTenureBand,
   type HrAccrualLedgerEntry,
   type HrAccrualPolicy,
+  type LedgerHistoryRow,
   type HrOvertimeRules,
   type HrShiftSwap,
   type HrTimeOffEvent,
@@ -109,12 +113,26 @@ import {
   hrShiftSpanProblem,
   pairPunches,
   rollupCompliance,
+  timecardDecisionActions,
+  timecardState,
+  TIMECARD_STATE_LABEL,
 } from "../../data/hr";
+import {
+  approvedTimecardSummary,
+  timecardReview,
+  timecardReviewPunches,
+} from "../../data/timecardApproval";
 import { agencyFileSlug } from "../../domain";
 import { useOperatingRules, useOvertimeLines } from "./useOvertimeLines";
 import { shiftFormFromSpan, shiftSpanFromForm } from "../../data/shiftForm";
 import { addIsoDays, coverageQueryWindow, currentWeekStart, dayHeading, shiftTimeOnDate, shiftTouchesDate, weekDates } from "../coverage/coverageWeek";
 import { shiftNotesForDisplay } from "../coverage/scheduleChecks";
+import {
+  TimecardDecisionRecord,
+  amendmentNotice,
+  approvedHoursLine,
+  decisionByline,
+} from "./TimecardDecisionRecord";
 import {
   paidLeaveHours,
   payPeriodPunchWindow,
@@ -136,9 +154,11 @@ import type {
   HrReadinessRequirement,
   HrShift,
   HrTimecardApproval,
+  HrTimecardEvent,
   HrTimeOffRequest,
   PayrollRow,
   ReadinessResult,
+  TimecardSummary,
 } from "../../data/hr";
 import {
   createHrStore,
@@ -176,6 +196,8 @@ import { BinderBoardTab } from "../newHireBinder/BinderBoardPanel";
 import { WhosHereNow } from "./WhosHereNow";
 import { PunchExceptions } from "./PunchExceptions";
 import { MissedPunchReview } from "./MissedPunchReview";
+import { ManagerPunchPanel, MissedPunchReportForm } from "./PunchEntry";
+import { isKioskStoreAvailable } from "./kioskContracts";
 import { PunchRulesConfig } from "./PunchRulesConfig";
 import { KioskAdmin } from "./KioskAdmin";
 import { OpenShiftsTab } from "./OpenShiftsTab";
@@ -275,6 +297,15 @@ function fmtHours(minutes: number): string {
   return `${(minutes / 60).toFixed(2)}h`;
 }
 
+/** A fresh duplicate-submission key for one filled-in ledger form (H-04). */
+function newSubmissionKey(): string {
+  const id =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  return `adjustment:${id}`;
+}
+
 function errMessage(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback;
 }
@@ -290,6 +321,12 @@ function statusClass(status: string): string {
 function staffName(staffList: HubStaffEntry[], userId: string | null): string {
   if (!userId) return "Open shift";
   return staffList.find((s) => s.userId === userId)?.fullName ?? "Unknown staff";
+}
+
+/** Who acted on a record; never "Open shift" (that fallback is for shifts). */
+function reviewerName(staffList: HubStaffEntry[], userId: string | null): string {
+  if (!userId) return "System";
+  return staffList.find((s) => s.userId === userId)?.fullName ?? "A reviewer";
 }
 
 function siteName(sites: HubSite[], siteId: string | null): string {
@@ -436,6 +473,7 @@ const EMPLOYEE_TABS: TabDef[] = [
   { id: "timeclock", label: "Time Clock", icon: Clock },
   { id: "timecard", label: "My Timecard", icon: FileText },
   { id: "compliance", label: "My Compliance", icon: ShieldCheck },
+  { id: "in-home-training", label: "In-Home Training", icon: GraduationCap },
   { id: "binder", label: "New Hire Binder", icon: FolderCheck },
   { id: "points", label: "Points", icon: ClipboardList },
   { id: "performance", label: "Performance", icon: Star },
@@ -632,7 +670,6 @@ export function EmployeeHubShell({
         readOnly: session.roleKey === "auditor",
         canPostAgencyWide,
       }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [openShiftStore, session],
   );
   const tabs = useMemo(
@@ -658,7 +695,6 @@ export function EmployeeHubShell({
           (t.roleAny?.includes(session.roleKey) ?? false),
       ),
     ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [session],
   );
   const [tab, setTab] = useState(initialTab && tabs.some((t) => t.id === initialTab) ? initialTab : tabs[0]?.id ?? "schedule");
@@ -740,7 +776,6 @@ export function EmployeeHubShell({
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshKey, session.userId, operating.lateClockInMinutes]);
 
   const tabBadges: Record<string, number> = {
@@ -808,9 +843,17 @@ export function EmployeeHubShell({
           />
         </TabsPanel>
         <TabsPanel value="timecard">
-          <MyTimecardTab session={session} store={store} onChanged={refresh} />
+          <MyTimecardTab session={session} store={store} staffList={staffList} onChanged={refresh} />
         </TabsPanel>
         <TabsPanel value="compliance"><MyComplianceTab session={session} store={store} /></TabsPanel>
+        <TabsPanel value="in-home-training">
+          {tab === "in-home-training" && (
+            <InHomeTrainingHubTab
+              staff={staffList}
+              showTeam={can("hub.view_team") || session.roleKey === "hr"}
+            />
+          )}
+        </TabsPanel>
         <TabsPanel value="binder">
           <BinderTab
             key={binderFocusId ?? "self"}
@@ -1759,16 +1802,19 @@ export function TimeClockTab({
 function MyTimecardTab({
   session,
   store,
+  staffList,
   onChanged,
 }: {
   session: SessionUser;
   store: HrStore;
+  staffList: HubStaffEntry[];
   onChanged: () => void;
 }) {
   const [periods, setPeriods] = useState<HrPayPeriod[]>([]);
   const [periodId, setPeriodId] = useState("");
   const [windowPunches, setWindowPunches] = useState<HrPunch[]>([]);
   const [approval, setApproval] = useState<HrTimecardApproval | null>(null);
+  const [timecardEvents, setTimecardEvents] = useState<HrTimecardEvent[]>([]);
   const [corrections, setCorrections] = useState<HrPunchCorrection[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -1788,7 +1834,6 @@ function MyTimecardTab({
         if (p.length && !periodId) setPeriodId(p[0].id);
       })
       .catch(() => setPeriods([]));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store]);
 
   const period = periods.find((p) => p.id === periodId);
@@ -1806,12 +1851,14 @@ function MyTimecardTab({
       store.listPunches(session.userId, punchWindow.from, punchWindow.to),
       store.getTimecardApproval(period.id, session.userId),
       store.listPunchCorrections({ staffId: session.userId }),
+      store.listTimecardEvents(period.id, session.userId).catch(() => [] as HrTimecardEvent[]),
     ])
-      .then(([p, a, c]) => {
+      .then(([p, a, c, ev]) => {
         if (cancelled) return;
         setWindowPunches(p);
         setApproval(a);
         setCorrections(c);
+        setTimecardEvents(ev);
         setLoading(false);
       })
       .catch((err) => {
@@ -1838,6 +1885,16 @@ function MyTimecardTab({
     [windowPunches, period, overtimeRules, weekStartsOn],
   );
   const segments = useMemo(() => pairPunches(punches), [punches]);
+  // T136: an approved timecard shows the hours its approval covers — never
+  // hours recorded after it. Changes since approval are shown as such.
+  const approvedSummary = useMemo(
+    () =>
+      period
+        ? approvedTimecardSummary(approval, period, timecardOptions(overtimeRules, weekStartsOn))
+        : null,
+    [approval, period, overtimeRules, weekStartsOn],
+  );
+  const cardState = timecardState(approval);
 
   const submit = async () => {
     if (!period) return;
@@ -1846,6 +1903,9 @@ function MyTimecardTab({
     try {
       const a = await store.submitTimecard(period.id);
       setApproval(a);
+      setTimecardEvents(
+        await store.listTimecardEvents(period.id, session.userId).catch(() => timecardEvents),
+      );
       onChanged();
     } catch (err) {
       setError(errMessage(err, "Could not submit your timecard."));
@@ -1903,11 +1963,18 @@ function MyTimecardTab({
       ) : (
         <>
           <div className="hub-row" style={{ marginBottom: 12 }}>
-            <div>
-              <strong>{fmtHours(summary.totalMinutes)}</strong> total ·{" "}
-              {fmtHours(summary.regularMinutes)} regular · {fmtHours(summary.overtimeMinutes)} OT
-            </div>
-            {approval && <span className={statusClass(approval.status)}>{approval.status.replace("_", " ")}</span>}
+            {approvedSummary ? (
+              <div>
+                <strong>{fmtHours(approvedSummary.totalMinutes)}</strong> approved ·{" "}
+                {fmtHours(approvedSummary.regularMinutes)} regular · {fmtHours(approvedSummary.overtimeMinutes)} OT
+              </div>
+            ) : (
+              <div>
+                <strong>{fmtHours(summary.totalMinutes)}</strong> total ·{" "}
+                {fmtHours(summary.regularMinutes)} regular · {fmtHours(summary.overtimeMinutes)} OT
+              </div>
+            )}
+            {approval && <span className={statusClass(cardState)}>{TIMECARD_STATE_LABEL[cardState]}</span>}
           </div>
           {segments.length === 0 ? (
             <Empty title="No punches in this period" text="Clock in from the Time Clock tab." mark="quiet" />
@@ -2013,19 +2080,40 @@ function MyTimecardTab({
           <div className="hub-form-actions" style={{ marginTop: 20 }}>
             <button
               className="hub-btn primary"
-              disabled={busy || !period || period.status !== "open" || approval?.status === "submitted" || approval?.status === "approved"}
+              disabled={
+                busy ||
+                !period ||
+                period.status !== "open" ||
+                cardState === "submitted" ||
+                cardState === "approved" ||
+                cardState === "resubmitted"
+              }
               onClick={submit}
             >
               <Check size={18} />
-              {approval?.status === "approved"
-                ? "Approved"
-                : approval?.status === "submitted"
-                  ? "Submitted"
-                  : "Submit for approval"}
+              {cardState === "changed"
+                ? "Re-submit for approval"
+                : cardState === "resubmitted"
+                  ? "Re-submitted"
+                  : cardState === "approved"
+                    ? "Approved"
+                    : cardState === "submitted"
+                      ? "Submitted"
+                      : "Submit for approval"}
             </button>
           </div>
-          {approval?.note && <p className="hub-sub">Manager note: {approval.note}</p>}
+          <TimecardDecisionRecord
+            approval={approval}
+            events={timecardEvents}
+            nameOf={(id) => (id === session.userId ? "You" : reviewerName(staffList, id))}
+            noteLabel="Reviewer's note"
+            approvedSummary={approvedSummary}
+            currentSummary={amendmentNotice(approval) ? summary : null}
+          />
         </>
+      )}
+      {isKioskStoreAvailable(store) && (
+        <MissedPunchReportForm session={session} store={store} onChanged={onChanged} />
       )}
     </section>
   );
@@ -2371,6 +2459,103 @@ function EditorDialog(props: {
 
 /* -------------------------------- Time Off -------------------------------- */
 
+/**
+ * H-04: one employee's leave ledger as history, newest first. Every entry
+ * stays visible — a reversed entry shows the reversal that undid it (actor,
+ * time, reason), a reversal shows the original it undoes, and only an
+ * entry that is neither offers "Reverse".
+ */
+export function LeaveLedgerHistory({
+  rows,
+  staffList,
+  reverseId,
+  reverseReason,
+  busy,
+  onStartReverse,
+  onReasonChange,
+  onConfirmReverse,
+  onCancelReverse,
+}: {
+  rows: LedgerHistoryRow[];
+  staffList: HubStaffEntry[];
+  reverseId: string | null;
+  reverseReason: string;
+  busy: boolean;
+  onStartReverse: (entryId: string) => void;
+  onReasonChange: (reason: string) => void;
+  onConfirmReverse: (entry: HrAccrualLedgerEntry) => void;
+  onCancelReverse: () => void;
+}) {
+  if (rows.length === 0) return <p className="hub-sub">No ledger entries yet.</p>;
+  const actorName = (id: string | null | undefined) => (id ? staffName(staffList, id) : "System");
+  return (
+    <ul className="hub-list" aria-label="Ledger history">
+      {rows.map((row) => {
+        const e = row.entry;
+        const signed = `${row.net > 0 ? "+" : ""}${row.net}h`;
+        return (
+          <li className="hub-list-item" key={e.id}>
+            <div className="hub-item-main">
+              <span className="hub-item-title">
+                {LEAVE_TYPE_LABELS[e.leaveType]} · {signed}
+                {row.reverses ? " · Reversal" : ""}
+                {row.reversedBy ? " · Reversed" : ""}
+              </span>
+              <span className="hub-item-sub">
+                {fmtDate(e.periodStart)} · posted {fmtDateTime(e.createdAt)} by {actorName(e.createdBy)}
+                {e.note ? ` · ${e.note}` : ""}
+              </span>
+              {row.reverses && (
+                <span className="hub-item-sub">
+                  Reverses the entry posted {fmtDateTime(row.reverses.createdAt)}
+                  {row.reverses.note ? ` (${row.reverses.note})` : ""}
+                </span>
+              )}
+              {row.reversedBy && (
+                <span className="hub-item-sub">
+                  Reversed {fmtDateTime(row.reversedBy.createdAt)} by{" "}
+                  {actorName(row.reversedBy.createdBy)}
+                  {row.reversedBy.note ? ` · ${row.reversedBy.note}` : ""}
+                </span>
+              )}
+              <span className="hub-item-sub">Balance after: {row.runningBalance}h</span>
+              {reverseId === e.id && (
+                <div className="hub-inline-form" style={{ marginTop: 8 }}>
+                  <label>
+                    Why is this entry being reversed? (required)
+                    <input
+                      value={reverseReason}
+                      onChange={(ev) => onReasonChange(ev.target.value)}
+                      placeholder="e.g. Test adjustment posted by mistake"
+                    />
+                  </label>
+                  <div className="hub-form-actions">
+                    <button
+                      className="hub-btn primary"
+                      disabled={busy}
+                      onClick={() => onConfirmReverse(e)}
+                    >
+                      Post reversal
+                    </button>
+                    <button className="hub-btn" onClick={onCancelReverse}>
+                      Keep entry
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+            {!row.reverses && !row.reversedBy && reverseId !== e.id && (
+              <button className="hub-btn" onClick={() => onStartReverse(e.id)}>
+                Reverse
+              </button>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function TimeOffTab({
   session,
   store,
@@ -2424,6 +2609,14 @@ function TimeOffTab({
   const [adjType, setAdjType] = useState<LeaveType>("pto");
   const [adjHours, setAdjHours] = useState("");
   const [adjReason, setAdjReason] = useState("");
+  // H-04: one key per filled-in adjustment form — a retried or repeated
+  // submission reuses it and is refused as a duplicate; a fresh key is
+  // minted only after a successful post.
+  const [adjSubmissionKey, setAdjSubmissionKey] = useState(newSubmissionKey);
+  // The chosen employee's ledger (history + reversals).
+  const [adjLedger, setAdjLedger] = useState<HrAccrualLedgerEntry[]>([]);
+  const [reverseId, setReverseId] = useState<string | null>(null);
+  const [reverseReason, setReverseReason] = useState("");
 
   const canSeeTeam = canApprove || canViewTeam;
   const today = centralTodayIso();
@@ -2451,6 +2644,23 @@ function TimeOffTab({
   };
 
   useEffect(load, [store, session.userId, canSeeTeam]);
+
+  const loadAdjLedger = (staffId: string) => {
+    if (!canAdjust || !staffId) {
+      setAdjLedger([]);
+      return;
+    }
+    store
+      .listLedgerEntries(staffId)
+      .then(setAdjLedger)
+      .catch(() => setAdjLedger([]));
+  };
+
+  useEffect(() => {
+    setReverseId(null);
+    setReverseReason("");
+    loadAdjLedger(adjStaffId);
+  }, [store, adjStaffId, canAdjust]);
 
   /* ------------------------------ form math ------------------------------ */
   const datesValid = startsOn !== "" && endsOn !== "" && endsOn >= startsOn;
@@ -2682,19 +2892,49 @@ function TimeOffTab({
         leaveType: adjType,
         adjustment: hours,
         note: adjReason.trim(),
+        submissionKey: adjSubmissionKey,
       });
       setNotice(
         `Adjustment posted: ${hours > 0 ? "+" : ""}${hours}h of ${LEAVE_TYPE_LABELS[adjType]} for ${staffName(staffList, adjStaffId)}.`,
       );
       setAdjHours("");
       setAdjReason("");
+      setAdjSubmissionKey(newSubmissionKey());
       load();
+      loadAdjLedger(adjStaffId);
     } catch (err) {
       setError(errMessage(err, "Could not post the adjustment."));
     } finally {
       setBusy(false);
     }
   };
+
+  const reverseEntry = async (entry: HrAccrualLedgerEntry) => {
+    if (!reverseReason.trim()) {
+      setError("Say why this entry is being reversed — the reason is recorded on the ledger.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await store.reverseLedgerEntry(entry.id, reverseReason.trim());
+      setNotice(
+        `Entry reversed for ${staffName(staffList, entry.staffId)}. The original stays in the history, linked to its reversal.`,
+      );
+      setReverseId(null);
+      setReverseReason("");
+      load();
+      loadAdjLedger(entry.staffId);
+      onChanged();
+    } catch (err) {
+      setError(errMessage(err, "Could not reverse the entry."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const adjHistory = ledgerHistory(adjLedger).slice().reverse();
 
   /* ------------------------------ who's out ------------------------------ */
   const horizon = addDaysIso(centralTodayIso(), 30);
@@ -2992,6 +3232,34 @@ function TimeOffTab({
               <Check size={16} /> Post adjustment
             </button>
           </div>
+          {adjStaffId && (
+            <>
+              <h4 style={{ marginTop: 16 }}>
+                Ledger history — {staffName(staffList, adjStaffId)}
+              </h4>
+              <p className="hub-sub">
+                Entries are never edited or deleted. To correct a mistake, reverse the entry —
+                the reversal is linked to it and the balance is recomputed from every entry.
+              </p>
+              <LeaveLedgerHistory
+                rows={adjHistory}
+                staffList={staffList}
+                reverseId={reverseId}
+                reverseReason={reverseReason}
+                busy={busy}
+                onStartReverse={(id) => {
+                  setReverseId(id);
+                  setReverseReason("");
+                }}
+                onReasonChange={setReverseReason}
+                onConfirmReverse={reverseEntry}
+                onCancelReverse={() => {
+                  setReverseId(null);
+                  setReverseReason("");
+                }}
+              />
+            </>
+          )}
         </div>
       )}
 
@@ -3746,11 +4014,22 @@ function TimecardsTab({
   const [windowPunches, setWindowPunches] = useState<HrPunch[]>([]);
   const [shifts, setShifts] = useState<HrShift[]>([]);
   const [approval, setApproval] = useState<HrTimecardApproval | null>(null);
+  const [timecardEvents, setTimecardEvents] = useState<HrTimecardEvent[]>([]);
   const [corrections, setCorrections] = useState<HrPunchCorrection[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState("");
+  // T108: the decision note draft belongs to ONE timecard (pay period +
+  // person). It used to be a single component-wide value: whatever was typed
+  // for one person rode along to the next person or period picked, and into
+  // punch-correction decisions. Keyed by card, a draft can never be read
+  // for — or saved onto — any other timecard.
+  const cardKey = `${periodId}:${staffId}`;
+  const [noteDraft, setNoteDraft] = useState<{ key: string; text: string }>({ key: "", text: "" });
+  const note = noteDraft.key === cardKey ? noteDraft.text : "";
+  const setNote = (text: string) => setNoteDraft({ key: cardKey, text });
+  // Bumped after a manager adds or edits a punch, to reload the card.
+  const [reloadKey, setReloadKey] = useState(0);
   const overtimeRules = useOvertimeRules(store);
   const { weekStartsOn } = useOvertimeLines(session);
 
@@ -3762,7 +4041,6 @@ function TimecardsTab({
         if (p.length && !periodId) setPeriodId(p[0].id);
       })
       .catch(() => setPeriods([]));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store]);
 
   // Wave 7T-3 (batch 187): default to the viewer's OWN timecard, never
@@ -3772,7 +4050,6 @@ function TimecardsTab({
     if (!staffList.length) return;
     if (staffId && staffList.some((s) => s.userId === staffId)) return;
     setStaffId(defaultTimecardStaffId(session, staffList));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [staffList]);
 
   const period = periods.find((p) => p.id === periodId);
@@ -3788,13 +4065,16 @@ function TimecardsTab({
       store.listShifts(`${period.startsOn}T00:00:00`, `${period.endsOn}T23:59:59`),
       store.getTimecardApproval(period.id, staffId),
       store.listPunchCorrections({ staffId }),
+      // History is additive: a missing history never blocks the card.
+      store.listTimecardEvents(period.id, staffId).catch(() => [] as HrTimecardEvent[]),
     ])
-      .then(([p, sh, a, c]) => {
+      .then(([p, sh, a, c, ev]) => {
         if (cancelled) return;
         setWindowPunches(p);
         setShifts(sh);
         setApproval(a);
         setCorrections(c);
+        setTimecardEvents(ev);
         setLoading(false);
       })
       .catch((err) => {
@@ -3805,7 +4085,7 @@ function TimecardsTab({
     return () => {
       cancelled = true;
     };
-  }, [store, period, staffId, weekStartsOn]);
+  }, [store, period, staffId, weekStartsOn, reloadKey]);
 
   const punches = useMemo(
     () => (period ? punchesInPayPeriod(windowPunches, period, { weekStartsOn }) : []),
@@ -3823,7 +4103,18 @@ function TimecardsTab({
   const pendingCorrections = corrections.filter((c) => c.status === "pending");
   const isOwn = staffId === session.userId;
   const exported = period?.status === "exported";
-  const returnsApproved = approval?.status === "approved";
+  const isApproved = approval?.status === "approved";
+  const decisionActions = timecardDecisionActions(approval);
+  // T136: the approved figures are the frozen record, never the live punches.
+  const approvedSummary = useMemo(
+    () =>
+      period
+        ? approvedTimecardSummary(approval, period, timecardOptions(overtimeRules, weekStartsOn))
+        : null,
+    [approval, period, overtimeRules, weekStartsOn],
+  );
+  const cardState = timecardState(approval);
+  const resubmitted = cardState === "resubmitted";
 
   // Scheduled vs actual hours per day, with variance flags at ±15 minutes.
   const variance = useMemo(
@@ -3842,7 +4133,9 @@ function TimecardsTab({
     setBusy(true);
     setError("");
     try {
-      const updated = await store.decidePunchCorrection(id, approve, note);
+      // T108: a correction decision is its own record — it never borrows
+      // the timecard's decision note.
+      const updated = await store.decidePunchCorrection(id, approve);
       setCorrections((prev) => prev.map((c) => (c.id === id ? updated : c)));
       onChanged();
     } catch (err) {
@@ -3857,9 +4150,15 @@ function TimecardsTab({
     setBusy(true);
     setError("");
     try {
-      const updated = await store.decideTimecard(period.id, staffId, status, note);
+      // What the reviewer saw: the server refuses the approval if the
+      // punches changed underneath it.
+      const review = timecardReview(timecardReviewPunches(windowPunches, period, { weekStartsOn }), summary);
+      const updated = await store.decideTimecard(period.id, staffId, status, note, review);
       setApproval(updated);
-      setNote("");
+      setNoteDraft({ key: "", text: "" });
+      setTimecardEvents(
+        await store.listTimecardEvents(period.id, staffId).catch(() => timecardEvents),
+      );
       onChanged();
     } catch (err) {
       setError(errMessage(err, "Could not decide the timecard."));
@@ -3901,12 +4200,19 @@ function TimecardsTab({
       ) : (
         <>
           <div className="hub-row" style={{ marginBottom: 12 }}>
-            <div>
-              <strong>{staffName(staffList, staffId)}</strong> · {fmtHours(summary.totalMinutes)} total ·{" "}
-              {fmtHours(summary.regularMinutes)} regular · {fmtHours(summary.overtimeMinutes)} OT
-            </div>
+            {approvedSummary ? (
+              <div>
+                <strong>{staffName(staffList, staffId)}</strong> · {fmtHours(approvedSummary.totalMinutes)} approved ·{" "}
+                {fmtHours(approvedSummary.regularMinutes)} regular · {fmtHours(approvedSummary.overtimeMinutes)} OT
+              </div>
+            ) : (
+              <div>
+                <strong>{staffName(staffList, staffId)}</strong> · {fmtHours(summary.totalMinutes)} total ·{" "}
+                {fmtHours(summary.regularMinutes)} regular · {fmtHours(summary.overtimeMinutes)} OT
+              </div>
+            )}
             {approval ? (
-              <span className={statusClass(approval.status)}>{approval.status.replace("_", " ")}</span>
+              <span className={statusClass(cardState)}>{TIMECARD_STATE_LABEL[cardState]}</span>
             ) : (
               <span className={statusClass("pending")}>Not submitted</span>
             )}
@@ -3959,6 +4265,31 @@ function TimecardsTab({
               </div>
             </>
           )}
+          {staffId && isApproved && !isOwn && period.status === "open" && (
+            <p className="hub-sub">
+              This timecard is approved. Adding or changing a punch here opens an amendment: the
+              approved hours stay as approved until the timecard is re-submitted and re-approved.
+            </p>
+          )}
+          {staffId && (
+            <ManagerPunchPanel
+              store={store}
+              staffId={staffId}
+              staffLabel={staffName(staffList, staffId)}
+              punches={punches}
+              readOnlyReason={
+                isOwn
+                  ? "Someone else must change your own time."
+                  : period.status !== "open"
+                    ? "This pay period is closed. Reopen it under Payroll to change punches."
+                    : null
+              }
+              onSaved={() => {
+                setReloadKey((k) => k + 1);
+                onChanged();
+              }}
+            />
+          )}
           {pendingCorrections.length > 0 && (
             <>
               <h3>Pending punch corrections ({pendingCorrections.length})</h3>
@@ -3994,33 +4325,59 @@ function TimecardsTab({
               <p className="hub-sub">
                 This pay period was already sent to payroll. Reopen it under Payroll first.
               </p>
+            ) : cardState === "changed" ? (
+              <p className="hub-sub">
+                This timecard changed since it was approved. It can be approved again once{" "}
+                {staffName(staffList, staffId)} re-submits it.
+              </p>
+            ) : isApproved && !resubmitted ? (
+              <p className="hub-sub">This timecard is approved. Approved timecards are not decided again.</p>
             ) : (
               <>
+                {resubmitted && (
+                  <p className="hub-sub">
+                    Re-submitted with changes since approval. Re-approving records the hours shown
+                    above; returning the changes keeps the approved hours as they were.
+                  </p>
+                )}
                 <div className="hub-form">
                   <label className="hub-form-wide">
-                    Note for {staffName(staffList, staffId)}{" "}
-                    {returnsApproved ? "(needed to return an approved timecard)" : "(optional)"}
-                    <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Thanks — approved" />
+                    Note for {staffName(staffList, staffId)} ({resubmitted ? "required to return the changes" : "optional"})
+                    <input
+                      value={note}
+                      onChange={(e) => setNote(e.target.value)}
+                      aria-describedby="timecard-note-help"
+                    />
                   </label>
+                  <p className="hub-sub" id="timecard-note-help">
+                    Saved on this timecard only, with your name and the time.
+                  </p>
                 </div>
                 <div className="hub-form-actions">
-                  <button className="hub-btn primary" disabled={busy} onClick={() => decideTimecard("approved")}>
-                    <Check size={16} /> Approve timecard
-                  </button>
-                  <button
-                    className="hub-btn danger"
-                    disabled={busy || (returnsApproved && (!note.trim() || period.status === "locked"))}
-                    onClick={() => decideTimecard("changes_requested")}
-                  >
-                    Request changes
-                  </button>
+                  {decisionActions.canApprove && (
+                    <button className="hub-btn primary" disabled={busy} onClick={() => decideTimecard("approved")}>
+                      <Check size={16} /> {resubmitted ? "Re-approve with changes" : "Approve timecard"}
+                    </button>
+                  )}
+                  {decisionActions.canRequestChanges && (
+                    <button
+                      className="hub-btn danger"
+                      disabled={busy}
+                      onClick={() => decideTimecard("changes_requested")}
+                    >
+                      {resubmitted ? "Return changes" : "Request changes"}
+                    </button>
+                  )}
                 </div>
-                {returnsApproved && period.status === "locked" && (
-                  <p className="hub-sub">This pay period is locked. Reopen it under Payroll to return this timecard.</p>
-                )}
               </>
             )}
-            {approval?.note && <p className="hub-sub">Last note: {approval.note}</p>}
+            <TimecardDecisionRecord
+              approval={approval}
+              events={timecardEvents}
+              nameOf={(id) => reviewerName(staffList, id)}
+              approvedSummary={approvedSummary}
+              currentSummary={amendmentNotice(approval) ? summary : null}
+            />
           </div>
         </>
       )}
@@ -4384,11 +4741,13 @@ function PayrollTab({
             store.listPunches(s.userId, punchWindow.from, punchWindow.to),
             store.getTimecardApproval(period.id, s.userId),
           ]);
-          const summary = summarizePayPeriod(
-            punches,
-            period,
-            timecardOptions(overtimeRules, weekStartsOn),
-          );
+          // T136: an approved timecard exports the hours its approval
+          // covers — never a punch recorded after it (that is an amendment
+          // until it is re-approved).
+          const options = timecardOptions(overtimeRules, weekStartsOn);
+          const summary =
+            approvedTimecardSummary(approval, period, options) ??
+            summarizePayPeriod(punches, period, options);
           const leave = paidLeaveHours(timeOff, s.userId, period);
           return {
             employeeId: s.userId,
@@ -4508,6 +4867,12 @@ function PayrollTab({
                   </button>
                 </div>
               )}
+              <PayPeriodTimecards
+                store={store}
+                period={p}
+                staffList={staffList}
+                options={timecardOptions(overtimeRules, weekStartsOn)}
+              />
             </li>
           ))}
         </ul>
@@ -4515,6 +4880,100 @@ function PayrollTab({
       {canManagePaySettings && <PaySettingsSection store={store} />}
       {canManagePaySettings && <PunchRulesConfig store={store} />}
     </section>
+  );
+}
+
+/**
+ * T109: who approved each timecard in a pay period, and when. Loaded only
+ * when opened, from the stored approval rows (the record of truth the
+ * export reads). #437 remainder: each row also shows its hours and
+ * its decision note beside the approver line and badge. T136: an approved
+ * row's hours are the frozen approved hours; a timecard changed since
+ * approval says so and shows the hours now, not yet approved.
+ */
+export function PayPeriodTimecards({
+  store,
+  period,
+  staffList,
+  options = {},
+}: {
+  store: HrStore;
+  period: HrPayPeriod;
+  staffList: HubStaffEntry[];
+  options?: PayPeriodOptions;
+}) {
+  const [rows, setRows] = useState<HrTimecardApproval[] | null>(null);
+  const [liveMinutes, setLiveMinutes] = useState<Record<string, TimecardSummary>>({});
+  const [error, setError] = useState("");
+  const load = () => {
+    store
+      .listTimecardApprovals(period.id)
+      .then(async (approvals) => {
+        setRows(approvals);
+        // Live hours for timecards not (or no longer only) as approved.
+        const window = payPeriodPunchWindow(period, options);
+        const live = await Promise.all(
+          approvals
+            .filter((a) => a.status !== "approved" || a.amendmentStatus || a.approvedMinutes == null)
+            .map(async (a) => {
+              const punches = await store.listPunches(a.staffId, window.from, window.to).catch(() => null);
+              return punches ? ([a.id, summarizePayPeriod(punches, period, options)] as const) : null;
+            }),
+        );
+        setLiveMinutes(Object.fromEntries(live.filter((x) => x !== null)));
+      })
+      .catch((err) => setError(errMessage(err, "Could not load this period's timecards.")));
+  };
+  const onToggle = (open: boolean) => {
+    if (!open || rows) return;
+    load();
+  };
+  const nameOf = (id: string | null) => reviewerName(staffList, id);
+  return (
+    <details onToggle={(e) => onToggle((e.currentTarget as HTMLDetailsElement).open)}>
+      <summary>Timecards in this period</summary>
+      {error && <div className="hub-error" role="alert">{error}</div>}
+      {!rows && !error ? (
+        <p className="hub-sub">Loading timecards…</p>
+      ) : rows && rows.length === 0 ? (
+        <p className="hub-sub">No timecards submitted or decided yet.</p>
+      ) : (
+        <ul className="hub-list">
+          {(rows ?? [])
+            .slice()
+            .sort((a, b) => nameOf(a.staffId).localeCompare(nameOf(b.staffId)))
+            .map((a) => {
+              const state = timecardState(a);
+              const approved = approvedTimecardSummary(a, period, options);
+              const live = liveMinutes[a.id];
+              const byline = decisionByline(a, nameOf);
+              return (
+                <li className="hub-list-item" key={a.id} data-testid="payroll-timecard-row">
+                  <div className="hub-item-main">
+                    <span className="hub-item-title">{staffName(staffList, a.staffId)}</span>
+                    <span className="hub-item-sub">
+                      {approved
+                        ? approvedHoursLine(approved)
+                        : live
+                          ? `${fmtHours(live.totalMinutes)} recorded (${fmtHours(live.regularMinutes)} regular · ${fmtHours(live.overtimeMinutes)} OT)`
+                          : "Hours loading…"}
+                    </span>
+                    <span className="hub-item-sub">{byline ?? "Not decided yet"}</span>
+                    {a.note && byline && <span className="hub-item-sub">Note: {a.note}</span>}
+                    {a.amendmentStatus && (
+                      <span className="hub-item-sub">
+                        {amendmentNotice(a)}
+                        {live ? ` Hours now: ${fmtHours(live.totalMinutes)}.` : ""}
+                      </span>
+                    )}
+                  </div>
+                  <span className={statusClass(state)}>{TIMECARD_STATE_LABEL[state]}</span>
+                </li>
+              );
+            })}
+        </ul>
+      )}
+    </details>
   );
 }
 
@@ -5020,7 +5479,6 @@ export default function EmployeeHubPage({
   useEffect(() => {
     if (focusTab) onFocusHandled?.();
     // Mount-only: the focus intent is consumed once, on arrival.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const staffList: HubStaffEntry[] = useMemo(
     () =>

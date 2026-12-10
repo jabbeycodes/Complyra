@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { Printer, Plus } from "lucide-react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { Badge, Empty, formatDate } from "../../components";
@@ -11,6 +11,10 @@ import {
   GER_SEVERITIES,
   canEditGerReportBody,
   deriveGerResolutionDisplay,
+  formatGerDue,
+  gerDeadlines,
+  gerOverdueText,
+  GER_DEADLINE_STATE,
   type GerReport,
   type GerReportDraft,
   type GerSeverity,
@@ -306,6 +310,7 @@ export default function GerTab({
                         <span className="muted">
                           {" "}
                           · Follow-up: {RESOLUTION_LABELS[display]}
+                          {gerOverdueText(report)}
                         </span>
                       </button>
                       <Badge status={`Severity: ${report.severity}`} />
@@ -582,6 +587,14 @@ export default function GerTab({
               {selected.status}
               {selected.reviewNote ? ` — ${selected.reviewNote}` : ""}
             </dd>
+            {gerDeadlines(selected).map((deadline) => (
+              <Fragment key={deadline.kind}>
+                <dt>{deadline.label} due</dt>
+                <dd>
+                  {formatGerDue(deadline.dueAt)} · {GER_DEADLINE_STATE[deadline.state]}
+                </dd>
+              </Fragment>
+            ))}
           </dl>
 
           {canEditGerReportBody(selected, session) && canCreate && (

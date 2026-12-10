@@ -19,6 +19,15 @@ import {
   applyCarryover,
   buildPayrollCsvExport,
   currentLeaveBalance,
+  buildLedgerReversal,
+  ledgerDuplicateError,
+  ledgerHistory,
+  validateLedgerReversal,
+  LEDGER_ALREADY_REVERSED_ERROR,
+  LEDGER_DUPLICATE_ERROR,
+  LEDGER_ENTRY_NOT_FOUND_ERROR,
+  LEDGER_REVERSAL_OF_REVERSAL_ERROR,
+  LEDGER_REVERSAL_REASON_ERROR,
   dailyTotals,
   detectExceptions,
   pairPunches,
@@ -1248,20 +1257,153 @@ test("PHASE2: applyCarryover caps and reports the forfeit", () => {
 // Ledger balance
 // ---------------------------------------------------------------------------
 
-test("PHASE2: currentLeaveBalance takes the latest entry by period then createdAt", () => {
+test("H-04: currentLeaveBalance sums the full entry chain, in any order", () => {
   const entries = [
-    ledgerEntry({ periodStart: "2026-09-01", balance: 40, createdAt: "2026-09-02T00:00:00" }),
-    ledgerEntry({ periodStart: "2026-08-01", balance: 99, createdAt: "2026-08-02T00:00:00" }),
+    ledgerEntry({ periodStart: "2026-09-01", accrued: 40, balance: 40, createdAt: "2026-09-02T00:00:00" }),
+    // An entry booked to an EARLIER period but posted later still counts.
+    ledgerEntry({ periodStart: "2026-08-01", adjustment: 2, balance: 99, createdAt: "2026-09-05T00:00:00" }),
     ledgerEntry({
       periodStart: "2026-09-01",
+      used: 4,
       balance: 36,
       createdAt: "2026-09-03T00:00:00",
       note: "time-off t1",
     }),
   ];
-  assert.equal(currentLeaveBalance(entries, "pto"), 36);
+  // 40 − 4 + 2: the stored running balance is informational only.
+  assert.equal(currentLeaveBalance(entries, "pto"), 38);
   assert.equal(currentLeaveBalance(entries, "sick"), 0);
   assert.equal(currentLeaveBalance([], "pto"), 0);
+  // Fractional hours do not leak binary noise.
+  assert.equal(
+    currentLeaveBalance(
+      [ledgerEntry({ accrued: 0.1 }), ledgerEntry({ accrued: 0.2 })],
+      "pto",
+    ),
+    0.3,
+  );
+});
+
+test("H-04: post an entry, reverse it — the balance returns to the pre-entry value", () => {
+  const opening = ledgerEntry({ id: "le-open", accrued: 80, createdAt: "2026-09-01T08:00:00" });
+  const before = currentLeaveBalance([opening], "pto");
+  const mistake = ledgerEntry({
+    id: "le-mistake",
+    adjustment: 1,
+    note: "test adjustment",
+    createdAt: "2026-09-02T08:00:00",
+  });
+  assert.equal(currentLeaveBalance([opening, mistake], "pto"), 81);
+
+  assert.deepEqual(validateLedgerReversal([opening, mistake], mistake, "Posted by mistake"), []);
+  const input = buildLedgerReversal(mistake, "  Posted by mistake ");
+  assert.equal(input.reversesEntryId, "le-mistake");
+  assert.equal(input.adjustment, -1);
+  assert.equal(input.accrued, 0);
+  assert.equal(input.used, 0);
+  assert.equal(input.note, "Posted by mistake");
+  assert.equal(input.periodStart, mistake.periodStart);
+  assert.equal(input.submissionKey, "reversal:le-mistake");
+
+  const reversal = ledgerEntry({
+    id: "le-rev",
+    ...input,
+    createdBy: "hr-user",
+    createdAt: "2026-09-03T08:00:00",
+  });
+  const chain = [opening, mistake, reversal];
+  assert.equal(currentLeaveBalance(chain, "pto"), before);
+
+  // A used-hours original reverses to the opposite sign too.
+  const debit = ledgerEntry({ id: "le-debit", used: 8 });
+  assert.equal(buildLedgerReversal(debit, "wrong request").adjustment, 8);
+});
+
+test("H-04: the original stays in history, linked both ways to its reversal", () => {
+  const opening = ledgerEntry({ id: "le-open", accrued: 80, createdAt: "2026-09-01T08:00:00" });
+  const mistake = ledgerEntry({ id: "le-mistake", adjustment: 1, createdAt: "2026-09-02T08:00:00" });
+  const reversal = ledgerEntry({
+    id: "le-rev",
+    ...buildLedgerReversal(mistake, "Posted by mistake"),
+    createdAt: "2026-09-03T08:00:00",
+  });
+  const rows = ledgerHistory([reversal, opening, mistake], "pto");
+  assert.deepEqual(
+    rows.map((r) => r.entry.id),
+    ["le-open", "le-mistake", "le-rev"],
+  );
+  assert.deepEqual(
+    rows.map((r) => r.runningBalance),
+    [80, 81, 80],
+  );
+  assert.equal(rows[1].reversedBy?.id, "le-rev");
+  assert.equal(rows[1].reverses, null);
+  assert.equal(rows[2].reverses?.id, "le-mistake");
+  assert.equal(rows[2].reversedBy, null);
+  assert.equal(rows[0].reversedBy, null);
+});
+
+test("H-04: a second reversal of the same entry is rejected; so is reversing a reversal", () => {
+  const mistake = ledgerEntry({ id: "le-mistake", adjustment: 1 });
+  const reversal = ledgerEntry({
+    id: "le-rev",
+    ...buildLedgerReversal(mistake, "Posted by mistake"),
+  });
+  const chain = [mistake, reversal];
+  assert.deepEqual(validateLedgerReversal(chain, mistake, "again"), [
+    LEDGER_ALREADY_REVERSED_ERROR,
+  ]);
+  assert.equal(
+    ledgerDuplicateError(chain, buildLedgerReversal(mistake, "again")),
+    LEDGER_ALREADY_REVERSED_ERROR,
+  );
+  assert.deepEqual(validateLedgerReversal(chain, reversal, "undo the undo"), [
+    LEDGER_REVERSAL_OF_REVERSAL_ERROR,
+  ]);
+  assert.deepEqual(validateLedgerReversal([mistake], mistake, "   "), [
+    LEDGER_REVERSAL_REASON_ERROR,
+  ]);
+  assert.deepEqual(validateLedgerReversal([mistake], undefined, "why"), [
+    LEDGER_ENTRY_NOT_FOUND_ERROR,
+  ]);
+});
+
+test("H-04: a correction is not a duplicate; a repeated submission still is", () => {
+  const first = ledgerEntry({
+    id: "le-1",
+    adjustment: 1,
+    periodStart: "2026-09-01",
+    submissionKey: "adjustment:form-1",
+  });
+  // The old one-entry-per-period rule is gone: a second entry in the same
+  // period with its own submission is fine…
+  assert.equal(
+    ledgerDuplicateError([first], {
+      staffId: first.staffId,
+      leaveType: "pto",
+      periodStart: "2026-09-01",
+      adjustment: -1,
+      submissionKey: "adjustment:form-2",
+    }),
+    null,
+  );
+  // …and so is the reversal of the entry, which references its original.
+  assert.equal(ledgerDuplicateError([first], buildLedgerReversal(first, "fix")), null);
+  // The same submission posted twice is refused.
+  assert.equal(
+    ledgerDuplicateError([first], {
+      staffId: first.staffId,
+      leaveType: "pto",
+      adjustment: 1,
+      submissionKey: "adjustment:form-1",
+    }),
+    LEDGER_DUPLICATE_ERROR,
+  );
+  // Entries without a key (legacy callers) are never treated as duplicates.
+  assert.equal(
+    ledgerDuplicateError([first], { staffId: first.staffId, leaveType: "pto", adjustment: 1 }),
+    null,
+  );
 });
 
 // Time-off hours + balance validation

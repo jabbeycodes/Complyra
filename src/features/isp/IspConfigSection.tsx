@@ -24,12 +24,17 @@ import { currentPlanYear, type IspChartData } from "./useIspData";
  */
 
 interface TaskDraft {
+  /** T151: an existing task keeps its id so the save edits it in place. */
+  id?: string;
   title: string;
   instructions: string;
 }
 
 function statusLabel(status: IspProgramView["status"]): string {
-  return status === "draft" ? "Draft" : status === "approved" ? "Approved" : "Superseded";
+  if (status === "draft") return "Draft";
+  if (status === "approved") return "Approved";
+  if (status === "discarded") return "Discarded";
+  return "Superseded";
 }
 
 function ProgramForm({
@@ -215,7 +220,7 @@ function TaskEditor({
   onSave: (tasks: TaskDraft[]) => Promise<boolean>;
 }) {
   const [drafts, setDrafts] = useState<TaskDraft[]>(() =>
-    program.tasks.map((task) => ({ title: task.title, instructions: task.instructions })),
+    program.tasks.map((task) => ({ id: task.id, title: task.title, instructions: task.instructions })),
   );
   const [editing, setEditing] = useState(false);
   if (!editing) {

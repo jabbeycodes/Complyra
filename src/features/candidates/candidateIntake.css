@@ -18,7 +18,7 @@
   min-width: 0;
 }
 
-.candidate-intake input:not([type="checkbox"]),
+.candidate-intake input:not([type="checkbox"]):not([type="radio"]),
 .candidate-intake textarea,
 .candidate-intake select {
   width: 100%;
@@ -30,7 +30,7 @@
 
 .candidate-intake button {
   width: fit-content;
-  min-height: 2.75rem;
+  min-height: var(--tap-min);
   margin: 0.25rem;
 }
 
@@ -59,6 +59,328 @@
   display: block;
   max-width: 100%;
   max-height: 160px;
+}
+
+/* HR review document groups: plain headings over each set of documents. */
+.candidate-doc-group > h5 {
+  padding: 0 0.25rem;
+  font-family: var(--font-display);
+  font-weight: var(--display-weight);
+  font-size: var(--text-display-sm);
+  letter-spacing: var(--tracking-display);
+  color: var(--color-ink);
+}
+
+.candidate-upload-hint {
+  color: var(--color-muted);
+}
+
+.candidate-intake input[type="file"] {
+  min-height: var(--tap-min);
+  border: 1px dashed var(--color-rule);
+  border-radius: var(--radius-chip);
+  background: var(--color-sheet-soft);
+}
+
+/* HR review: search, status chips, documents, previews. */
+.candidate-filters {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-sheet);
+}
+
+.candidate-search-field {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-inline: 0.75rem;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  background: var(--color-paper-3);
+}
+
+.candidate-intake .candidate-search-field input {
+  min-height: var(--tap-min);
+  border: 0;
+  background: transparent;
+}
+
+.candidate-chips,
+.candidate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.candidate-intake .candidate-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0;
+  padding: 0 1rem;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  background: var(--color-paper-3);
+  color: var(--color-ink);
+  font: inherit;
+  transition: background-color var(--dur-quick) var(--ease-out);
+}
+
+.candidate-intake .candidate-filter-chip[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+
+.candidate-chip-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.candidate-filter-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  color: var(--color-muted);
+}
+
+.candidate-status,
+.candidate-doc-name,
+.candidate-chip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.candidate-email {
+  color: var(--color-muted);
+}
+
+.candidate-chip {
+  width: fit-content;
+  margin: 0.25rem 0;
+  padding: 0.375rem 0.75rem;
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet-soft);
+  color: var(--color-ink-2);
+}
+
+.candidate-chip.filed {
+  background: var(--color-status-good-bg);
+  color: var(--color-status-good);
+}
+
+.candidate-chip.needs_details {
+  background: var(--color-status-due-bg);
+  color: var(--color-status-due);
+}
+
+.candidate-missing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.candidate-doc-group {
+  display: grid;
+  gap: 0.5rem;
+  padding: 1rem;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-sheet);
+}
+
+.candidate-doc-group > h5 {
+  margin: 0;
+}
+
+.candidate-doc-group ul,
+.candidate-doc-files {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.candidate-doc,
+.candidate-doc-files > li {
+  display: grid;
+  gap: 0.25rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--color-line);
+}
+
+.candidate-doc:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.candidate-doc-name {
+  margin: 0;
+  font-weight: 600;
+}
+
+.candidate-doc-file {
+  font-weight: 400;
+  color: var(--color-muted);
+}
+
+.candidate-doc-type {
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-chip);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--color-ink-2);
+}
+
+.candidate-intake .candidate-action,
+.candidate-preview .candidate-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: var(--tap-min);
+}
+
+.candidate-request {
+  padding: 1rem;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-sheet);
+}
+
+.candidate-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.candidate-preview {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+}
+
+.candidate-preview-name {
+  margin: 0;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.candidate-preview img {
+  max-width: 100%;
+  max-height: 70vh;
+  border-radius: var(--radius-chip);
+  object-fit: contain;
+}
+
+.candidate-preview object {
+  width: 100%;
+  height: 70vh;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-chip);
+}
+
+.candidate-preview-note {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-chip);
+  background: var(--color-sheet-soft);
+  color: var(--color-ink-2);
+}
+
+/* Preview watermark: who is looking at whose document, and when. */
+.candidate-preview-frame {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-chip);
+}
+
+.candidate-preview-frame img {
+  display: block;
+  margin-inline: auto;
+}
+
+.candidate-watermark {
+  position: absolute;
+  inset: -25%;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: space-around;
+  justify-content: space-around;
+  gap: 3rem 2rem;
+  transform: rotate(-24deg);
+  opacity: 0.16;
+  color: var(--color-ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .candidate-intake .candidate-filter-chip {
+    transition: none;
+  }
+}
+
+/* Post-interview candidate records: stage chips, link handover. */
+.candidate-add > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: var(--tap-min);
+  font-family: var(--font-display);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.candidate-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.candidate-stage.link_sent,
+.candidate-stage.packet_in_progress {
+  background: var(--color-accent-wash);
+  color: var(--color-accent-ink);
+}
+
+.candidate-stage.expired,
+.candidate-stage.revoked {
+  background: var(--color-status-due-bg);
+  color: var(--color-status-due);
+}
+
+.candidate-record-meta {
+  margin: 0;
+  color: var(--color-muted);
+}
+
+.candidate-share-link {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  padding: 0.75rem;
+  border-radius: var(--radius-card);
+  background: var(--color-sheet-soft);
 }
 
 /* ------------------------------------------------------------------
@@ -102,6 +424,13 @@
   padding: 28px var(--panel-inline) 26px;
   background: var(--band-bg);
   color: var(--band-ink);
+}
+.applicant-band-agency {
+  margin: -8px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--band-ink);
+  opacity: 0.85;
 }
 .applicant-band h1 {
   font-family: var(--font-display);
@@ -221,7 +550,8 @@
   color: var(--color-ink);
 }
 .applicant-label-text {
-  margin-right: auto;
+  flex: 1 1 0; /* wraps inside the row, so an icon never strands on its own line */
+  min-width: 0;
 }
 .applicant-label-icon {
   color: var(--color-accent);
@@ -247,7 +577,7 @@
   color: var(--color-clay);
 }
 
-.applicant-page input:not([type="checkbox"]),
+.applicant-page input:not([type="checkbox"]):not([type="radio"]),
 .applicant-page textarea {
   width: 100%;
   min-width: 0;
@@ -268,11 +598,11 @@
   min-height: 7.5rem;
   resize: vertical;
 }
-.applicant-page input:not([type="checkbox"]):hover,
+.applicant-page input:not([type="checkbox"]):not([type="radio"]):not(:disabled):hover,
 .applicant-page textarea:hover {
   border-color: var(--color-rule);
 }
-.applicant-page input:not([type="checkbox"]):focus,
+.applicant-page input:not([type="checkbox"]):not([type="radio"]):focus,
 .applicant-page textarea:focus {
   outline: 2px solid transparent; /* keeps a ring in forced-colors mode */
   border-color: var(--color-accent);
@@ -304,6 +634,64 @@
 }
 .applicant-page input[type="file"]:hover::file-selector-button {
   border-color: var(--color-rule);
+}
+
+/* Upload groups inside Documents: a titled sub-panel per set of documents. */
+.applicant-upload-group {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+  margin: 0;
+  padding: 16px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-sheet);
+}
+.applicant-upload-group > legend {
+  float: left; /* lets the legend sit inside the panel padding */
+  width: 100%;
+  margin-bottom: 2px;
+  padding: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-display-sm);
+  font-weight: var(--display-weight);
+  letter-spacing: var(--tracking-display);
+  color: var(--color-ink);
+}
+
+/* Form I-9: the applicant's own choice of documents, then the matching slots. */
+.applicant-i9 {
+  background: var(--color-sheet-soft);
+}
+.applicant-i9 > legend {
+  display: flex;
+  font-family: var(--font-body);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.applicant-choices {
+  display: grid;
+  gap: 10px;
+}
+
+.applicant-hint {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--color-text-quiet);
+}
+
+/* Details the interviewer recorded: shown, not editable. */
+.applicant-locked {
+  gap: 6px;
+}
+.applicant-page .applicant-locked input:disabled {
+  background: var(--color-sheet-soft);
+  border-style: dashed;
+  color: var(--color-ink);
+  opacity: 1;
+  cursor: not-allowed;
 }
 
 /* Consent: the agency text in a quiet panel, then the agreement row. */
@@ -350,6 +738,7 @@
   background: var(--color-accent-wash);
 }
 .applicant-check input {
+  flex: none;
   width: 22px;
   height: 22px;
   margin: 0;
@@ -359,6 +748,9 @@
 .applicant-check input:focus-visible {
   outline: 3px solid var(--color-focus);
   outline-offset: 2px;
+}
+.applicant-check input[type="radio"]:focus-visible {
+  border-radius: 50%;
 }
 
 /* Signature: the shared pad, framed in a bordered panel. */
@@ -480,6 +872,9 @@
   .applicant-notes,
   .applicant-consent-text {
     padding: 16px;
+  }
+  .applicant-upload-group {
+    padding: 14px 12px;
   }
   .applicant-check {
     grid-template-columns: auto 1fr;

@@ -12,6 +12,7 @@ import {
   CERTIFICATE_KINDS,
   certCountdownLabel,
   daysRemaining,
+  renewalFromIssue,
 } from "../../data/certificates";
 import StatusBadge from "../../components/StatusBadge";
 import { certificateStatus } from "../../data/complianceStatus";
@@ -20,6 +21,7 @@ import type {
   StaffCertificate,
 } from "../../data/types";
 import ComplyrerRecordMark from "../../components/ComplyrerRecordMark";
+import { certificatesByStaffCopy } from "./certificatesCopy";
 
 // LIFEPATH-P4 (certificates): HR certificate management page — per-staff
 // certificate lists with the days-remaining countdown, file upload + manual
@@ -176,6 +178,9 @@ export default function CertificateManager() {
   }
 
   const selectedStaff = staff.find((s) => s.id === activeStaffId);
+  // The expiring list reads the agency's furthest certificate reminder
+  // (60 days by default), so the copy names that window, not a fixed one.
+  const expiringWindowDays = furthestReminderDay(operating.certificationReminderDays);
 
   return (
     <div data-tour="certificates">
@@ -185,14 +190,16 @@ export default function CertificateManager() {
       <section className="panel cert-expiring-panel">
         <div className="panel-heading">
           <h2>Expiring soon</h2>
-          <p>Agency-wide — every certificate renewing within 90 days.</p>
+          <p>Agency-wide — every certificate renewing within {expiringWindowDays} days.</p>
         </div>
         {error ? (
           <p role="alert">Certificate alerts unavailable. This is not an all-clear result.</p>
         ) : loading ? (
           <p className="muted">Loading certificates…</p>
         ) : expiring.length === 0 ? (
-          <p className="muted">Nothing expiring within 90 days. No certificate alerts in this list.</p>
+          <p className="muted">
+            Nothing expiring within {expiringWindowDays} days. No certificate alerts in this list.
+          </p>
         ) : (
           <div className="cert-list">
             {expiring.map((cert) => (
@@ -214,7 +221,10 @@ export default function CertificateManager() {
         <div className="panel-heading cert-heading">
           <div>
             <h2>Certificates by staff</h2>
-            <p>Select a team member to view and manage their certificates.</p>
+            {/* BINDER-INTEGRITY item 4: the heading promises only what this
+                seat can do — manage language for certificates.manage
+                holders, view language for every other seat. */}
+            <p>{certificatesByStaffCopy(canManage)}</p>
           </div>
           {canManage && activeStaffId && (
             <button
@@ -295,6 +305,8 @@ export function CertificateForm({
   staffName,
   userId,
   initialFile,
+  initialKind,
+  renewalYears,
   editing,
   onClose,
   onSaved,
@@ -302,12 +314,16 @@ export function CertificateForm({
   staffName: string;
   userId: string;
   initialFile?: File;
+  /** Certificate kind to start on (e.g. filing a candidate's L1MA upload). */
+  initialKind?: string;
+  /** Fixed renewal cycle for this kind; the renewal date follows the issue date. Omit when the printed expiry governs. */
+  renewalYears?: number;
   editing: StaffCertificate | null;
   onClose: () => void;
   onSaved: () => Promise<void>;
 }) {
   const { api } = useData();
-  const [kind, setKind] = useState(editing?.certName ?? "CPR");
+  const [kind, setKind] = useState(editing?.certName ?? initialKind ?? "CPR");
   const [customName, setCustomName] = useState(
     editing && !CERTIFICATE_KINDS.includes(editing.certName as "CPR")
       ? editing.certName
@@ -324,6 +340,15 @@ export function CertificateForm({
   const [busy, setBusy] = useState(false);
 
   const isCustom = !CERTIFICATE_KINDS.includes(kind as "CPR");
+
+  function changeIssuedOn(next: string) {
+    // A fixed cycle fills the renewal date until HR types their own.
+    if (renewalYears && !editing) {
+      const previous = renewalFromIssue(issuedOn, renewalYears);
+      if (!expiresOn || expiresOn === previous) setExpiresOn(renewalFromIssue(next, renewalYears) ?? expiresOn);
+    }
+    setIssuedOn(next);
+  }
   const certName = isCustom ? customName.trim() : kind;
 
   async function submit(e: React.FormEvent) {
@@ -374,6 +399,13 @@ export function CertificateForm({
           Attach a scan of the certificate or enter the details manually —
           either way the renewal countdown starts from the renewal date.
         </p>
+        {!editing && initialKind && (
+          <p className="form-help">
+            {renewalYears
+              ? `${initialKind} renews every ${renewalYears} years, so the renewal date follows the issue date. Check it against the certificate.`
+              : `Enter the expiry date printed on the ${initialKind} certificate.`}
+          </p>
+        )}
         <div className="form-grid">
           <label className="form-label">
             Certificate
@@ -405,7 +437,7 @@ export function CertificateForm({
             <input
               type="date"
               value={issuedOn}
-              onChange={(e) => setIssuedOn(e.target.value)}
+              onChange={(e) => changeIssuedOn(e.target.value)}
               required
             />
           </label>

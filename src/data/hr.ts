@@ -107,6 +107,11 @@ export interface HrPunch {
   /** True when the app auto-closed this punch after the auto-clockout buffer. */
   autoClockout?: boolean | null;
   exceptionFlags?: string[];
+  /** Who recorded the punch (hr_punches.created_by, NOT NULL in the database). */
+  createdBy?: string;
+  /** Who last changed the punch after it was recorded, and when. */
+  editedBy?: string | null;
+  editedAt?: string | null;
 }
 
 export interface HrPunchCorrection {
@@ -141,7 +146,140 @@ export interface HrTimecardApproval {
   decidedBy: string | null;
   decidedAt: string | null;
   note: string | null;
+  /**
+   * T136: what an approval covers, frozen at approval. Paid minutes and
+   * overtime minutes as the approver reviewed them, the exact punches
+   * (verified by the server) and a server snapshot of those punches. A punch
+   * recorded or changed later never alters these; it opens an amendment.
+   * Null on a timecard that is not approved (and approvedMinutes on approvals
+   * made before the freeze existed).
+   */
+  approvedMinutes?: number | null;
+  approvedOvertimeMinutes?: number | null;
+  approvedPunchIds?: string[] | null;
+  approvedPunches?: HrApprovedPunch[] | null;
+  /**
+   * T136: null = exactly as approved. "open" = changed since approval,
+   * waiting for the owner to re-submit; "submitted" = waiting for someone
+   * else to re-approve (or return) the changes.
+   */
+  amendmentStatus?: "open" | "submitted" | null;
+  amendmentOpenedAt?: string | null;
+  amendmentSubmittedAt?: string | null;
+  /** The reviewer's reason when they returned the changes. */
+  amendmentNote?: string | null;
 }
+
+/** One covered punch as it stood when the timecard was approved. */
+export interface HrApprovedPunch {
+  id: string;
+  kind: HrPunch["kind"];
+  punchedAt: string;
+}
+
+/** What a reviewer saw when approving: the punches and the hours. */
+export interface TimecardReview {
+  punchIds: string[];
+  minutes: number;
+  overtimeMinutes: number;
+}
+
+/**
+ * PAYROLL-INTEGRITY (T108/T109): one entry in a timecard's append-only
+ * decision history. Each entry belongs to exactly one timecard (pay period +
+ * person) and carries who acted, when, and the note they wrote — the same
+ * attributed shape as the time-off history (HrTimeOffEvent). Hosted, the
+ * rows are written by a server trigger, never by the browser.
+ */
+export interface HrTimecardEvent {
+  id: string;
+  approvalId: string;
+  payPeriodId: string;
+  staffId: string;
+  actorId: string | null;
+  /**
+   * T136 adds the amendment steps: "amended" (a punch recorded, changed or
+   * removed after approval — `detail` says which), "resubmitted",
+   * "amendment_returned" (with the reviewer's note) and "reapproved".
+   */
+  event:
+    | "submitted"
+    | "approved"
+    | "changes_requested"
+    | "amended"
+    | "resubmitted"
+    | "reapproved"
+    | "amendment_returned";
+  note: string | null;
+  createdAt: string;
+  /** Approved minutes recorded with an approval or re-approval. */
+  minutes?: number | null;
+  /** What changed, for an "amended" entry. */
+  detail?: string | null;
+}
+
+/**
+ * T111: which reviewer decisions a timecard still offers. An APPROVED
+ * timecard is settled: neither "Approve" (which would overwrite the
+ * approver, time and note) nor "Request changes" is offered. Reopening an
+ * approved timecard is a separate, recorded flow — not a reviewer decision.
+ * The stores and the database guard enforce the same rule.
+ */
+export function timecardDecisionActions(
+  approval: Pick<HrTimecardApproval, "status" | "amendmentStatus"> | null,
+): { canApprove: boolean; canRequestChanges: boolean } {
+  // T136: changes made since approval and re-submitted by the owner are
+  // decided like a submission — re-approve them, or return them.
+  if (approval?.status === "approved") {
+    const resubmitted = approval.amendmentStatus === "submitted";
+    return { canApprove: resubmitted, canRequestChanges: resubmitted };
+  }
+  return { canApprove: true, canRequestChanges: true };
+}
+
+export const TIMECARD_ALREADY_APPROVED =
+  "This timecard is already approved. An approved timecard cannot be decided again.";
+export const TIMECARD_CHANGED_SINCE_APPROVAL =
+  "This timecard changed since it was approved. It must be re-submitted before it can be approved again.";
+export const TIMECARD_CHANGED_WHILE_REVIEWING =
+  "This timecard changed while you were reviewing it. Reload it and review the hours again.";
+export const TIMECARD_RETURN_NEEDS_REASON =
+  "Say what needs to change before returning the timecard.";
+
+/**
+ * T136: where a timecard stands, including changes since its approval.
+ * "changed" = a punch was recorded, edited or removed after approval and
+ * the owner has not re-submitted; "resubmitted" = waiting for re-approval.
+ */
+export type TimecardState =
+  | "not_submitted"
+  | "pending"
+  | "submitted"
+  | "changes_requested"
+  | "approved"
+  | "changed"
+  | "resubmitted";
+
+export function timecardState(
+  approval: Pick<HrTimecardApproval, "status" | "amendmentStatus"> | null,
+): TimecardState {
+  if (!approval) return "not_submitted";
+  if (approval.status === "approved") {
+    if (approval.amendmentStatus === "open") return "changed";
+    if (approval.amendmentStatus === "submitted") return "resubmitted";
+  }
+  return approval.status;
+}
+
+export const TIMECARD_STATE_LABEL: Record<TimecardState, string> = {
+  not_submitted: "Not submitted",
+  pending: "pending",
+  submitted: "submitted",
+  changes_requested: "changes requested",
+  approved: "approved",
+  changed: "Changed since approval",
+  resubmitted: "Re-submitted since approval",
+};
 
 export interface HrDocument {
   id: string;
@@ -347,6 +485,51 @@ export function dateKeyOf(iso: string, timeZone?: string): string {
     month: "2-digit",
     day: "2-digit",
   }).format(new Date(iso));
+}
+
+/** Furthest a punch may sit past the last pay period and still roll it. */
+export const PAY_PERIOD_ROLL_MAX_DAYS = 366;
+
+function stampPlusDays(stamp: string, days: number): string {
+  const d = new Date(`${stamp}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+function stampDiffDays(later: string, earlier: string): number {
+  return Math.round(
+    (Date.parse(`${later}T00:00:00Z`) - Date.parse(`${earlier}T00:00:00Z`)) / 86_400_000,
+  );
+}
+
+/**
+ * Pay-period roll-forward (H-C1), the same rule as the database's
+ * private.roll_hr_pay_period_forward. When `day` (a Central "YYYY-MM-DD")
+ * falls after the last period, returns the open periods to add — each the
+ * same length as the last one, back to back — until `day` is covered.
+ * Returns [] when the agency has no periods (payroll not set up), when the
+ * day is already on or before the last period's end (earlier gaps are a
+ * reviewer's call), or when the day is more than a year out (a bad clock).
+ */
+export function rollPayPeriodsForward(
+  periods: ReadonlyArray<Pick<HrPayPeriod, "startsOn" | "endsOn">>,
+  day: string,
+): Array<Pick<HrPayPeriod, "startsOn" | "endsOn" | "status" | "lockedBy" | "lockedAt">> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || periods.length === 0) return [];
+  const last = [...periods].sort((a, b) =>
+    a.endsOn === b.endsOn ? (a.startsOn < b.startsOn ? 1 : -1) : a.endsOn < b.endsOn ? 1 : -1,
+  )[0];
+  if (day <= last.endsOn) return [];
+  if (stampDiffDays(day, last.endsOn) > PAY_PERIOD_ROLL_MAX_DAYS) return [];
+  const length = stampDiffDays(last.endsOn, last.startsOn) + 1;
+  const added: Array<Pick<HrPayPeriod, "startsOn" | "endsOn" | "status" | "lockedBy" | "lockedAt">> = [];
+  let start = stampPlusDays(last.endsOn, 1);
+  while (start <= day) {
+    const endsOn = stampPlusDays(start, length - 1);
+    added.push({ startsOn: start, endsOn, status: "open", lockedBy: null, lockedAt: null });
+    start = stampPlusDays(endsOn, 1);
+  }
+  return added;
 }
 
 /** Parses an ISO date/datetime to epoch ms; NaN when unparseable. */
@@ -1397,17 +1580,47 @@ export interface HrAccrualLedgerEntry {
   accrued: number;
   used: number;
   adjustment: number;
-  /** Running balance AFTER this entry: prev + accrued - used + adjustment. */
+  /**
+   * Running balance stored when the entry was posted. INFORMATIONAL only
+   * (H-04, 2026-12-05): balances are computed from the full entry chain
+   * (currentLeaveBalance sums every entry's movements), so a reversal
+   * posted later corrects the balance everywhere.
+   */
   balance: number;
+  /** The reason / description ("time-off <id>", an adjustment reason, …). */
   note: string | null;
   createdAt: string;
+  /**
+   * H-04: set on a REVERSING entry — the id of the original it undoes.
+   * The ledger is append-only: a mistaken entry is never edited or
+   * deleted; a reversal referencing it is posted instead. Absent/null on
+   * every ordinary entry (and on rows written before reversals existed).
+   */
+  reversesEntryId?: string | null;
+  /** Who posted the entry (null on system rows and legacy rows). */
+  createdBy?: string | null;
+  /**
+   * Duplicate-submission key, unique per agency when present: one form
+   * submission, one time-off debit/restore, one carryover, one reversal
+   * per original. A retried or double-clicked submission reuses its key
+   * and is rejected; a correction is a NEW submission (a reversal keyed on
+   * its original), so it is never mistaken for a duplicate.
+   */
+  submissionKey?: string | null;
 }
 
 export type LedgerEntryInput = Pick<HrAccrualLedgerEntry, "staffId" | "leaveType"> &
   Partial<
     Pick<
       HrAccrualLedgerEntry,
-      "payPeriodId" | "periodStart" | "accrued" | "used" | "adjustment" | "note"
+      | "payPeriodId"
+      | "periodStart"
+      | "accrued"
+      | "used"
+      | "adjustment"
+      | "note"
+      | "reversesEntryId"
+      | "submissionKey"
     >
   >;
 
@@ -1584,31 +1797,158 @@ export function applyCarryover(
   return { carried, forfeited: positive - carried };
 }
 
+/** An entry's movement: accrued − used + adjustment. */
+export function ledgerEntryNet(
+  entry: Pick<HrAccrualLedgerEntry, "accrued" | "used" | "adjustment">,
+): number {
+  return entry.accrued - entry.used + entry.adjustment;
+}
+
 /**
- * Current leave balance = the balance of the latest ledger entry for that
- * leave type (ordered by periodStart, then createdAt); 0 when no entries.
+ * Current leave balance, computed from the FULL entry chain (H-04,
+ * 2026-12-05): the sum of every entry's movement for that leave type —
+ * originals and reversals alike — so a reversed mistake nets to zero
+ * wherever a balance is shown, whatever order entries were posted in.
+ * 0 when no entries. (It used to read the stored running balance of the
+ * latest row, which a correction posted later could never fix.)
  */
 export function currentLeaveBalance(
   entries: HrAccrualLedgerEntry[],
   leaveType: LeaveType,
 ): number {
-  let latest: HrAccrualLedgerEntry | null = null;
+  let total = 0;
   for (const entry of entries) {
     if (entry.leaveType !== leaveType) continue;
-    if (
-      latest === null ||
-      entry.periodStart > latest.periodStart ||
-      (entry.periodStart === latest.periodStart &&
-        // >= : on an exact timestamp tie the later-fed entry wins — both
-        // stores feed the ledger in posting order, so a debit and its
-        // restoring adjustment posted in the same millisecond still
-        // resolve to the adjustment.
-        entry.createdAt >= latest.createdAt)
-    ) {
-      latest = entry;
-    }
+    total += ledgerEntryNet(entry);
   }
-  return latest ? latest.balance : 0;
+  // Round away binary noise from fractional hours (0.1 + 0.2 …).
+  return Math.round(total * 1000) / 1000;
+}
+
+/* -------------------- Ledger history + reversals (H-04) -------------------- */
+
+/** Chain order: period, then posting time. */
+export function compareLedgerEntries(a: HrAccrualLedgerEntry, b: HrAccrualLedgerEntry): number {
+  if (a.periodStart !== b.periodStart) return a.periodStart < b.periodStart ? -1 : 1;
+  if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
+  return 0;
+}
+
+export interface LedgerHistoryRow {
+  entry: HrAccrualLedgerEntry;
+  /** Movement of this entry (accrued − used + adjustment). */
+  net: number;
+  /** Chain balance after this entry, for its leave type. */
+  runningBalance: number;
+  /** The original this entry reverses (reversal rows only). */
+  reverses: HrAccrualLedgerEntry | null;
+  /** The reversal that undid this entry, when one exists. */
+  reversedBy: HrAccrualLedgerEntry | null;
+}
+
+/**
+ * The ledger as history: every entry in chain order with its running
+ * balance, each original linked to its reversal and each reversal to its
+ * original. Nothing is hidden — a reversed entry stays in the history.
+ */
+export function ledgerHistory(
+  entries: HrAccrualLedgerEntry[],
+  leaveType?: LeaveType,
+): LedgerHistoryRow[] {
+  const scoped = entries
+    .filter((e) => !leaveType || e.leaveType === leaveType)
+    .slice()
+    .sort(compareLedgerEntries);
+  const byId = new Map(scoped.map((e) => [e.id, e]));
+  const reversalOf = new Map<string, HrAccrualLedgerEntry>();
+  for (const entry of scoped) {
+    if (entry.reversesEntryId) reversalOf.set(entry.reversesEntryId, entry);
+  }
+  const running = new Map<LeaveType, number>();
+  return scoped.map((entry) => {
+    const net = ledgerEntryNet(entry);
+    const next = Math.round(((running.get(entry.leaveType) ?? 0) + net) * 1000) / 1000;
+    running.set(entry.leaveType, next);
+    return {
+      entry,
+      net,
+      runningBalance: next,
+      reverses: entry.reversesEntryId ? byId.get(entry.reversesEntryId) ?? null : null,
+      reversedBy: reversalOf.get(entry.id) ?? null,
+    };
+  });
+}
+
+export const LEDGER_DUPLICATE_ERROR =
+  "This entry was already posted — the duplicate submission was not added.";
+export const LEDGER_ALREADY_REVERSED_ERROR =
+  "This entry has already been reversed. Each entry can be reversed once.";
+export const LEDGER_REVERSAL_OF_REVERSAL_ERROR =
+  "A reversing entry cannot itself be reversed — post a new entry instead.";
+export const LEDGER_REVERSAL_REASON_ERROR =
+  "Say why this entry is being reversed — the reason is recorded on the ledger.";
+export const LEDGER_ENTRY_NOT_FOUND_ERROR = "That ledger entry was not found.";
+
+/**
+ * Why a reversal of `original` would be refused (empty = allowed):
+ * a reversal must name its original, carry a reason, never reverse a
+ * reversal, and never reverse the same entry twice.
+ */
+export function validateLedgerReversal(
+  entries: HrAccrualLedgerEntry[],
+  original: HrAccrualLedgerEntry | null | undefined,
+  reason: string,
+): string[] {
+  if (!original) return [LEDGER_ENTRY_NOT_FOUND_ERROR];
+  const errors: string[] = [];
+  if (original.reversesEntryId) errors.push(LEDGER_REVERSAL_OF_REVERSAL_ERROR);
+  if (entries.some((e) => e.reversesEntryId === original.id)) {
+    errors.push(LEDGER_ALREADY_REVERSED_ERROR);
+  }
+  if (!reason.trim()) errors.push(LEDGER_REVERSAL_REASON_ERROR);
+  return errors;
+}
+
+/**
+ * The reversing entry for `original`: the exact opposite movement, booked
+ * to the original's period (so period sums correct too), linked by id,
+ * with the reason as its note and a submission key that makes a second
+ * reversal of the same entry a duplicate.
+ */
+export function buildLedgerReversal(
+  original: HrAccrualLedgerEntry,
+  reason: string,
+): LedgerEntryInput {
+  return {
+    staffId: original.staffId,
+    leaveType: original.leaveType,
+    payPeriodId: original.payPeriodId,
+    periodStart: original.periodStart,
+    accrued: 0,
+    used: 0,
+    adjustment: -ledgerEntryNet(original),
+    note: reason.trim(),
+    reversesEntryId: original.id,
+    submissionKey: `reversal:${original.id}`,
+  };
+}
+
+/**
+ * The duplicate guard the stores apply before posting (the database
+ * enforces the same rules with unique indexes): a submission key already
+ * on the ledger, or a second reversal of the same original, is refused.
+ */
+export function ledgerDuplicateError(
+  entries: HrAccrualLedgerEntry[],
+  input: LedgerEntryInput,
+): string | null {
+  if (input.submissionKey && entries.some((e) => e.submissionKey === input.submissionKey)) {
+    return input.reversesEntryId ? LEDGER_ALREADY_REVERSED_ERROR : LEDGER_DUPLICATE_ERROR;
+  }
+  if (input.reversesEntryId && entries.some((e) => e.reversesEntryId === input.reversesEntryId)) {
+    return LEDGER_ALREADY_REVERSED_ERROR;
+  }
+  return null;
 }
 
 /**

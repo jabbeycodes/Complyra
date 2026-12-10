@@ -1,3 +1,4 @@
+import TrainingTemplateSettings from "./features/training/TrainingTemplateSettings";
 import AgencyIdentitySettings from "./features/settings/AgencyIdentityFields";
 import PublicConsentSigning from "./features/consents/PublicConsentSigning";
 import { centralTodayIso } from "./data/menuRecords";
@@ -10,7 +11,7 @@ import {
   type ConsentScoreInput,
 } from "./features/overview/consentCompliance";
 import { watchLayout } from "./narrowLayout";
-import { Fragment, lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   LayoutDashboard,
   Users,
@@ -57,6 +58,7 @@ import {
   ServerCog,
   Smartphone,
   Trophy,
+  ChartColumn,
 } from "lucide-react";
 import Dashboard from "./Dashboard";
 import MobileShell, { type ShellView } from "./features/mobile/MobileShell";
@@ -136,6 +138,7 @@ import { DeleteAccountSection } from "./features/settings/DeleteAccountSection";
 import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
+import PipelineGrantsControl from "./features/roles/PipelineGrantsControl";
 import {
   canReviewDocuments,
 } from "./features/documents/documents";
@@ -149,8 +152,10 @@ import StaffCompliancePage from "./features/training/StaffCompliancePage";
 // LIFEPATH-P3-IMPORT (delegation forms)
 import DelegationsPage from "./features/delegations/DelegationsPage";
 const QaAuditsPage = lazy(() => import("./features/qa/QaAuditsPage"));
+const RoleDashboardPage = lazy(() => import("./features/dashboards/RoleDashboardPage"));
 // LIFEPATH-P4-IMPORT (certificates)
 import { Award } from "lucide-react";
+import { ActivityLog } from "./features/ActivityLog";
 import CertificateManager from "./features/certificates/CertificateManager";
 const CommandCenter = lazy(() => import("./components/CommandCenter"));
 import StaffCertificatesModal from "./features/certificates/StaffCertificatesModal";
@@ -180,6 +185,8 @@ import SiteDetailPage from "./features/siteDetail/SiteDetailPage";
 import SitesList, { programSiteCountLabel } from "./features/sites/SitesList";
 import InactivityGuard from "./security/InactivityGuard";
 import HelpPage from "./features/help/HelpPage";
+import QaAuditorGrantControl from "./features/QaAuditorGrantControl";
+import { canManageQaAuditorGrants } from "./data/qaAuditorGrant";
 import AssignRoleControl from "./features/AssignRoleControl";
 import InviteMemberForm from "./features/InviteMemberForm";
 import OperatorHome from "./features/operator/OperatorHome";
@@ -190,6 +197,7 @@ import { OPERATOR_NAV } from "./features/operator/operatorNav";
 import ResetPasswordControl from "./features/ResetPasswordControl";
 import RolesAccessPage from "./features/RolesAccessPage";
 import { useData } from "./data/DataProvider";
+import FamilyView from "./features/family/FamilyView";
 import { furthestReminderDay } from "./data/rules";
 import { useOperatingRules } from "./features/employeeHub/useOvertimeLines";
 import { individualsAtSite, packetsVisibleTo, personalQueue, requirementsVisibleTo, sitesVisibleTo, staffVisibleTo } from "./data/dashboard";
@@ -285,6 +293,7 @@ export default function App() {
 function WorkspaceApp() {
   const {
     session,
+    viewer,
     workspace,
     loading,
     loadStalled,
@@ -296,6 +305,23 @@ function WorkspaceApp() {
     usingHostedBackend,
   } = useData();
   const operating = useOperatingRules(session);
+  // Activity-log search asks the server (the page itself lists only the
+  // newest entries). Stable per api/session so the search effect settles.
+  const activitySearch = useMemo(
+    () =>
+      api?.searchActivity && session
+        ? (text: string) => api.searchActivity!(session, text)
+        : undefined,
+    [api, session],
+  );
+  // T148: the page reads its own latest entries (same shared reader).
+  const activityLoad = useMemo(
+    () =>
+      api?.listActivity && session
+        ? () => api.listActivity!(session)
+        : undefined,
+    [api, session],
+  );
   // CONSENT SCORE (founder decision, 2026-11-02): the consent register
   // feeds the compliance scores below; its state is adapted to a
   // ConsentScoreInput once the visible sites are known (after the
@@ -347,6 +373,9 @@ function WorkspaceApp() {
   // "Med count & supply" row opens the chart AT the medication board).
   const [chartSection, setChartSection] = useState<string | null>(null);
   const [detailSiteId, setDetailSiteId] = useState<string | null>(null);
+  // Where a house's Back button returns: the Overview or Dashboard when
+  // the house was entered from there, otherwise Sites & programs.
+  const [siteReturnPage, setSiteReturnPage] = useState<string | null>(null);
   // NAV-AUDIT: a chart/site address waiting for the workspace to load.
   const [pendingRoute, setPendingRoute] = useState<Route | null>(null);
   // Where a chart's Back button returns: the page (and site) it was opened from.
@@ -729,6 +758,11 @@ function WorkspaceApp() {
     }
     return <BrandLoader status="Loading workspace…" />;
   }
+  // PHASE 8: a family-access viewer gets the read-only family view and
+  // nothing else — no staff shell, no navigation, no write controls.
+  if (!session && viewer) {
+    return <FamilyView home={viewer} onSignOut={() => void signOut()} />;
+  }
   if (!session) {
     return <AuthEntry />;
   }
@@ -796,7 +830,10 @@ function WorkspaceApp() {
         }
       : consentRegisterState.kind === "excluded"
         ? { kind: "excluded" }
-        : { kind: "unknown" };
+        : {
+            kind: "unknown",
+            reason: consentRegisterState.kind === "error" ? "error" : "loading",
+          };
   const individuals = workspace.individuals.filter((person) =>
     sites.some((row) => row.name === person.site),
   );
@@ -842,6 +879,8 @@ function WorkspaceApp() {
   const canViewCerts =
     can(session, "hr.view_staff") || can(session, "certificates.manage");
   const canAssign = can(session, "members.assign_roles");
+  // ISP workflow P1: per-person grants of the PCSP pipeline permissions.
+  const canManagePipelineGrants = can(session, "roles.manage");
   // HR-ROLES (2026-09-13): the Roles & access page edits role templates —
   // HR can assign roles to people but cannot redefine the roles themselves.
   const canManageRoles = can(session, "roles.manage");
@@ -986,9 +1025,11 @@ function WorkspaceApp() {
     }
     openPersonChart(name);
     notify(
-      followUp?.aiError
-        ? `${summary} AI extraction did not finish: ${followUp.aiError}`
-        : summary,
+      followUp?.aiSkippedNoText
+        ? `${summary} The PCSP is on the chart but was not AI-processed. ${followUp.aiSkippedReason ?? "No text could be read from it."}`
+        : followUp?.aiError
+          ? `${summary} AI extraction did not finish: ${followUp.aiError}`
+          : summary,
     );
   }
 
@@ -1024,7 +1065,7 @@ function WorkspaceApp() {
     const back = chartReturn;
     setChartReturn(null);
     if (back?.page === "Site detail" && back.siteId) {
-      openSiteDetail(back.siteId);
+      openSiteDetail(back.siteId, siteReturnPage);
       return;
     }
     navigate(back && pageVisible(session!, back.page) ? back.page : "Individuals");
@@ -1039,7 +1080,8 @@ function WorkspaceApp() {
     const next = siteFilterForCreatedRecord(site, siteName);
     if (next !== site) setSite(next);
   }
-  function openSiteDetail(siteId: string) {
+  function openSiteDetail(siteId: string, from: string | null = null) {
+    setSiteReturnPage(from);
     setPerson(null);
     setChartSection(null);
     setDetailSiteId(siteId);
@@ -1205,6 +1247,8 @@ function WorkspaceApp() {
       title: "Programs",
       items: [
         ["Overview", LayoutDashboard],
+        // Role dashboards (2026-12-07): a separate page beside the Overview.
+        ["Dashboard", ChartColumn],
         ["Scheduling", CalendarClock],
         ["Individuals", Users],
         ["Appointments", CalendarDays],
@@ -1612,6 +1656,7 @@ function WorkspaceApp() {
               onNavigate={navigate}
               onRequirement={selectRequirement}
               onOpenPerson={openPersonChart}
+              onOpenHouse={(siteId) => openSiteDetail(siteId, "Overview")}
               onCopilot={() => setModal("copilot")}
               onActivity={
                 pageVisible(session, "Activity log")
@@ -1848,10 +1893,9 @@ function WorkspaceApp() {
                             )}
                             <div className="person-card-bottom">
                               <span>
-                                {pm.total}{" "}
-                                {personConsent.total > 0
-                                  ? "tracked items"
-                                  : "requirements"}
+                                {consentUnknown
+                                  ? "Counts pending"
+                                  : `${pm.total} ${personConsent.total > 0 ? "tracked items" : "requirements"}`}
                               </span>
                               {consentUnknown ? (
                                 <span>
@@ -1910,10 +1954,38 @@ function WorkspaceApp() {
                   onOpenExtraction={handleDocumentUploaded}
                 />
               )}
+              {page === "Dashboard" && (
+                <RoleDashboardPage
+                  sites={sites}
+                  requirements={visibleRequirements}
+                  consentScore={consentScore}
+                  onNavigate={(next, nextStatus) => navigate(next, nextStatus)}
+                  onOpenHouse={(siteId) => openSiteDetail(siteId, "Dashboard")}
+                  onOpenPerson={(name, section) => openPersonChart(name, section)}
+                  onOpenRequirement={(id) => {
+                    const row = visibleRequirements.find((r) => r.id === id);
+                    if (row) selectRequirement(row);
+                    else navigate("Requirements");
+                  }}
+                  onOpenStaff={(name) => {
+                    // The Staff list, narrowed to this person: their
+                    // readiness, open requirements and certificates.
+                    navigate("Staff");
+                    setQuery(name);
+                  }}
+                />
+              )}
               {page === "Site detail" && detailSiteId && (
                 <SiteDetailPage
                   siteId={detailSiteId}
-                  onBack={() => navigate("Sites & programs")}
+                  backLabel={siteReturnPage ? `Back to ${siteReturnPage}` : undefined}
+                  onBack={() =>
+                    navigate(
+                      siteReturnPage && pageVisible(session, siteReturnPage)
+                        ? siteReturnPage
+                        : "Sites & programs",
+                    )
+                  }
                   onOpenIndividual={(name) => openPersonChart(name)}
                   onOpenPage={(next) => navigate(next)}
                   onOpenReports={(siteId) => {
@@ -1929,6 +2001,7 @@ function WorkspaceApp() {
                     sites={sites}
                     individuals={individuals}
                     requirements={data.requirements}
+                    consentScore={consentScore}
                     siteReviews={workspace.siteReviews}
                     siteFilter={site}
                     onSiteFilter={setSite}
@@ -1996,7 +2069,7 @@ function WorkspaceApp() {
                             <th>Open requirements</th>
                             {/* LIFEPATH-P4 (certificates) */}
                             {canViewCerts && <th>Certificates</th>}
-                            {(canAssign || canResetPassword) && <th>Access</th>}
+                            {(canAssign || canResetPassword || canManagePipelineGrants) && <th>Access</th>}
                             <th />
                           </tr>
                         </thead>
@@ -2065,7 +2138,7 @@ function WorkspaceApp() {
                                     )}
                                   </td>
                                 )}
-                                {(canAssign || canResetPassword) && (
+                                {(canAssign || canResetPassword || canManagePipelineGrants) && (
                                   <td>
                                     <button
                                       type="button"
@@ -2124,6 +2197,31 @@ function WorkspaceApp() {
                                 siteId={member.siteId}
                                 expiresOn={member.expiresOn}
                                 onAssigned={notify}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>PCSP pipeline permissions</h3>
+                              <p className="cell-sub">
+                                Grant these to anyone, whatever their role. Every change is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={member.id}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                              />
+                            </section>
+                          )}
+                          {canManageQaAuditorGrants(session) && (
+                            <section>
+                              <h3>QA auditor</h3>
+                              <QaAuditorGrantControl
+                                userId={member.id}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
                               />
                             </section>
                           )}
@@ -2505,42 +2603,16 @@ function WorkspaceApp() {
               {page === "Activity log" && (
                 <>
                   <PageHeading title="Activity" />
-                  <section className="panel timeline-panel">
-                    {data.activity.length === 0 && (
-                      <Empty title="No activity yet" text="Completed work, documents and alerts appear here." mark="quiet" />
-                    )}
-                    {data.activity.map((a) => (
-                      <div className="timeline-row" key={a.id}>
-                        <span
-                          className={`activity-icon ${a.kind === "complete" ? "green" : a.kind === "alert" ? "red" : "purple"}`}
-                        >
-                          {a.kind === "complete" ? (
-                            <Check size={17} />
-                          ) : a.kind === "alert" ? (
-                            <CircleAlert size={17} />
-                          ) : (
-                            <FileText size={17} />
-                          )}
-                        </span>
-                        <div>
-                          <h3>{a.text}</h3>
-                          <p>{a.detail}</p>
-                        </div>
-                        <time>
-                          {new Date(a.time).toLocaleString("en-US", {
-                            month: "short",
-                            day: "numeric",
-                            hour: "numeric",
-                            minute: "2-digit",
-                          })}
-                        </time>
-                      </div>
-                    ))}
-                  </section>
+                  <ActivityLog
+                    activity={data.activity}
+                    search={activitySearch}
+                    load={activityLoad}
+                  />
                   <p className="quiet-note">
-                    This local demonstration timeline is editable browser data.
-                    A tamper-resistant server audit trail is part of the
-                    production architecture.
+                    Every entry here is written to your agency&apos;s server
+                    audit trail the moment the work happens — who did it, what
+                    changed, and when. Entries are append-only and cannot be
+                    edited from this page.
                   </p>
                 </>
               )}
@@ -2685,6 +2757,7 @@ function WorkspaceApp() {
                     compliance: (
                       <>
                         <MonthlyDueSettings onSaved={notify} />
+                        <TrainingTemplateSettings onSaved={notify} />
                         <SettingsDiscoverySection session={session} area="compliance" onOpen={openSettingsTarget} />
                     {canExportAudit && (
                       <div className="settings-row">
