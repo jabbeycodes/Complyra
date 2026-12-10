@@ -5,6 +5,10 @@
  * rows with counts and percents spelled out as text, so no segment is
  * carried by color alone. Segments are Current / Due soon / Missing or
  * expired (personalCompliance.ts).
+ *
+ * House style (#398): solid segment fills over the Paper token track, no
+ * animation, no tooltip. The ring is decorative (aria-hidden); the
+ * figure's aria-label and the legend carry the values.
  */
 import type { ComplianceSegment } from "./personalCompliance";
 
@@ -69,7 +73,7 @@ export default function ReadinessDonut({
           cy="48"
           r={RADIUS}
           fill="none"
-          stroke="#e8dcc8"
+          style={{ stroke: "var(--color-paper)" }}
           strokeWidth="14"
         />
         {arcs.map((arc) =>
