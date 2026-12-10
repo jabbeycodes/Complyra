@@ -99,6 +99,8 @@ test("public access links belong to their own screens", () => {
   assert.ok(isStandaloneHash("#/clock/k/abc123"));
   assert.ok(isStandaloneHash(`#/consent-sign/${"a".repeat(64)}`));
   assert.ok(isStandaloneHash(`#/set-password/${"a".repeat(64)}`));
+  assert.ok(isStandaloneHash("#/setup"), "the agency setup form has its own public address");
+  assert.equal(parseRouteHash("#/setup"), null, "and it is not an in-app page");
   assert.equal(parseRouteHash(`#/consent-sign/${"a".repeat(64)}`), null);
   assert.ok(!isStandaloneHash("#nonexistent-page"));
   assert.ok(!isStandaloneHash("#/overview"));

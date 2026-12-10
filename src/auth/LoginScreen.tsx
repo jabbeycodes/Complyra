@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ComplyRerWordmark } from "../brand/ComplyrerBrand";
-import { CircleAlert, Clock, House, Mail, Play, ShieldCheck } from "lucide-react";
+import { CircleAlert, Clock, House, Mail, ShieldCheck } from "lucide-react";
 import PasswordField from "../components/PasswordField";
 import { useData } from "../data/DataProvider";
 import { DEMO_ADMIN_USERNAME, DEMO_AGENCY_CODE } from "../data/seed";
@@ -9,12 +9,12 @@ import type { CreateAgencyResult } from "../data/types";
 import { normalizeAgencyCode } from "../data/agencyCode";
 import loginPanelTall from "../assets/login-panel-tall.webp";
 import loginPanelWide from "../assets/login-panel-wide.webp";
+import { handleExternalLinkClick } from "../mobile/externalLink";
+import { loginFooterLinks } from "./loginLinks";
 
 export default function LoginScreen({
-  onSetup,
   prefill,
 }: {
-  onSetup?: () => void;
   prefill?: CreateAgencyResult | null;
 }) {
   const { signIn, api } = useData();
@@ -23,26 +23,8 @@ export default function LoginScreen({
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [demoBusy, setDemoBusy] = useState(false);
   const [recovering, setRecovering] = useState(false);
   const [requested, setRequested] = useState(false);
-
-  async function enterDemo() {
-    setDemoBusy(true);
-    setError("");
-    try {
-      window.sessionStorage.setItem("complyrer-start-tour", "1");
-      await signIn({
-        agencyCode: DEMO_AGENCY_CODE,
-        username: DEMO_ADMIN_USERNAME,
-        password: DEMO_PASSWORD,
-      });
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setDemoBusy(false);
-    }
-  }
 
   return (
     <div className="login-shell login-signin">
@@ -142,7 +124,7 @@ export default function LoginScreen({
                 <span>{error}</span>
               </p>
             )}
-            <button className="button primary full login-submit" type="submit" disabled={busy || demoBusy}>
+            <button className="button primary full login-submit" type="submit" disabled={busy}>
               {recovering ? (busy ? "Sending…" : "Send recovery link") : (
                 <><ShieldCheck size={20} strokeWidth={2} aria-hidden="true" /> {busy ? "Signing in…" : "Sign in"}</>
               )}
@@ -154,7 +136,7 @@ export default function LoginScreen({
               <span>If the account has a recovery email on file, a link will be sent there.</span>
             </p>
           )}
-          <button className="button full setup-link login-quiet" type="button" disabled={busy || demoBusy} onClick={() => {
+          <button className="button full login-quiet" type="button" disabled={busy} onClick={() => {
             setRecovering(!recovering);
             setPassword("");
             setError("");
@@ -162,34 +144,23 @@ export default function LoginScreen({
           }}>{recovering ? "Back to sign in" : "Forgot password?"}</button>
           {!recovering && (
             <div className="login-secondary">
-              {onSetup && (
-                <button className="button full setup-link login-quiet" type="button" onClick={onSetup}>
-                  Set up an agency
-                </button>
-              )}
-              <div className="login-demo">
-                <button
-                  type="button"
-                  className="button full"
-                  onClick={enterDemo}
-                  disabled={busy || demoBusy}
-                >
-                  <Play size={20} strokeWidth={2} aria-hidden="true" />{" "}
-                  {demoBusy ? "Loading demo…" : "Explore the interactive demo"}
-                </button>
-                <small>Fictional Evergreen Care data — no sign-up needed.</small>
-              </div>
               <nav className="login-legal" aria-label="Legal">
-                <a href="/privacy">Privacy</a>
-                <a href="/terms">Terms</a>
-                <a href="/security">Security</a>
-                <a href="/site#contact">Book a demo</a>
+                {loginFooterLinks().map(({ label, href }) => (
+                  <a
+                    key={label}
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(event) => handleExternalLinkClick(event, href)}
+                  >
+                    {label}
+                  </a>
+                ))}
               </nav>
               <div className="login-demo-cred">
                 <strong>Demo access</strong>
                 <p>
-                  Fictional demo data. Sign in manually with these, or use the
-                  interactive demo button above.
+                  Fictional demo data. Sign in with these to look around.
                 </p>
                 <dl>
                   <div>
