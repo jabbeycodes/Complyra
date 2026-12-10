@@ -91,9 +91,18 @@ function fakeDb(opts: { rpc?: (name: string, args: Row, rows: Row[]) => { data: 
   return { client, rows };
 }
 
-/** Central wall time today, as an ISO instant. */
-function todayAt(hour: number, minute = 0): string {
-  return new Date(zonedWallTimeMs(todayIso(), hour * 60 + minute, "America/Chicago")).toISOString();
+/**
+ * A fixed, past Central work day for punch fixtures. It used to be "today",
+ * and validateManagerPunch refuses a punch more than a minute in the future,
+ * so "today at 07:00 Central" (13:00 UTC) failed every run before 13:00 UTC.
+ * A fixed past day passes at any wall-clock time. Same day the hosted
+ * fixtures above use.
+ */
+const FIXTURE_DAY = "2026-12-04";
+
+/** Central wall time on FIXTURE_DAY, as an ISO instant. */
+function fixtureAt(hour: number, minute = 0): string {
+  return new Date(zonedWallTimeMs(FIXTURE_DAY, hour * 60 + minute, "America/Chicago")).toISOString();
 }
 
 describe("hosted clock in/out writes created_by (H-C1)", () => {
@@ -217,7 +226,7 @@ describe("local store mirrors the database stamps (H-C1)", () => {
     const punch = await store.submitKioskPunch(seed.rawToken, {
       staffId: STAFF,
       kind: "in",
-      punchedAt: todayAt(8),
+      punchedAt: fixtureAt(8),
       offline: false,
     });
     const [stored] = (await store.listPunches(STAFF, "0000", "9999")).filter((p) => p.id === punch.id);
@@ -229,7 +238,7 @@ describe("local store mirrors the database stamps (H-C1)", () => {
     const added = await store.addPunchForStaff({
       staffId: STAFF,
       kind: "out",
-      punchedAt: todayAt(7),
+      punchedAt: fixtureAt(7),
       reason: "Forgot to clock out",
     });
     const [stored] = (await store.listPunches(STAFF, "0000", "9999")).filter((p) => p.id === added.id);
@@ -246,12 +255,12 @@ describe("local store mirrors the database stamps (H-C1)", () => {
     const added = await store.addPunchForStaff({
       staffId: STAFF,
       kind: "in",
-      punchedAt: todayAt(7),
+      punchedAt: fixtureAt(7),
       reason: "Kiosk was down",
     });
-    await store.editPunch(added.id, { kind: "in", punchedAt: todayAt(6, 45), reason: "Shift log says 6:45" });
+    await store.editPunch(added.id, { kind: "in", punchedAt: fixtureAt(6, 45), reason: "Shift log says 6:45" });
     const [stored] = (await store.listPunches(STAFF, "0000", "9999")).filter((p) => p.id === added.id);
-    assert.equal(Date.parse(stored.punchedAt), Date.parse(todayAt(6, 45)));
+    assert.equal(Date.parse(stored.punchedAt), Date.parse(fixtureAt(6, 45)));
     assert.equal(stored.editedBy, MANAGER);
     assert.ok(stored.editedAt);
     assert.equal(stored.createdBy, MANAGER);
@@ -260,7 +269,7 @@ describe("local store mirrors the database stamps (H-C1)", () => {
   test("nobody adds or edits their own time", async () => {
     const store = createHrStore({ agencyId: AGENCY, userId: MANAGER });
     await assert.rejects(
-      () => store.addPunchForStaff({ staffId: MANAGER, kind: "in", punchedAt: todayAt(7), reason: "x" }),
+      () => store.addPunchForStaff({ staffId: MANAGER, kind: "in", punchedAt: fixtureAt(7), reason: "x" }),
       /your own time/,
     );
   });
@@ -271,8 +280,8 @@ describe("local store mirrors the database stamps (H-C1)", () => {
     const manager = createHrStore({ agencyId: AGENCY, userId: MANAGER });
     const report = await manager.reportMissedPunch({
       staffId: STAFF,
-      workDate: todayIso(),
-      claimedInAt: todayAt(6),
+      workDate: FIXTURE_DAY,
+      claimedInAt: fixtureAt(6),
       reason: "Kiosk was down",
     });
     await manager.decideMissedPunchReport(report.id, true);
