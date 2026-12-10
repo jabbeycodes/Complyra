@@ -102,6 +102,7 @@ import TrainingSignCard from "./TrainingSignCard";
 // section — sits with the profile/context blocks, before the clinical
 // trackers below).
 import LifeEventsCard from "./lifeEvents/LifeEventsCard";
+import FamilyAccessCard from "./family/FamilyAccessCard";
 // Issue #81: agency-branded Individual face sheet (distinct from the
 // appointment-scoped consultation packet).
 import {
@@ -116,10 +117,13 @@ import MedInventoryCard from "./medInventory/MedInventoryCard";
 // Issue #80: ISP / PCSP task config + shift-note entry.
 import IspConfigSection from "./isp/IspConfigSection";
 import ShiftNoteSection from "./isp/ShiftNoteSection";
+import IspDataEntry from "./isp/IspDataEntry";
 import { useIspData } from "./isp/useIspData";
 import {
+  canConfigureIspData,
   canConfigureIspTasks,
   canEnterShiftNotes,
+  hasPermission,
   canSeeShiftNotes,
   canSeeMenuEntries,
   canViewMedicationOrders,
@@ -598,6 +602,18 @@ export default function IndividualChart({
           />
         )}
 
+        {/* T134: ISP data configuration from the PCSP (P1). Gated on the
+            session's effective isp.configure (role default OR an active
+            per-person grant) — deliberately outside the role-only widget
+            gate, since a grant may be given to a DSP. Renders nothing for
+            a non-holder; the database re-checks every call. */}
+        <IspDataEntry
+          api={api}
+          session={chartSession}
+          individualId={individualId}
+          onConfigurationChanged={() => void isp.reload()}
+        />
+
         {widgets && (
           <section className="chart-widget" aria-labelledby="delegations-heading">
             <h2 id="delegations-heading">Delegations</h2>
@@ -796,7 +812,7 @@ export default function IndividualChart({
           </div>
         )}
 
-        <MedicationOrdersCard individualId={individualId} />
+        <MedicationOrdersCard individualId={individualId} allergies={profile.allergies} />
         <ReconciliationCard
           individualId={individualId}
           individualName={person.name}
@@ -1091,6 +1107,9 @@ export default function IndividualChart({
         )}
 
         <Consents individualId={individualId} />
+        {/* PHASE 8: family / guardian read-only access — administrator and
+            house manager only (the card renders nothing for anyone else). */}
+        <FamilyAccessCard individualId={individualId} personName={chartPerson.name} />
         <MonthlyEquipmentCard individualId={individualId} />
 
         {/* Personal spending: this Individual's own money — its own
@@ -1197,6 +1216,9 @@ export default function IndividualChart({
             roleKey={chartSession.roleKey}
             canEnter={enterShiftNotes}
             canConfigure={configureIsp}
+            canViewReadiness={
+              canConfigureIspData(chartSession) || hasPermission(chartSession, "acknowledgments.manage")
+            }
             shiftClock={shiftClockFromFacts(
               workspace?.sites.find((site) => site.id === chartPerson.siteId) ?? {
                 dayShiftStart: "06:00",

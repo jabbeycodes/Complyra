@@ -16,6 +16,7 @@ import {
 } from "./permissions";
 import { canSeeAppointments } from "./appointments";
 import { centralTodayIso } from "./menuRecords";
+import { roleDashboardKind } from "./dashboard";
 
 const MS_PER_DAY = 86400000;
 
@@ -64,6 +65,9 @@ export function pageVisible(session: SessionUser, page: string) {
   // QA-AUDIT (2026-09-14): DSPs get no Overview dashboard.
   if (page === "Consents") return can(session, "individuals.view") && ["house_manager", "program_manager", "nurse", "auditor", "dsp", "administrator"].includes(session.roleKey);
   if (page === "Overview") return session.roleKey !== "dsp";
+  // Role dashboards (2026-12-07): a separate page beside the Overview, for
+  // the roles that have one (roleDashboardKind).
+  if (page === "Dashboard") return roleDashboardKind(session) !== null;
   if (page === "Settings" || page === "Sites & programs" || page === "Help") {
     return true;
   }
@@ -116,7 +120,14 @@ export function pageVisible(session: SessionUser, page: string) {
     // all (nav hidden and direct navigation refused, like every other
     // pageVisible gate).
     if (session.roleKey === "dsp") return false;
-    return can(session, "audit.read") || can(session, "individuals.view");
+    // PAYROLL-INTEGRITY (T110): activity.read opens the workforce slice of
+    // the log (HR by default; grantable per person). The rows themselves
+    // are filtered by the audit_events select policies, not by this gate.
+    return (
+      can(session, "audit.read") ||
+      can(session, "individuals.view") ||
+      can(session, "activity.read")
+    );
   }
   // HR-ROLES (2026-09-13): editing role templates is roles.manage, separate
   // from assigning roles to people (members.assign_roles).
@@ -224,6 +235,7 @@ export function pageVisible(session: SessionUser, page: string) {
  */
 export const CANONICAL_PAGE_ORDER = [
   "Overview",
+  "Dashboard",
   "Scheduling",
   "Platform",
   "Agencies",

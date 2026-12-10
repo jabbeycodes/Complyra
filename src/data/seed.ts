@@ -91,6 +91,15 @@ export function emailFor(name: string) {
 }
 
 export interface LocalDatabase {
+  // QA AUDITOR GRANT (2026-12-07): per-person qa.audit grants an
+  // administrator gives (mirror of hr_staff_permission_grants 'qa.audit').
+  qaAuditorGrants?: import("./qaAuditorGrant").QaAuditorGrant[];
+  // PHASE 8 FAMILY ACCESS (demo store): relationship records with read-only
+  // access, pending activation links (token hashes only), and the signed-in
+  // viewer, kept apart from staff sessions.
+  familyAccess?: import("./familyAccess").LocalFamilyAccessRow[];
+  demoViewerInvitations?: Record<string, { grantId: string; expiresAt: number }>;
+  viewerSessionUserId?: string | null;
   demoEmployeeInvitations?: Record<string, {
     id: string;
     inviterId: string;
@@ -208,6 +217,11 @@ export interface LocalDatabase {
   ispProgramTasks: import("./shiftNotes").IspProgramTask[];
   shiftNotes: import("./shiftNotes").ShiftNote[];
   shiftNoteScores: import("./shiftNotes").ShiftNoteTaskScore[];
+  // ISP WORKFLOW P1: staff acknowledgements of a published ISP Data
+  // configuration, and per-person grants of the pipeline permissions
+  // (mirrors hr_staff_permission_grants). Optional so older saves load.
+  ispAcknowledgements?: import("./ispConfiguration").IspAcknowledgement[];
+  staffPermissionGrants?: import("./ispConfiguration").StaffPermissionGrant[];
   // MENU RECORDS: per-Individual food entries. Optional so workspaces saved
   // before menu records existed still load (the API defaults it to []).
   menuEntries?: import("./menuRecords").MenuEntry[];
@@ -459,6 +473,14 @@ export function createEvergreenSeed(): LocalDatabase {
       expiresOn: null,
     });
   });
+  // Demo supervision: the program manager supervises the house managers,
+  // so the PM Dashboard shows "the house managers under them".
+  const programManagerId = padId(208);
+  for (const profile of profiles) {
+    if (demoStaff.some((m) => m.name === profile.fullName && m.role === "House Manager" && m.name !== "Sarah Mitchell")) {
+      profile.supervisorId = programManagerId;
+    }
+  }
   const agencyRoles: AgencyRole[] = ROLE_TEMPLATES.map((template) => ({
     ...template,
     agencyId: AGENCY_ID,

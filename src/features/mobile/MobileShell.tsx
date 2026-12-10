@@ -17,10 +17,12 @@ import {
   Users,
   Wallet,
   Zap,
+  ChartColumn,
+  ChevronRight,
   type LucideIcon,
 } from "lucide-react";
 import { AgencyMark } from "../AgencyLogoSettings";
-import { ComplyRerWordmark } from "../../brand/ComplyrerBrand";
+import { ComplyRerMark } from "../../brand/ComplyrerBrand";
 import type { ComplyraApi, WorkspaceView } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import type { PersonalWorkItem } from "../../data/dashboard";
@@ -73,6 +75,7 @@ import MobileQaReview from "./MobileQaReview";
 import MobileIsp from "./MobileIsp";
 import MobilePeopleList from "./MobilePeopleList";
 import "./mobile.css";
+import { roleDashboardKind } from "../../data/dashboard";
 import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 
 export type ShellView =
@@ -539,15 +542,21 @@ export default function MobileShell({
   return (
     <div className={`msh-shell${view === "mar" ? " with-mar-tabs" : ""}`}>
       <header className="msh-header">
+        {/* The agency leads; Complyrer is the small mark beside it
+            (founder, 2026-12-05). A logo usually carries the agency's
+            name, so the name shows only when there is no logo. */}
         <div className="msh-brand">
-          <ComplyRerWordmark size={26} />
-          {workspace.branding?.logoUrl && (
-            <AgencyMark
-              name={session.agencyName}
-              logoUrl={workspace.branding.logoUrl}
-              size={30}
-              wide
-            />
+          <span className="msh-brand-platform">
+            <ComplyRerMark size={22} />
+          </span>
+          <AgencyMark
+            name={session.agencyName}
+            logoUrl={workspace.branding?.logoUrl ?? null}
+            size={34}
+            wide
+          />
+          {!workspace.branding?.logoUrl && (
+            <span className="msh-brand-agency">{session.agencyName}</span>
           )}
           {scopedSite && (
             <span className="msh-brand-home">• {scopedSite.name}</span>
@@ -663,10 +672,36 @@ export default function MobileShell({
                       setHubStartSection("compliance");
                       setView("hub");
                     }}
-                    onOpenSite={pickSite}
+                    // Founder redesign (2026-12-07): from the Overview a
+                    // house opens its detail page (hero + Individuals with
+                    // indicators). Switching homes stays on "Switch home".
+                    onOpenSite={(id) => nav.openSite(id)}
                   />
                 }
               />
+            )}
+
+            {/* Role dashboard (founder redesign, 2026-12-07): the dashboard
+                is its own page, not part of the home. One entry opens it. */}
+            {roleDashboardKind(session) && (
+              <button
+                type="button"
+                className="msh-row msh-dashboard-entry"
+                onClick={() => nav.openPage("Dashboard")}
+              >
+                <span className="msh-tile-icon" aria-hidden="true">
+                  <ChartColumn size={22} />
+                </span>
+                <span className="msh-row-main">
+                  <strong>Dashboard</strong>
+                  <small>
+                    {roleDashboardKind(session) === "nurse"
+                      ? "The clinical picture across your sites"
+                      : "Everything under your houses at a glance"}
+                  </small>
+                </span>
+                <ChevronRight size={20} aria-hidden="true" />
+              </button>
             )}
 
             {/* Tasks and People are already on the bottom bar, so the

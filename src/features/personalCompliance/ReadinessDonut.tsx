@@ -1,43 +1,52 @@
 /**
  * ReadinessDonut — the status-mix donut for a personal readiness roll-up,
- * drawn in the grammar of the house compliance donuts
+ * drawn in exactly the grammar of the house compliance donuts
  * (components/StatusMixDonut): same ring, same center total, same legend
  * rows with counts and percents spelled out as text, so no segment is
  * carried by color alone. Segments are Current / Due soon / Missing or
  * expired (personalCompliance.ts).
  *
- * The ring is drawn with Recharts: solid fills straight from each
- * segment's color over a paper track, no animation, no tooltip, no default
- * palette. The chart is decorative (aria-hidden); the figure's aria-label
- * and the legend carry the values.
+ * House style (#398): solid segment fills over the Paper token track, no
+ * animation, no tooltip. The ring is decorative (aria-hidden); the
+ * figure's aria-label and the legend carry the values.
  */
-import { Label, Pie, PieChart } from "recharts";
 import type { ComplianceSegment } from "./personalCompliance";
 
-/* Ring geometry in the original 96-unit viewBox: radius 36, stroke 14. */
-const VIEWBOX = 96;
-const OUTER = 43;
-const INNER = 29;
-const TRACK = [{ key: "track", value: 1 }];
+const RADIUS = 36;
+const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
 export default function ReadinessDonut({
   segments,
   total,
   variant = "full",
+  label = "Personal compliance",
+  unit = "items",
+  center,
 }: {
   segments: ComplianceSegment[];
   total: number;
   /** "mini" drops the legend for the compact Overview strip. */
   variant?: "full" | "mini";
+  /**
+   * What the ring measures, for its accessible name. Defaults to the
+   * personal-compliance wording; role-home tiles name their own measure.
+   */
+  label?: string;
+  /** Word under the center total ("items", "staff", "doses"). */
+  unit?: string;
+  /**
+   * Optional center override (score donuts show the score, e.g. "82%",
+   * over a short word such as "in place"). Defaults to total + unit.
+   */
+  center?: { value: string; label: string };
 }) {
-  const size = variant === "mini" ? 76 : 180;
-  const scale = size / VIEWBOX;
-  const filled = total ? segments.filter((segment) => segment.count > 0) : [];
-  const data = filled.map((segment) => ({
-    key: segment.key,
-    value: segment.count,
-    fill: segment.color,
-  }));
+  let offset = 0;
+  const arcs = segments.map((segment) => {
+    const length = total ? (segment.count / total) * CIRCUMFERENCE : 0;
+    const arc = { ...segment, length, offset };
+    offset -= length;
+    return arc;
+  });
 
   const summary = segments
     .map((segment) => {
@@ -49,69 +58,53 @@ export default function ReadinessDonut({
   return (
     <figure
       className={`status-mix${variant === "mini" ? " status-mix-mini" : ""}`}
-      aria-label={`Personal compliance status mix. ${summary}`}
+      aria-label={`${label} status mix. ${summary}`}
     >
-      <div
+      <svg
         className="status-mix-chart"
-        style={{ width: size, height: size }}
+        viewBox="0 0 96 96"
+        width={variant === "mini" ? 76 : 180}
+        height={variant === "mini" ? 76 : 180}
+        role="img"
         aria-hidden="true"
       >
-        <PieChart
-          width={size}
-          height={size}
-          margin={{ top: 0, right: 0, bottom: 0, left: 0 }}
-          accessibilityLayer={false}
-        >
-          <Pie
-            data={TRACK}
-            dataKey="value"
-            cx="50%"
-            cy="50%"
-            innerRadius={INNER * scale}
-            outerRadius={OUTER * scale}
-            fill="var(--color-paper)"
-            stroke="none"
-            isAnimationActive={false}
-          >
-            <Label
-              position="center"
-              content={() => (
-                <g transform={`scale(${scale})`}>
-                  <text
-                    x="48"
-                    y="46"
-                    textAnchor="middle"
-                    className="status-mix-total"
-                  >
-                    {total}
-                  </text>
-                  <text
-                    x="48"
-                    y="60"
-                    textAnchor="middle"
-                    className="status-mix-total-label"
-                  >
-                    items
-                  </text>
-                </g>
-              )}
+        <circle
+          cx="48"
+          cy="48"
+          r={RADIUS}
+          fill="none"
+          style={{ stroke: "var(--color-paper)" }}
+          strokeWidth="14"
+        />
+        {arcs.map((arc) =>
+          arc.length <= 0 ? null : (
+            <circle
+              key={arc.key}
+              cx="48"
+              cy="48"
+              r={RADIUS}
+              fill="none"
+              stroke={arc.color}
+              strokeWidth="14"
+              strokeDasharray={`${arc.length} ${CIRCUMFERENCE}`}
+              strokeDashoffset={arc.offset}
+              strokeLinecap="butt"
+              transform="rotate(-90 48 48)"
             />
-          </Pie>
-          <Pie
-            data={data}
-            dataKey="value"
-            nameKey="key"
-            cx="50%"
-            cy="50%"
-            innerRadius={INNER * scale}
-            outerRadius={OUTER * scale}
-            startAngle={90}
-            endAngle={-270}
-            stroke="none"
-            isAnimationActive={false}
-          />
-        </PieChart>
-      </div>
+          ),
+        )}
+        <text x="48" y="46" textAnchor="middle" className="status-mix-total">
+          {center ? center.value : total}
+        </text>
+        <text
+          x="48"
+          y="60"
+          textAnchor="middle"
+          className="status-mix-total-label"
+        >
+          {center ? center.label : unit}
+        </text>
+      </svg>
       {variant === "full" && (
         <ul className="status-mix-legend">
           {segments.map((segment) => {

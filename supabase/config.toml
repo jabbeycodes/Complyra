@@ -372,6 +372,11 @@ verify_jwt = true
 [functions.delete-account]
 verify_jwt = true
 
+# DOC-LINK-1: identity-class binder documents stream only to a verified
+# caller whose binder read access RLS confirms. No signed URLs, ever.
+[functions.binder-document-download]
+verify_jwt = true
+
 [functions.notify-event]
 verify_jwt = true
 
@@ -395,4 +400,9 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.password-recovery]
+verify_jwt = false
+
+# Phase 8 family access: the single-use activation token is the sole
+# authority (the person has no account yet when they open the link).
+[functions.viewer-access]
 verify_jwt = false

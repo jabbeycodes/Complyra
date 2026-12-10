@@ -712,10 +712,13 @@ describe("settled time stays settled, and nobody decides their own", () => {
     assert.equal((await readPunch()).punchedAt, todayAt(7));
   });
 
-  test("an approved timecard needs a reason to go back, and an exported one is final", async () => {
+  test("an approved timecard is settled (T111), and an exported one is final", async () => {
     const p = await period();
     await store.decideTimecard(p.id, SEED.staffId, "approved");
-    await assert.rejects(() => store.decideTimecard(p.id, SEED.staffId, "changes_requested"), /Say why/);
+    await assert.rejects(
+      () => store.decideTimecard(p.id, SEED.staffId, "changes_requested", "With a reason"),
+      /already approved/,
+    );
     await store.markPayPeriodExported(p.id);
     await assert.rejects(() => store.decideTimecard(p.id, SEED.staffId, "changes_requested", "x"), /sent to payroll/);
   });

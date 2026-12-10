@@ -8,7 +8,12 @@
  */
 import { canOverseeTraining } from "../../data/chart";
 import { centralTodayIso } from "../../data/menuRecords";
-import type { RequirementLineSignoffInput, TrainingRequirementStatus } from "../../data/types";
+import type {
+  RequirementLineSignoffInput,
+  TrainingHourRules,
+  TrainingRequirementStatus,
+} from "../../data/types";
+import type { EffectiveRule } from "../../data/rules";
 
 /**
  * Where the Training surface lands (batch 25): oversight roles
@@ -45,6 +50,46 @@ export function rosterPanelState(
 
 export const IN_RATIO_MIN_HOURS = 20;
 export const IN_RATIO_MIN_HM_HOURS = 8;
+
+/** Platform defaults; each agency sets its own in the rule store. */
+export const DEFAULT_TRAINING_HOUR_RULES: TrainingHourRules = {
+  minHours: IN_RATIO_MIN_HOURS,
+  minHmHours: IN_RATIO_MIN_HM_HOURS,
+};
+
+/** The agency's in-ratio minimums from effective rules (defaults when missing). */
+export function trainingHourRulesFrom(
+  effective: EffectiveRule[] | null | undefined,
+): TrainingHourRules {
+  const num = (key: string, fallback: number) => {
+    const value = effective?.find((row) => row.key === key)?.value;
+    return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback;
+  };
+  const minHours = num("training.in_ratio_min_hours", IN_RATIO_MIN_HOURS);
+  return {
+    minHours,
+    // House-manager hours are part of the total, never more than it.
+    minHmHours: Math.min(num("training.in_ratio_min_hm_hours", IN_RATIO_MIN_HM_HOURS), minHours),
+  };
+}
+
+/** Default days to finish an assigned in-home checklist (rule training.complete_within_days). */
+export const DEFAULT_TRAINING_COMPLETE_DAYS = 14;
+
+/** Due date for a newly assigned in-home checklist, from the agency rule. */
+export function trainingDueOnFrom(
+  effective: EffectiveRule[] | null | undefined,
+  today: string,
+): string {
+  const value = effective?.find((row) => row.key === "training.complete_within_days")?.value;
+  const days =
+    typeof value === "number" && Number.isFinite(value) && value > 0
+      ? Math.round(value)
+      : DEFAULT_TRAINING_COMPLETE_DAYS;
+  const d = new Date(`${today}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
 
 /**
  * Per-line training cap: 8 hours — one full training day per dated line.
@@ -114,6 +159,8 @@ export interface GateInputs {
   overdueCount: number;
   staffCountersigned: boolean;
   hmCountersigned: boolean;
+  /** Hours from logged training sessions (added to line hours). */
+  sessionHours?: { hoursTotal: number; hoursWithHm: number };
 }
 
 export interface GateResult {
@@ -135,17 +182,22 @@ export function sumHours(signoffs: GateSignoff[]): { hoursTotal: number; hoursWi
   return { hoursTotal, hoursWithHm };
 }
 
-export function evaluateInRatioGate(input: GateInputs): GateResult {
-  const { hoursTotal, hoursWithHm } = sumHours(input.signoffs);
+export function evaluateInRatioGate(
+  input: GateInputs,
+  rules: TrainingHourRules = DEFAULT_TRAINING_HOUR_RULES,
+): GateResult {
+  const lineHours = sumHours(input.signoffs);
+  const hoursTotal = lineHours.hoursTotal + Math.max(0, input.sessionHours?.hoursTotal ?? 0);
+  const hoursWithHm = lineHours.hoursWithHm + Math.max(0, input.sessionHours?.hoursWithHm ?? 0);
   const reasons: string[] = [];
-  if (hoursTotal < IN_RATIO_MIN_HOURS) {
+  if (hoursTotal < rules.minHours) {
     reasons.push(
-      `Training hours: ${hoursTotal.toFixed(1)} of ${IN_RATIO_MIN_HOURS} required`,
+      `Training hours: ${hoursTotal.toFixed(1)} of ${rules.minHours} required`,
     );
   }
-  if (hoursWithHm < IN_RATIO_MIN_HM_HOURS) {
+  if (hoursWithHm < rules.minHmHours) {
     reasons.push(
-      `Hours with the house manager: ${hoursWithHm.toFixed(1)} of ${IN_RATIO_MIN_HM_HOURS} required`,
+      `Hours with the house manager: ${hoursWithHm.toFixed(1)} of ${rules.minHmHours} required`,
     );
   }
   if (input.overdueCount > 0) {
@@ -191,6 +243,10 @@ export function lineStatusWithSignoff(
 ): TrainingRequirementStatus {
   if (stored === "waived_na") return stored;
   if (signoff && !signoff.na) return "complete";
+  // A staff member may mark their own line N/A with a reason (the house
+  // manager reviews it before countersigning). Hosted RLS keeps the stored
+  // status at "pending" for them, so the N/A sign-off itself is the record.
+  if (signoff?.na) return "waived_na";
   return stored;
 }
 

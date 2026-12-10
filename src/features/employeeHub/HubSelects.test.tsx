@@ -585,24 +585,24 @@ describe("Hub selects migration (slice 11b)", () => {
     await unmount(root, container);
   });
 
-  it("F: returning an approved timecard needs a note", async () => {
+  it("F: an approved timecard offers no decision — no Request changes, no re-approval (T111)", async () => {
     const { container, root } = await mountHub("timecards", {
       listPayPeriods: async () => [period("open")],
       getOvertimeRules: async () => null,
       getTimecardApproval: async () => ({
         id: "a1", payPeriodId: "pp-1", staffId: "user-alex", status: "approved",
-        submittedAt: null, decidedBy: null, decidedAt: null, note: null,
+        submittedAt: null, decidedBy: "user-pat", decidedAt: "2026-11-15T18:30:00Z", note: "Matches the schedule",
       }),
     }, reviewer);
     await click(triggerIn(container, "Staff")!);
     await click(openItems(container).find((el) => el.textContent === "Alex Rivera")!);
     for (let i = 0; i < 3; i += 1) await React.act(async () => { await settle(); });
-    const back = button(container, "Request changes") as HTMLButtonElement;
-    assert.ok(back);
-    assert.equal(back.disabled, true);
-    const note = [...container.querySelectorAll("input")].find((i) => i.closest("label")?.textContent?.includes("Note for"))!;
-    await setFieldValue(note, "Missing clock-out");
-    assert.equal((button(container, "Request changes") as HTMLButtonElement).disabled, false);
+    assert.equal(button(container, "Request changes"), undefined);
+    assert.equal(button(container, "Approve timecard"), undefined);
+    const note = [...container.querySelectorAll("input")].find((i) => i.closest("label")?.textContent?.includes("Note for"));
+    assert.equal(note, undefined, "no note field on an approved timecard");
+    assert.ok(container.textContent?.includes("Approved by Pat Morgan"), "the approver is named");
+    assert.ok(container.textContent?.includes("Decision note: Matches the schedule"), "this card's own note");
     await unmount(root, container);
   });
 

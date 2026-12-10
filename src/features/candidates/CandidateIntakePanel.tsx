@@ -1,14 +1,28 @@
 import InviteMemberForm, { InviteCreatedView, type CreatedInvitation } from "../InviteMemberForm";
 import { CertificateForm } from "../certificates/CertificateManager";
 import EmployeeOnboardingPanel, { onboardingLabels, type OnboardingSummary } from "./EmployeeOnboardingPanel";
+import DocumentPreviewDialog, { watermarkText, type LoadedDocument } from "./DocumentPreviewDialog";
 import { activationUrl } from "./activation";
-import { useEffect, useMemo, useState } from "react";
+import { CandidateRecordSummary, ShareLinkBox } from "./CandidateRecord";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertCircle, CheckCircle2, CircleDot, Download, Eye, FileText, FolderCheck, Inbox, Lock,
+  MinusCircle, Search, UserPlus, XCircle, type LucideIcon,
+} from "lucide-react";
 import { createSupabaseBrowserClient, isSupabaseConfigured } from "../../data";
+import { useData } from "../../data/DataProvider";
 import { downloadBlob } from "../../data/openFile";
 import { hasPermission } from "../../data/permissions";
 import type { HrStore } from "../../data/hrStore";
 import type { SessionUser } from "../../data/types";
-import { intakeFields, type Answers, type FieldMode, type FieldSettings, type FieldKey } from "./intake";
+import {
+  base64ToBytes, fieldLabel, intakeFields, requestableDocuments, type Answers, type FieldMode, type FieldSettings, type FieldKey,
+} from "./intake";
+import {
+  autoFilePlan, documentCategories, fileExtension, filingStatus, filingStatusLabels, filingTarget,
+  filterCandidateRows, i9ChoiceSummary, missingRequirements, pipelineLabels, sensitiveDocumentKeys,
+  type FilingStatus, type FilingTarget, type PipelineState,
+} from "./documents";
 import "./candidateIntake.css";
 
 const statusLabels = {
@@ -20,6 +34,21 @@ const statusLabels = {
   withdrawn: "Withdrawn",
 };
 type Status = keyof typeof statusLabels;
+const statusIcons: Record<Status, LucideIcon> = {
+  submitted: Inbox,
+  review: Eye,
+  hired: CheckCircle2,
+  additional_info: AlertCircle,
+  rejected: XCircle,
+  withdrawn: MinusCircle,
+};
+const filingIcons: Record<FilingStatus, LucideIcon> = {
+  filed: FolderCheck,
+  profile: Lock,
+  needs_details: AlertCircle,
+};
+type FileMeta = { name: string; contentType: string; size: number };
+type UploadMeta = Partial<Record<string, { contentType?: string; fileName?: string | null; files?: FileMeta[] }>>;
 type IntakeRow = {
   id: string;
   expires_at: string;
@@ -29,14 +58,31 @@ type IntakeRow = {
   status: Status | null;
   candidate_name: string | null;
   position: string | null;
+  email?: string | null;
+  documents?: string[];
+  fields?: Record<string, string> | null;
+  requested_documents?: Record<string, string> | null;
+  invited_name?: string | null;
+  invited_email?: string | null;
+  invited_position?: string | null;
+  link_sent_at?: string | null;
+  opened_at?: string | null;
+  /** Pre-submission stage of a candidate record; null once submitted and for legacy links. */
+  pipeline?: PipelineState | null;
 };
+type Filter = Status | PipelineState | "all";
 type Detail = {
   answers: Answers;
   consent_text: string | null;
   documents: FieldKey[];
   notes: { note: string; actor: string; at: string }[];
   status: Status;
+  fields?: Record<string, string> | null;
+  requested_documents?: Record<string, string> | null;
+  upload_meta?: UploadMeta | null;
 };
+type FilingRecord = { binderItemsWithFiles: Set<string>; certificateNames: string[] };
+type Preview = { rowId: string; key: FieldKey; index?: number; title: string; watermark: string };
 
 export function canManageCandidateIntake(session: SessionUser) {
   return isSupabaseConfigured() && ["hr", "administrator"].includes(session.roleKey)
@@ -60,18 +106,31 @@ const defaultFields: FieldSettings = {
   phone: "optional", declaration: "required", signature: "required",
 };
 
+const openStatuses: Status[] = ["submitted", "review", "additional_info", "hired"];
+
+function typeLabel(contentType: string | null | undefined) {
+  return fileExtension(contentType).toUpperCase();
+}
+
+function StatusLine({ status }: { status: Status }) {
+  const Icon = statusIcons[status];
+  return <p className="candidate-status"><Icon size={18} aria-hidden="true" /> {statusLabels[status]}</p>;
+}
+
 export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
   session: SessionUser;
   store: HrStore;
   onOpenBinder: (staffId: string) => void;
 }) {
   const agencyId = session.agencyId;
+  const { api } = useData();
   const client = useMemo(() => createSupabaseBrowserClient(), []);
   const [rows, setRows] = useState<IntakeRow[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [fields, setFields] = useState<FieldSettings>(defaultFields);
-  const [shareLink, setShareLink] = useState("");
+  // A freshly issued link, shown once beside the record it belongs to.
+  const [shareLink, setShareLink] = useState<{ url: string; rowId: string; label: string } | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -79,7 +138,17 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [employeeId, setEmployeeId] = useState<string | null>(null);
   const [invitation, setInvitation] = useState<CreatedInvitation | null>(null);
-  const [certificate, setCertificate] = useState<{ employee: Employee; file: File } | null>(null);
+  const [certificate, setCertificate] = useState<{
+    employee: Employee; file: File; target: Extract<FilingTarget, { kind: "certificate" }>;
+  } | null>(null);
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<Filter>("all");
+  const [addOpen, setAddOpen] = useState(false);
+  const [requestOpen, setRequestOpen] = useState(false);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [filing, setFiling] = useState<Record<string, FilingRecord>>({});
+  const [autoFiled, setAutoFiled] = useState<Record<string, string[]>>({});
+  const autoFileStarted = useRef(new Set<string>());
   const canManageFiles = hasPermission(session, "certificates.manage");
 
   const loadRecordedEmployees = useMemo(() => async () => {
@@ -111,6 +180,88 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
     return () => { live = false; };
   }, [request, loadRecordedEmployees]);
 
+  /**
+   * One stored document through the gated, audit-logged download action, or
+   * the preview action (same gates, logged as candidate.preview).
+   */
+  async function loadDocument(rowId: string, key: FieldKey, index?: number, action: "download" | "preview" = "download"): Promise<LoadedDocument> {
+    const data = await request(action, rowId, { key });
+    if (key === "additional_documents") {
+      const file = (data?.files as { name: string; contentType: string; base64: string }[] | undefined)?.[index ?? 0];
+      if (!file) throw new Error("Candidate document unavailable.");
+      return { bytes: base64ToBytes(file.base64), contentType: file.contentType, fileName: file.name };
+    }
+    const contentType: string = data.contentType ?? "application/pdf";
+    return {
+      bytes: base64ToBytes(data.base64), contentType,
+      fileName: data.fileName || `${fieldLabel(key)}.${fileExtension(contentType)}`,
+    };
+  }
+
+  async function readFilingRecord(employee: Employee) {
+    const [documents, certificates] = await Promise.all([
+      store.listBinderDocuments(employee.employeeId),
+      api.listCertificates(employee.employeeId).catch(() => []),
+    ]);
+    return {
+      binderItemsWithFiles: new Set(documents.map((document) => document.itemKey)),
+      certificateNames: certificates.map((entry) => entry.certName),
+    };
+  }
+
+  // Carry-over: file an activated employee's résumé and education record into
+  // their issued New Hire Binder once, using the same existence checks as the
+  // manual buttons. Certificates need dates the candidate never gave and
+  // identity documents never leave the encrypted profile.
+  useEffect(() => {
+    if (!canManageFiles) return;
+    for (const employee of employees) {
+      const applicationId = employee.applicationId;
+      if (!employee.activatedAt || !applicationId || autoFileStarted.current.has(employee.employeeId)) continue;
+      autoFileStarted.current.add(employee.employeeId);
+      void (async () => {
+        try {
+          const binder = await store.peekBinder(employee.employeeId, employee.roleKey);
+          const record = await readFilingRecord(employee);
+          const filedNow: string[] = [];
+          if (binder.id) {
+            const documentItems = new Set(binder.sections.flatMap((section) =>
+              section.items.filter((item) => item.kind === "document").map((item) => item.key)));
+            const fillable = ["resume", "education_certificate", "cpr_certificate", "l1ma_certificate", "cpi_certificate", "pbs_certificate"]
+              .some((key) => {
+                const target = filingTarget(key);
+                const itemKey = target.kind === "binder" ? target.itemKey : target.kind === "certificate" ? target.binderItemKey : "";
+                return documentItems.has(itemKey) && !record.binderItemsWithFiles.has(itemKey);
+              });
+            if (fillable) {
+              const application: Detail = await request("detail", applicationId);
+              const plan = autoFilePlan({
+                documents: application.documents, binderDocumentItems: documentItems,
+                binderItemsWithFiles: record.binderItemsWithFiles,
+              });
+              for (const step of plan) {
+                const document = await loadDocument(applicationId, step.key);
+                await store.uploadBinderDocument({
+                  staffId: employee.employeeId, itemKey: step.itemKey, uploaderName: session.fullName,
+                  file: new File([document.bytes as BlobPart], document.fileName, { type: document.contentType }),
+                });
+                record.binderItemsWithFiles.add(step.itemKey);
+                filedNow.push(fieldLabel(step.key));
+              }
+            }
+          }
+          setFiling((current) => ({ ...current, [employee.employeeId]: record }));
+          if (filedNow.length) setAutoFiled((current) => ({ ...current, [applicationId]: filedNow }));
+        } catch {
+          // Leave the documents in the candidate profile; the manual file buttons stay available.
+          autoFileStarted.current.delete(employee.employeeId);
+        }
+      })();
+    }
+    // Runs when the employee list loads or changes; each employee is handled once per visit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [employees, canManageFiles]);
+
   async function manageInvitation(employee: Employee, action: "renew" | "revoke") {
     if (!client) return;
     setBusy(true);
@@ -136,24 +287,41 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
     setBusy(true);
     setError("");
     try {
-      const data = await request("download", rowId, { key });
-      const label = intakeFields.find((field) => field.key === key)?.label ?? "Candidate document";
-      const bytes = Uint8Array.from(atob(data.base64), (character) => character.charCodeAt(0));
-      const file = new File([bytes], `${label}.pdf`, { type: "application/pdf" });
-      if (key === "cpr_certificate") {
-        setCertificate({ employee, file });
+      const document = await loadDocument(rowId, key);
+      const file = new File([document.bytes as BlobPart], document.fileName, { type: document.contentType });
+      const target = filingTarget(key);
+      if (target.kind === "certificate") {
+        setCertificate({ employee, file, target });
         return;
       }
-      const itemKey = key === "resume" ? "resume" : "education-record";
+      if (target.kind !== "binder") throw new Error("This document stays in the candidate profile.");
+      const itemKey = target.itemKey;
       const binder = await store.getBinder(employee.employeeId, employee.roleKey);
       const includesItem = binder.sections.some((section) => section.items.some((item) => item.key === itemKey && item.kind === "document"));
       if (!includesItem) throw new Error("This binder template has no matching document item.");
       const filed = await store.listBinderDocuments(employee.employeeId);
       if (filed.some((document) => document.itemKey === itemKey)) throw new Error("This binder item already has a file.");
       await store.uploadBinderDocument({ staffId: employee.employeeId, itemKey, file, uploaderName: session.fullName });
+      setFiling((current) => ({ ...current, [employee.employeeId]: {
+        binderItemsWithFiles: new Set([...(current[employee.employeeId]?.binderItemsWithFiles ?? []), itemKey]),
+        certificateNames: current[employee.employeeId]?.certificateNames ?? [],
+      } }));
       setNotice("Document filed in New Hire Binder for verification.");
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not file the candidate document.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function downloadDocument(rowId: string, key: FieldKey, index?: number) {
+    setBusy(true);
+    setError("");
+    try {
+      const document = await loadDocument(rowId, key, index);
+      downloadBlob(document.fileName, new Blob([document.bytes as BlobPart], { type: document.contentType }));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not download the candidate document.");
     } finally {
       setBusy(false);
     }
@@ -190,18 +358,23 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
         setSelected(id ?? null);
         setDetail(data);
         setNote("");
+        setRequestOpen(false);
         return;
       }
-      if (action === "download") {
-        const key = (payload as { key: FieldKey }).key;
-        const label = intakeFields.find((field) => field.key === key)?.label ?? "Candidate document";
-        const bytes = Uint8Array.from(atob(data.base64), (character) => character.charCodeAt(0));
-        downloadBlob(`${label}.pdf`, new Blob([bytes], { type: "application/pdf" }));
-        return;
+      if ((action === "issue_link" || action === "request_documents") && id && data?.token) {
+        const row = rows.find((entry) => entry.id === id);
+        setShareLink({
+          url: `${window.location.origin}${window.location.pathname}#/candidate-intake/${data.token}`, rowId: id,
+          label: action === "issue_link"
+            ? `Application link for ${row?.invited_name ?? "this candidate"}` : "Private document request link",
+        });
       }
-      if (action === "create" || action === "request_documents") {
-        setShareLink(`${window.location.origin}${window.location.pathname}#/candidate-intake/${data.token}`);
+      if (action === "revoke" && shareLink?.rowId === id) setShareLink(null);
+      if (action === "create_candidate") {
+        setAddOpen(false);
+        setNotice("Candidate added. Send their application link from their record.");
       }
+      if (action === "request_documents") setRequestOpen(false);
       if (action === "note") setNote("");
       setRows(await request("list"));
       if (id && id === selected) setDetail(await request("detail", id));
@@ -210,6 +383,84 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
     } finally {
       setBusy(false);
     }
+  }
+
+  const visibleRows = filterCandidateRows(rows, query, statusFilter);
+
+  async function copyShareLink(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      setNotice("Link copied.");
+    } catch {
+      setNotice("Select the link and copy it manually.");
+    }
+  }
+
+  function openPreview(row: IntakeRow, key: FieldKey, title: string, index?: number) {
+    setPreview({
+      rowId: row.id, key, index, title,
+      watermark: watermarkText({
+        candidateName: detail?.answers.name || row.candidate_name || "Candidate",
+        viewerName: session.fullName, at: new Date(),
+      }),
+    });
+  }
+  const filtersActive = query.trim() !== "" || statusFilter !== "all";
+
+  function documentRow(row: IntakeRow, key: FieldKey, employee: Employee | undefined) {
+    const meta = detail?.upload_meta?.[key];
+    const label = fieldLabel(key);
+    const record = employee ? filing[employee.employeeId] : undefined;
+    const status = employee?.activatedAt && record ? filingStatus(key, record) : null;
+    const StatusIcon = status ? filingIcons[status] : null;
+    const target = filingTarget(key);
+    if (key === "additional_documents") {
+      const files = meta?.files ?? [];
+      return <li key={key} className="candidate-doc">
+        <p className="candidate-doc-name"><FileText size={18} aria-hidden="true" /> {label}</p>
+        {status && StatusIcon && <p className={`candidate-chip ${status}`}><StatusIcon size={16} aria-hidden="true" /> {filingStatusLabels[status]}</p>}
+        {files.length ? <ul className="candidate-doc-files">
+          {files.map((file, index) => <li key={`${file.name}-${index}`}>
+            <span>{file.name} <span className="candidate-doc-type">{typeLabel(file.contentType)}</span></span>
+            <span className="candidate-actions">
+              <button type="button" className="candidate-action" disabled={busy}
+                onClick={() => openPreview(row, key, file.name, index)}>
+                <Eye size={18} aria-hidden="true" /> Preview<span className="candidate-visually-hidden"> {file.name}</span>
+              </button>
+              <button type="button" className="candidate-action" disabled={busy} onClick={() => void downloadDocument(row.id, key, index)}>
+                <Download size={18} aria-hidden="true" /> Download<span className="candidate-visually-hidden"> {file.name}</span>
+              </button>
+            </span>
+          </li>)}
+        </ul> : <span className="candidate-actions">
+          <button type="button" className="candidate-action" disabled={busy}
+            onClick={() => openPreview(row, key, label, 0)}>
+            <Eye size={18} aria-hidden="true" /> Preview first file
+          </button>
+        </span>}
+      </li>;
+    }
+    return <li key={key} className="candidate-doc">
+      <p className="candidate-doc-name">
+        <FileText size={18} aria-hidden="true" /> {label}
+        {meta?.fileName && <span className="candidate-doc-file">{meta.fileName}</span>}
+        <span className="candidate-doc-type">{typeLabel(meta?.contentType)}</span>
+      </p>
+      {status && StatusIcon && <p className={`candidate-chip ${status}`}><StatusIcon size={16} aria-hidden="true" /> {filingStatusLabels[status]}</p>}
+      <span className="candidate-actions">
+        <button type="button" className="candidate-action" disabled={busy}
+          onClick={() => openPreview(row, key, label)}>
+          <Eye size={18} aria-hidden="true" /> Preview<span className="candidate-visually-hidden"> {label}</span>
+        </button>
+        <button type="button" className="candidate-action" disabled={busy} onClick={() => void downloadDocument(row.id, key)}>
+          <Download size={18} aria-hidden="true" /> Download {label}
+        </button>
+        {employee?.activatedAt && canManageFiles && target.kind !== "profile" && status !== "filed" &&
+          <button type="button" className="candidate-action" disabled={busy} onClick={() => void fileCandidateDocument(row.id, key, employee)}>
+            <FolderCheck size={18} aria-hidden="true" /> {target.kind === "certificate" ? "File in Certificates" : "File in New Hire Binder"}
+          </button>}
+      </span>
+    </li>;
   }
 
   return (
@@ -221,23 +472,30 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
       </div>}
       <h2>Candidate intake</h2>
       {error && <p role="alert">{error}</p>}
-      <details>
-        <summary>Create an application link</summary>
+      <details className="candidate-add" open={addOpen} onToggle={(event) => setAddOpen(event.currentTarget.open)}>
+        <summary><UserPlus size={18} aria-hidden="true" /> Add a candidate (interview passed)</summary>
+        <p className="candidate-upload-hint">
+          Add candidates once they pass their interview. Their application packet goes out from their record, by link.
+        </p>
         <form onSubmit={(event) => {
           event.preventDefault();
           const form = new FormData(event.currentTarget);
-          void act("create", undefined, {
+          void act("create_candidate", undefined, {
+            name: form.get("name"), email: form.get("email"), position: form.get("position"),
             days: form.get("days"), retention_days: form.get("retention_days"), fields, consent_text: form.get("consent_text"),
           });
         }}>
-          <label>Link expires after (days)
-            <input name="days" type="number" min={1} max={30} defaultValue={7} required />
+          <label>Candidate name
+            <input name="name" autoComplete="off" maxLength={200} required />
           </label>
-          <label>Retain candidate data for (days)
-            <input name="retention_days" type="number" min={30} max={365} defaultValue={90} required />
+          <label>Email
+            <input name="email" type="email" autoComplete="off" maxLength={254} required />
+          </label>
+          <label>Position
+            <input name="position" autoComplete="off" maxLength={200} />
           </label>
           <fieldset>
-            <legend>Application fields</legend>
+            <legend>Application packet fields</legend>
             {intakeFields.filter((field) => !("postHire" in field)).map(({ key, label }) => (
               <label key={key}>{label}
                 <select value={fields[key] ?? "hidden"} onChange={(event) => {
@@ -250,43 +508,92 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
               </label>
             ))}
           </fieldset>
-          {fields.consent && fields.consent !== "hidden" && <label>Consent text shown to applicants
+          {fields.consent && fields.consent !== "hidden" && <label>Consent text shown to the candidate
             <textarea name="consent_text" maxLength={4000} rows={5} required />
           </label>}
-          <button disabled={busy}>Create link</button>
+          <label>Link stays valid for (days)
+            <input name="days" type="number" min={1} max={30} defaultValue={7} required />
+          </label>
+          <label>Retain candidate data for (days)
+            <input name="retention_days" type="number" min={30} max={365} defaultValue={90} required />
+          </label>
+          <button disabled={busy}>Add candidate</button>
         </form>
       </details>
-      {shareLink && <div>
-        <label>Private application link <input value={shareLink} readOnly onFocus={(event) => event.target.select()} /></label>
-        <button onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(shareLink);
-            setNotice("Link copied.");
-          } catch {
-            setNotice("Select the link and copy it manually.");
-          }
-        }}>Copy link</button>
-        <button onClick={() => { setShareLink(""); setNotice(""); }}>Hide link</button>
-      </div>}
       {notice && <p role="status">{notice}</p>}
-      <h3>Applications and links</h3>
+      <h3>Candidates and applications</h3>
       <div className="candidate-summary">
+        {(Object.keys(pipelineLabels) as PipelineState[]).map((stage) =>
+          <span key={stage}>{rows.filter((row) => row.pipeline === stage).length} {pipelineLabels[stage].toLowerCase()}</span>)}
         <span>{rows.filter((row) => row.status === "submitted" || row.status === "review").length} pending review</span>
         <span>{rows.filter((row) => row.status === "additional_info").length} awaiting information</span>
         {(["hired", "partial", "complete"] as const).map((status) =>
           <span key={status}>{employees.filter((employee) => employee.onboarding.status === status).length} {onboardingLabels[status]}</span>)}
       </div>
-      {rows.map((row) => {
+      <div className="candidate-filters" role="search">
+        <label className="candidate-search">Search candidates
+          <span className="candidate-search-field">
+            <Search size={18} aria-hidden="true" />
+            <input type="search" value={query} placeholder="Name, position, or email"
+              onChange={(event) => setQuery(event.target.value)} />
+          </span>
+        </label>
+        <div className="candidate-chips" role="group" aria-label="Filter by stage or status">
+          {(["all", ...Object.keys(pipelineLabels), ...Object.keys(statusLabels)] as Filter[]).map((status) => {
+            const count = status === "all" ? rows.length
+              : rows.filter((row) => row.status === status || row.pipeline === status).length;
+            return <button key={status} type="button" className="candidate-filter-chip" aria-pressed={statusFilter === status}
+              onClick={() => setStatusFilter(status)}>
+              {statusFilter === status && <CheckCircle2 size={16} aria-hidden="true" />}
+              {status === "all" ? "All" : status in pipelineLabels ? pipelineLabels[status as PipelineState] : statusLabels[status as Status]}
+              {" "}<span className="candidate-chip-count">{count}</span>
+            </button>;
+          })}
+        </div>
+        <p className="candidate-filter-result" aria-live="polite">
+          {filtersActive ? `Showing ${visibleRows.length} of ${rows.length}` : `${rows.length} ${rows.length === 1 ? "record" : "records"}`}
+          {filtersActive && <button type="button" className="candidate-action" onClick={() => { setQuery(""); setStatusFilter("all"); }}>
+            Clear search and filters
+          </button>}
+        </p>
+      </div>
+      {filtersActive && visibleRows.length === 0 && <p role="status">No candidates match. Clear the search to see every candidate.</p>}
+      {visibleRows.map((row) => {
         const isOpen = !row.revoked_at && !row.submitted_at && Date.parse(row.expires_at) > Date.now();
         const employee = employees.find((entry) => entry.applicationId === row.id);
-        const documentOptions = intakeFields.filter((field) =>
-          "upload" in field && (!("postHire" in field) || (detail?.status === "hired" && canManageFiles)));
+        // Identity and Social Security documents are never requested by name: the
+        // post-hire set is the I-9 choice step, the driving-role license and the
+        // generic agency document.
+        const documentOptions = requestableDocuments(detail?.status === "hired" && canManageFiles);
+        const rowMissing = row.status && openStatuses.includes(row.status) && row.documents
+          ? missingRequirements({ fields: row.fields, requested: row.requested_documents, documents: row.documents }).length : 0;
+        const missing = selected === row.id && detail ? missingRequirements({
+          fields: detail.fields, requested: detail.requested_documents, documents: detail.documents,
+        }) : [];
+        const linkBox = shareLink?.rowId === row.id && <ShareLinkBox link={shareLink.url} label={shareLink.label}
+          onCopy={() => void copyShareLink(shareLink.url)} onHide={() => { setShareLink(null); setNotice(""); }} />;
+        // A post-interview record before its packet is in: invited identity,
+        // stage chip and the link lifecycle. Issuing a link never unlocks the
+        // post-hire I-9 step; that stays a hired-only document request.
+        if (row.pipeline) {
+          return <article key={row.id} className="candidate-record">
+            <CandidateRecordSummary row={row} busy={busy}
+              onSendLink={() => void act("issue_link", row.id)} onRevokeLink={() => void act("revoke", row.id)} />
+            {linkBox}
+          </article>;
+        }
         return <article key={row.id}>
           <strong>{row.candidate_name || (row.status ? "Candidate" : row.follow_up ? "Document request link" : "Application link")}</strong>
           {row.position && <p>{row.position}</p>}
-          <p>{row.status ? statusLabels[row.status] : row.submitted_at ? "Documents received" : row.revoked_at ? "Revoked" : isOpen ? "Awaiting submission" : "Expired"}</p>
+          {row.email && <p className="candidate-email">{row.email}</p>}
+          {row.status ? <StatusLine status={row.status} />
+            : <p className="candidate-status"><CircleDot size={18} aria-hidden="true" /> {row.submitted_at ? "Documents received" : row.revoked_at ? "Revoked" : isOpen ? "Awaiting submission" : "Expired"}</p>}
+          {rowMissing > 0 && <p className="candidate-chip needs_details">
+            <AlertCircle size={16} aria-hidden="true" /> {rowMissing} missing
+          </p>}
           {!row.status && <p>Expires {new Date(row.expires_at).toLocaleString()}</p>}
           {isOpen && <button disabled={busy} onClick={() => void act("revoke", row.id)}>Revoke link</button>}
+          {linkBox}
           {row.status && <button disabled={busy} onClick={() => {
             if (selected === row.id) {
               setSelected(null);
@@ -300,54 +607,70 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
               <div key={key}><dt>{label}</dt><dd>{
                 key === "signature" && detail.answers[key]?.startsWith("data:image/png;base64,")
                   ? <img className="candidate-signature" src={detail.answers[key]} alt="Drawn declaration signature" />
+                  : key === "i9_documents" ? i9ChoiceSummary(detail.answers[key])
                   : detail.answers[key]
               }</dd></div>)}</dl>
             {detail.answers.consent === "accepted" && detail.consent_text && <details>
               <summary>Accepted consent text</summary>
               <p style={{ whiteSpace: "pre-wrap" }}>{detail.consent_text}</p>
             </details>}
-            {detail.documents.map((key) => {
-              const field = intakeFields.find((item) => item.key === key);
-              if (!field || ("postHire" in field && !canManageFiles)) return null;
-              return <div key={key}>
-                <button disabled={busy} onClick={() => void act("download", row.id, { key })}>Download {field.label}</button>
-                {employee?.activatedAt && canManageFiles && !("postHire" in field) &&
-                  <button disabled={busy} onClick={() => void fileCandidateDocument(row.id, key, employee)}>
-                    {key === "cpr_certificate" ? "File in Certificates" : "File in New Hire Binder"}
-                  </button>}
-              </div>;
+            <h4>Documents</h4>
+            {missing.length > 0 ? <ul className="candidate-missing" aria-label="Missing documents">
+              {missing.map((item) => <li key={item.key} className="candidate-chip needs_details">
+                <AlertCircle size={16} aria-hidden="true" /> Missing: {item.label}
+              </li>)}
+            </ul> : (detail.fields || detail.requested_documents) && <p className="candidate-chip filed">
+              <CheckCircle2 size={16} aria-hidden="true" /> Every required document is in
+            </p>}
+            {autoFiled[row.id]?.length ? <p role="status" className="candidate-chip filed">
+              <FolderCheck size={16} aria-hidden="true" /> Filed automatically in the New Hire Binder: {autoFiled[row.id].join(", ")}
+            </p> : null}
+            {documentCategories.map((category) => {
+              const keys = category.keys.filter((key) => detail.documents.includes(key));
+              if (!keys.length || (category.sensitive && !canManageFiles)) return null;
+              return <section key={category.id} className="candidate-doc-group" aria-label={category.heading}>
+                <h5>{category.heading}</h5>
+                <ul>{keys.map((key) => documentRow(row, key, employee))}</ul>
+              </section>;
             })}
-            {detail.status === "submitted" && <button disabled={busy} onClick={() => void act("review", row.id)}>Start review</button>}
-            {["submitted", "review", "additional_info", "hired"].includes(detail.status) && <>
-              <details>
-                <summary>{detail.status === "hired" ? "Request hiring documents" : "Request documents"}</summary>
-                <form onSubmit={(event) => {
-                  event.preventDefault();
-                  const form = new FormData(event.currentTarget);
-                  const fields = Object.fromEntries([...form].filter(([, value]) => value !== "hidden"));
-                  void act("request_documents", row.id, { fields });
-                }}>
-                  {documentOptions.map(({ key, label }) => <label key={key}>{label}
-                    <select name={key} defaultValue="hidden">
-                      <option value="hidden">Hidden</option>
-                      <option value="optional">Optional</option>
-                      <option value="required">Required</option>
-                    </select>
-                  </label>)}
-                  <button disabled={busy}>Create document request link</button>
-                </form>
-              </details>
-              {detail.status !== "hired" && <>
-                <details>
-                  <summary>Approve and hire</summary>
-                  <InviteMemberForm key={row.id} candidate={{
-                    id: row.id, name: detail.answers.name, email: detail.answers.email, position: detail.answers.position,
-                  }} onCreated={(result) => void showNewEmployee(result, row.id)} />
-                </details>
+            {!canManageFiles && detail.documents.some((key) => sensitiveDocumentKeys.includes(key)) &&
+              <p className="candidate-chip profile"><Lock size={16} aria-hidden="true" /> Identity documents are on file. Certificate managers can open them.</p>}
+            <div className="candidate-actions candidate-quick-actions">
+              {detail.status === "submitted" && <button disabled={busy} onClick={() => void act("review", row.id)}>Start review</button>}
+              {openStatuses.includes(detail.status) && <button type="button" disabled={busy} aria-expanded={requestOpen}
+                onClick={() => setRequestOpen(!requestOpen)}>
+                {detail.status === "hired" ? "Request hiring documents" : "Request additional information"}
+              </button>}
+              {detail.status !== "hired" && openStatuses.includes(detail.status) && <>
                 <button disabled={busy} onClick={() => void act("reject", row.id)}>Reject application</button>
                 <button disabled={busy} onClick={() => void act("withdraw", row.id)}>Record withdrawal</button>
               </>}
-            </>}
+            </div>
+            {requestOpen && openStatuses.includes(detail.status) && <form className="candidate-request" onSubmit={(event) => {
+              event.preventDefault();
+              const form = new FormData(event.currentTarget);
+              const fields = Object.fromEntries([...form].filter(([, value]) => value !== "hidden"));
+              void act("request_documents", row.id, { fields });
+            }}>
+              <h5>{detail.status === "hired" ? "Request hiring documents" : "Request documents"}</h5>
+              {documentOptions.map(({ key, label }) => <label key={key}>{label}
+                {key === "i9_documents" && <span className="candidate-upload-hint">
+                  The employee chooses one List A document, or one List B and one List C document.
+                </span>}
+                <select name={key} defaultValue="hidden">
+                  <option value="hidden">Hidden</option>
+                  <option value="optional">Optional</option>
+                  <option value="required">Required</option>
+                </select>
+              </label>)}
+              <button disabled={busy}>Create document request link</button>
+            </form>}
+            {detail.status !== "hired" && openStatuses.includes(detail.status) && <details>
+              <summary>Approve and hire</summary>
+              <InviteMemberForm key={row.id} candidate={{
+                id: row.id, name: detail.answers.name, email: detail.answers.email, position: detail.answers.position,
+              }} onCreated={(result) => void showNewEmployee(result, row.id)} />
+            </details>}
             <h4>Internal notes</h4>
             {detail.notes.map((entry, index) => <p key={index}>
               <time dateTime={entry.at}>{new Date(entry.at).toLocaleString()}</time> · {entry.note}
@@ -382,8 +705,18 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
         </>}
       </article>)}
       {certificate && <CertificateForm staffName={certificate.employee.name} userId={certificate.employee.employeeId}
-        editing={null} initialFile={certificate.file} onClose={() => setCertificate(null)}
-        onSaved={async () => { setCertificate(null); setNotice("Candidate certificate filed."); }} />}
+        editing={null} initialFile={certificate.file} initialKind={certificate.target.certName}
+        renewalYears={certificate.target.renewal.kind === "years" ? certificate.target.renewal.years : undefined}
+        onClose={() => setCertificate(null)}
+        onSaved={async () => {
+          const employee = certificate.employee;
+          setCertificate(null);
+          setNotice("Candidate certificate filed.");
+          const record = await readFilingRecord(employee).catch(() => null);
+          if (record) setFiling((current) => ({ ...current, [employee.employeeId]: record }));
+        }} />}
+      {preview && <DocumentPreviewDialog title={preview.title} watermark={preview.watermark} onClose={() => setPreview(null)}
+        load={() => loadDocument(preview.rowId, preview.key, preview.index, "preview")} />}
     </section>
   );
 }

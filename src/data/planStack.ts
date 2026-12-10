@@ -38,6 +38,12 @@ export interface ProviderContact {
   email: string;
   address: string;
   notes: string;
+  /** ISP workflow P1: the provider's practice / organization, when the plan gives one. */
+  organization?: string;
+  /** ISP workflow P1: "pcsp" when placed from an accepted PCSP proposal. */
+  source?: "pcsp" | "manual";
+  /** ISP workflow P1: the accepted proposal that placed this contact. */
+  sourceItemId?: string;
 }
 
 export type SexCode = "" | "M" | "F" | "X";
@@ -396,6 +402,14 @@ export function normalizeProviderContacts(value: unknown): ProviderContact[] {
         email: typeof row.email === "string" ? row.email.trim() : "",
         address: typeof row.address === "string" ? row.address.trim() : "",
         notes: typeof row.notes === "string" ? row.notes.trim() : "",
+        // Provenance survives a later contact edit (ISP workflow P1).
+        ...(typeof row.organization === "string" && row.organization.trim()
+          ? { organization: row.organization.trim() }
+          : {}),
+        ...(row.source === "pcsp" ? { source: "pcsp" as const } : {}),
+        ...(typeof row.sourceItemId === "string" && row.sourceItemId
+          ? { sourceItemId: row.sourceItemId }
+          : {}),
       },
     ];
   });

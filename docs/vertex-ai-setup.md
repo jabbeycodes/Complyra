@@ -31,8 +31,9 @@ project id (`vertex_project_id`) on `agency_ai_settings`.
    ```bash
    supabase secrets set VERTEX_SERVICE_ACCOUNT_JSON="$(cat /path/to/key.json)"
    supabase secrets set VERTEX_PROJECT_ID=<your-gcp-project-id>
-   # optional — defaults to us-central1:
-   supabase secrets set VERTEX_LOCATION=us-central1
+   # optional — defaults to us (the US multi-region endpoint,
+   # aiplatform.us.rep.googleapis.com; keeps ML processing in the US):
+   supabase secrets set VERTEX_LOCATION=us
    # optional — model id; the agency's saved model takes precedence:
    supabase secrets set GEMINI_MODEL='gemini-2.5-flash'
    ```

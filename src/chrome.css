@@ -1,0 +1,448 @@
+/*
+ * App chrome polish — DESIGN SAMPLE for founder verdict (Dinggao-inspired).
+ *
+ * Takes the feel of Dinggao's liquid-glass pieces (floating dock, segmented
+ * capsule, fluid toggle, command bar) and leaves the flash: no WebGL, no
+ * refraction, no chromatic edges, no looping light. What carries over:
+ *
+ *   - Frosted chrome: a warm Sheet/Paper tint at 94–96% over a 24px blur,
+ *     opaque enough that nothing behind can be read through it.
+ *   - Edge light: a bright top rim and a Rule-tone lower rim (Dinggao's
+ *     dual-direction Fresnel rims, reduced to two 1px inset lines).
+ *   - Depth: a tight contact shadow plus a soft long one, deepening a step
+ *     when a control lifts (focus, press, arrival).
+ *   - Motion: a smootherstep glide for travel, a ~4% damped spring for
+ *     arrival, and a direction-aware stretch on the selection thumb (the
+ *     leading edge moves first, the trailing edge catches up).
+ *
+ * Rules held: glass on chrome only (header bands, the dock, sheet and modal
+ * heads, the command bar) — records, forms and grids stay solid. Palette,
+ * fonts and radii are the house tokens. Every target stays ≥48px. Reduced
+ * motion zeroes the durations (tokens.css) and the global guard stops the
+ * transitions; reduced transparency, more contrast, or a webview that cannot
+ * blur turns the glass solid (tokens.css).
+ *
+ * Imported last (main.tsx) so it layers over styles.css, layout.css and the
+ * mobile sheets without editing their rules in place.
+ */
+
+/* ---------------------------------------------------------------- *
+ * 1. Header band — the desktop topbar becomes a frosted sticky band.
+ * ---------------------------------------------------------------- */
+.topbar {
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
+  z-index: 30;
+  background: var(--glass-paper);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  border-bottom: 1px solid var(--glass-hairline);
+  box-shadow: var(--glass-rim-top);
+}
+/* layout.css made the narrow bar solid because, unblurred, content read
+ * through it. With the blur in place it cannot; without blur the glass
+ * tokens are already solid. */
+@media (max-width: 900px) {
+  .topbar {
+    background: var(--glass-paper);
+  }
+}
+
+/* The phone/Capacitor overflow guard (styles.css) uses overflow-x:hidden,
+ * which quietly turns body and the shells into scroll containers that
+ * never scroll — so position:sticky had nothing to stick to and the band
+ * scrolled away. overflow-x:clip keeps the same horizontal guard without
+ * creating a scroll container. Webviews without clip keep the old rule. */
+@supports (overflow: clip) {
+  body,
+  .app-shell,
+  .main-shell,
+  .page-shell {
+    overflow-x: clip;
+  }
+}
+
+/* Icon buttons in the band: 48px targets, round, a soft press. */
+.topbar .icon-button {
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
+  border-radius: var(--radius-pill);
+  transition:
+    background-color var(--dur-quick) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+.topbar .icon-button:active {
+  transform: scale(var(--press-scale));
+}
+
+/* ---------------------------------------------------------------- *
+ * 2. Command bar — the topbar search becomes a glass capsule that
+ *    lifts on focus (Dinggao's command bar, minus the orbiting beam).
+ * ---------------------------------------------------------------- */
+@media (min-width: 721px) {
+  .global-search {
+    width: clamp(200px, 24vw, 320px);
+    min-height: var(--tap-min);
+    padding: 0 8px 0 16px;
+    border-radius: var(--radius-pill);
+    background: var(--glass-sheet);
+    border: 1px solid var(--glass-hairline);
+    box-shadow:
+      var(--glass-rim-top),
+      0 1px 2px rgba(36, 30, 24, 0.06);
+    color: var(--color-ink-2);
+    cursor: text;
+    transition:
+      box-shadow var(--dur-spring) var(--ease-spring),
+      border-color var(--dur-quick) var(--ease-out),
+      transform var(--dur-spring) var(--ease-spring);
+  }
+  .global-search input {
+    min-height: 46px;
+    font-size: 15px;
+    color: var(--color-ink);
+  }
+  .global-search input::placeholder {
+    color: var(--color-muted);
+  }
+  .global-search kbd {
+    padding: 4px 8px;
+    border-radius: var(--radius-pill);
+    border-color: var(--color-line);
+    background: var(--color-sheet-soft);
+    color: var(--color-muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  /* Focus: the capsule lifts a step and takes the house focus ring. */
+  .global-search:focus-within {
+    border-color: var(--color-accent);
+    box-shadow:
+      var(--glass-rim-top),
+      0 0 0 3px var(--color-focus),
+      var(--glass-depth-lift);
+    transform: translateY(-1px);
+  }
+}
+/* Phone: the focused, expanded field gets the same capsule. */
+@media (max-width: 720px) {
+  .global-search:focus-within {
+    height: var(--tap-min);
+    border-radius: var(--radius-pill);
+    background: var(--color-sheet);
+    border-color: var(--color-accent);
+    box-shadow: 0 0 0 3px var(--color-focus), var(--glass-depth);
+  }
+}
+
+/* Results: a solid sheet (it is a list to read, so no glass behind the
+ * words), with the chrome's rim light, depth and spring arrival. */
+.search-results {
+  top: calc(100% + 10px);
+  padding: 8px;
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card-lg);
+  box-shadow: var(--glass-rim-top), var(--glass-depth-lift);
+  transform-origin: top right;
+  animation: cr-pop var(--dur-spring) var(--ease-spring) both;
+}
+.search-results [data-slot="command-item"] {
+  min-height: var(--tap-min);
+  padding: 10px 12px;
+  border-radius: 12px;
+  transition: background-color var(--dur-quick) var(--ease-out);
+}
+.search-results [data-slot="command-item"][data-highlighted] {
+  background: var(--color-sheet-soft);
+  box-shadow: inset 0 0 0 1px var(--color-line);
+}
+
+/* ---------------------------------------------------------------- *
+ * 3. Modal — glass head over a solid body, rim light, spring arrival.
+ * ---------------------------------------------------------------- */
+.modal {
+  background: var(--color-sheet);
+  border-color: var(--color-line);
+  box-shadow: var(--glass-rim-top), var(--glass-depth-lift),
+    0 40px 90px -30px rgba(36, 30, 24, 0.35);
+}
+.modal-backdrop,
+.modal::backdrop {
+  background: var(--color-scrim);
+  -webkit-backdrop-filter: blur(6px) saturate(1.2);
+  backdrop-filter: blur(6px) saturate(1.2);
+}
+/* The sticky head is chrome: the body scrolls under frosted glass. The
+ * body itself (forms, records) stays solid sheet. */
+.modal-head {
+  background: var(--glass-sheet);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  border-bottom-color: var(--glass-hairline);
+  box-shadow: var(--glass-rim-top);
+}
+.modal-head h2 {
+  font-family: var(--font-display);
+  font-weight: var(--display-weight);
+  color: var(--color-ink);
+}
+/* Opening rides the spring (scale + lift settle with ~4% overshoot);
+ * opacity keeps the plain ease-out so nothing flashes. */
+.modal[data-slot="dialog-content"],
+.modal[data-slot="alert-dialog-content"] {
+  transition:
+    opacity var(--dur-open) var(--ease-out),
+    transform var(--dur-spring) var(--ease-spring);
+}
+.modal[data-starting-style],
+.modal[data-ending-style] {
+  transform: translateY(calc(var(--rise-open) * 2)) scale(0.97);
+}
+/* Closing is quicker and does not bounce. */
+.modal[data-ending-style] {
+  transition:
+    opacity var(--dur-quick) var(--ease-out),
+    transform var(--dur-quick) var(--ease-out);
+}
+
+/* ---------------------------------------------------------------- *
+ * 4. Floating dock — the mobile bottom navigation pill as frosted glass
+ *    with a sliding selection bead (see BottomNavPill.tsx).
+ * ---------------------------------------------------------------- */
+.msh-bottomnav {
+  isolation: isolate;
+  background: var(--glass-sheet);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  border: 1px solid var(--glass-hairline);
+  box-shadow: var(--glass-rim-top), var(--glass-rim-low), var(--glass-depth);
+}
+/* The bead: one element that travels to the active destination. Its two
+ * edges move separately — the leading edge on the glide, the trailing
+ * edge a beat later — so it stretches in transit and settles round
+ * (Dinggao's velocity-coupled stretch, done with two CSS transitions). */
+.msh-nav-bead {
+  --slot: calc((100% - 20px - 2px * (var(--nav-count) - 1)) / var(--nav-count));
+  position: absolute;
+  z-index: 0;
+  top: 8px;
+  bottom: 8px;
+  left: calc(10px + var(--nav-index) * (var(--slot) + 2px));
+  right: calc(10px + (var(--nav-count) - 1 - var(--nav-index)) * (var(--slot) + 2px));
+  border-radius: var(--radius-pill);
+  background: var(--color-paper-2);
+  box-shadow:
+    var(--glass-rim-top),
+    inset 0 0 0 1px rgba(181, 154, 116, 0.35),
+    0 4px 12px -4px rgba(36, 30, 24, 0.22);
+  pointer-events: none;
+  transition:
+    left var(--dur-glide) var(--ease-glide),
+    right var(--dur-glide) var(--ease-glide),
+    opacity var(--dur-quick) var(--ease-out);
+}
+.msh-nav-bead[data-dir="right"] {
+  transition:
+    right var(--dur-glide) var(--ease-glide),
+    left var(--dur-spring) var(--ease-spring) 70ms,
+    opacity var(--dur-quick) var(--ease-out);
+}
+.msh-nav-bead[data-dir="left"] {
+  transition:
+    left var(--dur-glide) var(--ease-glide),
+    right var(--dur-spring) var(--ease-spring) 70ms,
+    opacity var(--dur-quick) var(--ease-out);
+}
+.msh-nav-bead[data-hidden] {
+  opacity: 0;
+}
+.msh-nav-item {
+  position: relative;
+  z-index: 1;
+  transition:
+    color var(--dur-quick) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+/* The bead carries the selection; the item keeps its ink and weight so
+ * the active page still reads without the shape (and aria-current says
+ * it to a screen reader). */
+.msh-bottomnav .msh-nav-item.active {
+  background: transparent;
+  color: var(--color-moss-deep);
+}
+.msh-bottomnav .msh-nav-item.active .msh-nav-label {
+  font-weight: 800;
+}
+.msh-nav-label {
+  font-size: 12px;
+}
+.msh-nav-item:active {
+  transform: scale(var(--press-scale));
+}
+.msh-nav-item:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: -3px;
+}
+/* The collapsed remnant: same glass, a 48px target, a spring when it
+ * appears. */
+.msh-bottomnav-remnant {
+  min-height: var(--tap-min);
+  padding: 8px 20px;
+  font-size: 14px;
+  color: var(--color-ink-2);
+  background: var(--glass-sheet);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  border: 1px solid var(--glass-hairline);
+  box-shadow: var(--glass-rim-top), var(--glass-depth);
+}
+
+/* The mobile shell header: a frosted band once content scrolls under it. */
+.msh-header {
+  background: var(--glass-paper);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  box-shadow: 0 1px 0 var(--glass-hairline);
+}
+
+/* ---------------------------------------------------------------- *
+ * 5. Bottom sheets — solid body (sheets hold forms), glass edge light,
+ *    a frosted scrim, and a frosted sticky title.
+ * ---------------------------------------------------------------- */
+.msh-sheet-backdrop {
+  background: var(--color-scrim);
+  -webkit-backdrop-filter: blur(6px) saturate(1.2);
+  backdrop-filter: blur(6px) saturate(1.2);
+}
+.msh-sheet {
+  /* Keyboard focus and the drawer's initial focus scroll a row clear of
+   * the sticky glass title instead of tucking it underneath. */
+  scroll-padding-top: 76px;
+  border-radius: 28px 28px 0 0;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    0 -1px 0 var(--glass-hairline),
+    0 -18px 48px -12px rgba(36, 30, 24, 0.35);
+}
+.msh-sheet-title {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0 -16px 12px;
+  padding: 8px 16px 12px;
+  background: var(--glass-paper);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  border-radius: 28px 28px 0 0;
+  font-family: var(--font-display);
+  font-size: 20px;
+}
+
+/* ---------------------------------------------------------------- *
+ * 6. Segmented controls — a solid thumb that glides and lands on the
+ *    spring (Dinggao's segmented capsule, without the lens). Solid, not
+ *    glass: these sit inside the MAR card, next to dose data.
+ * ---------------------------------------------------------------- */
+
+/* Phone MAR views (ui-sdk SegmentedControl, four segments). The SDK
+ * moves the indicator through CSS variables; travel on the glide,
+ * size changes on the spring. */
+.msh-mar-segments .msh-mar-segment-indicator {
+  background: var(--color-moss-deep);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 4px 10px -4px rgba(36, 30, 24, 0.4);
+  transition:
+    left var(--dur-glide) var(--ease-glide),
+    top var(--dur-glide) var(--ease-glide),
+    width var(--dur-spring) var(--ease-spring),
+    height var(--dur-spring) var(--ease-spring);
+}
+.msh-mar-segments .msh-mar-segment {
+  min-height: var(--tap-min);
+  transition:
+    color var(--dur-quick) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+.msh-mar-segments .msh-mar-segment:active {
+  transform: scale(var(--press-scale));
+}
+
+/* Desktop MAR Day/Month switch (ui-sdk ToggleGroup, two toggles). The
+ * thumb is the group's ::before, placed by :has(); with two items the
+ * direction is known, so the leading edge moves first. Without :has()
+ * the pressed button keeps its own solid background (styles below the
+ * @supports never apply). The data-slot prefix outranks marMonth.css,
+ * which can load later in its own chunk. */
+@supports selector(:has(*)) {
+  [data-slot="toggle-group"].mar-view-switch {
+    position: relative;
+    isolation: isolate;
+    display: inline-grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    width: max-content;
+    max-width: 100%;
+    justify-self: start;
+    align-self: flex-start;
+  }
+  [data-slot="toggle-group"].mar-view-switch::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    top: 4px;
+    bottom: 4px;
+    left: 4px;
+    right: calc(50% + 2px);
+    border-radius: var(--radius-pill);
+    background: var(--color-moss-deep);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.18),
+      0 4px 10px -4px rgba(36, 30, 24, 0.4);
+    transition:
+      left var(--dur-glide) var(--ease-glide),
+      right var(--dur-spring) var(--ease-spring) 70ms;
+  }
+  [data-slot="toggle-group"].mar-view-switch:has(> :nth-child(2)[data-pressed])::before {
+    left: calc(50% + 2px);
+    right: 4px;
+    transition:
+      right var(--dur-glide) var(--ease-glide),
+      left var(--dur-spring) var(--ease-spring) 70ms;
+  }
+  [data-slot="toggle-group"].mar-view-switch button,
+  [data-slot="toggle-group"].mar-view-switch button[data-pressed] {
+    background: transparent;
+  }
+  [data-slot="toggle-group"].mar-view-switch button[data-pressed] {
+    color: var(--band-ink);
+  }
+}
+[data-slot="toggle-group"].mar-view-switch button {
+  min-height: var(--tap-min);
+  padding: 0 20px;
+  transition:
+    color var(--dur-quick) var(--ease-out),
+    background-color var(--dur-quick) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+[data-slot="toggle-group"].mar-view-switch button:active {
+  transform: scale(var(--press-scale));
+}
+[data-slot="toggle-group"].mar-view-switch button:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* Shared arrival for popovers in the chrome (search results). */
+@keyframes cr-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
