@@ -76,13 +76,22 @@ test("a DSP never gets the Activity log, even holding the capability", () => {
   assert.equal(pageVisible(dsp, "Activity log"), false);
 });
 
-test("an HR reader receives only workforce events — never care-record entries", () => {
+test("D50: the HR role reads the full feed — the same rows an administrator reads", () => {
   const scope = activityLogScope(session("hr"), false);
-  assert.equal(scope, "workforce");
+  assert.equal(scope, "full");
   assert.deepEqual(
     filterActivityRows(ROWS, scope, "user-hr").map((r) => r.id),
-    ["1", "2", "3"],
+    filterActivityRows(ROWS, activityLogScope(session("administrator"), true), "user-administrator").map((r) => r.id),
   );
+});
+
+test("D50 is HR-only: a non-HR person granted activity.read still receives only workforce events", () => {
+  const grantee = session("house_manager", {
+    permissions: { ...defaultPermissions("house_manager"), "activity.read": true },
+  });
+  const scope = activityLogScope(grantee, false);
+  assert.equal(scope, "workforce");
+  assert.deepEqual(filterActivityRows(ROWS, scope, grantee.userId).map((r) => r.id), ["1", "2", "3"]);
 });
 
 test("full readers keep the whole log; everyone else keeps only their own entries", () => {
