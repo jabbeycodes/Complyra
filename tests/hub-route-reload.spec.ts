@@ -1,4 +1,8 @@
 import { test, expect, type Page } from "./fixtures";
+// Real clock for the phone-reload cases: the fixtures' fake clock hides the
+// browser's navigation entries, which the app reads to tell a reload from a
+// followed link (same reason as agency-logo-phone.spec.ts).
+import { test as realClockTest } from "@playwright/test";
 
 /**
  * T171 (partner QA, 2026-12-10): a full reload from #/hub dropped the
@@ -51,10 +55,10 @@ for (const username of ["alex.morgan", "tanya.brooks"]) {
   });
 }
 
-test.describe("phone width", () => {
-  test.use({ viewport: { width: 390, height: 844 } });
+realClockTest.describe("phone width", () => {
+  realClockTest.use({ viewport: { width: 390, height: 844 } });
 
-  test("a reload of #/hub opened over the shell comes back to the hub; the shell's own address reloads to the shell", async ({ page, context }) => {
+  realClockTest("a reload of #/hub opened over the shell comes back to the hub; the shell's own address reloads to the shell", async ({ page, context }) => {
     await signIn(page, "tanya.brooks", "auto");
     await expect(page.locator("main, .topbar").first()).toBeVisible({ timeout: 30_000 });
     await page.waitForTimeout(1500);
@@ -78,5 +82,59 @@ test.describe("phone width", () => {
     const direct = await context.newPage();
     await direct.goto("/#/hub");
     await expect(hub(direct)).toBeVisible({ timeout: 30_000 });
+  });
+});
+
+/**
+ * T171 follow-up (CI stabilisation lane, 2026-12-11): #453's first cut sent
+ * the app to the landing page, and rewrote the address, whenever the layout
+ * flipped to the phone shell. Playwright's full-page screenshot shrinks the
+ * viewport for a moment, so the chart spec lost the open chart (Overview
+ * under #/overview, 5/5 failures); a real desktop window resized narrow and
+ * back lost it the same way. The page and its address must survive the flip
+ * and a reload afterwards.
+ */
+test("desktop: an open chart survives the window going narrow and back, and a reload", async ({ page }) => {
+  await signIn(page, "sarah.mitchell", "auto");
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Individuals", exact: true }).click();
+  await page.getByRole("button", { name: /Ellis Hart/ }).first().click();
+  const title = page.locator(".individual-chart").getByRole("heading", { name: "Ellis Hart", exact: true, level: 1 });
+  await expect(title).toBeVisible({ timeout: 30_000 });
+  await expect(page).toHaveURL(/#\/plans\/[^/]+$/);
+  const chartUrl = page.url();
+
+  // The exact trigger from the chart spec: a full-page screenshot.
+  await page.screenshot({ fullPage: true });
+  await expect(title).toBeVisible();
+  expect(page.url()).toBe(chartUrl);
+
+  // A real resize through the phone breakpoint and back.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".msh-brand")).toBeVisible({ timeout: 30_000 });
+  expect(page.url()).toBe(chartUrl);
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await expect(title).toBeVisible({ timeout: 30_000 });
+  expect(page.url()).toBe(chartUrl);
+
+  await page.reload();
+  await expect(title).toBeVisible({ timeout: 30_000 });
+  expect(page.url()).toBe(chartUrl);
+});
+
+realClockTest.describe("phone width, stale desktop address", () => {
+  // agency-logo-phone.spec.ts hit this intermittently: a desktop page,
+  // the window narrowed to a phone, then an immediate reload. The shell
+  // stands over the desktop page's address; that reload must come back to
+  // the shell, not force the desktop layout at phone width.
+  realClockTest("a reload right after the window goes narrow comes back to the shell", async ({ page }) => {
+    await signIn(page, "sarah.mitchell", "auto");
+    await expect(page.locator(".topbar")).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(page).toHaveURL(/#\/settings$/);
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.reload();
+    await expect(page.locator(".msh-brand")).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator(".topbar")).toHaveCount(0);
   });
 });
