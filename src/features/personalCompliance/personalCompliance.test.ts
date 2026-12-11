@@ -5,6 +5,8 @@ import {
   personalComplianceSegments,
   readinessStatusLabel,
   summarizePersonalCompliance,
+  teamAttention,
+  teamAttentionText,
   teamComplianceSummary,
 } from "./personalCompliance";
 
@@ -116,4 +118,56 @@ test("team summary: nobody assigned means zero totals", () => {
     needAttention: 0,
     unassessed: 0,
   });
+});
+
+// T169 (partner QA, 2026-12-10): Team Compliance said "9 staff members
+// need attention" beside "17 of 17 NOT READY". The 9 came from the
+// requirement roll-up alone (missing/expired or due-soon rows) while
+// NOT READY came from the verdict, which also reads the New Hire Binder
+// and the "not assessed" rule. Both now come from the same verdicts.
+test("need attention and NOT READY come from one population and definition (T169)", () => {
+  const verdicts = new Map([
+    // NOT READY on the requirement roll-up.
+    ["s1", { verdict: "not_ready" as const, requirements: [result("a", "missing_or_expired")] }],
+    // NOT READY on the binder only: every requirement current. The old
+    // header count missed this person.
+    ["s2", { verdict: "not_ready" as const, requirements: [result("a", "complete")] }],
+    // NOT READY because nothing is assessed (no requirement rows at all).
+    ["s3", { verdict: "not_ready" as const, requirements: [] }],
+    // READY, but a requirement is due soon: needs attention, not NOT READY.
+    ["s4", { verdict: "ready" as const, requirements: [result("a", "due_soon")] }],
+    // READY and current.
+    ["s5", { verdict: "ready" as const, requirements: [result("a", "complete")] }],
+  ]);
+  const ids = ["s1", "s2", "s3", "s4", "s5"];
+  const a = teamAttention(ids, verdicts);
+  assert.deepEqual(a, { total: 5, assessed: 5, ready: 2, notReady: 3, dueSoon: 1, needAttention: 4 });
+  // The old rule (requirement rows only) gave 2 here — s1 and s4 — beside
+  // "3 of 5 NOT READY": a count smaller than its own subset.
+  const oldRule = ids.filter((id) =>
+    verdicts.get(id)!.requirements.some((r) => r.status === "missing_or_expired" || r.status === "due_soon"),
+  ).length;
+  assert.equal(oldRule, 2);
+  assert.ok(a.needAttention >= a.notReady, "need attention always includes every NOT READY staff member");
+  assert.ok(a.needAttention <= a.total, "need attention never exceeds the population");
+  assert.equal(
+    teamAttentionText(a),
+    "3 of 5 NOT READY to work · 1 READY with a requirement due soon. 4 of 5 need attention (NOT READY, or READY with a requirement due soon).",
+  );
+
+  // The partner-QA shape: everyone NOT READY → need attention is everyone.
+  const all = new Map(Array.from({ length: 17 }, (_, i) => [
+    `x${i}`,
+    { verdict: "not_ready" as const, requirements: i < 9 ? [result("a", "missing_or_expired")] : [result("a", "complete")] },
+  ]));
+  const qa = teamAttention([...all.keys()], all);
+  assert.equal(qa.notReady, 17);
+  assert.equal(qa.needAttention, 17);
+  assert.match(teamAttentionText(qa), /^17 of 17 NOT READY to work\. 17 of 17 need attention/);
+
+  // Duplicated ids and staff whose verdict has not loaded count once / not at all.
+  const partial = teamAttention(["s5", "s5", "missing"], verdicts);
+  assert.equal(partial.total, 2);
+  assert.equal(partial.assessed, 1);
+  assert.equal(teamAttentionText(partial), "0 of 2 NOT READY to work. Nobody needs attention.");
 });

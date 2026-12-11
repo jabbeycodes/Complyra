@@ -133,6 +133,29 @@ export function parseRouteHash(hash: string): Route | null {
   return null;
 }
 
+/**
+ * T171 (partner QA, 2026-12-10): the page the app shell renders on its
+ * FIRST paint, read from the address the browser loaded.
+ *
+ * The page state used to start at "Overview" and only pick up the
+ * address in a later effect. The page-visibility gate ran first, so any
+ * viewer who cannot open the Overview (a DSP) was redirected to their
+ * landing page — and the address rewritten — before the route was ever
+ * read: a reload of #/hub came back on #/individuals. Starting from the
+ * address means the gate judges the page the user actually asked for.
+ *
+ * Drill-down addresses start on their list page (the chart or site
+ * resolves once the workspace loads, exactly as before); an address that
+ * is not a route keeps the old "Overview" start.
+ */
+export function initialPageForHash(hash: string): string {
+  const route = parseRouteHash(hash);
+  if (!route) return "Overview";
+  if (route.page === "Individual chart") return "Individuals";
+  if (route.page === "Site detail") return "Sites & programs";
+  return route.page;
+}
+
 /** The chart's Back button names where it returns. */
 export function chartBackLabel(
   from: { page: string; siteId: string | null } | null,

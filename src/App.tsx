@@ -71,7 +71,7 @@ import NotificationBell from "./features/notifications/NotificationBell";
 import NotificationsPanel from "./features/notifications/NotificationsPanel";
 import { useWorkspaceNotifications } from "./features/notifications/useWorkspaceNotifications";
 import { notificationDestination } from "./features/notifications/notify";
-import { breadcrumbTrail, chartBackLabel, isStandaloneHash, parseRouteHash, routeHash, type Route } from "./navigation/routes";
+import { breadcrumbTrail, chartBackLabel, initialPageForHash, isStandaloneHash, parseRouteHash, routeHash, type Route } from "./navigation/routes";
 import {
   Avatar,
   Badge,
@@ -330,7 +330,9 @@ function WorkspaceApp() {
   // workspace gate). Until it is ready, composites withhold their
   // consent-inclusive verdicts rather than present partial figures.
   const consentRegisterState = useConsentRegister();
-  const [page, setPage] = useState("Overview");
+  // T171: start on the page the address names, so the visibility gate
+  // below judges the requested page instead of a placeholder Overview.
+  const [page, setPage] = useState(() => initialPageForHash(window.location.hash));
   // PCSP-DOCUMENTS-MOUNT (2026-11-12): the upload card hands a finished
   // extraction to the review page through this selection; null shows the
   // review queue itself.
@@ -598,14 +600,27 @@ function WorkspaceApp() {
   // A link that names a page, opened at phone width (on arrival or while
   // the shell is up), opens that page under the top bar's "Home" return
   // instead of stopping on the shell's home picker.
-  // A reload is not a link: the shell keeps the page's old address while
-  // it is up, so a reload there must come back to the shell.
-  const arrivalHash = useRef(
-    (performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined)
-      ?.type === "reload"
-      ? ""
-      : window.location.hash,
-  );
+  // T171: a reload is read like any other link. It used to be ignored
+  // because the shell kept the last page's address while it was up, so
+  // a reload of a page opened over the shell (#/hub) dropped back to the
+  // shell's Home. The shell now takes its own address when it returns
+  // (below), so the address always names what is on screen.
+  const arrivalHash = useRef(window.location.hash);
+  const wasMobileActive = useRef(mobileActive);
+  useEffect(() => {
+    const returned = mobileActive && !wasMobileActive.current;
+    wasMobileActive.current = mobileActive;
+    if (!returned || !session) return;
+    // The shell stands in for the landing page (opensPageFromPhone keeps
+    // the landing page and the Overview in the shell), so a reload of
+    // this address comes back to the shell.
+    const landing = defaultLandingPage(session);
+    setPage(landing);
+    const shellHash = routeHash({ page: landing });
+    if (window.location.hash !== shellHash) {
+      window.history.replaceState(window.history.state, "", shellHash);
+    }
+  }, [mobileActive, session]);
   useEffect(() => {
     if (!session) return;
     const openFromPhone = (hash: string) => {

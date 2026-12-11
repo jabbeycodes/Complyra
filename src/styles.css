@@ -1725,6 +1725,15 @@ h1 {
   border-top: 1px solid var(--color-h-f0ebe3);
   padding-top: 10px;
 }
+/* T170: the whole Team Compliance population under the house cards, so
+   the houses reconcile with the hub's count. */
+.house-compliance-population {
+  margin: 0;
+  padding: 10px var(--panel-inline) 14px;
+  font-size: 13px;
+  color: var(--color-h-4a4036);
+  border-top: 1px solid var(--color-h-f0ebe3);
+}
 /* Personal compliance (2026-10-29): the same grammar as house compliance,
    worn by the signed-in user's own readiness roll-up. */
 .personal-compliance {

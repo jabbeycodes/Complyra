@@ -11,7 +11,7 @@
  * push-notification API for these, so the counts live on the tabs themselves.
  */
 import { downloadBlob } from "../../data/openFile";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import InHomeTrainingHubTab from "../training/InHomeTrainingHubTab";
 import {
@@ -189,6 +189,8 @@ import {
   useReadinessRevision,
   useStaffReadiness,
 } from "../readiness/useStaffReadiness";
+import { teamAttention, teamAttentionText } from "../personalCompliance/personalCompliance";
+import { teamReadinessPopulation } from "../overview/teamCompliance";
 import {
   AssigneeReadinessFlag,
   ReadinessVerdictBlock,
@@ -3492,25 +3494,40 @@ function TeamScheduleTab({
   const days = useMemo(() => weekDates(weekStart), [weekStart]);
   const recurringWeekStart = useMemo(() => new Date(`${weekStart}T12:00:00`), [weekStart]);
 
+  // T168: only the newest read may land. Loads restart whenever the store,
+  // week or site filter changes (a reload rebuilds the store as the
+  // workspace arrives); without this guard an older read that resolved
+  // late could overwrite the current week with stale or empty rows.
+  const loadSeq = useRef(0);
   const load = () => {
+    const seq = ++loadSeq.current;
     setLoading(true);
     setError("");
     const { fromIso, toIso } = coverageQueryWindow(weekStart);
     store
       .listShifts(fromIso, toIso, siteFilter || undefined)
       .then((rows) => {
+        if (seq !== loadSeq.current) return;
         setShifts(rows.filter((shift) =>
           shift.status !== "cancelled" && days.some((date) => shiftTouchesDate(shift.startsAt, shift.endsAt, date)),
         ));
         setLoading(false);
       })
       .catch((err) => {
+        if (seq !== loadSeq.current) return;
         setError(errMessage(err, "Could not load shifts."));
         setLoading(false);
       });
   };
 
-  useEffect(load, [store, weekStart, days, siteFilter]);
+  useEffect(() => {
+    load();
+    // An unmounted tab ignores whatever is still in flight.
+    return () => {
+      loadSeq.current += 1;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store, weekStart, days, siteFilter]);
 
   // The person filter: everyone this viewer can schedule, with their home
   // as the second line; the most-scheduled people this week are pinned.
@@ -4551,9 +4568,13 @@ export function TeamComplianceTab({
     [staffList, readiness.byStaff],
   );
 
-  const attentionCount = rows.filter((r) =>
-    r.items.some((i) => i.status === "missing_or_expired" || i.status === "due_soon"),
-  ).length;
+  // T169: "need attention" and NOT READY come from the same verdicts over
+  // the same staff (teamAttention), so the header can never show a count
+  // with no visible basis.
+  const attention = useMemo(
+    () => teamAttention(staffList.map((s) => s.userId), readiness.byStaff),
+    [staffList, readiness.byStaff],
+  );
 
   const saveRequirement = async () => {
     const { input, error: problem } = requirementInputFromDraft(draft);
@@ -4577,10 +4598,6 @@ export function TeamComplianceTab({
     }
   };
 
-  const notReadyCount = staffList.filter(
-    (s) => readiness.byStaff.get(s.userId)?.verdict === "not_ready",
-  ).length;
-
   return (
     <section className="hub-card" aria-label="Team compliance">
       <div className="hub-row">
@@ -4589,11 +4606,8 @@ export function TeamComplianceTab({
           <p className="hub-sub">
             Readiness matrix — certifications, trainings, delegations, and document
             acknowledgments per staff member.
-            {attentionCount > 0 && (
-              <> <strong>{attentionCount}</strong> staff member{attentionCount === 1 ? "" : "s"} need{attentionCount === 1 ? "s" : ""} attention.</>
-            )}
             {readiness.byStaff.size > 0 && (
-              <> <strong>{notReadyCount}</strong> of {staffList.length} NOT READY to work.</>
+              <> <span className="hub-attention-line">{teamAttentionText(attention)}</span></>
             )}
           </p>
         </div>
@@ -5534,6 +5548,13 @@ export default function EmployeeHubPage({
   onFocusHandled?: () => void;
 } = {}) {
   const { api, session, workspace } = useData();
+  // T168: the store is keyed on what it is built from (viewer + swap
+  // scope), not on object identity. A workspace refresh that changes
+  // nothing used to rebuild the store, which restarts every tab's reads
+  // mid-flight; a real scope change still rebuilds it.
+  const staffDirectory = (workspace?.staff ?? []).map((s) => ({ id: s.id, siteId: s.siteId }));
+  const assignmentSiteIds = workspace?.assignmentSiteIds ?? [];
+  const scopeKey = `${staffDirectory.map((s) => `${s.id}:${s.siteId ?? ""}`).join(",")}|${assignmentSiteIds.join(",")}`;
   const store = useMemo(
     () =>
       session
@@ -5546,15 +5567,13 @@ export default function EmployeeHubPage({
             swapScope: {
               roleKey: session.roleKey,
               siteId: session.siteId,
-              staffDirectory: (workspace?.staff ?? []).map((s) => ({
-                id: s.id,
-                siteId: s.siteId,
-              })),
-              assignmentSiteIds: workspace?.assignmentSiteIds ?? [],
+              staffDirectory,
+              assignmentSiteIds,
             },
           })
         : null,
-    [session, workspace],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [session?.agencyId, session?.userId, session?.roleKey, session?.siteId, scopeKey],
   );
   // Batch 47: the swap target picker offers only coworkers this viewer may
   // see (staffVisibleTo) — a Juniper DSP no longer sees Maple staff.
@@ -5586,11 +5605,10 @@ export default function EmployeeHubPage({
       // site-scoped viewer (house manager, DSP, nurse) gets the staff of
       // their visible homes on Timecards / Attendance / Binder /
       // Certificates, matching Performance Review's scoping; agency-wide
-      // roles keep the full directory.
-      (session
-        ? staffVisibleTo(session, workspace?.staff ?? [], workspace?.assignmentSiteIds ?? [])
-        : []
-      ).map((s) => ({
+      // roles keep the full directory. T170: read through the shared
+      // team-readiness population so Team Compliance and the Overview's
+      // house cards count the same staff.
+      teamReadinessPopulation(session, workspace).map((s) => ({
         userId: s.id,
         fullName: s.name,
         email: s.email,

@@ -296,6 +296,8 @@ describe("one readiness verdict on every surface (HR P0)", () => {
     staffId: string,
     world: ReturnType<typeof makeWorld>,
     additionalStaffId?: string,
+    /** T170: a staff member with no home house, and an extra empty house. */
+    population: { unhousedStaffId?: string; emptySite?: { id: string; name: string } } = {},
   ) {
     const store = withReadinessSignal(world.raw) as unknown as ReadinessStore & HrStore;
     const deps = { store, api: world.api };
@@ -305,6 +307,11 @@ describe("one readiness verdict on every surface (HR P0)", () => {
     if (additionalStaffId) {
       staffList.push({
         userId: additionalStaffId, fullName: "Staff member", email: "", roleKey: "dsp", siteId: "site-1",
+      });
+    }
+    if (population.unhousedStaffId) {
+      staffList.push({
+        userId: population.unhousedStaffId, fullName: "Staff member", email: "", roleKey: "dsp", siteId: null,
       });
     }
     const workspace = {
@@ -324,7 +331,7 @@ describe("one readiness verdict on every surface (HR P0)", () => {
     const surface = (name: string, child: React.ReactNode) =>
       h("div", { "data-surface": name, key: name }, child);
     const houseCard = () => h(HouseCard, {
-      sites: [{ id: "site-1", name: "Home 1" }],
+      sites: [{ id: "site-1", name: "Home 1" }, ...(population.emptySite ? [population.emptySite] : [])],
       allItems: [{
         id: "requirement-1",
         title: "Monthly form",
@@ -427,6 +434,38 @@ describe("one readiness verdict on every surface (HR P0)", () => {
         view.container.querySelector('[data-surface="team-compliance"]')?.textContent ?? "",
         /1 of 2 NOT READY to work/,
       );
+    } finally {
+      await view.cleanup();
+    }
+  });
+
+  // T170 (partner QA, 2026-12-10): Programs Overview said "Team readiness
+  // unavailable or no staff population in this scope" for both houses
+  // while Team Compliance listed every staff member. The house cards read
+  // the raw roster by home house and never showed the rest; both surfaces
+  // now count the same population, and the house cards reconcile with it.
+  it("Team Compliance and the house cards count the same staff population (T170)", async () => {
+    const staffId = "staff-ready";
+    const world = makeWorld(staffId, { cprOnFile: true, resume: "verified" });
+    const view = await mountSurfaces(staffId, world, "staff-not-ready", {
+      unhousedStaffId: "staff-no-home",
+      emptySite: { id: "site-2", name: "Home 2" },
+    });
+    try {
+      const team = view.container.querySelector('[data-surface="team-compliance"]')?.textContent ?? "";
+      const house = view.container.querySelector('[data-surface="overview-house"]')?.textContent ?? "";
+      // Team Compliance: all three staff.
+      assert.match(team, /2 of 3 NOT READY to work/);
+      // The house with home staff reports them; the population line covers
+      // all three, with the unhoused one named — the same 2 of 3.
+      assert.match(house, /Team readiness: 1 of 2 staff READY · 1 NOT READY/);
+      assert.match(house, /Across all 3 staff in Team Compliance \(2 with a home house, 1 with no home house set\)/);
+      assert.match(house, /2 of 3 NOT READY to work/);
+      // A house nobody calls home says so — never the old ambiguous line.
+      assert.match(house, /No staff have Home 2 as their home house\. 1 of the 3 staff Team Compliance counts have no home house set/);
+      assert.doesNotMatch(house, /unavailable or no staff population/);
+      const population = view.container.querySelector('[data-surface="overview-house"] .house-compliance-population');
+      assert.equal(population?.getAttribute("data-population-total"), "3");
     } finally {
       await view.cleanup();
     }
