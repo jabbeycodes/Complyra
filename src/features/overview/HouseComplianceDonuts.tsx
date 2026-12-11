@@ -28,6 +28,7 @@ import {
 } from "./consentCompliance";
 import { useTeamComplianceBySite } from "./teamCompliance";
 import { HOUSE_DONUT_ROLES as MANAGER_ROLES } from "../personalCompliance/personalCompliance";
+import HowScoredLink from "../scoresGuide/HowScoredLink";
 
 interface Props {
   sites: { id: string; name: string }[];
@@ -89,6 +90,7 @@ export default function HouseComplianceDonuts({
             </p>
           )}
         </div>
+        {isManager && <HowScoredLink section="house" />}
       </div>
       <div className="house-compliance-grid">
         {scopedSites.map(({ id, name }, index) => {

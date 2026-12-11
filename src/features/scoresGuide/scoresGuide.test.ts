@@ -54,10 +54,10 @@ test("the guide covers every required score, each answering the four questions",
   const sections = scoresGuideSections();
   assert.deepEqual(
     sections.map((s) => s.id),
-    ["readiness", "dashboard", "house", "qa-audit", "points"],
+    ["readiness", "training", "dashboard", "house", "qa-audit", "points"],
   );
-  assert.deepEqual(sections[1].children?.map((c) => c.id), ["agency", "dmh", "qa"]);
-  for (const id of ["readiness", "agency", "dmh", "qa", "house", "qa-audit", "points"]) {
+  assert.deepEqual(sections[2].children?.map((c) => c.id), ["agency", "dmh", "qa"]);
+  for (const id of ["readiness", "training", "agency", "dmh", "qa", "house", "qa-audit", "points"]) {
     const kinds = byId(id).parts.map((p) => p.kind);
     for (const kind of Object.keys(PART_HEADINGS)) {
       assert.ok(kinds.includes(kind as never), `${id} lacks "${PART_HEADINGS[kind as keyof typeof PART_HEADINGS]}"`);
@@ -95,23 +95,39 @@ test("the guide sits under the Employee Hub in the breadcrumb", () => {
   assert.deepEqual(trail, [{ label: "Employee Hub", page: "Employee Hub" }, { label: "Scores & what they mean" }]);
 });
 
-test("readiness: hours figures come from the training gate and follow the agency's rule", () => {
+test("training hours: own section, figures from the training gate, HM hours inside the total", () => {
   assert.equal(IN_RATIO_MIN_HOURS, 20);
+  assert.equal(IN_RATIO_MIN_HM_HOURS, 8);
   assert.equal(RULE_BY_KEY.get("training.in_ratio_min_hours")?.platformDefault, IN_RATIO_MIN_HOURS);
   assert.equal(RULE_BY_KEY.get("training.in_ratio_min_hm_hours")?.platformDefault, IN_RATIO_MIN_HM_HOURS);
-  const standard = text(byId("readiness"));
-  assert.match(standard, new RegExp(`${IN_RATIO_MIN_HOURS} hours in total, with at least ${IN_RATIO_MIN_HM_HOURS} hours`));
+  const training = byId("training");
+  assert.equal(training.anchor, GUIDE_ANCHORS.training);
+  assert.equal(training.anchor, "scores-training");
+  assert.equal(training.title, "Training hours");
+  const standard = text(training);
+  // The settled wording, with the gate's own constants.
+  assert.ok(
+    standard.includes(
+      `Your agency sets the training hours: ${IN_RATIO_MIN_HOURS} hours in total, with at least ${IN_RATIO_MIN_HM_HOURS} of those alongside the House Manager.`,
+    ),
+  );
+  assert.match(standard, new RegExp(`House Manager hours are part of the ${IN_RATIO_MIN_HOURS}, never on top`));
   assert.match(standard, new RegExp(`at most ${TRAINING_LINE_MAX_HOURS} hours`));
   assert.match(standard, /Training hours: X of 20 required/);
-  for (const label of Object.values(READINESS_VERDICT_LABELS)) assert.ok(standard.includes(label));
-  // An agency that sets 24 hours (10 with the HM) reads 24 in the guide.
-  const agency = scoresGuideSections(
-    guideFactsFrom(DEFAULT_OPERATING_RULES, { minHours: 24, minHmHours: 10 }, true),
-  )[0];
-  assert.match(text(agency), /24 hours in total, with at least 10 hours/);
+  // The hours no longer sit as bullets inside Ready to work; it points here instead.
+  const readiness = text(byId("readiness"));
+  assert.doesNotMatch(readiness, /alongside the House Manager/);
+  assert.match(readiness, /see Training hours below/);
+  for (const label of Object.values(READINESS_VERDICT_LABELS)) assert.ok(readiness.includes(label));
+  // Figures follow the rule values: 24 hours (10 with the HM) reads 24.
+  const agency = scoresGuideSections(guideFactsFrom(DEFAULT_OPERATING_RULES, { minHours: 24, minHmHours: 10 }))[1];
+  assert.match(text(agency), /24 hours in total, with at least 10 of those/);
   assert.match(text(agency), /Training hours: X of 24 required/);
   assert.doesNotMatch(text(agency), /20 hours/);
+  // Same clamp as trainingHourRulesFrom: HM hours can never exceed the total.
+  assert.equal(guideFactsFrom(DEFAULT_OPERATING_RULES, { minHours: 6, minHmHours: 8 }).minHmHours, 6);
   assert.deepEqual(guideFactsFrom().minHours, DEFAULT_TRAINING_HOUR_RULES.minHours);
+  assert.deepEqual(guideFactsFrom().minHmHours, DEFAULT_TRAINING_HOUR_RULES.minHmHours);
 });
 
 test("dashboard cards: the about lines and basis wording are the cards' own", () => {
@@ -169,7 +185,7 @@ test("points: every amount is the operating rule's", () => {
   assert.match(points, new RegExp(`up to ${r.recognitionMonthlyCap} recognition points`));
   assert.match(points, /balance returns to 0/);
   // An agency with no reset says so instead.
-  const noReset = scoresGuideSections(guideFactsFrom({ ...r, resetAfterWriteup: false, pointsPerLateItem: 2 }))[4];
+  const noReset = scoresGuideSections(guideFactsFrom({ ...r, resetAfterWriteup: false, pointsPerLateItem: 2 }))[5];
   assert.match(text(noReset), /keeps the balance after a write-up/);
   assert.match(text(noReset), /lose 2 points for a late clock-in/);
 });

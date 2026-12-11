@@ -28,7 +28,6 @@ import { PointsPanel } from "../employeeHub/PointsPanel";
 import HowScoredLink from "../scoresGuide/HowScoredLink";
 import { ScoresGuideView } from "../scoresGuide/ScoresGuidePage";
 import { GUIDE_ANCHORS, type GuideSectionId } from "../scoresGuide/scoresGuide";
-import { useGuideFacts } from "../scoresGuide/useGuideFacts";
 import MobilePerformance from "./MobilePerformance";
 import MobileDocuments from "./MobileDocuments";
 import type { ComplyraApi } from "../../data/localApi";
@@ -89,7 +88,6 @@ export default function MobileHub({
   const isAuditor = session.roleKey === "auditor";
   /** Scores guide: which section to land on, and where Back returns. */
   const [guide, setGuide] = useState<{ anchor: string | null; from: HubSection }>({ anchor: null, from: "home" });
-  const guideFacts = useGuideFacts(session);
   const openGuide = (from: HubSection) => (target: GuideSectionId | undefined) => {
     setGuide({ anchor: target ? GUIDE_ANCHORS[target] : null, from });
     setSection("scores");
@@ -98,7 +96,6 @@ export default function MobileHub({
   if (section === "scores") {
     return (
       <ScoresGuideView
-        facts={guideFacts}
         initialAnchor={guide.anchor}
         onBack={() => setSection(guide.from)}
         backLabel={guide.from === "home" ? "My Hub" : "Back"}
