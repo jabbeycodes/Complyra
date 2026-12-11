@@ -599,6 +599,7 @@ export default function IndividualChart({
             api={api}
             runIsp={runIsp}
             pcspSeedTitles={pcspSeedTitles}
+            canDiscard={canConfigureIspData(chartSession)}
           />
         )}
 

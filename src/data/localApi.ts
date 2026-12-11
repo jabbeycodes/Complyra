@@ -19723,6 +19723,9 @@ export class LocalApi implements ComplyraApi {
       (p) => p.sourceUploadId === program.sourceUploadId && p.status === "approved",
     );
     const person = db.individuals.find((p) => p.id === program.individualId);
+    // D49: a draft created by hand on the chart (Issue #80 card), not built
+    // from a PCSP. Same guards and record; Activity worded for that origin.
+    const manual = !program.sourceUploadId;
     const now = new Date().toISOString();
     // T146: the configuration draft and every other draft program generated
     // from the same PCSP — one discard record (same reason, actor, time) each,
@@ -19746,12 +19749,13 @@ export class LocalApi implements ComplyraApi {
         "isp.program_discarded",
         `${session.fullName} discarded the draft ISP program "${row.name}" for ${
           person?.fullName ?? "an Individual"
-        } with its ISP data configuration: ${trimmed}. It was never approved and has left the approval queue.`,
+        }${manual ? "" : " with its ISP data configuration"}: ${trimmed}. It was never approved and has left the approval queue.`,
         "isp_program",
         row.id,
       );
     }
-    log(
+    // A manual draft has no ISP data configuration: its one entry is above.
+    if (!manual) log(
       this.store,
       session,
       "isp.configuration_discarded",
