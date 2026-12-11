@@ -24,6 +24,7 @@ import StatusMixDonut from "../../components/StatusMixDonut";
 import { useData } from "../../data/DataProvider";
 import { can, pageVisible } from "../../data/status";
 import { canAccessSite, individualsAtSite } from "../../data/dashboard";
+import { PLACEMENTS_NOT_IN_ACCESS, canReadPlacements } from "../../data/siteCapacity";
 import { canEnterShiftNotes } from "../../data/permissions";
 import { shiftClockFromFacts, shiftScheduleSummary, type SiteDueItem, type SiteDueItemsResult } from "../../data/dueItems";
 import { QA_SECTIONS, type QaAudit } from "../../data/qaAudit";
@@ -233,6 +234,9 @@ export default function SiteDetailPage({
     () => individualsAtSite(workspace?.individuals ?? [], site),
     [workspace, site],
   );
+  // T179: without Individual-record access the list is empty because it
+  // cannot be read, not because nobody is placed — say so.
+  const placementsReadable = canReadPlacements(session);
   /** Issue #78: "Site facts" keeps only actionable facts (Water is dropped). */
   const factRows = useMemo(() => {
     if (!site) return [];
@@ -667,7 +671,7 @@ export default function SiteDetailPage({
               <HowScoredLink section="house" />
             </div>
             <div className="site-hero-stat">
-              <strong>{siteIndividuals.length}</strong>
+              <strong>{placementsReadable ? siteIndividuals.length : "Not in your access"}</strong>
               <span>Individuals</span>
             </div>
             {siteConsentTallies.total > 0 && (
@@ -711,7 +715,9 @@ export default function SiteDetailPage({
         )}
         <div className="site-hero-people" aria-label="Individuals in this house">
           {siteIndividuals.length === 0 ? (
-            <p className="site-hero-empty">No one is placed at this home yet.</p>
+            <p className="site-hero-empty">
+              {placementsReadable ? "No one is placed at this home yet." : `${PLACEMENTS_NOT_IN_ACCESS}.`}
+            </p>
           ) : (
             siteIndividuals.map((p) => {
               const insight = heroInsights?.get(p.id) ?? null;
@@ -1063,8 +1069,12 @@ export default function SiteDetailPage({
             {siteIndividuals.length === 0 && (
               <Empty
                 mark="none"
-                title="No individuals"
-                text="No one is placed at this home yet."
+                title={placementsReadable ? "No individuals" : PLACEMENTS_NOT_IN_ACCESS}
+                text={
+                  placementsReadable
+                    ? "No one is placed at this home yet."
+                    : "Your role does not include Individual records, so who is placed here is not shown. This is not a placement count."
+                }
               />
             )}
             {siteIndividuals.map((p) => (

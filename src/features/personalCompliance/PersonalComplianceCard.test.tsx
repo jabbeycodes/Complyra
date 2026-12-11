@@ -9,6 +9,7 @@ import { test } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ReadinessResult } from "../../data/hr";
+import type { ReadinessItem } from "../../data/staffReadiness";
 import { MobileComplianceCardView } from "../mobile/MobileComplianceCard";
 import {
   PersonalComplianceCardView,
@@ -22,8 +23,9 @@ function result(
   label: string,
   status: ReadinessResult["status"],
   dueOn: string | null = null,
-): ReadinessResult {
+): ReadinessItem {
   return {
+    source: "requirement",
     requirement: {
       id,
       agencyId: "agency-1",
@@ -40,7 +42,7 @@ function result(
   };
 }
 
-function state(items: ReadinessResult[]): PersonalComplianceState {
+function state(items: ReadinessItem[]): PersonalComplianceState {
   return {
     loading: false,
     error: "",
@@ -79,25 +81,27 @@ test("card: headline grammar matches the house donuts, attention capped at three
   assert.match(html, /View my compliance/);
 });
 
-test("card: zero requirements renders the calm empty state, no donut", () => {
+test("card: a genuinely empty population renders the empty ring and the not-assessed copy (T185)", () => {
   const html = renderToStaticMarkup(
     <PersonalComplianceCardView state={state([])} onView={noop} />,
   );
-  assert.match(html, /No requirements assigned/);
-  assert.doesNotMatch(html, /status-mix/);
+  assert.match(html, /No readiness requirement or New Hire Binder item is assigned to your role yet, so readiness is not assessed\./);
+  // The donut never silently disappears: an empty ring with a zero total.
+  assert.match(html, /status-mix/);
+  assert.match(html, /Current 0 \(0%\)/);
 });
 
 test("card: loading and error states stay textual", () => {
   const loading = renderToStaticMarkup(
     <PersonalComplianceCardView
-      state={{ loading: true, error: "", items: [], summary: summarizePersonalCompliance([]) }}
+      state={{ loading: true, error: "", items: [], summary: summarizePersonalCompliance<ReadinessItem>([]) }}
       onView={noop}
     />,
   );
   assert.match(loading, /Loading your compliance/);
   const errored = renderToStaticMarkup(
     <PersonalComplianceCardView
-      state={{ loading: false, error: "Boom.", items: [], summary: summarizePersonalCompliance([]) }}
+      state={{ loading: false, error: "Boom.", items: [], summary: summarizePersonalCompliance<ReadinessItem>([]) }}
       onView={noop}
     />,
   );
@@ -140,5 +144,5 @@ test("mobile card: empty roll-up stays calm", () => {
   const html = renderToStaticMarkup(
     <MobileComplianceCardView state={state([])} onOpen={noop} />,
   );
-  assert.match(html, /No requirements assigned to your role right now\./);
+  assert.match(html, /No readiness requirement or New Hire Binder item is assigned to your role yet/);
 });

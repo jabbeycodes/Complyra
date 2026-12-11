@@ -160,7 +160,6 @@ import type {
   HrTimecardEvent,
   HrTimeOffRequest,
   PayrollRow,
-  ReadinessResult,
   TimecardSummary,
 } from "../../data/hr";
 import {
@@ -181,6 +180,7 @@ import {
 import { BinderTab } from "../newHireBinder/BinderPanel";
 import ReadinessDonut from "../personalCompliance/ReadinessDonut";
 import {
+  NO_ITEMS_ASSIGNED_TEXT,
   personalComplianceSegments,
   summarizePersonalCompliance,
 } from "../personalCompliance/personalCompliance";
@@ -194,8 +194,8 @@ import {
   ReadinessVerdictBlock,
   StaffReadinessCell,
 } from "../readiness/ReadinessVerdict";
-import { READINESS_VERDICT_LABELS } from "../../data/staffReadiness";
-import type { ReadinessApi, ReadinessStore } from "../../data/staffReadiness";
+import { READINESS_VERDICT_LABELS, readinessItems } from "../../data/staffReadiness";
+import type { ReadinessApi, ReadinessItem, ReadinessStore } from "../../data/staffReadiness";
 import { PerformanceTab } from "./PerformanceTab";
 import { PointsPanel } from "./PointsPanel";
 import { MyEmployeeOnboarding } from "../candidates/EmployeeOnboardingPanel";
@@ -2151,30 +2151,43 @@ export function MyComplianceTab({
   const own = useOwnReadiness(session, readinessDeps ?? { store });
   const loading = own.loading && !own.readiness;
   const error = own.error;
-  const items: ReadinessResult[] = own.readiness?.requirements ?? [];
+  // T172/T185/T189/T193: the donut, the list, the attention count and
+  // the empty state all count the ONE assigned-requirements population
+  // the verdict judges (readiness requirements + required New Hire Binder
+  // items) — before this the donut and the empty state counted the
+  // requirement roll-up alone (1 item / "No requirements assigned") while
+  // the verdict beside them listed 33 unmet items.
+  const items: ReadinessItem[] = readinessItems(own.readiness);
   const evidence = own.readiness;
   const attention = items.filter(
     (i) => i.status === "missing_or_expired" || i.status === "due_soon",
   );
-  // The same roll-up of the same loaded requirements that the Dashboard's
-  // My compliance card and the phone band draw their donut from — no
-  // second scoring path, no extra fetch.
+  // The same roll-up of the same population that the Dashboard's My
+  // compliance card and the phone band draw their donut from — no second
+  // scoring path, no extra fetch.
   const summary = summarizePersonalCompliance(items);
-  const showDonut = !loading && !!evidence && items.length > 0;
+  // The donut renders wherever this tab renders its population: an empty
+  // ring (not assessed) when the population is genuinely empty — never
+  // silently absent beside a list.
+  const showDonut = !loading && !!evidence;
 
   return (
     <section className="hub-card" aria-label="My compliance">
       <h2>My Compliance</h2>
       <p className="hub-sub">
-        Certifications, trainings, and document acknowledgments. Items due
-        within {DUE_SOON_DAYS} days are flagged.
+        Readiness requirements and New Hire Binder items: certifications,
+        trainings, documents, and acknowledgments. Items due within{" "}
+        {DUE_SOON_DAYS} days are flagged.
       </p>
       {error && <div className="hub-error" role="alert">{error}</div>}
       <div className={`hub-compliance-layout${showDonut ? " has-donut" : ""}`}>
         {!loading && evidence && (
           <div className="readiness-self hub-compliance-verdict" aria-label="My readiness">
             <span className="readiness-self-label">Ready to work:</span>{" "}
-            <ReadinessVerdictBlock readiness={evidence} />
+            {/* The unmet items are listed in full below, from the same
+                population — the verdict line names the first one only, so
+                the donut is not pushed below a duplicate list (F-PLA-1). */}
+            <ReadinessVerdictBlock readiness={evidence} compact />
           </div>
         )}
         {showDonut && (
@@ -2183,7 +2196,11 @@ export function MyComplianceTab({
               segments={personalComplianceSegments(summary)}
               total={summary.total}
               label="Ready to work requirements"
-              center={{ value: `${summary.percentCurrent}%`, label: "current" }}
+              center={
+                summary.total
+                  ? { value: `${summary.percentCurrent}%`, label: "current" }
+                  : { value: "0", label: "items" }
+              }
             />
           </div>
         )}
@@ -2191,19 +2208,22 @@ export function MyComplianceTab({
           {loading || !evidence ? (
             error ? null : <p>Loading…</p>
           ) : items.length === 0 ? (
-            <Empty title="No requirements assigned" text="No readiness requirements are assigned to your role. Your readiness verdict above also reads your New Hire Binder." mark="quiet" />
+            <Empty title="No requirements assigned" text={NO_ITEMS_ASSIGNED_TEXT} mark="quiet" />
           ) : (
             <>
-              {attention.length > 0 && (
-                <p><strong>{attention.length}</strong> item{attention.length === 1 ? "" : "s"} need{attention.length === 1 ? "s" : ""} your attention.</p>
-              )}
-              <ul className="hub-list">
+              <p>
+                <strong>{summary.current}</strong> of <strong>{summary.total}</strong> complete
+                {attention.length > 0
+                  ? ` · ${attention.length} item${attention.length === 1 ? "" : "s"} need${attention.length === 1 ? "s" : ""} your attention.`
+                  : " · nothing needs your attention."}
+              </p>
+              <ul className="hub-list" aria-label="My readiness items">
                 {items.map((item) => (
-                  <li className="hub-list-item" key={item.requirement.id}>
+                  <li className="hub-list-item" key={item.requirement.id} data-item-source={item.source}>
                     <div className="hub-item-main">
                       <span className="hub-item-title">{item.requirement.label}</span>
                       <span className="hub-item-sub">
-                        {item.requirement.kind}
+                        {item.source === "binder" ? "New Hire Binder" : item.requirement.kind}
                         {item.evidenceNote ? ` · ${item.evidenceNote}` : ""}
                         {item.dueOn ? ` · due ${fmtDate(item.dueOn)}` : ""}
                       </span>

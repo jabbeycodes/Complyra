@@ -201,6 +201,7 @@ import { useData } from "./data/DataProvider";
 import FamilyView from "./features/family/FamilyView";
 import { furthestReminderDay } from "./data/rules";
 import { useOperatingRules } from "./features/employeeHub/useOvertimeLines";
+import { placementsAtSites } from "./data/siteCapacity";
 import { individualsAtSite, packetsVisibleTo, personalQueue, requirementsVisibleTo, sitesVisibleTo, staffVisibleTo } from "./data/dashboard";
 import { canCreateIndividual } from "./data/permissions";
 import { canResetSampleWorkspace } from "./data/workspaceReset";
@@ -841,9 +842,10 @@ function WorkspaceApp() {
             kind: "unknown",
             reason: consentRegisterState.kind === "error" ? "error" : "loading",
           };
-  const individuals = workspace.individuals.filter((person) =>
-    sites.some((row) => row.name === person.site),
-  );
+  // T179: Individuals in scope are the PLACEMENTS at the visible sites
+  // (siteId first, name only for rows without one) — the same rule every
+  // site count reads, so a site card and the People list cannot disagree.
+  const individuals = placementsAtSites(workspace.individuals, sites);
   // Wave 6 item 4: the Staff directory follows the same site scoping as
   // every other staff list (staffVisibleTo) — a house manager sees the
   // staff of her homes, not the whole agency.
@@ -1691,6 +1693,24 @@ function WorkspaceApp() {
                       </button>
                     )}
                   </PageHeading>
+                  {page === "Requirements" && (
+                    // T172: this register is requirements on Individuals'
+                    // records and sites — not the viewer's own readiness.
+                    // Say which population it holds and where the other
+                    // lives, so "All requirements 0" never reads as a
+                    // verdict on the viewer's own (assigned) requirements.
+                    <p className="stack-help requirements-scope-note">
+                      {session.roleKey === "dsp"
+                        ? "Requirements on Individuals' records that are assigned to you."
+                        : "Requirements on Individuals' records and program sites in your scope."}{" "}
+                      Your own readiness requirements (certifications, trainings,
+                      New Hire Binder) are counted in{" "}
+                      <button type="button" className="text-button" onClick={openMyCompliance}>
+                        My Compliance
+                      </button>
+                      .
+                    </p>
+                  )}
                   {/* One status control: the tabs. They cover every status
                       (Overdue includes Expired) and show their counts, so the
                       separate status dropdown is gone. The Review queue holds

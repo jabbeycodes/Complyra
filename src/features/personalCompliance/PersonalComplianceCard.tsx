@@ -4,7 +4,8 @@
  * house compliance).
  *
  * Two placements, one data source (usePersonalCompliance — the same
- * readiness roll-up behind Employee Hub → My Compliance):
+ * assigned-requirements population behind Employee Hub → My Compliance:
+ * readiness requirements + required New Hire Binder items, T172):
  *  - Overview strip: roles that see the house compliance donuts get this
  *    slim strip pinned directly above the House compliance section. It is
  *    site-independent — the site filter never changes whose compliance it
@@ -23,6 +24,7 @@ import HowScoredLink from "../scoresGuide/HowScoredLink";
 import { ReadinessVerdictBlock } from "../readiness/ReadinessVerdict";
 import {
   HOUSE_DONUT_ROLES,
+  NO_ITEMS_ASSIGNED_TEXT,
   formatDueDate,
   personalComplianceSegments,
   readinessStatusLabel,
@@ -75,20 +77,23 @@ export function PersonalComplianceCardView({
         </div>
       ) : loading ? (
         <p className="personal-compliance-note">Loading your compliance…</p>
-      ) : summary.total === 0 ? (
-        <p className="personal-compliance-note">
-          No requirements assigned — nothing is tracking against your role
-          right now. Readiness is not assessed; your New Hire Binder is separate.
-        </p>
       ) : (
         <>
           <p className="personal-compliance-score">
-            <strong>{summary.percentCurrent}%</strong> current ·{" "}
-            {summary.current} of {summary.total} complete
-            {summary.attentionCount > 0
-              ? ` · ${summary.attentionCount} need${summary.attentionCount === 1 ? "s" : ""} your attention`
-              : " · nothing needs your attention"}
+            {summary.total === 0 ? (
+              NO_ITEMS_ASSIGNED_TEXT
+            ) : (
+              <>
+                <strong>{summary.percentCurrent}%</strong> current ·{" "}
+                {summary.current} of {summary.total} complete
+                {summary.attentionCount > 0
+                  ? ` · ${summary.attentionCount} need${summary.attentionCount === 1 ? "s" : ""} your attention`
+                  : " · nothing needs your attention"}
+              </>
+            )}
           </p>
+          {/* T185: the donut renders with the list — an empty ring when
+              the population is genuinely empty, never absent. */}
           <ReadinessDonut
             segments={personalComplianceSegments(summary)}
             total={summary.total}
@@ -100,7 +105,7 @@ export function PersonalComplianceCardView({
                   <span className="personal-compliance-item-main">
                     <strong>{item.requirement.label}</strong>
                     <small>
-                      {item.requirement.kind}
+                      {item.source === "binder" ? "New Hire Binder" : item.requirement.kind}
                       {item.dueOn ? ` · due ${formatDueDate(item.dueOn)}` : ""}
                     </small>
                   </span>
@@ -143,16 +148,16 @@ export function PersonalComplianceStripView({
   const { loading, error, summary }: PersonalComplianceState = state;
   return (
     <section className="panel personal-strip" aria-label="My compliance">
-      {summary.total > 0 ? (
+      {loading || error ? (
+        <span className="personal-strip-icon" aria-hidden="true">
+          <ShieldCheck size={22} />
+        </span>
+      ) : (
         <ReadinessDonut
           segments={personalComplianceSegments(summary)}
           total={summary.total}
           variant="mini"
         />
-      ) : (
-        <span className="personal-strip-icon" aria-hidden="true">
-          <ShieldCheck size={22} />
-        </span>
       )}
       <div className="personal-strip-copy">
         <strong>My compliance</strong>
@@ -166,7 +171,7 @@ export function PersonalComplianceStripView({
         ) : loading ? (
           <span>Loading your compliance…</span>
         ) : summary.total === 0 ? (
-          <span>No requirements assigned to your role right now. Readiness is not assessed; your New Hire Binder is separate.</span>
+          <span>{NO_ITEMS_ASSIGNED_TEXT}</span>
         ) : (
           <span>
             <strong>{summary.percentCurrent}%</strong> current ·{" "}

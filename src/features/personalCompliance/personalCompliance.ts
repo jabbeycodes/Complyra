@@ -15,6 +15,16 @@
 
 import type { ReadinessResult } from "../../data/hr";
 
+/**
+ * The one empty-state sentence for a genuinely empty assigned-requirements
+ * population (no readiness requirement AND no required New Hire Binder
+ * item applies). Every personal-compliance surface keys it off the SAME
+ * population its list and donut count (T189/T193), so it can never sit
+ * beside a non-empty list.
+ */
+export const NO_ITEMS_ASSIGNED_TEXT =
+  "No readiness requirement or New Hire Binder item is assigned to your role yet, so readiness is not assessed.";
+
 /** Roles that see the house compliance donuts on the Overview. */
 export const HOUSE_DONUT_ROLES = new Set([
   "house_manager",
@@ -22,7 +32,7 @@ export const HOUSE_DONUT_ROLES = new Set([
   "administrator",
 ]);
 
-export interface PersonalComplianceSummary {
+export interface PersonalComplianceSummary<T extends ReadinessResult = ReadinessResult> {
   total: number;
   /** Items fully current (status "complete"). */
   current: number;
@@ -37,7 +47,7 @@ export interface PersonalComplianceSummary {
    * first; an item with no due date — nothing on file — sorts first inside
    * its group), then due-soon (earliest due first).
    */
-  attention: ReadinessResult[];
+  attention: T[];
 }
 
 const STATUS_RANK: Record<ReadinessResult["status"], number> = {
@@ -46,9 +56,9 @@ const STATUS_RANK: Record<ReadinessResult["status"], number> = {
   complete: 2,
 };
 
-export function summarizePersonalCompliance(
-  items: ReadinessResult[],
-): PersonalComplianceSummary {
+export function summarizePersonalCompliance<T extends ReadinessResult>(
+  items: T[],
+): PersonalComplianceSummary<T> {
   const current = items.filter((i) => i.status === "complete").length;
   const dueSoon = items.filter((i) => i.status === "due_soon").length;
   const missingOrExpired = items.filter(

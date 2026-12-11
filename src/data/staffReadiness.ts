@@ -96,6 +96,112 @@ export interface StaffReadiness {
   requirements: ReadinessResult[];
   /** The derived binder the verdict read (null when none could load). */
   binder: DerivedBinder | null;
+  /**
+   * THE assigned-requirements population (T172/T185/T189/T193): every
+   * item the verdict judges — each applicable readiness requirement plus
+   * each required New Hire Binder item that is not the same record as a
+   * requirement — with its status. Every personal-compliance surface (the
+   * donut, the My Compliance list, the "No requirements assigned" empty
+   * state, the Overview card/strip, the mobile card/band/panel) counts
+   * THIS list, so a donut can never say 1 while the list beside it names
+   * 33. The verdict's requirement/binder reasons are exactly the
+   * missing-or-expired items of this list.
+   */
+  items: ReadinessItem[];
+}
+
+/**
+ * One item of the assigned-requirements population. Shaped like a
+ * requirement roll-up row (ReadinessResult) so the existing summaries,
+ * donut segments and lists read it unchanged; `source` says which record
+ * family it came from. Binder items carry a requirement-shaped subject
+ * whose id is "binder:<itemKey>" (the same id as the verdict reason).
+ */
+export interface ReadinessItem extends ReadinessResult {
+  source: "requirement" | "binder";
+}
+
+/** Binder statuses that leave a required item unmet. */
+const UNMET_BINDER_STATUSES = new Set([
+  "missing",
+  "expired",
+  "returned",
+  "in_progress",
+  "on_file",
+]);
+
+/**
+ * Whether a binder row and a readiness requirement are the same record:
+ * the verdict's own rule (the linked item's matchKeys name the
+ * requirement key). The population and the verdict share it, so the
+ * donut and the reasons can never fold records differently.
+ */
+function isSameRecord(row: DerivedBinderItem, requirement: ReadinessResult["requirement"]): boolean {
+  return (
+    requirement.kind === row.item.kind && binderKeyMatches(row.item.matchKeys, requirement.key)
+  );
+}
+
+function binderSubjectKind(kind: DerivedBinderItem["item"]["kind"]): HrReadinessRequirement["kind"] {
+  return kind === "certificate" || kind === "training" || kind === "acknowledgment"
+    ? kind
+    : "document";
+}
+
+function binderItemStatus(row: DerivedBinderItem): ReadinessResult["status"] | null {
+  if (row.satisfied) return row.status === "due_soon" ? "due_soon" : "complete";
+  return UNMET_BINDER_STATUSES.has(row.status) ? "missing_or_expired" : null;
+}
+
+/**
+ * Build the population (pure). Requirements come first, in roll-up
+ * order; binder items follow in binder order. A binder item that names
+ * the same record as a requirement is one record, counted once:
+ *  - an UNMET binder item is folded into a matching UNMET requirement
+ *    (the requirement's row already names the gap — the verdict's rule);
+ *  - a met binder item is folded into any matching requirement.
+ * An unmet binder item beside a met requirement stays its own item —
+ * the verdict names it as its own reason, so the population counts it.
+ * Optional items and informational "records" items are never counted.
+ */
+export function readinessPopulation(
+  requirements: ReadinessResult[],
+  binder: DerivedBinder | null,
+): ReadinessItem[] {
+  const items: ReadinessItem[] = requirements.map((result) => ({
+    ...result,
+    source: "requirement" as const,
+  }));
+  const rows = binder ? binder.sections.flatMap((section) => section.items) : [];
+  for (const row of rows) {
+    if (!row.required || row.item.kind === "records") continue;
+    const status = binderItemStatus(row);
+    if (status === null) continue;
+    const matching = requirements.filter((r) => isSameRecord(row, r.requirement));
+    const folded =
+      status === "missing_or_expired"
+        ? matching.some((r) => r.status === "missing_or_expired")
+        : matching.length > 0;
+    if (folded) continue;
+    items.push({
+      source: "binder",
+      requirement: {
+        id: `binder:${row.item.key}`,
+        agencyId: "",
+        key: row.item.key,
+        label: row.item.label,
+        kind: binderSubjectKind(row.item.kind),
+        dueEveryDays: null,
+        requiredRoleKeys: [],
+        active: true,
+      },
+      status,
+      evidenceNote:
+        status === "missing_or_expired" ? binderReasonDetail(row) : row.note || null,
+      dueOn: row.certificate?.expiresOn ?? null,
+    });
+  }
+  return items;
 }
 
 export const NOT_ASSESSED_REASON: ReadinessReason = {
@@ -134,15 +240,6 @@ function binderReasonDetail(row: DerivedBinderItem): string {
   return row.note;
 }
 
-/** Binder statuses that leave a required item unmet. */
-const UNMET_BINDER_STATUSES = new Set([
-  "missing",
-  "expired",
-  "returned",
-  "in_progress",
-  "on_file",
-]);
-
 /**
  * The ONE verdict. Pure: the requirement roll-up and the derived binder
  * in, a verdict with named reasons out.
@@ -176,11 +273,7 @@ export function computeStaffReadiness(input: {
     // One record, one reason: a binder certificate item and an unmet
     // certificate requirement naming the same certificate are the same
     // gap — the requirement's reason already names it.
-    const duplicate = unmetRequirements.some(
-      (r) =>
-        r.requirement.kind === row.item.kind &&
-        binderKeyMatches(row.item.matchKeys, r.requirement.key),
-    );
+    const duplicate = unmetRequirements.some((r) => isSameRecord(row, r.requirement));
     if (duplicate) continue;
     reasons.push({
       id: `binder:${row.item.key}`,
@@ -203,7 +296,18 @@ export function computeStaffReadiness(input: {
     reasons,
     requirements,
     binder,
+    items: readinessPopulation(requirements, binder),
   };
+}
+
+/**
+ * The population a surface counts, for readiness objects built before
+ * `items` existed (test doubles, cached shapes): falls back to building
+ * it from the same requirements + binder the verdict read.
+ */
+export function readinessItems(readiness: StaffReadiness | null | undefined): ReadinessItem[] {
+  if (!readiness) return [];
+  return readiness.items ?? readinessPopulation(readiness.requirements, readiness.binder);
 }
 
 /* ------------------------------------------------------------------ */

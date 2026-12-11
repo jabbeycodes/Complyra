@@ -76,6 +76,7 @@ import MobileIsp from "./MobileIsp";
 import MobilePeopleList from "./MobilePeopleList";
 import "./mobile.css";
 import { roleDashboardKind } from "../../data/dashboard";
+import { PLACEMENTS_NOT_IN_ACCESS, canReadPlacements } from "../../data/siteCapacity";
 import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 
 export type ShellView =
@@ -656,8 +657,10 @@ export default function MobileShell({
                 <span className="msh-row-main">
                   <strong>{scopedSite.name}</strong>
                   <small>
-                    {scopedSite.program} · {people.length} Individual
-                    {people.length === 1 ? "" : "s"}
+                    {scopedSite.program} ·{" "}
+                    {canReadPlacements(session)
+                      ? `${people.length} Individual${people.length === 1 ? "" : "s"}`
+                      : PLACEMENTS_NOT_IN_ACCESS}
                   </small>
                 </span>
                 <ChevronDown size={20} aria-hidden="true" />
