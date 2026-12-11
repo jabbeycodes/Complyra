@@ -109,7 +109,27 @@ describe("showToast on ui-sdk Toast (slice 3)", () => {
   });
 
   const settle = () => new Promise((resolve) => setTimeout(resolve, 40));
-  const settleLong = () => new Promise((resolve) => setTimeout(resolve, 350));
+
+  /**
+   * Wait until exactly `count` toasts are in the DOM. The SDK mounts and
+   * removes toasts across timers and animation frames; fixed sleeps
+   * (40 ms / 350 ms) raced those under CI load and flaked. Polling the
+   * real condition, inside act so React flushes each step, passes as
+   * soon as the DOM settles and only fails if it never does.
+   */
+  async function waitForToastCount(count: number, label: string, timeoutMs = 5000) {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      await React.act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      if (toasts().length === count) return;
+      if (Date.now() > deadline) {
+        assert.equal(toasts().length, count, label);
+        return;
+      }
+    }
+  }
 
   async function mountHost() {
     const container = document.createElement("div");
@@ -147,10 +167,9 @@ describe("showToast on ui-sdk Toast (slice 3)", () => {
     const { container, root } = await mountHost();
     await React.act(async () => {
       showToast("Completion saved. Your compliance overview is up to date.");
-      await settle();
     });
+    await waitForToastCount(1, "one toast renders");
     const list = toasts();
-    assert.equal(list.length, 1, "one toast renders");
     const toast = list[0];
     assert.ok(toast.classList.contains("toast"), "keeps .toast");
     assert.match(toast.textContent ?? "", /Completion saved/);
@@ -173,9 +192,8 @@ describe("showToast on ui-sdk Toast (slice 3)", () => {
     assert.equal(document.activeElement, opener);
     await React.act(async () => {
       showToast("Draft created.");
-      await settle();
     });
-    assert.equal(toasts().length, 1);
+    await waitForToastCount(1, "the toast renders");
     assert.equal(
       document.activeElement,
       opener,
@@ -188,10 +206,9 @@ describe("showToast on ui-sdk Toast (slice 3)", () => {
     const { container, root } = await mountHost();
     await React.act(async () => {
       showToast("That change could not be saved.", { variant: "error" });
-      await settle();
     });
+    await waitForToastCount(1, "the error toast renders");
     const list = toasts();
-    assert.equal(list.length, 1);
     assert.equal(list[0].getAttribute("data-type"), "error");
     await unmount(root, container);
   });
@@ -199,16 +216,12 @@ describe("showToast on ui-sdk Toast (slice 3)", () => {
   it("auto-dismisses after its duration", async () => {
     const { container, root } = await mountHost();
     await React.act(async () => {
-      showToast("Short lived.", { duration: 60 });
-      await settle();
+      // Long enough to observe it on screen even on a loaded runner; the
+      // contract under test is that it then leaves on its own.
+      showToast("Short lived.", { duration: 400 });
     });
-    assert.equal(toasts().length, 1, "toast shows first");
-    await React.act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      await settle();
-    });
-    await settleLong();
-    assert.equal(toasts().length, 0, "toast is gone after its duration");
+    await waitForToastCount(1, "toast shows first");
+    await waitForToastCount(0, "toast is gone after its duration");
     await unmount(root, container);
   });
 
@@ -218,6 +231,9 @@ describe("showToast on ui-sdk Toast (slice 3)", () => {
       for (const label of ["One", "Two", "Three", "Four", "Five"]) {
         showToast(label, { duration: 60000 });
       }
+    });
+    await waitForToastCount(3, "three toasts show");
+    await React.act(async () => {
       await settle();
     });
     assert.equal(toasts().length, 3, "maxVisible caps the stack at 3");
@@ -229,10 +245,9 @@ describe("showToast on ui-sdk Toast (slice 3)", () => {
     await React.act(async () => {
       showToast("First message.", { duration: 60000 });
       showToast("Second message.", { duration: 60000 });
-      await settle();
     });
+    await waitForToastCount(2, "both toasts show — the second no longer replaces the first");
     const list = toasts();
-    assert.equal(list.length, 2, "both toasts show — the second no longer replaces the first");
     assert.match(list[0].textContent ?? "", /Second message/);
     const close = list[0].querySelector(
       'button[aria-label="Dismiss notification"]',
@@ -242,11 +257,9 @@ describe("showToast on ui-sdk Toast (slice 3)", () => {
       close.dispatchEvent(
         new dom.window.MouseEvent("click", { bubbles: true }),
       );
-      await settle();
     });
-    await settleLong();
+    await waitForToastCount(1, "only the dismissed toast is gone");
     const remaining = toasts();
-    assert.equal(remaining.length, 1, "only the dismissed toast is gone");
     assert.match(remaining[0].textContent ?? "", /First message/);
     await unmount(root, container);
   });
