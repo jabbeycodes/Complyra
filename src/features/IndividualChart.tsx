@@ -63,6 +63,7 @@ import {
   canManageAppointments,
   canSeeAppointments,
 } from "../data/appointments";
+import type { AppointmentFollowUp } from "../data/consultationForms";
 import { openPrintable } from "../data/openFile";
 import {
   canSeeRenewals,
@@ -205,6 +206,25 @@ export default function IndividualChart({
       live = false;
     };
   }, [api, individualId, ordersEnabled, workspace]);
+  // Follow-ups recorded on this Individual's visits (Health · Overview).
+  // Reloads with the workspace, which refreshes when a visit is completed.
+  const healthEnabled = session !== null && canSeeAppointments(session.roleKey);
+  const [followUps, setFollowUps] = useState<AppointmentFollowUp[]>([]);
+  useEffect(() => {
+    if (!healthEnabled) return;
+    let live = true;
+    api
+      .listAppointmentFollowUps(individualId)
+      .then((rows) => {
+        if (live) setFollowUps(rows);
+      })
+      .catch(() => {
+        if (live) setFollowUps([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, [api, individualId, healthEnabled, workspace]);
   const [medViews, setMedViews] = useState<MedInventoryView[] | null>(null);
   const [medMarks, setMedMarks] = useState<MedDoseMark[]>([]);
   const [prnLogs, setPrnLogs] = useState<PrnDoseLog[]>([]);
@@ -766,6 +786,7 @@ export default function IndividualChart({
             individualName={person.name}
             defaultVisitAddress={profile.address}
             appointments={stack.appointments}
+            followUps={followUps}
             profile={profile}
             canManage={manageAppointments}
             canComplete={completeAppointments}

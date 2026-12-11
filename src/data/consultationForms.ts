@@ -8,6 +8,7 @@
  * agency's rules (health.consultation_signature / _require_findings).
  */
 import { assertCalendarDate } from "./access";
+import type { Appointment } from "./appointments";
 import type { OperatingRules } from "./rules";
 
 export type ConsultationFormStatus = "draft" | "signed";
@@ -181,4 +182,67 @@ export function consultationAuditDetail(
   return status === "signed"
     ? `${consultant} consultation form signed for ${individualName}`
     : `${consultant} consultation form saved as a draft for ${individualName}`;
+}
+
+/**
+ * A follow-up the provider asked for on a recorded visit, still waiting to
+ * be booked. Read from the consultation form (no separate store): the
+ * deadline timeline and the Individual's chart (Health · Overview) list it.
+ */
+export interface AppointmentFollowUp {
+  /** The consultation form's id. */
+  id: string;
+  appointmentId: string;
+  individualId: string;
+  consultant: string;
+  specialty: string;
+  /** The visit the follow-up was recorded on. */
+  visitOn: string;
+  /** The follow-up date the provider gave. */
+  followUpOn: string;
+  details: string;
+}
+
+const sameConsultant = (a: string, b: string) =>
+  a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * Open follow-ups: the form says follow-up is required and gives a date,
+ * the visit is recorded (form signed, or the appointment completed), and
+ * the appointment was not removed. Booking a later appointment with the
+ * same consultant for that Individual closes it. Soonest first.
+ */
+export function appointmentFollowUps(
+  forms: ConsultationForm[],
+  appointments: Appointment[],
+): AppointmentFollowUp[] {
+  const byId = new Map(appointments.map((row) => [row.id, row]));
+  const rows: AppointmentFollowUp[] = [];
+  for (const form of forms) {
+    if (form.followUpRequired !== true || !form.followUpDate) continue;
+    const visit = byId.get(form.appointmentId);
+    if (!visit || visit.deletedAt || visit.individualId !== form.individualId) continue;
+    if (form.status !== "signed" && !visit.completedAt) continue;
+    const booked = appointments.some(
+      (row) =>
+        row.individualId === visit.individualId &&
+        !row.deletedAt &&
+        row.startsOn > visit.startsOn &&
+        sameConsultant(row.consultant, visit.consultant),
+    );
+    if (booked) continue;
+    rows.push({
+      id: form.id,
+      appointmentId: visit.id,
+      individualId: visit.individualId,
+      consultant: visit.consultant,
+      specialty: visit.specialty,
+      visitOn: visit.startsOn,
+      followUpOn: form.followUpDate,
+      details: form.followUpDetails,
+    });
+  }
+  return rows.sort(
+    (a, b) => a.followUpOn.localeCompare(b.followUpOn) || a.id.localeCompare(b.id),
+  );
 }

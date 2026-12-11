@@ -92,8 +92,10 @@ import {
   type AppointmentDraft,
 } from "./appointments";
 import {
+  appointmentFollowUps,
   consultationAuditDetail,
   validateConsultationForm,
+  type AppointmentFollowUp,
   type ConsultationForm,
   type SaveConsultationFormInput,
 } from "./consultationForms";
@@ -1435,6 +1437,12 @@ export interface ComplyraApi {
   getConsultationForm(appointmentId: string): Promise<ConsultationForm | null>;
   /** Save a draft, or sign (final). Signing checks the agency's consultation rules. */
   saveConsultationForm(input: SaveConsultationFormInput): Promise<ConsultationForm>;
+  /**
+   * Follow-ups recorded on consultation forms and not yet booked, across
+   * the Individuals the user can read (or one Individual's chart). Empty
+   * for roles that cannot see Health.
+   */
+  listAppointmentFollowUps(individualId?: string): Promise<AppointmentFollowUp[]>;
   // ===== LIFEPATH-P2 API (training engine) =====
   /** All training topics (checklist verbatim + A1–A6 supplemental sets). */
   listTrainingTopics(scope?: "agency" | "site"): Promise<TrainingTopic[]>;
@@ -10867,6 +10875,29 @@ export class LocalApi implements ComplyraApi {
     );
     await persistMeta(this.store);
     return next;
+  }
+
+  async listAppointmentFollowUps(individualId?: string): Promise<AppointmentFollowUp[]> {
+    const session = assertSession(this.store);
+    if (!canSeeAppointments(session.roleKey)) return [];
+    ensurePlanCollections(this.store);
+    const readable = (id: string) => {
+      if (individualId && id !== individualId) return false;
+      const person = this.store.db.individuals.find((row) => row.id === id);
+      return Boolean(
+        person &&
+          person.agencyId === session.agencyId &&
+          canReadIndividual(session, person, this.store.db.assignments, this.store.db.individuals),
+      );
+    };
+    return appointmentFollowUps(
+      (this.store.db.consultationForms ?? []).filter(
+        (form) => form.agencyId === session.agencyId && readable(form.individualId),
+      ),
+      this.store.db.appointments.filter(
+        (row) => row.agencyId === session.agencyId && readable(row.individualId),
+      ),
+    );
   }
 
   async recordConsultationPacketGenerated(appointmentId: string) {
