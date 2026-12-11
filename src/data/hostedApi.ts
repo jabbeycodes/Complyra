@@ -238,6 +238,7 @@ import {
   withBackfillMarker,
 } from "./mileage";
 import {
+  CONVERSATION_START_FAILED,
   assembleMessageViews,
   assembleThreadView,
   firstUnreadMessageId,
@@ -2696,74 +2697,73 @@ export class HostedApi implements ComplyraApi {
     const session = await this.requireSession();
     this.assertMessaging(session);
     const recipientIds = validateRecipientIds(input.recipientUserIds, session.userId);
-    const memberships = await this.messagingMemberships(session);
+    const subject = validateThreadSubject(input.subject);
+    const body = validateMessageBody(input.body);
+    let memberships: Record<string, unknown>[];
+    try {
+      memberships = await this.messagingMemberships(session);
+    } catch (err) {
+      console.error("[messaging] could not load messaging staff before create:", err);
+      throw new Error(CONVERSATION_START_FAILED);
+    }
     const eligible = new Set(memberships.map((row) => row.user_id as string));
     for (const userId of recipientIds) {
       if (!eligible.has(userId)) {
         throw new Error("Choose staff members in this agency who can use messaging.");
       }
     }
-    const subject = validateThreadSubject(input.subject);
-    const body = validateMessageBody(input.body);
     let individualId: string | null = null;
     if (input.individualId) {
       individualId = (await this.assertIndividualReadable(session, input.individualId)).id;
     }
-    const { data: threadData, error: threadError } = await this.client
-      .from("message_threads")
-      .insert({
-        agency_id: session.agencyId,
-        subject,
-        individual_id: individualId,
-        created_by: session.userId,
-      })
-      .select("*")
-      .single();
-    throwIf(threadError, "Could not start the conversation.");
-    const thread = this.messageThreadFromRow(threadData as Record<string, unknown>);
-    const participantRows = [
+    // T2: the thread, its participants and the first message are written in
+    // ONE transaction by create_message_thread (security invoker — the
+    // per-table RLS policies still decide every row). A plain
+    // insert(...).select() on message_threads can never work: RETURNING is
+    // checked against the participants-only SELECT policy before any
+    // participant row exists.
+    const { data: threadId, error: createError } = await this.client.rpc(
+      "create_message_thread",
       {
-        thread_id: thread.id,
-        agency_id: session.agencyId,
-        user_id: session.userId,
-        added_by: null,
-        last_read_at: thread.createdAt,
+        p_agency_id: session.agencyId,
+        p_recipient_ids: recipientIds,
+        p_subject: subject,
+        p_body: body,
+        p_individual_id: individualId,
       },
-      ...recipientIds.map((userId) => ({
-        thread_id: thread.id,
-        agency_id: session.agencyId,
-        user_id: userId,
-        added_by: session.userId,
-        last_read_at: null,
-      })),
-    ];
-    const { error: partsError } = await this.client
-      .from("message_participants")
-      .insert(participantRows);
-    throwIf(partsError, "Could not start the conversation.");
-    const { data: messageData, error: messageError } = await this.client
-      .from("messages")
-      .insert({
-        thread_id: thread.id,
-        agency_id: session.agencyId,
-        sender_id: session.userId,
-        kind: "user",
-        body,
-      })
-      .select("*")
-      .single();
-    throwIf(messageError, "Could not send the first message.");
-    const message = this.messageFromRow(messageData as Record<string, unknown>);
-    const bundle = await this.messageBundle(session, [thread.id]);
-    await this.notifyMessageRecipients(
-      session,
-      thread,
-      bundle.participants,
-      bundle.messages,
-      message,
-      recipientIds,
     );
-    return thread.id;
+    if (createError || typeof threadId !== "string" || !threadId) {
+      // Detail goes to the log only; the person sees plain language.
+      console.error("[messaging] create_message_thread failed:", {
+        code: createError?.code,
+        message: createError?.message,
+        details: createError?.details,
+        hint: createError?.hint,
+      });
+      throw new Error(CONVERSATION_START_FAILED);
+    }
+    // The conversation exists from here on: a notification hiccup must not
+    // turn a successful start into a reported failure.
+    try {
+      const bundle = await this.messageBundle(session, [threadId]);
+      const thread = bundle.threads.find((row) => row.id === threadId);
+      const message = bundle.messages.find(
+        (row) => row.threadId === threadId && row.kind === "user",
+      );
+      if (thread && message) {
+        await this.notifyMessageRecipients(
+          session,
+          thread,
+          bundle.participants,
+          bundle.messages,
+          message,
+          recipientIds,
+        );
+      }
+    } catch (err) {
+      console.warn("[messaging] new conversation created; notifying recipients failed:", err);
+    }
+    return threadId;
   }
 
   async sendMessage(threadId: string, body: string) {
