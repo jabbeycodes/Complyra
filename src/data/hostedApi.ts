@@ -7369,15 +7369,27 @@ export class HostedApi implements ComplyraApi {
     const session = await this.requireSession();
     assertCalendarDate(takenOn, "Enter the date the photo was taken.");
     const id = crypto.randomUUID();
+    const path = `${session.agencyId}/${individualId}/${id}.jpg`;
     const { error: uploadError } = await this.client.storage
       .from(PHOTOS_BUCKET)
-      .upload(`${session.agencyId}/${individualId}/${id}.jpg`, photo, { contentType: "image/jpeg" });
+      .upload(path, photo, { contentType: "image/jpeg" });
     throwIf(uploadError, "Could not upload the photo.");
     const { error } = await this.client.rpc("add_individual_photo", {
       p_photo_id: id,
       p_individual_id: individualId,
       p_taken_on: takenOn,
     });
+    if (error) {
+      // The record was refused (consent, date or permission): take the
+      // uploaded file back out so a refused photo is never left stored on
+      // its own. Best effort — the refusal is the error that matters, and
+      // storage only allows this while the file has no photo record.
+      try {
+        await this.client.storage.from(PHOTOS_BUCKET).remove([path]);
+      } catch {
+        // A failed cleanup never masks the refusal.
+      }
+    }
     throwIf(error, "Could not save the photo.");
   }
 
