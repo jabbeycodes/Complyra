@@ -389,6 +389,12 @@ function makeStubStore(): HrStore {
       updatedBy: "user-pat",
       updatedAt: new Date().toISOString(),
     }),
+    listSitePayRates: async () => [],
+    setSitePayRate: async (staffId, siteId, hourlyRate) => ({
+      id: "rate-new", agencyId: "agency-1", staffId, siteId, hourlyRate,
+      updatedBy: "user-pat", updatedAt: new Date().toISOString(),
+    }),
+    removeSitePayRate: async () => {},
     listAccrualPolicies: async () => accrualPolicies,
     createAccrualPolicy: async (input) => ({
       ...input,
@@ -1463,12 +1469,16 @@ describe("phase-2 pay settings", () => {
     assert.ok(html.includes("Overtime rules"), "overtime rules card");
     assert.ok(html.includes("Accrual policies"), "accrual policies card");
     assert.ok(html.includes("Pay settings"), "pay settings section");
+    // D53: the per-site pay rate editor sits with the other pay settings.
+    assert.ok(html.includes("Pay rates by site"), "per-site pay rates card");
+    assert.ok(html.includes("Complyrer does not calculate pay"), "rates are inputs only");
   });
 
   it("hides pay settings without hub.manage_pay_settings", () => {
     const html = renderWith(pmSession, makeStubStore(), "payroll");
     assert.ok(!html.includes("Overtime rules"), "no overtime rules card");
     assert.ok(!html.includes("Accrual policies"), "no accrual policies card");
+    assert.ok(!html.includes("Pay rates by site"), "no per-site pay rates card");
   });
 
   it("renders the swap board for the dsp", () => {
