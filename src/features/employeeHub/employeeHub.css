@@ -110,6 +110,65 @@
   margin: 0 0 16px;
 }
 
+/* My Compliance: the readiness donut (the shared ReadinessDonut, same
+   grammar as the Dashboard's My compliance card) sits in the column to
+   the right of the verdict and the requirement list on desktop. Phone
+   widths stack it under the verdict, above the list, in normal flow. */
+.hub-compliance-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "verdict"
+    "donut"
+    "body";
+  column-gap: 24px;
+}
+.hub-compliance-verdict {
+  grid-area: verdict;
+}
+.hub-compliance-body {
+  grid-area: body;
+  min-width: 0;
+}
+.hub-compliance-donut {
+  grid-area: donut;
+  align-self: start;
+  margin: 8px 0 16px;
+  padding: 20px;
+  background: var(--color-sheet-soft);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+}
+.hub-compliance-donut .status-mix {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 16px;
+  padding: 0;
+}
+.hub-compliance-donut .status-mix-chart {
+  width: 180px;
+  max-width: 100%;
+  margin-inline: auto;
+}
+@media (min-width: 861px) {
+  .hub-compliance-layout.has-donut {
+    grid-template-columns: minmax(0, 1fr) 280px;
+    grid-template-rows: auto 1fr;
+    grid-template-areas:
+      "verdict donut"
+      "body donut";
+  }
+  .hub-compliance-layout.has-donut .hub-compliance-donut {
+    margin-bottom: 0;
+  }
+  /* The list column is narrower beside the donut: keep each status
+     pill on one line so it still reads as one badge. */
+  .hub-compliance-layout.has-donut .hub-list-item > .hub-status {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+}
+
 /* Every descriptive paragraph on the hub reads at the app-standard 14px,
    including the ones nested inside rows/cards — those used to miss the
    size rule above (it only matched direct children of .hub-card) and

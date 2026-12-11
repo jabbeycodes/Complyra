@@ -454,6 +454,29 @@ describe("one readiness verdict on every surface (HR P0)", () => {
     }
   });
 
+  it("My Compliance draws the readiness donut with the same figure as the Dashboard card", async () => {
+    const staffId = "staff-donut";
+    const world = makeWorld(staffId, { cprOnFile: false, resume: "verified" });
+    const view = await mountSurfaces(staffId, world);
+    try {
+      const hubDonut = view.container.querySelector(
+        '[data-surface="my-compliance"] .hub-compliance-donut figure.status-mix',
+      );
+      assert.ok(hubDonut, "My Compliance renders the shared ReadinessDonut");
+      assert.match(hubDonut.getAttribute("aria-label") ?? "", /^Ready to work requirements status mix\./);
+      const center = hubDonut.querySelector(".status-mix-total")?.textContent ?? "";
+      const cardPercent = view.container.querySelector(
+        '[data-surface="overview-card"] .personal-compliance-score strong',
+      )?.textContent ?? "";
+      assert.match(center, /^\d+%$/);
+      assert.equal(center, cardPercent, "Hub donut and Dashboard card show the same percentage");
+      // Status is carried in text, not colour alone.
+      assert.match(hubDonut.textContent ?? "", /Current.*Due soon.*Missing or expired/);
+    } finally {
+      await view.cleanup();
+    }
+  });
+
   it("an HR-entered valid record shows as valid in the self-view, exactly as HR sees it (H-19)", async () => {
     const staffId = "staff-hr-entered";
     const world = makeWorld(staffId, { cprOnFile: true, resume: "verified" });
