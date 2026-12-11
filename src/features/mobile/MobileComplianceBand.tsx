@@ -7,8 +7,8 @@ import { requirementPopulation } from "../overview/requirementPopulation";
  * after the greeting, before the shift strip and the tiles.
  *
  * Every figure is the desktop Overview's own: the personal roll-up from
- * usePersonalCompliance (the readiness roll-up behind Employee Hub →
- * My Compliance) and house rows from complianceBand.ts, which slices
+ * usePersonalCompliance (the assigned-requirements population behind
+ * Employee Hub → My Compliance) and house rows from complianceBand.ts, which slices
  * houseComplianceRows exactly as the desktop Overview does. Nothing is
  * scored here.
  *
@@ -22,6 +22,7 @@ import type { WorkspaceView } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import ReadinessDonut from "../personalCompliance/ReadinessDonut";
 import {
+  NO_ITEMS_ASSIGNED_TEXT,
   formatDueDate,
   personalComplianceSegments,
   readinessStatusLabel,
@@ -52,6 +53,9 @@ export function MobileComplianceBandPersonal({
 }) {
   const { loading, error, summary } = state;
   const hasData = summary.total > 0 && !loading && !error;
+  // T185: the donut renders whenever the population is in hand — an
+  // empty ring when it is genuinely empty, never swapped for an icon.
+  const showDonut = !loading && !error;
   const parts = hasData ? segmentBarParts(summary) : [];
   return (
     <button
@@ -65,7 +69,7 @@ export function MobileComplianceBandPersonal({
       }
     >
       <span className="msh-band-personal-main">
-        {hasData ? (
+        {showDonut ? (
           <ReadinessDonut
             segments={personalComplianceSegments(summary)}
             total={summary.total}
@@ -88,10 +92,7 @@ export function MobileComplianceBandPersonal({
           ) : loading ? (
             <small>Loading your compliance…</small>
           ) : summary.total === 0 ? (
-            <small>
-              No compliance items yet — nothing is tracking against your
-              role right now.
-            </small>
+            <small>{NO_ITEMS_ASSIGNED_TEXT}</small>
           ) : (
             <>
               <strong className="msh-band-percent">

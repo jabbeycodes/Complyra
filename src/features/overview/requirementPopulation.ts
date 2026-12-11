@@ -82,7 +82,7 @@ export function requirementPopulation(items: Requirement[], available = true, lo
         }`
       : '',
     explanation: !available
-      ? 'Requirement records are unavailable in your current access. This is not a compliance result.'
+      ? "Individuals' requirement records (house compliance) are outside your current access, so no house score is shown here. This is not a compliance result — your own readiness requirements are under My compliance."
       : load === 'loading'
         ? 'Consent records are still loading. The score appears once requirements and consents are both in, so it is never shown from part of the records.'
         : load === 'error'

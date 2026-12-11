@@ -17,10 +17,13 @@ import type { SessionUser } from "../../data/types";
 import { createHrStore } from "../../data/hrStore";
 import { hasHubTeamPermission } from "../../data/permissions";
 import {
+  NO_ITEMS_ASSIGNED_TEXT,
   formatDueDate,
+  personalComplianceSegments,
   readinessStatusLabel,
 } from "../personalCompliance/personalCompliance";
 import { usePersonalCompliance } from "../personalCompliance/usePersonalCompliance";
+import ReadinessDonut from "../personalCompliance/ReadinessDonut";
 import MobileTimeClock from "./MobileTimeClock";
 import MobileTimeOff from "./MobileTimeOff";
 import MobileBinder from "./MobileBinder";
@@ -378,10 +381,22 @@ function ComplianceDetail({
       )}
       {loading ? (
         <p className="msh-empty">Loading your compliance…</p>
-      ) : items.length === 0 ? (
-        <p className="msh-empty">
-          No requirements assigned to your role right now.
-        </p>
+      ) : error ? null : (
+        // T185: the My Hub panel draws the same donut as the hub tab, from
+        // the same population as the list under it (empty ring when empty).
+        <ReadinessDonut
+          segments={personalComplianceSegments(summary)}
+          total={summary.total}
+          label="Ready to work requirements"
+          center={
+            summary.total
+              ? { value: `${summary.percentCurrent}%`, label: "current" }
+              : { value: "0", label: "items" }
+          }
+        />
+      )}
+      {loading || error ? null : items.length === 0 ? (
+        <p className="msh-empty">{NO_ITEMS_ASSIGNED_TEXT}</p>
       ) : (
         <>
           <p className="msh-status-text">
@@ -397,6 +412,7 @@ function ComplianceDetail({
                 <span className="msh-row-main">
                   <strong>{item.requirement.label}</strong>
                   <small className="msh-status-text">
+                    {item.source === "binder" ? "New Hire Binder · " : ""}
                     {readinessStatusLabel(item.status)}
                     {item.dueOn ? ` · due ${formatDueDate(item.dueOn)}` : ""}
                   </small>

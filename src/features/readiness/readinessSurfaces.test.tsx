@@ -116,7 +116,16 @@ function walletDoc(staffId: string, status: BinderDocument["status"]): BinderDoc
 }
 
 /** The one record store every viewer reads (HR and the staff member). */
-function makeWorld(staffId: string, opts: { cprOnFile: boolean; resume: BinderDocument["status"] }) {
+function makeWorld(
+  staffId: string,
+  opts: {
+    cprOnFile: boolean;
+    resume: BinderDocument["status"];
+    /** Override the binder template (T172 counts seats). */
+    sections?: BinderTemplateSection[];
+    requirements?: HrReadinessRequirement[];
+  },
+) {
   const wallet: BinderDocument[] = [walletDoc(staffId, opts.resume)];
   const certificates: StaffCertificate[] = opts.cprOnFile
     ? [
@@ -138,12 +147,12 @@ function makeWorld(staffId: string, opts: { cprOnFile: boolean; resume: BinderDo
     id: `binder-${id}`,
     agencyId: AGENCY,
     staffId: id,
-    sections: SECTIONS,
+    sections: opts.sections ?? SECTIONS,
     createdAt: "2026-12-01T00:00:00.000Z",
     updatedAt: "2026-12-01T00:00:00.000Z",
   });
   const raw = {
-    listReadinessRequirements: async () => REQUIREMENTS,
+    listReadinessRequirements: async () => opts.requirements ?? REQUIREMENTS,
     saveReadinessRequirement: async () => {
       throw new Error("not used");
     },
@@ -439,6 +448,13 @@ describe("one readiness verdict on every surface (HR P0)", () => {
             '[data-surface="staff-list"] .readiness-reasons-inline',
           );
           assert.equal(inline?.getAttribute("title"), "CPR certification — No evidence on file");
+        } else if (name === "my-compliance") {
+          // T172/F-PLA-1: the tab's verdict line is compact (first reason
+          // + count) and the full population list below carries each
+          // item's evidence line, so the donut is not pushed below a
+          // duplicate list.
+          assert.match(text, /NOT READYCPR certification/, `${name} names the unmet requirement`);
+          assert.match(text, /CPR certificationcertificate · No evidence on file/, `${name} lists it with its evidence line`);
         } else {
           assert.match(text, /CPR certification — No evidence on file/, `${name} names the unmet requirement`);
         }
@@ -535,6 +551,89 @@ describe("one readiness verdict on every surface (HR P0)", () => {
         '[data-surface="team-compliance"] td[title^="Resume on file"]',
       );
       assert.match(resumeCell?.getAttribute("title") ?? "", /complete/);
+    } finally {
+      await view.cleanup();
+    }
+  });
+  /** `count` unmet required hiring documents (no wallet file for any). */
+  function manyUnmet(count: number): BinderTemplateSection[] {
+    return [
+      {
+        key: "hiring",
+        title: "Hiring packet",
+        items: Array.from({ length: count }, (_, i) => ({
+          key: `hire-${i + 1}`,
+          label: `Hiring document ${i + 1}`,
+          kind: "document" as const,
+          matchKeys: [],
+        })),
+      },
+    ];
+  }
+
+  it("T172: My Compliance donut total, list length and verdict count are one population, donut above the list", async () => {
+    const staffId = "staff-many";
+    // DSP-shaped: CPR requirement unmet + 32 unmet binder documents = 33.
+    const world = makeWorld(staffId, {
+      cprOnFile: false,
+      resume: "verified",
+      sections: manyUnmet(32),
+      requirements: [REQUIREMENTS[0]],
+    });
+    const view = await mountSurfaces(staffId, world);
+    try {
+      const tab = view.container.querySelector('[data-surface="my-compliance"]')!;
+      const donut = tab.querySelector(".hub-compliance-donut figure.status-mix");
+      assert.ok(donut, "the donut renders beside the list");
+      assert.match(donut.getAttribute("aria-label") ?? "", /Missing or expired 33 \(100%\)/);
+      const rows = tab.querySelectorAll('ul[aria-label="My readiness items"] > li');
+      assert.equal(rows.length, 33, "the list holds the same 33 items");
+      assert.match(tab.textContent ?? "", /0 of 33 complete · 33 items need your attention/);
+      assert.match(tab.textContent ?? "", /NOT READYCPR certification · \+32 more/);
+      assert.doesNotMatch(tab.textContent ?? "", /No requirements assigned/);
+      // F-PLA-1: the donut precedes the list in reading order.
+      const list = tab.querySelector('ul[aria-label="My readiness items"]')!;
+      assert.ok(donut.compareDocumentPosition(list) & 4, "donut comes before the list");
+      // The Overview card counts the same population.
+      assert.match(view.text("overview-card"), /0 of 33 complete/);
+    } finally {
+      await view.cleanup();
+    }
+  });
+
+  it("T185/T189: an HR-shaped seat (no requirement, binder items) gets the donut and no 'nothing assigned' copy", async () => {
+    const staffId = "staff-hr-shaped";
+    const world = makeWorld(staffId, {
+      cprOnFile: false,
+      resume: "verified",
+      sections: manyUnmet(34),
+      requirements: [],
+    });
+    const view = await mountSurfaces(staffId, world);
+    try {
+      const tab = view.container.querySelector('[data-surface="my-compliance"]')!;
+      assert.ok(tab.querySelector(".hub-compliance-donut figure.status-mix"), "donut renders for 0 requirements");
+      assert.equal(tab.querySelectorAll('ul[aria-label="My readiness items"] > li').length, 34);
+      for (const name of ["my-compliance", "overview-card"]) {
+        assert.doesNotMatch(view.text(name), /No requirements assigned|readiness is not assessed/i, name);
+        assert.match(view.text(name), /0 of 34 complete/, name);
+      }
+    } finally {
+      await view.cleanup();
+    }
+  });
+
+  it("T185: a genuinely empty seat shows the empty ring and the not-assessed copy together", async () => {
+    const staffId = "staff-empty";
+    const world = makeWorld(staffId, { cprOnFile: false, resume: "verified", sections: [], requirements: [] });
+    const view = await mountSurfaces(staffId, world);
+    try {
+      const tab = view.container.querySelector('[data-surface="my-compliance"]')!;
+      const donut = tab.querySelector(".hub-compliance-donut figure.status-mix");
+      assert.ok(donut, "empty ring, never absent");
+      assert.match(donut.getAttribute("aria-label") ?? "", /Current 0 \(0%\)/);
+      assert.match(tab.textContent ?? "", /No requirements assigned/);
+      assert.match(tab.textContent ?? "", /readiness is not assessed/);
     } finally {
       await view.cleanup();
     }

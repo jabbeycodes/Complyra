@@ -1,4 +1,6 @@
 import { normalizeAgencyCode } from "./agencyCode";
+import { hasPermission } from "./permissions";
+import type { SessionUser } from "./types";
 
 /** Production agencies: hard max Individuals living at one program site. */
 export const PRODUCTION_SITE_INDIVIDUAL_CAP = 3;
@@ -26,6 +28,49 @@ export function countIndividualsAtSite<T extends { siteId?: string | null }>(
   return people.filter((person) => person.siteId === siteId).length;
 }
 
+/* ------------------------------------------------------------------ */
+/* Site placement counts (T179)                                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Whether this viewer can read Individual records at all. The hosted
+ * workspace loader returns NO individuals without `individuals.view`
+ * (and the individuals RLS policy, private.can_read_individual, requires
+ * the same permission), so for such a viewer an empty list is "not in
+ * your access" — never "0 Individuals" or "No one is placed here".
+ */
+export function canReadPlacements(
+  session: Pick<SessionUser, "permissions" | "role"> | null | undefined,
+): boolean {
+  return Boolean(session && hasPermission(session, "individuals.view"));
+}
+
+/**
+ * Individuals placed at ANY of these sites (the Sites list summary).
+ * Same placement rule as `individualsAtSite` (data/dashboard.ts) — the
+ * siteId is the source of truth, the name only for rows without one — so
+ * the summary always equals the sum of the site cards and the People list.
+ */
+export function placementsAtSites<T extends { site?: string; siteId?: string | null }>(
+  people: T[],
+  sites: Array<{ id: string; name: string }>,
+): T[] {
+  const ids = new Set(sites.map((s) => s.id));
+  const names = new Set(sites.map((s) => s.name));
+  return people.filter((person) =>
+    person.siteId ? ids.has(person.siteId) : names.has(person.site ?? ""),
+  );
+}
+
+/** Words for a placement count the viewer cannot read. */
+export const PLACEMENTS_NOT_IN_ACCESS = "Individuals not in your access";
+
+/** "3 individuals", or the not-in-access words. */
+export function placementCountLabel(count: number, readable: boolean): string {
+  if (!readable) return PLACEMENTS_NOT_IN_ACCESS;
+  return `${count} individual${count === 1 ? "" : "s"}`;
+}
+
 export function siteAtCapacityMessage(currentCount: number, cap: number) {
   return `This site already has ${currentCount} Individuals (max ${cap}).`;
 }
@@ -46,6 +91,7 @@ export function assertSiteHasCapacity(input: {
   throw new Error(siteAtCapacityMessage(input.currentCount, cap));
 }
 
-export function siteCapacityLabel(currentCount: number, cap: number) {
+export function siteCapacityLabel(currentCount: number, cap: number, readable = true) {
+  if (!readable) return `${PLACEMENTS_NOT_IN_ACCESS} (max ${cap})`;
   return `${currentCount} of ${cap} Individuals`;
 }

@@ -10,7 +10,9 @@ import {
 import { agencyStateCode, siteHeroAddressLine } from "../../data/siteAddress";
 import { individualsAtSite } from "../../data/dashboard";
 import {
-  countIndividualsAtSite,
+  canReadPlacements,
+  placementCountLabel,
+  placementsAtSites,
   siteCapacityLabel,
   siteIndividualCap,
 } from "../../data/siteCapacity";
@@ -88,9 +90,14 @@ export default function SitesList(props: {
     (site) => siteFilter === "All sites" || site.name === siteFilter,
   );
   const programCount = new Set(sites.map((row) => row.program)).size;
+  // T179: every count on this page is the placements at these sites (by
+  // siteId) — the same rows the People list shows — and a viewer who
+  // cannot read Individual records sees "not in your access", never 0.
+  const readable = canReadPlacements(session);
+  const placed = placementsAtSites(individuals, sites);
   const summary = [
     programSiteCountLabel(sites.length),
-    `${individuals.length} individual${individuals.length === 1 ? "" : "s"}`,
+    placementCountLabel(placed.length, readable),
     `${programCount} program${programCount === 1 ? "" : "s"}`,
   ].join(" · ");
 
@@ -141,8 +148,8 @@ export default function SitesList(props: {
         <div className="site-grid">
           {visible.map((site) => {
             const people = individualsAtSite(individuals, site);
-            const count = countIndividualsAtSite(individuals, site.id) || people.length;
-            const atCap = count >= cap;
+            const count = people.length;
+            const atCap = readable && count >= cap;
             const address =
               siteHeroAddressLine({
                 name: site.name,
@@ -179,7 +186,7 @@ export default function SitesList(props: {
                   {address ? <p className="location-address">{address}</p> : null}
                   <span className="program-tag">{site.program}</span>
                   <p className="location-capacity">
-                    {siteCapacityLabel(count, cap)}
+                    {siteCapacityLabel(count, cap, readable)}
                     {atCap ? <span className="capacity-full">Full</span> : null}
                   </p>
                   {faces.length > 0 && (
