@@ -449,6 +449,21 @@ export function allergiesChangeDetail(before: Allergy[], after: Allergy[]) {
   return `Allergies: ${from} → ${to}`;
 }
 
+/**
+ * T167: the rows the allergy editor opens with — exactly the recorded
+ * allergies (normalized copies), and NOTHING when none are recorded. The
+ * editor must never hold a row the chart does not show; a pre-seeded row
+ * read as an Active allergy and could be saved as one.
+ */
+export function allergyEditorRows(recorded: Allergy[] | null | undefined): Allergy[] {
+  return normalizeAllergies(recorded).map((row) => ({ ...row }));
+}
+
+/** T167: true when saving `after` would record nothing new over `before`. */
+export function allergiesUnchanged(before: Allergy[], after: Allergy[]) {
+  return formatAllergiesLabel(before) === formatAllergiesLabel(after);
+}
+
 export function nextAllergiesStamp(
   existing: AllergiesStamp | null,
   actor: { userId: string; fullName: string },
