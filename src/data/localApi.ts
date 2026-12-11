@@ -4134,8 +4134,9 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
   const packets = canViewPeople
     ? store.db.packets.filter((row) => row.agencyId === session.agencyId && personIds.has(row.individualId))
     : [];
-  // T110: activity.read opens the workforce slice (shared rule with the
-  // hosted policy — see activityAccess.ts); everyone else keeps their own.
+  // T110: activity.read opens the workforce slice; D50: the HR role's
+  // activity.read opens the full feed (shared rule with the hosted
+  // policies — see activityAccess.ts); everyone else keeps their own.
   const audit = readableAudit(store, session);
   const managerBySite = Object.fromEntries(
     memberships

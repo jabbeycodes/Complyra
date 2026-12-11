@@ -10,10 +10,17 @@
  * - "own": only entries the person wrote themselves (local mode's existing
  *   fallback for everyone else).
  *
+ * D50 (founder decision, 2026-12-10): the HR ROLE's activity.read opens the
+ * FULL feed — the same entries an administrator reads — consistent with D42
+ * (HR keeps Admin-grade access). Only the HR role widens: a per-person
+ * activity.read grant to anyone else still opens the workforce slice, and
+ * HR without activity.read (an agency that turned it off) keeps "own".
+ *
  * The hosted enforcement is the audit_events select policy
  * audit_select_workforce + private.is_workforce_audit_action() in
- * 20261208190000_payroll_approval_integrity.sql; the prefix list below must
- * match that function (activityAccess.test.ts pins the two together).
+ * 20261208190000_payroll_approval_integrity.sql, plus audit_select_hr_full
+ * (D50) in 20261210130000_hr_full_activity_feed.sql; the prefix list below
+ * must match that function (activityAccess.test.ts pins the two together).
  */
 import { hasPermission, type PermissionKey, type PermissionMap } from "./permissions";
 
@@ -39,12 +46,21 @@ export type ActivityLogScope = "full" | "workforce" | "own";
  * is deliberately not changed here).
  */
 export function activityLogScope(
-  session: { permissions?: Partial<PermissionMap>; role?: string },
+  session: { permissions?: Partial<PermissionMap>; role?: string; roleKey?: string },
   fullAccess: boolean,
 ): ActivityLogScope {
   if (fullAccess) return "full";
-  if (hasPermission(session, "activity.read")) return "workforce";
+  if (hasPermission(session, "activity.read")) return isHrRole(session) ? "full" : "workforce";
   return "own";
+}
+
+/**
+ * D50: the role whose activity.read reads the whole feed. Keyed on the
+ * membership's role key — the same key the hosted policy checks through
+ * private.role_key_in(agency_id, array['hr']).
+ */
+function isHrRole(session: { role?: string; roleKey?: string }): boolean {
+  return (session.roleKey ?? session.role) === "hr";
 }
 
 export function filterActivityRows<T extends { action: string; actorId?: string | null }>(

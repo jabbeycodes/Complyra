@@ -77,11 +77,14 @@ select throws_ok($$insert into hr_timecard_events(agency_id,approval_id,pay_peri
  ('a9e10000-0000-0000-0000-000000000001','e9e10000-0000-0000-0000-000000000012','e9e10000-0000-0000-0000-000000000001','d9e10000-0000-0000-0000-000000000002','approved')$$,
   '42501', null, 'nor a timecard history entry');
 
--- T110: HR reads the workforce slice of the log, not care records.
+-- T110: HR reads workforce events written by others. D50 (2026-12-10): the
+-- HR role now reads the FULL feed, care-record events included (the
+-- workforce-only slice for non-HR grantees is pinned in
+-- hr_full_activity_feed.sql).
 select is((select count(*)::int from audit_events where action='timeclock.clock_in' and agency_id='a9e10000-0000-0000-0000-000000000001'), 1,
   'T110: HR reads workforce events written by others');
-select is((select count(*)::int from audit_events where action='individual.photo_added' and agency_id='a9e10000-0000-0000-0000-000000000001'), 0,
-  'T110: but never care-record events');
+select is((select count(*)::int from audit_events where action='individual.photo_added' and agency_id='a9e10000-0000-0000-0000-000000000001'), 1,
+  'D50: the HR role reads the full feed, care-record events included');
 -- HR holds hub.manage_pay_settings, which used to cover every grant row.
 select throws_ok($$insert into hr_staff_permission_grants(agency_id,staff_id,permission_key,granted_by) values
  ('a9e10000-0000-0000-0000-000000000001','d9e10000-0000-0000-0000-000000000002','activity.read','d9e10000-0000-0000-0000-000000000003')$$,
@@ -97,7 +100,7 @@ select is((select count(*)::int from audit_events where action='timeclock.clock_
   'T110: a role without the capability reads no one else''s workforce events');
 reset role;
 
--- Without the capability, HR loses the slice...
+-- Without the capability, HR loses the feed...
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 update agency_roles set permissions = permissions || '{"activity.read":false}'::jsonb
 where agency_id='a9e10000-0000-0000-0000-000000000001' and template_key='hr';
@@ -121,8 +124,8 @@ select set_config('request.jwt.claims','{"role":"authenticated","sub":"d9e10000-
 set local role authenticated;
 select is((select count(*)::int from audit_events where action='timeclock.clock_in' and agency_id='a9e10000-0000-0000-0000-000000000001'), 1,
   'T110: the per-person grant opens the workforce slice again');
-select is((select count(*)::int from audit_events where action='individual.photo_added' and agency_id='a9e10000-0000-0000-0000-000000000001'), 0,
-  'T110: still without care-record events');
+select is((select count(*)::int from audit_events where action='individual.photo_added' and agency_id='a9e10000-0000-0000-0000-000000000001'), 1,
+  'D50: HR holding the capability (here per person) reads the full feed again');
 reset role;
 
 -- History rows cannot be rewritten, even by the service role.

@@ -3391,9 +3391,10 @@ export class HostedApi implements ComplyraApi {
   }
 
   private activityScope(session: SessionUser) {
-    // T110: activity.read holders (HR by default) read the workforce slice;
-    // the audit_events policies return only those rows to them, and the
-    // shared filter keeps the client to the same rule.
+    // T110: activity.read holders read the workforce slice; D50: the HR
+    // role's activity.read reads the full feed (audit_select_hr_full). The
+    // audit_events policies return only those rows, and the shared filter
+    // keeps the client to the same rule.
     return activityLogScope(
       session,
       hasPermission(session, "audit.read") || hasPermission(session, "individuals.view"),
