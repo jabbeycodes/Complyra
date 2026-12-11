@@ -68,7 +68,8 @@ export function pageVisible(session: SessionUser, page: string) {
   // Role dashboards (2026-12-07): a separate page beside the Overview, for
   // the roles that have one (roleDashboardKind).
   if (page === "Dashboard") return roleDashboardKind(session) !== null;
-  if (page === "Settings" || page === "Sites & programs" || page === "Help") {
+  // The scores guide explains every score to every role (2026-12-10).
+  if (page === "Settings" || page === "Sites & programs" || page === "Help" || page === "Scores guide") {
     return true;
   }
   // Site detail is a drill-down, not a nav destination: always "visible" as a

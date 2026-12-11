@@ -20,6 +20,8 @@ import {
   type ScorePool,
   type ScoreSet,
 } from "./scoreModel";
+import HowScoredLink from "../scoresGuide/HowScoredLink";
+import { guideSectionForScore } from "../scoresGuide/scoresGuide";
 import "./scores.css";
 
 const STATE_TEXT: Record<ItemState, string> = {
@@ -92,6 +94,7 @@ export function ScoreCard({
       )}
       <p className="score-card-basis">{pool.basis}</p>
       <p className="score-card-about">{label.about}</p>
+      <HowScoredLink section={guideSectionForScore(pool.kind)} />
       {pool.final && pool.attention.length > 0 && (
         <details className="score-missing">
           <summary>

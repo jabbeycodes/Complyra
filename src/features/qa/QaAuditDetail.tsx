@@ -45,6 +45,7 @@ import {
 import { buildQaAuditPdf, qaFileName } from "../../pdf/qaAuditPdf";
 import { agencyStateCode, siteLocationFrom } from "../../data/siteAddress";
 import { asQaBlockedError } from "./qaApiShim";
+import HowScoredLink from "../scoresGuide/HowScoredLink";
 
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -647,6 +648,7 @@ export default function QaAuditDetail({
           <strong>{undecided.length}</strong>
         </div>
       </div>
+      <HowScoredLink section="qa-audit" />
 
       {!loading && audit.status !== "finalized" && (
         <p className="muted">In progress: this score covers assessed items only. {undecided.length} item{undecided.length === 1 ? "" : "s"} still need a decision or dispute resolution.</p>

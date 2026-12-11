@@ -52,6 +52,8 @@ export const PAGE_SLUGS: Record<string, string> = {
   Recognition: "recognition",
   Settings: "settings",
   Help: "help",
+  /** Scores & what they mean (Employee Hub area). */
+  "Scores guide": "scores",
 };
 
 const categorySlug = (category: string) =>
@@ -181,6 +183,10 @@ export function breadcrumbTrail(input: {
   }
   if (isCategory) {
     return [{ label: "Requirements", page: "Requirements" }, { label: page }];
+  }
+  // The scores guide lives with the Employee Hub (its header links here).
+  if (page === "Scores guide") {
+    return [{ label: "Employee Hub", page: "Employee Hub" }, { label: "Scores & what they mean" }];
   }
   const group = groupOf(page);
   return group && group !== page ? [{ label: group }, { label: page }] : [{ label: page }];
