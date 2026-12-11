@@ -152,7 +152,12 @@ test.describe("homepage content and layout", () => {
     await expect(p.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(p.locator("[data-score]")).toHaveText("2 of 5");
     expect((await p.locator(".scene").boundingBox())!.height).toBeLessThan(900);
-    await p.getByText("See everything it does").click();
+    // Scroll first, then click: the page's smooth scrolling otherwise keeps
+    // the summary moving through the click's stability check and the click
+    // times out under CI load.
+    const summary = p.getByText("See everything it does");
+    await summary.scrollIntoViewIfNeeded();
+    await summary.click();
     await expect(p.getByText("Payroll export: Paycor, ADP, Gusto")).toBeVisible();
     await expect(p.locator('#contact a[href="mailto:info@complyrer.com"]')).toBeVisible();
     // Without the script a plain GET would put the visitor's details in the URL.
@@ -304,7 +309,9 @@ test.describe("homepage content and layout", () => {
     await page.goto(`${marketing}/`);
     const item = page.getByText("Payroll export: Paycor, ADP, Gusto");
     await expect(item).toBeHidden();
-    await page.getByText("See everything it does").click();
+    const summary = page.getByText("See everything it does");
+    await summary.scrollIntoViewIfNeeded();
+    await summary.click();
     await expect(item).toBeVisible();
   });
 
