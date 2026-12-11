@@ -14,7 +14,7 @@
  * the migration text below and exercised for real by
  * supabase/tests/timecard_approval_freeze.sql.
  */
-import { after, before, describe, test } from "node:test";
+import { after, before, describe, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createHrStore, type HrStore } from "./hrStore";
@@ -72,6 +72,16 @@ class SharedBucketStorage {
 }
 
 const as = (userId: string): HrStore => createHrStore({ agencyId: AGENCY, userId });
+/**
+ * The clock is pinned to a fixed mid-day Central instant for this file.
+ * The fixtures stamp punches minutesAgo(n) into a "today" pay period; on
+ * the real clock, just after Central midnight those punches landed on the
+ * previous Central day — outside the period — and the suite read
+ * "0.00h approved" every night ~00:00–01:30 CST. Pinned at 12:00 Central,
+ * every punch (and the owner's own clock-in) is in-period on any host
+ * clock. Same pattern as medActivationNextDose.api.test.ts.
+ */
+const PINNED_NOW = new Date("2026-12-04T18:00:00.000Z"); // 12:00 Central
 const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
 
 /** What the reviewer's Timecards tab sends when they approve. */
@@ -90,8 +100,10 @@ describe("T136 — an approval covers exactly the hours that were reviewed", () 
   before(() => {
     storage = new SharedBucketStorage([REVIEWER, OWNER]);
     Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true, writable: true });
+    mock.timers.enable({ apis: ["Date"], now: PINNED_NOW });
   });
   after(() => {
+    mock.timers.reset();
     delete (globalThis as Record<string, unknown>).localStorage;
   });
 

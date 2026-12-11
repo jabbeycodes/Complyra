@@ -13,7 +13,7 @@
  *
  * Same jsdom harness as timecardDecisionUi.test.tsx, real local HR store.
  */
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import React from "react";
@@ -60,6 +60,17 @@ const session = {
 
 const settle = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
 const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+
+/**
+ * Date is pinned to a fixed mid-day Central instant for the whole file.
+ * The fixtures stamp punches minutesAgo(n) into a "today" pay period; on
+ * the real clock, just after Central midnight those punches landed on the
+ * previous Central day — outside the period — and the cards read
+ * "0.00h approved" every night ~00:00–01:30 CST. Only Date is faked, so
+ * jsdom/React timers and settle() run on real time.
+ */
+before(() => mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-04T18:00:00.000Z") }));
+after(() => mock.timers.reset());
 const setNames: string[] = [];
 
 function installDom() {

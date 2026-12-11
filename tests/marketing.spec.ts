@@ -146,7 +146,21 @@ test.describe("homepage content and layout", () => {
   });
 
   test("everything essential works without JavaScript", async ({ browser }) => {
-    const context = await browser.newContext({ javaScriptEnabled: false });
+    // This test checks the no-JS content and the native <details>
+    // disclosure, not motion (the reduced-motion and scroll tests below
+    // cover that). On a loaded CI runner the page's infinite CSS
+    // animations under the backdrop-filtered sticky nav, plus
+    // scroll-behavior:smooth, starved the renderer: Playwright's click
+    // loop logged "element is not stable" / "outside of the viewport" and
+    // then made no progress for ~29s. Reduced motion turns those off via
+    // the page's own prefers-reduced-motion rule. The Google Fonts request
+    // is stubbed so a slow CDN cannot reflow the page under the click
+    // (display=swap); the fallback font is what a no-JS visitor on a
+    // blocked network sees anyway.
+    const context = await browser.newContext({ javaScriptEnabled: false, reducedMotion: "reduce" });
+    await context.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, (route) =>
+      route.fulfill({ status: 200, contentType: "text/css", body: "" }),
+    );
     const p = await context.newPage();
     await p.goto(`${marketing}/`);
     await expect(p.getByRole("heading", { level: 1 })).toBeVisible();

@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { LocalApi, MemoryStore } from "./localApi";
 import {
@@ -202,7 +202,15 @@ test("auditor reads and prints but cannot record, void, or close", async () => {
   );
 });
 
-test("closed month refuses new entries; void/replace stays open as a post-close correction", async () => {
+test("closed month refuses new entries; void/replace stays open as a post-close correction", async (t) => {
+  // A post-close correction is one voided strictly AFTER the close was
+  // signed (isPostCloseCorrection: voidedAt > signedAt). On a fast runner
+  // the close and the void below ran in the same millisecond, so the tie
+  // read as "not after" and voided.postCloseCorrection was intermittently
+  // false. Pin Date (17:30 Central, after every seeded createdAt) and step
+  // it explicitly between signing and voiding, as a manager would.
+  mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-15T23:30:00.000Z") });
+  t.after(() => mock.timers.reset());
   const api = new LocalApi(store());
   const { willow, cedar } = await sites(api);
   const hm = await api.signIn(login(DEMO_HM_USERNAME)); // James Wilson, Willow HM
@@ -255,8 +263,9 @@ test("closed month refuses new entries; void/replace stays open as a post-close 
     /closed and signed/i,
   );
 
-  // But voiding with a replacement still works, and both sides of the
-  // correction are marked as post-close corrections.
+  // A minute later, voiding with a replacement still works, and both
+  // sides of the correction are marked as post-close corrections.
+  mock.timers.tick(60_000);
   const { voided, replacement } = await api.voidHouseCardEntry(
     target.id,
     "Receipt total was read wrong.",
