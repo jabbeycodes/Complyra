@@ -11,7 +11,14 @@ import {
 } from "../data/appointments";
 import { centralTodayIso } from "../data/menuRecords";
 import type { ConsultationForm } from "../data/consultationForms";
-import type { Allergy, AllergiesStamp, IndividualProfile } from "../data/planStack";
+import {
+  allergiesUnchanged,
+  allergyEditorRows,
+  normalizeAllergies,
+  type Allergy,
+  type AllergiesStamp,
+  type IndividualProfile,
+} from "../data/planStack";
 import {
   AppointmentActions,
   AppointmentStatusPill,
@@ -232,7 +239,15 @@ function AllergiesBlock({
   );
 }
 
-function AllergyForm({
+/**
+ * The allergy editor. T167: it opens with EXACTLY the recorded allergies —
+ * no pre-seeded row when none are on file (a blank Active row with an
+ * example allergen as its placeholder read as a real "Tree nuts" allergy
+ * the chart never recorded). Each row needs an allergen, so a half-filled
+ * row is never silently dropped, and saving with no change writes nothing
+ * (no stamp bump, no audit entry) — it just closes the editor.
+ */
+export function AllergyForm({
   initial,
   onSave,
   onCancel,
@@ -241,16 +256,19 @@ function AllergyForm({
   onSave: (allergies: Allergy[]) => Promise<void>;
   onCancel: () => void;
 }) {
-  const [rows, setRows] = useState<Allergy[]>(
-    initial.length ? initial : [{ allergen: "", reaction: "", status: "active" }],
-  );
+  const [rows, setRows] = useState<Allergy[]>(() => allergyEditorRows(initial));
   const [busy, setBusy] = useState(false);
 
   return (
     <form
       className="renewal-upload appointment-form"
+      aria-label="Edit allergies"
       onSubmit={async (e) => {
         e.preventDefault();
+        if (allergiesUnchanged(normalizeAllergies(initial), normalizeAllergies(rows))) {
+          onCancel();
+          return;
+        }
         setBusy(true);
         try {
           await onSave(rows);
@@ -259,6 +277,9 @@ function AllergyForm({
         }
       }}
     >
+      {rows.length === 0 ? (
+        <p>No allergies on file for this Individual. Use Add allergen to record one.</p>
+      ) : null}
       {rows.map((row, index) => (
         <fieldset key={index} className="allergy-row">
           <label>
@@ -268,7 +289,7 @@ function AllergyForm({
               onChange={(e) =>
                 setRows(rows.map((item, i) => (i === index ? { ...item, allergen: e.target.value } : item)))
               }
-              placeholder="Tree nuts"
+              required
             />
           </label>
           <label>

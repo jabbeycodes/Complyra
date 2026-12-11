@@ -349,6 +349,7 @@ import {
   validateRenewalUpload,
   blankRnFields,
   allergiesChangeDetail,
+  allergiesUnchanged,
   canEditCover,
   canEditExtraction,
   canSeeRenewals,
@@ -10783,6 +10784,8 @@ export class LocalApi implements ComplyraApi {
     const person = accessibleIndividual(this.store, session, individualId);
     const current = normalizeProfile(person, person.profile);
     const nextAllergies = normalizeAllergies(allergies);
+    // T167: an untouched save records nothing — no stamp bump, no audit row.
+    if (allergiesUnchanged(current.allergies, nextAllergies)) return;
     const now = new Date().toISOString();
     person.profile = {
       ...current,

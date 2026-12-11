@@ -333,6 +333,7 @@ import {
 import { isValidRating } from "../recognition/scoring";
 import {
   allergiesChangeDetail,
+  allergiesUnchanged,
   applyRenewalEvidence,
   applyRenewalFileRemovalFromList,
   applyRenewalUpload,
@@ -7829,6 +7830,8 @@ export class HostedApi implements ComplyraApi {
     }
     const current = await this.individualProfile(person);
     const nextAllergies = normalizeAllergies(allergies);
+    // T167: an untouched save records nothing — no stamp bump, no audit row.
+    if (allergiesUnchanged(current.allergies, nextAllergies)) return;
     const now = new Date().toISOString();
     const next = {
       ...current,
