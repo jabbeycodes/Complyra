@@ -6,6 +6,8 @@ import {
   isStandaloneHash,
   breadcrumbTrail,
   chartBackLabel,
+  arrivalLinkHash,
+  initialPageForHash,
   parseRouteHash,
   routeHash,
 } from "./routes";
@@ -112,4 +114,38 @@ test("a page named like its section appears once in the breadcrumb", () => {
     chartFrom: null, siteName: () => null, detailSiteId: null,
   });
   assert.deepEqual(trail, [{ label: "Platform" }]);
+});
+
+// T171 (partner QA, 2026-12-10): the first paint starts on the page the
+// address names, so the visibility gate judges the requested page. The
+// page state used to start at "Overview"; for a viewer who cannot open
+// the Overview (a DSP) the gate redirected — and rewrote the address —
+// before the route was read, so a reload of #/hub came back elsewhere.
+test("the first page comes from the loaded address (T171)", () => {
+  // Before: every reload started from "Overview", whatever the address.
+  assert.equal(initialPageForHash("#/hub"), "Employee Hub");
+  assert.equal(initialPageForHash("#Employee%20Hub"), "Employee Hub");
+  assert.equal(initialPageForHash("#/training"), "Training");
+  // Drill-downs start on their list page and resolve once data loads.
+  assert.equal(initialPageForHash("#/plans/abc"), "Individuals");
+  assert.equal(initialPageForHash("#/sites/site-1"), "Sites & programs");
+  // Not a route: the old start.
+  assert.equal(initialPageForHash(""), "Overview");
+  assert.equal(initialPageForHash("#chart-meds"), "Overview");
+});
+
+// T171 follow-up (CI stabilisation, 2026-12-11): #453 first read EVERY
+// reload as a link. At phone width the shell stands over the last desktop
+// page's address, so a reload of #/settings forced the desktop layout and
+// the phone header never rendered (agency-logo-phone spec, intermittent).
+test("a phone reload is read as a link only for a page opened over the shell (T171)", () => {
+  // Followed links and typed addresses always count.
+  assert.equal(arrivalLinkHash("#/hub", "navigate", false), "#/hub");
+  assert.equal(arrivalLinkHash("#/hub", "back_forward", false), "#/hub");
+  // A reload of a page opened over the shell comes back to that page.
+  assert.equal(arrivalLinkHash("#/hub", "reload", true), "#/hub");
+  // A reload of the address the shell stands over comes back to the shell.
+  assert.equal(arrivalLinkHash("#/settings", "reload", false), "");
+  // No navigation entry: the address counts, as before.
+  assert.equal(arrivalLinkHash("#/hub", undefined, false), "#/hub");
 });

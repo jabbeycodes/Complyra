@@ -97,7 +97,11 @@ test("T135 leg 1: opening a published configuration for editing creates no draft
   assert.equal(s.db.ispPrograms.length, programsBefore, "no draft revision was created");
   assert.equal(draftsOf(s, upload.id).length, 0);
   assert.equal(s.db.audit.length, auditBefore, "no Activity entry was written");
-  assert.ok(!s.db.audit.some((e) => e.action === "isp.configuration_opened" && e.createdAt >= view.published!.approvedAt));
+  // Only entries written since the editor opened. The audit log is newest-first
+  // (unshift), and the setup's own "configuration_opened" entry can share the
+  // publish millisecond, so a timestamp comparison is not a reliable boundary.
+  const writtenOnOpen = s.db.audit.slice(0, s.db.audit.length - auditBefore);
+  assert.ok(!writtenOnOpen.some((e) => e.action === "isp.configuration_opened"));
 });
 
 test("T135 leg 1: the draft revision begins at the first save, with the edit applied in the same step", async () => {

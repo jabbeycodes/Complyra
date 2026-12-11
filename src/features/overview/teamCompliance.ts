@@ -17,6 +17,7 @@ import type { ReadinessResult } from "../../data/hr";
 import { createHrStore } from "../../data/hrStore";
 import type { ReadinessApi } from "../../data/staffReadiness";
 import type { SessionUser } from "../../data/types";
+import { staffVisibleTo } from "../../data/dashboard";
 import {
   teamComplianceSummary,
   teamReadinessCounts,
@@ -34,6 +35,35 @@ export interface TeamStaffEntry {
   userId: string;
   roleKey: string;
   siteId: string | null;
+}
+
+/**
+ * T170 (partner QA, 2026-12-10): THE staff population for team readiness.
+ *
+ * Employee Hub → Team Compliance and the Overview's house readiness cards
+ * used to read different staff lists — the hub the viewer's visible staff
+ * directory (staffVisibleTo), the house cards the raw workspace roster —
+ * and only the hub's list was ever shown whole. Both surfaces now take
+ * their population from here: the one staff-directory rule
+ * (staffVisibleTo), with each member's house being their membership home
+ * site (the same home basis the Staff page and Binder Board label).
+ */
+export function teamReadinessPopulation<T extends { id: string; siteId: string | null }>(
+  session: SessionUser | null,
+  workspace: { staff?: T[]; assignmentSiteIds?: string[] } | null | undefined,
+): T[] {
+  if (!session) return [];
+  return staffVisibleTo(session, workspace?.staff ?? [], workspace?.assignmentSiteIds ?? []);
+}
+
+/** How the population splits across the houses on screen. */
+export function housePopulationSplit(
+  population: ReadonlyArray<{ siteId: string | null }>,
+  sites: ReadonlyArray<{ id: string }>,
+): { total: number; housed: number; unhoused: number } {
+  const ids = new Set(sites.map((s) => s.id));
+  const housed = population.filter((s) => s.siteId != null && ids.has(s.siteId)).length;
+  return { total: population.length, housed, unhoused: population.length - housed };
 }
 
 export type TeamHouseReadiness = TeamComplianceSummary & TeamReadinessCounts;
@@ -57,6 +87,11 @@ export function useTeamComplianceBySiteState(
   session: SessionUser | null,
   staff: TeamStaffEntry[],
   sites: { id: string; name: string }[],
+  /**
+   * T170: also read verdicts for staff with no home among `sites`, so a
+   * caller can report the whole population (byStaff) beside the houses.
+   */
+  options: { includeUnhoused?: boolean } = {},
 ): {
   bySite: Map<string, TeamHouseReadiness>;
   /** Each in-scope staff member's verdict (named dashboard lists). */
@@ -93,7 +128,8 @@ export function useTeamComplianceBySiteState(
   const siteIdsKey = sites.map((s) => s.id).join(",");
   const staffKey = staff.map((s) => `${s.userId}:${s.siteId ?? ""}:${s.roleKey}`).join(",");
 
-  const inputKey = `${siteIdsKey}|${staffKey}|${revision}`;
+  const includeUnhoused = Boolean(options.includeUnhoused);
+  const inputKey = `${siteIdsKey}|${staffKey}|${revision}|${includeUnhoused}`;
 
   useEffect(() => {
     if (!store || !session || sites.length === 0) {
@@ -107,11 +143,12 @@ export function useTeamComplianceBySiteState(
     (async () => {
       try {
         const members = staff.filter((s) => sites.some((site) => site.id === s.siteId));
+        const subjects = includeUnhoused ? staff : members;
         const verdicts = await readStaffReadiness(
           store,
           api,
           session,
-          members.map((m) => ({ userId: m.userId, roleKey: m.roleKey })),
+          subjects.map((m) => ({ userId: m.userId, roleKey: m.roleKey })),
           revision,
         );
         const next = new Map<string, TeamHouseReadiness>();
@@ -148,7 +185,7 @@ export function useTeamComplianceBySiteState(
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [store, api, siteIdsKey, staffKey, revision]);
+  }, [store, api, siteIdsKey, staffKey, revision, includeUnhoused]);
 
   return { bySite, byStaff, loaded: settledKey === inputKey, failed };
 }

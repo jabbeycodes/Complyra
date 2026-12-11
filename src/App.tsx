@@ -71,7 +71,7 @@ import NotificationBell from "./features/notifications/NotificationBell";
 import NotificationsPanel from "./features/notifications/NotificationsPanel";
 import { useWorkspaceNotifications } from "./features/notifications/useWorkspaceNotifications";
 import { notificationDestination } from "./features/notifications/notify";
-import { breadcrumbTrail, chartBackLabel, isStandaloneHash, parseRouteHash, routeHash, type Route } from "./navigation/routes";
+import { arrivalLinkHash, breadcrumbTrail, chartBackLabel, initialPageForHash, isStandaloneHash, OPENED_OVER_SHELL_KEY, parseRouteHash, routeHash, type Route } from "./navigation/routes";
 import {
   Avatar,
   Badge,
@@ -330,7 +330,9 @@ function WorkspaceApp() {
   // workspace gate). Until it is ready, composites withhold their
   // consent-inclusive verdicts rather than present partial figures.
   const consentRegisterState = useConsentRegister();
-  const [page, setPage] = useState("Overview");
+  // T171: start on the page the address names, so the visibility gate
+  // below judges the requested page instead of a placeholder Overview.
+  const [page, setPage] = useState(() => initialPageForHash(window.location.hash));
   // PCSP-DOCUMENTS-MOUNT (2026-11-12): the upload card hands a finished
   // extraction to the review page through this selection; null shows the
   // review queue itself.
@@ -470,6 +472,7 @@ function WorkspaceApp() {
             : "home",
       sheet: id === "more",
     });
+    giveAddressToShell();
     if (viewMode === "desktop") pickViewMode("mobile");
     else setForceDesktop(false);
   };
@@ -598,19 +601,65 @@ function WorkspaceApp() {
   // A link that names a page, opened at phone width (on arrival or while
   // the shell is up), opens that page under the top bar's "Home" return
   // instead of stopping on the shell's home picker.
-  // A reload is not a link: the shell keeps the page's old address while
-  // it is up, so a reload there must come back to the shell.
-  const arrivalHash = useRef(
-    (performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined)
-      ?.type === "reload"
-      ? ""
-      : window.location.hash,
-  );
+  // T171: the shell keeps a desktop page's old address while it is up (the
+  // window went narrow over it), so a plain reload there comes back to the
+  // shell. A reload of a page OPENED OVER the shell (#/hub from a tile) is
+  // read as a link, so it comes back to that page. The tab remembers which
+  // case it is in (OPENED_OVER_SHELL_KEY, kept in step with returnToShell
+  // below). Read once on the first render, before any effect clears it.
+  const arrivalHash = useRef<string | null>(null);
+  if (arrivalHash.current === null) {
+    let openedOverShell = false;
+    try {
+      openedOverShell = window.sessionStorage.getItem(OPENED_OVER_SHELL_KEY) === "1";
+    } catch {
+      // Storage unavailable — a reload comes back to the shell.
+    }
+    arrivalHash.current = arrivalLinkHash(
+      window.location.hash,
+      (performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined)?.type,
+      openedOverShell,
+    );
+  }
+  // Cleared only when a page over the shell actually closes (true → false),
+  // never on mount: WorkspaceApp remounts when the session is restored
+  // (it is keyed on the user), and a mount-time clear would wipe the
+  // marker before the restored instance reads it.
+  const wasReturnToShell = useRef(returnToShell);
+  useEffect(() => {
+    const closed = wasReturnToShell.current && !returnToShell;
+    wasReturnToShell.current = returnToShell;
+    try {
+      if (returnToShell) window.sessionStorage.setItem(OPENED_OVER_SHELL_KEY, "1");
+      else if (closed) window.sessionStorage.removeItem(OPENED_OVER_SHELL_KEY);
+    } catch {
+      // Storage unavailable — reloads fall back to the shell.
+    }
+  }, [returnToShell]);
+  // An explicit return to the shell (the top bar's Home, the bottom nav)
+  // gives the address back to the shell: the shell stands in for the
+  // landing page (opensPageFromPhone keeps the landing page in the shell),
+  // so the address names what is on screen and a reload stays on the
+  // shell. This is deliberately NOT tied to the layout flipping to the
+  // shell: a desktop window that goes narrow for a moment (a resize, a
+  // rotated tablet, a full-page screenshot) must come back to the page
+  // and address it had, such as an open chart.
+  const giveAddressToShell = () => {
+    if (!session) return;
+    const landing = defaultLandingPage(session);
+    setPage(landing);
+    const shellHash = routeHash({ page: landing });
+    if (window.location.hash !== shellHash) {
+      window.history.replaceState(window.history.state, "", shellHash);
+    }
+  };
   useEffect(() => {
     if (!session) return;
-    const openFromPhone = (hash: string) => {
+    // true: the address opened a page over the shell; false: it stays in
+    // the shell; null: not at phone width.
+    const openFromPhone = (hash: string): boolean | null => {
       const phone = viewMode === "mobile" || (viewMode === "auto" && narrowViewport);
-      if (!phone) return;
+      if (!phone) return null;
       const route = parseRouteHash(hash);
       if (
         opensPageFromPhone({
@@ -620,13 +669,25 @@ function WorkspaceApp() {
         })
       ) {
         setForceDesktop(true);
+        return true;
       }
+      return false;
     };
     if (arrivalHash.current) {
-      openFromPhone(arrivalHash.current);
+      if (openFromPhone(arrivalHash.current) === false) {
+        // The arrival address stays in the shell, so no page is open over
+        // it; drop a marker left behind (e.g. by a sign-out).
+        try {
+          window.sessionStorage.removeItem(OPENED_OVER_SHELL_KEY);
+        } catch {
+          // Storage unavailable — nothing to clear.
+        }
+      }
       arrivalHash.current = "";
     }
-    const onHashChange = () => openFromPhone(window.location.hash);
+    const onHashChange = () => {
+      openFromPhone(window.location.hash);
+    };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, [session, viewMode, narrowViewport]);
@@ -1552,6 +1613,7 @@ function WorkspaceApp() {
                 aria-label="Back to mobile home"
                 onClick={() => {
                   setShellStart({ view: "home", sheet: false });
+                  giveAddressToShell();
                   setForceDesktop(false);
                 }}
               >

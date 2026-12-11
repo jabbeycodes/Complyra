@@ -1597,3 +1597,151 @@ describe("wave 6 item 3 — auditor swap board is read-only", () => {
     assert.ok(html.includes("Post a shift for swap"), "post form for DSP");
   });
 });
+
+/* ---------------- T168: schedule reads survive a reload ---------------- */
+
+/**
+ * T168 (partner QA, 2026-12-10): "My Schedule" showed the week on first
+ * load and "No shifts this week" after a reload. A reload rebuilds the
+ * hub's store while the workspace arrives, so the schedule tabs start a
+ * second read while the first is still in flight. A read that resolves
+ * LATE for a store the page has already replaced must never overwrite
+ * the current one — the Team Schedule loader had no such guard.
+ */
+describe("schedule reads after a reload (T168)", () => {
+  async function withDom<T>(run: () => Promise<T>): Promise<T> {
+    const dom = new JSDOM("<!doctype html><html><body></body></html>", { pretendToBeVisual: true });
+    const names: string[] = [];
+    const set = (name: string, value: unknown) => {
+      names.push(name);
+      Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+    };
+    const w = dom.window as unknown as Record<string, unknown>;
+    set("window", dom.window);
+    set("document", dom.window.document);
+    set("navigator", dom.window.navigator);
+    for (const name of [
+      "HTMLElement", "HTMLCanvasElement", "Element", "Node", "ShadowRoot", "DocumentFragment",
+      "HTMLInputElement", "HTMLButtonElement", "HTMLAnchorElement", "HTMLSelectElement",
+      "HTMLTextAreaElement", "HTMLFieldSetElement", "HTMLFormElement", "HTMLLabelElement",
+      "HTMLOptionElement", "HTMLDataListElement", "MutationObserver", "CustomEvent", "Event",
+      "MouseEvent", "KeyboardEvent", "FocusEvent", "NodeFilter", "AbortController", "AbortSignal",
+    ]) set(name, w[name]);
+    set("requestAnimationFrame", dom.window.requestAnimationFrame.bind(dom.window));
+    set("cancelAnimationFrame", dom.window.cancelAnimationFrame.bind(dom.window));
+    set("getComputedStyle", dom.window.getComputedStyle.bind(dom.window));
+    set("IS_REACT_ACT_ENVIRONMENT", true);
+    if (typeof dom.window.matchMedia !== "function") {
+      set("matchMedia", (query: string) => ({
+        matches: false, media: query, onchange: null,
+        addEventListener: () => {}, removeEventListener: () => {},
+        addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+      }));
+    }
+    const proto = (dom.window as unknown as { Element: { prototype: Record<string, unknown> } }).Element.prototype;
+    proto.getAnimations = () => [];
+    proto.scrollIntoView = function () {};
+    proto.checkVisibility = () => true;
+    proto.getClientRects = () => [];
+    set("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    try {
+      return await run();
+    } finally {
+      for (const name of names) delete (globalThis as Record<string, unknown>)[name];
+      dom.window.close();
+    }
+  }
+
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  /** A store whose shift read answers late — and, for the stale store, empty. */
+  function lateStore(rows: HrShift[] | null, delayMs: number): HrStore {
+    const base = makeStubStore();
+    return {
+      ...base,
+      listShifts: async (from: string, to: string, siteId?: string) => {
+        await wait(delayMs);
+        return rows ?? base.listShifts(from, to, siteId);
+      },
+    };
+  }
+
+  async function sectionAfterStoreSwap(tab: "schedule" | "team-schedule", session: SessionUser) {
+    const { createRoot } = await import("react-dom/client");
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const render = (store: HrStore) =>
+      root.render(
+        <EmployeeHubShell session={session} store={store} staffList={staffList} sites={sites} initialTab={tab} />,
+      );
+    // First store (the one built before the workspace settled): its read
+    // answers late and empty. The replacement store answers first.
+    await React.act(async () => {
+      render(lateStore([], 150));
+      await wait(10);
+    });
+    await React.act(async () => {
+      render(lateStore(null, 20));
+      await wait(50);
+    });
+    const label = tab === "schedule" ? "My schedule" : "Team schedule";
+    const read = () => container.querySelector(`section[aria-label="${label}"]`)?.textContent ?? container.textContent ?? "";
+    // Settle: wait out BOTH reads (the stale one lands at ~150ms), then
+    // until the section is no longer loading.
+    await React.act(async () => {
+      await wait(250);
+    });
+    for (let i = 0; i < 60 && /Loading (schedule|shifts)/.test(read()); i++) {
+      await React.act(async () => {
+        await wait(50);
+      });
+    }
+    const text = read();
+    await React.act(async () => root.unmount());
+    container.remove();
+    return text;
+  }
+
+  it("Team Schedule keeps the current store's week when an older read lands late", async () => {
+    const text = await withDom(() => sectionAfterStoreSwap("team-schedule", pmSession));
+    assert.doesNotMatch(text, /No shifts this week/, "a stale empty read must not replace the week");
+    assert.match(text, /DSP day shift/);
+  });
+
+  it("My Schedule keeps the viewer's shifts when an older read lands late", async () => {
+    const text = await withDom(() => sectionAfterStoreSwap("schedule", dspSession));
+    assert.doesNotMatch(text, /No shifts this week/);
+    assert.match(text, /DSP day shift/);
+  });
+
+  it("a fresh mount over the same records (a reload) shows the same week", async () => {
+    const read = () =>
+      withDom(async () => {
+        const { createRoot } = await import("react-dom/client");
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        await React.act(async () => {
+          root.render(
+            <EmployeeHubShell session={dspSession} store={makeStubStore()} staffList={staffList} sites={sites} initialTab="schedule" />,
+          );
+          await wait(100);
+        });
+        const section = () => container.querySelector('section[aria-label="My schedule"]')?.textContent ?? "";
+        for (let i = 0; i < 60 && /Loading schedule/.test(section()); i++) {
+          await React.act(async () => {
+            await wait(50);
+          });
+        }
+        const text = section();
+        await React.act(async () => root.unmount());
+        container.remove();
+        return text.replace(/\s+/g, " ");
+      });
+    const first = await read();
+    const reload = await read();
+    assert.match(first, /DSP day shift/);
+    assert.equal(reload, first);
+  });
+});

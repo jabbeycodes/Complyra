@@ -26,8 +26,16 @@ import {
   CONSENT_SCORE_EXCLUDED,
   type ConsentScoreInput,
 } from "./consentCompliance";
-import { useTeamComplianceBySite } from "./teamCompliance";
-import { HOUSE_DONUT_ROLES as MANAGER_ROLES } from "../personalCompliance/personalCompliance";
+import {
+  housePopulationSplit,
+  teamReadinessPopulation,
+  useTeamComplianceBySiteState,
+} from "./teamCompliance";
+import {
+  HOUSE_DONUT_ROLES as MANAGER_ROLES,
+  teamAttention,
+  teamAttentionText,
+} from "../personalCompliance/personalCompliance";
 import HowScoredLink from "../scoresGuide/HowScoredLink";
 
 interface Props {
@@ -61,16 +69,25 @@ export default function HouseComplianceDonuts({
   const registerRows = isManager
     ? houseComplianceRows(scopedSites, allItems, "All sites", consentScore)
     : [];
-  const teamBySite = useTeamComplianceBySite(
+  // T170: the same staff population Employee Hub → Team Compliance
+  // counts (teamReadinessPopulation), placed in houses by membership home.
+  const population = teamReadinessPopulation(session, workspace);
+  const team = useTeamComplianceBySiteState(
     isManager || isHr ? session : null,
-    (workspace?.staff ?? []).map((s) => ({
+    population.map((s) => ({
       userId: s.id,
       roleKey: s.roleKey,
       siteId: s.siteId,
     })),
     isManager || isHr ? scopedSites : [],
+    { includeUnhoused: true },
   );
   if ((!isManager && !isHr) || !scopedSites.length) return null;
+  // Split against every house (not just the focused one): "no home
+  // house" must mean no home at all, not "another house".
+  const split = housePopulationSplit(population, sites);
+  const houseStaffIds = (siteId: string) =>
+    population.filter((s) => s.siteId === siteId).map((s) => s.id);
 
   const heading = isManager ? "House compliance" : "House team readiness";
 
@@ -95,7 +112,9 @@ export default function HouseComplianceDonuts({
       <div className="house-compliance-grid">
         {scopedSites.map(({ id, name }, index) => {
           const row = registerRows[index];
-          const team = teamBySite.get(id);
+          const house = team.bySite.get(id);
+          const houseIds = houseStaffIds(id);
+          const houseAttention = teamAttention(houseIds, team.byStaff).needAttention;
           return (
             <div className="house-compliance-card" key={id || name}>
               <div className="house-compliance-head">
@@ -148,20 +167,47 @@ export default function HouseComplianceDonuts({
                   No requirements are tracked for this house yet. Consents, monthly checks, binders and DMH readiness are assessed separately.
                 </p>
               ))}
-              {team && team.total > 0 ? (
-                <p className="house-compliance-team">
-                  Team readiness: <strong>{team.ready}</strong> of {team.total} staff READY ·{" "}
-                  <strong>{team.notReady}</strong> NOT READY · {team.fullyCurrent} current in
-                  assigned readiness checks · {team.needAttention} need
-                  {team.needAttention === 1 ? "s" : ""} attention · {team.unassessed} not assessed
+              {/* T170: three honest states instead of one ambiguous
+                  "unavailable or no staff population" line. */}
+              {houseIds.length === 0 ? (
+                <p className="house-compliance-empty">
+                  No staff have {name} as their home house.
+                  {split.unhoused > 0
+                    ? ` ${split.unhoused} of the ${split.total} staff Team Compliance counts have no home house set — set each person's home on the Staff page.`
+                    : ""}
+                </p>
+              ) : team.failed ? (
+                <p className="house-compliance-empty" role="alert">
+                  Team readiness could not load for {name}. Reload the page to try again.
+                </p>
+              ) : !team.loaded || !house ? (
+                <p className="house-compliance-empty" role="status" aria-busy="true">
+                  Loading team readiness for {houseIds.length} staff…
                 </p>
               ) : (
-                <p>Team readiness unavailable or no staff population in this scope.</p>
+                <p className="house-compliance-team">
+                  Team readiness: <strong>{house.ready}</strong> of {house.total} staff READY ·{" "}
+                  <strong>{house.notReady}</strong> NOT READY · {house.fullyCurrent} current in
+                  assigned readiness checks ·{" "}
+                  {houseAttention} need{houseAttention === 1 ? "s" : ""} attention
+                  (NOT READY, or READY with a requirement due soon) · {house.unassessed} not assessed
+                </p>
               )}
             </div>
           );
         })}
       </div>
+      {team.loaded && !team.failed && split.total > 0 && (
+        // T170: the whole population, so the house cards reconcile with
+        // Employee Hub → Team Compliance (same staff, same verdicts).
+        <p className="house-compliance-population" data-population-total={split.total}>
+          Across all {split.total} staff in Team Compliance
+          {split.unhoused > 0
+            ? ` (${split.housed} with a home house, ${split.unhoused} with no home house set)`
+            : ""}
+          : {teamAttentionText(teamAttention(population.map((s) => s.id), team.byStaff))}
+        </p>
+      )}
     </section>
   );
 }

@@ -133,6 +133,58 @@ export function parseRouteHash(hash: string): Route | null {
   return null;
 }
 
+/**
+ * T171 (partner QA, 2026-12-10): the page the app shell renders on its
+ * FIRST paint, read from the address the browser loaded.
+ *
+ * The page state used to start at "Overview" and only pick up the
+ * address in a later effect. The page-visibility gate ran first, so any
+ * viewer who cannot open the Overview (a DSP) was redirected to their
+ * landing page — and the address rewritten — before the route was ever
+ * read: a reload of #/hub came back on #/individuals. Starting from the
+ * address means the gate judges the page the user actually asked for.
+ *
+ * Drill-down addresses start on their list page (the chart or site
+ * resolves once the workspace loads, exactly as before); an address that
+ * is not a route keeps the old "Overview" start.
+ */
+export function initialPageForHash(hash: string): string {
+  const route = parseRouteHash(hash);
+  if (!route) return "Overview";
+  if (route.page === "Individual chart") return "Individuals";
+  if (route.page === "Site detail") return "Sites & programs";
+  return route.page;
+}
+
+/**
+ * T171 follow-up: the per-tab marker that a desktop page is open over the
+ * phone shell (opened from a tile, a task or a link at phone width). It
+ * lives in sessionStorage, so it survives a reload of that tab and nothing
+ * else.
+ */
+export const OPENED_OVER_SHELL_KEY = "complyrer.openedOverShell";
+
+/**
+ * T171 follow-up: the address the phone shell should read as a link on
+ * arrival ("" = none, the shell shows its own Home).
+ *
+ * A followed link or a typed address always counts. A reload counts only
+ * when the page being reloaded was opened over the shell. Otherwise the
+ * address is one the shell is standing over: a desktop page left at its
+ * old address when the window went narrow. Reading that address as a link
+ * forced the desktop layout at phone width (the agency-logo-phone spec
+ * lost its phone header). When the browser does not report the
+ * navigation type, the address counts, as it did before.
+ */
+export function arrivalLinkHash(
+  hash: string,
+  navigationType: string | undefined,
+  openedOverShell: boolean,
+): string {
+  if (navigationType === "reload" && !openedOverShell) return "";
+  return hash;
+}
+
 /** The chart's Back button names where it returns. */
 export function chartBackLabel(
   from: { page: string; siteId: string | null } | null,
