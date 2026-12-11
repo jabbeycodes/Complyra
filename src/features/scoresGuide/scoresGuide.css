@@ -219,6 +219,14 @@
 .agency-hero-help {
   margin: 4px 0 0;
 }
+/* A link row under a page heading (QA Review list). */
+.how-scored-row {
+  margin: -4px 0 12px;
+}
+/* Beside a panel heading (Overview → House compliance). */
+.house-compliance .panel-heading .how-scored-link {
+  flex: none;
+}
 .score-card .how-scored-link,
 .qa-review-badge .how-scored-link {
   justify-self: start;

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { BadgeCheck, CalendarDays, Download, Plus, TrendingDown, TrendingUp } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { Empty, PageHeading, formatDate } from "../../components";
+import HowScoredLink from "../scoresGuide/HowScoredLink";
 import { useData } from "../../data/DataProvider";
 import { centralTodayIso } from "../../data/menuRecords";
 import {
@@ -250,6 +251,9 @@ export default function QaAuditsPage() {
         title="QA Review"
         description="Quarterly quality reviews of every program site. Items Complyrer can prove from its own records are pre-filled and locked; the auditor scores the rest."
       />
+      <p className="how-scored-row">
+        <HowScoredLink section="qa-audit" />
+      </p>
       {error && <p className="form-error">{error}</p>}
       {sideError && tab !== "audits" && (
         <p className="form-error">{sideError}</p>

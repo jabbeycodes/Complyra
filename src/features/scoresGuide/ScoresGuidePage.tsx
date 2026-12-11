@@ -7,6 +7,10 @@
  *
  * All copy comes from scoresGuide.ts, which derives it from the scoring
  * code itself. This file only lays it out.
+ *
+ * ONE GUIDE, ONE COPY (T174): the #/scores page and the phone's My Hub
+ * both render ScoresGuideView with the same standard figures and the same
+ * intro line, so the two entry points can never drift apart again.
  */
 import { useEffect } from "react";
 import {
@@ -16,6 +20,7 @@ import {
   ClipboardCheck,
   Clock,
   Gauge,
+  GraduationCap,
   Home,
   ShieldCheck,
   Star,
@@ -23,21 +28,26 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { PageHeading } from "../../components";
-import type { SessionUser } from "../../data/types";
 import { scrollToSectionId, sectionClickHandler } from "../sectionLinks";
 import {
   PART_HEADINGS,
+  SCORES_GUIDE_DESCRIPTION,
+  SCORES_GUIDE_INTRO,
   SCORES_GUIDE_TITLE,
+  guideFactsFrom,
   scoresGuideSections,
   type GuideFacts,
   type GuideSection,
   type GuideSectionId,
 } from "./scoresGuide";
-import { useGuideFacts } from "./useGuideFacts";
 import "./scoresGuide.css";
+
+/** The standard settings the guide states (see SCORES_GUIDE_INTRO). */
+const STANDARD_FACTS: GuideFacts = guideFactsFrom();
 
 const SECTION_ICONS: Partial<Record<GuideSectionId, LucideIcon>> = {
   readiness: ShieldCheck,
+  training: GraduationCap,
   dashboard: Gauge,
   house: Home,
   "qa-audit": ClipboardCheck,
@@ -127,14 +137,17 @@ function SectionBody({ section, level }: { section: GuideSection; level: 2 | 3 }
   );
 }
 
-/** The guide body. `facts` is injectable for tests; otherwise live rules. */
+/**
+ * The guide body. Every entry point renders this with the standard figures;
+ * `facts` is injectable for tests only.
+ */
 export function ScoresGuideView({
-  facts,
+  facts = STANDARD_FACTS,
   initialAnchor,
   onBack,
   backLabel = "Back to Employee Hub",
 }: {
-  facts: GuideFacts;
+  facts?: GuideFacts;
   /** Scroll here once rendered (the phone shell's deep link). */
   initialAnchor?: string | null;
   onBack?: () => void;
@@ -155,13 +168,9 @@ export function ScoresGuideView({
       <PageHeading
         eyebrow="Employee Hub"
         title={SCORES_GUIDE_TITLE}
-        description="Every score, donut and tracker in Complyrer: what it measures, what counts, what raises it, and what it takes to reach 100%."
+        description={SCORES_GUIDE_DESCRIPTION}
       />
-      <p className="scores-guide-note">
-        {facts.fromAgencyRules
-          ? "Hours, minutes and points below are your agency's current settings."
-          : "Hours, minutes and points below are the standard settings. Your agency can change some of them."}
-      </p>
+      <p className="scores-guide-note">{SCORES_GUIDE_INTRO}</p>
       <nav className="scores-guide-toc" aria-label="Scores in this guide">
         <ul>
           {contents.map((s) => (
@@ -181,13 +190,6 @@ export function ScoresGuideView({
 }
 
 /** The routed page (#/scores). */
-export default function ScoresGuidePage({
-  session,
-  onBack,
-}: {
-  session: SessionUser;
-  onBack?: () => void;
-}) {
-  const facts = useGuideFacts(session);
-  return <ScoresGuideView facts={facts} onBack={onBack} />;
+export default function ScoresGuidePage({ onBack }: { onBack?: () => void }) {
+  return <ScoresGuideView onBack={onBack} />;
 }

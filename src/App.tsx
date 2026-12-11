@@ -2871,7 +2871,7 @@ function WorkspaceApp() {
                 />
               )}
               {page === "Scores guide" && session && (
-                <ScoresGuidePage session={session} onBack={() => navigate("Employee Hub")} />
+                <ScoresGuidePage onBack={() => navigate("Employee Hub")} />
               )}
             </>
           )}

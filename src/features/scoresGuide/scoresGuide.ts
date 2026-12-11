@@ -9,9 +9,10 @@
  * FUNCTION the surface calls (requirementPopulation for house scores,
  * scoreRollup for the Agency / DMH / QA cards, SCORE_LABELS for the card
  * "about" lines, QA_RESULT_LABELS for audit answers, READINESS_VERDICT_LABELS
- * for the verdict). Figures come from the agency's effective rules when
- * the page has them, falling back to the same platform defaults the
- * engines fall back to — never a number typed into copy.
+ * for the verdict). Figures are the standard settings — the same platform
+ * defaults the engines fall back to (rules catalog, training gate) — never
+ * a number typed into copy. guideFactsFrom still takes rule overrides so
+ * tests can prove the copy follows the figures.
  *
  * Pure: no React, no I/O. The page (ScoresGuidePage.tsx) renders this;
  * scoresGuide.test.ts pins every quoted figure to its source constant.
@@ -38,9 +39,20 @@ import { SCORE_LABELS, scoreRollup, type ItemState, type ScoreItem, type ScoreKi
 /** The page key (App's page state). The route slug is "scores". */
 export const SCORES_GUIDE_PAGE = "Scores guide";
 export const SCORES_GUIDE_TITLE = "Scores & what they mean";
+export const SCORES_GUIDE_DESCRIPTION =
+  "Every score, donut and tracker in Complyrer: what it measures, what counts, what raises it, and what it takes to reach 100%.";
+/**
+ * The guide's one intro line (T174). Every entry point — the #/scores page
+ * and the phone's My Hub — renders this same sentence: the guide states the
+ * standard settings, and each section says in plain words where the agency
+ * can change a value.
+ */
+export const SCORES_GUIDE_INTRO =
+  "Hours, minutes and points below are the standard settings. Your agency can change some of them.";
 
 export type GuideSectionId =
   | "readiness"
+  | "training"
   | "dashboard"
   | "agency"
   | "dmh"
@@ -52,6 +64,7 @@ export type GuideSectionId =
 /** One anchor per section — the "How is this scored?" links land here. */
 export const GUIDE_ANCHORS: Record<GuideSectionId, string> = {
   readiness: "scores-readiness",
+  training: "scores-training",
   dashboard: "scores-dashboard",
   agency: "scores-agency",
   dmh: "scores-dmh",
@@ -94,18 +107,17 @@ export interface GuideFacts {
   recognitionMonthlyCap: number;
   /** Standard monthly due day for drills, safety reports and equipment logs. */
   monthlyDueDay: number;
-  /** True when the figures are the agency's own effective rules. */
-  fromAgencyRules: boolean;
 }
 
 export function guideFactsFrom(
   operating: OperatingRules = DEFAULT_OPERATING_RULES,
   hours: TrainingHourRules = DEFAULT_TRAINING_HOUR_RULES,
-  fromAgencyRules = false,
 ): GuideFacts {
   return {
     minHours: hours.minHours,
-    minHmHours: hours.minHmHours,
+    // Same clamp as the training gate: House Manager hours are part of the
+    // total, never on top of it.
+    minHmHours: Math.min(hours.minHmHours, hours.minHours),
     lineMaxHours: TRAINING_LINE_MAX_HOURS,
     pointsPerLateItem: Math.max(1, Math.trunc(operating.pointsPerLateItem)),
     writeupThreshold: operating.writeupThreshold,
@@ -118,7 +130,6 @@ export function guideFactsFrom(
     rolesCharged: operating.rolesCharged,
     recognitionMonthlyCap: operating.recognitionMonthlyCap,
     monthlyDueDay: MONTHLY_DUE_DAY,
-    fromAgencyRules,
   };
 }
 
@@ -284,15 +295,13 @@ function readinessSection(f: GuideFacts): GuideSection {
         lines: [
           "Upload or renew what is missing or expired. Once HR checks an upload, it counts.",
           "Renew items that are due soon, so they show as Current again.",
-          `Finish your in-home training checklist. Your agency sets the training hours: ${plural(f.minHours, "hour")} in total, with at least ${plural(f.minHmHours, "hour")} of those alongside the House Manager. Hours from training sessions and checklist lines add together.`,
-          `Lines marked N/A (does not apply) complete the line but add no hours. One dated line counts for at most ${plural(f.lineMaxHours, "hour")}.`,
-          `While you are short, your training shows "Training hours: X of ${f.minHours} required".`,
+          `Finish your in-home training checklist (${plural(f.minHours, "hour")} — see Training hours below).`,
         ],
       },
       {
         kind: "full",
         lines: [
-          `${READINESS_VERDICT_LABELS.ready}: nothing missing or expired, every required binder item done, and your training checklist cleared — ${plural(f.minHours, "hour")} (${f.minHmHours} with the House Manager), every required line initialed and none overdue, signed by you and countersigned by the House Manager.`,
+          `${READINESS_VERDICT_LABELS.ready}: nothing missing or expired, every required binder item done, and your training checklist cleared (see Training hours below).`,
           "100% current: every one of your requirements is Current — none missing, none expired, none due soon.",
         ],
       },
@@ -302,6 +311,48 @@ function readinessSection(f: GuideFacts): GuideSection {
       { term: "Current", meaning: "Done and in date." },
       { term: "Due soon", meaning: "Still in date, but needs renewing soon." },
       { term: "Missing or expired", meaning: "Not on file, or out of date." },
+    ],
+  };
+}
+
+function trainingSection(f: GuideFacts): GuideSection {
+  return {
+    id: "training",
+    anchor: GUIDE_ANCHORS.training,
+    title: "Training hours",
+    seenOn: "Your New Hire Binder's training item, the in-home training checklist, and My compliance while training holds you back.",
+    lead: `Your agency sets the training hours: ${plural(f.minHours, "hour")} in total, with at least ${f.minHmHours} of those alongside the House Manager.`,
+    parts: [
+      {
+        kind: "measures",
+        lines: ["The in-home training you need before you can work in-ratio."],
+      },
+      {
+        kind: "counts",
+        lines: [
+          `The House Manager hours are part of the ${f.minHours}, never on top of them.`,
+          "Hours from training sessions and checklist lines add together.",
+          `Lines marked N/A (does not apply) complete the line but add no hours. One dated line counts for at most ${plural(f.lineMaxHours, "hour")}.`,
+          "Every required checklist line must be initialed, and none may be overdue.",
+        ],
+      },
+      {
+        kind: "raises",
+        lines: [
+          "Log each training session on a dated line, with its hours.",
+          `Train alongside the House Manager until at least ${plural(f.minHmHours, "hour")} are with them.`,
+          `While you are short, your training shows "Training hours: X of ${f.minHours} required".`,
+        ],
+      },
+      {
+        kind: "full",
+        lines: [
+          `Training cleared: ${plural(f.minHours, "hour")} in total (${f.minHmHours} of them with the House Manager), every required line initialed and none overdue, signed by you and countersigned by the House Manager.`,
+        ],
+      },
+    ],
+    quotes: [],
+    terms: [
       { term: "In-ratio", meaning: "Counted as one of the staff on shift, working without a trainer beside you." },
     ],
   };
@@ -566,6 +617,7 @@ function pointsSection(f: GuideFacts): GuideSection {
 export function scoresGuideSections(facts: GuideFacts = guideFactsFrom()): GuideSection[] {
   return [
     readinessSection(facts),
+    trainingSection(facts),
     dashboardSections(facts),
     houseSection(),
     qaAuditSection(),
