@@ -65,6 +65,12 @@ create index if not exists training_hours_waivers_user_idx
 alter table public.training_hours_waivers enable row level security;
 alter table public.training_hours_waivers force row level security;
 
+-- Family-viewer accounts are refused on every RLS table: the restrictive
+-- viewer_account_guard (20261206220000_family_viewer_access; new tables call
+-- it in their own migration). pgTAP family_viewer_access.sql asserts it on
+-- every table. Idempotent.
+select private.apply_viewer_guard('public.training_hours_waivers');
+
 drop policy if exists training_hours_waivers_select on public.training_hours_waivers;
 create policy training_hours_waivers_select on public.training_hours_waivers
 for select to authenticated
