@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { CheckCircle2, Trash2 } from "lucide-react";
 import {
   Collapsible,
   CollapsiblePanel,
@@ -21,6 +22,15 @@ import { currentPlanYear, type IspChartData } from "./useIspData";
  * approved program is visible to staff entering shift notes.
  *
  * Wording: "Individual/Individuals" only — never client/patient, never T-Log.
+ *
+ * D49: a draft created here by hand ("New ISP program", no source PCSP) can
+ * be discarded from its card, with the same control as the PCSP draft's
+ * discard in IspConfigurationWorkspace: "Discard draft" → a required reason →
+ * "Confirm discard" / "Keep draft". It is the same isp_programs row and the
+ * same discard_isp_configuration_draft() RPC (isp.configure, the Individual
+ * in scope, drafts only — an approved program is refused by the database),
+ * logged to Activity. A draft built from a PCSP keeps its discard on the
+ * PCSP's ISP data entry, where its configuration is managed.
  */
 
 interface TaskDraft {
@@ -358,20 +368,49 @@ function ProgramNarrative({
   );
 }
 
+/** D49: a hand-made draft (no source PCSP) is discarded from its own card. */
+export function canDiscardFromCard(program: IspProgramView): boolean {
+  return program.status === "draft" && !program.sourceUploadId;
+}
+
 function ProgramCard({
   program,
   api,
   runIsp,
   pcspSeedTitles,
+  canDiscard,
+  onDiscarded,
 }: {
   program: IspProgramView;
   api: ComplyraApi;
   runIsp: (action: () => Promise<unknown>) => Promise<boolean>;
   pcspSeedTitles: string[];
+  canDiscard: boolean;
+  onDiscarded: (message: string) => void;
 }) {
   const [open, setOpen] = useState(
     program.status === "draft" || !(program.goalService ?? "").trim(),
   );
+  const [discarding, setDiscarding] = useState(false);
+  const [discardReason, setDiscardReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const discardable = canDiscard && canDiscardFromCard(program);
+
+  async function discard() {
+    if (!discardable || !discardReason.trim()) return;
+    setBusy(true);
+    try {
+      // Same RPC and rules as the PCSP draft's discard; the chart reloads.
+      const ok = await runIsp(() => api.discardIspConfigurationDraft(program.id, discardReason));
+      if (ok) {
+        setDiscarding(false);
+        setDiscardReason("");
+        onDiscarded("Draft discarded. Nothing was published to staff.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <Collapsible
       className="isp-program-card"
@@ -410,8 +449,63 @@ function ProgramCard({
               Approve
             </button>
           )}
+          {discardable && !discarding && (
+            <button
+              type="button"
+              className="button"
+              disabled={busy}
+              onClick={() => {
+                setDiscarding(true);
+                setDiscardReason("");
+              }}
+            >
+              <Trash2 size={16} aria-hidden /> Discard draft
+            </button>
+          )}
         </div>
       </div>
+      {discardable && discarding && (
+        <form
+          className="renewal-upload med-discard-confirm"
+          aria-label="Discard the draft ISP program"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void discard();
+          }}
+        >
+          <p className="med-discard-question">
+            <Trash2 size={16} aria-hidden="true" />
+            <span>
+              Discard this draft ISP program? Staff never saw it, and you can create a new program at any time.{" "}
+              The discard is recorded in the Activity log.
+            </span>
+          </p>
+          <label>
+            Reason
+            <input
+              value={discardReason}
+              required
+              onChange={(e) => setDiscardReason(e.target.value)}
+              placeholder="e.g. Opened by mistake"
+            />
+          </label>
+          <div className="chart-actions">
+            <button className="button primary" type="submit" disabled={busy || !discardReason.trim()}>
+              Confirm discard
+            </button>
+            <button
+              className="button"
+              type="button"
+              onClick={() => {
+                setDiscarding(false);
+                setDiscardReason("");
+              }}
+            >
+              Keep draft
+            </button>
+          </div>
+        </form>
+      )}
       <CollapsiblePanel className="isp-program-body">
           <p className="muted">
             {program.effectiveOn} → {program.expiresOn}
@@ -454,15 +548,22 @@ export default function IspConfigSection({
   api,
   runIsp,
   pcspSeedTitles,
+  canDiscard = false,
 }: {
   individualId: string;
   data: IspChartData;
   api: ComplyraApi;
   runIsp: (action: () => Promise<unknown>) => Promise<boolean>;
   pcspSeedTitles: string[];
+  /**
+   * D49: the session holds isp.configure (role default or a grant), the
+   * permission the discard RPC checks. The database re-checks every call.
+   */
+  canDiscard?: boolean;
 }) {
   const [showForm, setShowForm] = useState(false);
   const [showMethodForm, setShowMethodForm] = useState(false);
+  const [notice, setNotice] = useState("");
   return (
     <section className="chart-widget" aria-labelledby="isp-config-heading">
       <h2 id="isp-config-heading">ISP / PCSP tasks</h2>
@@ -470,6 +571,11 @@ export default function IspConfigSection({
         ISP programs a DPM or administrator configures per plan year. Staff can
         enter shift notes only against an approved program.
       </p>
+      {notice && (
+        <p className="isp-config-notice isp-card-notice" role="status">
+          <CheckCircle2 size={16} aria-hidden /> {notice}
+        </p>
+      )}
       {data.programs.length === 0 && !showForm ? (
         <Empty
           mark="quiet"
@@ -490,6 +596,8 @@ export default function IspConfigSection({
               api={api}
               runIsp={runIsp}
               pcspSeedTitles={pcspSeedTitles}
+              canDiscard={canDiscard}
+              onDiscarded={setNotice}
             />
           ))}
           {!showForm && (

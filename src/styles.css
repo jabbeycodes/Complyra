@@ -8766,6 +8766,10 @@ button.qa-row:hover {
   align-items: center;
   gap: 12px;
 }
+/* D49: the discard notice on the chart card sits in the widget's own padding. */
+.isp-card-notice {
+  margin-inline: 0;
+}
 .isp-program-body {
   display: grid;
   gap: 10px;
