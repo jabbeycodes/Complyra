@@ -14,7 +14,7 @@ import { fromRequirementStatus } from "../../data/complianceStatus";
 import { useData } from "../../data/DataProvider";
 import { centralTodayIso } from "../../data/menuRecords";
 import StaffCertificatesModal from "../certificates/StaffCertificatesModal";
-import { canViewTrainingRoster, hasPermission } from "../../data/permissions";
+import { canViewTrainingRoster, canWaiveTrainingHours, hasPermission } from "../../data/permissions";
 import { SignatureField } from "../signatures/SignatureField";
 import ReauthSheet from "../signatures/ReauthSheet";
 import { saveAndInitialTrainingLine } from "./trainingLineSigning";
@@ -56,6 +56,7 @@ import { formatHours, individualResources } from "./inHomeTemplate";
 import { routeHash } from "../../navigation/routes";
 import AssignTrainingModal from "./AssignTrainingModal";
 import InHomeSheetPanel from "./InHomeSheetPanel";
+import TrainingHoursWaiverPanel from "./TrainingHoursWaiverPanel";
 import { chartChecklistProgress, summarizeSheets } from "./inHomeSheet";
 import ChartChecklistList from "./ChartChecklistList";
 import { DEFAULT_TRAINING_HOUR_RULES } from "./gate";
@@ -137,7 +138,10 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
   // training still requires hr.view_staff itself (canManage).
   // Who sees the roster panels: staff viewers, training overseers (HM),
   // and the auditor read path (AUDITOR-NAV, wave 7U).
-  const canRoster = canViewRoster || isHm;
+  // D41: training.waive_hours holders (the RN) need the roster to reach a
+  // shortfall; the roster's population is still trainingRosterEntries.
+  const canWaive = session ? canWaiveTrainingHours(session) : false;
+  const canRoster = canViewRoster || isHm || canWaive;
 
   async function loadRows() {
     setRowsFailed(false);
@@ -170,7 +174,7 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
     if (!session) return;
     if (
       trainingLandingMode({
-        canViewStaff: canViewTrainingRoster(session),
+        canViewStaff: canViewTrainingRoster(session) || canWaiveTrainingHours(session),
         roleKey: session.roleKey,
       }) === "roster"
     ) {
@@ -287,6 +291,7 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
                       {row.gateReasons.slice(0, 4).map((reason, i) => (
                         <li key={i}>{reason}</li>
                       ))}
+                      {row.hoursWaiverNote && <li className="gate-waived">{row.hoursWaiverNote}</li>}
                     </ul>
                   </div>
                   <div className="clearance-meta">
@@ -337,6 +342,12 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
                   </td>
                   <td className="cell-wrap">
                     {row.hoursTotal.toFixed(1)}h · {row.hoursWithHm.toFixed(1)}h HM
+                    {row.hoursWaiverNote && (
+                      <span className="muted" title={row.hoursWaiverNote}>
+                        {" "}
+                        · shortfall waived
+                      </span>
+                    )}
                   </td>
                   <td>
                     <button className="button" onClick={() => setSelected(row.userId)}>
@@ -692,6 +703,11 @@ function ProfilePanel({
             {profile.gateReasons.map((reason, i) => (
               <li key={i}>{reason}</li>
             ))}
+            {(profile.gateWaivedNotes ?? []).map((note) => (
+              <li key={note} className="gate-waived">
+                {note}
+              </li>
+            ))}
           </ul>
         </div>
       ) : (
@@ -699,7 +715,9 @@ function ProfilePanel({
           <strong>Cleared for in-ratio work</strong>
           <p>
             {profile.hoursTotal.toFixed(1)} training hours · {profile.hoursWithHm.toFixed(1)} with the
-            house manager · all lines complete · checklist countersigned.
+            house manager
+            {profile.hoursWaiver ? " (hours shortfall waived — see below)" : ""} · all lines complete ·
+            checklist countersigned.
           </p>
         </div>
       )}
@@ -740,6 +758,8 @@ function ProfilePanel({
         {profile.individualNames.length > 0 &&
           ` · Individuals: ${profile.individualNames.map((p) => p.fullName).join(", ")}`}
       </p>
+
+      <TrainingHoursWaiverPanel profile={profile} busy={busy} run={run} />
 
       {sheets.map((sheet) => (
         <InHomeSheetPanel

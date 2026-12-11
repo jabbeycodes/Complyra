@@ -113,6 +113,8 @@ import { blankDelegationForm, DELEGATION_ROSTER_ROWS } from "./types";
 import type {
   RecordTrainingSessionInput,
   ReturnTrainingSheetInput,
+  TrainingHoursWaiver,
+  WaiveTrainingHoursInput,
   SaveTrainingTemplateInput,
   TrainingHourRules,
   TrainingSession,
@@ -273,6 +275,7 @@ import {
   canCloseHouseCardMonth,
   canViewPersonalSpending,
   canViewTrainingRoster,
+  canWaiveTrainingHours,
   canRecordPersonalSpending,
   canClosePersonalSpendingMonth,
   canOfferPersonalSpendingEntryForm,
@@ -726,6 +729,7 @@ import {
   lineStatusWithSignoff,
   resolveRequirementStatus,
   sumHours,
+  validateHoursWaiverInput,
   validateTrainingLineInput,
   trainingHourRulesFrom,
   trainingDueOnFrom,
@@ -9003,6 +9007,30 @@ export class HostedApi implements ComplyraApi {
     };
   }
 
+  /** D41: a training_hours_waivers row. */
+  private mapTrainingHoursWaiver(row: Record<string, unknown>): TrainingHoursWaiver {
+    const text = (value: unknown) => (value == null ? null : String(value));
+    return {
+      id: String(row.id),
+      agencyId: String(row.agency_id),
+      userId: String(row.user_id),
+      periodStart: String(row.period_start).slice(0, 10),
+      periodEnd: String(row.period_end).slice(0, 10),
+      reason: String(row.reason ?? ""),
+      hoursTotalAtWaiver: Number(row.hours_total_at_waiver ?? 0),
+      hoursWithHmAtWaiver: Number(row.hours_with_hm_at_waiver ?? 0),
+      minHoursAtWaiver: Number(row.min_hours_at_waiver ?? 0),
+      minHmHoursAtWaiver: Number(row.min_hm_hours_at_waiver ?? 0),
+      waivedByUserId: String(row.waived_by),
+      waivedByName: String(row.waived_by_name ?? ""),
+      waivedAt: String(row.waived_at),
+      revokedAt: text(row.revoked_at),
+      revokedByUserId: text(row.revoked_by),
+      revokedByName: text(row.revoked_by_name),
+      revokeReason: text(row.revoke_reason),
+    };
+  }
+
   private mapTrainingReturn(row: Record<string, unknown>): TrainingSheetReturn {
     return {
       id: String(row.id),
@@ -9350,10 +9378,12 @@ export class HostedApi implements ComplyraApi {
     // Own profile is always readable; another staffer's needs
     // the roster rule: canViewTrainingRoster (hr.view_staff, the PM, the
     // auditor read path) or a training-oversight role (batch 25).
+    // D41: an RN (training.waive_hours) must reach a shortfall to waive it.
     if (
       session.userId !== userId &&
       !canViewTrainingRoster(session) &&
-      !canOverseeTraining(session.roleKey)
+      !canOverseeTraining(session.roleKey) &&
+      !canWaiveTrainingHours(session)
     ) {
       this.requirePermission(session, "hr.view_staff");
     }
@@ -9443,11 +9473,12 @@ export class HostedApi implements ComplyraApi {
         .eq("user_id", userId);
       return (data ?? []) as Record<string, unknown>[];
     };
-    const [sessionRows, returnRows, recordRows, hourRules] = await Promise.all([
+    const [sessionRows, returnRows, recordRows, hourRules, waiverRows] = await Promise.all([
       fetchRows("training_sessions"),
       fetchRows("training_sheet_returns"),
       fetchRows("training_sheet_records"),
       this.p2HourRules(session),
+      fetchRows("training_hours_waivers"),
     ]);
     const sessions = sessionRows.map((row) => this.mapTrainingSession(row));
     const siteIds = [
@@ -9479,6 +9510,8 @@ export class HostedApi implements ComplyraApi {
       records: recordRows.map((row) => this.mapTrainingRecord(row)),
       hourRules,
       chartChecklists,
+      hoursWaivers: waiverRows.map((row) => this.mapTrainingHoursWaiver(row)),
+      today,
     });
   }
 
@@ -9487,7 +9520,11 @@ export class HostedApi implements ComplyraApi {
     // Roster read: canViewTrainingRoster (hr.view_staff, the PM, the auditor
     // read path) or a training-oversight role (batch 25). Rows come from
     // staff memberships, scoped by trainingRosterEntries (batches 195-197).
-    if (!canViewTrainingRoster(session) && !canOverseeTraining(session.roleKey))
+    if (
+      !canViewTrainingRoster(session) &&
+      !canOverseeTraining(session.roleKey) &&
+      !canWaiveTrainingHours(session)
+    )
       this.requirePermission(session, "hr.view_staff");
     const { data: memberRows, error: memberError } = await this.client
       .from("memberships")
@@ -9546,6 +9583,7 @@ export class HostedApi implements ComplyraApi {
         overdueCount: profile.counts.overdue,
         hoursTotal: profile.hoursTotal,
         hoursWithHm: profile.hoursWithHm,
+        hoursWaiverNote: profile.hoursWaiver ? (profile.gateWaivedNotes ?? []).join(" · ") : null,
       });
     }
     rows.sort((a, b) => Number(a.clearedForInRatio) - Number(b.clearedForInRatio));
@@ -9939,6 +9977,36 @@ export class HostedApi implements ComplyraApi {
       p_requirement_ids: input.requirementIds ?? [],
     });
     if (error) throw new Error(error.message || "Could not return the training sheet.");
+  }
+
+  /**
+   * D41 — public.waive_training_hours() enforces every rule (training.waive_hours
+   * read live, scope, not your own, reason, period, overlap, hours short) and
+   * writes the Activity entry; the client check only fails fast.
+   */
+  async waiveTrainingHours(input: WaiveTrainingHoursInput): Promise<TrainingHoursWaiver> {
+    await this.requireSession();
+    const valid = validateHoursWaiverInput(input);
+    const { data, error } = await this.client.rpc("waive_training_hours", {
+      p_user_id: input.userId,
+      p_period_start: valid.periodStart,
+      p_period_end: valid.periodEnd,
+      p_reason: valid.reason,
+    });
+    if (error) throw new Error(error.message || "Could not waive the training hours.");
+    return this.mapTrainingHoursWaiver(data as Record<string, unknown>);
+  }
+
+  /** D41 — public.revoke_training_hours_waiver() (same roles; reason required). */
+  async revokeTrainingHoursWaiver(waiverId: string, reason: string): Promise<void> {
+    await this.requireSession();
+    const trimmed = (reason ?? "").trim();
+    if (!trimmed) throw new Error("Give a reason for revoking this waiver.");
+    const { error } = await this.client.rpc("revoke_training_hours_waiver", {
+      p_waiver_id: waiverId,
+      p_reason: trimmed,
+    });
+    if (error) throw new Error(error.message || "Could not revoke the waiver.");
   }
 
   async finalizeTrainingSheet(userId: string, siteId: string): Promise<TrainingSheetRecord | null> {

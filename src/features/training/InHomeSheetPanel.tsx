@@ -212,6 +212,16 @@ export default function InHomeSheetPanel({
             ))}
           </ul>
         )}
+        {/* D41: a waived hours shortfall is shown with its reason, never silently passed. */}
+        {sheet.waivedNotes.length > 0 && (
+          <ul className="gate-reasons" aria-label="Waived">
+            {sheet.waivedNotes.map((note) => (
+              <li key={note} className="gate-waived">
+                {note}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       {sheet.openReturn && (

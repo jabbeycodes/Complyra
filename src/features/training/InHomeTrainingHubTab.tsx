@@ -57,6 +57,8 @@ function SheetCard({ sheet }: { sheet: InHomeSheetSummary }) {
       </div>
       <p className="muted">
         {sheet.ready ? "Ready to work in-ratio here." : sheet.readinessReasons.slice(0, 3).join(" · ")}
+        {/* D41: the waived shortfall and its reason stay visible. */}
+        {sheet.waivedNotes.length > 0 && ` · ${sheet.waivedNotes.join(" · ")}`}
       </p>
     </li>
   );

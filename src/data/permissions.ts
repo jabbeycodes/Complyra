@@ -100,6 +100,11 @@ export const PERMISSION_KEYS = [
   "behavior.record",
   "behavior.plan",
   "health.record",
+  // D41 (founder decision 2026-12-05): waive a staff member's in-ratio
+  // training-HOURS shortfall for a period, with a required reason (and
+  // revoke it). House Manager and RN by default (administrator holds every
+  // key); enforced in public.waive_training_hours().
+  "training.waive_hours",
 ] as const;
 
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
@@ -179,6 +184,8 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       // DELEGATION: view templates + sign own site's acknowledgments.
       "delegation.templates.view",
       "delegation.acknowledge",
+      // D41: waive a staff member's training-hours shortfall (reason required).
+      "training.waive_hours",
       // HR-EMPLOYEE-HUB: hub access plus the scheduling/timecard/time-off
       // duties a house manager owns for their home.
       "hub.access",
@@ -315,6 +322,8 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "audit.read",
       // LIFE-EVENTS: record/edit/void timeline entries for their Individuals.
       "lifeEvents.record",
+      // D41: waive a staff member's training-hours shortfall (reason required).
+      "training.waive_hours",
       "mileage.manage",
       "recognition.view_winners",
       // DELEGATION: assign to individuals + review/approve training + sign own.
@@ -529,6 +538,8 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   "behavior.record": "Record behavior data",
   "behavior.plan": "Manage behavior support plans",
   "health.record": "Record health tracking entries",
+  // D41
+  "training.waive_hours": "Waive a staff member's training-hours shortfall (with a reason)",
 };
 
 /**
@@ -782,6 +793,19 @@ export function canConfigureIspData(session: {
   role?: string;
 }) {
   return canConfigureIspTasks(session.roleKey) || hasPermission(session, "isp.configure");
+}
+
+/**
+ * D41 — who may waive (and revoke a waiver of) a staff member's in-ratio
+ * training-hours shortfall. A capability check: House Manager and RN by
+ * default, administrators through ALL; public.waive_training_hours() reads
+ * the same key live with private.has_permission().
+ */
+export function canWaiveTrainingHours(session: {
+  permissions?: Partial<PermissionMap>;
+  role?: string;
+}) {
+  return hasPermission(session, "training.waive_hours");
 }
 
 /** Issue #80 — who may enter shift notes against an approved ISP program. */
