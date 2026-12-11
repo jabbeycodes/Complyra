@@ -505,6 +505,17 @@ export interface StaffTrainingProfile {
    * private.med_admin_cleared evaluates them server-side.
    */
   chartChecklists?: ChartTrainingChecklistView[];
+  /** D41: every hours waiver recorded for this staff member (active and revoked). */
+  hoursWaivers?: TrainingHoursWaiver[];
+  /** D41: the waiver covering today, when the hours are short and waived. */
+  hoursWaiver?: TrainingHoursWaiver | null;
+  /** D41: true when the hours (total or with the HM) fall short of the minimums. */
+  hoursShort?: boolean;
+  /**
+   * D41: what the gate let through on a waiver ("Training hours: 12.0 of 20
+   * required — waived by …: reason"). Shown wherever the shortfall would be.
+   */
+  gateWaivedNotes?: string[];
 }
 
 /** One chart in-home checklist (training_checklists), as the profile reads it. */
@@ -648,6 +659,40 @@ export interface TrainingHourRules {
   minHmHours: number;
 }
 /**
+ * D41 (founder decision 2026-12-05): a House Manager or RN (training.waive_hours)
+ * waives a staff member's in-ratio training-HOURS shortfall for a period, with
+ * a required reason. Only the hours requirement is waived (total and the
+ * House Manager part); lines, overdue items and signatures still gate. The
+ * row is never edited except to stamp a revocation, which also needs a reason.
+ */
+export interface TrainingHoursWaiver {
+  id: string;
+  agencyId: string;
+  userId: string;
+  /** First and last Central day the waiver covers (inclusive, YYYY-MM-DD). */
+  periodStart: string;
+  periodEnd: string;
+  reason: string;
+  /** The shortfall as it stood when the waiver was recorded. */
+  hoursTotalAtWaiver: number;
+  hoursWithHmAtWaiver: number;
+  minHoursAtWaiver: number;
+  minHmHoursAtWaiver: number;
+  waivedByUserId: string;
+  waivedByName: string;
+  waivedAt: string;
+  revokedAt: string | null;
+  revokedByUserId: string | null;
+  revokedByName: string | null;
+  revokeReason: string | null;
+}
+export interface WaiveTrainingHoursInput {
+  userId: string;
+  periodStart: string;
+  periodEnd: string;
+  reason: string;
+}
+/**
  * Agency-configured wording of the in-home checklist. Versions are
  * append-only: lines and signatures keep the version they were made under.
  */
@@ -678,6 +723,8 @@ export interface StaffClearanceRow {
   overdueCount: number;
   hoursTotal: number;
   hoursWithHm: number;
+  /** D41: the hours shortfall is waived — shown, never silently passed. */
+  hoursWaiverNote?: string | null;
 }
 // ===== LIFEPATH-P3 TYPES (delegation forms) =====
 

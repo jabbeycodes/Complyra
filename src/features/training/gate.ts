@@ -11,6 +11,7 @@ import { centralTodayIso } from "../../data/menuRecords";
 import type {
   RequirementLineSignoffInput,
   TrainingHourRules,
+  TrainingHoursWaiver,
   TrainingRequirementStatus,
 } from "../../data/types";
 import type { EffectiveRule } from "../../data/rules";
@@ -161,6 +162,11 @@ export interface GateInputs {
   hmCountersigned: boolean;
   /** Hours from logged training sessions (added to line hours). */
   sessionHours?: { hoursTotal: number; hoursWithHm: number };
+  /**
+   * D41: the waiver covering the day being judged (see activeHoursWaiver).
+   * It meets the HOURS requirement only — every other reason still gates.
+   */
+  hoursWaiver?: Pick<TrainingHoursWaiver, "reason" | "waivedByName" | "periodEnd"> | null;
 }
 
 export interface GateResult {
@@ -168,6 +174,77 @@ export interface GateResult {
   reasons: string[];
   hoursTotal: number;
   hoursWithHm: number;
+  /** D41: the hours (total or with the HM) fall short of the minimums. */
+  hoursShort: boolean;
+  /** D41: the shortfall was met by a waiver (it is in waivedNotes, not reasons). */
+  hoursWaived: boolean;
+  /** D41: shortfalls a waiver let through — always shown, never silently passed. */
+  waivedNotes: string[];
+}
+
+/** The hours shortfall lines ("Training hours: 12.0 of 20 required", …). */
+export function hourShortfallReasons(
+  hours: { hoursTotal: number; hoursWithHm: number },
+  rules: TrainingHourRules,
+  hmLabel = "house manager",
+): string[] {
+  const out: string[] = [];
+  if (hours.hoursTotal < rules.minHours) {
+    out.push(`Training hours: ${hours.hoursTotal.toFixed(1)} of ${rules.minHours} required`);
+  }
+  if (hours.hoursWithHm < rules.minHmHours) {
+    out.push(
+      `Hours with the ${hmLabel}: ${hours.hoursWithHm.toFixed(1)} of ${rules.minHmHours} required`,
+    );
+  }
+  return out;
+}
+
+/**
+ * D41: the waiver in force on `today` — not revoked, and today inside its
+ * period (inclusive). The most recently recorded wins if several cover it.
+ */
+export function activeHoursWaiver(
+  waivers: readonly TrainingHoursWaiver[] | null | undefined,
+  today = centralTodayIso(),
+): TrainingHoursWaiver | null {
+  return (
+    (waivers ?? [])
+      .filter((row) => !row.revokedAt && row.periodStart <= today && today <= row.periodEnd)
+      .sort((a, b) => b.waivedAt.localeCompare(a.waivedAt))[0] ?? null
+  );
+}
+
+/** "— waived by Pat Lee through 2026-12-31: reason" */
+export function hoursWaiverSuffix(
+  waiver: Pick<TrainingHoursWaiver, "reason" | "waivedByName" | "periodEnd">,
+): string {
+  return `waived by ${waiver.waivedByName || "a House Manager"} through ${waiver.periodEnd}: ${waiver.reason}`;
+}
+
+/** Shared validator for a waiver request (local + hosted APIs; the RPC mirrors it). */
+export const TRAINING_WAIVER_MAX_DAYS = 366;
+export function validateHoursWaiverInput(input: {
+  periodStart: string;
+  periodEnd: string;
+  reason: string;
+}): { periodStart: string; periodEnd: string; reason: string } {
+  const reason = (input.reason ?? "").trim();
+  if (!reason) throw new Error("Give a reason for waiving the training-hours shortfall.");
+  const iso = /^\d{4}-\d{2}-\d{2}$/;
+  if (!iso.test(input.periodStart ?? "") || !iso.test(input.periodEnd ?? "")) {
+    throw new Error("Choose the first and last day the waiver covers.");
+  }
+  if (input.periodEnd < input.periodStart) {
+    throw new Error("The waiver cannot end before it starts.");
+  }
+  const days =
+    (Date.parse(`${input.periodEnd}T00:00:00Z`) - Date.parse(`${input.periodStart}T00:00:00Z`)) /
+    86_400_000;
+  if (days >= TRAINING_WAIVER_MAX_DAYS) {
+    throw new Error(`A waiver covers at most ${TRAINING_WAIVER_MAX_DAYS} days.`);
+  }
+  return { periodStart: input.periodStart, periodEnd: input.periodEnd, reason: reason.slice(0, 500) };
 }
 
 /** N/A lines satisfy "no blanks" but do not count as training hours. */
@@ -190,16 +267,13 @@ export function evaluateInRatioGate(
   const hoursTotal = lineHours.hoursTotal + Math.max(0, input.sessionHours?.hoursTotal ?? 0);
   const hoursWithHm = lineHours.hoursWithHm + Math.max(0, input.sessionHours?.hoursWithHm ?? 0);
   const reasons: string[] = [];
-  if (hoursTotal < rules.minHours) {
-    reasons.push(
-      `Training hours: ${hoursTotal.toFixed(1)} of ${rules.minHours} required`,
-    );
-  }
-  if (hoursWithHm < rules.minHmHours) {
-    reasons.push(
-      `Hours with the house manager: ${hoursWithHm.toFixed(1)} of ${rules.minHmHours} required`,
-    );
-  }
+  const shortfall = hourShortfallReasons({ hoursTotal, hoursWithHm }, rules);
+  const hoursShort = shortfall.length > 0;
+  const waiver = hoursShort ? input.hoursWaiver ?? null : null;
+  const waivedNotes = waiver
+    ? shortfall.map((line) => `${line} — ${hoursWaiverSuffix(waiver)}`)
+    : [];
+  if (!waiver) reasons.push(...shortfall);
   if (input.overdueCount > 0) {
     reasons.push(`${input.overdueCount} training line${input.overdueCount === 1 ? " is" : "s are"} overdue`);
   }
@@ -210,7 +284,15 @@ export function evaluateInRatioGate(
   }
   if (!input.staffCountersigned) reasons.push("Staff signature missing on the training checklist");
   if (!input.hmCountersigned) reasons.push("House manager countersignature missing");
-  return { cleared: reasons.length === 0, reasons, hoursTotal, hoursWithHm };
+  return {
+    cleared: reasons.length === 0,
+    reasons,
+    hoursTotal,
+    hoursWithHm,
+    hoursShort,
+    hoursWaived: Boolean(waiver),
+    waivedNotes,
+  };
 }
 
 /**

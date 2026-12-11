@@ -31,6 +31,7 @@ import type {
   StaffTrainingProfile,
   TrainingCountersignature,
   TrainingHourRules,
+  TrainingHoursWaiver,
   TrainingRequirementView,
   TrainingSectionNumber,
   TrainingSession,
@@ -39,7 +40,14 @@ import type {
   TrainingSheetSnapshot,
   TrainingSignoff,
 } from "../../data/types";
-import { DEFAULT_TRAINING_HOUR_RULES, evaluateInRatioGate, sumHours } from "./gate";
+import {
+  DEFAULT_TRAINING_HOUR_RULES,
+  activeHoursWaiver,
+  evaluateInRatioGate,
+  hourShortfallReasons,
+  hoursWaiverSuffix,
+  sumHours,
+} from "./gate";
 import { IN_HOME_SECTIONS, hourRuleText } from "./inHomeTemplate";
 import { TRAINING_TOPIC_BY_ID } from "./topics";
 
@@ -60,6 +68,10 @@ export interface ProfileInputs {
   hourRules?: TrainingHourRules;
   /** The staff member's chart checklists (see chartChecklistViews). */
   chartChecklists?: ChartTrainingChecklistView[];
+  /** D41: every hours waiver recorded for this staff member. */
+  hoursWaivers?: TrainingHoursWaiver[];
+  /** The Central day the gate is judged on (injectable for tests). */
+  today?: string;
 }
 
 /**
@@ -146,6 +158,8 @@ export function buildTrainingProfile(input: ProfileInputs): StaffTrainingProfile
   const rules = input.hourRules ?? DEFAULT_TRAINING_HOUR_RULES;
   const { requirements, countersignatures } = input;
   const chartChecklists = input.chartChecklists ?? [];
+  const hoursWaivers = input.hoursWaivers ?? [];
+  const waiverToday = activeHoursWaiver(hoursWaivers, input.today ?? centralTodayIso());
   // The gate's countersignature rule is per ENGINE site (unchanged); the
   // site list shown on the profile also names chart checklist homes.
   const siteIds = [...new Set(requirements.map((row) => row.siteId).filter(Boolean))] as string[];
@@ -194,6 +208,7 @@ export function buildTrainingProfile(input: ProfileInputs): StaffTrainingProfile
       staffCountersigned,
       hmCountersigned,
       sessionHours: sessionHours(input.sessions),
+      hoursWaiver: waiverToday,
     },
     rules,
   );
@@ -224,6 +239,11 @@ export function buildTrainingProfile(input: ProfileInputs): StaffTrainingProfile
     records: input.records ?? [],
     hourRules: rules,
     chartChecklists,
+    hoursWaivers,
+    // Only a waiver that is actually carrying a shortfall is "the" waiver.
+    hoursWaiver: gate.hoursWaived ? waiverToday : null,
+    hoursShort: gate.hoursShort,
+    gateWaivedNotes: gate.waivedNotes,
   };
 }
 
@@ -297,6 +317,10 @@ export interface InHomeSheetSummary {
   /** Site-specific work readiness: may this person work in-ratio HERE. */
   ready: boolean;
   readinessReasons: string[];
+  /** D41: the waiver meeting this sheet's hours shortfall (null when none / not short). */
+  hoursWaiver: TrainingHoursWaiver | null;
+  /** D41: the waived shortfall lines, shown with the reason (never silently passed). */
+  waivedNotes: string[];
   /**
    * Chart in-home checklists at this site (training_checklists, read — not
    * copied). Shown on the sheet; they never change status gates above.
@@ -414,12 +438,14 @@ export function summarizeSheet(
       `${missingIndividualAcks} individualized acknowledgment${missingIndividualAcks === 1 ? "" : "s"} missing`,
     );
   }
-  if (hoursTotal < rules.minHours) {
-    reasons.push(`Training hours: ${hoursTotal.toFixed(1)} of ${rules.minHours} required`);
-  }
-  if (hoursWithHm < rules.minHmHours) {
-    reasons.push(`Hours with the House Manager: ${hoursWithHm.toFixed(1)} of ${rules.minHmHours} required`);
-  }
+  // D41: a waiver in force today meets the hours requirement on every sheet
+  // of this staff member — the shortfall moves to waivedNotes, with its reason.
+  const shortfall = hourShortfallReasons({ hoursTotal, hoursWithHm }, rules, "House Manager");
+  const sheetWaiver = shortfall.length > 0 ? activeHoursWaiver(profile.hoursWaivers, today) : null;
+  const waivedNotes = sheetWaiver
+    ? shortfall.map((line) => `${line} — ${hoursWaiverSuffix(sheetWaiver)}`)
+    : [];
+  if (!sheetWaiver) reasons.push(...shortfall);
   if (!staffSignedAt) reasons.push("Employee signature missing");
   if (!hmSignedAt) reasons.push("House Manager signature missing");
   return {
@@ -453,6 +479,8 @@ export function summarizeSheet(
     overdue,
     ready: reasons.length === 0,
     readinessReasons: reasons,
+    hoursWaiver: sheetWaiver,
+    waivedNotes,
     chartChecklists,
     chartItems,
   };
@@ -512,7 +540,10 @@ export function pipelineBuckets(sheet: InHomeSheetSummary): PipelineBucket[] {
   if (sheet.status === "in_progress" || sheet.status === "ready_to_sign") out.push("in_progress");
   if (sheet.status === "returned") out.push("returned");
   if (sheet.status === "submitted") out.push("awaiting_hm");
-  if (sheet.status !== "approved" && sheet.hoursTotal < sheet.hourRules.minHours) out.push("hours_short");
+  // A waived shortfall is not outstanding (the sheet shows it as waived).
+  if (sheet.status !== "approved" && sheet.hoursTotal < sheet.hourRules.minHours && !sheet.hoursWaiver) {
+    out.push("hours_short");
+  }
   if (sheet.missingIndividualAcks > 0) out.push("missing_individual");
   return out;
 }

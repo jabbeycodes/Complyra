@@ -342,6 +342,8 @@ function trainingSection(f: GuideFacts): GuideSection {
           "Log each training session on a dated line, with its hours.",
           `Train alongside the House Manager until at least ${plural(f.minHmHours, "hour")} are with them.`,
           `While you are short, your training shows "Training hours: X of ${f.minHours} required".`,
+          // D41: the waiver now exists in shipped code (training.waive_hours).
+          "If you are short, a House Manager or RN can waive the hours for a set period with a written reason. The shortfall still shows, marked waived, with who waived it and why. Only the hours are waived: every line and signature still applies.",
         ],
       },
       {

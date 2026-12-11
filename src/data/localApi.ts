@@ -139,6 +139,7 @@ import {
   canCloseHouseCardMonth,
   canViewPersonalSpending,
   canViewTrainingRoster,
+  canWaiveTrainingHours,
   canRecordPersonalSpending,
   canClosePersonalSpendingMonth,
   canOfferPersonalSpendingEntryForm,
@@ -292,6 +293,8 @@ import type {
   TrainingTopic,
   RecordTrainingSessionInput,
   ReturnTrainingSheetInput,
+  TrainingHoursWaiver,
+  WaiveTrainingHoursInput,
   SaveTrainingTemplateInput,
   TrainingSession,
   TrainingSheetRecord,
@@ -494,6 +497,7 @@ import {
   sumHours,
   trainingHourRulesFrom,
   trainingDueOnFrom,
+  validateHoursWaiverInput,
   validateTrainingLineInput,
 } from "../features/training/gate";
 import {
@@ -1484,6 +1488,14 @@ export interface ComplyraApi {
    * clears the staff signature, reopens the flagged lines, notifies the staff member.
    */
   returnTrainingSheet(input: ReturnTrainingSheetInput): Promise<void>;
+  /**
+   * D41: a House Manager or RN (training.waive_hours) waives a staff member's
+   * in-ratio training-hours shortfall for a period, with a required reason
+   * (Activity-logged). Refused when the hours are not short.
+   */
+  waiveTrainingHours(input: WaiveTrainingHoursInput): Promise<TrainingHoursWaiver>;
+  /** D41: revoke a waiver (same roles; reason required; Activity-logged). */
+  revokeTrainingHoursWaiver(waiverId: string, reason: string): Promise<void>;
   /**
    * Freeze an approved sheet into an append-only record (idempotent: one
    * record per approval). Returns null while the sheet is not approved.
@@ -2773,7 +2785,12 @@ function assertCan(session: SessionUser, key: PermissionKey) {
  *  (hr.view_staff, the PM, the auditor read path) or a training-oversight
  *  role (batch 25). */
 function assertTrainingRosterRead(session: SessionUser) {
-  if (!canViewTrainingRoster(session) && !canOverseeTraining(session.roleKey)) {
+  // D41: an RN (training.waive_hours) must reach the shortfall to waive it.
+  if (
+    !canViewTrainingRoster(session) &&
+    !canOverseeTraining(session.roleKey) &&
+    !canWaiveTrainingHours(session)
+  ) {
     throw new Error("You do not have permission to do that.");
   }
 }
@@ -10934,6 +10951,7 @@ export class LocalApi implements ComplyraApi {
     trainingSheetReturns: TrainingSheetReturn[];
     trainingSheetRecords: TrainingSheetRecord[];
     trainingTemplateVersions: TrainingTemplateSettings[];
+    trainingHoursWaivers: TrainingHoursWaiver[];
   } {
     const db = this.store.db as unknown as {
       trainingRequirements?: TrainingRequirement[];
@@ -10945,6 +10963,7 @@ export class LocalApi implements ComplyraApi {
       trainingSheetReturns?: TrainingSheetReturn[];
       trainingSheetRecords?: TrainingSheetRecord[];
       trainingTemplateVersions?: TrainingTemplateSettings[];
+      trainingHoursWaivers?: TrainingHoursWaiver[];
     };
     db.trainingRequirements ??= [];
     db.trainingSignoffs ??= [];
@@ -10955,6 +10974,7 @@ export class LocalApi implements ComplyraApi {
     db.trainingSheetReturns ??= [];
     db.trainingSheetRecords ??= [];
     db.trainingTemplateVersions ??= [];
+    db.trainingHoursWaivers ??= [];
     return db as ReturnType<LocalApi["p2Collections"]>;
   }
 
@@ -11369,6 +11389,8 @@ export class LocalApi implements ComplyraApi {
       records: mine(coll.trainingSheetRecords),
       hourRules: this.p2HourRules(session.agencyId),
       chartChecklists,
+      hoursWaivers: mine(coll.trainingHoursWaivers),
+      today,
     });
   }
 
@@ -11404,6 +11426,7 @@ export class LocalApi implements ComplyraApi {
         overdueCount: profile.counts.overdue,
         hoursTotal: profile.hoursTotal,
         hoursWithHm: profile.hoursWithHm,
+        hoursWaiverNote: profile.hoursWaiver ? (profile.gateWaivedNotes ?? []).join(" · ") : null,
       });
     }
     rows.sort((a, b) => Number(a.clearedForInRatio) - Number(b.clearedForInRatio));
@@ -11957,6 +11980,116 @@ export class LocalApi implements ComplyraApi {
       "training.session_voided",
       `Training session on ${row.sessionDate} voided for ${ownerName(this.store, row.userId)}: ${trimmed}`,
       "training_session",
+      row.id,
+    );
+    await persistMeta(this.store);
+  }
+
+  /**
+   * D41 — mirrors public.waive_training_hours(): training.waive_hours, never
+   * your own hours, the staff member in your scope (the roster rule), a
+   * reason, a valid period, no overlapping active waiver, and hours that are
+   * actually short today. The shortfall is snapshotted on the row.
+   */
+  async waiveTrainingHours(input: WaiveTrainingHoursInput): Promise<TrainingHoursWaiver> {
+    const session = assertSession(this.store);
+    if (!canWaiveTrainingHours(session)) {
+      throw new Error("Only a House Manager or RN can waive a training-hours shortfall.");
+    }
+    if (input.userId === session.userId) {
+      throw new Error("You can't waive your own training hours.");
+    }
+    const valid = validateHoursWaiverInput(input);
+    this.p2AssertWaiverScope(session, input.userId);
+    const coll = this.p2Collections();
+    const overlapping = coll.trainingHoursWaivers.some(
+      (row) =>
+        row.agencyId === session.agencyId &&
+        row.userId === input.userId &&
+        !row.revokedAt &&
+        row.periodStart <= valid.periodEnd &&
+        valid.periodStart <= row.periodEnd,
+    );
+    if (overlapping) {
+      throw new Error("An active waiver already covers part of that period — revoke it first.");
+    }
+    const profile = await this.getStaffTrainingProfile(input.userId);
+    const rules = profile.hourRules ?? this.p2HourRules(session.agencyId);
+    if (profile.hoursTotal >= rules.minHours && profile.hoursWithHm >= rules.minHmHours) {
+      throw new Error("These training hours are not short — there is nothing to waive.");
+    }
+    const actor = this.store.db.profiles.find((row) => row.id === session.userId)?.fullName ?? session.fullName;
+    const row: TrainingHoursWaiver = {
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      userId: input.userId,
+      periodStart: valid.periodStart,
+      periodEnd: valid.periodEnd,
+      reason: valid.reason,
+      hoursTotalAtWaiver: profile.hoursTotal,
+      hoursWithHmAtWaiver: profile.hoursWithHm,
+      minHoursAtWaiver: rules.minHours,
+      minHmHoursAtWaiver: rules.minHmHours,
+      waivedByUserId: session.userId,
+      waivedByName: actor || "House Manager",
+      waivedAt: new Date().toISOString(),
+      revokedAt: null,
+      revokedByUserId: null,
+      revokedByName: null,
+      revokeReason: null,
+    };
+    coll.trainingHoursWaivers.push(row);
+    log(
+      this.store,
+      session,
+      "training.hours_waived",
+      `Training-hours shortfall waived for ${ownerName(this.store, input.userId)} ` +
+        `(${profile.hoursTotal.toFixed(1)} of ${rules.minHours} hours, ${profile.hoursWithHm.toFixed(1)} of ${rules.minHmHours} with the House Manager) ` +
+        `for ${valid.periodStart} to ${valid.periodEnd}: ${valid.reason}`,
+      "training_hours_waiver",
+      row.id,
+    );
+    await persistMeta(this.store);
+    return row;
+  }
+
+  /** D41: the staff member is on the caller's training roster (trainingRosterEntries). */
+  private p2AssertWaiverScope(session: SessionUser, userId: string) {
+    const inScope = trainingRosterEntries({
+      session,
+      memberships: this.store.db.memberships.filter((row) => row.agencyId === session.agencyId),
+      assignments: this.store.db.assignments.filter((row) => row.agencyId === session.agencyId),
+      individualSiteById: new Map(this.store.db.individuals.map((row) => [row.id, row.siteId])),
+      today: todayIso(),
+    }).some((row) => row.userId === userId);
+    if (!inScope) throw new Error("This staff member is not in your scope.");
+  }
+
+  /** D41 — mirrors public.revoke_training_hours_waiver(). */
+  async revokeTrainingHoursWaiver(waiverId: string, reason: string): Promise<void> {
+    const session = assertSession(this.store);
+    if (!canWaiveTrainingHours(session)) {
+      throw new Error("Only a House Manager or RN can revoke a training-hours waiver.");
+    }
+    const row = this.p2Collections().trainingHoursWaivers.find(
+      (item) => item.id === waiverId && item.agencyId === session.agencyId,
+    );
+    if (!row) throw new Error("Training-hours waiver not found.");
+    if (row.revokedAt) throw new Error("This waiver is already revoked.");
+    this.p2AssertWaiverScope(session, row.userId);
+    const trimmed = (reason ?? "").trim().slice(0, 500);
+    if (!trimmed) throw new Error("Give a reason for revoking this waiver.");
+    const actor = this.store.db.profiles.find((p) => p.id === session.userId)?.fullName ?? session.fullName;
+    row.revokedAt = new Date().toISOString();
+    row.revokedByUserId = session.userId;
+    row.revokedByName = actor || "House Manager";
+    row.revokeReason = trimmed;
+    log(
+      this.store,
+      session,
+      "training.hours_waiver_revoked",
+      `Training-hours waiver for ${ownerName(this.store, row.userId)} (${row.periodStart} to ${row.periodEnd}) revoked: ${trimmed}`,
+      "training_hours_waiver",
       row.id,
     );
     await persistMeta(this.store);
