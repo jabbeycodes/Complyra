@@ -191,6 +191,68 @@ test('print: long recorded values are never cut off', async () => {
     assert.ok(out.includes('LASTWORD'));
     assert.ok(out.split('ENDNAME').length - 1 >= 2);
 });
+test('receipt state: the link files pending, paper files recorded, a pre-section packet owes none', async () => {
+    const linked = await setup();
+    assert.equal(P.packetRightsReceiptStatus(linked.packet), 'pending');
+    assert.equal(P.packetReceiptPending(linked.packet), false);
+    const token = await linked.api.sendConsentPacket(linked.id, 7);
+    linked.store.sessionUserId = null;
+    await linked.api.signConsentPacket(token, choices, single());
+    assert.equal(linked.packet.status, 'filed');
+    assert.equal(P.packetRightsReceiptStatus(linked.packet), 'pending');
+    assert.equal(P.packetReceiptPending(linked.packet), true);
+    const papered = await setup();
+    await papered.api.filePaperConsentPacket(papered.id, choices, paper(), papered.file);
+    assert.equal(P.packetRightsReceiptStatus(papered.packet), 'recorded');
+    assert.equal(P.packetReceiptPending(papered.packet), false);
+    const legacy = await setup();
+    delete (legacy.packet.snapshot as { sections?: unknown }).sections;
+    await legacy.api.filePaperConsentPacket(legacy.id, choices, single(), legacy.file);
+    assert.equal(P.packetRightsReceiptStatus(legacy.packet), 'not_required');
+    assert.equal(P.packetReceiptPending(legacy.packet), false);
+});
+test('recording the booklet receipt after link filing completes the packet, once', async () => {
+    const f = await setup();
+    const hm = f.db.memberships.find(m => m.roleKey === 'house_manager')!;
+    await assert.rejects(() => f.api.recordConsentPacketRightsReceipt(f.id, receipt() as P.ReceiptSignature), /not yet signed/);
+    const token = await f.api.sendConsentPacket(f.id, 7);
+    f.store.sessionUserId = null;
+    await f.api.signConsentPacket(token, choices, single());
+    f.store.sessionUserId = hm.userId;
+    const rejects = (r: unknown, re: RegExp) => assert.rejects(() => f.api.recordConsentPacketRightsReceipt(f.id, r as P.ReceiptSignature), re);
+    await rejects(receipt({ reviewedBy: '' }), /reviewed/);
+    await rejects(receipt({ signature: '' }), /signature/);
+    await rejects(receipt({ outcome: 'unable', signature: '', witness: 'W' }), /reason/);
+    await rejects(receipt({ outcome: 'unable', signature: '', reason: 'Physical limitation' }), /witness/);
+    await rejects(receipt({ checked: false }), /check/);
+    await rejects(receipt({ signedOn: '2999-01-01' }), /future/);
+    assert.equal(P.packetRightsReceiptStatus(f.packet), 'pending');
+    await f.api.recordConsentPacketRightsReceipt(f.id, receipt({ outcome: 'unable', signature: '', reason: 'Physical limitation', witness: 'Taylor Witness' }) as P.ReceiptSignature);
+    assert.equal(P.packetRightsReceiptStatus(f.packet), 'recorded');
+    assert.equal(P.packetReceiptPending(f.packet), false);
+    assert.equal(f.packet.rightsReceipt?.outcome, 'unable');
+    assert.ok(f.db.consentPacketAudit!.some(a => a.packetId === f.id && a.event === 'rights_receipt_recorded'));
+    // The signed record itself is untouched by the correction.
+    assert.equal(f.packet.signer!.sections, undefined);
+    await rejects(receipt(), /already recorded/);
+});
+test('a paper filing already holds the receipt, and the printed packet shows a recorded one', async () => {
+    const f = await setup();
+    const token = await f.api.sendConsentPacket(f.id, 7);
+    f.store.sessionUserId = null;
+    await f.api.signConsentPacket(token, choices, single());
+    const before = buildConsentPacketPdf(f.packet.snapshot, choices, P.packetDisplaySigner(f.packet)).output();
+    assert.ok(before.includes('Not collected through the secure link'));
+    const hm = f.db.memberships.find(m => m.roleKey === 'house_manager')!;
+    f.store.sessionUserId = hm.userId;
+    await f.api.recordConsentPacketRightsReceipt(f.id, receipt() as P.ReceiptSignature);
+    const after = buildConsentPacketPdf(f.packet.snapshot, choices, P.packetDisplaySigner(f.packet)).output();
+    assert.ok(!after.includes('Not collected through the secure link'));
+    assert.ok(after.includes('Ellis Hart'));
+    const papered = await setup();
+    await papered.api.filePaperConsentPacket(papered.id, choices, paper(), papered.file);
+    await assert.rejects(() => papered.api.recordConsentPacketRightsReceipt(papered.id, receipt() as P.ReceiptSignature), /already recorded/);
+});
 test('the migration freezes exactly the content the app uses', () => {
     const dir = 'supabase/migrations';
     const file = readdirSync(dir).sort().reverse().find(n => /function private\.packet_content\(/.test(readFileSync(`${dir}/${n}`, 'utf8')))!;
