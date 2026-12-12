@@ -124,6 +124,102 @@ test("ger api: draft -> submit alerts managers -> approve -> resolve", async () 
   );
 });
 
+test("ger api: a DSP reads only their own reports; managers read the house list", async () => {
+  const store = makeStore();
+  const api = new LocalApi(store);
+
+  const draftFor = (person: { id: string; siteId: string }, description: string) => ({
+    siteId: person.siteId,
+    individualId: person.id,
+    eventDate: "2026-10-26",
+    eventTime: "08:00",
+    location: "Bedroom",
+    eventType: "Fall" as const,
+    severity: "Moderate" as const,
+    description,
+    immediateActions: "Checked on the Individual.",
+    reporterName: "Reporter",
+    reporterSignature: "Reporter",
+    reporterDate: "2026-10-26",
+  });
+
+  // The nurse files and submits a report at the DSP's home.
+  const nurse = await api.signIn(login(DEMO_NURSE_USERNAME));
+  const cedarPerson = store.db.individuals.find((row) => row.siteId === nurse.siteId);
+  assert.ok(cedarPerson, "seed has an individual at the nurse's site");
+  const nurseReport = await api.createGerReport(
+    draftFor(cedarPerson, "Filed by the nurse."),
+  );
+  await api.submitGerReport(nurseReport.id);
+  const homeSiteId = cedarPerson.siteId;
+  await api.signOut();
+
+  // The DSP at the same home cannot see the nurse's report in either list…
+  const dsp = await api.signIn(login(DEMO_DSP_USERNAME));
+  assert.equal(dsp.siteId, homeSiteId);
+  const dspSiteList = await api.listGerReports({ siteId: homeSiteId });
+  assert.ok(
+    !dspSiteList.some((r) => r.id === nurseReport.id),
+    "a house-mate's report is not in the DSP's site list",
+  );
+  const dspAgencyList = await api.listAgencyGerReports();
+  assert.ok(
+    !dspAgencyList.some((r) => r.id === nurseReport.id),
+    "a house-mate's report is not in the DSP's agency list",
+  );
+  // …nor act on it directly by id.
+  await assert.rejects(() => api.submitGerReport(nurseReport.id));
+  await assert.rejects(() =>
+    api.updateGerReport(nurseReport.id, draftFor(cedarPerson, "Rewritten.")),
+  );
+
+  // The DSP's own report stays fully usable end to end.
+  const own = await api.createGerReport(draftFor(cedarPerson, "Filed by the DSP."));
+  const ownList = await api.listGerReports({ siteId: homeSiteId });
+  assert.ok(ownList.some((r) => r.id === own.id), "the DSP sees their own report");
+  assert.ok(
+    ownList.every((r) => r.createdByUserId === dsp.userId),
+    "every report in the DSP's site list is one they authored",
+  );
+  const submittedOwn = await api.submitGerReport(own.id);
+  assert.equal(submittedOwn.status, "submitted");
+  const dspAgencyAfter = await api.listAgencyGerReports();
+  assert.ok(dspAgencyAfter.some((r) => r.id === own.id));
+  assert.ok(!dspAgencyAfter.some((r) => r.id === nurseReport.id));
+  await api.signOut();
+
+  // An administrator files a report at the house manager's home; the house
+  // manager's list shows the whole house, including that report.
+  const admin = await api.signIn(login(DEMO_ADMIN_USERNAME));
+  void admin;
+  const hmSession = store.db.memberships.find((m) => m.roleKey === "house_manager");
+  assert.ok(hmSession?.siteId);
+  const willowPerson = store.db.individuals.find(
+    (row) => row.siteId === hmSession.siteId,
+  );
+  assert.ok(willowPerson);
+  const adminReport = await api.createGerReport(
+    draftFor(willowPerson, "Filed by the administrator."),
+  );
+  await api.signOut();
+
+  const hm = await api.signIn(login(DEMO_HM_USERNAME));
+  const hmList = await api.listGerReports({ siteId: hm.siteId! });
+  assert.ok(
+    hmList.some((r) => r.id === adminReport.id),
+    "the house manager reads the house list, including others' reports",
+  );
+  await api.signOut();
+
+  // The nurse still reads across the agency's homes, including the DSP's
+  // submitted report at her own home.
+  await api.signIn(login(DEMO_NURSE_USERNAME));
+  const nurseList = await api.listGerReports({ siteId: homeSiteId });
+  assert.ok(nurseList.some((r) => r.id === nurseReport.id));
+  assert.ok(nurseList.some((r) => r.id === own.id));
+  await api.signOut();
+});
+
 test("behavior api: plan is manager-owned, log is open to DSP", async () => {
   const store = makeStore();
   const api = new LocalApi(store);
