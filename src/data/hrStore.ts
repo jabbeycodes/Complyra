@@ -75,6 +75,7 @@ import type {
   HrShift,
   HrShiftSwap,
   HrStaffingPattern,
+  HrStaffSitePayRate,
   HrApprovedPunch,
   HrTimecardApproval,
   HrTimecardEvent,
@@ -97,6 +98,7 @@ import {
   TIMECARD_RETURN_NEEDS_REASON,
   dateKeyOf,
   hrShiftSpanProblem,
+  normalizePayRate,
   rollPayPeriodsForward,
 } from "./hr";
 import {
@@ -538,6 +540,16 @@ export interface HrStore {
   /* Overtime rules (HR-PHASE2) */
   getOvertimeRules(): Promise<HrOvertimeRules>;
   saveOvertimeRules(input: OvertimeRulesInput): Promise<HrOvertimeRules>;
+  /*
+   * D53: per-site pay rates (hr_staff_site_pay_rates). One rate per staff
+   * member per site; an input for the payroll export only. Writes need
+   * hub.manage_pay_settings (RLS); each set/change/removal is written to
+   * the Activity log by the server (payroll.pay_rate_*). The rate is an
+   * exact decimal string — normalizePayRate validates and canonicalizes.
+   */
+  listSitePayRates(): Promise<HrStaffSitePayRate[]>;
+  setSitePayRate(staffId: string, siteId: string, hourlyRate: string): Promise<HrStaffSitePayRate>;
+  removeSitePayRate(staffId: string, siteId: string): Promise<void>;
   /* Shift swaps (HR-PHASE2) */
   listShiftSwaps(scope?: {
     staffId?: string;
@@ -1067,6 +1079,21 @@ function mapLedgerEntry(r: Record<string, unknown>): HrAccrualLedgerEntry {
     reversesEntryId: r.reverses_entry_id == null ? null : String(r.reverses_entry_id),
     createdBy: r.created_by == null ? null : String(r.created_by),
     submissionKey: r.submission_key == null ? null : String(r.submission_key),
+  };
+}
+
+/** hourly_rate is selected as ::text so the amount never becomes a JS float. */
+const SITE_PAY_RATE_COLUMNS = "id, agency_id, staff_id, site_id, hourly_rate::text, updated_by, updated_at";
+
+function mapSitePayRate(r: Record<string, unknown>): HrStaffSitePayRate {
+  return {
+    id: String(r.id),
+    agencyId: String(r.agency_id),
+    staffId: String(r.staff_id),
+    siteId: String(r.site_id),
+    hourlyRate: String(r.hourly_rate),
+    updatedBy: (r.updated_by as string | null) ?? null,
+    updatedAt: String(r.updated_at),
   };
 }
 
@@ -3438,6 +3465,51 @@ export class SupabaseHrStore implements HrStore {
     return mapOvertimeRules(data as Record<string, unknown>, this.agencyId);
   }
 
+  /* ------------------------- D53: per-site pay rates ---------------------- */
+
+  async listSitePayRates(): Promise<HrStaffSitePayRate[]> {
+    const { data, error } = await this.client
+      .from("hr_staff_site_pay_rates")
+      .select(SITE_PAY_RATE_COLUMNS)
+      .eq("agency_id", this.agencyId)
+      .order("staff_id", { ascending: true })
+      .order("site_id", { ascending: true });
+    throwIf(error, "Could not load pay rates");
+    return (data ?? []).map((r) => mapSitePayRate(r as Record<string, unknown>));
+  }
+
+  async setSitePayRate(staffId: string, siteId: string, hourlyRate: string): Promise<HrStaffSitePayRate> {
+    const rate = normalizePayRate(hourlyRate);
+    if (!staffId || !siteId) throw new Error("Choose a staff member and a site.");
+    const { data, error } = await this.client
+      .from("hr_staff_site_pay_rates")
+      .upsert(
+        {
+          agency_id: this.agencyId,
+          staff_id: staffId,
+          site_id: siteId,
+          // Sent as a string: PostgREST casts it to numeric without a float.
+          hourly_rate: rate,
+          updated_by: this.userId,
+        },
+        { onConflict: "agency_id,staff_id,site_id" },
+      )
+      .select(SITE_PAY_RATE_COLUMNS)
+      .single();
+    throwIf(error, "Could not save the pay rate");
+    return mapSitePayRate(data as Record<string, unknown>);
+  }
+
+  async removeSitePayRate(staffId: string, siteId: string): Promise<void> {
+    const { error } = await this.client
+      .from("hr_staff_site_pay_rates")
+      .delete()
+      .eq("agency_id", this.agencyId)
+      .eq("staff_id", staffId)
+      .eq("site_id", siteId);
+    throwIf(error, "Could not remove the pay rate");
+  }
+
   /* ------------------------------- Shift swaps --------------------------- */
 
   private async getSwap(id: string): Promise<HrShiftSwap> {
@@ -4280,6 +4352,8 @@ interface LocalBucket {
   policies: HrAccrualPolicy[];
   ledger: HrAccrualLedgerEntry[];
   overtimeRules: HrOvertimeRules | null;
+  /** D53: per-site pay rates (mirrors hr_staff_site_pay_rates). */
+  payRates: HrStaffSitePayRate[];
   swaps: HrShiftSwap[];
   /* Kiosk time clock (Worker 3) */
   kioskTokens: LocalKioskTokenRow[];
@@ -4360,6 +4434,7 @@ function emptyBucket(): LocalBucket {
     policies: [],
     ledger: [],
     overtimeRules: null,
+    payRates: [],
     swaps: [],
     kioskTokens: [],
     credentials: [],
@@ -5267,6 +5342,8 @@ class LocalHrStore implements HrStore {
         if (!Array.isArray(bucket.ledger)) bucket.ledger = [];
         if (!Array.isArray(bucket.swaps)) bucket.swaps = [];
         if (bucket.overtimeRules === undefined) bucket.overtimeRules = null;
+        // Buckets written before D53 per-site pay rates have no rates array.
+        if (!Array.isArray(bucket.payRates)) bucket.payRates = [];
         // Buckets written before the kiosk build existed have no kiosk arrays.
         if (!Array.isArray(bucket.kioskTokens)) bucket.kioskTokens = [];
         if (!Array.isArray(bucket.credentials)) bucket.credentials = [];
@@ -7233,6 +7310,49 @@ class LocalHrStore implements HrStore {
       };
       b.overtimeRules = rules;
       return { ...rules };
+    });
+  }
+
+  /* ------------------------- D53: per-site pay rates ---------------------- */
+
+  async listSitePayRates(): Promise<HrStaffSitePayRate[]> {
+    return this.load()
+      .payRates.filter((r) => r.agencyId === this.agencyId)
+      .map((r) => ({ ...r }));
+  }
+
+  async setSitePayRate(staffId: string, siteId: string, hourlyRate: string): Promise<HrStaffSitePayRate> {
+    const rate = normalizePayRate(hourlyRate);
+    if (!staffId || !siteId) throw new Error("Choose a staff member and a site.");
+    return this.mutate((b) => {
+      const existing = b.payRates.find(
+        (r) => r.agencyId === this.agencyId && r.staffId === staffId && r.siteId === siteId,
+      );
+      if (existing) {
+        existing.hourlyRate = rate;
+        existing.updatedBy = this.userId;
+        existing.updatedAt = nowIso();
+        return { ...existing };
+      }
+      const row: HrStaffSitePayRate = {
+        id: newId(),
+        agencyId: this.agencyId,
+        staffId,
+        siteId,
+        hourlyRate: rate,
+        updatedBy: this.userId,
+        updatedAt: nowIso(),
+      };
+      b.payRates.push(row);
+      return { ...row };
+    });
+  }
+
+  async removeSitePayRate(staffId: string, siteId: string): Promise<void> {
+    await this.mutate((b) => {
+      b.payRates = b.payRates.filter(
+        (r) => !(r.agencyId === this.agencyId && r.staffId === staffId && r.siteId === siteId),
+      );
     });
   }
 

@@ -113,6 +113,8 @@ import {
   DUE_SOON_DAYS,
   buildPayrollCsvExport,
   detectExceptions,
+  formatPayRate,
+  normalizePayRate,
   hrShiftSpanProblem,
   pairPunches,
   rollupCompliance,
@@ -136,6 +138,7 @@ import {
   approvedHoursLine,
   decisionByline,
 } from "./TimecardDecisionRecord";
+import { approvedSiteSplit, payrollRowsForStaff, splitPayPeriodBySite } from "../../data/payrollSites";
 import {
   paidLeaveHours,
   payPeriodPunchWindow,
@@ -158,6 +161,7 @@ import type {
   HrShift,
   HrTimecardApproval,
   HrTimecardEvent,
+  HrStaffSitePayRate,
   HrTimeOffRequest,
   PayrollRow,
   TimecardSummary,
@@ -964,7 +968,7 @@ export function EmployeeHubShell({
         
         }</TabsPanel>
         <TabsPanel value="payroll">{canApprovePayroll && 
-          <PayrollTab session={session} store={store} staffList={staffList} />
+          <PayrollTab session={session} store={store} staffList={staffList} sites={sites} />
         
         }</TabsPanel>
         <TabsPanel value="kiosk">{(can("hub.manage_staffing") || can("hub.manage_pay_settings")) && 
@@ -4761,10 +4765,12 @@ function PayrollTab({
   session,
   store,
   staffList,
+  sites = [],
 }: {
   session: SessionUser;
   store: HrStore;
   staffList: HubStaffEntry[];
+  sites?: HubSite[];
 }) {
   const canManagePaySettings = hasPermission(session, "hub.manage_pay_settings");
   const [reopeningId, setReopeningId] = useState<string | null>(null);
@@ -4846,10 +4852,19 @@ function PayrollTab({
     setError("");
     try {
       // A leave list that fails to load must stop the export: a file without
-      // it would leave approved paid time off unpaid.
-      const timeOff = await store.listTimeOffRequests({});
+      // it would leave approved paid time off unpaid. D53: the same for the
+      // per-site pay rates — a file silently missing every rate would send
+      // multi-site weeks to the processor at the default rate.
+      const [timeOff, payRates] = await Promise.all([
+        store.listTimeOffRequests({}),
+        store.listSitePayRates(),
+      ]);
       const punchWindow = payPeriodPunchWindow(period, { weekStartsOn });
-      const rows: (PayrollRow & { approvalStatus: string })[] = await Promise.all(
+      const siteLabel = (siteId: string) =>
+        sites.find((x) => x.id === siteId)?.name ??
+        staffList.find((x) => x.siteId === siteId && x.siteName)?.siteName ??
+        "";
+      const perStaff: { rows: PayrollRow[]; approvalStatus: string }[] = await Promise.all(
         staffList.map(async (s) => {
           const [punches, approval] = await Promise.all([
             store.listPunches(s.userId, punchWindow.from, punchWindow.to),
@@ -4859,36 +4874,32 @@ function PayrollTab({
           // covers — never a punch recorded after it (that is an amendment
           // until it is re-approved).
           const options = timecardOptions(overtimeRules, weekStartsOn);
-          const summary =
-            approvedTimecardSummary(approval, period, options) ??
-            summarizePayPeriod(punches, period, options);
-          const leave = paidLeaveHours(timeOff, s.userId, period);
-          return {
+          const approvedSummary = approvedTimecardSummary(approval, period, options);
+          const summary = approvedSummary ?? summarizePayPeriod(punches, period, options);
+          // D53: the same hours split by the site they were worked at.
+          const siteHours = approvedSummary
+            ? approvedSiteSplit(approval, punches, period, options)
+            : splitPayPeriodBySite(punches, period, options);
+          const rows = payrollRowsForStaff({
             employeeId: s.userId,
             employeeEmail: s.email,
             employeeName: s.fullName,
-            periodStart: period.startsOn,
-            periodEnd: period.endsOn,
-            regularHours: summary.regularMinutes / 60,
-            overtimeHours: summary.overtimeMinutes / 60,
-            ptoHours: leave.pto,
-            sickHours: leave.sick,
-            vacationHours: leave.vacation,
-            bereavementHours: leave.bereavement,
-            totalHours:
-              summary.totalMinutes / 60 +
-              leave.pto +
-              leave.sick +
-              leave.vacation +
-              leave.bereavement,
-            approvalStatus: approval?.status ?? "pending",
-          };
+            period,
+            summary,
+            siteHours,
+            leave: paidLeaveHours(timeOff, s.userId, period),
+            rates: payRates,
+            siteName: siteLabel,
+          });
+          return { rows, approvalStatus: approval?.status ?? "pending" };
         }),
       );
-      const approved = rows.filter((r) => r.approvalStatus === "approved");
+      const approved = perStaff
+        .filter((r) => r.approvalStatus === "approved")
+        .flatMap((r) => r.rows);
       downloadText(
         // Filename-level agency attribution only: the CSV body is a strict
-        // vendor-import format and must not gain rows.
+        // vendor-import format and must not gain non-data rows.
         `${agencyFileSlug(session.agencyName)}-payroll-${period.startsOn}-to-${period.endsOn}.csv`,
         buildPayrollCsvExport(approved),
         "text/csv;charset=utf-8",
@@ -4991,7 +5002,7 @@ function PayrollTab({
           ))}
         </ul>
       )}
-      {canManagePaySettings && <PaySettingsSection store={store} />}
+      {canManagePaySettings && <PaySettingsSection store={store} staffList={staffList} sites={sites} />}
       {canManagePaySettings && <PunchRulesConfig store={store} />}
     </section>
   );
@@ -5098,7 +5109,15 @@ export function PayPeriodTimecards({
  * hub.manage_pay_settings by the Payroll tab. Renders nothing without the
  * phase-2 store surface.
  */
-function PaySettingsSection({ store }: { store: HrStore }) {
+function PaySettingsSection({
+  store,
+  staffList = [],
+  sites = [],
+}: {
+  store: HrStore;
+  staffList?: HubStaffEntry[];
+  sites?: HubSite[];
+}) {
   return (
     <div style={{ marginTop: 24 }}>
       <h3>Pay settings</h3>
@@ -5110,8 +5129,202 @@ function PaySettingsSection({ store }: { store: HrStore }) {
       <div className="hub-pay-grid">
         <OvertimeRulesCard store={store} />
         <AccrualPoliciesCard store={store} />
+        <SitePayRatesCard store={store} staffList={staffList} sites={sites} />
       </div>
     </div>
+  );
+}
+
+/**
+ * D53: each person's hourly rate at each site they work. The export puts
+ * the rate on that site's row for the payroll processor; Complyrer itself
+ * computes no pay. Saving the same person + site again changes the rate.
+ * Gated with the other pay settings on hub.manage_pay_settings; the server
+ * enforces the same permission and logs every change to Activity.
+ */
+export function SitePayRatesCard({
+  store,
+  staffList,
+  sites,
+}: {
+  store: HrStore;
+  staffList: HubStaffEntry[];
+  sites: HubSite[];
+}) {
+  const [rates, setRates] = useState<HrStaffSitePayRate[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [staffId, setStaffId] = useState("");
+  const [siteId, setSiteId] = useState("");
+  const [rate, setRate] = useState("");
+
+  const load = () => {
+    setLoading(true);
+    setError("");
+    store
+      .listSitePayRates()
+      .then((r) => {
+        setRates(r);
+        setLoading(false);
+      })
+      .catch((err) => {
+        setError(errMessage(err, "Could not load pay rates."));
+        setLoading(false);
+      });
+  };
+
+  useEffect(load, [store]);
+
+  const siteLabel = (id: string) => sites.find((x) => x.id === id)?.name ?? "Unknown site";
+  const existing = rates.find((r) => r.staffId === staffId && r.siteId === siteId) ?? null;
+
+  const save = async () => {
+    if (!staffId || !siteId) {
+      setError("Choose a staff member and a site.");
+      return;
+    }
+    let canonical: string;
+    try {
+      canonical = normalizePayRate(rate);
+    } catch (err) {
+      setError(errMessage(err, "Enter a valid hourly rate."));
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const saved = await store.setSitePayRate(staffId, siteId, canonical);
+      setRates((prev) => [
+        ...prev.filter((r) => !(r.staffId === saved.staffId && r.siteId === saved.siteId)),
+        saved,
+      ]);
+      setRate("");
+    } catch (err) {
+      setError(errMessage(err, "Could not save the pay rate."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (target: HrStaffSitePayRate) => {
+    setBusy(true);
+    setError("");
+    try {
+      await store.removeSitePayRate(target.staffId, target.siteId);
+      setRates((prev) => prev.filter((r) => r.id !== target.id));
+    } catch (err) {
+      setError(errMessage(err, "Could not remove the pay rate."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sorted = rates
+    .slice()
+    .sort(
+      (a, b) =>
+        staffName(staffList, a.staffId).localeCompare(staffName(staffList, b.staffId)) ||
+        siteLabel(a.siteId).localeCompare(siteLabel(b.siteId)),
+    );
+
+  return (
+    <section className="hub-card hub-pay-card" aria-label="Pay rates by site">
+      <h3>Pay rates by site</h3>
+      <p className="hub-sub">
+        Each person's hourly rate at each home. The payroll export puts the
+        rate on that home's row so your payroll provider pays a multi-site
+        week correctly. A person with no rate at a home exports a blank rate
+        for it. Complyrer does not calculate pay.
+      </p>
+      {error && <div className="hub-error" role="alert">{error}</div>}
+      {loading ? (
+        <p>Loading pay rates…</p>
+      ) : (
+        <>
+          {sorted.length === 0 ? (
+            <p className="hub-sub">No pay rates yet.</p>
+          ) : (
+            <ul className="hub-list" aria-label="Pay rates">
+              {sorted.map((r) => (
+                <li className="hub-list-item" key={r.id} data-testid="site-pay-rate-row">
+                  <div className="hub-item-main">
+                    <span className="hub-item-title">{staffName(staffList, r.staffId)}</span>
+                    <span className="hub-item-sub">
+                      {siteLabel(r.siteId)} · ${formatPayRate(r.hourlyRate)}/hr
+                    </span>
+                  </div>
+                  <div className="hub-row">
+                    <button
+                      className="hub-btn"
+                      disabled={busy}
+                      onClick={() => {
+                        setStaffId(r.staffId);
+                        setSiteId(r.siteId);
+                        setRate(formatPayRate(r.hourlyRate));
+                      }}
+                    >
+                      Change
+                    </button>
+                    <button className="hub-btn danger" disabled={busy} onClick={() => remove(r)}>
+                      Remove
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="hub-form" style={{ marginTop: 12 }}>
+            <label>
+              Staff member
+              <AppSelect
+                value={staffId}
+                onChange={setStaffId}
+                options={[
+                  { value: "", label: "Choose a person…" },
+                  ...staffList
+                    .slice()
+                    .sort((a, b) => a.fullName.localeCompare(b.fullName))
+                    .map((s) => ({ value: s.userId, label: s.fullName })),
+                ]}
+              />
+            </label>
+            <label>
+              Site
+              <AppSelect
+                value={siteId}
+                onChange={setSiteId}
+                options={[
+                  { value: "", label: "Choose a site…" },
+                  ...sites.map((x) => ({ value: x.id, label: x.name })),
+                ]}
+              />
+            </label>
+            <label>
+              Hourly rate ($)
+              <input
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                placeholder="17.50"
+                value={rate}
+                onChange={(e) => setRate(e.target.value)}
+              />
+            </label>
+          </div>
+          {existing && (
+            <p className="hub-sub">
+              Current rate here: ${formatPayRate(existing.hourlyRate)}/hr. Saving replaces it.
+            </p>
+          )}
+          <div className="hub-form-actions" style={{ marginTop: 12 }}>
+            <button className="hub-btn primary" disabled={busy} onClick={save}>
+              <Check size={16} /> {existing ? "Change pay rate" : "Save pay rate"}
+            </button>
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 

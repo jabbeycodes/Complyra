@@ -770,7 +770,9 @@ test("buildPayrollCsvExport writes the exact header row", () => {
   const csv = buildPayrollCsvExport([]);
   assert.equal(
     csv,
-    "employee_id,employee_email,employee_name,period_start,period_end,regular_hours,overtime_hours,pto_hours,sick_hours,vacation_hours,bereavement_hours,total_hours",
+    // D53: site_id / site_name / pay_rate are APPENDED after the original
+    // twelve columns, so positional import templates keep working.
+    "employee_id,employee_email,employee_name,period_start,period_end,regular_hours,overtime_hours,pto_hours,sick_hours,vacation_hours,bereavement_hours,total_hours,site_id,site_name,pay_rate",
   );
 });
 
@@ -780,7 +782,7 @@ test("buildPayrollCsvExport serializes hour buckets with totals math intact", ()
   assert.equal(lines.length, 2);
   assert.equal(
     lines[1],
-    "emp-test-1,test.staff@example.com,Test Staff,2026-09-01,2026-09-15,40,5,8,0,6,2,61",
+    "emp-test-1,test.staff@example.com,Test Staff,2026-09-01,2026-09-15,40,5,8,0,6,2,61,,,",
   );
 });
 
@@ -816,7 +818,7 @@ test("buildPayrollCsvExport carries summarizeTimecard hours end to end", () => {
     }),
   ]);
   const line = csv.split("\n")[1];
-  assert.ok(line.endsWith(",40,5,0,0,0,0,45"), line);
+  assert.ok(line.endsWith(",40,5,0,0,0,0,45,,,"), line);
 });
 
 // ---------------------------------------------------------------------------

@@ -613,6 +613,17 @@ function analyzePunches(punches: HrPunch[]): {
  * duration is unknown until the shift closes, and detectExceptions decides
  * whether the open punch is a problem.
  */
+/**
+ * The punch records behind each work segment (same FIFO pairing as
+ * pairPunches, in clock-in order). D53: the payroll export reads the site
+ * off the paired punches to attribute each segment's hours to a site.
+ */
+export function pairPunchRecords(
+  punches: HrPunch[],
+): Array<{ in: HrPunch; out: HrPunch | null }> {
+  return analyzePunches(punches).segments.map((segment) => ({ ...segment }));
+}
+
 export function pairPunches(punches: HrPunch[]): WorkSegment[] {
   return analyzePunches(punches).segments.map((segment) => ({
     staffId: segment.in.staffId,
@@ -1183,6 +1194,89 @@ export interface PayrollRow {
   vacationHours: number;
   bereavementHours: number;
   totalHours: number;
+  /** D53: the site these hours were worked at (null = no site on the punches, or leave). */
+  siteId?: string | null;
+  siteName?: string | null;
+  /**
+   * D53: the staff member's hourly pay rate AT THIS SITE, as an exact
+   * decimal string (normalizePayRate). Null = no rate on file for that
+   * person at that site — the cell is written EMPTY, never 0, so the
+   * payroll processor falls back to the employee's default rate instead of
+   * paying $0. An input for the processor only: Complyrer computes no pay.
+   */
+  payRate?: string | null;
+}
+
+/* ------------------------------------------------------------------ */
+/* D53: per-site pay rates (inputs for the payroll processor only)      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * One staff member's hourly pay rate at one site (hr_staff_site_pay_rates).
+ * The staff-per-site assignment is the unit: one person can hold a
+ * different rate at each home. The rate is money, so it travels as an
+ * exact decimal STRING end to end (numeric(12,4) in the database, read
+ * back as text) — never a JS float. There is no effective dating: the
+ * export applies the current rate (see D53 report).
+ */
+export interface HrStaffSitePayRate {
+  id: string;
+  agencyId: string;
+  staffId: string;
+  siteId: string;
+  /** Exact decimal string, e.g. "17.50" or "15.375". */
+  hourlyRate: string;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+/** Same bound as the database check (hr_staff_site_pay_rates_rate_range). */
+export const MAX_HOURLY_PAY_RATE = 10_000;
+
+/**
+ * Validates a typed hourly rate and returns its canonical exact decimal
+ * string (up to 4 decimal places, trailing zeros after the cents trimmed:
+ * "$17.5" -> "17.50", "15.3750" -> "15.375"). Throws a plain-language
+ * error for anything that is not a positive amount. Pure string handling:
+ * the amount never passes through a float, so nothing is rounded.
+ */
+export function normalizePayRate(input: string): string {
+  const raw = input.trim().replace(/^\$\s*/, "").replace(/,/g, "");
+  const match = /^(\d{1,8})(?:\.(\d{0,4}))?$/.exec(raw);
+  if (!match) {
+    throw new Error("Enter the hourly rate as an amount, like 17.50 (up to 4 decimal places).");
+  }
+  const whole = match[1].replace(/^0+(?=\d)/, "");
+  const fraction = (match[2] ?? "").replace(/0+$/, "").padEnd(2, "0");
+  const canonical = `${whole}.${fraction}`;
+  if (/^0\.0+$/.test(canonical)) throw new Error("The hourly rate must be more than $0.");
+  if (Number(whole) >= MAX_HOURLY_PAY_RATE) {
+    throw new Error(`The hourly rate must be less than $${MAX_HOURLY_PAY_RATE.toLocaleString("en-US")}.`);
+  }
+  return canonical;
+}
+
+/**
+ * Display/CSV form of a stored rate: at least two decimals, and every
+ * stored digit kept — money never truncates ("15.3750" -> "15.375",
+ * "17.5" -> "17.50"). Input that is not a decimal string is returned as-is
+ * rather than reformatted through a float.
+ */
+export function formatPayRate(rate: string): string {
+  const match = /^(-?\d+)(?:\.(\d*))?$/.exec(rate.trim());
+  if (!match) return rate.trim();
+  const fraction = (match[2] ?? "").replace(/0+$/, "").padEnd(2, "0");
+  return `${match[1]}.${fraction}`;
+}
+
+/** The rate on file for a staff member at a site, or null. */
+export function payRateFor(
+  rates: readonly Pick<HrStaffSitePayRate, "staffId" | "siteId" | "hourlyRate">[],
+  staffId: string,
+  siteId: string | null | undefined,
+): string | null {
+  if (!siteId) return null;
+  return rates.find((r) => r.staffId === staffId && r.siteId === siteId)?.hourlyRate ?? null;
 }
 
 const PAYROLL_CSV_HEADERS = [
@@ -1198,6 +1292,11 @@ const PAYROLL_CSV_HEADERS = [
   "vacation_hours",
   "bereavement_hours",
   "total_hours",
+  // D53: appended (not inserted) so positional import templates built on
+  // the original twelve columns keep working.
+  "site_id",
+  "site_name",
+  "pay_rate",
 ] as const;
 
 /**
@@ -1235,9 +1334,19 @@ function formatHours(hours: number): string {
  *  - pto / sick / vacation / bereavement_hours: map to the vendor's leave
  *    earnings codes; source is approved time-off requests (paidLeaveHours in
  *    payPeriod.ts), not punches.
- *  - total_hours: informational checksum (the sum of every hour bucket);
- *    vendors recompute from the buckets, but the column lets payroll spot a
- *    bad row before importing.
+ *  - total_hours: informational checksum (the sum of every hour bucket on
+ *    the row); vendors recompute from the buckets, but the column lets
+ *    payroll spot a bad row before importing.
+ *  - site_id / site_name / pay_rate (D53): one row per employee per SITE
+ *    worked in the period (payrollRowsForStaff, payrollSites.ts), carrying
+ *    the employee's hourly rate at that site — the vendors' "rate override"
+ *    / per-line rate on an hours import, so a multi-site week blends from
+ *    correct inputs. Overtime is attributed to the site where the hours
+ *    past the threshold were worked (chronological). Leave hours ride the
+ *    row with no site and no rate (paid at the employee's default rate).
+ *    A missing rate is an EMPTY cell, never 0. Complyrer computes no gross
+ *    and no premium: the processor does (including the FLSA weighted
+ *    regular rate for overtime across two rates).
  * Verify the column mapping against the vendor's import template on first
  * use — earnings-code names differ per tenant.
  */
@@ -1258,6 +1367,9 @@ export function buildPayrollCsvExport(rows: PayrollRow[]): string {
         formatHours(row.vacationHours),
         formatHours(row.bereavementHours),
         formatHours(row.totalHours),
+        csvEscapeCell(row.siteId ?? ""),
+        csvEscapeCell(row.siteName ?? ""),
+        row.payRate ? csvEscapeCell(formatPayRate(row.payRate)) : "",
       ].join(","),
     );
   }
