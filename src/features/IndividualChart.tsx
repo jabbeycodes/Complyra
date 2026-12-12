@@ -484,22 +484,20 @@ export default function IndividualChart({
     appointment: (typeof chartStack.appointments)[number],
     mode: "download" | "print",
   ) {
-    if (!workspace) return;
-    setError("");
-    try {
-      await generateConsultationPacket({
-        recordGenerated: (id) => api.recordConsultationPacketGenerated(id),
-        session: chartSession,
-        workspace,
-        person: chartPerson,
-        profile,
-        appointment,
-        medications: chartStack.medications,
-        mode,
-      });
-    } catch (err) {
-      setError((err as Error).message);
-    }
+    // Errors propagate: the Generate button reports them beside itself
+    // (X10 — this used to return silently, or set the chart-top banner
+    // far out of view of the Health card).
+    if (!workspace) throw new Error("The chart is still loading.");
+    await generateConsultationPacket({
+      recordGenerated: (id) => api.recordConsultationPacketGenerated(id),
+      session: chartSession,
+      workspace,
+      person: chartPerson,
+      profile,
+      appointment,
+      medications: chartStack.medications,
+      mode,
+    });
   }
 
   return (

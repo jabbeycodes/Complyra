@@ -3,6 +3,7 @@ import { CalendarDays, Download, FilePenLine, Pencil, Printer, Trash2, Upload } 
 import ConsultationFormPanel from "./ConsultationFormPanel";
 import type { ConsultationForm } from "../../data/consultationForms";
 import { confirmDialog } from "../../components/ConfirmDialog";
+import { showToast } from "../../components/AppToast";
 import {
   appointmentStatus,
   appointmentStatusLabel,
@@ -90,6 +91,28 @@ export function AppointmentActions({
   const completed = Boolean(appointment.completedAt);
   const [completing, setCompleting] = useState(false);
   const [filling, setFilling] = useState(false);
+  const [generating, setGenerating] = useState<"download" | "print" | null>(null);
+
+  // X10: generating used to give no sign of life — success was silent and
+  // a failure landed in a banner at the top of the page, out of view. Say
+  // what happened right here, through the app's shared toast.
+  async function generate(mode: "download" | "print") {
+    if (generating) return;
+    setGenerating(mode);
+    try {
+      await onGenerate(appointment, mode);
+      showToast(
+        mode === "print"
+          ? "Consultation packet generated and sent to print."
+          : "Consultation packet generated. Check your downloads.",
+      );
+    } catch (err) {
+      const message = err instanceof Error && err.message ? err.message : "Please try again.";
+      showToast(`Could not generate the consultation packet. ${message}`, { variant: "error" });
+    } finally {
+      setGenerating(null);
+    }
+  }
 
   return (
     <>
@@ -119,16 +142,21 @@ export function AppointmentActions({
               <button
                 className="button"
                 type="button"
-                onClick={() => onGenerate(appointment, "download")}
+                disabled={generating !== null}
+                aria-busy={generating === "download"}
+                onClick={() => void generate("download")}
               >
-                <Download size={16} /> Generate consultation packet
+                <Download size={16} />{" "}
+                {generating === "download" ? "Generating packet…" : "Generate consultation packet"}
               </button>
               <button
                 className="button"
                 type="button"
-                onClick={() => onGenerate(appointment, "print")}
+                disabled={generating !== null}
+                aria-busy={generating === "print"}
+                onClick={() => void generate("print")}
               >
-                <Printer size={16} /> Print packet
+                <Printer size={16} /> {generating === "print" ? "Generating packet…" : "Print packet"}
               </button>
             </>
           )}

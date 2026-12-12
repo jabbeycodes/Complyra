@@ -25,7 +25,12 @@ export function downloadBlob(name: string, blob: Blob) {
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
+  // Attach before clicking: some browsers ignore a click on a detached
+  // link, and the download silently never starts (X10).
+  link.style.display = "none";
+  document.body.appendChild(link);
   link.click();
+  link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
