@@ -68,6 +68,12 @@ create index if not exists hr_staff_site_pay_rates_site_idx
 alter table public.hr_staff_site_pay_rates enable row level security;
 alter table public.hr_staff_site_pay_rates force row level security;
 
+-- Family-viewer accounts are refused on every RLS table: the restrictive
+-- viewer_account_guard (20261206220000_family_viewer_access; new tables call
+-- it in their own migration). pgTAP family_viewer_access.sql asserts it on
+-- every table. Idempotent.
+select private.apply_viewer_guard('public.hr_staff_site_pay_rates');
+
 revoke all on public.hr_staff_site_pay_rates from anon;
 grant select, insert, update, delete on public.hr_staff_site_pay_rates to authenticated;
 
