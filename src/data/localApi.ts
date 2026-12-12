@@ -635,6 +635,7 @@ import {
 } from "./behavior";
 import {
   canCorrectHealthTrackEntry,
+  canEditHealthTrackEntry,
   canRecordHealthEntry,
   canViewHealthTrack,
   healthAlertTargets,
@@ -1617,6 +1618,15 @@ export interface ComplyraApi {
     draft: HealthTrackEntryDraft,
   ): Promise<HealthTrackEntry>;
   deleteHealthTrackEntry(id: string): Promise<void>;
+  /**
+   * Edit an entry in place (the author, or a manager/nurse for an
+   * Individual in their home scope). The tracker kind cannot change; the
+   * replaced version is kept in the entry's history as an edit.
+   */
+  updateHealthTrackEntry(
+    id: string,
+    draft: HealthTrackEntryDraft,
+  ): Promise<HealthTrackEntry>;
   /** Correct an entry with a stated reason; the replaced version is kept. */
   correctHealthTrackEntry(
     id: string,
@@ -13855,6 +13865,71 @@ export class LocalApi implements ComplyraApi {
       (row) => row.id !== id,
     );
     await persistMeta(this.store);
+  }
+
+  async updateHealthTrackEntry(
+    id: string,
+    draft: HealthTrackEntryDraft,
+  ): Promise<HealthTrackEntry> {
+    const session = assertSession(this.store);
+    assertCan(session, "health.record");
+    const entry = this.healthTrackEntriesOf().find(
+      (row) => row.id === id && row.agencyId === session.agencyId,
+    );
+    if (!entry) throw new Error("Health record not found.");
+    // Same home scope as recording; a cross-home change is a correction.
+    accessibleIndividual(this.store, session, entry.individualId);
+    if (!canEditHealthTrackEntry(session.roleKey, session.userId, entry)) {
+      throw new Error("You can only edit health records you recorded.");
+    }
+    if (draft.kind !== entry.kind) {
+      throw new Error("An entry cannot be moved to another tracker.");
+    }
+    const errors = validateHealthTrackDraft(draft);
+    if (errors.length > 0) throw new Error(errors[0]);
+    const edited = {
+      occurredOn: draft.occurredOn,
+      title: healthTrackTitle(entry.kind, draft.details ?? {}),
+      details: draft.details ?? {},
+      flaggedAbnormal: draft.flaggedAbnormal === true,
+      note: (draft.note ?? "").trim(),
+    };
+    if (
+      edited.occurredOn === entry.occurredOn &&
+      edited.title === entry.title &&
+      JSON.stringify(edited.details) === JSON.stringify(entry.details) &&
+      edited.flaggedAbnormal === entry.flaggedAbnormal &&
+      edited.note === entry.note
+    ) {
+      throw new Error("The edit does not change the record.");
+    }
+    // Audit trail (the hosted keep-history trigger's local twin): the
+    // replaced version is preserved, stamped with who changed it and when.
+    this.healthTrackEntryHistoryOf().unshift({
+      id: crypto.randomUUID(),
+      entryId: entry.id,
+      agencyId: entry.agencyId,
+      individualId: entry.individualId,
+      kind: entry.kind,
+      occurredOn: entry.occurredOn,
+      title: entry.title,
+      details: entry.details,
+      flaggedAbnormal: entry.flaggedAbnormal,
+      note: entry.note,
+      recordedByUserId: entry.recordedByUserId,
+      entryCreatedAt: entry.createdAt,
+      replacedByUserId: session.userId,
+      replacedAt: new Date().toISOString(),
+      isCorrection: false,
+      correctionRationale: null,
+    });
+    Object.assign(entry, edited);
+    if (healthEntryNeedsAlert(entry)) this.queueHealthAlert(session, entry);
+    if (entry.kind === "intake") {
+      this.queueLowFluidAlerts(session, entry.individualId);
+    }
+    await persistMeta(this.store);
+    return entry;
   }
 
   async correctHealthTrackEntry(

@@ -10,6 +10,7 @@ import {
   HEALTH_TRACK_KINDS,
   HEALTH_TRACK_KIND_LABELS,
   canCorrectHealthTrackEntry,
+  canEditHealthTrackEntry,
   canViewHealthTrack,
   dailyIntakeTotals,
   glucoseOutOfRange,
@@ -19,14 +20,23 @@ import {
   type HealthTrackEntry,
   type HealthTrackKind,
 } from "../../data/healthTrack";
-import { HEALTH_DATE_LABELS, HEALTH_KIND_FIELDS } from "./kindFields";
+import {
+  HEALTH_DATE_LABELS,
+  HEALTH_KIND_FIELDS,
+  healthTrackDetailLines,
+  shownHealthDetails,
+} from "./kindFields";
 
 /**
  * Health trackers on the Individual chart: immunizations, lab results,
  * infection tracking, sleep, intake (meals & fluids with daily totals),
- * elimination, vitals, seizures, menses, skin monitoring, blood glucose,
- * and respiratory treatments — quick-add forms and dated lists beside
- * the Health card's appointments. Overdue immunizations, out-of-range
+ * elimination, vitals, weight, seizures, menses, skin monitoring, blood
+ * glucose, and respiratory treatments — quick-add forms and dated lists
+ * beside the Health card's appointments. Each history row shows every
+ * value that was entered, not only its one-line title. The author (or a
+ * manager/nurse) can Edit an entry in place — the replaced version is
+ * kept in its history — and oversight roles can still Record a
+ * correction with a stated reason. Overdue immunizations, out-of-range
  * readings, and flagged results are labeled in text (never color alone);
  * significant entries alert the responsible managers when recorded.
  * Auditors read-only.
@@ -52,6 +62,9 @@ export default function HealthTrackSection({
   const [note, setNote] = useState("");
 
   const [correcting, setCorrecting] = useState<HealthTrackEntry | null>(null);
+  // "edit": in-place edit (author or manager/nurse, home scope, history
+  // kept). "correct": the correction path with a mandatory reason.
+  const [reviseMode, setReviseMode] = useState<"edit" | "correct">("correct");
   const [corrOccurredOn, setCorrOccurredOn] = useState(today);
   const [corrDetails, setCorrDetails] = useState<Record<string, string>>({});
   const [corrFlaggedAbnormal, setCorrFlaggedAbnormal] = useState(false);
@@ -62,7 +75,11 @@ export default function HealthTrackSection({
   const canRecord = session?.permissions["health.record"] === true;
   const canCorrect = canRecord && canCorrectHealthTrackEntry(session?.roleKey);
 
-  const startCorrection = (entry: HealthTrackEntry) => {
+  const startCorrection = (
+    entry: HealthTrackEntry,
+    mode: "edit" | "correct" = "correct",
+  ) => {
+    setReviseMode(mode);
     setCorrecting(entry);
     setCorrOccurredOn(entry.occurredOn);
     setCorrDetails({ ...entry.details });
@@ -95,8 +112,8 @@ export default function HealthTrackSection({
       .map(
         (e) =>
           `<tr><td>${esc(e.occurredOn)}</td><td>${esc(e.title)}</td><td>${esc(
-            Object.entries(e.details)
-              .map(([k, v]) => `${k}: ${v}`)
+            healthTrackDetailLines(e.kind, e.details)
+              .map((line) => `${line.label}: ${line.value}`)
               .join("; "),
           )}</td><td>${e.flaggedAbnormal ? "Flagged abnormal" : ""}</td><td>${esc(e.note)}</td></tr>`,
       )
@@ -162,7 +179,7 @@ export default function HealthTrackSection({
               .addHealthTrackEntry(individualId, {
                 kind,
                 occurredOn,
-                details,
+                details: shownHealthDetails(kind, details),
                 flaggedAbnormal,
                 note,
               })
@@ -275,34 +292,23 @@ export default function HealthTrackSection({
             const overdue = isImmunizationOverdue(entry, entries);
             const positive =
               entry.kind === "infection" && entry.details.confirmedPositive === "yes";
+            // Every entered value, labeled — the title alone leaves fields out.
+            const detailLines = healthTrackDetailLines(
+              entry.kind,
+              entry.details,
+              formatDate,
+            );
             return (
-              <li key={entry.id} className="record-row">
+              <li key={entry.id} className="record-row" data-entry-id={entry.id}>
                 <div>
                   <strong>{entry.title}</strong>
                   <span className="muted"> · {formatDate(entry.occurredOn)}</span>
-                  {entry.kind === "immunization" && entry.details.nextDueOn && (
-                    <span className="muted">
-                      {" "}
-                      · next due {formatDate(entry.details.nextDueOn)}
-                    </span>
-                  )}
-                  {entry.kind === "infection" && entry.details.resolvedOn && (
-                    <span className="muted">
-                      {" "}
-                      · resolved {formatDate(entry.details.resolvedOn)}
-                    </span>
-                  )}
-                  {entry.kind === "menses" && entry.details.endOn && (
-                    <span className="muted">
-                      {" "}
-                      · ended {formatDate(entry.details.endOn)}
-                    </span>
-                  )}
-                  {entry.kind === "skin" && entry.details.followUpOn && (
-                    <span className="muted">
-                      {" "}
-                      · follow-up {formatDate(entry.details.followUpOn)}
-                    </span>
+                  {detailLines.length > 0 && (
+                    <p className="muted health-track-details">
+                      {detailLines
+                        .map((line) => `${line.label}: ${line.value}`)
+                        .join(" · ")}
+                    </p>
                   )}
                   {entry.kind === "vitals" &&
                     vitalsConcerns(entry.details).length > 0 && (
@@ -358,6 +364,17 @@ export default function HealthTrackSection({
                     Remove
                   </button>
                 )}
+                {canRecord &&
+                  canEditHealthTrackEntry(session?.roleKey, session?.userId, entry) && (
+                    <button
+                      type="button"
+                      className="button ghost"
+                      disabled={busy}
+                      onClick={() => startCorrection(entry, "edit")}
+                    >
+                      Edit
+                    </button>
+                  )}
                 {canCorrect && (
                   <button
                     type="button"
@@ -377,22 +394,22 @@ export default function HealthTrackSection({
       {correcting && (
         <form
           className="health-track-form"
+          aria-label={reviseMode === "edit" ? "Edit record" : "Record a correction"}
           onSubmit={(e) => {
             e.preventDefault();
             setBusy(true);
             setError("");
-            api
-              .correctHealthTrackEntry(
-                correcting.id,
-                {
-                  kind: correcting.kind,
-                  occurredOn: corrOccurredOn,
-                  details: corrDetails,
-                  flaggedAbnormal: corrFlaggedAbnormal,
-                  note: corrNote,
-                },
-                rationale,
-              )
+            const revised = {
+              kind: correcting.kind,
+              occurredOn: corrOccurredOn,
+              details: shownHealthDetails(correcting.kind, corrDetails),
+              flaggedAbnormal: corrFlaggedAbnormal,
+              note: corrNote,
+            };
+            (reviseMode === "edit"
+              ? api.updateHealthTrackEntry(correcting.id, revised)
+              : api.correctHealthTrackEntry(correcting.id, revised, rationale)
+            )
               .then(() => {
                 setCorrecting(null);
                 return load();
@@ -403,13 +420,26 @@ export default function HealthTrackSection({
               .finally(() => setBusy(false));
           }}
         >
-          <h4>Record a correction</h4>
-          <p className="muted">
-            Correcting “{correcting.title}” from{" "}
-            {formatDate(correcting.occurredOn)}. The original version and your
-            reason stay on the record — a correction never erases what was
-            first written.
-          </p>
+          {reviseMode === "edit" ? (
+            <>
+              <h4>Edit record</h4>
+              <p className="muted">
+                Editing “{correcting.title}” from{" "}
+                {formatDate(correcting.occurredOn)}. The version you replace
+                stays in the record’s history with who changed it and when.
+              </p>
+            </>
+          ) : (
+            <>
+              <h4>Record a correction</h4>
+              <p className="muted">
+                Correcting “{correcting.title}” from{" "}
+                {formatDate(correcting.occurredOn)}. The original version and your
+                reason stay on the record — a correction never erases what was
+                first written.
+              </p>
+            </>
+          )}
           <div className="form-grid">
             <label>
               {HEALTH_DATE_LABELS[correcting.kind]}
@@ -420,7 +450,9 @@ export default function HealthTrackSection({
                 required
               />
             </label>
-            {HEALTH_KIND_FIELDS[correcting.kind].map((field) =>
+            {HEALTH_KIND_FIELDS[correcting.kind]
+              .filter((field) => !field.when || field.when(corrDetails))
+              .map((field) =>
               field.type === "select" ? (
                 <label key={field.key}>
                   {field.label}
@@ -442,7 +474,13 @@ export default function HealthTrackSection({
                 <label key={field.key}>
                   {field.label}
                   <input
-                    type={field.type === "date" ? "date" : "text"}
+                    type={
+                      field.type === "date"
+                        ? "date"
+                        : field.type === "time"
+                          ? "time"
+                          : "text"
+                    }
                     value={corrDetails[field.key] ?? ""}
                     onChange={(e) =>
                       setCorrDetails({ ...corrDetails, [field.key]: e.target.value })
@@ -456,28 +494,30 @@ export default function HealthTrackSection({
             Note
             <input value={corrNote} onChange={(e) => setCorrNote(e.target.value)} />
           </label>
-          {correcting.kind === "lab" && (
+          {(correcting.kind === "lab" || correcting.kind === "respiratory") && (
             <label className="checkbox-row">
               <input
                 type="checkbox"
                 checked={corrFlaggedAbnormal}
                 onChange={(e) => setCorrFlaggedAbnormal(e.target.checked)}
               />
-              Flag this result abnormal (alerts the home's managers)
+              Flag this record as concerning (alerts the home's managers)
             </label>
           )}
-          <label>
-            Reason for the correction
-            <textarea
-              value={rationale}
-              onChange={(e) => setRationale(e.target.value)}
-              rows={2}
-              required
-            />
-          </label>
+          {reviseMode === "correct" && (
+            <label>
+              Reason for the correction
+              <textarea
+                value={rationale}
+                onChange={(e) => setRationale(e.target.value)}
+                rows={2}
+                required
+              />
+            </label>
+          )}
           <div className="form-actions">
             <button type="submit" className="button primary" disabled={busy}>
-              Save correction
+              {reviseMode === "edit" ? "Save changes" : "Save correction"}
             </button>
             <button
               type="button"

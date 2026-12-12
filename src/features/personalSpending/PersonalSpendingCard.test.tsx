@@ -286,4 +286,150 @@ describe("PersonalSpendingCard close sign-off", () => {
       });
     }
   });
+
+  describe("Edit an entry (X8)", () => {
+    const signedIn = (api: LocalApi, username: string) =>
+      api.signIn({
+        agencyCode: DEMO_AGENCY_CODE,
+        username,
+        password: DEMO_PASSWORD,
+      });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 25));
+
+    async function setValue(input: HTMLInputElement, value: string) {
+      const setter = Object.getOwnPropertyDescriptor(
+        dom.window.HTMLInputElement.prototype,
+        "value",
+      )?.set;
+      await React.act(async () => {
+        setter?.call(input, value);
+        input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+        await settle();
+      });
+    }
+
+    async function clickEl(el: Element) {
+      await React.act(async () => {
+        el.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+        await settle();
+      });
+    }
+
+    async function renderAsDsp(closeFirst: boolean) {
+      const api = new LocalApi(
+        new MemoryStore(structuredClone(createEvergreenSeed())),
+      );
+      const admin = await signedIn(api, DEMO_ADMIN_USERNAME);
+      const adminView = await api.loadWorkspace(admin);
+      const ellis = adminView.individuals.find((i) => i.name === "Ellis Hart")!;
+      await api.signOut();
+      await signedIn(api, DEMO_DSP_USERNAME);
+      const own = await api.createPersonalSpendingEntry({
+        individualId: ellis.id,
+        entryDate: centralTodayIso(),
+        kind: "deposit",
+        location: "Family",
+        amountCents: 1000,
+      });
+      await api.signOut();
+      if (closeFirst) {
+        await signedIn(api, DEMO_ADMIN_USERNAME);
+        await api.closePersonalSpendingMonth({
+          individualId: ellis.id,
+          month: centralTodayIso().slice(0, 7),
+          signatureText: "Admin signature",
+          individualSignoff: "individual_signed",
+        });
+        await api.signOut();
+      }
+      const session = await signedIn(api, DEMO_DSP_USERNAME);
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      await React.act(async () => {
+        root.render(
+          React.createElement(Section, {
+            api,
+            session,
+            individualId: ellis.id,
+            individualName: "Individual A",
+            dmhId: "",
+            dateOfBirth: "",
+            siteName: "A home",
+            staffOptions: [],
+          }),
+        );
+        await settle();
+      });
+      const editButtons = () =>
+        [...container.querySelectorAll("button")].filter(
+          (button) => button.textContent === "Edit",
+        );
+      const cleanup = async () => {
+        await React.act(async () => root.unmount());
+        container.remove();
+      };
+      return { api, ellis, own, container, editButtons, cleanup };
+    }
+
+    it("a DSP edits their own entry; the original stays on the record as voided", async () => {
+      const view = await renderAsDsp(false);
+      const ownRow = view.container.querySelector(
+        `tr[data-entry-id="${view.own.id}"]`,
+      )!;
+      const ownEdit = [...ownRow.querySelectorAll("button")].find(
+        (button) => button.textContent === "Edit",
+      );
+      assert.ok(ownEdit, "Edit is offered on the DSP's own entry");
+      await clickEl(ownEdit!);
+      const section = view.container.querySelector(
+        'section[aria-label="Edit entry"]',
+      )!;
+      assert.ok(section, "the edit form opens");
+      const field = (label: string) =>
+        [...section.querySelectorAll("label")]
+          .find((l) => l.querySelector("span")?.textContent === label)
+          ?.querySelector("input") as HTMLInputElement;
+      assert.equal(field("Amount").value, "10.00", "pre-filled with the entry");
+
+      // Saving with no change, or with no reason, is refused.
+      const save = () =>
+        [...section.querySelectorAll("button")].find(
+          (b) => b.textContent === "Save changes",
+        )!;
+      await setValue(field("Reason for the change"), "Typo in the amount.");
+      await clickEl(save());
+      assert.match(view.container.textContent ?? "", /does not change the entry/);
+
+      await setValue(field("Amount"), "12.50");
+      await setValue(field("Reason for the change"), "");
+      await clickEl(save());
+      assert.equal(
+        (await view.api.listPersonalSpendingEntries(view.ellis.id)).find(
+          (e) => e.id === view.own.id,
+        )?.voided,
+        false,
+        "nothing is changed without a reason",
+      );
+
+      await setValue(field("Reason for the change"), "Typo in the amount.");
+      await clickEl(save());
+      const after = await view.api.listPersonalSpendingEntries(view.ellis.id);
+      const original = after.find((e) => e.id === view.own.id)!;
+      assert.equal(original.voided, true, "the original is voided, never erased");
+      assert.equal(original.voidReason, "Typo in the amount.");
+      const replacement = after.find((e) => e.replacesEntryId === view.own.id);
+      assert.ok(replacement, "a linked corrected entry replaces it");
+      assert.equal(replacement!.amountCents, 1250);
+      assert.equal(replacement!.location, "Family");
+      assert.match(view.container.textContent ?? "", /Entry updated/);
+      await view.cleanup();
+    });
+
+    it("a DSP gets no Edit on a signed month, their own entry included", async () => {
+      const view = await renderAsDsp(true);
+      assert.equal(view.editButtons().length, 0);
+      await view.cleanup();
+    });
+  });
 });
