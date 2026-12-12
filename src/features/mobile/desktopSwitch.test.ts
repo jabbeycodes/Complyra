@@ -7,7 +7,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { desktopTargetFor, opensPageFromPhone } from "./desktopSwitch";
+import { desktopTargetFor, opensPageFromPhone, restoredShellView } from "./desktopSwitch";
 
 const allPages = () => true;
 const noPages = () => false;
@@ -87,4 +87,24 @@ test("a link to a page opens that page from the phone, not the home picker", () 
   // A page this person cannot open, or no route at all, stays put.
   assert.equal(opens("Settings"), false);
   assert.equal(opens(null), false);
+});
+
+// T171 shell leg (partner retest, 2026-12-11): a reload on the shell's
+// My Hub came back to Home; the screen is in the reloaded entry's state.
+test("a reload comes back to the shell screen kept in history state (T171)", () => {
+  assert.equal(restoredShellView({ mobileView: "hub" }), "hub");
+  assert.equal(restoredShellView({ mobileView: "home" }), "home");
+  assert.equal(restoredShellView({ mobileView: "tasks" }), "tasks");
+  // No state (a link, a desktop page's entry): the caller's Home.
+  assert.equal(restoredShellView(null), null);
+  assert.equal(restoredShellView(undefined), null);
+  assert.equal(restoredShellView({}), null);
+  // Screens that need a person picked in memory fall back to Home.
+  assert.equal(restoredShellView({ mobileView: "careplans" }), null);
+  assert.equal(restoredShellView({ mobileView: "spending" }), null);
+  assert.equal(restoredShellView({ mobileView: "yourshift" }), null);
+  // Junk is ignored.
+  assert.equal(restoredShellView({ mobileView: "nowhere" }), null);
+  assert.equal(restoredShellView({ mobileView: 3 }), null);
+  assert.equal(restoredShellView("hub"), null);
 });

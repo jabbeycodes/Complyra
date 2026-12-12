@@ -138,3 +138,93 @@ realClockTest.describe("phone width, stale desktop address", () => {
     await expect(page.locator(".topbar")).toHaveCount(0);
   });
 });
+
+/**
+ * T171 state legs (partner retest, 2026-12-11). #453 made the PAGE survive
+ * a reload; two pieces of state on it still did not:
+ *  - the Employee Hub's selected tab reset to My Schedule (an HR seat on
+ *    Team Schedule reloaded onto her own "No shifts this week");
+ *  - in the phone shell, a reload on My Hub came back to the shell's Home.
+ * The tab now rides in the address (#/hub/<tab>); the shell's screen comes
+ * back from the reloaded history entry, where the shell already keeps it.
+ */
+const teamScheduleTab = (page: Page) => page.getByRole("tab", { name: "Team Schedule" });
+
+test("desktop: the hub's selected tab survives a reload and opens from a direct link (HR)", async ({ page, context }) => {
+  await signIn(page, "tanya.brooks", "desktop");
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 30_000 });
+  await page.evaluate(() => { window.location.hash = "#/hub"; });
+  await expect(hub(page)).toBeVisible({ timeout: 30_000 });
+  await teamScheduleTab(page).click();
+  await expect(teamScheduleTab(page)).toHaveAttribute("aria-selected", "true");
+  await expect(page).toHaveURL(/#\/hub\/team-schedule$/);
+
+  // Before the fix this reload came back on My Schedule.
+  await page.reload();
+  await expect(hub(page)).toBeVisible({ timeout: 30_000 });
+  await expect(teamScheduleTab(page)).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
+  await expect(page).toHaveURL(/#\/hub\/team-schedule$/);
+
+  // Back to the default tab: the plain address again.
+  await page.getByRole("tab", { name: "My Schedule" }).click();
+  await expect(page).toHaveURL(/#\/hub$/);
+
+  // A deep link straight to the tab (a second tab of the same browser).
+  const direct = await context.newPage();
+  await direct.goto("/#/hub/team-schedule");
+  await expect(hub(direct)).toBeVisible({ timeout: 30_000 });
+  await expect(teamScheduleTab(direct)).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
+});
+
+test("desktop: a hub tab the viewer cannot open falls back to the default tab (DSP)", async ({ page }) => {
+  await signIn(page, "alex.morgan", "desktop");
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 30_000 });
+  await page.evaluate(() => { window.location.hash = "#/hub/payroll"; });
+  await expect(hub(page)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: "My Schedule" })).toBeVisible();
+  await expect(page).toHaveURL(/#\/hub$/);
+});
+
+realClockTest.describe("phone width, state legs", () => {
+  realClockTest.use({ viewport: { width: 390, height: 844 } });
+
+  realClockTest("the hub's tab survives a reload of the hub opened over the shell", async ({ page }) => {
+    await signIn(page, "tanya.brooks", "auto");
+    await expect(page.locator("main, .topbar").first()).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(1500);
+    await page.evaluate(() => { window.location.hash = "#/hub"; });
+    await expect(hub(page)).toBeVisible({ timeout: 30_000 });
+    await teamScheduleTab(page).click();
+    await expect(page).toHaveURL(/#\/hub\/team-schedule$/);
+
+    await page.reload();
+    await expect(hub(page)).toBeVisible({ timeout: 30_000 });
+    await expect(teamScheduleTab(page)).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
+    await expect(page.locator(".mobile-return-bar")).toBeVisible();
+  });
+
+  realClockTest("a reload on the shell's My Hub comes back to My Hub; a reload on Home stays Home", async ({ page }) => {
+    await signIn(page, "alex.morgan", "auto");
+    await expect(page.locator(".msh-brand")).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("button", { name: /My Hub/ }).first().click();
+    const shellTitle = page.locator(".msh-subheader strong");
+    await expect(shellTitle).toHaveText("My Hub");
+    const hubUrl = page.url();
+
+    // Before the fix this reload came back to the shell's Home.
+    await page.reload();
+    await expect(page.locator(".msh-brand")).toBeVisible({ timeout: 30_000 });
+    await expect(shellTitle).toHaveText("My Hub", { timeout: 30_000 });
+    await expect(page.locator(".topbar")).toHaveCount(0);
+    expect(page.url()).toBe(hubUrl);
+
+    // Home, then a reload, stays Home.
+    await page.getByRole("button", { name: "‹ Home" }).click();
+    await expect(page.locator(".msh-subheader")).toHaveCount(0);
+    await page.reload();
+    await expect(page.locator(".msh-brand")).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(2000);
+    await expect(page.locator(".msh-subheader")).toHaveCount(0);
+    await expect(page.locator(".topbar")).toHaveCount(0);
+  });
+});
