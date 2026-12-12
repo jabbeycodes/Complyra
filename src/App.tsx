@@ -64,7 +64,7 @@ import Dashboard from "./Dashboard";
 import MobileShell, { type ShellView } from "./features/mobile/MobileShell";
 import PlatformBottomNav from "./features/mobile/PlatformBottomNav";
 import type { BottomNavId } from "./features/mobile/bottomNav";
-import { desktopTargetFor, opensPageFromPhone } from "./features/mobile/desktopSwitch";
+import { desktopTargetFor, opensPageFromPhone, restoredShellView } from "./features/mobile/desktopSwitch";
 import "./features/mobile/mobile.css";
 import GlobalSearch from "./components/GlobalSearch";
 import NotificationBell from "./features/notifications/NotificationBell";
@@ -345,7 +345,11 @@ function WorkspaceApp() {
   const [messageFocus, setMessageFocus] = useState<string | null>(null);
   // PERSONAL-COMPLIANCE: deep-link into the Employee Hub's My Compliance
   // tab from the dashboards' personal compliance card/strip.
-  const [hubFocusTab, setHubFocusTab] = useState<string | null>(null);
+  // T171 tab leg: a reload or a link naming a hub tab (#/hub/payroll)
+  // opens on that tab; the hub writes its tab back into the address.
+  const [hubFocusTab, setHubFocusTab] = useState<string | null>(
+    () => parseRouteHash(window.location.hash)?.hubTab ?? null,
+  );
   // SETTINGS-DISCOVERY: a hub deep-link may also name a subview inside
   // the tab (the Binder Board's "templates" view, where the binder
   // template editor lives). Set only by the Settings discovery links,
@@ -455,7 +459,22 @@ function WorkspaceApp() {
   const [shellStart, setShellStart] = useState<{
     view: ShellView;
     sheet: boolean;
-  }>({ view: "home", sheet: false });
+  }>(() => ({
+    // T171 shell leg: a reload comes back to the shell screen it left
+    // (kept in the reloaded entry's history.state, see restoredShellView).
+    view: (restoredShellView(window.history.state) as ShellView | null) ?? "home",
+    sheet: false,
+  }));
+  // The restored screen is a one-time start: once the shell has rendered
+  // with it, later returns to the shell start from their own intent (the
+  // Home return, the bottom nav, the view switch) exactly as before.
+  const shellRestorePending = useRef(shellStart.view !== "home");
+  const shellRendered = mobileActive && !!session && !!workspace;
+  useEffect(() => {
+    if (!shellRendered || !shellRestorePending.current) return;
+    shellRestorePending.current = false;
+    setShellStart((current) => ({ ...current, view: "home" }));
+  }, [shellRendered]);
   const goShellDestination = (id: BottomNavId) => {
     // The Dashboard tab opens the Dashboard page itself (PR #430) — it is
     // a platform page, so the pill stays on the page layout.
@@ -722,6 +741,7 @@ function WorkspaceApp() {
       setChartSection(null);
       setDetailSiteId(null);
       setPage(route.page);
+      if (route.hubTab) setHubFocusTab(route.hubTab);
       // Old label bookmarks and notification paths settle on the page's slug.
       const canonical = routeHash(route);
       if (!route.anchor && window.location.hash !== canonical) {
@@ -1064,6 +1084,15 @@ function WorkspaceApp() {
   // and Forward buttons move between pages instead of leaving the app.
   function pushRoute(hash: string) {
     if (window.location.hash === hash) return;
+    // T171 tab leg: the hub keeps its tab in the address (#/hub/payroll).
+    // Opening the hub while it is open is not a new page; its tab (and a
+    // focus intent beside this call) settle the address in place.
+    if (
+      parseRouteHash(hash)?.page === "Employee Hub" &&
+      parseRouteHash(window.location.hash)?.page === "Employee Hub"
+    ) {
+      return;
+    }
     window.history.pushState(null, "", hash);
   }
   // PCSP-DOCUMENTS-MOUNT (2026-11-12): upload completion hands off to the
@@ -2760,6 +2789,17 @@ function WorkspaceApp() {
                   onFocusHandled={() => {
                     setHubFocusTab(null);
                     setHubFocusSubview(null);
+                  }}
+                  onTabChange={(tab) => {
+                    // T171 tab leg: the address names the open tab, so a
+                    // reload (desktop or over the phone shell) comes back
+                    // to it. Replaced, not pushed: switching tabs is not a
+                    // page change, so Back still leaves the hub as before.
+                    if (parseRouteHash(window.location.hash)?.page !== "Employee Hub") return;
+                    const next = routeHash({ page: "Employee Hub", hubTab: tab ?? undefined });
+                    if (window.location.hash !== next) {
+                      window.history.replaceState(window.history.state, "", next);
+                    }
                   }}
                 />
               )}

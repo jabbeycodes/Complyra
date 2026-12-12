@@ -265,6 +265,12 @@ interface EmployeeHubShellProps {
   assignmentSiteIds?: string[];
   /** Injected in tests; defaults to the hosted/local open-shift store. */
   openShiftStore?: OpenShiftStore;
+  /**
+   * T171 tab leg: told whenever the selected tab changes (including the
+   * first one), with null for the default tab, so the page can keep the
+   * tab in the address and a reload comes back to it.
+   */
+  onTabChange?: (tab: string | null) => void;
   /** Records a lateness point when a hub clock-in is past the saved minutes. */
   onLateClockIn?: (input: {
     staffId: string;
@@ -639,6 +645,7 @@ export function EmployeeHubShell({
   assignmentSiteIds,
   openShiftStore,
   onLateClockIn,
+  onTabChange,
 }: EmployeeHubShellProps) {
   const can = (key: PermissionKey) => hasPermission(session, key);
   const phoneClockCheck = useMemo(
@@ -712,6 +719,20 @@ export function EmployeeHubShell({
     [session],
   );
   const [tab, setTab] = useState(initialTab && tabs.some((t) => t.id === initialTab) ? initialTab : tabs[0]?.id ?? "schedule");
+  // T171 tab leg: a tab named while the hub is already open (Back/Forward
+  // or a typed #/hub/<tab>, a Settings link to a hub tab) switches to it.
+  useEffect(() => {
+    if (initialTab && initialTab !== tab && tabs.some((t) => t.id === initialTab)) setTab(initialTab);
+    // Only a new intent counts; the user's own tab changes stand.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialTab]);
+  // T171 tab leg: report the open tab (null = the default) so the page
+  // keeps it in the address.
+  const defaultTab = tabs[0]?.id;
+  useEffect(() => {
+    onTabChange?.(tab === defaultTab ? null : tab);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, defaultTab]);
   // Sections fade in only after someone taps a tab, never on first paint.
   const [tabTouched, setTabTouched] = useState(false);
   /** The board's "Open binder" jump: which staff member's binder to open. */
@@ -5750,6 +5771,7 @@ export default function EmployeeHubPage({
   focusTab,
   focusSubview,
   onFocusHandled,
+  onTabChange,
 }: {
   /** Deep-link: open the Hub with this tab selected (e.g. "compliance"
    * from the dashboards' "View my compliance"). Consumed on mount — the
@@ -5759,6 +5781,8 @@ export default function EmployeeHubPage({
    * for the Binder Board's template editor). Consumed with focusTab. */
   focusSubview?: string | null;
   onFocusHandled?: () => void;
+  /** T171 tab leg: the open tab (null = the default), for the address. */
+  onTabChange?: (tab: string | null) => void;
 } = {}) {
   const { api, session, workspace } = useData();
   // T168: the store is keyed on what it is built from (viewer + swap
@@ -5809,9 +5833,13 @@ export default function EmployeeHubPage({
   }, [session, workspace]);
 
   useEffect(() => {
-    if (focusTab) onFocusHandled?.();
-    // Mount-only: the focus intent is consumed once, on arrival.
-  }, []);
+    // The focus intent is consumed once the hub itself has rendered with
+    // it (the shell reads it as its first tab, or switches to it when it
+    // arrives while the hub is open). Waiting for the store keeps a
+    // reload's tab from being dropped before the hub can mount.
+    if (focusTab && session && store) onFocusHandled?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusTab, session, store]);
   const staffList: HubStaffEntry[] = useMemo(
     () =>
       // Wave 6 item 4: ONE staff-directory rule (staffVisibleTo) — a
@@ -5857,6 +5885,7 @@ export default function EmployeeHubPage({
       initialTab={focusTab ?? undefined}
       focusSubview={focusSubview ?? undefined}
       onLateClockIn={(input) => api.noteLateClockIn(input)}
+      onTabChange={onTabChange}
     />
   );
 }

@@ -66,3 +66,45 @@ export function opensPageFromPhone(input: {
   if (routePage === "Individual chart" || routePage === "Site detail") return true;
   return canPage(routePage);
 }
+
+/**
+ * T171 shell leg (partner retest, 2026-12-11): the shell screen a reload
+ * should come back to, read from the reloaded history entry.
+ *
+ * Every shell screen is already a history entry (same address, the screen
+ * in history.state.mobileView, NAV-AUDIT 2026-12-01), and the browser keeps
+ * an entry's state across a reload. The shell only ever read its start
+ * screen from App's intent, so a reload on My Hub came back to Home. The
+ * screen is not put in the address: there, #/hub names the Employee Hub
+ * PAGE, which opens over the shell (opensPageFromPhone); the shell's own
+ * address stays the landing page, as #453 set it.
+ *
+ * Only screens that stand on their own come back. Screens that need a
+ * person picked in memory (spending, care plans, consents, life events)
+ * and "Your shift" (absent when there is no shift) fall back to Home.
+ */
+const RESTORABLE_SHELL_VIEWS = new Set([
+  "home",
+  "sites",
+  "mar",
+  "isp",
+  "health",
+  "quicklog",
+  "messages",
+  "scheduling",
+  "tasks",
+  "people",
+  "housecard",
+  "hub",
+  "reports",
+  "qa",
+  "notifications",
+]);
+
+export function restoredShellView(historyState: unknown): string | null {
+  const view =
+    historyState && typeof historyState === "object"
+      ? (historyState as { mobileView?: unknown }).mobileView
+      : undefined;
+  return typeof view === "string" && RESTORABLE_SHELL_VIEWS.has(view) ? view : null;
+}

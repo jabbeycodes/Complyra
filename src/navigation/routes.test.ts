@@ -149,3 +149,28 @@ test("a phone reload is read as a link only for a page opened over the shell (T1
   // No navigation entry: the address counts, as before.
   assert.equal(arrivalLinkHash("#/hub", undefined, false), "#/hub");
 });
+
+// T171 tab leg (partner retest, 2026-12-11): the Employee Hub's tab was not
+// in the address, so a reload reset an HR seat's Team Schedule to her own
+// My Schedule ("No shifts this week").
+test("the Employee Hub tab rides in the address (T171)", () => {
+  assert.equal(routeHash({ page: "Employee Hub", hubTab: "team-schedule" }), "#/hub/team-schedule");
+  assert.deepEqual(parseRouteHash("#/hub/team-schedule"), {
+    page: "Employee Hub",
+    hubTab: "team-schedule",
+    anchor: undefined,
+  });
+  // No tab: the plain page address, default tab, exactly as before.
+  assert.equal(routeHash({ page: "Employee Hub" }), "#/hub");
+  assert.deepEqual(parseRouteHash("#/hub"), { page: "Employee Hub", anchor: undefined });
+  // A reload of a tab address starts on the hub page.
+  assert.equal(initialPageForHash("#/hub/payroll"), "Employee Hub");
+  // The older notification links open their tab through the same path.
+  assert.equal(parseRouteHash("#/hub/binder")?.hubTab, "binder");
+  assert.equal(parseRouteHash("#/hub/candidates")?.hubTab, "candidates");
+  // Anything that is not a tab-id shape stays the plain hub page.
+  assert.deepEqual(parseRouteHash("#/hub/a/b"), { page: "Employee Hub", anchor: undefined });
+  assert.equal(routeHash({ page: "Employee Hub", hubTab: "Bad Tab" }), "#/hub");
+  // A hub tab never leaks onto another page's address.
+  assert.equal(routeHash({ page: "Settings", hubTab: "payroll" }), "#/settings");
+});

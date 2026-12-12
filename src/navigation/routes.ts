@@ -70,7 +70,16 @@ export type Route = {
   siteId?: string;
   /** An element id to scroll to once the page renders. */
   anchor?: string;
+  /**
+   * T171 tab leg: the Employee Hub tab the address names (`#/hub/payroll`).
+   * Absent = the hub's default tab. The hub owns which ids exist for the
+   * viewer; an id it cannot open falls back to the default tab.
+   */
+  hubTab?: string;
 };
+
+/** The Employee Hub's address segment shape for a tab id. */
+const HUB_TAB_ID = /^[a-z][a-z0-9-]*$/;
 
 export function routeHash(route: Route): string {
   if (route.page === "Individual chart" && route.individualId) {
@@ -79,6 +88,9 @@ export function routeHash(route: Route): string {
   }
   if (route.page === "Site detail" && route.siteId) {
     return `#/sites/${encodeURIComponent(route.siteId)}`;
+  }
+  if (route.page === "Employee Hub" && route.hubTab && HUB_TAB_ID.test(route.hubTab)) {
+    return `#/${PAGE_SLUGS["Employee Hub"]}/${route.hubTab}`;
   }
   const slug = PAGE_SLUGS[route.page];
   return slug ? `#/${slug}` : `#${encodeURIComponent(route.page)}`;
@@ -119,6 +131,13 @@ export function parseRouteHash(hash: string): Route | null {
     if (site) {
       const id = decode(site[1]);
       return id ? { page: "Site detail", siteId: id } : null;
+    }
+    // The hub's tab rides in the address like a drill-down id. The older
+    // notification links (#/hub/binder, #/hub/candidates) already had
+    // this shape, so they now open their tab through the same path.
+    const hubTab = /^\/hub\/([^/]+)$/.exec(path);
+    if (hubTab && HUB_TAB_ID.test(hubTab[1])) {
+      return { page: "Employee Hub", hubTab: hubTab[1], anchor };
     }
     const exact = PAGE_BY_SLUG[path.slice(1)];
     if (exact) return { page: exact, anchor };
