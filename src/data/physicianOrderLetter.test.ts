@@ -216,6 +216,48 @@ test("letter lifecycle: draft -> printed -> edited -> reprinted -> signed", asyn
   assert.equal(text?.senderName, "Sarah Mitchell", "new letters reuse the agency's last wording");
 });
 
+test("a printed letter cannot be recorded signed until the signed copy is filed", async () => {
+  const { api, individual, renewal } = await setup();
+  renewal.fileId = null;
+  const draft = await api.savePhysicianOrderRequest({
+    requestId: null,
+    individualId: individual.id,
+    physician: { ...emptyPhysician(), name: "Jordan Lee" },
+    letter: LETTER,
+    items: [{ category: "supply", description: "Vinyl gloves" }],
+  });
+  await api.markPhysicianOrderRequestPrinted(draft.id);
+  await assert.rejects(api.recordPhysicianOrderSigned(draft.id, "2026-11-20"), /File the signed copy/);
+  const still = (await api.listPhysicianOrderRequests(individual.id)).find((r) => r.id === draft.id)!;
+  assert.equal(still.status, "awaiting_signature");
+});
+
+test("another Individual's filed copy cannot close the letter", async () => {
+  const { s, api, individual, renewal } = await setup();
+  const draft = await api.savePhysicianOrderRequest({
+    requestId: null,
+    individualId: individual.id,
+    physician: { ...emptyPhysician(), name: "Jordan Lee" },
+    letter: LETTER,
+    items: [{ category: "supply", description: "Vinyl gloves" }],
+  });
+  await api.markPhysicianOrderRequestPrinted(draft.id);
+  const other = s.db.individuals.find((p) => p.id !== individual.id)!;
+  s.db.chartFiles.push({
+    id: "other-individual-file",
+    agencyId: renewal.agencyId,
+    individualId: other.id,
+    kind: "renewal",
+    name: "signed.pdf",
+    mime: "application/pdf",
+    storagePath: "fixture/other-signed.pdf",
+    renewalId: renewal.id,
+    evidenceKind: "physician_orders",
+  });
+  renewal.fileId = "other-individual-file";
+  await assert.rejects(api.recordPhysicianOrderSigned(draft.id, "2026-11-20"), /does not belong to this Individual/);
+});
+
 test("void frees the Individual for a new letter; DSPs cannot write letters", async () => {
   const { s, api, individual } = await setup();
   const draft = await api.savePhysicianOrderRequest({
