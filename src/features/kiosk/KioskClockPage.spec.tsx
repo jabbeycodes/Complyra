@@ -10,8 +10,9 @@
  *
  * The kiosk store is injected via setKioskClient (mocked per test); the
  * offline-queue test installs a small in-memory IndexedDB fake (no new
- * deps) because jsdom ships without IndexedDB. Photo capture was cut
- * from the kiosk entirely, so there are no camera mocks here.
+ * deps) because jsdom ships without IndexedDB. There is no webcam capture
+ * in the kiosk, so there are no camera mocks here. T262: sign-in is the
+ * employee number + the last 4 of the SSN, checked by the (mocked) server.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -117,7 +118,13 @@ function makeClient(overrides: Record<string, unknown> = {}) {
   let failSubmit = false;
   const client = {
     resolveKioskToken: async () => ({ ...SITE }),
-    verifyKioskPin: async () => ({ ok: true, staffId: "staff-1", displayName: "Test Staffer" }),
+    verifyKioskCredential: async (..._args: string[]) => ({
+      ok: true,
+      staffId: "staff-1",
+      displayName: "Test Staffer",
+      photoUrl: null,
+      pass: "pass-abc",
+    }),
     suggestKioskShift: async () => ({
       shiftLabel: "Day 7a–3p",
       serviceType: "ISL Support",
@@ -154,14 +161,21 @@ function pressDigits(digits: string) {
   }
 }
 
-/** Walk the ID + PIN steps; lands on the action screen. */
-async function loginThroughPin(pinDigits = "1234") {
-  await screen.findByLabelText("Employee ID");
-  pressDigits("4321");
+/** Walk the employee number + last 4 steps; lands on the kiosk home. */
+async function signIn(last4 = "6789", employeeNumber = "4321") {
+  await screen.findByLabelText("Employee number");
+  pressDigits(employeeNumber);
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  await screen.findByText("Enter your PIN");
-  pressDigits(pinDigits);
-  fireEvent.click(screen.getByRole("button", { name: "Verify PIN" }));
+  await screen.findByText("Last 4 of your Social Security number");
+  pressDigits(last4);
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+}
+
+/** Sign in, then open the Time Clock tile; lands on the action screen. */
+async function loginToActions(last4 = "6789") {
+  await signIn(last4);
+  await screen.findByText("Welcome, Test Staffer");
+  fireEvent.click(screen.getByRole("button", { name: /Time Clock/ }));
   await screen.findByText("Hi, Test Staffer");
 }
 
@@ -190,11 +204,11 @@ describe("KioskClockPage", () => {
     expect(await screen.findByText(/This kiosk link isn’t valid/)).toBeTruthy();
   });
 
-  it("walks ID → PIN → clock-in to a confirmation", async () => {
+  it("walks employee number → last 4 → clock-in to a confirmation", async () => {
     const { client, submitted } = makeClient();
     setKioskClient(client as never);
     render(<KioskClockPage token="good-token" />);
-    await loginThroughPin();
+    await loginToActions();
 
     fireEvent.click(screen.getByRole("button", { name: "CLOCK IN" }));
     // Suggested shift, one-tap confirm — CONFIRM submits the punch directly.
@@ -212,40 +226,139 @@ describe("KioskClockPage", () => {
     expect(submitted[0].input.serviceType).toBe("ISL Support");
     expect(submitted[0].input.individualId).toBe("ind-1");
     expect(submitted[0].input.offline).toBe(false);
+    // T262: the punch carries the sign-in's clock pass, never the last 4.
+    expect(submitted[0].input.pass).toBe("pass-abc");
+    expect(JSON.stringify(submitted[0].input)).not.toContain("6789");
     // No photo anywhere in the payload.
     expect("photoDataUrl" in submitted[0].input).toBe(false);
   });
 
-  it("shows the attempts-left warning on a bad PIN", async () => {
+  it("sends the pair to the server check and never keeps or shows the last 4", async () => {
+    const calls: string[][] = [];
     const { client } = makeClient({
-      verifyKioskPin: async () => ({ ok: false, reason: "bad_pin", attemptsLeft: 2 }),
+      verifyKioskCredential: async (...args: string[]) => {
+        calls.push(args);
+        return { ok: true, staffId: "staff-1", displayName: "Test Staffer", photoUrl: null, pass: "pass-abc" };
+      },
     });
     setKioskClient(client as never);
     render(<KioskClockPage token="good-token" />);
-    await screen.findByLabelText("Employee ID");
-    pressDigits("4321");
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    await screen.findByText("Enter your PIN");
-    pressDigits("9999");
-    fireEvent.click(screen.getByRole("button", { name: "Verify PIN" }));
-    expect(await screen.findByText(/Incorrect PIN\. 2 tries left before lockout\./)).toBeTruthy();
+    await signIn("6789");
+    await screen.findByText("Welcome, Test Staffer");
+    expect(calls).toEqual([["good-token", "4321", "6789"]]);
+    expect(document.body.textContent).not.toContain("6789");
   });
 
-  it("shows a lockout countdown when the PIN is locked", async () => {
-    const lockedUntil = new Date(Date.now() + 125_000).toISOString();
+  it("shows the staff photo on success as the 'is this you?' check", async () => {
     const { client } = makeClient({
-      verifyKioskPin: async () => ({ ok: false, reason: "locked", lockedUntil }),
+      verifyKioskCredential: async () => ({
+        ok: true,
+        staffId: "staff-1",
+        displayName: "Test Staffer",
+        photoUrl: "https://example.invalid/photo.jpg",
+        pass: "pass-abc",
+      }),
     });
     setKioskClient(client as never);
     render(<KioskClockPage token="good-token" />);
-    await screen.findByLabelText("Employee ID");
-    pressDigits("4321");
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    await screen.findByText("Enter your PIN");
-    pressDigits("9999");
-    fireEvent.click(screen.getByRole("button", { name: "Verify PIN" }));
+    await signIn();
+    const photo = (await screen.findByAltText("Photo of Test Staffer")) as HTMLImageElement;
+    expect(photo.src).toBe("https://example.invalid/photo.jpg");
+    expect(screen.getByText(/Not you\?/)).toBeTruthy();
+  });
+
+  it("falls back to initials when no photo is on file", async () => {
+    const { client } = makeClient();
+    setKioskClient(client as never);
+    render(<KioskClockPage token="good-token" />);
+    await signIn();
+    expect(await screen.findByLabelText("No photo on file for Test Staffer")).toBeTruthy();
+    expect(screen.getByText("TS")).toBeTruthy();
+  });
+
+  it("clears the session between users: Done drops the person and their pass", async () => {
+    const passes = ["pass-one", "pass-two"];
+    const { client, submitted } = makeClient({
+      verifyKioskCredential: async () => ({
+        ok: true,
+        staffId: "staff-1",
+        displayName: "Test Staffer",
+        photoUrl: null,
+        pass: passes.shift(),
+      }),
+      fetchKioskStatus: async () => ({
+        clockedIn: true,
+        sinceIso: "2026-09-16T12:00:00.000Z",
+        scheduledShiftLabel: "Day 7a–3p",
+        onBreak: false,
+        breakSinceIso: null,
+      }),
+    });
+    setKioskClient(client as never);
+    render(<KioskClockPage token="good-token" />);
+    await loginToActions();
+    fireEvent.click(screen.getByRole("button", { name: "BREAK" }));
+    await screen.findByText("Break started");
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    const id = (await screen.findByLabelText("Employee number")) as HTMLInputElement;
+    expect(id.value).toBe("");
+    expect(screen.queryByText(/Test Staffer/)).toBeNull();
+    await loginToActions();
+    fireEvent.click(screen.getByRole("button", { name: "BREAK" }));
+    await screen.findByText("Break started");
+    expect(submitted.map((p) => p.input.pass)).toEqual(["pass-one", "pass-two"]);
+  });
+
+  it("refuses a wrong pair with one generic message and the tries left", async () => {
+    const { client } = makeClient({
+      verifyKioskCredential: async () => ({ ok: false, reason: "bad_credential", attemptsLeft: 2 }),
+    });
+    setKioskClient(client as never);
+    render(<KioskClockPage token="good-token" />);
+    await signIn("9999");
+    expect(
+      await screen.findByText(
+        /That employee number and last 4 don’t match our records\. 2 tries left before this number is locked\./,
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Welcome/)).toBeNull();
+  });
+
+  it("tells a person with no last 4 on file to ask HR — no fallback", async () => {
+    const { client } = makeClient({
+      verifyKioskCredential: async () => ({ ok: false, reason: "credential_missing" }),
+    });
+    setKioskClient(client as never);
+    render(<KioskClockPage token="good-token" />);
+    await signIn("1234");
+    expect(await screen.findByText(/Ask HR to add it/)).toBeTruthy();
+    expect(await screen.findByLabelText("Employee number")).toBeTruthy();
+    expect(screen.queryByText(/PIN/)).toBeNull();
+  });
+
+  it("shows a lockout countdown when the number is locked", async () => {
+    const lockedUntil = new Date(Date.now() + 125_000).toISOString();
+    const { client } = makeClient({
+      verifyKioskCredential: async () => ({ ok: false, reason: "locked", lockedUntil }),
+    });
+    setKioskClient(client as never);
+    render(<KioskClockPage token="good-token" />);
+    await signIn("9999");
     expect(await screen.findByText("Locked")).toBeTruthy();
     expect(await screen.findByText(/Try again in 2:0/)).toBeTruthy();
+  });
+
+  it("says plainly that signing in needs the connection when the server can't be reached", async () => {
+    const { client } = makeClient({
+      verifyKioskCredential: async () => {
+        throw new TypeError("Failed to fetch");
+      },
+    });
+    setKioskClient(client as never);
+    render(<KioskClockPage token="good-token" />);
+    await signIn();
+    expect(await screen.findByText(/can’t reach the server, so it can’t check your sign-in/)).toBeTruthy();
+    expect(screen.queryByText(/Welcome/)).toBeNull();
   });
 
   it("asks the meal-break attestation on clock-out and records the answer", async () => {
@@ -260,7 +373,7 @@ describe("KioskClockPage", () => {
     });
     setKioskClient(client as never);
     render(<KioskClockPage token="good-token" />);
-    await loginThroughPin();
+    await loginToActions();
 
     expect(screen.getByText(/Clocked in since/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "CLOCK OUT" }));
@@ -292,7 +405,7 @@ describe("KioskClockPage", () => {
     });
     setKioskClient(client as never);
     render(<KioskClockPage token="good-token" />);
-    await loginThroughPin();
+    await loginToActions();
 
     fireEvent.click(screen.getByRole("button", { name: "BREAK" }));
     expect(await screen.findByText("Break started")).toBeTruthy();
@@ -311,7 +424,7 @@ describe("KioskClockPage", () => {
     setFailSubmit(true);
     setKioskClient(client as never);
     render(<KioskClockPage token="good-token" />);
-    await loginThroughPin();
+    await loginToActions();
 
     fireEvent.click(screen.getByRole("button", { name: "CLOCK IN" }));
     expect(await screen.findByText("Day 7a–3p")).toBeTruthy();
@@ -326,7 +439,10 @@ describe("KioskClockPage", () => {
     expect(queued[0].token).toBe("good-token");
     expect(queued[0].input.offline).toBe(true);
     expect(queued[0].input.kind).toBe("in");
+    expect(queued[0].input.pass).toBe("pass-abc");
+    expect(JSON.stringify(queued[0])).not.toContain("6789");
     expect("verificationMethod" in queued[0].input).toBe(false);
+    const capturedAt = queued[0].input.punchedAt;
 
     // Connection returns: the `online` event flushes the queue.
     setFailSubmit(false);
@@ -337,6 +453,9 @@ describe("KioskClockPage", () => {
     expect(submitted).toHaveLength(1);
     expect(submitted[0].token).toBe("good-token");
     expect(submitted[0].input.offline).toBe(true);
+    // The original punch time travels unchanged to the server.
+    expect(submitted[0].input.punchedAt).toBe(capturedAt);
+    expect(submitted[0].input.pass).toBe("pass-abc");
   });
 
   it("lets the employee pick service details when no shift is suggested", async () => {
@@ -345,7 +464,7 @@ describe("KioskClockPage", () => {
     });
     setKioskClient(client as never);
     render(<KioskClockPage token="good-token" />);
-    await loginThroughPin();
+    await loginToActions();
 
     fireEvent.click(screen.getByRole("button", { name: "CLOCK IN" }));
     expect(await screen.findByText(/No scheduled shift found/)).toBeTruthy();

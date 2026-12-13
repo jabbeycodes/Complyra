@@ -2565,13 +2565,43 @@ export interface HrMissedPunchReport {
 }
 
 /** Mirrors the jsonb returned by public.verify_kiosk_pin. */
+/**
+ * T262: the verify_kiosk_credential answer (employee number + SSN last 4).
+ * `bad_credential` is the ONE refusal for an unknown number and a wrong
+ * last 4 alike; `credential_missing` means the staff record has no last 4
+ * yet (HR must add it). The last 4 itself is never part of any answer.
+ */
+export type KioskCredentialFailure =
+  | "bad_token"
+  | "bad_credential"
+  | "credential_missing"
+  | "locked";
+
 export interface KioskVerifyResult {
   ok: boolean;
-  reason?: "bad_token" | "bad_pin" | "locked";
+  reason?: KioskCredentialFailure;
   staffId?: string;
   displayName?: string | null;
+  /** The staff photo shown on the kiosk after a correct entry (null when none). */
+  photoUrl?: string | null;
+  /** Short-lived clock pass every kiosk punch for this sign-in must carry. */
+  pass?: string | null;
+  passExpiresAt?: string | null;
   attemptsLeft?: number | null;
   lockedUntil?: string | null;
+}
+
+/**
+ * T262: one staff member's kiosk sign-in status, as HR sees it. Never
+ * carries the digits: only where the last 4 comes from (the signed cover
+ * sheet, an HR entry) or null when it is missing.
+ */
+export interface ClockSignInStatus {
+  staffId: string;
+  fullName: string;
+  employeeNumber: number | null;
+  last4Source: "cover_sheet" | "hr" | null;
+  lockedUntil: string | null;
 }
 
 /** Agency defaults when no hr_punch_rules row exists. */

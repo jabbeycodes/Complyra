@@ -24,7 +24,6 @@ import { claimedCoverageShifts, forgetClaimedShift, rememberClaimedShift } from 
 import { staffVisibleTo, type StaffSiteRef } from "./dashboard";
 import { createSupabaseBrowserClient } from "./index";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import bcrypt from "bcryptjs";
 import { canEditBinderTemplates, canViewBinderTemplates } from "./permissions";
 import {
   DOCUMENT_SIGNED_URL_SECONDS,
@@ -61,6 +60,7 @@ import type {
   ComplianceEvidence,
   HrAccrualLedgerEntry,
   HrAccrualPolicy,
+  ClockSignInStatus,
   HrClockCredential,
   HrDocument,
   HrDocumentAck,
@@ -222,10 +222,8 @@ export interface BinderDocumentUploadInput {
  *   revoked_at NULL). Raw tokens are generated client-side (32 random bytes
  *   hex); ONLY the sha256 hex is stored — the raw token is shown once.
  *   One active token per site (partial unique index).
- * - hr_clock_credentials(staff_id PK, agency_id, employee_id_number,
- *   pin_hash bcrypt, failed_attempts, locked_until NULL, pin_updated_at,
- *   updated_by). PINs are hashed with bcryptjs client-side (cost 10);
- *   plaintext never leaves the browser. RLS: hub.manage_pay_settings only.
+ * - hr_clock_credentials (legacy PIN store): RETIRED as a clock credential
+ *   by T262. Only the remote-punch list still reads its employee_id_number.
  * - hr_missed_punch_reports(id, agency_id, staff_id, site_id NULLABLE,
  *   work_date date, claimed_in_at NULLABLE, claimed_out_at NULLABLE, reason,
  *   status, reviewed_by, reviewed_at, review_note, created_at). DB check: at
@@ -243,18 +241,21 @@ export interface BinderDocumentUploadInput {
  *   in/out/break_in/break_out/transfer. There is no photo_data_url column:
  *   photo capture was cut from the kiosk path entirely.
  *
- * RPC verify_kiosk_pin(p_token text, p_employee_id text, p_pin text) RETURNS
- * jsonb {ok, reason?, staff_id?, display_name?, attempts_left?, locked_until?}
- * — deliberately NO site fields (Worker 1's kiosk trust model: the kiosk
- * device authenticates through the RPC only, never table reads; hashes never
- * leave the DB). Lockout: 5 failed attempts lock the credential 15 minutes;
- * success clears. Unknown employee id → {ok:false, reason:'bad_pin',
- * attempts_left:null} (audited, no row to lock).
+ * T262 (migration 20261213200000_kiosk_derived_credential): the kiosk
+ * credential is DERIVED — employee number (T261) + the last 4 of the SSN
+ * (T263's completed cover sheet, or HR's entry on the staff record). RPC
+ * verify_kiosk_credential(p_token, p_employee_number, p_ssn_last4) RETURNS
+ * jsonb {ok, reason?, staff_id?, display_name?, photo_url?, pass?,
+ * pass_expires_at?, attempts_left?, locked_until?} — NO site fields and
+ * never the last 4. reason: bad_token | bad_credential (unknown number and
+ * wrong last 4 alike) | credential_missing | locked. Lockout: 5 failures in
+ * a row lock the number attempted for 15 minutes; success clears; the count
+ * restarts after the window. verify_kiosk_pin no longer exists.
  *
  * resolveKioskToken calls the companion definer RPC
  * public.resolve_kiosk_token(p_token text) (migration
  * 20260916140001_hr_kiosk_token_resolve, granted to anon + authenticated
- * like verify_kiosk_pin). The raw token is hashed INSIDE the function; the
+ * like verify_kiosk_credential). The raw token is hashed INSIDE the function; the
  * response carries only {ok, site_id, site_name, agency_id} — never hashes,
  * never staff data. Only active, non-revoked tokens resolve; anything else
  * returns {ok:false} and the store throws "Invalid kiosk token.". Because the
@@ -263,13 +264,16 @@ export interface BinderDocumentUploadInput {
  *
  * RLS / permission gates (Worker 1; the store does not gate, Worker 4's HR UI
  * does): kiosk token admin writes need hub.manage_schedule (NOT
- * hub.manage_staffing); PIN/credential admin needs hub.manage_pay_settings;
+ * hub.manage_staffing); clock sign-in admin (SSN last 4) needs the HR seat
+ * (clock_sign_in_manage: HR / administrator holding members.invite);
  * missed-punch decisions need hub.review_timecards.
  *
  * Punch submission: kiosk devices are unauthenticated, so punches go through
  * the SECURITY DEFINER RPC public.submit_kiosk_punch (migration
  * 20260916140001_hr_kiosk_token_resolve) — NEVER a direct insert. The RPC
- * hashes the token server-side, requires an active token, stamps
+ * hashes the token server-side, requires an active token AND the clock pass
+ * from verify_kiosk_credential (the staff member comes from the pass; the
+ * punch time must sit inside the sign-in window), stamps
  * verification_method='kiosk_pin' (no client method is accepted), and the
  * stamp_punch_remote trigger derives remote=false. The store's
  * submitKioskPunch(token, input) takes the raw token + punch fields and
@@ -321,6 +325,12 @@ export function validateManagerPunch(input: {
 
 export interface KioskPunchInput {
   staffId: string;
+  /**
+   * T262: the clock pass from verifyKioskCredential. The server takes the
+   * staff member from the pass (staffId above is only for the local
+   * guards), and refuses any kiosk punch without a valid one.
+   */
+  pass: string;
   kind: HrPunch["kind"];
   /** ISO timestamp of the punch (may be backdated for offline sync). */
   punchedAt: string;
@@ -369,7 +379,7 @@ export function buildSubmitKioskPunchParams(
 ): Record<string, unknown> {
   return {
     p_token: token,
-    p_staff_id: input.staffId,
+    p_pass: input.pass,
     p_kind: input.kind,
     p_punched_at: input.punchedAt,
     p_service_type:
@@ -408,9 +418,10 @@ export interface KioskShiftSuggestion {
 }
 
 /**
- * Test-only seed for the local impl: a known-good token + PIN credential.
- * Never pass this in production — createHrStore's kioskTestSeed exists so
- * tests get a working local PIN flow without touching the network.
+ * Test-only seed for the local impl: a known-good token plus one staff
+ * member's derived credential (T262: employee number + SSN last 4). Never
+ * pass this in production — createHrStore's kioskTestSeed exists so tests
+ * get a working local kiosk flow without touching the network.
  */
 export interface KioskTestSeed {
   rawToken: string;
@@ -418,8 +429,9 @@ export interface KioskTestSeed {
   siteName: string;
   staffId: string;
   displayName: string;
-  employeeIdNumber: string;
-  pin: string;
+  employeeNumber: number;
+  /** Omit to seed a staff member whose record is missing the last 4. */
+  ssnLast4?: string;
 }
 
 export interface HrStore {
@@ -589,10 +601,16 @@ export interface HrStore {
   ): Promise<HrShiftSwap>;
   cancelShiftSwap(id: string): Promise<HrShiftSwap>;
   /* Kiosk time clock (Worker 3) — entity types are Worker 1's hr.ts types */
-  verifyKioskPin(
+  /**
+   * T262: kiosk sign-in with the DERIVED credential — employee number
+   * (T261) + the last 4 of the SSN — checked server-side by the
+   * verify_kiosk_credential RPC. Never compares locally; the answer never
+   * carries the last 4. Success returns a clock pass for submitKioskPunch.
+   */
+  verifyKioskCredential(
     rawToken: string,
-    employeeId: string,
-    pin: string,
+    employeeNumber: string,
+    ssnLast4: string,
   ): Promise<KioskVerifyResult>;
   resolveKioskToken(rawToken: string): Promise<KioskSite>;
   /**
@@ -641,15 +659,18 @@ export interface HrStore {
   rotateKioskToken(
     id: string,
   ): Promise<{ token: HrKioskToken; rawToken: string }>;
-  /* PIN/credential admin (HR UI, gated on hub.manage_pay_settings) */
-  issueClockCredential(
-    staffId: string,
-    employeeIdNumber: string,
-    pin: string,
-  ): Promise<HrClockCredential>;
-  resetClockPin(staffId: string, newPin: string): Promise<HrClockCredential>;
-  listClockCredentials(): Promise<HrClockCredential[]>;
-  unlockCredential(staffId: string): Promise<HrClockCredential>;
+  /*
+   * T262 clock sign-in admin (HR seat only: HR / administrator with
+   * members.invite, the same seat that sees T263's masked SSN — enforced by
+   * the clock_sign_in_manage RPC). There is no PIN to issue or reset: the
+   * credential is derived. HR sees where each person's last 4 comes from
+   * (or that it is missing), adds or corrects it, and can clear a lockout.
+   * The digits never come back from any of these.
+   */
+  listClockSignIn(): Promise<ClockSignInStatus[]>;
+  setClockSsnLast4(staffId: string, last4: string): Promise<ClockSignInStatus>;
+  clearClockSsnLast4(staffId: string): Promise<ClockSignInStatus>;
+  unlockClockSignIn(staffId: string): Promise<ClockSignInStatus>;
   /* Open sessions, missed punches, punch rules */
   listOpenPunches(siteId: string): Promise<HrPunch[]>;
   listMissedPunchReports(scope?: {
@@ -1314,16 +1335,31 @@ async function binderDownloadErrorMessage(error: unknown): Promise<string> {
 /* Entity mappers target Worker 1's hr.ts types, which mirror the
  * 20260916140000_hr_kiosk_timeclock migration 1:1. */
 
-const MAX_PIN_ATTEMPTS = 5;
-const PIN_LOCKOUT_MINUTES = 15;
-/** Kiosk PINs are numeric, 4–8 digits. */
-const PIN_RE = /^\d{4,8}$/;
+/** T262 lockout, the existing kiosk pattern: 5 in a row lock for 15 minutes. */
+const MAX_CREDENTIAL_ATTEMPTS = 5;
+const CREDENTIAL_LOCKOUT_MINUTES = 15;
+/** How long a clock pass covers punch times after a sign-in. */
+const CLOCK_PASS_MINUTES = 15;
+/** How long a queued (offline) punch may take to reach the server. */
+const CLOCK_PASS_REDEEM_DAYS = 7;
+const CLOCK_PASS_SKEW_MS = 2 * 60_000;
 
-function assertPinFormat(pin: string): void {
-  if (!PIN_RE.test(pin)) {
-    throw new Error("PIN must be 4–8 digits.");
-  }
+/** Same rule as private.normalize_kiosk_employee_number: digits, no leading zeros. */
+export function normalizeKioskEmployeeNumber(value: string): string {
+  return value.replace(/\s/g, "").replace(/^0+/, "");
 }
+
+/** Same rule as clock_sign_in_manage: exactly 4 digits, never 0000. */
+export function normalizeSsnLast4(value: string): string {
+  const digits = value.replace(/[\s-]/g, "");
+  if (!/^\d{4}$/.test(digits) || digits === "0000") {
+    throw new Error("Enter the last 4 digits of the Social Security number.");
+  }
+  return digits;
+}
+
+/** The HR seat for SSN-derived values (mirrors private.can_manage_candidates). */
+export const CLOCK_SIGN_IN_ROLES: readonly string[] = ["hr", "administrator"];
 
 /** sha256 hex digest of a raw kiosk token (what the server stores). */
 async function sha256Hex(input: string): Promise<string> {
@@ -1356,23 +1392,6 @@ function mapKioskToken(r: Record<string, unknown>): HrKioskToken {
     revokedAt: r.revoked_at == null ? null : String(r.revoked_at),
   };
 }
-
-/** Safe credential mapper: callers must select WITHOUT pin_hash. */
-function mapCredential(r: Record<string, unknown>): HrClockCredential {
-  return {
-    staffId: String(r.staff_id),
-    agencyId: String(r.agency_id),
-    employeeIdNumber: String(r.employee_id_number ?? ""),
-    failedAttempts: Number(r.failed_attempts ?? 0),
-    lockedUntil: r.locked_until == null ? null : String(r.locked_until),
-    pinUpdatedAt:
-      r.pin_updated_at == null ? null : String(r.pin_updated_at),
-    updatedBy: r.updated_by == null ? null : String(r.updated_by),
-  };
-}
-
-const CREDENTIAL_SAFE_COLUMNS =
-  "staff_id, agency_id, employee_id_number, failed_attempts, locked_until, pin_updated_at, updated_by";
 
 function mapMissedReport(r: Record<string, unknown>): HrMissedPunchReport {
   return {
@@ -1529,29 +1548,47 @@ function guardKioskPunch(
   }
 }
 
-/** Raw verify_kiosk_pin RPC response (mirrors Worker 1's KioskVerifyResult). */
-interface VerifyKioskPinRow {
+/** Raw verify_kiosk_credential RPC response (T262). */
+interface VerifyKioskCredentialRow {
   ok: boolean;
-  reason?: "bad_token" | "bad_pin" | "locked" | null;
+  reason?: KioskVerifyResult["reason"] | null;
   staff_id?: string | null;
   display_name?: string | null;
+  photo_url?: string | null;
+  pass?: string | null;
+  pass_expires_at?: string | null;
   attempts_left?: number | null;
   locked_until?: string | null;
 }
 
-function mapVerifyResult(row: VerifyKioskPinRow): KioskVerifyResult {
+function mapVerifyResult(row: VerifyKioskCredentialRow): KioskVerifyResult {
   if (row.ok && row.staff_id != null) {
     return {
       ok: true,
       staffId: String(row.staff_id),
       displayName: row.display_name ?? null,
+      photoUrl: row.photo_url ?? null,
+      pass: row.pass ?? null,
+      passExpiresAt: row.pass_expires_at ?? null,
     };
   }
   return {
     ok: false,
-    reason: row.reason ?? "bad_pin",
+    reason: row.reason ?? "bad_credential",
     attemptsLeft: row.attempts_left ?? null,
     lockedUntil: row.locked_until ?? null,
+  };
+}
+
+function mapClockSignIn(r: Record<string, unknown>): ClockSignInStatus {
+  const source = r.last4Source ?? r.last4_source;
+  const n = r.employeeNumber ?? r.employee_number;
+  return {
+    staffId: String(r.staffId ?? r.staff_id ?? ""),
+    fullName: String(r.fullName ?? r.full_name ?? ""),
+    employeeNumber: n == null || n === "" ? null : Number(n),
+    last4Source: source === "cover_sheet" || source === "hr" ? source : null,
+    lockedUntil: (r.lockedUntil ?? r.locked_until ?? null) as string | null,
   };
 }
 
@@ -3860,20 +3897,21 @@ export class SupabaseHrStore implements HrStore {
    *      staff_id = auth.uid(); a manager cannot file for another staffer.
    */
 
-  async verifyKioskPin(
+  async verifyKioskCredential(
     rawToken: string,
-    employeeId: string,
-    pin: string,
+    employeeNumber: string,
+    ssnLast4: string,
   ): Promise<KioskVerifyResult> {
-    // The raw token is hashed INSIDE the definer RPC; token hashes never
-    // leave the database. The RPC deliberately returns no site fields.
-    const { data, error } = await this.client.rpc("verify_kiosk_pin", {
+    // T262: the comparison happens ONLY inside the definer RPC, against the
+    // live employee number and last 4. The kiosk never receives the last 4;
+    // the token is hashed server-side; no site fields come back.
+    const { data, error } = await this.client.rpc("verify_kiosk_credential", {
       p_token: rawToken,
-      p_employee_id: employeeId.trim(),
-      p_pin: pin,
+      p_employee_number: employeeNumber.trim(),
+      p_ssn_last4: ssnLast4,
     });
-    throwIf(error, "Could not verify kiosk PIN");
-    return mapVerifyResult((data ?? {}) as VerifyKioskPinRow);
+    throwIf(error, "Could not check the kiosk sign-in");
+    return mapVerifyResult((data ?? {}) as VerifyKioskCredentialRow);
   }
 
   async resolveKioskToken(rawToken: string): Promise<KioskSite> {
@@ -4187,79 +4225,39 @@ export class SupabaseHrStore implements HrStore {
     );
   }
 
-  async issueClockCredential(
-    staffId: string,
-    employeeIdNumber: string,
-    pin: string,
-  ): Promise<HrClockCredential> {
-    assertPinFormat(pin);
-    if (!employeeIdNumber.trim()) {
-      throw new Error("An employee ID number is required.");
-    }
-    // bcrypt client-side (cost 10): the plaintext PIN never leaves the
-    // browser; the DB stores only pin_hash.
-    const pinHash = await bcrypt.hash(pin, 10);
-    const { data, error } = await this.client
-      .from("hr_clock_credentials")
-      .insert({
-        agency_id: this.agencyId,
-        staff_id: staffId,
-        employee_id_number: employeeIdNumber.trim(),
-        pin_hash: pinHash,
-        pin_updated_at: nowIso(),
-        updated_by: this.userId,
-      })
-      .select(CREDENTIAL_SAFE_COLUMNS)
-      .single();
-    throwIf(error, "Could not issue clock credential");
-    return mapCredential(data as Record<string, unknown>);
+  /* T262 clock sign-in admin: clock_sign_in_manage decides the seat (HR /
+   * administrator with members.invite) and never returns the digits. */
+  private async clockSignIn(
+    action: "list" | "set" | "clear" | "unlock",
+    staffId?: string,
+    last4?: string,
+  ): Promise<unknown> {
+    const { data, error } = await this.client.rpc("clock_sign_in_manage", {
+      p_agency: this.agencyId,
+      p_action: action,
+      p_staff: staffId ?? null,
+      p_last4: last4 ?? null,
+    });
+    if (error) throw new Error(error.message || "Could not update clock sign-in.");
+    return data;
   }
 
-  async resetClockPin(
-    staffId: string,
-    newPin: string,
-  ): Promise<HrClockCredential> {
-    assertPinFormat(newPin);
-    const pinHash = await bcrypt.hash(newPin, 10);
-    const { data, error } = await this.client
-      .from("hr_clock_credentials")
-      .update({
-        pin_hash: pinHash,
-        pin_updated_at: nowIso(),
-        failed_attempts: 0,
-        locked_until: null,
-        updated_by: this.userId,
-      })
-      .eq("staff_id", staffId)
-      .eq("agency_id", this.agencyId)
-      .select(CREDENTIAL_SAFE_COLUMNS)
-      .single();
-    throwIf(error, "Could not reset the PIN");
-    return mapCredential(data as Record<string, unknown>);
+  async listClockSignIn(): Promise<ClockSignInStatus[]> {
+    const rows = await this.clockSignIn("list");
+    return (Array.isArray(rows) ? rows : []).map((r) => mapClockSignIn(r as Record<string, unknown>));
   }
 
-  async listClockCredentials(): Promise<HrClockCredential[]> {
-    const { data, error } = await this.client
-      .from("hr_clock_credentials")
-      .select(CREDENTIAL_SAFE_COLUMNS)
-      .eq("agency_id", this.agencyId)
-      .order("staff_id", { ascending: true });
-    throwIf(error, "Could not load clock credentials");
-    return (data ?? []).map((r) =>
-      mapCredential(r as Record<string, unknown>),
-    );
+  async setClockSsnLast4(staffId: string, last4: string): Promise<ClockSignInStatus> {
+    const digits = normalizeSsnLast4(last4);
+    return mapClockSignIn((await this.clockSignIn("set", staffId, digits)) as Record<string, unknown>);
   }
 
-  async unlockCredential(staffId: string): Promise<HrClockCredential> {
-    const { data, error } = await this.client
-      .from("hr_clock_credentials")
-      .update({ failed_attempts: 0, locked_until: null })
-      .eq("staff_id", staffId)
-      .eq("agency_id", this.agencyId)
-      .select(CREDENTIAL_SAFE_COLUMNS)
-      .single();
-    throwIf(error, "Could not unlock the credential");
-    return mapCredential(data as Record<string, unknown>);
+  async clearClockSsnLast4(staffId: string): Promise<ClockSignInStatus> {
+    return mapClockSignIn((await this.clockSignIn("clear", staffId)) as Record<string, unknown>);
+  }
+
+  async unlockClockSignIn(staffId: string): Promise<ClockSignInStatus> {
+    return mapClockSignIn((await this.clockSignIn("unlock", staffId)) as Record<string, unknown>);
   }
 
   private async listSitePunchesToday(
@@ -4459,7 +4457,18 @@ interface LocalBucket {
   swaps: HrShiftSwap[];
   /* Kiosk time clock (Worker 3) */
   kioskTokens: LocalKioskTokenRow[];
+  /** Legacy PIN credentials: only the remote-punch list's ID numbers read them now. */
   credentials: LocalCredentialRow[];
+  /** T262: HR-entered SSN last 4 (local demo/test mirror of private.hr_staff_ssn_last4). */
+  ssnLast4: LocalSsnLast4Row[];
+  /** T262: per-number lockouts (mirror of private.hr_kiosk_credential_lockouts). */
+  credentialLockouts: LocalCredentialLockoutRow[];
+  /** T262: clock passes, digest only (mirror of private.hr_kiosk_clock_passes). */
+  clockPasses: LocalClockPassRow[];
+  /** T262: kiosk sign-in audit (mirror of hr_kiosk_audit). Never holds a last 4. */
+  kioskAudit: LocalKioskAuditRow[];
+  /** Display-name hints for the local kiosk (test seed only; not a DB column). */
+  kioskDisplayNames?: Record<string, string>;
   missedReports: HrMissedPunchReport[];
   punchRules: HrPunchRules | null;
   /** True once the kiosk test seed has been written (tests only). */
@@ -4511,12 +4520,43 @@ interface LocalKioskTokenRow extends HrKioskToken {
   siteName?: string;
 }
 
-/** Local credential row: safe fields + the bcrypt PIN hash (never exposed). */
+/** Legacy local credential row (pre-T262 PIN store); only its ID number is read. */
 interface LocalCredentialRow extends HrClockCredential {
-  /** Display hint; not a DB column. */
   displayName?: string;
-  /** bcrypt hash — never exposed through any method. */
-  pinHash: string;
+  pinHash?: string;
+}
+
+interface LocalSsnLast4Row {
+  agencyId: string;
+  staffId: string;
+  last4: string;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+interface LocalCredentialLockoutRow {
+  agencyId: string;
+  employeeNumber: string;
+  failedAttempts: number;
+  lockedUntil: string | null;
+}
+
+interface LocalClockPassRow {
+  passHash: string;
+  tokenId: string;
+  staffId: string;
+  issuedAt: string;
+  expiresAt: string;
+}
+
+export interface LocalKioskAuditRow {
+  agencyId: string;
+  siteId: string | null;
+  tokenId: string | null;
+  employeeNumber: string;
+  event: "credential_ok" | "credential_failed" | "credential_locked" | "credential_missing";
+  detail: string | null;
+  attemptedAt: string;
 }
 
 function emptyBucket(): LocalBucket {
@@ -4542,6 +4582,10 @@ function emptyBucket(): LocalBucket {
     swaps: [],
     kioskTokens: [],
     credentials: [],
+    ssnLast4: [],
+    credentialLockouts: [],
+    clockPasses: [],
+    kioskAudit: [],
     missedReports: [],
     punchRules: null,
     remoteGrants: [],
@@ -5454,6 +5498,11 @@ class LocalHrStore implements HrStore {
         // Buckets written before the kiosk build existed have no kiosk arrays.
         if (!Array.isArray(bucket.kioskTokens)) bucket.kioskTokens = [];
         if (!Array.isArray(bucket.credentials)) bucket.credentials = [];
+        // Buckets written before T262 have no derived-credential arrays.
+        if (!Array.isArray(bucket.ssnLast4)) bucket.ssnLast4 = [];
+        if (!Array.isArray(bucket.credentialLockouts)) bucket.credentialLockouts = [];
+        if (!Array.isArray(bucket.clockPasses)) bucket.clockPasses = [];
+        if (!Array.isArray(bucket.kioskAudit)) bucket.kioskAudit = [];
         if (!Array.isArray(bucket.missedReports)) bucket.missedReports = [];
         if (bucket.punchRules === undefined) bucket.punchRules = null;
         // Buckets written before remote-punch grants existed have no grants array.
@@ -7717,15 +7766,15 @@ class LocalHrStore implements HrStore {
   /* ------------------------- kiosk time clock (Worker 3) ------------------ */
   /*
    * Local (localStorage) mirror of the Supabase impl. Entity shapes match
-   * Worker 1's hr.ts types; verifyKioskPin mirrors the verify_kiosk_pin RPC
-   * semantics (5 strikes → 15-minute lockout, lockout clears on success,
-   * unknown employee id → bad_pin without lockout) and returns its flat
-   * shape (no site fields); token resolution is a hash lookup.
+   * Worker 1's hr.ts types; verifyKioskCredential mirrors the
+   * verify_kiosk_credential RPC (see that method) and returns its flat shape
+   * (no site fields); token resolution is a hash lookup.
    */
 
   /**
-   * Writes the test seed (known token + PIN credential) once. Test-only:
-   * only runs when createHrStore was given a kioskTestSeed.
+   * Writes the test seed (known token + one staff member's employee number
+   * and, unless omitted, SSN last 4) once. Test-only: only runs when
+   * createHrStore was given a kioskTestSeed.
    */
   private async ensureKioskSeed(): Promise<void> {
     const seed = this.kioskTestSeed;
@@ -7747,32 +7796,28 @@ class LocalHrStore implements HrStore {
       siteName: seed.siteName,
       tokenHash,
     });
-    bucket.credentials.push({
-      staffId: seed.staffId,
-      agencyId: this.agencyId,
-      employeeIdNumber: seed.employeeIdNumber,
-      failedAttempts: 0,
-      lockedUntil: null,
-      pinUpdatedAt: now,
-      updatedBy: this.userId,
-      displayName: seed.displayName,
-      pinHash: bcrypt.hashSync(seed.pin, 10),
-    });
+    if (!bucket.employeeNumbers.some((r) => r.agencyId === this.agencyId && r.staffId === seed.staffId)) {
+      bucket.employeeNumbers.push({
+        agencyId: this.agencyId,
+        staffId: seed.staffId,
+        employeeNumber: seed.employeeNumber,
+        updatedBy: this.userId,
+        updatedAt: now,
+      });
+      bucket.employeeNumberLedger.push({ employeeNumber: seed.employeeNumber, staffId: seed.staffId });
+    }
+    if (seed.ssnLast4) {
+      bucket.ssnLast4.push({
+        agencyId: this.agencyId,
+        staffId: seed.staffId,
+        last4: normalizeSsnLast4(seed.ssnLast4),
+        updatedBy: this.userId,
+        updatedAt: now,
+      });
+    }
+    bucket.kioskDisplayNames = { ...(bucket.kioskDisplayNames ?? {}), [seed.staffId]: seed.displayName };
     bucket.kioskTestSeeded = true;
     this.save(bucket);
-  }
-
-  /** Safe credential: drops pinHash and displayName (never exposed). */
-  private credentialSafe(c: LocalCredentialRow): HrClockCredential {
-    return {
-      staffId: c.staffId,
-      agencyId: c.agencyId,
-      employeeIdNumber: c.employeeIdNumber,
-      failedAttempts: c.failedAttempts,
-      lockedUntil: c.lockedUntil,
-      pinUpdatedAt: c.pinUpdatedAt,
-      updatedBy: c.updatedBy,
-    };
   }
 
   /** Safe token: drops tokenHash and the siteName display hint. */
@@ -7799,64 +7844,114 @@ class LocalHrStore implements HrStore {
     );
   }
 
-  async verifyKioskPin(
+  /** The live last 4 for a staff member (local mirror of private.kiosk_ssn_last4). */
+  private localSsnLast4(b: LocalBucket, staffId: string): LocalSsnLast4Row | undefined {
+    return b.ssnLast4.find((r) => r.agencyId === this.agencyId && r.staffId === staffId);
+  }
+
+  private kioskAuditLocal(
+    b: LocalBucket,
+    token: LocalKioskTokenRow,
+    employeeNumber: string,
+    event: LocalKioskAuditRow["event"],
+    detail: string | null,
+  ): void {
+    b.kioskAudit.push({
+      agencyId: this.agencyId,
+      siteId: token.siteId,
+      tokenId: token.id,
+      employeeNumber,
+      event,
+      detail,
+      attemptedAt: nowIso(),
+    });
+  }
+
+  /** Kiosk sign-in audit rows (local mirror; tests read it). */
+  listKioskAuditLocal(): LocalKioskAuditRow[] {
+    return this.load().kioskAudit.map((r) => ({ ...r }));
+  }
+
+  /**
+   * Local mirror of verify_kiosk_credential: same order (token, lockout,
+   * holder, missing last 4, compare), the same one refusal for an unknown
+   * number and a wrong last 4, lockout per number ATTEMPTED (5 in a row, 15
+   * minutes, the count restarts after the window), a clock pass on success,
+   * and audit rows that never carry the digits.
+   */
+  async verifyKioskCredential(
     rawToken: string,
-    employeeId: string,
-    pin: string,
+    employeeNumber: string,
+    ssnLast4: string,
   ): Promise<KioskVerifyResult> {
     await this.ensureKioskSeed();
-    const bucket = this.load();
-    const token = this.findTokenLocal(bucket, await sha256Hex(rawToken));
-    if (!token) {
-      return { ok: false, reason: "bad_token" };
-    }
-    const credential = bucket.credentials.find(
-      (c) => c.employeeIdNumber === employeeId.trim(),
-    );
-    if (!credential) {
-      // Unknown employee id: same shape as a wrong PIN, no lockout (no row
-      // to lock), mirroring the RPC.
-      return { ok: false, reason: "bad_pin", attemptsLeft: null };
-    }
-    if (
-      credential.lockedUntil &&
-      Date.parse(credential.lockedUntil) > Date.now()
-    ) {
+    const tokenHash = await sha256Hex(rawToken);
+    const pass = randomTokenHex();
+    const passHash = await sha256Hex(pass);
+    return this.mutate((b) => {
+      const token = this.findTokenLocal(b, tokenHash);
+      if (!token) return { ok: false, reason: "bad_token" } as KioskVerifyResult;
+      const key = normalizeKioskEmployeeNumber(employeeNumber);
+      if (!/^\d{1,12}$/.test(key)) {
+        this.kioskAuditLocal(b, token, employeeNumber.slice(0, 20), "credential_failed", "not an employee number");
+        return { ok: false, reason: "bad_credential", attemptsLeft: null } as KioskVerifyResult;
+      }
+      let lock = b.credentialLockouts.find((l) => l.agencyId === this.agencyId && l.employeeNumber === key);
+      const now = Date.now();
+      if (lock?.lockedUntil && Date.parse(lock.lockedUntil) > now) {
+        this.kioskAuditLocal(b, token, key, "credential_failed", "refused: number is locked");
+        return { ok: false, reason: "locked", lockedUntil: lock.lockedUntil } as KioskVerifyResult;
+      }
+      if (lock?.lockedUntil) {
+        lock.failedAttempts = 0;
+        lock.lockedUntil = null;
+      }
+      const holder = b.employeeNumbers.find(
+        (r) => r.agencyId === this.agencyId && String(r.employeeNumber) === key,
+      );
+      const expected = holder ? this.localSsnLast4(b, holder.staffId)?.last4 : undefined;
+      if (holder && !expected) {
+        this.kioskAuditLocal(b, token, key, "credential_missing", "no SSN last 4 on the staff record");
+        return { ok: false, reason: "credential_missing" } as KioskVerifyResult;
+      }
+      if (holder && /^\d{4}$/.test(ssnLast4) && ssnLast4 === expected) {
+        b.credentialLockouts = b.credentialLockouts.filter(
+          (l) => !(l.agencyId === this.agencyId && l.employeeNumber === key),
+        );
+        token.lastUsedAt = nowIso();
+        this.kioskAuditLocal(b, token, key, "credential_ok", null);
+        const issuedAt = new Date(now).toISOString();
+        const expiresAt = new Date(now + CLOCK_PASS_MINUTES * 60_000).toISOString();
+        b.clockPasses.push({ passHash, tokenId: token.id, staffId: holder.staffId, issuedAt, expiresAt });
+        return {
+          ok: true,
+          staffId: holder.staffId,
+          displayName: b.kioskDisplayNames?.[holder.staffId] ?? null,
+          photoUrl: null,
+          pass,
+          passExpiresAt: expiresAt,
+        } as KioskVerifyResult;
+      }
+      if (!lock) {
+        lock = { agencyId: this.agencyId, employeeNumber: key, failedAttempts: 0, lockedUntil: null };
+        b.credentialLockouts.push(lock);
+      }
+      lock.failedAttempts += 1;
+      const detail = holder ? "last 4 did not match" : "no active staff member holds this number";
+      if (lock.failedAttempts >= MAX_CREDENTIAL_ATTEMPTS) {
+        lock.lockedUntil = new Date(now + CREDENTIAL_LOCKOUT_MINUTES * 60_000).toISOString();
+        this.kioskAuditLocal(b, token, key, "credential_locked",
+          `${detail}; locked for ${CREDENTIAL_LOCKOUT_MINUTES} minutes after ${lock.failedAttempts} failed attempts`);
+        return { ok: false, reason: "locked", lockedUntil: lock.lockedUntil } as KioskVerifyResult;
+      }
+      this.kioskAuditLocal(b, token, key, "credential_failed",
+        `${detail}; ${lock.failedAttempts} of ${MAX_CREDENTIAL_ATTEMPTS} attempts used`);
       return {
         ok: false,
-        reason: "locked",
-        attemptsLeft: 0,
-        lockedUntil: credential.lockedUntil,
-      };
-    }
-    const ok = await bcrypt.compare(pin, credential.pinHash);
-    if (ok) {
-      credential.failedAttempts = 0;
-      credential.lockedUntil = null;
-      token.lastUsedAt = nowIso();
-      this.save(bucket);
-      return {
-        ok: true,
-        staffId: credential.staffId,
-        displayName: credential.displayName ?? null,
-      };
-    }
-    credential.failedAttempts += 1;
-    const attemptsLeft = Math.max(
-      0,
-      MAX_PIN_ATTEMPTS - credential.failedAttempts,
-    );
-    let lockedUntil: string | null = null;
-    let reason: "bad_pin" | "locked" = "bad_pin";
-    if (credential.failedAttempts >= MAX_PIN_ATTEMPTS) {
-      lockedUntil = new Date(
-        Date.now() + PIN_LOCKOUT_MINUTES * 60_000,
-      ).toISOString();
-      credential.lockedUntil = lockedUntil;
-      reason = "locked";
-    }
-    this.save(bucket);
-    return { ok: false, reason, attemptsLeft, lockedUntil };
+        reason: "bad_credential",
+        attemptsLeft: MAX_CREDENTIAL_ATTEMPTS - lock.failedAttempts,
+      } as KioskVerifyResult;
+    });
   }
 
   async resolveKioskToken(rawToken: string): Promise<KioskSite> {
@@ -7892,9 +7987,24 @@ class LocalHrStore implements HrStore {
     if (!tokenRow) {
       throw new Error("Invalid kiosk token.");
     }
+    // T262: the clock pass, as submit_kiosk_punch checks it — the staff
+    // member comes from the pass, and the punch time must sit inside it.
+    const passHash = await sha256Hex(input.pass ?? "");
+    const pass = bucket.clockPasses.find((p) => p.passHash === passHash && p.tokenId === tokenRow.id);
+    const issued = pass ? Date.parse(pass.issuedAt) : NaN;
+    if (!pass || Date.now() > issued + CLOCK_PASS_REDEEM_DAYS * 86_400_000) {
+      throw new Error("This kiosk sign-in is not valid. Sign in again with your employee number and last 4.");
+    }
+    if (d.getTime() > Date.now() + CLOCK_PASS_SKEW_MS) {
+      throw new Error("A punch cannot be in the future.");
+    }
+    if (d.getTime() < issued - CLOCK_PASS_SKEW_MS || d.getTime() > Date.parse(pass.expiresAt) + CLOCK_PASS_SKEW_MS) {
+      throw new Error("This punch time is outside its kiosk sign-in. Sign in again with your employee number and last 4.");
+    }
+    const staffId = pass.staffId;
     const stamp = todayStamp(d);
     const todays = await this.listPunches(
-      input.staffId,
+      staffId,
       `${stamp}T00:00:00`,
       `${stamp}T23:59:59.999`,
     );
@@ -7903,7 +8013,7 @@ class LocalHrStore implements HrStore {
       id: newId(),
       agencyId: this.agencyId,
       siteId: tokenRow.siteId,
-      staffId: input.staffId,
+      staffId,
       kind: input.kind,
       punchedAt: input.punchedAt,
       source: "kiosk",
@@ -8123,67 +8233,82 @@ class LocalHrStore implements HrStore {
     return this.generateKioskToken(siteId, label);
   }
 
-  async issueClockCredential(
-    staffId: string,
-    employeeIdNumber: string,
-    pin: string,
-  ): Promise<HrClockCredential> {
-    assertPinFormat(pin);
-    if (!employeeIdNumber.trim()) {
-      throw new Error("An employee ID number is required.");
+  /* T262 clock sign-in admin (local mirror of clock_sign_in_manage). */
+  private assertClockSignInSeat(): void {
+    if (!this.actorRoleKey || !CLOCK_SIGN_IN_ROLES.includes(this.actorRoleKey)) {
+      throw new Error("Only HR can see or change the last 4 used for clock sign-in.");
     }
-    const now = nowIso();
-    const row: LocalCredentialRow = {
+  }
+
+  private clockSignInRow(b: LocalBucket, staffId: string): ClockSignInStatus {
+    const number = b.employeeNumbers.find((r) => r.agencyId === this.agencyId && r.staffId === staffId);
+    const lock = number
+      ? b.credentialLockouts.find(
+          (l) =>
+            l.agencyId === this.agencyId &&
+            l.employeeNumber === String(number.employeeNumber) &&
+            l.lockedUntil != null &&
+            Date.parse(l.lockedUntil) > Date.now(),
+        )
+      : undefined;
+    return {
       staffId,
-      agencyId: this.agencyId,
-      employeeIdNumber: employeeIdNumber.trim(),
-      failedAttempts: 0,
-      lockedUntil: null,
-      pinUpdatedAt: now,
-      updatedBy: this.userId,
-      pinHash: await bcrypt.hash(pin, 10),
+      fullName: b.kioskDisplayNames?.[staffId] ?? "",
+      employeeNumber: number ? number.employeeNumber : null,
+      last4Source: this.localSsnLast4(b, staffId) ? "hr" : null,
+      lockedUntil: lock?.lockedUntil ?? null,
     };
+  }
+
+  async listClockSignIn(): Promise<ClockSignInStatus[]> {
+    this.assertClockSignInSeat();
+    await this.ensureKioskSeed();
+    const b = this.load();
+    const ids = new Set<string>([
+      ...b.employeeNumbers.filter((r) => r.agencyId === this.agencyId).map((r) => r.staffId),
+      ...b.ssnLast4.filter((r) => r.agencyId === this.agencyId).map((r) => r.staffId),
+    ]);
+    return [...ids].map((id) => this.clockSignInRow(b, id));
+  }
+
+  async setClockSsnLast4(staffId: string, last4: string): Promise<ClockSignInStatus> {
+    this.assertClockSignInSeat();
+    await this.ensureKioskSeed();
+    const digits = normalizeSsnLast4(last4);
+    if (!staffId) throw new Error("Choose a staff member.");
     return this.mutate((b) => {
-      if (b.credentials.some((c) => c.staffId === staffId)) {
-        throw new Error("This staffer already has a clock credential.");
+      const existing = this.localSsnLast4(b, staffId);
+      if (existing) {
+        existing.last4 = digits;
+        existing.updatedBy = this.userId;
+        existing.updatedAt = nowIso();
+      } else {
+        b.ssnLast4.push({ agencyId: this.agencyId, staffId, last4: digits, updatedBy: this.userId, updatedAt: nowIso() });
       }
-      b.credentials.push(row);
-      return this.credentialSafe(row);
+      return this.clockSignInRow(b, staffId);
     });
   }
 
-  async resetClockPin(
-    staffId: string,
-    newPin: string,
-  ): Promise<HrClockCredential> {
-    assertPinFormat(newPin);
-    const pinHash = await bcrypt.hash(newPin, 10);
+  async clearClockSsnLast4(staffId: string): Promise<ClockSignInStatus> {
+    this.assertClockSignInSeat();
+    await this.ensureKioskSeed();
     return this.mutate((b) => {
-      const c = b.credentials.find((x) => x.staffId === staffId);
-      if (!c) throw new Error("Credential not found.");
-      c.pinHash = pinHash;
-      c.pinUpdatedAt = nowIso();
-      c.failedAttempts = 0;
-      c.lockedUntil = null;
-      c.updatedBy = this.userId;
-      return this.credentialSafe(c);
+      b.ssnLast4 = b.ssnLast4.filter((r) => !(r.agencyId === this.agencyId && r.staffId === staffId));
+      return this.clockSignInRow(b, staffId);
     });
   }
 
-  async listClockCredentials(): Promise<HrClockCredential[]> {
-    const bucket = this.load();
-    return bucket.credentials
-      .filter((c) => c.agencyId === this.agencyId)
-      .map((c) => this.credentialSafe(c));
-  }
-
-  async unlockCredential(staffId: string): Promise<HrClockCredential> {
+  async unlockClockSignIn(staffId: string): Promise<ClockSignInStatus> {
+    this.assertClockSignInSeat();
+    await this.ensureKioskSeed();
     return this.mutate((b) => {
-      const c = b.credentials.find((x) => x.staffId === staffId);
-      if (!c) throw new Error("Credential not found.");
-      c.failedAttempts = 0;
-      c.lockedUntil = null;
-      return this.credentialSafe(c);
+      const number = b.employeeNumbers.find((r) => r.agencyId === this.agencyId && r.staffId === staffId);
+      if (number) {
+        b.credentialLockouts = b.credentialLockouts.filter(
+          (l) => !(l.agencyId === this.agencyId && l.employeeNumber === String(number.employeeNumber)),
+        );
+      }
+      return this.clockSignInRow(b, staffId);
     });
   }
 
@@ -8419,7 +8544,7 @@ export function createHrStore(opts: {
   userId: string;
   /** Acting user's role — the stores refuse auditor writes (wave 6 item 3). */
   roleKey?: string;
-  /** Test-only: seeds a known kiosk token + PIN credential in the local impl. */
+  /** Test-only: seeds a known kiosk token + one derived credential (employee number + SSN last 4) in the local impl. */
   kioskTestSeed?: KioskTestSeed;
   /** Batch 47: swap-target visibility context for createShiftSwap. */
   swapScope?: HrSwapScope;
