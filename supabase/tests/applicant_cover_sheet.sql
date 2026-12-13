@@ -17,10 +17,14 @@ insert into auth.users (id, email) values
  ('d2630000-0000-0000-0000-000000000004', 'cover-hire@example.invalid'),
  ('d2630000-0000-0000-0000-000000000005', 'cover-dsp@example.invalid'),
  ('d2630000-0000-0000-0000-000000000006', 'cover-other-hr@example.invalid');
+-- Profile identity fields (home_agency_id) are guarded by protect_profile_identity:
+-- fixtures write them as the service role, as new_hire_binder.sql does.
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 update profiles set home_agency_id = 'a2630000-0000-0000-0000-000000000001', full_name = 'Morgan Hale'
   where id = 'd2630000-0000-0000-0000-000000000002';
 update profiles set home_agency_id = 'a2630000-0000-0000-0000-000000000001'
   where id in ('d2630000-0000-0000-0000-000000000001', 'd2630000-0000-0000-0000-000000000004');
+select set_config('request.jwt.claims', '', true);
 insert into memberships (agency_id, user_id, role, role_key) values
  ('a2630000-0000-0000-0000-000000000001', 'd2630000-0000-0000-0000-000000000001', 'hr', 'hr'),
  ('a2630000-0000-0000-0000-000000000001', 'd2630000-0000-0000-0000-000000000002', 'manager', 'house_manager'),
