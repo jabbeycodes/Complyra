@@ -395,6 +395,13 @@ function makeStubStore(): HrStore {
       updatedBy: "user-pat", updatedAt: new Date().toISOString(),
     }),
     removeSitePayRate: async () => {},
+    listEmployeeNumbers: async () => [],
+    setEmployeeNumber: async (staffId, employeeNumber) => ({
+      agencyId: "agency-1", staffId, employeeNumber: Number(employeeNumber),
+      updatedBy: "user-pat", updatedAt: new Date().toISOString(),
+    }),
+    ensureEmployeeNumbers: async (staffIds) =>
+      staffIds.map((staffId, i) => ({ staffId, employeeNumber: 100 + i })),
     listAccrualPolicies: async () => accrualPolicies,
     createAccrualPolicy: async (input) => ({
       ...input,
@@ -1472,6 +1479,12 @@ describe("phase-2 pay settings", () => {
     // D53: the per-site pay rate editor sits with the other pay settings.
     assert.ok(html.includes("Pay rates by site"), "per-site pay rates card");
     assert.ok(html.includes("Complyrer does not calculate pay"), "rates are inputs only");
+    // T261: the employee number editor sits next to the per-site rates.
+    assert.ok(html.includes("Employee numbers"), "employee numbers card");
+    assert.ok(
+      html.indexOf("Employee numbers") > html.indexOf("Pay rates by site"),
+      "employee numbers follow the per-site rates card",
+    );
   });
 
   it("hides pay settings without hub.manage_pay_settings", () => {
@@ -1479,6 +1492,7 @@ describe("phase-2 pay settings", () => {
     assert.ok(!html.includes("Overtime rules"), "no overtime rules card");
     assert.ok(!html.includes("Accrual policies"), "no accrual policies card");
     assert.ok(!html.includes("Pay rates by site"), "no per-site pay rates card");
+    assert.ok(!html.includes("Employee numbers"), "no employee number editor (T261)");
   });
 
   it("renders the swap board for the dsp", () => {

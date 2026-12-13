@@ -128,7 +128,10 @@ export function approvedSiteSplit(
 }
 
 export interface StaffPayrollInput {
+  /** Internal staff id (profile UUID): used to look up the site rates. */
   employeeId: string;
+  /** T261: the payroll employee number written in the CSV's employee_id column. */
+  employeeNumber: number;
   employeeEmail: string;
   employeeName: string;
   period: PayPeriodRange;
@@ -155,6 +158,7 @@ export function payrollRowsForStaff(input: StaffPayrollInput): PayrollRow[] {
     input.leave.pto + input.leave.sick + input.leave.vacation + input.leave.bereavement;
   const base = {
     employeeId: input.employeeId,
+    employeeNumber: input.employeeNumber,
     employeeEmail: input.employeeEmail,
     employeeName: input.employeeName,
     periodStart: input.period.startsOn,
