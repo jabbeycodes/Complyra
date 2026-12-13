@@ -113,6 +113,7 @@ import {
   validateBinderDocumentFile,
   validateBinderTemplate,
   validateEmergencyContact,
+  type BackgroundAuthorizationRecord,
   type BinderDocument,
   type BinderTemplate,
   type BinderTemplateLibrary,
@@ -703,6 +704,12 @@ export interface HrStore {
   listBinders(): Promise<StaffBinder[]>;
   /** Wallet documents filed against a staff member's binder. */
   listBinderDocuments(staffId: string): Promise<BinderDocument[]>;
+  /**
+   * T263: the applicant cover sheet the binder's background-authorization
+   * item resolves to (null when none followed the staff member from their
+   * candidate record). Hosted-only; the local demo has no cover sheets.
+   */
+  getBackgroundAuthorization?(staffId: string): Promise<BackgroundAuthorizationRecord | null>;
   /** Upload (or replace) the wallet file for one document item. A fresh
    *  upload always lands as "on_file" awaiting verification. */
   uploadBinderDocument(input: BinderDocumentUploadInput): Promise<BinderDocument>;
@@ -2415,6 +2422,15 @@ export class SupabaseHrStore implements HrStore {
       .eq("agency_id", this.agencyId);
     throwIf(error, "Could not load binders");
     return (data ?? []).map((r) => mapBinder(r as Record<string, unknown>));
+  }
+
+  async getBackgroundAuthorization(staffId: string): Promise<BackgroundAuthorizationRecord | null> {
+    const { data, error } = await this.client.rpc("cover_sheet_for_staff", {
+      p_agency: this.agencyId,
+      p_staff: staffId,
+    });
+    throwIf(error, "Could not load the applicant cover sheet");
+    return (data as BackgroundAuthorizationRecord | null) ?? null;
   }
 
   async listBinderDocuments(staffId: string): Promise<BinderDocument[]> {

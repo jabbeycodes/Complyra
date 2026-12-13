@@ -8,6 +8,8 @@ import PublicCandidateIntake from "./features/candidates/PublicCandidateIntake";
 import PublicFamilyActivation from "./features/family/PublicFamilyActivation";
 import { familyActivationRoute } from "./data/familyAccess";
 import { candidateIntakeToken } from "./features/candidates/intake";
+import PublicCoverSheet from "./features/coverSheet/PublicCoverSheet";
+import { coverSheetToken } from "./features/coverSheet/coverSheet";
 import { DataProvider } from "./data/DataProvider";
 import ErrorBoundary from "./ErrorBoundary";
 import "@fontsource-variable/dm-sans";
@@ -29,19 +31,21 @@ function subscribePublicRoutes(onChange: () => void) {
 
 function publicRouteSnapshot() {
   const hash = window.location.hash;
-  return employeeActivationToken(hash) || candidateIntakeToken(hash) || familyActivationRoute(hash) ? hash : "";
+  return employeeActivationToken(hash) || candidateIntakeToken(hash) || coverSheetToken(hash) || familyActivationRoute(hash) ? hash : "";
 }
 
 function ApplicationRoot() {
   const hash = useSyncExternalStore(subscribePublicRoutes, publicRouteSnapshot);
   const activationToken = employeeActivationToken(hash);
   const intakeToken = candidateIntakeToken(hash);
+  const coverToken = coverSheetToken(hash);
   // Any family-activate address — whole or cut short — opens the family
   // page, which explains a broken link instead of showing staff sign-in.
   const family = familyActivationRoute(hash);
   if (family) return <PublicFamilyActivation key={hash} token={family.token} />;
   if (activationToken) return <PublicEmployeeActivation key={activationToken} token={activationToken} />;
   if (intakeToken) return <PublicCandidateIntake key={intakeToken} token={intakeToken} />;
+  if (coverToken) return <PublicCoverSheet key={coverToken} token={coverToken} />;
   return <DataProvider><App /></DataProvider>;
 }
 

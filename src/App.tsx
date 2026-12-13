@@ -3546,7 +3546,7 @@ function WorkspaceApp() {
                 return;
               }
               if (target.page === "Employee Hub") {
-                const hubSection = /^\/hub\/(candidates|binder|documents)$/.exec(link)?.[1];
+                const hubSection = /^\/hub\/(candidates|binder|documents|cover-sheets)$/.exec(link)?.[1];
                 if (hubSection) setHubFocusTab(hubSection);
               }
               navigate(target.page);

@@ -1,0 +1,387 @@
+/* T263 applicant cover sheet — in-app surfaces in the house style (Paper /
+   brand palette tokens, rounded, Manrope + DM Sans, 48px targets, status as
+   icon + text). The printed document is pure white and styled in
+   coverSheet.ts, not here. */
+
+.cover-panel {
+  display: grid;
+  gap: 18px;
+  font-family: var(--font-body);
+  color: var(--color-ink);
+}
+.cover-panel-head h2,
+.cover-doc-head h2 {
+  font-family: var(--font-display);
+  font-size: var(--text-display-md);
+  font-weight: var(--display-weight-strong);
+  letter-spacing: var(--tracking-display);
+  line-height: var(--leading-display);
+}
+.cover-hint {
+  color: var(--color-text-quiet);
+  font-size: 14px;
+}
+.cover-layout {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: minmax(240px, 340px) minmax(0, 1fr);
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .cover-layout { grid-template-columns: minmax(0, 1fr); }
+}
+
+.cover-track {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cover-track-row {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  width: 100%;
+  min-height: var(--tap-min);
+  padding: 14px 16px;
+  text-align: left;
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  color: var(--color-ink);
+  font: inherit;
+  cursor: pointer;
+}
+.cover-track-row:hover { background: var(--color-sheet-soft); }
+.cover-track-row.is-selected {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--color-accent-wash);
+}
+.cover-track-name {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 16px;
+}
+.cover-track-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-muted);
+  font-size: 13px;
+}
+
+.cover-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--color-status-due-bg);
+  color: var(--color-status-due);
+}
+.cover-chip-created { background: var(--color-sheet-soft); color: var(--color-ink-2); }
+.cover-chip-complete { background: var(--color-status-good-bg); color: var(--color-status-good); }
+
+.cover-ladder {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cover-ladder-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--color-text-quiet);
+}
+.cover-ladder-done { color: var(--color-status-good); }
+.cover-ladder-current { color: var(--color-ink); font-weight: 700; }
+.cover-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.cover-doc {
+  display: grid;
+  gap: 18px;
+  padding: 24px;
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card-lg);
+}
+.cover-doc-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.cover-eyebrow {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-accent);
+}
+.cover-sub { color: var(--color-muted); }
+
+.cover-section {
+  display: grid;
+  gap: 14px;
+  padding-top: 18px;
+  border-top: 1px solid var(--color-line);
+}
+.cover-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cover-section-head h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 700;
+}
+.cover-section-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-chip);
+  background: var(--color-accent-wash);
+  color: var(--color-accent);
+}
+.cover-section-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.cover-locked { color: var(--color-status-good); }
+.cover-open { color: var(--color-status-due); }
+.cover-waiting { color: var(--color-text-quiet); }
+
+.cover-values {
+  display: grid;
+  gap: 10px 20px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  margin: 0;
+}
+.cover-value dt {
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.cover-value dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+}
+.cover-empty { color: var(--color-text-quiet); font-weight: 400; }
+
+.cover-grid {
+  display: grid;
+  gap: 16px;
+}
+.cover-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.cover-field label,
+.cover-field legend {
+  font-size: 15px;
+  font-weight: 600;
+}
+.cover-required {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-overdue-text);
+}
+.cover-field input,
+.cover-field select,
+.cover-field textarea,
+.cover-start-date input,
+.cover-link-box select,
+.cover-reopen textarea {
+  min-height: var(--tap-min);
+  padding: 10px 14px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--color-ink);
+  background: var(--color-paper-3);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-chip);
+}
+.cover-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cover-choices legend { width: 100%; margin-bottom: 6px; }
+.cover-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--tap-min);
+  padding: 0 14px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-pill);
+  background: var(--color-paper-3);
+  cursor: pointer;
+}
+.cover-choice:has(input:checked) {
+  border-color: var(--color-accent);
+  background: var(--color-accent-wash);
+  font-weight: 700;
+}
+.cover-attest { font-weight: 600; }
+
+.cover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.cover-actions .button { min-height: var(--tap-min); }
+.cover-inline-label { font-weight: 600; }
+.cover-start-date,
+.cover-reopen,
+.cover-link-box,
+.cover-submit,
+.cover-start {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: var(--radius-card);
+  background: var(--color-sheet-soft);
+}
+.cover-start-date label,
+.cover-reopen label { font-weight: 600; }
+
+.cover-disclosure {
+  padding: 14px 16px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-paper-3);
+}
+.cover-disclosure summary {
+  min-height: var(--tap-min);
+  display: flex;
+  align-items: center;
+  font-weight: 700;
+  cursor: pointer;
+}
+.cover-disclosure p { margin: 10px 0 0; line-height: 1.55; }
+
+.cover-signed {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-status-good);
+  font-weight: 600;
+}
+.cover-signature {
+  max-width: 280px;
+  max-height: 90px;
+  background: var(--color-paper-3);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-chip);
+}
+
+.cover-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: var(--radius-chip);
+  font-weight: 600;
+}
+.cover-status-good { background: var(--color-status-good-bg); color: var(--color-status-good); }
+.cover-status-missing { background: var(--color-status-missing-bg); color: var(--color-status-missing); }
+
+.cover-empty-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-muted);
+}
+
+.cover-history summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--tap-min);
+  font-weight: 700;
+  cursor: pointer;
+}
+.cover-history ol { display: grid; gap: 8px; padding-left: 20px; }
+.cover-reason { margin: 2px 0 0; color: var(--color-muted); }
+
+/* Candidate page additions (the page shell reuses the applicant-* sheet). */
+.cover-public-doc .cover-doc {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.cover-protected-note {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  background: var(--color-accent-wash);
+}
+.applicant-page .cover-public-doc select {
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 14px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--color-ink);
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-chip);
+}
+
+/* Field rows: label text and its Required tag on one line, fields top-aligned. */
+.cover-grid {
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  align-items: start;
+}
+.cover-grid > .cover-attest,
+.cover-grid > .cover-choices { grid-column: 1 / -1; }
+.cover-field > label,
+.cover-field > legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+/* The app's global input sizing must not reach the radio dots. */
+.cover-choice input[type="radio"] {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  align-self: center;
+  accent-color: var(--color-accent);
+}

@@ -771,6 +771,14 @@ export interface BinderEvidence {
   walletDocuments: BinderDocument[];
   emergencyContact: StaffEmergencyContact | null;
   /**
+   * T263: the staff member's applicant cover sheet (the Background Check
+   * Disclosure and Authorization), when one followed them from their
+   * candidate record. The "background-authorization" item resolves to it —
+   * the record itself, not a copy. Optional so bundles assembled without it
+   * derive exactly as before (the wallet file alone).
+   */
+  backgroundAuthorization?: BackgroundAuthorizationRecord | null;
+  /**
    * Performance-file summary for "records" items (build 3): counts +
    * latest dates from the performance records store. Optional so
    * evidence bundles assembled before build 3 keep working — a missing
@@ -778,6 +786,26 @@ export interface BinderEvidence {
    */
   performance?: PerformanceRecordsSummary;
 }
+
+/** The binder item the applicant cover sheet resolves (T263). */
+export const BACKGROUND_AUTHORIZATION_ITEM_KEY = "background-authorization";
+
+/** The cover sheet as the binder reads it (public.cover_sheet_for_staff). */
+export interface BackgroundAuthorizationRecord {
+  id: string;
+  state: "created" | "hr_prefilled" | "manager_completed" | "candidate_signed" | "complete";
+  signedOn: string | null;
+  completedAt: string | null;
+  fcsrClockStartedOn: string | null;
+}
+
+const COVER_SHEET_STEP_LABELS: Record<BackgroundAuthorizationRecord["state"], string> = {
+  created: "waiting on HR",
+  hr_prefilled: "waiting on the hiring manager",
+  manager_completed: "waiting on the candidate's signature",
+  candidate_signed: "filing",
+  complete: "complete",
+};
 
 /**
  * True when the evidence names any one of the item's keys — the same rule
@@ -959,6 +987,32 @@ function deriveDocumentItem(
   evidence: BinderEvidence,
 ): Omit<DerivedBinderItem, "required" | "documentState"> {
   const doc = evidence.walletDocuments.find((d) => d.itemKey === item.key) ?? null;
+  // T263: the background authorization resolves to the completed applicant
+  // cover sheet (the record of the signature). A wallet file still counts
+  // for staff whose authorization predates the digital sheet.
+  const sheet = item.key === BACKGROUND_AUTHORIZATION_ITEM_KEY ? evidence.backgroundAuthorization ?? null : null;
+  if (sheet?.state === "complete") {
+    const signed = sheet.signedOn ?? sheet.completedAt ?? "";
+    const clock = sheet.fcsrClockStartedOn ? ` · FCSR screening clock from ${shortDate(sheet.fcsrClockStartedOn)}` : "";
+    return {
+      item,
+      status: "verified",
+      satisfied: true,
+      note: `Signed ${shortDate(signed)} on the applicant cover sheet${clock}`,
+      document: null,
+      certificate: null,
+    };
+  }
+  if (sheet && !doc) {
+    return {
+      item,
+      status: "in_progress",
+      satisfied: false,
+      note: `Applicant cover sheet in progress — ${COVER_SHEET_STEP_LABELS[sheet.state]}`,
+      document: null,
+      certificate: null,
+    };
+  }
   if (!doc) {
     return {
       item,
