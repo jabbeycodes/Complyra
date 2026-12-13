@@ -84,7 +84,9 @@ export type NotificationType =
   | "hr.open_shift_picked_up"
   | "hr.open_shift_approved"
   | "hr.open_shift_denied"
-  | "candidate.submitted";
+  | "candidate.submitted"
+  | "cover_sheet.manager_requested"
+  | "cover_sheet.completed";
 
 export const NOTIFICATION_TYPES: NotificationType[] = [
   "password_reset",
@@ -150,6 +152,8 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "hr.open_shift_approved",
   "hr.open_shift_denied",
   "candidate.submitted",
+  "cover_sheet.manager_requested",
+  "cover_sheet.completed",
 ];
 
 export function isNotificationType(value: unknown): value is NotificationType {
@@ -381,6 +385,8 @@ export const NOTIFICATION_META: Record<
   "delegation.published": { status: "pending", label: "Delegation training published" },
   "delegation.ack_overdue": { status: "late", label: "Delegation acknowledgment overdue" },
   "candidate.submitted": { status: "pending", label: "Candidate application received" },
+  "cover_sheet.manager_requested": { status: "pending", label: "Cover sheet waiting for your section" },
+  "cover_sheet.completed": { status: "compliant", label: "Applicant cover sheet complete" },
 };
 
 export function metaForType(type: NotificationType) {

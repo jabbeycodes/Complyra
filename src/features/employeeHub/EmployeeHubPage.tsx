@@ -40,6 +40,7 @@ import {
   Star,
   Trash2,
   Users,
+  ClipboardSignature,
   Wallet,
   X,
 } from "lucide-react";
@@ -206,6 +207,7 @@ import { PerformanceTab } from "./PerformanceTab";
 import { PointsPanel } from "./PointsPanel";
 import { MyEmployeeOnboarding } from "../candidates/EmployeeOnboardingPanel";
 import CandidateIntakePanel, { canManageCandidateIntake } from "../candidates/CandidateIntakePanel";
+import CoverSheetsPanel, { canCompleteCoverSheets, canRunCoverSheets } from "../coverSheet/CoverSheetsPanel";
 import { BinderBoardTab } from "../newHireBinder/BinderBoardPanel";
 import { WhosHereNow } from "./WhosHereNow";
 import { PunchExceptions } from "./PunchExceptions";
@@ -704,6 +706,11 @@ export function EmployeeHubShell({
       ...(canManageCandidateIntake(session)
         ? [{ id: "candidates", label: "Candidates", icon: Users }]
         : []),
+      // T263: HR runs the applicant cover sheet; hiring managers complete
+      // their section of sheets assigned to them. The RPCs enforce both.
+      ...(canRunCoverSheets(session) || canCompleteCoverSheets(session)
+        ? [{ id: "cover-sheets", label: "Cover sheets", icon: ClipboardSignature }]
+        : []),
       ...MANAGER_TABS.filter(
         (t) =>
           // A manager tab opens when at least one of its SPECIFIED gates
@@ -737,6 +744,8 @@ export function EmployeeHubShell({
   const [tabTouched, setTabTouched] = useState(false);
   /** The board's "Open binder" jump: which staff member's binder to open. */
   const [binderFocusId, setBinderFocusId] = useState<string | null>(null);
+  /** A candidate record's "Cover sheet" jump: whose sheet to open. */
+  const [coverSheetFocus, setCoverSheetFocus] = useState<string | null>(null);
   /** The binder's Performance-section jump: whose file to open. */
   const [performanceFocusId, setPerformanceFocusId] = useState<string | null>(null);
   const [badges, setBadges] = useState<BadgeCounts>({ attendance: 0, timecards: 0, timeoff: 0, documents: 0 });
@@ -945,7 +954,16 @@ export function EmployeeHubShell({
         }</TabsPanel>
         <TabsPanel value="candidates">
           {canManageCandidateIntake(session) && <CandidateIntakePanel key={session.agencyId} session={session} store={store}
-            onOpenBinder={(staffId) => { setBinderFocusId(staffId); setTab("binder"); }} />}
+            onOpenBinder={(staffId) => { setBinderFocusId(staffId); setTab("binder"); }}
+            onOpenCoverSheet={canRunCoverSheets(session)
+              ? (candidateId) => { setCoverSheetFocus(candidateId); setTab("cover-sheets"); }
+              : undefined} />}
+        </TabsPanel>
+        <TabsPanel value="cover-sheets">
+          {(canRunCoverSheets(session) || canCompleteCoverSheets(session)) && (
+            <CoverSheetsPanel key={session.agencyId} session={session} siteNames={sites.map((site) => site.name)}
+              focusCandidateId={coverSheetFocus} onFocusHandled={() => setCoverSheetFocus(null)} />
+          )}
         </TabsPanel>
         <TabsPanel value="documents">
           <DocumentsTab

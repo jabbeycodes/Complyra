@@ -60,7 +60,7 @@ function row(partial: Partial<NotificationRow>): NotificationRow {
 }
 
 test("all notification types are known contract types", () => {
-  assert.equal(NOTIFICATION_TYPES.length, 68);
+  assert.equal(NOTIFICATION_TYPES.length, 70);
   for (const t of NOTIFICATION_TYPES) {
     assert.ok(isNotificationType(t), t);
   }
@@ -511,6 +511,10 @@ test("candidate submissions reach HR's bell and open Employee Hub", async () => 
   assert.ok(isNotificationType("candidate.submitted"));
   assert.equal(metaForType("candidate.submitted").label, "Candidate application received");
   assert.equal(metaForType("candidate.submitted").status, "pending");
+  // T263: the cover sheet's two events ride the same machinery.
+  assert.ok(isNotificationType("cover_sheet.manager_requested"));
+  assert.ok(isNotificationType("cover_sheet.completed"));
+  assert.equal(metaForType("cover_sheet.completed").label, "Applicant cover sheet complete");
   assert.equal(notificationPage("/hub/candidates"), "Employee Hub");
 });
 

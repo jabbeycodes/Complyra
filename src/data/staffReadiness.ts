@@ -53,6 +53,7 @@ import {
 } from "./hr";
 import type { HrStore } from "./hrStore";
 import {
+  BACKGROUND_AUTHORIZATION_ITEM_KEY,
   binderKeyMatches,
   deriveBinder,
   type BinderEvidence,
@@ -360,7 +361,11 @@ export type ReadinessStore = Pick<
   Partial<
     Pick<
       HrStore,
-      "peekBinder" | "getBinder" | "listPerformanceReviews" | "listStaffCorrectiveActions"
+      | "peekBinder"
+      | "getBinder"
+      | "listPerformanceReviews"
+      | "listStaffCorrectiveActions"
+      | "getBackgroundAuthorization"
     >
   >;
 
@@ -460,7 +465,7 @@ export async function assembleReadinessEvidence(
   shared: ReadinessSharedReads,
   options: { binder?: StaffBinder | null; withPerformance?: boolean } = {},
 ): Promise<AssembledReadinessEvidence> {
-  const [binder, wallet, contact, projection, certificates, profile, docs, acks, perf] =
+  const [binder, wallet, contact, projection, certificates, profile, docs, acks, perf, coverSheet] =
     await Promise.all([
       options.binder !== undefined
         ? Promise.resolve(options.binder)
@@ -482,19 +487,35 @@ export async function assembleReadinessEvidence(
             store.listStaffCorrectiveActions(staffId).catch(() => []),
           ])
         : Promise.resolve(null),
+      // T263: the cover sheet the background-authorization item resolves to.
+      store.getBackgroundAuthorization
+        ? store.getBackgroundAuthorization(staffId).catch(() => null)
+        : Promise.resolve(null),
     ]);
   const itemLabels = new Map(
     (binder?.sections ?? []).flatMap((s) => s.items.map((i) => [i.key, i.label] as const)),
   );
+  const verifiedWallet = wallet
+    .filter((d) => d.status === "verified")
+    .map((d) => ({
+      itemKey: d.itemKey,
+      label: itemLabels.get(d.itemKey) ?? d.itemKey,
+      verifiedAt: d.verifiedAt ?? d.updatedAt,
+    }));
+  // A completed cover sheet is the verified background authorization, so the
+  // readiness roll-up reads the same record the binder item resolves to.
+  const sheetEntry =
+    coverSheet?.state === "complete" &&
+    !verifiedWallet.some((d) => d.itemKey === BACKGROUND_AUTHORIZATION_ITEM_KEY)
+      ? [{
+          itemKey: BACKGROUND_AUTHORIZATION_ITEM_KEY,
+          label: itemLabels.get(BACKGROUND_AUTHORIZATION_ITEM_KEY) ?? "Background authorization",
+          verifiedAt: coverSheet.completedAt ?? coverSheet.signedOn ?? "",
+        }]
+      : [];
   const compliance: ComplianceEvidence = {
     ...mergeCertificateEvidence(projection, certificates),
-    binderDocuments: wallet
-      .filter((d) => d.status === "verified")
-      .map((d) => ({
-        itemKey: d.itemKey,
-        label: itemLabels.get(d.itemKey) ?? d.itemKey,
-        verifiedAt: d.verifiedAt ?? d.updatedAt,
-      })),
+    binderDocuments: [...verifiedWallet, ...sheetEntry],
   };
   const titleById = new Map(docs.map((d) => [d.id, d.title]));
   const binderEvidence: BinderEvidence = {
@@ -510,6 +531,7 @@ export async function assembleReadinessEvidence(
     })),
     walletDocuments: wallet,
     emergencyContact: contact,
+    backgroundAuthorization: coverSheet,
     ...(perf ? { performance: summarizePerformanceRecords(perf[0], perf[1]) } : {}),
   };
   return { binder, compliance, binderEvidence };

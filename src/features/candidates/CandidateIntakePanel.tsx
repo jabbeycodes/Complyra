@@ -6,7 +6,7 @@ import { activationUrl } from "./activation";
 import { CandidateRecordSummary, ShareLinkBox } from "./CandidateRecord";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertCircle, CheckCircle2, CircleDot, Download, Eye, FileText, FolderCheck, Inbox, Lock,
+  AlertCircle, CheckCircle2, CircleDot, ClipboardSignature, Download, Eye, FileText, FolderCheck, Inbox, Lock,
   MinusCircle, Search, UserPlus, XCircle, type LucideIcon,
 } from "lucide-react";
 import { createSupabaseBrowserClient, isSupabaseConfigured } from "../../data";
@@ -117,10 +117,12 @@ function StatusLine({ status }: { status: Status }) {
   return <p className="candidate-status"><Icon size={18} aria-hidden="true" /> {statusLabels[status]}</p>;
 }
 
-export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
+export default function CandidateIntakePanel({ session, store, onOpenBinder, onOpenCoverSheet }: {
   session: SessionUser;
   store: HrStore;
   onOpenBinder: (staffId: string) => void;
+  /** T263: open (or start) the selected candidate's applicant cover sheet. */
+  onOpenCoverSheet?: (candidateId: string) => void;
 }) {
   const agencyId = session.agencyId;
   const { api } = useData();
@@ -575,10 +577,18 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
         // A post-interview record before its packet is in: invited identity,
         // stage chip and the link lifecycle. Issuing a link never unlocks the
         // post-hire I-9 step; that stays a hired-only document request.
+        // T263: a selected (post-interview) candidate record carries its cover sheet.
+        const coverSheetButton = onOpenCoverSheet && row.invited_name && !row.follow_up
+          && row.status !== "rejected" && row.status !== "withdrawn"
+          ? <button type="button" disabled={busy} onClick={() => onOpenCoverSheet(row.id)}>
+              <ClipboardSignature size={18} aria-hidden="true" /> Cover sheet
+            </button>
+          : null;
         if (row.pipeline) {
           return <article key={row.id} className="candidate-record">
             <CandidateRecordSummary row={row} busy={busy}
               onSendLink={() => void act("issue_link", row.id)} onRevokeLink={() => void act("revoke", row.id)} />
+            {coverSheetButton && <span className="candidate-actions">{coverSheetButton}</span>}
             {linkBox}
           </article>;
         }
@@ -593,6 +603,7 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder }: {
           </p>}
           {!row.status && <p>Expires {new Date(row.expires_at).toLocaleString()}</p>}
           {isOpen && <button disabled={busy} onClick={() => void act("revoke", row.id)}>Revoke link</button>}
+          {coverSheetButton}
           {linkBox}
           {row.status && <button disabled={busy} onClick={() => {
             if (selected === row.id) {
