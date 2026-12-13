@@ -8,7 +8,7 @@
  * worked while the row did not change, so the write's own response is never
  * the evidence.
  */
-import { describe, test } from "node:test";
+import { describe, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
@@ -212,23 +212,33 @@ describe("local store mirrors the database stamps (H-C1)", () => {
     assert.ok(stored.every((p) => p.createdBy === STAFF));
   });
 
-  test("a kiosk punch is created by the PIN-verified staff member, not the signed-in device user", async () => {
+  test("a kiosk punch is created by the verified staff member, not the signed-in device user", async () => {
     const seed = {
       rawToken: "hc1-token",
       siteId: "site-hc1",
       siteName: "Test Home",
       staffId: STAFF,
       displayName: "Test Staffer",
-      employeeIdNumber: "E0001",
-      pin: "1357",
+      employeeNumber: 1001,
+      ssnLast4: "1357",
     };
     const store = createHrStore({ agencyId: AGENCY, userId: MANAGER, kioskTestSeed: seed });
-    const punch = await store.submitKioskPunch(seed.rawToken, {
-      staffId: STAFF,
-      kind: "in",
-      punchedAt: fixtureAt(8),
-      offline: false,
-    });
+    // T262: sign in with employee number + last 4 at the punch time, then
+    // punch with that sign-in's clock pass.
+    mock.timers.enable({ apis: ["Date"], now: Date.parse(fixtureAt(8)) });
+    let punch;
+    try {
+      const signedIn = await store.verifyKioskCredential(seed.rawToken, "1001", seed.ssnLast4);
+      punch = await store.submitKioskPunch(seed.rawToken, {
+        staffId: STAFF,
+        pass: String(signedIn.pass),
+        kind: "in",
+        punchedAt: fixtureAt(8),
+        offline: false,
+      });
+    } finally {
+      mock.timers.reset();
+    }
     const [stored] = (await store.listPunches(STAFF, "0000", "9999")).filter((p) => p.id === punch.id);
     assert.equal(stored.createdBy, STAFF);
   });

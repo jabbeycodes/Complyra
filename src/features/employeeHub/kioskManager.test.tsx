@@ -25,7 +25,6 @@ import {
   adaptRemotePunchStore,
   isKioskStoreAvailable,
   isRemotePunchAvailable,
-  type ClockCredential,
   type KioskToken,
   type MissedPunchReport,
   type PunchRules,
@@ -40,7 +39,7 @@ import {
   type PunchException,
 } from "./punchInsights";
 import { DEFAULT_PUNCH_RULES } from "../../data/hr";
-import type { HrPunch, HrShift } from "../../data/hr";
+import type { ClockSignInStatus, HrPunch, HrShift } from "../../data/hr";
 import type { HrStore } from "../../data/hrStore";
 import type { SessionUser } from "../../data/types";
 
@@ -136,14 +135,12 @@ const RULES: PunchRules = {
  * "still being set up" tests use a bare store.
  */
 function makeKioskStore(): HrStore {
-  const credential = (staffId: string) => ({
+  const status = (staffId: string): ClockSignInStatus => ({
     staffId,
-    agencyId: "agency-1",
-    employeeIdNumber: "1042",
-    failedAttempts: 0,
+    fullName: "",
+    employeeNumber: 1042,
+    last4Source: "hr",
     lockedUntil: null,
-    pinUpdatedAt: "2026-09-16T09:00:00",
-    updatedBy: "user-pat",
   });
   return {
     listKioskTokens: async () => [],
@@ -176,10 +173,10 @@ function makeKioskStore(): HrStore {
       },
       rawToken: "raw-token-stub-2",
     }),
-    issueClockCredential: async (staffId: string) => credential(staffId),
-    resetClockPin: async (staffId: string) => credential(staffId),
-    listClockCredentials: async () => [],
-    unlockCredential: async (staffId: string) => credential(staffId),
+    listClockSignIn: async () => [],
+    setClockSsnLast4: async (staffId: string) => status(staffId),
+    clearClockSsnLast4: async (staffId: string) => status(staffId),
+    unlockClockSignIn: async (staffId: string) => status(staffId),
     listOpenPunches: async () => [],
     listMissedPunchReports: async () => [],
     reportMissedPunch: async (input: {
@@ -557,28 +554,28 @@ describe("KioskAdmin", () => {
       revokedAt: null,
     },
   ];
-  const credentials: ClockCredential[] = [
-    {
-      staffId: "user-alex",
-      agencyId: "agency-1",
-      employeeIdNumber: "1042",
-      failedAttempts: 0,
-      lockedUntil: null,
-      pinUpdatedAt: "2026-09-10T09:00:00",
-      updatedBy: "user-pat",
-    },
+  const signIn: ClockSignInStatus[] = [
+    { staffId: "user-alex", fullName: "Alex Rivera", employeeNumber: 1042, last4Source: "cover_sheet", lockedUntil: null },
+    { staffId: "user-sam", fullName: "Sam Chen", employeeNumber: 1043, last4Source: null, lockedUntil: null },
+    { staffId: "user-pat", fullName: "Pat Morgan", employeeNumber: 1044, last4Source: "hr", lockedUntil: null },
   ];
+  const hrSession = () =>
+    makeSession({
+      role: "hr",
+      roleKey: "hr",
+      permissions: { ...PM_PERMISSIONS, "members.invite": true },
+    } as Partial<SessionUser>);
 
-  it("lists tokens with rotate/revoke and credentials with reset", () => {
+  it("lists tokens with rotate/revoke; no PIN issuance or reset anywhere (T262)", () => {
     const store = makeKioskStore();
     const html = renderToStaticMarkup(
       <KioskAdmin
-        session={makeSession()}
+        session={hrSession()}
         store={store}
         sites={sites}
         staffList={staffList}
         initialTokens={tokens}
-        initialCredentials={credentials}
+        initialSignIn={signIn}
       />,
     );
     assert.ok(html.includes("Pairing tokens"));
@@ -586,14 +583,34 @@ describe("KioskAdmin", () => {
     assert.ok(html.includes("Maple House"), "token site");
     assert.ok(html.includes("Rotate"), "rotate action");
     assert.ok(html.includes("Revoke"), "revoke action");
-    assert.ok(html.includes("Clock credentials"));
-    assert.ok(html.includes("Alex Rivera"), "credential staff");
-    assert.ok(html.includes("ID 1042"), "employee ID number");
-    assert.ok(html.includes("Reset PIN"), "reset action");
-    assert.ok(html.includes("never recoverable"), "PIN warning");
+    for (const gone of ["Clock credentials", "Issue credential", "Reset PIN", "Generate PIN", "PIN — shown once"]) {
+      assert.ok(!html.includes(gone), `no PIN surface left: ${gone}`);
+    }
   });
 
-  it("gates the token section on hub.manage_staffing and credentials on hub.manage_pay_settings", () => {
+  it("HR sees each person's sign-in status and who is missing a last 4 — never the digits", () => {
+    const store = makeKioskStore();
+    const html = renderToStaticMarkup(
+      <KioskAdmin
+        session={hrSession()}
+        store={store}
+        sites={sites}
+        staffList={staffList}
+        initialTokens={tokens}
+        initialSignIn={signIn}
+      />,
+    );
+    assert.ok(html.includes("Kiosk clock sign-in"));
+    assert.ok(html.includes("Alex Rivera · Employee #1042"), "employee number shown");
+    assert.ok(html.includes("from the signed cover sheet"), "the cover sheet is the source");
+    assert.ok(html.includes("entered by HR"), "an HR entry is labelled");
+    assert.ok(html.includes("1 person is missing a last 4"), "HR sees who is missing");
+    assert.ok(html.includes("Add last 4"), "missing rows offer Add");
+    assert.ok(html.includes("Correct last 4"), "filled rows offer Correct");
+    assert.ok(html.includes('type="password"') === false, "no entry field until HR picks a row");
+  });
+
+  it("gates the token section on hub.manage_staffing and the sign-in card on the HR seat", () => {
     const store = makeKioskStore();
     const staffingOnly = renderToStaticMarkup(
       <KioskAdmin
@@ -604,11 +621,11 @@ describe("KioskAdmin", () => {
         sites={sites}
         staffList={staffList}
         initialTokens={tokens}
-        initialCredentials={credentials}
+        initialSignIn={signIn}
       />,
     );
     assert.ok(staffingOnly.includes("Pairing tokens"));
-    assert.ok(!staffingOnly.includes("Clock credentials"), "credentials hidden without hub.manage_pay_settings");
+    assert.ok(!staffingOnly.includes("Kiosk clock sign-in"), "a program manager does not get the last-4 card");
 
     const payOnly = renderToStaticMarkup(
       <KioskAdmin
@@ -619,11 +636,28 @@ describe("KioskAdmin", () => {
         sites={sites}
         staffList={staffList}
         initialTokens={tokens}
-        initialCredentials={credentials}
+        initialSignIn={signIn}
       />,
     );
     assert.ok(!payOnly.includes("Pairing tokens"), "tokens hidden without hub.manage_staffing");
-    assert.ok(payOnly.includes("Clock credentials"));
+    assert.ok(!payOnly.includes("Kiosk clock sign-in"), "pay settings alone is not the HR seat");
+
+    const hrNoInvite = renderToStaticMarkup(
+      <KioskAdmin
+        session={makeSession({
+          role: "hr",
+          roleKey: "hr",
+          permissions: { ...PM_PERMISSIONS, "members.invite": false },
+        } as Partial<SessionUser>)}
+        store={store}
+        sites={sites}
+        staffList={staffList}
+        initialTokens={tokens}
+        initialSignIn={signIn}
+      />,
+    );
+    assert.ok(!hrNoInvite.includes("Kiosk clock sign-in"), "the HR role still needs members.invite");
+    assert.ok(hrSession().roleKey === "hr");
   });
 
   it("KioskTokenReveal shows the token once with the kiosk URL and bookmark instructions", () => {
@@ -989,10 +1023,6 @@ class HostedShapeStore {
     return [punch({ id: "punch-open" })];
   }
   async listKioskTokens() {
-    void this.client.agencyId;
-    return [];
-  }
-  async listClockCredentials() {
     void this.client.agencyId;
     return [];
   }

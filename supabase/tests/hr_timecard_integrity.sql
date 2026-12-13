@@ -24,6 +24,14 @@ insert into hr_staff_permission_grants(agency_id,staff_id,permission_key,granted
  ('a5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000001','hub.remote_punch','d5100000-0000-0000-0000-000000000002');
 insert into hr_kiosk_tokens(agency_id,site_id,label,token_hash,created_by) values
  ('a5100000-0000-0000-0000-000000000001','c5100000-0000-0000-0000-000000000001','Front desk',encode(extensions.digest('tc-kiosk','sha256'),'hex'),'d5100000-0000-0000-0000-000000000002');
+-- T262: a kiosk punch needs a clock pass from a verified sign-in. These two
+-- stand in for sign-ins on the days the kiosk punches below are dated.
+insert into private.hr_kiosk_clock_passes(pass_hash,agency_id,site_id,token_id,staff_id,issued_at,expires_at)
+select encode(extensions.digest(x.pass,'sha256'),'hex'), t.agency_id, t.site_id, t.id,
+       'd5100000-0000-0000-0000-000000000001', x.at, x.at + interval '15 minutes'
+from hr_kiosk_tokens t,
+     (values ('tc-pass-2', (current_date-2)::timestamptz), ('tc-pass-4', (current_date-4)::timestamptz)) x(pass, at)
+where t.token_hash = encode(extensions.digest('tc-kiosk','sha256'),'hex');
 insert into hr_pay_periods(id,agency_id,starts_on,ends_on,status) values
  ('e5100000-0000-0000-0000-000000000001','a5100000-0000-0000-0000-000000000001','2026-09-13','2026-09-26','open'),
  ('e5100000-0000-0000-0000-000000000002','a5100000-0000-0000-0000-000000000001',current_date-30,current_date+30,'locked');
@@ -98,12 +106,12 @@ reset role;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d5100000-0000-0000-0000-000000000001"}',true);
 set local role authenticated;
 select throws_ok($$insert into hr_punches(agency_id,site_id,staff_id,kind,punched_at,created_by,verification_method) values ('a5100000-0000-0000-0000-000000000001','c5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000001','in',current_date-3,'d5100000-0000-0000-0000-000000000001','kiosk_pin')$$, '42501', null, 'An employee cannot backdate a kiosk-marked punch into a locked period');
-select lives_ok($$select submit_kiosk_punch('tc-kiosk','d5100000-0000-0000-0000-000000000001','in',current_date-2,null,null,null,null,null,true)$$, 'A signed-in kiosk with a valid token still clocks in');
-select throws_ok($$select submit_kiosk_punch('wrong','d5100000-0000-0000-0000-000000000001','in',current_date-2,null,null,null,null,null,true)$$, 'P0001', null, 'but not with a wrong token');
+select lives_ok($$select submit_kiosk_punch('tc-kiosk','tc-pass-2','in',current_date-2,null,null,null,null,null,true)$$, 'A signed-in kiosk with a valid token still clocks in');
+select throws_ok($$select submit_kiosk_punch('wrong','tc-pass-2','in',current_date-2,null,null,null,null,null,true)$$, 'P0001', null, 'but not with a wrong token');
 reset role;
 select set_config('request.jwt.claims','{"role":"anon"}',true);
 set local role anon;
-select lives_ok($$select submit_kiosk_punch('tc-kiosk','d5100000-0000-0000-0000-000000000001','in',current_date-4,null,null,null,null,null,true)$$, 'A signed-out kiosk clocks in');
+select lives_ok($$select submit_kiosk_punch('tc-kiosk','tc-pass-4','in',current_date-4,null,null,null,null,null,true)$$, 'A signed-out kiosk clocks in');
 reset role;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d5100000-0000-0000-0000-000000000003"}',true);
 set local role authenticated;

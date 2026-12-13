@@ -11,8 +11,9 @@
  * "in" | "out" | "break_in" | "break_out" | "transfer"; the meal-break
  * attestation travels as a JSON string in `attestation`. The raw kiosk token
  * travels alongside every submitKioskPunch call: the submit_kiosk_punch RPC
- * resolves the site from the token and stamps verification_method='kiosk_pin'
- * server-side, so neither the method nor a photo ever crosses this seam.
+ * resolves the site from the token, takes the staff member from the clock
+ * pass (T262), and stamps verification_method='kiosk_pin' server-side, so
+ * no method ever crosses this seam.
  *
  * The client is injectable: tests register a mock with setKioskClient, and
  * the page falls back to building a real client from the HrStore via
@@ -37,6 +38,12 @@ export type KioskPunchKind =
  */
 export interface KioskPunchInput {
   staffId: string;
+  /**
+   * T262: the clock pass returned by a successful verifyKioskCredential.
+   * The server takes the staff member from it and only accepts punch times
+   * inside its sign-in window; it is cleared with the kiosk session.
+   */
+  pass: string;
   siteId: string;
   kind: KioskPunchKind;
   /** ISO timestamp of the punch (may be backdated for offline sync). */
@@ -55,20 +62,33 @@ export interface KioskSite {
   agencyId: string;
 }
 
-export type KioskPinFailureReason = "bad_token" | "bad_pin" | "locked";
+/**
+ * T262 refusals. bad_credential is the ONE answer for an unknown employee
+ * number and a wrong last 4 (no hint which half failed); credential_missing
+ * means the staff record has no SSN last 4 yet and HR must add it.
+ */
+export type KioskCredentialFailureReason =
+  | "bad_token"
+  | "bad_credential"
+  | "credential_missing"
+  | "locked";
 
 export type KioskVerifyResult =
   | {
       ok: true;
       staffId: string;
       displayName: string;
+      /** Staff photo for the "is this you?" check; null when none on file. */
+      photoUrl: string | null;
+      /** Clock pass for this sign-in's punches. */
+      pass: string;
       siteId: string;
       siteName: string;
       agencyId: string;
     }
   | {
       ok: false;
-      reason: KioskPinFailureReason;
+      reason: KioskCredentialFailureReason;
       attemptsLeft?: number;
       lockedUntil?: string | null;
       siteId?: string | null;
@@ -106,11 +126,14 @@ export interface KioskIndividual {
 export interface KioskClient {
   /** Resolve a kiosk URL token to its site. Throws on an invalid token. */
   resolveKioskToken: (token: string) => Promise<KioskSite>;
-  /** Verify employee ID + PIN. */
-  verifyKioskPin: (
+  /**
+   * T262: verify employee number + SSN last 4 SERVER-SIDE. The kiosk never
+   * holds the expected value; it only learns yes/no.
+   */
+  verifyKioskCredential: (
     rawToken: string,
-    employeeId: string,
-    pin: string,
+    employeeNumber: string,
+    ssnLast4: string,
   ) => Promise<KioskVerifyResult>;
   /** Suggest today's shift / staffing pattern for the employee at this site. */
   suggestKioskShift: (
