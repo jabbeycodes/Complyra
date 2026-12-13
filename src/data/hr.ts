@@ -1182,7 +1182,15 @@ export function rollupCompliance(
 /* ------------------------------------------------------------------ */
 
 export interface PayrollRow {
+  /** The staff member's internal id (profile UUID). Never written to the CSV. */
   employeeId: string;
+  /**
+   * T261: the staff member's payroll EMPLOYEE NUMBER (a whole number, 100
+   * and up, unique within the agency — hr_staff_employee_numbers). This is
+   * what the CSV's employee_id column carries: Paycor / ADP / Gusto key on
+   * a simple employee number, never on an internal UUID.
+   */
+  employeeNumber: number;
   employeeEmail: string;
   employeeName: string;
   periodStart: string;
@@ -1279,6 +1287,120 @@ export function payRateFor(
   return rates.find((r) => r.staffId === staffId && r.siteId === siteId)?.hourlyRate ?? null;
 }
 
+/* ------------------------------------------------------------------ */
+/* T261: payroll employee numbers                                       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * One staff member's payroll employee number (hr_staff_employee_numbers).
+ * Assigned by the database when the membership is created (existing staff
+ * were backfilled from 100 in creation order); unique within the agency
+ * and never reused. Editable in Payroll → Pay settings.
+ */
+export interface HrStaffEmployeeNumber {
+  agencyId: string;
+  staffId: string;
+  employeeNumber: number;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+/** Same bounds as the database check (hr_staff_employee_numbers_range). */
+export const MIN_EMPLOYEE_NUMBER = 100;
+export const MAX_EMPLOYEE_NUMBER = 999_999_999;
+
+export const EMPLOYEE_NUMBER_RANGE_MESSAGE = "Employee numbers are whole numbers from 100 up.";
+
+/** True for a whole number inside the allowed range. */
+export function isValidEmployeeNumber(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= MIN_EMPLOYEE_NUMBER &&
+    value <= MAX_EMPLOYEE_NUMBER
+  );
+}
+
+/**
+ * Validates a typed employee number ("  104 " -> 104). Throws a plain
+ * message for anything that is not a whole number from 100 up.
+ */
+export function normalizeEmployeeNumber(input: string | number): number {
+  const raw = String(input).trim();
+  if (!/^\d{1,9}$/.test(raw)) throw new Error(EMPLOYEE_NUMBER_RANGE_MESSAGE);
+  const value = Number(raw);
+  if (!isValidEmployeeNumber(value)) throw new Error(EMPLOYEE_NUMBER_RANGE_MESSAGE);
+  return value;
+}
+
+/** The message shown when a number is already held (or was held) by someone else. */
+export function employeeNumberTakenMessage(employeeNumber: number): string {
+  return `Employee number ${employeeNumber} is already taken in this agency. Numbers are never reused — choose a different number.`;
+}
+
+/**
+ * Maps a failed employee-number write to a human message. Never returns
+ * backend text: every database error code the write can raise has its own
+ * sentence, and anything else is a plain retry message.
+ */
+export function employeeNumberWriteMessage(
+  error: { code?: string | null } | null | undefined,
+  employeeNumber: number,
+): string {
+  switch (error?.code) {
+    case "23505":
+      return employeeNumberTakenMessage(employeeNumber);
+    case "23514":
+    case "22003":
+      return EMPLOYEE_NUMBER_RANGE_MESSAGE;
+    case "42501":
+      return "You don't have permission to change employee numbers.";
+    case "22023":
+      return "That person is not a member of this agency.";
+    default:
+      return "Could not save the employee number. Please try again.";
+  }
+}
+
+/**
+ * The employee numbers for the people being exported. Reads the numbers on
+ * file; anyone without one is given the next number by the server
+ * (ensureEmployeeNumbers — a permission-checked write that persists the
+ * number and logs it to Activity), never invented here. Throws rather than
+ * return a person without a valid number: the export must never write a
+ * blank or a UUID in employee_id.
+ */
+export async function resolvePayrollEmployeeNumbers(
+  store: {
+    listEmployeeNumbers(): Promise<HrStaffEmployeeNumber[]>;
+    ensureEmployeeNumbers(
+      staffIds: string[],
+    ): Promise<Pick<HrStaffEmployeeNumber, "staffId" | "employeeNumber">[]>;
+  },
+  staffIds: readonly string[],
+): Promise<Map<string, number>> {
+  const wanted = [...new Set(staffIds)];
+  const numbers = new Map<string, number>();
+  if (wanted.length === 0) return numbers;
+  const want = new Set(wanted);
+  for (const row of await store.listEmployeeNumbers()) {
+    if (!want.has(row.staffId)) continue;
+    if (isValidEmployeeNumber(row.employeeNumber)) numbers.set(row.staffId, row.employeeNumber);
+  }
+  const missing = wanted.filter((id) => !numbers.has(id));
+  if (missing.length > 0) {
+    for (const row of await store.ensureEmployeeNumbers(missing)) {
+      if (isValidEmployeeNumber(row.employeeNumber)) numbers.set(row.staffId, row.employeeNumber);
+    }
+  }
+  if (wanted.some((id) => !numbers.has(id))) {
+    throw new Error(
+      "Some staff in this export have no employee number and one could not be assigned. Nothing was exported — check Payroll → Pay settings and try again.",
+    );
+  }
+  return numbers;
+}
+
 const PAYROLL_CSV_HEADERS = [
   "employee_id",
   "employee_email",
@@ -1324,8 +1446,10 @@ function formatHours(hours: number): string {
  * for any of the three:
  *  - employee_id / employee_email: the stable employee identifier. Paycor
  *    matches on employee ID (email as fallback); ADP's batch import keys on
- *    the employee/company code; Gusto matches on email. Keep employee_id as
- *    the payroll system's ID once assigned, email as the human fallback.
+ *    the employee/company code; Gusto matches on email. T261: employee_id
+ *    is the staff member's EMPLOYEE NUMBER (100+, unique per agency,
+ *    editable in Pay settings so it can match the processor's own ID) —
+ *    never the internal UUID; email is the human fallback.
  *  - period_start / period_end: the pay period the hours belong to (maps to
  *    the pay-period selector in each vendor's import; all three reject rows
  *    outside an open period).
@@ -1353,9 +1477,16 @@ function formatHours(hours: number): string {
 export function buildPayrollCsvExport(rows: PayrollRow[]): string {
   const lines = [PAYROLL_CSV_HEADERS.join(",")];
   for (const row of rows) {
+    // T261: employee_id is always a real employee number — a row without
+    // one stops the export rather than write a blank or a UUID.
+    if (!isValidEmployeeNumber(row.employeeNumber)) {
+      throw new Error(
+        `${row.employeeName || "A staff member"} has no employee number, so the payroll file was not created. Set one in Payroll → Pay settings and export again.`,
+      );
+    }
     lines.push(
       [
-        csvEscapeCell(row.employeeId),
+        String(row.employeeNumber),
         csvEscapeCell(row.employeeEmail),
         csvEscapeCell(row.employeeName),
         csvEscapeCell(row.periodStart),

@@ -106,6 +106,7 @@ function rowsFor(
   const approved = approvedTimecardSummary(approval, PERIOD);
   return payrollRowsForStaff({
     employeeId: STAFF,
+    employeeNumber: 104,
     employeeEmail: "dana@example.com",
     employeeName: "Dana Split",
     period: PERIOD,
@@ -119,7 +120,7 @@ function rowsFor(
   });
 }
 
-const PREFIX = "user-dana,dana@example.com,Dana Split,2026-09-13,2026-09-26";
+const PREFIX = "104,dana@example.com,Dana Split,2026-09-13,2026-09-26";
 
 // ---------------------------------------------------------------------------
 // T198 multi-site week

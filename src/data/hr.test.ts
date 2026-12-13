@@ -751,6 +751,7 @@ test("rollupCompliance picks the latest evidence when several rows match", () =>
 function payrollRow(overrides: Partial<PayrollRow> = {}): PayrollRow {
   return {
     employeeId: "emp-test-1",
+    employeeNumber: 101,
     employeeEmail: "test.staff@example.com",
     employeeName: "Test Staff",
     periodStart: "2026-09-01",
@@ -782,7 +783,7 @@ test("buildPayrollCsvExport serializes hour buckets with totals math intact", ()
   assert.equal(lines.length, 2);
   assert.equal(
     lines[1],
-    "emp-test-1,test.staff@example.com,Test Staff,2026-09-01,2026-09-15,40,5,8,0,6,2,61,,,",
+    "101,test.staff@example.com,Test Staff,2026-09-01,2026-09-15,40,5,8,0,6,2,61,,,",
   );
 });
 

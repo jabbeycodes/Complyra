@@ -112,6 +112,9 @@ import {
 import {
   DUE_SOON_DAYS,
   buildPayrollCsvExport,
+  resolvePayrollEmployeeNumbers,
+  normalizeEmployeeNumber,
+  type HrStaffEmployeeNumber,
   detectExceptions,
   formatPayRate,
   normalizePayRate,
@@ -138,7 +141,12 @@ import {
   approvedHoursLine,
   decisionByline,
 } from "./TimecardDecisionRecord";
-import { approvedSiteSplit, payrollRowsForStaff, splitPayPeriodBySite } from "../../data/payrollSites";
+import {
+  approvedSiteSplit,
+  payrollRowsForStaff,
+  splitPayPeriodBySite,
+  type StaffPayrollInput,
+} from "../../data/payrollSites";
 import {
   paidLeaveHours,
   payPeriodPunchWindow,
@@ -4885,7 +4893,8 @@ function PayrollTab({
         sites.find((x) => x.id === siteId)?.name ??
         staffList.find((x) => x.siteId === siteId && x.siteName)?.siteName ??
         "";
-      const perStaff: { rows: PayrollRow[]; approvalStatus: string }[] = await Promise.all(
+      const perStaff: { input: Omit<StaffPayrollInput, "employeeNumber">; approvalStatus: string }[] =
+        await Promise.all(
         staffList.map(async (s) => {
           const [punches, approval] = await Promise.all([
             store.listPunches(s.userId, punchWindow.from, punchWindow.to),
@@ -4901,7 +4910,7 @@ function PayrollTab({
           const siteHours = approvedSummary
             ? approvedSiteSplit(approval, punches, period, options)
             : splitPayPeriodBySite(punches, period, options);
-          const rows = payrollRowsForStaff({
+          const input = {
             employeeId: s.userId,
             employeeEmail: s.email,
             employeeName: s.fullName,
@@ -4911,13 +4920,24 @@ function PayrollTab({
             leave: paidLeaveHours(timeOff, s.userId, period),
             rates: payRates,
             siteName: siteLabel,
-          });
-          return { rows, approvalStatus: approval?.status ?? "pending" };
+          };
+          return { input, approvalStatus: approval?.status ?? "pending" };
         }),
       );
-      const approved = perStaff
-        .filter((r) => r.approvalStatus === "approved")
-        .flatMap((r) => r.rows);
+      const approvedStaff = perStaff.filter((r) => r.approvalStatus === "approved");
+      // T261: employee_id carries each person's employee number. Anyone
+      // without one is given the next number by the server (persisted and
+      // logged) before the file is built; if that fails, nothing exports.
+      const employeeNumbers = await resolvePayrollEmployeeNumbers(
+        store,
+        approvedStaff.map((r) => r.input.employeeId),
+      );
+      const approved: PayrollRow[] = approvedStaff.flatMap((r) =>
+        payrollRowsForStaff({
+          ...r.input,
+          employeeNumber: employeeNumbers.get(r.input.employeeId) as number,
+        }),
+      );
       downloadText(
         // Filename-level agency attribution only: the CSV body is a strict
         // vendor-import format and must not gain non-data rows.
@@ -5151,6 +5171,7 @@ function PaySettingsSection({
         <OvertimeRulesCard store={store} />
         <AccrualPoliciesCard store={store} />
         <SitePayRatesCard store={store} staffList={staffList} sites={sites} />
+        <EmployeeNumbersCard store={store} staffList={staffList} />
       </div>
     </div>
   );
@@ -5341,6 +5362,183 @@ export function SitePayRatesCard({
           <div className="hub-form-actions" style={{ marginTop: 12 }}>
             <button className="hub-btn primary" disabled={busy} onClick={save}>
               <Check size={16} /> {existing ? "Change pay rate" : "Save pay rate"}
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+/**
+ * T261: each person's payroll EMPLOYEE NUMBER — the simple number the
+ * payroll export writes in employee_id (Paycor / ADP / Gusto key on it).
+ * The database assigns one when someone joins (existing staff were
+ * numbered from 100 in the order they were added); this card lets pay
+ * settings managers change one to match the payroll provider. Gated with
+ * the other pay settings on hub.manage_pay_settings; the server enforces
+ * the same permission, keeps numbers unique and never reused, and logs
+ * every change to Activity.
+ */
+export function EmployeeNumbersCard({
+  store,
+  staffList,
+}: {
+  store: HrStore;
+  staffList: HubStaffEntry[];
+}) {
+  const [numbers, setNumbers] = useState<HrStaffEmployeeNumber[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [staffId, setStaffId] = useState("");
+  const [value, setValue] = useState("");
+
+  const load = () => {
+    setLoading(true);
+    setError("");
+    store
+      .listEmployeeNumbers()
+      .then((rows) => {
+        setNumbers(rows);
+        setLoading(false);
+      })
+      .catch((err) => {
+        setError(errMessage(err, "Could not load employee numbers."));
+        setLoading(false);
+      });
+  };
+
+  useEffect(load, [store]);
+
+  const numberOf = (id: string) => numbers.find((n) => n.staffId === id)?.employeeNumber ?? null;
+  const current = staffId ? numberOf(staffId) : null;
+
+  const save = async () => {
+    setNotice("");
+    if (!staffId) {
+      setError("Choose a staff member.");
+      return;
+    }
+    let next: number;
+    try {
+      next = normalizeEmployeeNumber(value);
+    } catch (err) {
+      setError(errMessage(err, "Enter a whole number from 100 up."));
+      return;
+    }
+    if (next === current) {
+      setError("");
+      setNotice(`${staffName(staffList, staffId)} already has employee number ${next}.`);
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const saved = await store.setEmployeeNumber(staffId, next);
+      setNumbers((prev) => [...prev.filter((n) => n.staffId !== saved.staffId), saved]);
+      setNotice(`${staffName(staffList, saved.staffId)} is now employee number ${saved.employeeNumber}.`);
+      setValue("");
+    } catch (err) {
+      setError(errMessage(err, "Could not save the employee number."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const rows = staffList
+    .slice()
+    .sort((a, b) => {
+      const na = numberOf(a.userId);
+      const nb = numberOf(b.userId);
+      if (na !== null && nb !== null) return na - nb;
+      if (na !== null) return -1;
+      if (nb !== null) return 1;
+      return a.fullName.localeCompare(b.fullName);
+    });
+
+  return (
+    <section className="hub-card hub-pay-card" aria-label="Employee numbers">
+      <h3>Employee numbers</h3>
+      <p className="hub-sub">
+        The number the payroll export puts in the employee_id column for
+        your payroll provider. Everyone gets one automatically when they
+        join, starting at 100. Change a number to match your provider&apos;s
+        employee ID. Numbers are unique and never reused.
+      </p>
+      {error && <div className="hub-error" role="alert">{error}</div>}
+      {notice && <p className="hub-sub" role="status">{notice}</p>}
+      {loading ? (
+        <p>Loading employee numbers…</p>
+      ) : (
+        <>
+          {rows.length === 0 ? (
+            <p className="hub-sub">No staff yet.</p>
+          ) : (
+            <ul className="hub-list" aria-label="Employee numbers">
+              {rows.map((s) => {
+                const n = numberOf(s.userId);
+                return (
+                  <li className="hub-list-item" key={s.userId} data-testid="employee-number-row">
+                    <div className="hub-item-main">
+                      <span className="hub-item-title">{s.fullName}</span>
+                      <span className="hub-item-sub">
+                        {n === null ? "No number yet — one is assigned at the next payroll export" : `Employee #${n}`}
+                      </span>
+                    </div>
+                    <div className="hub-row">
+                      <button
+                        className="hub-btn"
+                        disabled={busy}
+                        onClick={() => {
+                          setStaffId(s.userId);
+                          setValue(n === null ? "" : String(n));
+                          setError("");
+                          setNotice("");
+                        }}
+                      >
+                        Change
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <div className="hub-form" style={{ marginTop: 12 }}>
+            <label>
+              Staff member
+              <AppSelect
+                value={staffId}
+                onChange={setStaffId}
+                options={[
+                  { value: "", label: "Choose a person…" },
+                  ...staffList
+                    .slice()
+                    .sort((a, b) => a.fullName.localeCompare(b.fullName))
+                    .map((s) => ({ value: s.userId, label: s.fullName })),
+                ]}
+              />
+            </label>
+            <label>
+              Employee number
+              <input
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                placeholder="100"
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+              />
+            </label>
+          </div>
+          {current !== null && (
+            <p className="hub-sub">Current number: {current}. Saving replaces it.</p>
+          )}
+          <div className="hub-form-actions" style={{ marginTop: 12 }}>
+            <button className="hub-btn primary" disabled={busy} onClick={save}>
+              <Check size={16} /> Save employee number
             </button>
           </div>
         </>

@@ -76,6 +76,7 @@ import type {
   HrShiftSwap,
   HrStaffingPattern,
   HrStaffSitePayRate,
+  HrStaffEmployeeNumber,
   HrApprovedPunch,
   HrTimecardApproval,
   HrTimecardEvent,
@@ -99,6 +100,9 @@ import {
   dateKeyOf,
   hrShiftSpanProblem,
   normalizePayRate,
+  normalizeEmployeeNumber,
+  employeeNumberWriteMessage,
+  employeeNumberTakenMessage,
   rollPayPeriodsForward,
 } from "./hr";
 import {
@@ -550,6 +554,21 @@ export interface HrStore {
   listSitePayRates(): Promise<HrStaffSitePayRate[]>;
   setSitePayRate(staffId: string, siteId: string, hourlyRate: string): Promise<HrStaffSitePayRate>;
   removeSitePayRate(staffId: string, siteId: string): Promise<void>;
+  /*
+   * T261: payroll employee numbers (hr_staff_employee_numbers). The
+   * database assigns one when a membership is created; numbers are 100+,
+   * unique within the agency and never reused. setEmployeeNumber needs
+   * hub.manage_pay_settings (enforced by the set_staff_employee_number
+   * RPC) and the server logs the change to Activity. ensureEmployeeNumbers
+   * is the payroll export's safety net: anyone listed without a number is
+   * given the next one by the server (persisted + logged) and every listed
+   * number is returned. Errors are always human sentences.
+   */
+  listEmployeeNumbers(): Promise<HrStaffEmployeeNumber[]>;
+  setEmployeeNumber(staffId: string, employeeNumber: string | number): Promise<HrStaffEmployeeNumber>;
+  ensureEmployeeNumbers(
+    staffIds: string[],
+  ): Promise<Pick<HrStaffEmployeeNumber, "staffId" | "employeeNumber">[]>;
   /* Shift swaps (HR-PHASE2) */
   listShiftSwaps(scope?: {
     staffId?: string;
@@ -1094,6 +1113,18 @@ function mapSitePayRate(r: Record<string, unknown>): HrStaffSitePayRate {
     hourlyRate: String(r.hourly_rate),
     updatedBy: (r.updated_by as string | null) ?? null,
     updatedAt: String(r.updated_at),
+  };
+}
+
+const EMPLOYEE_NUMBER_COLUMNS = "agency_id, staff_id, employee_number, updated_by, updated_at";
+
+function mapEmployeeNumber(r: Record<string, unknown>): HrStaffEmployeeNumber {
+  return {
+    agencyId: String(r.agency_id),
+    staffId: String(r.staff_id),
+    employeeNumber: Number(r.employee_number),
+    updatedBy: (r.updated_by as string | null) ?? null,
+    updatedAt: String(r.updated_at ?? ""),
   };
 }
 
@@ -3510,6 +3541,57 @@ export class SupabaseHrStore implements HrStore {
     throwIf(error, "Could not remove the pay rate");
   }
 
+  /* --------------------- T261: payroll employee numbers ------------------- */
+
+  async listEmployeeNumbers(): Promise<HrStaffEmployeeNumber[]> {
+    const { data, error } = await this.client
+      .from("hr_staff_employee_numbers")
+      .select(EMPLOYEE_NUMBER_COLUMNS)
+      .eq("agency_id", this.agencyId)
+      .order("employee_number", { ascending: true });
+    if (error) throw new Error("Could not load employee numbers. Please try again.");
+    return (data ?? []).map((r) => mapEmployeeNumber(r as Record<string, unknown>));
+  }
+
+  async setEmployeeNumber(staffId: string, employeeNumber: string | number): Promise<HrStaffEmployeeNumber> {
+    const value = normalizeEmployeeNumber(employeeNumber);
+    if (!staffId) throw new Error("Choose a staff member.");
+    const { data, error } = await this.client.rpc("set_staff_employee_number", {
+      p_agency_id: this.agencyId,
+      p_staff_id: staffId,
+      p_employee_number: value,
+    });
+    if (error) throw new Error(employeeNumberWriteMessage(error, value));
+    const row = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | null | undefined;
+    // A write that answers with no row did not happen (never assume it did).
+    if (!row || Number(row.employee_number) !== value) {
+      throw new Error("Could not save the employee number. Please try again.");
+    }
+    return mapEmployeeNumber(row);
+  }
+
+  async ensureEmployeeNumbers(
+    staffIds: string[],
+  ): Promise<Pick<HrStaffEmployeeNumber, "staffId" | "employeeNumber">[]> {
+    const ids = [...new Set(staffIds.filter(Boolean))];
+    if (ids.length === 0) return [];
+    const { data, error } = await this.client.rpc("ensure_staff_employee_numbers", {
+      p_agency_id: this.agencyId,
+      p_staff_ids: ids,
+    });
+    if (error) {
+      throw new Error(
+        error.code === "42501"
+          ? "You don't have permission to export payroll."
+          : "Could not assign employee numbers for the export. Please try again.",
+      );
+    }
+    return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+      staffId: String(r.staff_id),
+      employeeNumber: Number(r.employee_number),
+    }));
+  }
+
   /* ------------------------------- Shift swaps --------------------------- */
 
   private async getSwap(id: string): Promise<HrShiftSwap> {
@@ -4354,6 +4436,10 @@ interface LocalBucket {
   overtimeRules: HrOvertimeRules | null;
   /** D53: per-site pay rates (mirrors hr_staff_site_pay_rates). */
   payRates: HrStaffSitePayRate[];
+  /** T261: payroll employee numbers (mirrors hr_staff_employee_numbers). */
+  employeeNumbers: HrStaffEmployeeNumber[];
+  /** T261: every number ever issued and to whom (numbers are never reused). */
+  employeeNumberLedger: { employeeNumber: number; staffId: string }[];
   swaps: HrShiftSwap[];
   /* Kiosk time clock (Worker 3) */
   kioskTokens: LocalKioskTokenRow[];
@@ -4435,6 +4521,8 @@ function emptyBucket(): LocalBucket {
     ledger: [],
     overtimeRules: null,
     payRates: [],
+    employeeNumbers: [],
+    employeeNumberLedger: [],
     swaps: [],
     kioskTokens: [],
     credentials: [],
@@ -5344,6 +5432,9 @@ class LocalHrStore implements HrStore {
         if (bucket.overtimeRules === undefined) bucket.overtimeRules = null;
         // Buckets written before D53 per-site pay rates have no rates array.
         if (!Array.isArray(bucket.payRates)) bucket.payRates = [];
+        // Buckets written before T261 have no employee numbers.
+        if (!Array.isArray(bucket.employeeNumbers)) bucket.employeeNumbers = [];
+        if (!Array.isArray(bucket.employeeNumberLedger)) bucket.employeeNumberLedger = [];
         // Buckets written before the kiosk build existed have no kiosk arrays.
         if (!Array.isArray(bucket.kioskTokens)) bucket.kioskTokens = [];
         if (!Array.isArray(bucket.credentials)) bucket.credentials = [];
@@ -7353,6 +7444,82 @@ class LocalHrStore implements HrStore {
       b.payRates = b.payRates.filter(
         (r) => !(r.agencyId === this.agencyId && r.staffId === staffId && r.siteId === siteId),
       );
+    });
+  }
+
+  /* --------------------- T261: payroll employee numbers ------------------- */
+  // Mirrors the database rules: 100+, unique within the agency, never
+  // reused (a ledger of every number issued), and the next number is always
+  // past the highest ever issued.
+
+  private nextLocalEmployeeNumber(b: LocalBucket): number {
+    let max = 99;
+    for (const r of b.employeeNumbers) if (r.agencyId === this.agencyId) max = Math.max(max, r.employeeNumber);
+    for (const l of b.employeeNumberLedger) max = Math.max(max, l.employeeNumber);
+    return max + 1;
+  }
+
+  async listEmployeeNumbers(): Promise<HrStaffEmployeeNumber[]> {
+    return this.load()
+      .employeeNumbers.filter((r) => r.agencyId === this.agencyId)
+      .sort((a, b) => a.employeeNumber - b.employeeNumber)
+      .map((r) => ({ ...r }));
+  }
+
+  async setEmployeeNumber(staffId: string, employeeNumber: string | number): Promise<HrStaffEmployeeNumber> {
+    const value = normalizeEmployeeNumber(employeeNumber);
+    if (!staffId) throw new Error("Choose a staff member.");
+    return this.mutate((b) => {
+      const holder =
+        b.employeeNumberLedger.find((l) => l.employeeNumber === value)?.staffId ??
+        b.employeeNumbers.find((r) => r.agencyId === this.agencyId && r.employeeNumber === value)?.staffId;
+      if (holder && holder !== staffId) throw new Error(employeeNumberTakenMessage(value));
+      if (!b.employeeNumberLedger.some((l) => l.employeeNumber === value)) {
+        b.employeeNumberLedger.push({ employeeNumber: value, staffId });
+      }
+      const existing = b.employeeNumbers.find(
+        (r) => r.agencyId === this.agencyId && r.staffId === staffId,
+      );
+      if (existing) {
+        existing.employeeNumber = value;
+        existing.updatedBy = this.userId;
+        existing.updatedAt = nowIso();
+        return { ...existing };
+      }
+      const row: HrStaffEmployeeNumber = {
+        agencyId: this.agencyId,
+        staffId,
+        employeeNumber: value,
+        updatedBy: this.userId,
+        updatedAt: nowIso(),
+      };
+      b.employeeNumbers.push(row);
+      return { ...row };
+    });
+  }
+
+  async ensureEmployeeNumbers(
+    staffIds: string[],
+  ): Promise<Pick<HrStaffEmployeeNumber, "staffId" | "employeeNumber">[]> {
+    const ids = [...new Set(staffIds.filter(Boolean))];
+    if (ids.length === 0) return [];
+    return this.mutate((b) => {
+      for (const staffId of ids) {
+        if (b.employeeNumbers.some((r) => r.agencyId === this.agencyId && r.staffId === staffId)) continue;
+        const employeeNumber = this.nextLocalEmployeeNumber(b);
+        b.employeeNumbers.push({
+          agencyId: this.agencyId,
+          staffId,
+          employeeNumber,
+          updatedBy: this.userId,
+          updatedAt: nowIso(),
+        });
+        b.employeeNumberLedger.push({ employeeNumber, staffId });
+      }
+      return b.employeeNumbers
+        .filter((r) => r.agencyId === this.agencyId && ids.includes(r.staffId))
+        .sort((x, y) => x.employeeNumber - y.employeeNumber)
+        .map((r) => ({ staffId: r.staffId, employeeNumber: r.employeeNumber }));
     });
   }
 
