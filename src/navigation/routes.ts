@@ -106,11 +106,16 @@ function decode(value: string): string | null {
 
 /**
  * Hashes owned by standalone screens that render outside the app shell:
- * the punch-only kiosk and the account-free consent signing page. The
- * router must never rewrite or redirect them.
+ * the punch-only kiosk and the account-free token pages (consent signing,
+ * candidate intake, employee and family activation, the applicant cover
+ * sheet). The router must never rewrite or redirect them: a link pasted
+ * into a tab where the app is already up arrives as a hashchange that the
+ * router sees before main.tsx's public-route switch, and rewriting it to
+ * #/overview strands the visitor on Sign in (T263 retest, 2026-12-13).
+ * Whether a token is valid is decided by each page and its RPC, not here.
  */
 export function isStandaloneHash(hash: string): boolean {
-  return /^#?\/(?:(?:clock\/k|consent-sign|candidate-intake|employee-activate|set-password)\/|setup\/?$)/.test(hash);
+  return /^#?\/(?:(?:clock\/k|consent-sign|candidate-intake|employee-activate|cover-sheet|set-password)\/|family-activate(?:\/|$)|setup\/?$)/.test(hash);
 }
 
 /** Parse a location hash into a route, or null when it is not a route. */

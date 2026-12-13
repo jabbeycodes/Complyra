@@ -5,7 +5,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(80);
+select plan(82);
 
 insert into agencies (id, name, agency_code, state_code, status) values
  ('a2630000-0000-0000-0000-000000000001', 'Cover sheet test agency', 'COVERTEST-MO', 'MO', 'active'),
@@ -92,6 +92,16 @@ select throws_ok(format($$ select cover_sheet_public(%L, 'sign', '{"lastName":"R
     current_setting('test.early_token')),
   'P0001', 'This cover sheet is not ready for your signature yet. HR and the hiring manager finish their sections first.',
   'The candidate cannot sign ahead of HR and the manager');
+
+-- T263 retest (2026-12-13): the signed-out open must register for HR.
+set local role authenticated;
+select pg_temp.as_user('d2630000-0000-0000-0000-000000000001');
+select isnt(cover_sheet_manage('a2630000-0000-0000-0000-000000000001', 'detail', pg_temp.sheet())->'link'->>'openedAt', null,
+  'The candidate opening the link registers on HR''s view (no longer "not opened yet")');
+reset role;
+select is((select count(*)::int from private.applicant_cover_sheet_events
+    where sheet_id = pg_temp.sheet() and event = 'link_opened'), 1,
+  'The open is logged once');
 
 set local role authenticated;
 select pg_temp.as_user('d2630000-0000-0000-0000-000000000001');

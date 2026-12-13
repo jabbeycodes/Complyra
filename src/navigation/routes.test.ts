@@ -11,6 +11,10 @@ import {
   parseRouteHash,
   routeHash,
 } from "./routes";
+import { coverSheetToken } from "../features/coverSheet/coverSheet";
+import { candidateIntakeToken } from "../features/candidates/intake";
+import { employeeActivationToken } from "../features/candidates/activation";
+import { familyActivationRoute } from "../data/familyAccess";
 
 test("every canonical page has a slug that round-trips", () => {
   for (const page of [...CANONICAL_PAGE_ORDER, "Consents", "Help"]) {
@@ -106,6 +110,40 @@ test("public access links belong to their own screens", () => {
   assert.equal(parseRouteHash(`#/consent-sign/${"a".repeat(64)}`), null);
   assert.ok(!isStandaloneHash("#nonexistent-page"));
   assert.ok(!isStandaloneHash("#/overview"));
+});
+
+// T263 retest FAIL (2026-12-13): the cover-sheet signing link was missing
+// from this list, so a link that arrived while the app was up (pasted into
+// a tab on Sign in) was rewritten to #/overview and the candidate never
+// reached the sheet.
+test("the applicant cover-sheet link belongs to its own screen", () => {
+  const link = `#/cover-sheet/${"ab".repeat(32)}`;
+  assert.ok(isStandaloneHash(link));
+  assert.equal(parseRouteHash(link), null, "it is not an in-app page");
+  assert.equal(initialPageForHash(link), initialPageForHash(""), "and it never picks the first page");
+  assert.ok(!isStandaloneHash("#/cover-sheets"), "the HR board's name is not the candidate link");
+  assert.ok(!isStandaloneHash("#/hub/cover-sheets"), "the HR board stays an in-app page");
+});
+
+test("every account-free page main.tsx serves is exempt from the router", () => {
+  const token = "c0".repeat(32);
+  const served = [
+    `#/employee-activate/${token}`,
+    `#/candidate-intake/${token}`,
+    `#/cover-sheet/${token}`,
+    `#/family-activate/${token}`,
+    "#/family-activate", // a cut-short family link still opens the family page
+    `#/family-activate/${token.slice(0, 53)}`,
+  ];
+  for (const hash of served) {
+    const public_ = Boolean(employeeActivationToken(hash) || candidateIntakeToken(hash) || coverSheetToken(hash) || familyActivationRoute(hash));
+    assert.ok(public_, `${hash} is served by main.tsx`);
+    assert.ok(isStandaloneHash(hash), `${hash} must not be rewritten by the app router`);
+  }
+  // The exemption only stops the rewrite; it never makes an in-app page public.
+  for (const hash of ["#/overview", "#/hub", "#/hub/cover-sheets", "#/people", "#/family", "#/cover-sheet"]) {
+    assert.ok(!isStandaloneHash(hash), `${hash} stays behind sign-in`);
+  }
 });
 
 test("a page named like its section appears once in the breadcrumb", () => {
