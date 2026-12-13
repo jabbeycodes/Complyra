@@ -108,3 +108,25 @@ test("a declined consent is answered, named, and not a problem until its review 
 test("a declined consent has its own badge, never Current", () => {
   assert.deepEqual(consentBadge({ kind: "declined", text: "Declined", row: null, daysUntilReview: 90 }, "dsp"), { status: "pending", label: "Declined", description: "Answered No. Permission was not given." });
 });
+
+test("DSP view: unavailable packet data never marks a current Individual as needing action over Rights", () => {
+  // Regression for PR #323: the DSP coverage path cannot read rights packets,
+  // so it passes null. A fully current Individual must not be flagged
+  // needsAction, and no Rights verdict may be rendered from the DSP view.
+  const [ellis] = coverageRows({ register, rightsPackets: null, consentPackets: null, roleKey: "dsp", today: TODAY });
+  assert.equal(ellis.currentCount, 2);
+  assert.equal(ellis.requiredCount, 2);
+  assert.deepEqual(ellis.problems, []);
+  assert.equal(ellis.rightsBadge, null);
+  assert.equal(ellis.needsAction, false);
+});
+
+test("a role that can read packets still sees the true never-signed Rights status", () => {
+  // Same register as the DSP case, but the packet list actually loaded and is
+  // empty: Rights alone must flag the otherwise-current Individual.
+  const [ellis] = coverageRows({ register, rightsPackets: [], consentPackets: [], roleKey: "house_manager", today: TODAY });
+  assert.equal(ellis.currentCount, 2);
+  assert.deepEqual(ellis.problems, []);
+  assert.equal(ellis.rightsBadge?.label, "Not yet signed");
+  assert.equal(ellis.needsAction, true);
+});

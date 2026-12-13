@@ -41,7 +41,10 @@ export function useConsentCoverage() {
     useEffect(() => { void load(); }, [load, session?.userId]);
 
     const rows = useMemo(() => register
-        ? coverageRows({ register, rightsPackets: seesPackets ? rights : [], consentPackets: requests, roleKey: role })
+        // Roles that cannot read rights packets (DSPs) pass null, never an
+        // empty list: null is the "no verdict" state, while [] would read as
+        // never_signed and falsely flag every Individual they can see.
+        ? coverageRows({ register, rightsPackets: seesPackets ? rights : null, consentPackets: requests, roleKey: role })
         : [], [register, rights, requests, role, seesPackets]);
 
     return { register, rows, error, setError, load, seesPackets };
