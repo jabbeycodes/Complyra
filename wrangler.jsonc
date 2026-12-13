@@ -7,7 +7,8 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "not_found_handling": "single-page-application"
+    "not_found_handling": "single-page-application",
+      "run_worker_first": ["/api", "/api/*", "/site", "/privacy", "/terms", "/security"]
   },
   "routes": [{ "pattern": "secure.complyrer.com", "custom_domain": true }],
   // Used only to build the app's Content-Security-Policy for responses the
