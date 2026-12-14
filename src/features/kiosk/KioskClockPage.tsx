@@ -8,8 +8,13 @@
  * Flow: token check -> employee number (keypad) -> last 4 of the SSN
  * (keypad) -> "is this you?" home with the staff photo -> action
  * (CLOCK IN / CLOCK OUT / BREAK / TRANSFER) -> per-action steps
- * (shift suggestion + EVV pick for clock-in, meal-break attestation for
- * clock-out) -> confirmation (auto-resets after 8s).
+ * (shift suggestion + EVV pick for clock-in; clock-out records straight
+ * away) -> confirmation (auto-resets after 8s).
+ *
+ * T277: there are no meal breaks in this operation, so clock-out asks no
+ * break question and the out punch carries no attestation (null, the same
+ * "not asked" value every other punch kind already sends). Historical
+ * punches that carry {"meal_break_taken": ...} are left as recorded.
  *
  * T262: the credential is DERIVED from the staff record — employee number
  * (T261) + the last 4 of the Social Security number. The kiosk sends the
@@ -74,7 +79,6 @@ type Step =
   | "today"
   | "action"
   | "clockin"
-  | "attest"
   | "confirm";
 
 interface Session {
@@ -85,14 +89,8 @@ interface Session {
   pass: string;
 }
 
-interface MealAttestation {
-  mealBreakTaken: boolean;
-  askedAt: string;
-}
-
 interface PunchIntent {
   kind: KioskPunchKind;
-  attestation: MealAttestation | null;
 }
 
 interface ConfirmInfo {
@@ -107,7 +105,7 @@ interface ConfirmInfo {
 const CONFIRM_RESET_MS = 8000;
 /** Any signed-in step returns to the number pad after this long untouched. */
 const SIGNED_IN_IDLE_MS = 90_000;
-const SIGNED_IN_STEPS: readonly Step[] = ["home", "today", "action", "clockin", "attest"];
+const SIGNED_IN_STEPS: readonly Step[] = ["home", "today", "action", "clockin"];
 
 /** Plain kiosk copy for each refusal (T262). One message for both halves. */
 export const KIOSK_CREDENTIAL_MESSAGES = {
@@ -166,14 +164,6 @@ function formatCountdown(lockedUntil: string, now: number): string {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
-}
-
-/** Serialize the meal-break attestation for the punch's jsonb column. */
-function serializeAttestation(attestation: MealAttestation): string {
-  return JSON.stringify({
-    meal_break_taken: attestation.mealBreakTaken,
-    asked_at: attestation.askedAt,
-  });
 }
 
 /* ------------------------- numeric keypad ------------------------------ */
@@ -473,16 +463,13 @@ export default function KioskClockPage({ token }: { token: string }) {
 
   const beginClockOut = () => {
     setError(null);
-    setStep("attest");
+    void submitPunch({ kind: "out" });
   };
 
   const beginBreak = () => {
     if (!status) return;
     setError(null);
-    void submitPunch({
-      kind: status.onBreak ? "break_out" : "break_in",
-      attestation: null,
-    });
+    void submitPunch({ kind: status.onBreak ? "break_out" : "break_in" });
   };
 
   const beginTransfer = () => {
@@ -497,14 +484,7 @@ export default function KioskClockPage({ token }: { token: string }) {
 
   const confirmClockInDetails = () => {
     setError(null);
-    void submitPunch({ kind: transferMode ? "transfer" : "in", attestation: null });
-  };
-
-  const handleAttestation = (mealBreakTaken: boolean) => {
-    void submitPunch({
-      kind: "out",
-      attestation: { mealBreakTaken, askedAt: new Date().toISOString() },
-    });
+    void submitPunch({ kind: transferMode ? "transfer" : "in" });
   };
 
   /* --------------------------- punch submit ----------------------------- */
@@ -526,9 +506,8 @@ export default function KioskClockPage({ token }: { token: string }) {
       // by the submit_kiosk_punch RPC — the token authenticates the device,
       // the clock pass the person.
       offline: false,
-      attestation: nextIntent.attestation
-        ? serializeAttestation(nextIntent.attestation)
-        : null,
+      // T277: no break question on any punch — "not asked" is null.
+      attestation: null,
       note: nextIntent.kind === "transfer" ? "Service/individual transfer at kiosk" : null,
     };
     let offline = false;
@@ -1039,37 +1018,6 @@ export default function KioskClockPage({ token }: { token: string }) {
                 )}
               </div>
             )}
-            <button
-              type="button"
-              className="kiosk-btn kiosk-btn-ghost"
-              onClick={() => setStep("action")}
-            >
-              Back
-            </button>
-          </div>
-        )}
-
-        {step === "attest" && (
-          <div className="kiosk-panel">
-            <p className="kiosk-big">Did you take your 30-minute meal break?</p>
-            <div className="kiosk-actions">
-              <button
-                type="button"
-                className="kiosk-btn kiosk-btn-clockin"
-                onClick={() => handleAttestation(true)}
-                disabled={punchBusy}
-              >
-                YES
-              </button>
-              <button
-                type="button"
-                className="kiosk-btn kiosk-btn-clockout"
-                onClick={() => handleAttestation(false)}
-                disabled={punchBusy}
-              >
-                NO
-              </button>
-            </div>
             <button
               type="button"
               className="kiosk-btn kiosk-btn-ghost"

@@ -100,7 +100,12 @@ export interface HrPunch {
   /** True when punched from a personal device under a hub.remote_punch grant. */
   remote?: boolean;
   roundedPunchedAt?: string | null;
-  /** jsonb attestation payload, e.g. {"meal_break_taken": true}. */
+  /**
+   * jsonb attestation payload. Null on new punches (T277 removed the kiosk
+   * meal-break question); historical kiosk out punches may carry
+   * {"meal_break_taken": true|false, "asked_at": ...}. Display-only data:
+   * nothing computes pay or deductions from it.
+   */
   attestation?: unknown;
   /** Groups the out->in pair that is a transfer between sites/individuals. */
   transferGroup?: string | null;

@@ -361,7 +361,7 @@ describe("KioskClockPage", () => {
     expect(screen.queryByText(/Welcome/)).toBeNull();
   });
 
-  it("asks the meal-break attestation on clock-out and records the answer", async () => {
+  it("T277: clocks out in one tap with no meal-break question and sends no break answer", async () => {
     const { client, submitted } = makeClient({
       fetchKioskStatus: async () => ({
         clockedIn: true,
@@ -377,20 +377,17 @@ describe("KioskClockPage", () => {
 
     expect(screen.getByText(/Clocked in since/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "CLOCK OUT" }));
-    expect(
-      await screen.findByText("Did you take your 30-minute meal break?"),
-    ).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "YES" }));
 
     expect(await screen.findByText("Clocked out")).toBeTruthy();
+    expect(screen.queryByText(/meal break/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: "YES" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "NO" })).toBeNull();
     expect(submitted).toHaveLength(1);
     expect(submitted[0].token).toBe("good-token");
     expect(submitted[0].input.kind).toBe("out");
     expect("verificationMethod" in submitted[0].input).toBe(false);
-    expect(
-      (JSON.parse(submitted[0].input.attestation as string) as { meal_break_taken: boolean })
-        .meal_break_taken,
-    ).toBe(true);
+    // "Not asked": the same null every other punch kind sends.
+    expect(submitted[0].input.attestation).toBeNull();
   });
 
   it("records a break punch straight from the action screen", async () => {
@@ -631,7 +628,6 @@ describe("KioskClockPage — A2 punch state reconciliation", () => {
     await loginToActions();
     expect(await screen.findByText(/Clocked in since/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "CLOCK OUT" }));
-    fireEvent.click(await screen.findByRole("button", { name: "YES" }));
     expect(await screen.findByText("Clocked out")).toBeTruthy();
     expect(await screen.findByText("2 punches waiting to sync")).toBeTruthy();
 
