@@ -123,7 +123,6 @@ import type {
   TrainingCourseAssignment,
   TrainingCourseCompletion,
   SaveTrainingTemplateInput,
-  TrainingHourRules,
   TrainingSession,
   TrainingSheetRecord,
   TrainingSheetReturn,
@@ -741,7 +740,6 @@ import {
   sumHours,
   validateHoursWaiverInput,
   validateTrainingLineInput,
-  trainingHourRulesFrom,
   trainingDueOnFrom,
 } from "../features/training/gate";
 import {
@@ -9175,21 +9173,6 @@ export class HostedApi implements ComplyraApi {
     }
   }
 
-  private async p2HourRules(session: SessionUser): Promise<TrainingHourRules> {
-    try {
-      const store = createRulesStore({
-        userId: session.userId,
-        fullName: session.fullName,
-        isOperator: Boolean(session.platformAdmin),
-        adminOfAgencyId: session.roleKey === "administrator" ? session.agencyId : null,
-        memberOfAgencyIds: [session.agencyId],
-      });
-      return trainingHourRulesFrom(await store.effectiveRules(session.agencyId));
-    } catch {
-      return trainingHourRulesFrom(null);
-    }
-  }
-
   /** Internal generator — no permission check; callers gate access. */
   private async p2GenerateTraining(input: {
     agencyId: string;
@@ -9547,14 +9530,13 @@ export class HostedApi implements ComplyraApi {
         .eq("user_id", userId);
       return (data ?? []) as Record<string, unknown>[];
     };
-    const [sessionRows, returnRows, recordRows, hourRules, waiverRows, completionRows] = await Promise.all([
+    const [sessionRows, returnRows, recordRows, waiverRows, completionRows] = await Promise.all([
       fetchRows("training_sessions"),
       fetchRows("training_sheet_returns"),
       fetchRows("training_sheet_records"),
-      this.p2HourRules(session),
       fetchRows("training_hours_waivers"),
-      // T269: catalog completions — their hours join the in-ratio total,
-      // as private.training_hours_of() counts them server-side.
+      // T269: catalog completions — their hours join the recorded total, as
+      // private.training_hours_of() counts them (D55: recorded, never gating).
       fetchRows("training_course_completions"),
     ]);
     const sessions = sessionRows.map((row) => this.mapTrainingSession(row));
@@ -9585,11 +9567,9 @@ export class HostedApi implements ComplyraApi {
       sessions,
       returns: returnRows.map((row) => this.mapTrainingReturn(row)),
       records: recordRows.map((row) => this.mapTrainingRecord(row)),
-      hourRules,
       chartChecklists,
       hoursWaivers: waiverRows.map((row) => this.mapTrainingHoursWaiver(row)),
       courseCompletions: completionRows.map((row) => this.mapTrainingCourseCompletion(row)),
-      today,
     });
   }
 
@@ -9661,7 +9641,6 @@ export class HostedApi implements ComplyraApi {
         overdueCount: profile.counts.overdue,
         hoursTotal: profile.hoursTotal,
         hoursWithHm: profile.hoursWithHm,
-        hoursWaiverNote: profile.hoursWaiver ? (profile.gateWaivedNotes ?? []).join(" · ") : null,
       });
     }
     rows.sort((a, b) => Number(a.clearedForInRatio) - Number(b.clearedForInRatio));

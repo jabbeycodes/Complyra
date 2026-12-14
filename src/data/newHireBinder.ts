@@ -54,28 +54,16 @@ import {
 } from "./starterDocuments";
 import type { PerformanceRecordsSummary } from "./performanceRecords";
 import type { StaffTrainingProfile } from "./types";
-import { DEFAULT_TRAINING_HOUR_RULES, hoursWaiverSuffix } from "../features/training/gate";
-
 /**
- * D41 (b): the hours behind a training note, whatever its state — "22.0 of
- * 20 hours (10.0 of 8 with the House Manager)". The guide lane found hours
- * appeared only while short; a cleared note showed topics alone.
+ * The hours behind a training note, whatever its state — "22.0 hours
+ * recorded (10.0 with the House Manager)". D55: information only — never
+ * "of N", never a shortfall, never the reason an item is open.
  */
 export function trainingHoursPhrase(profile: StaffTrainingProfile): string {
-  const rules = profile.hourRules ?? DEFAULT_TRAINING_HOUR_RULES;
   return (
-    `${profile.hoursTotal.toFixed(1)} of ${rules.minHours} hours ` +
-    `(${profile.hoursWithHm.toFixed(1)} of ${rules.minHmHours} with the House Manager)`
+    `${profile.hoursTotal.toFixed(1)} hours recorded ` +
+    `(${profile.hoursWithHm.toFixed(1)} with the House Manager)`
   );
-}
-
-/** D41: " — hours shortfall waived by …: reason" when a waiver carries the hours. */
-function trainingWaiverPhrase(profile: StaffTrainingProfile): string {
-  return profile.hoursWaiver ? ` — hours shortfall ${hoursWaiverSuffix(profile.hoursWaiver)}` : "";
-}
-
-function isHoursReason(reason: string): boolean {
-  return /^(Training hours|Hours with the)/i.test(reason);
 }
 
 /**
@@ -898,7 +886,7 @@ function deriveTrainingItem(
       item,
       status: "verified",
       satisfied: true,
-      note: `Checklist complete — ${done} of ${total} topics, ${trainingHoursPhrase(profile)}${trainingWaiverPhrase(profile)}, countersigned`,
+      note: `Checklist complete — ${done} of ${total} topics, ${trainingHoursPhrase(profile)}, countersigned`,
       document: null,
       certificate: null,
     };
@@ -906,10 +894,8 @@ function deriveTrainingItem(
   const reason =
     profile.gateReasons.find((r) => !r.startsWith("No training")) ??
     `${done} of ${total} topics complete`;
-  // D41 (b): the hours stay visible whatever the first open reason is.
-  const note = isHoursReason(reason)
-    ? `${reason} · ${trainingHoursPhrase(profile)}`
-    : `${reason} · ${trainingHoursPhrase(profile)}${trainingWaiverPhrase(profile)}`;
+  // The recorded hours stay visible as information whatever the open reason is.
+  const note = `${reason} · ${trainingHoursPhrase(profile)}`;
   return {
     item,
     status: "in_progress",

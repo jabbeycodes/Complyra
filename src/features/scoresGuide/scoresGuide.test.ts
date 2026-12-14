@@ -11,12 +11,7 @@ import { DEFAULT_OPERATING_RULES, RULE_BY_KEY } from "../../data/rules";
 import { READINESS_VERDICT_LABELS } from "../../data/staffReadiness";
 import { parseRouteHash, routeHash, breadcrumbTrail } from "../../navigation/routes";
 import { SCORE_LABELS } from "../scores/scoreModel";
-import {
-  DEFAULT_TRAINING_HOUR_RULES,
-  IN_RATIO_MIN_HM_HOURS,
-  IN_RATIO_MIN_HOURS,
-  TRAINING_LINE_MAX_HOURS,
-} from "../training/gate";
+import { TRAINING_LINE_MAX_HOURS } from "../training/gate";
 import {
   GUIDE_ANCHORS,
   PART_HEADINGS,
@@ -95,39 +90,20 @@ test("the guide sits under the Employee Hub in the breadcrumb", () => {
   assert.deepEqual(trail, [{ label: "Employee Hub", page: "Employee Hub" }, { label: "Scores & what they mean" }]);
 });
 
-test("training hours: own section, figures from the training gate, HM hours inside the total", () => {
-  assert.equal(IN_RATIO_MIN_HOURS, 20);
-  assert.equal(IN_RATIO_MIN_HM_HOURS, 8);
-  assert.equal(RULE_BY_KEY.get("training.in_ratio_min_hours")?.platformDefault, IN_RATIO_MIN_HOURS);
-  assert.equal(RULE_BY_KEY.get("training.in_ratio_min_hm_hours")?.platformDefault, IN_RATIO_MIN_HM_HOURS);
+test("D55: the training section never presents hours as required", () => {
   const training = byId("training");
   assert.equal(training.anchor, GUIDE_ANCHORS.training);
   assert.equal(training.anchor, "scores-training");
-  assert.equal(training.title, "Training hours");
+  assert.equal(training.title, "Training");
   const standard = text(training);
-  // The settled wording, with the gate's own constants.
-  assert.ok(
-    standard.includes(
-      `Your agency sets the training hours: ${IN_RATIO_MIN_HOURS} hours in total, with at least ${IN_RATIO_MIN_HM_HOURS} of those alongside the House Manager.`,
-    ),
-  );
-  assert.match(standard, new RegExp(`House Manager hours are part of the ${IN_RATIO_MIN_HOURS}, never on top`));
+  assert.match(standard, /every required line initialed and none overdue/);
   assert.match(standard, new RegExp(`at most ${TRAINING_LINE_MAX_HOURS} hours`));
-  assert.match(standard, /Training hours: X of 20 required/);
-  // The hours no longer sit as bullets inside Ready to work; it points here instead.
+  assert.match(standard, /recorded/);
+  assert.doesNotMatch(standard, /required"|of 20|20 hours|8 of those|waive|short/i);
   const readiness = text(byId("readiness"));
-  assert.doesNotMatch(readiness, /alongside the House Manager/);
-  assert.match(readiness, /see Training hours below/);
+  assert.match(readiness, /see Training below/);
+  assert.doesNotMatch(readiness, /\d+ hours/);
   for (const label of Object.values(READINESS_VERDICT_LABELS)) assert.ok(readiness.includes(label));
-  // Figures follow the rule values: 24 hours (10 with the HM) reads 24.
-  const agency = scoresGuideSections(guideFactsFrom(DEFAULT_OPERATING_RULES, { minHours: 24, minHmHours: 10 }))[1];
-  assert.match(text(agency), /24 hours in total, with at least 10 of those/);
-  assert.match(text(agency), /Training hours: X of 24 required/);
-  assert.doesNotMatch(text(agency), /20 hours/);
-  // Same clamp as trainingHourRulesFrom: HM hours can never exceed the total.
-  assert.equal(guideFactsFrom(DEFAULT_OPERATING_RULES, { minHours: 6, minHmHours: 8 }).minHmHours, 6);
-  assert.deepEqual(guideFactsFrom().minHours, DEFAULT_TRAINING_HOUR_RULES.minHours);
-  assert.deepEqual(guideFactsFrom().minHmHours, DEFAULT_TRAINING_HOUR_RULES.minHmHours);
 });
 
 test("dashboard cards: the about lines and basis wording are the cards' own", () => {

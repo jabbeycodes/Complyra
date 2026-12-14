@@ -79,7 +79,7 @@ export default function MedInventoryCard({ individualId }: { individualId: strin
 
   // Clearance gate: an uncleared DSP keeps the forecast but loses the
   // dose-exception action (the API refuses it too).
-  // T269: the lock reason names the hours missing and where to earn them.
+  // The lock reason names what still gates (D55: never training hours).
   const medLock = useMedAdminLockState(api, session);
   const medLocked = medLock.locked;
   // The on-hand headline: the countdown (newest count baseline minus

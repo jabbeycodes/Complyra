@@ -11434,11 +11434,9 @@ export class LocalApi implements ComplyraApi {
       sessions,
       returns: mine(coll.trainingSheetReturns),
       records: mine(coll.trainingSheetRecords),
-      hourRules: this.p2HourRules(session.agencyId),
       chartChecklists,
       hoursWaivers: mine(coll.trainingHoursWaivers),
       courseCompletions: mine(coll.trainingCourseCompletions),
-      today,
     });
   }
 
@@ -11474,7 +11472,6 @@ export class LocalApi implements ComplyraApi {
         overdueCount: profile.counts.overdue,
         hoursTotal: profile.hoursTotal,
         hoursWithHm: profile.hoursWithHm,
-        hoursWaiverNote: profile.hoursWaiver ? (profile.gateWaivedNotes ?? []).join(" · ") : null,
       });
     }
     rows.sort((a, b) => Number(a.clearedForInRatio) - Number(b.clearedForInRatio));
@@ -12062,7 +12059,7 @@ export class LocalApi implements ComplyraApi {
       throw new Error("An active waiver already covers part of that period — revoke it first.");
     }
     const profile = await this.getStaffTrainingProfile(input.userId);
-    const rules = profile.hourRules ?? this.p2HourRules(session.agencyId);
+    const rules = this.p2HourRules(session.agencyId);
     if (profile.hoursTotal >= rules.minHours && profile.hoursWithHm >= rules.minHmHours) {
       throw new Error("These training hours are not short — there is nothing to waive.");
     }

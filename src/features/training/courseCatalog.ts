@@ -3,10 +3,10 @@
  *
  * The catalog FEEDS the existing hours machinery; it is not a second one.
  * A course completion is a record (who, course, date, hours credited,
- * delivery type, who led it) whose hours join the line and session hours
- * the in-ratio gate already counts — here in TS (buildTrainingProfile →
- * evaluateInRatioGate) and in SQL (private.training_hours_of, read by
- * private.med_admin_cleared and public.waive_training_hours).
+ * delivery type, who led it) whose hours join the recorded line and session
+ * hours — here in TS (buildTrainingProfile) and in SQL
+ * (private.training_hours_of, read by public.waive_training_hours). D55
+ * (2026-12-14): recorded hours are information only; no verdict reads them.
  *
  * Rules shared by LocalApi, HostedApi (fail-fast) and the RPCs (enforcement):
  *   - credit hours 0.25–40, in quarter hours;

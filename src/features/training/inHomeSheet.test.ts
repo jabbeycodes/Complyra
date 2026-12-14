@@ -24,7 +24,7 @@ import {
   renderTemplateTitle,
 } from "./inHomeTemplate";
 import { TRAINING_TOPIC_BY_ID, individualChecklistTopics, siteChecklistTopics } from "./topics";
-import { trainingDueOnFrom, trainingHourRulesFrom } from "./gate";
+import { trainingDueOnFrom } from "./gate";
 import { individualColumnPages, lineCellText } from "../../pdf/inHomeTrainingPdf";
 
 // Fictional people and places only.
@@ -176,7 +176,7 @@ test("a blank never counts as complete; N/A with a reason does", () => {
   assert.ok(sheet.readinessReasons.some((r) => r.includes("not acknowledged")));
 });
 
-test("status moves ready_to_sign → submitted → approved, and readiness needs hours + both signatures", () => {
+test("status moves ready_to_sign → submitted → approved, and readiness needs both signatures", () => {
   const done = allLines().map((row) => signoff(row));
   const sessions = [session(12, 6), session(8, 2, "2026-12-03")];
   const ready = summarizeSheet(profile(done, { sessions }), SITE, "Maple House", "2026-12-06");
@@ -207,15 +207,27 @@ test("status moves ready_to_sign → submitted → approved, and readiness needs
   assert.equal(approved.firstTrainingDate, "2026-12-02");
 });
 
-test("agency hour rules change the readiness threshold", () => {
+test("D55: hours never enter readiness — a 2-hour sheet with everything else done is ready", () => {
   const done = allLines().map((row) => signoff(row));
-  const rules = trainingHourRulesFrom([
-    { key: "training.in_ratio_min_hours", value: 30 } as never,
-    { key: "training.in_ratio_min_hm_hours", value: 40 } as never,
-  ]);
-  assert.deepEqual(rules, { minHours: 30, minHmHours: 30 }, "HM hours never exceed the total");
-  const sheet = summarizeSheet(profile(done, { sessions: [session(12, 8)], hourRules: rules }), SITE, "Maple House", "2026-12-06");
-  assert.ok(sheet.readinessReasons.some((r) => r.includes("12.0 of 30")));
+  const sheet = summarizeSheet(
+    profile(done, {
+      sessions: [session(2, 0)],
+      countersignatures: [counter({ staffSignedAt: "2026-12-04T15:00:00Z", hmSignedAt: "2026-12-05T09:00:00Z" })],
+    }),
+    SITE,
+    "Maple House",
+    "2026-12-06",
+  );
+  assert.equal(sheet.hoursTotal, 2, "recorded hours still compute");
+  assert.equal(sheet.ready, true);
+  assert.deepEqual(sheet.readinessReasons, []);
+  assert.ok(!pipelineBuckets(sheet).some((b) => /hour/.test(b)), "no hours bucket");
+});
+
+test("D55: an unready sheet's reasons never name hours", () => {
+  const sheet = summarizeSheet(profile(allLines()), SITE, "Maple House", "2026-12-06");
+  assert.equal(sheet.ready, false);
+  assert.ok(!sheet.readinessReasons.some((r) => /hour/i.test(r)));
 });
 
 test("voided sessions do not count", () => {
@@ -254,7 +266,7 @@ test("pipeline counts bucket every sheet", () => {
   const notStarted = summarizeSheet(profile(allLines()), SITE, "Maple House", "2026-12-06");
   const counts = pipelineCounts([notStarted]);
   assert.equal(counts.awaiting_training, 1);
-  assert.equal(counts.hours_short, 1);
+  assert.ok(!("hours_short" in counts), "D55: no outstanding-hours bucket");
   assert.equal(counts.missing_individual, 1);
   assert.equal(counts.approved, 0);
 });

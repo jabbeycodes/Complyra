@@ -59,10 +59,8 @@ import InHomeSheetPanel from "./InHomeSheetPanel";
 import TrainingHoursWaiverPanel from "./TrainingHoursWaiverPanel";
 import CourseCatalogPanel from "./CourseCatalogPanel";
 import ProfileCourseCompletions from "./ProfileCourseCompletions";
-import { TRAINING_HOURS_PATH } from "../../data/medClearance";
 import { chartChecklistProgress, summarizeSheets } from "./inHomeSheet";
 import ChartChecklistList from "./ChartChecklistList";
-import { DEFAULT_TRAINING_HOUR_RULES } from "./gate";
 import type {
   AdoptedSignature,
   SignatureEvent,
@@ -141,8 +139,8 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
   // training still requires hr.view_staff itself (canManage).
   // Who sees the roster panels: staff viewers, training overseers (HM),
   // and the auditor read path (AUDITOR-NAV, wave 7U).
-  // D41: training.waive_hours holders (the RN) need the roster to reach a
-  // shortfall; the roster's population is still trainingRosterEntries.
+  // D41: training.waive_hours holders (the RN) keep roster access to read
+  // waiver history; the roster's population is still trainingRosterEntries.
   const canWaive = session ? canWaiveTrainingHours(session) : false;
   const canRoster = canViewRoster || isHm || canWaive;
 
@@ -245,9 +243,9 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
       </PageHeading>
       {error && <p className="form-error">{error}</p>}
 
-      {/* T269: the course catalog — where training hours are earned. A
-          completion reloads the open profile and the roster so hours and
-          clearance update at once. */}
+      {/* T269: the course catalog — completions record training hours. A
+          completion reloads the open profile and the roster so the recorded
+          hours update at once (D55: hours never change clearance). */}
       <CourseCatalogPanel
         onSaved={onSaved}
         onChanged={async () => {
@@ -306,7 +304,6 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
                       {row.gateReasons.slice(0, 4).map((reason, i) => (
                         <li key={i}>{reason}</li>
                       ))}
-                      {row.hoursWaiverNote && <li className="gate-waived">{row.hoursWaiverNote}</li>}
                     </ul>
                   </div>
                   <div className="clearance-meta">
@@ -357,12 +354,6 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
                   </td>
                   <td className="cell-wrap">
                     {row.hoursTotal.toFixed(1)}h · {row.hoursWithHm.toFixed(1)}h HM
-                    {row.hoursWaiverNote && (
-                      <span className="muted" title={row.hoursWaiverNote}>
-                        {" "}
-                        · shortfall waived
-                      </span>
-                    )}
                   </td>
                   <td>
                     <button className="button" onClick={() => setSelected(row.userId)}>
@@ -579,7 +570,6 @@ function ProfilePanel({
     (siteId) => siteNames[siteId] ?? "Program site",
     centralTodayIso(),
   );
-  const rules = profile.hourRules ?? DEFAULT_TRAINING_HOUR_RULES;
   const chartChecklists = profile.chartChecklists ?? [];
   const chartItems = chartChecklistProgress(chartChecklists);
   const chartSigned = chartChecklists.some((row) => row.staffSignedAt || row.hmSignedAt);
@@ -718,21 +708,14 @@ function ProfilePanel({
             {profile.gateReasons.map((reason, i) => (
               <li key={i}>{reason}</li>
             ))}
-            {(profile.gateWaivedNotes ?? []).map((note) => (
-              <li key={note} className="gate-waived">
-                {note}
-              </li>
-            ))}
           </ul>
         </div>
       ) : (
         <div className="readiness-banner">
           <strong>Cleared for in-ratio work</strong>
           <p>
-            {profile.hoursTotal.toFixed(1)} training hours · {profile.hoursWithHm.toFixed(1)} with the
-            house manager
-            {profile.hoursWaiver ? " (hours shortfall waived — see below)" : ""} · all lines complete ·
-            checklist countersigned.
+            All lines complete · checklist countersigned. {profile.hoursTotal.toFixed(1)} training
+            hours recorded ({profile.hoursWithHm.toFixed(1)} with the house manager).
           </p>
         </div>
       )}
@@ -740,15 +723,11 @@ function ProfilePanel({
       <dl className="stat-row">
         <div>
           <dt>Training hours</dt>
-          <dd>
-            {formatHours(profile.hoursTotal)} / {formatHours(rules.minHours)}
-          </dd>
+          <dd>{formatHours(profile.hoursTotal)} recorded</dd>
         </div>
         <div>
           <dt>Hours with HM</dt>
-          <dd>
-            {formatHours(profile.hoursWithHm)} / {formatHours(rules.minHmHours)}
-          </dd>
+          <dd>{formatHours(profile.hoursWithHm)} recorded</dd>
         </div>
         <div>
           <dt>Lines</dt>
@@ -774,18 +753,9 @@ function ProfilePanel({
           ` · Individuals: ${profile.individualNames.map((p) => p.fullName).join(", ")}`}
       </p>
 
-      {profile.hoursShort && !profile.hoursWaiver && (
-        <p className="muted" role="note">
-          {formatHours(Math.max(0, rules.minHours - profile.hoursTotal))} more training hours
-          {profile.hoursWithHm < rules.minHmHours &&
-            ` (${formatHours(rules.minHmHours - profile.hoursWithHm)} of them with the House Manager)`}{" "}
-          needed — earn them in {TRAINING_HOURS_PATH} at the top of this page.
-        </p>
-      )}
-
       <ProfileCourseCompletions profile={profile} busy={busy} run={run} />
 
-      <TrainingHoursWaiverPanel profile={profile} busy={busy} run={run} />
+      <TrainingHoursWaiverPanel profile={profile} />
 
       {sheets.map((sheet) => (
         <InHomeSheetPanel

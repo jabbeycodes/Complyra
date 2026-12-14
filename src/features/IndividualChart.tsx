@@ -175,7 +175,7 @@ export default function IndividualChart({
   // Clearance gate: an uncleared DSP keeps the chart but loses the PRN
   // administration forms (MAR marks live in MarCard, which self-gates;
   // the APIs refuse these writes too).
-  // T269: the lock reason names the hours missing and where to earn them.
+  // The lock reason names what still gates (D55: never training hours).
   const medLock = useMedAdminLockState(api, session);
   const medLocked = medLock.locked;
 

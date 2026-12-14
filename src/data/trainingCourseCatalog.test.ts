@@ -12,9 +12,9 @@
  *   - a completion is a record, not a toggle: no double counting; void with a
  *     reason (hours drop), then it may be recorded again;
  *   - archived courses take no new completions but keep their hours;
- *   - the MAR gate blocks at 0 hours with the missing hours and the path
- *     named, clears once completions meet the requirement, and clears under
- *     an active #456 waiver (whose flow is unchanged);
+ *   - D55 (founder decision 2026-12-14): hours are tracked, never enforced —
+ *     the MAR gate is OPEN at 0 hours when lines and signatures are in place,
+ *     a lock message never names hours, and a #456 waiver changes nothing;
  *   - every write is Activity-logged.
  *
  * Run: node --import tsx --import ./src/testSupport/cssStub.mts --test src/data/trainingCourseCatalog.test.ts
@@ -33,7 +33,7 @@ import {
 import { DEMO_PASSWORD } from "./types";
 import type { SaveTrainingCourseInput, TrainingCourse } from "./types";
 import { centralTodayIso } from "./menuRecords";
-import { MED_ADMIN_CLEARANCE_MESSAGE, TRAINING_HOURS_PATH } from "./medClearance";
+import { MED_ADMIN_CLEARANCE_MESSAGE } from "./medClearance";
 import { summarizeSheets } from "../features/training/inHomeSheet";
 import { defaultPermissions } from "./permissions";
 
@@ -64,8 +64,8 @@ interface P2 {
 
 /**
  * The demo DSP (cleared in the seed: every line initialed, both signatures)
- * with every training hour removed — so the HOURS are the only thing short,
- * at exactly 0.0 of 20, the T269 state.
+ * with every training hour removed — the T269 state, where hours were the
+ * only thing short. Since D55 that staffer is cleared.
  */
 async function zeroHourDsp() {
   const store = new MemoryStore(structuredClone(createEvergreenSeed()));
@@ -117,21 +117,30 @@ async function publishedCourse(api: LocalApi, input: SaveTrainingCourseInput): P
   return api.setTrainingCourseStatus(draft.id, "published");
 }
 
-test("T269 fixture: the DSP sits at 0.0 of 20 hours and the MAR gate blocks with the path named", async () => {
+test("D55: a DSP at 0.0 hours with lines and signatures in place is cleared — the MAR opens", async () => {
   const { api, dsp, keppra } = await zeroHourDsp();
   const profile = await api.getStaffTrainingProfile(dsp.userId);
+  assert.equal(profile.hoursTotal, 0, "fixture: no hours recorded");
+  assert.equal(profile.hoursWithHm, 0);
+  assert.equal(profile.clearedForInRatio, true, "hours are the only shortfall → cleared");
+  assert.deepEqual(profile.gateReasons, []);
+  await api.markMedDose({ medicationId: keppra, doseDate: centralTodayIso(), doseTime: nowCentralHhmm(), status: "given" });
+});
+
+test("D55: when the MAR is locked, the message names what still gates — never hours", async () => {
+  const { store, api, dsp, keppra } = await zeroHourDsp();
+  // Take away the House Manager countersignature: a real gating leg.
+  const p2 = store.db as unknown as { trainingCountersignatures: { userId: string; hmSignedAt: string | null }[] };
+  for (const row of p2.trainingCountersignatures) if (row.userId === dsp.userId) row.hmSignedAt = null;
+  const profile = await api.getStaffTrainingProfile(dsp.userId);
   assert.equal(profile.clearedForInRatio, false);
-  assert.deepEqual(profile.gateReasons, [
-    "Training hours: 0.0 of 20 required",
-    "Hours with the house manager: 0.0 of 8 required",
-  ]);
+  assert.ok(!profile.gateReasons.some((r) => /hour/i.test(r)), "no hours reason");
   await assert.rejects(
     () => api.markMedDose({ medicationId: keppra, doseDate: centralTodayIso(), doseTime: nowCentralHhmm(), status: "given" }),
     (err: Error) => {
       assert.ok(err.message.startsWith(MED_ADMIN_CLEARANCE_MESSAGE), err.message);
-      assert.match(err.message, /You have 0\.0 of 20 training hours \(0\.0 of 8 with the House Manager\)/);
-      assert.match(err.message, /Earn 20\.0 more hours, 8\.0 of them in courses led by the House Manager,/);
-      assert.ok(err.message.includes(TRAINING_HOURS_PATH), "names where to earn the hours");
+      assert.match(err.message, /House manager countersignature missing/);
+      assert.doesNotMatch(err.message, /hour|Earn|Course catalog/i);
       return true;
     },
   );
@@ -220,7 +229,7 @@ test("T269: assignment — managers with the grant assign published courses; DSP
   assert.ok(store.db.audit.some((e) => e.action === "training.course_assigned" && e.targetId === assignment.id));
 });
 
-test("T269: completions accrue hours into the profile total; HM-led hours land in the HM subtotal; the MAR gate clears at the requirement", async () => {
+test("T269: completions accrue hours into the profile total; HM-led hours land in the HM subtotal (D55: recorded, never gating)", async () => {
   const { store, api, dsp, keppra } = await zeroHourDsp();
   const selfPaced = await publishedCourse(api, SELF_PACED);
   const hmLed = await publishedCourse(api, HM_LED);
@@ -253,7 +262,7 @@ test("T269: completions accrue hours into the profile total; HM-led hours land i
   assert.equal(profile.hoursTotal, 12, "12 course hours in the total");
   assert.equal(profile.hoursWithHm, 0);
   assert.deepEqual(profile.courseHours, { hoursTotal: 12, hoursWithHm: 0 });
-  assert.equal(profile.clearedForInRatio, false, "8 hours and the HM part are still short");
+  assert.equal(profile.clearedForInRatio, true, "D55: cleared at any hours figure");
 
   // Not a toggle: a second completion of the same course is refused.
   await assert.rejects(
@@ -292,20 +301,17 @@ test("T269: completions accrue hours into the profile total; HM-led hours land i
   profile = await api.getStaffTrainingProfile(dsp.userId);
   assert.equal(profile.hoursTotal, 20);
   assert.equal(profile.hoursWithHm, 8);
-  assert.equal(profile.clearedForInRatio, true, "the requirement is genuinely met");
+  assert.equal(profile.clearedForInRatio, true);
   assert.deepEqual(profile.gateReasons, []);
 
-  // Readiness items: the site sheet counts the course hours toward the minimums too.
+  // Site sheets carry the course hours for display; no readiness reason names hours.
   const sheets = summarizeSheets(profile, () => "Home", centralTodayIso());
   for (const sheet of sheets) {
-    assert.equal(
-      sheet.readinessReasons.some((r) => /Training hours|Hours with the/.test(r)),
-      false,
-      `${sheet.siteName}: no hours shortfall once course hours meet the minimums`,
-    );
+    assert.deepEqual(sheet.courseHours, { hoursTotal: 20, hoursWithHm: 8 });
+    assert.equal(sheet.readinessReasons.some((r) => /hour/i.test(r)), false, `${sheet.siteName}: no hours reason`);
   }
 
-  // And the MAR gate clears for the DSP.
+  // And the MAR stays open for the DSP.
   await api.signIn(login(DEMO_DSP_USERNAME));
   await api.markMedDose({ medicationId: keppra, doseDate: centralTodayIso(), doseTime: nowCentralHhmm(), status: "given" });
 
@@ -386,10 +392,11 @@ test("T269: archived courses take no new completions or assignments but keep the
   assert.ok(store.db.audit.some((e) => e.action === "training.course_archived" && e.targetId === course.id));
 });
 
-test("T269: an active #456 waiver still clears the gate at 0 course hours, and the waiver flow is unchanged", async () => {
+test("D55: a #456 waiver changes nothing — cleared with it, without it, and after revocation; the record stays", async () => {
   const { api, dsp, keppra } = await zeroHourDsp();
-  await api.signIn(login(DEMO_HM_USERNAME));
   const today = centralTodayIso();
+  assert.equal((await api.getStaffTrainingProfile(dsp.userId)).clearedForInRatio, true, "no waiver");
+  await api.signIn(login(DEMO_HM_USERNAME));
   const waiver = await api.waiveTrainingHours({
     userId: dsp.userId,
     periodStart: today,
@@ -397,24 +404,13 @@ test("T269: an active #456 waiver still clears the gate at 0 course hours, and t
     reason: "Transferred with years of in-home experience",
   });
   assert.equal(waiver.hoursTotalAtWaiver, 0);
+  assert.equal((await api.getStaffTrainingProfile(dsp.userId)).clearedForInRatio, true, "with a waiver");
+  await api.revokeTrainingHoursWaiver(waiver.id, "Training scheduled instead");
   const profile = await api.getStaffTrainingProfile(dsp.userId);
-  assert.equal(profile.clearedForInRatio, true);
+  assert.equal(profile.clearedForInRatio, true, "after revocation");
+  assert.equal(profile.hoursWaivers?.find((w) => w.id === waiver.id)?.revokeReason, "Training scheduled instead");
   await api.signIn(login(DEMO_DSP_USERNAME));
   await api.markMedDose({ medicationId: keppra, doseDate: today, doseTime: nowCentralHhmm(), status: "given" });
-
-  // Course hours that meet the minimums make a new waiver pointless.
-  await api.signIn(login(DEMO_HM_USERNAME));
-  await api.revokeTrainingHoursWaiver(waiver.id, "Training scheduled instead");
-  const selfPaced = await publishedCourse(api, SELF_PACED);
-  const hmLed = await publishedCourse(api, HM_LED);
-  await api.signIn(login(DEMO_DSP_USERNAME));
-  await api.recordTrainingCourseCompletion({ courseId: selfPaced.id, userId: dsp.userId, completedOn: today, attestation: "Done" });
-  await api.signIn(login(DEMO_HM_USERNAME));
-  await api.recordTrainingCourseCompletion({ courseId: hmLed.id, userId: dsp.userId, completedOn: today });
-  await assert.rejects(
-    () => api.waiveTrainingHours({ userId: dsp.userId, periodStart: today, periodEnd: plusDays(today, 10), reason: "x" }),
-    /not short — there is nothing to waive/,
-  );
 });
 
 test("T269: a staff member's catalog shows published courses, not drafts; another's records follow the roster rule", async () => {

@@ -8,7 +8,7 @@
  * still cannot land, and a cleared DSP never sees a false lock flash.
  *
  * T269: useMedAdminLockState also returns the lock reason WITH the path
- * to clearance (hours missing and where to earn them) from the same
+ * to clearance (the gate's remaining reasons; D55: never hours) from the same
  * profile, so surfaces never show a bare "unlocks when cleared".
  */
 import { useEffect, useState } from "react";

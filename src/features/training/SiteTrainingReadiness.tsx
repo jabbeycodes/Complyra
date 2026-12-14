@@ -30,7 +30,6 @@ export interface SiteTrainingStaffRow {
 const TILE_ORDER: PipelineBucket[] = [
   "awaiting_training",
   "in_progress",
-  "hours_short",
   "missing_individual",
   "awaiting_hm",
   "returned",
@@ -155,13 +154,6 @@ export default function SiteTrainingReadiness({
                       {sheet
                         ? `${formatHours(sheet.hoursTotal)}h · ${formatHours(sheet.hoursWithHm)}h HM`
                         : "—"}
-                      {/* D41: a waived shortfall is labelled, its reason one hover/tap away. */}
-                      {sheet && sheet.waivedNotes.length > 0 && (
-                        <span className="muted" title={sheet.waivedNotes.join(" · ")}>
-                          {" "}
-                          · shortfall waived
-                        </span>
-                      )}
                     </td>
                     <td>
                       {sheet?.ready ? (

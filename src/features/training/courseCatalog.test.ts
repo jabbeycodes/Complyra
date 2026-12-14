@@ -146,7 +146,7 @@ test("completionHours: standing completions only; HM hours capped at the credit"
   assert.deepEqual(completionHours(undefined), { hoursTotal: 0, hoursWithHm: 0 });
 });
 
-test("the gate counts course hours with line and session hours — and still gates everything else", () => {
+test("the gate records course hours with line and session hours — D55: hours never gate, everything else still does", () => {
   const inputs = {
     signoffs: [{ hoursTotal: 2, hoursWithHm: 0, na: false }],
     requiredTotal: 1,
@@ -157,14 +157,17 @@ test("the gate counts course hours with line and session hours — and still gat
     hmCountersigned: true,
     sessionHours: { hoursTotal: 2, hoursWithHm: 0 },
   };
-  const short = evaluateInRatioGate({ ...inputs, courseHours: { hoursTotal: 12, hoursWithHm: 4 } });
-  assert.equal(short.cleared, false);
-  assert.equal(short.hoursTotal, 16);
-  assert.equal(short.hoursWithHm, 4);
-  const met = evaluateInRatioGate({ ...inputs, courseHours: { hoursTotal: 16, hoursWithHm: 8 } });
-  assert.equal(met.cleared, true);
-  assert.equal(met.hoursTotal, 20);
-  // Hours met by courses never clear an unsigned checklist.
+  // 16 recorded hours (4 with the HM) — below the old 20 / 8 figures — clears:
+  // the hours are summed and reported, never a reason.
+  const below = evaluateInRatioGate({ ...inputs, courseHours: { hoursTotal: 12, hoursWithHm: 4 } });
+  assert.equal(below.cleared, true);
+  assert.deepEqual(below.reasons, []);
+  assert.equal(below.hoursTotal, 16);
+  assert.equal(below.hoursWithHm, 4);
+  const more = evaluateInRatioGate({ ...inputs, courseHours: { hoursTotal: 16, hoursWithHm: 8 } });
+  assert.equal(more.cleared, true);
+  assert.equal(more.hoursTotal, 20);
+  // Any number of course hours never clears an unsigned checklist.
   const unsigned = evaluateInRatioGate({
     ...inputs,
     hmCountersigned: false,
@@ -217,40 +220,16 @@ test("courseRowsFor: assigned and overdue first, drafts hidden, archived only wi
   );
 });
 
-test("the MAR lock message names the hours missing and the path; a waiver or met hours drop that part", () => {
-  const rules = { minHours: 20, minHmHours: 8 };
-  const zero = medAdminClearanceMessage({
-    hoursTotal: 0,
-    hoursWithHm: 0,
-    hourRules: rules,
-    hoursShort: true,
-    hoursWaiver: null,
-    gateReasons: ["Training hours: 0.0 of 20 required", "Hours with the house manager: 0.0 of 8 required"],
+test("D55: the MAR lock message names the gate's remaining reasons — never hours", () => {
+  const locked = medAdminClearanceMessage({
+    gateReasons: ["2 of 40 required lines not yet initialed", "House manager countersignature missing"],
   });
   assert.equal(
-    zero,
-    `${MED_ADMIN_CLEARANCE_MESSAGE}. You have 0.0 of 20 training hours (0.0 of 8 with the House Manager). ` +
-      "Earn 20.0 more hours, 8.0 of them in courses led by the House Manager, in Training → Course catalog.",
+    locked,
+    `${MED_ADMIN_CLEARANCE_MESSAGE}. Still needed: 2 of 40 required lines not yet initialed; House manager countersignature missing.`,
   );
-  const hmOnly = medAdminClearanceMessage({
-    hoursTotal: 22,
-    hoursWithHm: 6,
-    hourRules: rules,
-    hoursShort: true,
-    hoursWaiver: null,
-    gateReasons: ["Hours with the house manager: 6.0 of 8 required", "House manager countersignature missing"],
-  });
-  assert.match(hmOnly, /Earn 2\.0 more hours in courses led by the House Manager in Training → Course catalog\./);
-  assert.match(hmOnly, /Also needed: House manager countersignature missing\.$/);
-  const waived = medAdminClearanceMessage({
-    hoursTotal: 0,
-    hoursWithHm: 0,
-    hourRules: rules,
-    hoursShort: true,
-    hoursWaiver: { id: "w" } as never,
-    gateReasons: ["Staff signature missing on the training checklist"],
-  });
-  assert.equal(waived, `${MED_ADMIN_CLEARANCE_MESSAGE}. Also needed: Staff signature missing on the training checklist.`);
+  assert.doesNotMatch(locked, /hour|Earn|Course catalog/i);
+  assert.equal(medAdminClearanceMessage({ gateReasons: [] }), `${MED_ADMIN_CLEARANCE_MESSAGE}.`);
   assert.equal(medAdminClearanceMessage(null), `${MED_ADMIN_CLEARANCE_MESSAGE}.`);
 });
 

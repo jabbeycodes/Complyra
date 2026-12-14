@@ -103,7 +103,7 @@ export default function MarCard({
     reason: string;
   } | null>(null);
   // Clearance gate: an uncleared DSP sees the record but no mark buttons.
-  // T269: the lock reason names the hours missing and where to earn them.
+  // The lock reason names what still gates (D55: never training hours).
   const medLock = useMedAdminLockState(api, session);
   const medLocked = medLock.locked;
   // Wave 4C: the same on-hand countdown the phone MAR shows under each

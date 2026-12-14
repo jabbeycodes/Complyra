@@ -1,10 +1,12 @@
 /**
  * LIFEPATH-P2 pure logic: the in-ratio gate and requirement status resolution.
  *
- * The form rule: "Staff must have a minimum of 20 hours of training, with a
- * minimum of 8 hours with the House Manager, before being allowed to work
- * in-ratio." Plus: every required (non-N/A) line complete and the checklist
- * countersigned by staff and the House Manager.
+ * The gate: every required (non-N/A) line complete, none overdue, and the
+ * checklist countersigned by staff and the House Manager.
+ *
+ * D55 (founder decision 2026-12-14): training HOURS are tracked, never
+ * enforced. Hours are summed and returned for display as a recorded figure,
+ * but no hours figure ever adds a reason or holds the verdict back.
  */
 import { canOverseeTraining } from "../../data/chart";
 import { centralTodayIso } from "../../data/menuRecords";
@@ -49,6 +51,11 @@ export function rosterPanelState(
   return rows.every((row) => row.clearedForInRatio) ? "all-clear" : "attention";
 }
 
+/*
+ * D55: the agency hours figures below are a REFERENCE only. No verdict, lock
+ * or requirement reads them; they survive for the D41 waiver record (which
+ * snapshots them) and the rule-settings history.
+ */
 export const IN_RATIO_MIN_HOURS = 20;
 export const IN_RATIO_MIN_HM_HOURS = 8;
 
@@ -167,46 +174,18 @@ export interface GateInputs {
    * session hours — the same sum private.training_hours_of() makes).
    */
   courseHours?: { hoursTotal: number; hoursWithHm: number };
-  /**
-   * D41: the waiver covering the day being judged (see activeHoursWaiver).
-   * It meets the HOURS requirement only — every other reason still gates.
-   */
-  hoursWaiver?: Pick<TrainingHoursWaiver, "reason" | "waivedByName" | "periodEnd"> | null;
 }
 
 export interface GateResult {
   cleared: boolean;
   reasons: string[];
+  /** Recorded hours (information only — D55: never part of the verdict). */
   hoursTotal: number;
   hoursWithHm: number;
-  /** D41: the hours (total or with the HM) fall short of the minimums. */
-  hoursShort: boolean;
-  /** D41: the shortfall was met by a waiver (it is in waivedNotes, not reasons). */
-  hoursWaived: boolean;
-  /** D41: shortfalls a waiver let through — always shown, never silently passed. */
-  waivedNotes: string[];
-}
-
-/** The hours shortfall lines ("Training hours: 12.0 of 20 required", …). */
-export function hourShortfallReasons(
-  hours: { hoursTotal: number; hoursWithHm: number },
-  rules: TrainingHourRules,
-  hmLabel = "house manager",
-): string[] {
-  const out: string[] = [];
-  if (hours.hoursTotal < rules.minHours) {
-    out.push(`Training hours: ${hours.hoursTotal.toFixed(1)} of ${rules.minHours} required`);
-  }
-  if (hours.hoursWithHm < rules.minHmHours) {
-    out.push(
-      `Hours with the ${hmLabel}: ${hours.hoursWithHm.toFixed(1)} of ${rules.minHmHours} required`,
-    );
-  }
-  return out;
 }
 
 /**
- * D41: the waiver in force on `today` — not revoked, and today inside its
+ * D41 (record only since D55 — nothing requires a waiver): the waiver in force on `today` — not revoked, and today inside its
  * period (inclusive). The most recently recorded wins if several cover it.
  */
 export function activeHoursWaiver(
@@ -264,10 +243,7 @@ export function sumHours(signoffs: GateSignoff[]): { hoursTotal: number; hoursWi
   return { hoursTotal, hoursWithHm };
 }
 
-export function evaluateInRatioGate(
-  input: GateInputs,
-  rules: TrainingHourRules = DEFAULT_TRAINING_HOUR_RULES,
-): GateResult {
+export function evaluateInRatioGate(input: GateInputs): GateResult {
   const lineHours = sumHours(input.signoffs);
   const hoursTotal =
     lineHours.hoursTotal +
@@ -277,14 +253,8 @@ export function evaluateInRatioGate(
     lineHours.hoursWithHm +
     Math.max(0, input.sessionHours?.hoursWithHm ?? 0) +
     Math.max(0, input.courseHours?.hoursWithHm ?? 0);
+  // D55: hours are recorded and returned, never a reason.
   const reasons: string[] = [];
-  const shortfall = hourShortfallReasons({ hoursTotal, hoursWithHm }, rules);
-  const hoursShort = shortfall.length > 0;
-  const waiver = hoursShort ? input.hoursWaiver ?? null : null;
-  const waivedNotes = waiver
-    ? shortfall.map((line) => `${line} — ${hoursWaiverSuffix(waiver)}`)
-    : [];
-  if (!waiver) reasons.push(...shortfall);
   if (input.overdueCount > 0) {
     reasons.push(`${input.overdueCount} training line${input.overdueCount === 1 ? " is" : "s are"} overdue`);
   }
@@ -300,9 +270,6 @@ export function evaluateInRatioGate(
     reasons,
     hoursTotal,
     hoursWithHm,
-    hoursShort,
-    hoursWaived: Boolean(waiver),
-    waivedNotes,
   };
 }
 

@@ -2,9 +2,8 @@
  * T269 — the training course catalog on the Training page.
  *
  * Everyone sees the published courses, their own assignments and their own
- * completions, and the hours those completions credit toward the agency's
- * in-ratio minimums (the same hours the profile, the readiness items and
- * the medication-administration gate count). Self-paced courses are marked
+ * completions, and the hours those completions record (shown on the
+ * profile; D55: recorded hours never gate anything). Self-paced courses are marked
  * complete by the staff member with a confirmation; in-person and HM-led
  * courses are recorded by whoever led the session (attendance).
  *
@@ -539,8 +538,7 @@ export default function CourseCatalogPanel({
         <div>
           <h2>Course catalog</h2>
           <p className="muted">
-            Earn training hours here. Completed courses count toward the agency's training-hour
-            minimums — the same hours that clear in-ratio work and medication actions.
+            Completed courses are recorded on the staff member's file, with their training hours.
           </p>
         </div>
         {canManage && (

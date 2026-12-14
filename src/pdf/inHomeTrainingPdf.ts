@@ -100,7 +100,8 @@ export function buildInHomeTrainingPdf(input: {
   y += 16;
   doc.setTextColor(36, 30, 24);
   doc.setFont("helvetica", "normal");
-  for (const text of [s.hourRuleText, INSTRUCTION_TEXT]) {
+  // D55: new records carry no hours rule (""); frozen older records print theirs.
+  for (const text of [s.hourRuleText, INSTRUCTION_TEXT].filter(Boolean)) {
     const wrapped = doc.splitTextToSize(text, RIGHT - margin);
     doc.text(wrapped, margin, y);
     y += wrapped.length * 12;
