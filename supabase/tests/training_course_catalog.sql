@@ -5,12 +5,14 @@ select plan(41);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 -- T269 (20261214090000 + seed 20261214090100): the training course catalog
--- feeds private.training_hours_of(), so private.med_admin_cleared() and the
--- #456 waiver see completions with no change to either.
+-- feeds private.training_hours_of() — the recorded hours.
+-- D55 (20261214120000): recorded hours never gate. med_admin_cleared is TRUE
+-- for these DSPs at every hours total (0, 12, 20); completions still record
+-- and total exactly as before.
 --
 -- Home A: a House Manager, two DSPs, an RN. An administrator and HR seat
 -- (agency-wide). Each DSP has one initialed 0 h line and both signatures:
--- the HOURS are the only thing short — at 0.0 of 20, the T269 state.
+-- under D41 the HOURS were the only thing short — the T269 state.
 --
 -- Every date is the America/Chicago date, never bare current_date (the CI
 -- database runs UTC; after 18:00 Central the UTC date is a day ahead).
@@ -59,8 +61,8 @@ insert into training_countersignatures(agency_id,user_id,site_id,staff_signature
 -- ---------------- fixture + seed ----------------
 select is((select total from private.training_hours_of('a2690000-0000-0000-0000-000000000001','d2690000-0000-0000-0000-000000000002')), 0::numeric,
   'fixture: 0 training hours');
-select is(private.med_admin_cleared('a2690000-0000-0000-0000-000000000001','d2690000-0000-0000-0000-000000000002'), false,
-  'fixture: at 0.0 of 20 hours the MAR gate blocks the DSP');
+select is(private.med_admin_cleared('a2690000-0000-0000-0000-000000000001','d2690000-0000-0000-0000-000000000002'), true,
+  'D55: at 0 recorded hours, lines and signatures in place — the MAR gate is open');
 select is((select (permissions ->> 'training.manage_courses')::boolean from agency_roles
             where agency_id='a2690000-0000-0000-0000-000000000001' and template_key='hr'), true,
   'seed: HR holds training.manage_courses');
@@ -160,8 +162,8 @@ select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 select results_eq($$select total, with_hm from private.training_hours_of('a2690000-0000-0000-0000-000000000001','d2690000-0000-0000-0000-000000000002')$$,
   $$values (12::numeric, 0::numeric)$$,
   'the self-paced completion accrues 12 hours, none with the House Manager');
-select is(private.med_admin_cleared('a2690000-0000-0000-0000-000000000001','d2690000-0000-0000-0000-000000000002'), false,
-  '12 of 20 hours: the MAR gate still blocks');
+select is(private.med_admin_cleared('a2690000-0000-0000-0000-000000000001','d2690000-0000-0000-0000-000000000002'), true,
+  'D55: 12 recorded hours — still open');
 
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d2690000-0000-0000-0000-000000000001"}',true);
@@ -173,9 +175,9 @@ select results_eq($$select total, with_hm from private.training_hours_of('a26900
   $$values (20::numeric, 8::numeric)$$,
   'HM-led hours land in the House Manager subtotal: 20 total, 8 with the HM');
 select is(private.med_admin_cleared('a2690000-0000-0000-0000-000000000001','d2690000-0000-0000-0000-000000000002'), true,
-  'the requirement genuinely met: the MAR gate clears');
-select is(private.med_admin_cleared('a2690000-0000-0000-0000-000000000001','d2690000-0000-0000-0000-000000000003'), false,
-  'another DSP is unaffected');
+  'D55: 20 recorded hours — open (hours never moved the verdict)');
+select is(private.med_admin_cleared('a2690000-0000-0000-0000-000000000001','d2690000-0000-0000-0000-000000000003'), true,
+  'D55: another DSP at 0 hours is open too');
 select is((select trainer_user_id from training_course_completions where course_title='House orientation'),
   'd2690000-0000-0000-0000-000000000001'::uuid, 'the House Manager is recorded as the trainer');
 

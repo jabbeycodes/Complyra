@@ -5,11 +5,15 @@ select plan(30);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 -- D41 (20261211120000 + seed 20261211120100): a House Manager or RN
--- (training.waive_hours) waives a staff member's training-HOURS shortfall
--- for a period with a required reason; revocable by the same roles.
+-- (training.waive_hours) records a training-hours waiver for a period with a
+-- required reason; revocable by the same roles. Those RECORD rules stand.
+--
+-- D55 (20261214120000): hours never gate. Every med_admin_cleared assertion
+-- below is TRUE — before any waiver, with one, for another DSP without one,
+-- and after revocation: waiver presence or absence changes nothing.
 --
 -- Two DSPs at Home A, each with one initialed 6 h line (2 h with the HM)
--- and both signatures: the hours are the ONLY thing short. A House Manager
+-- and both signatures: under D41 the hours were the ONLY thing short. A House Manager
 -- and an RN work at Home A; a second RN works at Home B only.
 --
 -- Every date below is the America/Chicago date, never bare current_date:
@@ -60,8 +64,8 @@ insert into training_countersignatures(agency_id,user_id,site_id,staff_signature
 -- ---------------- fixture ----------------
 select is((select total from private.training_hours_of('a4100000-0000-0000-0000-000000000001','d4100000-0000-0000-0000-000000000002')), 6::numeric,
   'fixture: 6 training hours counted');
-select is(private.med_admin_cleared('a4100000-0000-0000-0000-000000000001','d4100000-0000-0000-0000-000000000002'), false,
-  'fixture: short hours (6 of 20) keep the DSP from clearing');
+select is(private.med_admin_cleared('a4100000-0000-0000-0000-000000000001','d4100000-0000-0000-0000-000000000002'), true,
+  'D55: 6 recorded hours with lines and signatures in place — cleared, no waiver needed');
 select is((select (permissions ->> 'training.waive_hours')::boolean from agency_roles
             where agency_id='a4100000-0000-0000-0000-000000000001' and template_key='house_manager'), true,
   'seed: the House Manager role holds training.waive_hours');
@@ -100,8 +104,8 @@ select throws_ok($$select public.waive_training_hours('d4100000-0000-0000-0000-0
 reset role;
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 select is((select count(*)::int from training_hours_waivers), 0, 'no refused attempt wrote a waiver');
-select is(private.med_admin_cleared('a4100000-0000-0000-0000-000000000001','d4100000-0000-0000-0000-000000000002'), false,
-  'still not cleared after the refusals');
+select is(private.med_admin_cleared('a4100000-0000-0000-0000-000000000001','d4100000-0000-0000-0000-000000000002'), true,
+  'D55: still cleared with no waiver on file');
 
 -- ---------------- the HM waives ----------------
 set local role authenticated;
@@ -122,9 +126,9 @@ select is((select reason from training_hours_waivers where user_id='d4100000-000
 select is((select hours_total_at_waiver from training_hours_waivers where user_id='d4100000-0000-0000-0000-000000000002'), 6::numeric,
   'the shortfall is snapshotted on the waiver');
 select is(private.med_admin_cleared('a4100000-0000-0000-0000-000000000001','d4100000-0000-0000-0000-000000000002'), true,
-  'waived: the DSP clears for the period');
-select is(private.med_admin_cleared('a4100000-0000-0000-0000-000000000001','d4100000-0000-0000-0000-000000000003'), false,
-  'another DSP is unaffected');
+  'D55: with a waiver — the same verdict as without');
+select is(private.med_admin_cleared('a4100000-0000-0000-0000-000000000001','d4100000-0000-0000-0000-000000000003'), true,
+  'D55: another DSP with the same hours and no waiver is cleared too');
 select is((select count(*)::int from audit_events where action='training.hours_waived'
             and actor_id='d4100000-0000-0000-0000-000000000001'
             and detail like '%Dana Short%Transferred with years of in-home experience%'), 1,
@@ -150,14 +154,14 @@ select lives_ok($$select public.revoke_training_hours_waiver((select id from tra
 select throws_ok($$select public.revoke_training_hours_waiver((select id from training_hours_waivers limit 1), 'Again')$$,
   'P0001','This waiver is already revoked.',
   'a revocation is one-way');
--- Another period: a waiver that starts later does not clear today.
+-- Another period (record rules still apply to new waivers).
 select lives_ok($$select public.waive_training_hours('d4100000-0000-0000-0000-000000000002', (now() at time zone 'America/Chicago')::date + 5, (now() at time zone 'America/Chicago')::date + 10, 'Planned cover')$$,
   'the RN records a waiver for a later period');
 reset role;
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
-select is(private.med_admin_cleared('a4100000-0000-0000-0000-000000000001','d4100000-0000-0000-0000-000000000002'), false,
-  'revoked (and the only other waiver is for a later period): the shortfall applies again');
+select is(private.med_admin_cleared('a4100000-0000-0000-0000-000000000001','d4100000-0000-0000-0000-000000000002'), true,
+  'D55: revoking the waiver blocks nobody');
 select is((select count(*)::int from audit_events where action='training.hours_waiver_revoked'
             and actor_id='d4100000-0000-0000-0000-000000000004' and detail like '%Waived in error%'), 1,
   'the revocation is written to the Activity log with the reason');

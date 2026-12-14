@@ -100,10 +100,11 @@ export const PERMISSION_KEYS = [
   "behavior.record",
   "behavior.plan",
   "health.record",
-  // D41 (founder decision 2026-12-05): waive a staff member's in-ratio
-  // training-HOURS shortfall for a period, with a required reason (and
-  // revoke it). House Manager and RN by default (administrator holds every
-  // key); enforced in public.waive_training_hours().
+  // D41 (founder decision 2026-12-05): record a training-hours waiver for a
+  // period, with a required reason (and revoke it). House Manager and RN by
+  // default (administrator holds every key); enforced in
+  // public.waive_training_hours(). D55 (2026-12-14): hours never gate, so a
+  // waiver unblocks nothing — the key survives for the record path only.
   "training.waive_hours",
   // T269 course catalog (20261214090000): manage the agency's training
   // course catalog (create, edit, publish, archive) — administrator + HR by
@@ -192,7 +193,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       // DELEGATION: view templates + sign own site's acknowledgments.
       "delegation.templates.view",
       "delegation.acknowledge",
-      // D41: waive a staff member's training-hours shortfall (reason required).
+      // D41: training-hours waiver records (D55: nothing requires one).
       "training.waive_hours",
       // T269: assign catalog courses; record attendance at sessions they led
       // (an HM-led course's hours count as hours with the House Manager).
@@ -337,7 +338,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "audit.read",
       // LIFE-EVENTS: record/edit/void timeline entries for their Individuals.
       "lifeEvents.record",
-      // D41: waive a staff member's training-hours shortfall (reason required).
+      // D41: training-hours waiver records (D55: nothing requires one).
       "training.waive_hours",
       // T269: record attendance at in-person courses the RN led.
       "training.record_attendance",
@@ -560,7 +561,7 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   "behavior.plan": "Manage behavior support plans",
   "health.record": "Record health tracking entries",
   // D41
-  "training.waive_hours": "Waive a staff member's training-hours shortfall (with a reason)",
+  "training.waive_hours": "Record or revoke a training-hours waiver (kept as history; nothing requires one)",
   // T269
   "training.manage_courses": "Manage the training course catalog (create, edit, publish, archive)",
   "training.assign_courses": "Assign catalog training courses to staff",

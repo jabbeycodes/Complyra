@@ -1,16 +1,17 @@
 /**
- * D41 (founder decision 2026-12-05): a House Manager or RN waives a staff
- * member's in-ratio training-HOURS shortfall for a period, with a required
- * reason; revocable by the same roles. Local-API parity with
- * supabase/tests/training_hours_waiver.sql, on the fictional Evergreen seed.
+ * D41 (founder decision 2026-12-05) recorded training-hours waivers; D55
+ * (founder decision 2026-12-14) made training hours tracked, never enforced.
+ * Local-API parity with supabase/tests/training_hours_waiver.sql, on the
+ * fictional Evergreen seed.
  *
- *   - waived → the gate clears that member for that period, with the waiver
- *     and its reason shown (profile, roster row, site sheet, binder note);
- *   - no reason → refused, nothing written;
- *   - a DSP cannot waive; nobody waives their own hours;
- *   - revocation (reason required) restores the shortfall;
- *   - other members and other periods are unaffected;
- *   - both actions write Activity entries.
+ *   GATING (D55): a staff member whose ONLY shortfall is hours is cleared —
+ *   with or without a waiver, before and after a revocation. No surface
+ *   (profile reasons, roster row, site sheet, binder note) names hours as a
+ *   blocker; the recorded hours still compute and display.
+ *
+ *   RECORDS (D41, unchanged): the waiver rows, their rules (reason required,
+ *   a DSP cannot waive, nobody waives their own hours, RN scope, overlap),
+ *   revocation history and Activity entries stay intact.
  *
  * Run: node --import tsx --test src/data/trainingHoursWaiver.test.ts
  */
@@ -57,8 +58,8 @@ function plusDays(iso: string, days: number): string {
 
 /**
  * Two staff at the HM's home, each with a fully initialed, signed and
- * countersigned checklist but only 10 hours (4 with the HM): the hours are
- * the ONLY thing holding them back.
+ * countersigned checklist but only 10 hours (4 with the HM): under the old
+ * D41 rule the hours were the ONLY thing holding them back.
  */
 async function shortStaff(hours = 10, hoursWithHm = 4) {
   const store = new MemoryStore(structuredClone(createEvergreenSeed()));
@@ -105,19 +106,24 @@ async function shortStaff(hours = 10, hoursWithHm = 4) {
   return { store, api, hm, hmSession, siteId, staff: fresh[0], other: fresh[1] };
 }
 
-test("D41 fixture: hours are the only thing holding the staff member back", async () => {
-  const { api, staff } = await shortStaff();
+test("D55: hours as the only shortfall → cleared, no waiver needed, hours still recorded", async () => {
+  const { api, staff, siteId } = await shortStaff();
   const profile = await api.getStaffTrainingProfile(staff.id);
-  assert.equal(profile.clearedForInRatio, false);
-  assert.equal(profile.hoursShort, true);
-  assert.deepEqual(profile.gateReasons, [
-    "Training hours: 10.0 of 20 required",
-    "Hours with the house manager: 4.0 of 8 required",
-  ]);
-  assert.equal(profile.hoursWaiver, null);
+  assert.equal(profile.clearedForInRatio, true);
+  assert.deepEqual(profile.gateReasons, []);
+  assert.equal(profile.hoursTotal, 10, "recorded hours still compute");
+  assert.equal(profile.hoursWithHm, 4);
+  assert.deepEqual(profile.hoursWaivers, [], "no waiver was needed");
+  const rows = await api.listStaffNeedingClearance();
+  const row = rows.find((r) => r.userId === staff.id)!;
+  assert.equal(row.clearedForInRatio, true);
+  assert.equal(row.hoursTotal, 10);
+  const [sheet] = summarizeSheets(profile, () => "Home", centralTodayIso()).filter((s) => s.siteId === siteId);
+  assert.equal(sheet.ready, true);
+  assert.ok(!sheet.readinessReasons.some((r) => /hour/i.test(r)));
 });
 
-test("D41: an HM waives with a reason — the member clears for the period, the waiver shows everywhere, Activity logged", async () => {
+test("D41 record / D55 gating: an HM's waiver is recorded and Activity-logged; it changes no verdict", async () => {
   const { store, api, hmSession, siteId, staff, other } = await shortStaff();
   const today = centralTodayIso();
   const waiver = await api.waiveTrainingHours({
@@ -133,27 +139,19 @@ test("D41: an HM waives with a reason — the member clears for the period, the 
   assert.equal(waiver.waivedByUserId, hmSession.userId);
 
   const profile = await api.getStaffTrainingProfile(staff.id);
-  assert.equal(profile.clearedForInRatio, true, "the waiver meets the hours requirement");
-  assert.deepEqual(profile.gateReasons, [], "no blocking reason left");
-  assert.equal(profile.hoursWaiver?.id, waiver.id);
+  assert.equal(profile.clearedForInRatio, true, "cleared — as it was before the waiver");
+  assert.deepEqual(profile.gateReasons, []);
   assert.equal(profile.hoursTotal, 10, "the real hours are still reported");
-  assert.equal(profile.gateWaivedNotes?.length, 2, "both shortfalls shown as waived");
-  for (const note of profile.gateWaivedNotes ?? []) {
-    assert.match(note, /waived by .+ through \d{4}-\d{2}-\d{2}: Transferred from a sister agency/);
-  }
+  assert.equal(profile.hoursWaivers?.[0]?.id, waiver.id, "the waiver is on the record");
 
-  // Roster row: cleared, and the waiver note travels with it.
   const rows = await api.listStaffNeedingClearance();
   const row = rows.find((r) => r.userId === staff.id)!;
   assert.equal(row.clearedForInRatio, true);
-  assert.match(row.hoursWaiverNote ?? "", /Training hours: 10\.0 of 20 required — waived by/);
+  assert.ok(!row.gateReasons.some((r) => /hour/i.test(r)));
 
-  // Site sheet: ready, shortfall in waivedNotes (not readinessReasons), bucket not hours_short.
   const [sheet] = summarizeSheets(profile, () => "Home", today).filter((s) => s.siteId === siteId);
   assert.equal(sheet.ready, true);
-  assert.equal(sheet.hoursWaiver?.id, waiver.id);
-  assert.equal(sheet.waivedNotes.length, 2);
-  assert.ok(!sheet.readinessReasons.some((r) => /Training hours/.test(r)));
+  assert.ok(!sheet.readinessReasons.some((r) => /hour/i.test(r)));
 
   // Activity log.
   const entry = store.db.audit.find((e) => e.action === "training.hours_waived" && e.targetId === waiver.id);
@@ -162,26 +160,20 @@ test("D41: an HM waives with a reason — the member clears for the period, the 
   assert.match(entry!.detail, /10\.0 of 20 hours, 4\.0 of 8 with the House Manager/);
   assert.match(entry!.detail, /Transferred from a sister agency/);
 
-  // Another member is unaffected.
+  // A member with no waiver reads exactly the same: waiver presence changes nothing.
   const otherProfile = await api.getStaffTrainingProfile(other.id);
-  assert.equal(otherProfile.clearedForInRatio, false);
-  assert.equal(otherProfile.hoursWaiver, null);
-  assert.ok(otherProfile.gateReasons.includes("Training hours: 10.0 of 20 required"));
+  assert.equal(otherProfile.clearedForInRatio, true);
+  assert.deepEqual(otherProfile.gateReasons, []);
+  assert.deepEqual(otherProfile.hoursWaivers, []);
 });
 
-test("D41 (b): binder notes keep the hours visible — short, waived and cleared", async () => {
+test("D55: binder notes show recorded hours as information, never as a shortfall", async () => {
   const { api, staff } = await shortStaff();
-  const short = await api.getStaffTrainingProfile(staff.id);
-  assert.equal(trainingHoursPhrase(short), "10.0 of 20 hours (4.0 of 8 with the House Manager)");
-  const today = centralTodayIso();
-  await api.waiveTrainingHours({ userId: staff.id, periodStart: today, periodEnd: today, reason: "Prior experience" });
-  const waived = await api.getStaffTrainingProfile(staff.id);
-  assert.equal(waived.clearedForInRatio, true);
-  const note = trainingBinderNote(waived);
-  assert.match(note, /^Checklist complete — \d+ of \d+ topics, 10\.0 of 20 hours \(4\.0 of 8 with the House Manager\)/);
-  assert.match(note, /hours shortfall waived by .+: Prior experience, countersigned$/);
-  const shortNote = trainingBinderNote(short);
-  assert.match(shortNote, /^Training hours: 10\.0 of 20 required · 10\.0 of 20 hours/);
+  const profile = await api.getStaffTrainingProfile(staff.id);
+  assert.equal(trainingHoursPhrase(profile), "10.0 hours recorded (4.0 with the House Manager)");
+  const note = trainingBinderNote(profile);
+  assert.match(note, /^Checklist complete — \d+ of \d+ topics, 10\.0 hours recorded \(4\.0 with the House Manager\), countersigned$/);
+  assert.doesNotMatch(note, /required|short|of 20|waived/i);
 });
 
 test("D41: a waiver needs a reason (nothing written without one)", async () => {
@@ -193,7 +185,7 @@ test("D41: a waiver needs a reason (nothing written without one)", async () => {
   );
   const waivers = (store.db as unknown as { trainingHoursWaivers?: unknown[] }).trainingHoursWaivers ?? [];
   assert.equal(waivers.length, 0);
-  assert.equal((await api.getStaffTrainingProfile(staff.id)).clearedForInRatio, false);
+  assert.equal((await api.getStaffTrainingProfile(staff.id)).clearedForInRatio, true, "D55: cleared without one");
   assert.ok(!store.db.audit.some((e) => e.action === "training.hours_waived"));
 });
 
@@ -216,7 +208,7 @@ test("D41: a DSP cannot waive, and nobody waives their own hours", async () => {
     /Only a House Manager or RN|your own/,
   );
   await api.signIn(login(DEMO_HM_USERNAME));
-  assert.equal((await api.getStaffTrainingProfile(staff.id)).clearedForInRatio, false);
+  assert.equal((await api.getStaffTrainingProfile(staff.id)).clearedForInRatio, true, "D55: cleared without one");
 });
 
 test("D41: an RN can waive (training.waive_hours) staff of their house — and only theirs", async () => {
@@ -240,12 +232,12 @@ test("D41: an RN can waive (training.waive_hours) staff of their house — and o
   assert.ok(rows.some((r) => r.userId === staff.id), "the RN reads the training roster of their house");
   const waiver = await api.waiveTrainingHours(input);
   const profile = await api.getStaffTrainingProfile(staff.id);
-  assert.equal(profile.hoursWaiver?.id, waiver.id);
+  assert.ok(profile.hoursWaivers?.some((w) => w.id === waiver.id), "recorded");
   assert.equal(profile.clearedForInRatio, true);
   assert.equal(waiver.waivedByUserId, rn.userId);
 });
 
-test("D41: revocation (reason required, Activity-logged) restores the shortfall", async () => {
+test("D41 record: revocation (reason required, Activity-logged) is kept as history; D55: the verdict never moves", async () => {
   const { store, api, staff } = await shortStaff();
   const today = centralTodayIso();
   const waiver = await api.waiveTrainingHours({
@@ -263,9 +255,8 @@ test("D41: revocation (reason required, Activity-logged) restores the shortfall"
   await api.signIn(login(DEMO_HM_USERNAME));
   await api.revokeTrainingHoursWaiver(waiver.id, "Waived in error");
   const profile = await api.getStaffTrainingProfile(staff.id);
-  assert.equal(profile.clearedForInRatio, false);
-  assert.equal(profile.hoursWaiver, null);
-  assert.ok(profile.gateReasons.includes("Training hours: 10.0 of 20 required"));
+  assert.equal(profile.clearedForInRatio, true, "D55: revoking a waiver blocks nobody");
+  assert.deepEqual(profile.gateReasons, []);
   const kept = profile.hoursWaivers?.find((w) => w.id === waiver.id);
   assert.equal(kept?.revokeReason, "Waived in error", "the revoked waiver stays as history");
   assert.ok(
@@ -275,7 +266,7 @@ test("D41: revocation (reason required, Activity-logged) restores the shortfall"
   await assert.rejects(() => api.revokeTrainingHoursWaiver(waiver.id, "Again"), /already revoked/);
 });
 
-test("D41: other periods are unaffected; overlapping and backwards periods are refused", async () => {
+test("D41 record: overlapping and backwards periods are refused; D55: no period changes the verdict", async () => {
   const { api, staff } = await shortStaff();
   const today = centralTodayIso();
   // A future period does not clear today.
@@ -286,8 +277,7 @@ test("D41: other periods are unaffected; overlapping and backwards periods are r
     reason: "Covering a planned transfer",
   });
   let profile = await api.getStaffTrainingProfile(staff.id);
-  assert.equal(profile.clearedForInRatio, false, "a waiver for a later period does not clear today");
-  assert.equal(profile.hoursWaiver, null);
+  assert.equal(profile.clearedForInRatio, true, "D55: cleared regardless of waiver periods");
   await assert.rejects(
     () =>
       api.waiveTrainingHours({
@@ -316,15 +306,15 @@ test("D41: other periods are unaffected; overlapping and backwards periods are r
     reason: "Last month's cover",
   });
   profile = await api.getStaffTrainingProfile(staff.id);
-  assert.equal(profile.clearedForInRatio, false, "an ended waiver does not clear today");
+  assert.equal(profile.clearedForInRatio, true, "D55: cleared regardless of waiver periods");
+  assert.equal(profile.hoursWaivers?.length, 2, "both waivers on the record");
 
 });
 
 test("D41: hours that are not short cannot be waived", async () => {
   const { api, staff } = await shortStaff(20, 8);
   const profile = await api.getStaffTrainingProfile(staff.id);
-  assert.equal(profile.clearedForInRatio, true, "fixture: 20 h / 8 h meets the default minimums");
-  assert.equal(profile.hoursShort, false);
+  assert.equal(profile.clearedForInRatio, true);
   const today = centralTodayIso();
   await assert.rejects(
     () => api.waiveTrainingHours({ userId: staff.id, periodStart: today, periodEnd: today, reason: "Not needed" }),

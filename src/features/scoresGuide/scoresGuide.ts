@@ -26,10 +26,9 @@ import {
   type RolesCharged,
 } from "../../data/rules";
 import { READINESS_VERDICT_LABELS } from "../../data/staffReadiness";
-import type { TrainingHourRules } from "../../data/types";
 import { CONSENT_ITEM_CATEGORY } from "../overview/consentCompliance";
 import { requirementPopulation } from "../overview/requirementPopulation";
-import { DEFAULT_TRAINING_HOUR_RULES, TRAINING_LINE_MAX_HOURS } from "../training/gate";
+import { TRAINING_LINE_MAX_HOURS } from "../training/gate";
 import { SCORE_LABELS, scoreRollup, type ItemState, type ScoreItem, type ScoreKind } from "../scores/scoreModel";
 
 /* ------------------------------------------------------------------ */
@@ -89,10 +88,6 @@ export function guideSectionForScore(kind: ScoreKind): GuideSectionId {
 /* ------------------------------------------------------------------ */
 
 export interface GuideFacts {
-  /** Training hours needed before in-ratio work (rule training.in_ratio_min_hours). */
-  minHours: number;
-  /** Of those, hours with the House Manager (training.in_ratio_min_hm_hours). */
-  minHmHours: number;
   /** One dated training line counts at most this many hours. */
   lineMaxHours: number;
   pointsPerLateItem: number;
@@ -109,15 +104,8 @@ export interface GuideFacts {
   monthlyDueDay: number;
 }
 
-export function guideFactsFrom(
-  operating: OperatingRules = DEFAULT_OPERATING_RULES,
-  hours: TrainingHourRules = DEFAULT_TRAINING_HOUR_RULES,
-): GuideFacts {
+export function guideFactsFrom(operating: OperatingRules = DEFAULT_OPERATING_RULES): GuideFacts {
   return {
-    minHours: hours.minHours,
-    // Same clamp as the training gate: House Manager hours are part of the
-    // total, never on top of it.
-    minHmHours: Math.min(hours.minHmHours, hours.minHours),
     lineMaxHours: TRAINING_LINE_MAX_HOURS,
     pointsPerLateItem: Math.max(1, Math.trunc(operating.pointsPerLateItem)),
     writeupThreshold: operating.writeupThreshold,
@@ -295,13 +283,13 @@ function readinessSection(f: GuideFacts): GuideSection {
         lines: [
           "Upload or renew what is missing or expired. Once HR checks an upload, it counts.",
           "Renew items that are due soon, so they show as Current again.",
-          `Finish your in-home training checklist (${plural(f.minHours, "hour")} — see Training hours below).`,
+          "Finish your in-home training checklist (see Training below).",
         ],
       },
       {
         kind: "full",
         lines: [
-          `${READINESS_VERDICT_LABELS.ready}: nothing missing or expired, every required binder item done, and your training checklist cleared (see Training hours below).`,
+          `${READINESS_VERDICT_LABELS.ready}: nothing missing or expired, every required binder item done, and your training checklist cleared (see Training below).`,
           "100% current: every one of your requirements is Current — none missing, none expired, none due soon.",
         ],
       },
@@ -316,12 +304,14 @@ function readinessSection(f: GuideFacts): GuideSection {
 }
 
 function trainingSection(f: GuideFacts): GuideSection {
+  // D55 (founder decision 2026-12-14): training hours are tracked, never
+  // enforced — this section never presents an hours figure as required.
   return {
     id: "training",
     anchor: GUIDE_ANCHORS.training,
-    title: "Training hours",
+    title: "Training",
     seenOn: "Your New Hire Binder's training item, the in-home training checklist, and My compliance while training holds you back.",
-    lead: `Your agency sets the training hours: ${plural(f.minHours, "hour")} in total, with at least ${f.minHmHours} of those alongside the House Manager.`,
+    lead: "Your in-home training checklist is what clears you to work in-ratio. The hours you train are recorded on your file.",
     parts: [
       {
         kind: "measures",
@@ -330,26 +320,22 @@ function trainingSection(f: GuideFacts): GuideSection {
       {
         kind: "counts",
         lines: [
-          `The House Manager hours are part of the ${f.minHours}, never on top of them.`,
-          "Hours from training sessions and checklist lines add together.",
-          `Lines marked N/A (does not apply) complete the line but add no hours. One dated line counts for at most ${plural(f.lineMaxHours, "hour")}.`,
-          "Every required checklist line must be initialed, and none may be overdue.",
+          "Every required checklist line must be initialed or marked N/A, and none may be overdue.",
+          "You sign the checklist, and the House Manager countersigns it.",
+          `Hours from training sessions, checklist lines and completed courses are recorded together. Lines marked N/A (does not apply) complete the line but add no hours. One dated line records at most ${plural(f.lineMaxHours, "hour")}.`,
         ],
       },
       {
         kind: "raises",
         lines: [
-          "Log each training session on a dated line, with its hours.",
-          `Train alongside the House Manager until at least ${plural(f.minHmHours, "hour")} are with them.`,
-          `While you are short, your training shows "Training hours: X of ${f.minHours} required".`,
-          // D41: the waiver now exists in shipped code (training.waive_hours).
-          "If you are short, a House Manager or RN can waive the hours for a set period with a written reason. The shortfall still shows, marked waived, with who waived it and why. Only the hours are waived: every line and signature still applies.",
+          "Initial each checklist line as you are trained on it.",
+          "Log each training session on a dated line, with its hours, so your record is complete.",
         ],
       },
       {
         kind: "full",
         lines: [
-          `Training cleared: ${plural(f.minHours, "hour")} in total (${f.minHmHours} of them with the House Manager), every required line initialed and none overdue, signed by you and countersigned by the House Manager.`,
+          "Training cleared: every required line initialed and none overdue, signed by you and countersigned by the House Manager.",
         ],
       },
     ],

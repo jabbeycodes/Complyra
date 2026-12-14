@@ -494,8 +494,6 @@ export interface StaffTrainingProfile {
   returns?: TrainingSheetReturn[];
   /** Frozen, approved copies of each signed sheet (audit evidence). */
   records?: TrainingSheetRecord[];
-  /** The minimums this profile was judged against (agency rules). */
-  hourRules?: TrainingHourRules;
   /**
    * In-home checklists this staff member has on Individuals' charts — the
    * very training_checklists rows the chart's "Assigned staff" card shows
@@ -513,17 +511,12 @@ export interface StaffTrainingProfile {
   courseCompletions?: TrainingCourseCompletion[];
   /** T269: the hours standing course completions credit (part of hoursTotal). */
   courseHours?: { hoursTotal: number; hoursWithHm: number };
-  /** D41: every hours waiver recorded for this staff member (active and revoked). */
-  hoursWaivers?: TrainingHoursWaiver[];
-  /** D41: the waiver covering today, when the hours are short and waived. */
-  hoursWaiver?: TrainingHoursWaiver | null;
-  /** D41: true when the hours (total or with the HM) fall short of the minimums. */
-  hoursShort?: boolean;
   /**
-   * D41: what the gate let through on a waiver ("Training hours: 12.0 of 20
-   * required — waived by …: reason"). Shown wherever the shortfall would be.
+   * D41: every hours waiver recorded for this staff member (active and
+   * revoked). D55: a RECORD only — training hours never gate, so no waiver
+   * is consulted by any verdict.
    */
-  gateWaivedNotes?: string[];
+  hoursWaivers?: TrainingHoursWaiver[];
 }
 
 /** One chart in-home checklist (training_checklists), as the profile reads it. */
@@ -814,8 +807,6 @@ export interface StaffClearanceRow {
   overdueCount: number;
   hoursTotal: number;
   hoursWithHm: number;
-  /** D41: the hours shortfall is waived — shown, never silently passed. */
-  hoursWaiverNote?: string | null;
 }
 // ===== LIFEPATH-P3 TYPES (delegation forms) =====
 

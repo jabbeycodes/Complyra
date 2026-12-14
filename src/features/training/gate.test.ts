@@ -22,8 +22,8 @@ test("gate fails when everything is missing, listing each reason", () => {
     hmCountersigned: false,
   });
   assert.equal(result.cleared, false);
-  assert.ok(result.reasons.some((r) => r.includes("20")));
-  assert.ok(result.reasons.some((r) => r.includes("house manager")));
+  // D55: zero hours recorded is never a reason.
+  assert.ok(!result.reasons.some((r) => /hour/i.test(r)), "no hours reason");
   assert.ok(result.reasons.some((r) => r.includes("53 of 53")));
   assert.ok(result.reasons.some((r) => r.includes("Staff signature")));
   assert.ok(result.reasons.some((r) => r.includes("House manager countersignature")));
@@ -125,39 +125,32 @@ const d41Base = {
   sessionHours: { hoursTotal: 4, hoursWithHm: 2 },
 };
 
-test("D41: a waiver meets the hours shortfall and shows it as waived, with the reason", () => {
-  const short = d41Evaluate(d41Base);
-  assert.equal(short.cleared, false);
-  assert.equal(short.hoursShort, true);
-  assert.equal(short.hoursWaived, false);
-  const waived = d41Evaluate({ ...d41Base, hoursWaiver: d41Waiver() });
-  assert.equal(waived.cleared, true);
-  assert.deepEqual(waived.reasons, []);
-  assert.equal(waived.hoursWaived, true);
-  assert.deepEqual(waived.waivedNotes, [
-    "Training hours: 10.0 of 20 required — waived by Hana HM through 2026-12-31: Prior experience",
-    "Hours with the house manager: 4.0 of 8 required — waived by Hana HM through 2026-12-31: Prior experience",
-  ]);
-  assert.equal(waived.hoursTotal, 10, "the real hours are still reported");
+test("D55: hours are the only shortfall → cleared; hours still reported", () => {
+  // 10.0 total / 4.0 with the HM — far under the old 20 / 8 figures.
+  const result = d41Evaluate(d41Base);
+  assert.equal(result.cleared, true);
+  assert.deepEqual(result.reasons, []);
+  assert.equal(result.hoursTotal, 10, "recorded hours still compute");
+  assert.equal(result.hoursWithHm, 4);
 });
 
-test("D41: a waiver never clears anything but the hours", () => {
-  const result = d41Evaluate({ ...d41Base, overdueCount: 1, hmCountersigned: false, hoursWaiver: d41Waiver() });
+test("D55: zero hours with everything else in place is cleared", () => {
+  const result = d41Evaluate({ ...d41Base, signoffs: [], sessionHours: undefined });
+  assert.equal(result.cleared, true);
+  assert.equal(result.hoursTotal, 0);
+});
+
+test("D55: the gate still blocks on lines, overdue items and signatures — never hours", () => {
+  const result = d41Evaluate({ ...d41Base, overdueCount: 1, pendingCount: 2, staffCountersigned: false, hmCountersigned: false });
   assert.equal(result.cleared, false);
   assert.ok(result.reasons.some((r) => /overdue/.test(r)));
+  assert.ok(result.reasons.some((r) => /not yet initialed/.test(r)));
+  assert.ok(result.reasons.includes("Staff signature missing on the training checklist"));
   assert.ok(result.reasons.includes("House manager countersignature missing"));
-  assert.ok(!result.reasons.some((r) => /Training hours/.test(r)));
+  assert.ok(!result.reasons.some((r) => /hour/i.test(r)), "no reason names hours");
 });
 
-test("D41: a waiver with no shortfall to carry is not reported as waived", () => {
-  const result = d41Evaluate({ ...d41Base, sessionHours: { hoursTotal: 20, hoursWithHm: 8 }, hoursWaiver: d41Waiver() });
-  assert.equal(result.cleared, true);
-  assert.equal(result.hoursShort, false);
-  assert.equal(result.hoursWaived, false);
-  assert.deepEqual(result.waivedNotes, []);
-});
-
-test("D41: activeHoursWaiver — inside the period only, revoked ones never", () => {
+test("D41 (record): activeHoursWaiver — inside the period only, revoked ones never", () => {
   const rows = [d41Waiver()];
   assert.equal(d41ActiveHoursWaiver(rows, "2026-12-01")?.id, "w1", "first day counts");
   assert.equal(d41ActiveHoursWaiver(rows, "2026-12-31")?.id, "w1", "last day counts");

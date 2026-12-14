@@ -105,13 +105,15 @@ test("T174: the #/scores page and the My Hub guide render identical copy", () =>
   assert.equal(guideBody(phone), guideBody(route));
 });
 
-test("training hours have their own section at #scores-training", () => {
+test("training has its own section at #scores-training", () => {
   const html = renderToStaticMarkup(<ScoresGuideView />);
   assert.equal(GUIDE_ANCHORS.training, "scores-training");
   assert.match(html, /<section id="scores-training"[^>]*aria-labelledby="scores-training-title"/);
-  assert.match(html, /<h2 id="scores-training-title"[^>]*>.*Training hours<\/h2>/);
+  assert.match(html, /<h2 id="scores-training-title"[^>]*>.*Training<\/h2>/);
   assert.match(html, /href="#scores-training"/);
-  assert.match(html, /Your agency sets the training hours/);
+  // D55: the section leads with the checklist; hours are recorded, never set as a target.
+  assert.match(html, /Your in-home training checklist is what clears you/);
+  assert.doesNotMatch(html, /Your agency sets the training hours/);
 });
 
 test("How is this scored? links to the matching guide section", () => {

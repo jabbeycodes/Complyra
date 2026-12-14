@@ -31,7 +31,6 @@ import type {
   StaffTrainingProfile,
   TrainingCountersignature,
   TrainingCourseCompletion,
-  TrainingHourRules,
   TrainingHoursWaiver,
   TrainingRequirementView,
   TrainingSectionNumber,
@@ -41,15 +40,8 @@ import type {
   TrainingSheetSnapshot,
   TrainingSignoff,
 } from "../../data/types";
-import {
-  DEFAULT_TRAINING_HOUR_RULES,
-  activeHoursWaiver,
-  evaluateInRatioGate,
-  hourShortfallReasons,
-  hoursWaiverSuffix,
-  sumHours,
-} from "./gate";
-import { IN_HOME_SECTIONS, hourRuleText } from "./inHomeTemplate";
+import { evaluateInRatioGate, sumHours } from "./gate";
+import { IN_HOME_SECTIONS } from "./inHomeTemplate";
 import { TRAINING_TOPIC_BY_ID } from "./topics";
 import { completionHours } from "./courseCatalog";
 
@@ -67,15 +59,12 @@ export interface ProfileInputs {
   sessions?: TrainingSession[];
   returns?: TrainingSheetReturn[];
   records?: TrainingSheetRecord[];
-  hourRules?: TrainingHourRules;
   /** The staff member's chart checklists (see chartChecklistViews). */
   chartChecklists?: ChartTrainingChecklistView[];
-  /** D41: every hours waiver recorded for this staff member. */
+  /** D41: every hours waiver recorded for this staff member (history only since D55). */
   hoursWaivers?: TrainingHoursWaiver[];
   /** T269: catalog course completions (voided ones are kept, not counted). */
   courseCompletions?: TrainingCourseCompletion[];
-  /** The Central day the gate is judged on (injectable for tests). */
-  today?: string;
 }
 
 /**
@@ -159,11 +148,9 @@ export function sessionHours(sessions: readonly TrainingSession[] | undefined): 
 }
 
 export function buildTrainingProfile(input: ProfileInputs): StaffTrainingProfile {
-  const rules = input.hourRules ?? DEFAULT_TRAINING_HOUR_RULES;
   const { requirements, countersignatures } = input;
   const chartChecklists = input.chartChecklists ?? [];
   const hoursWaivers = input.hoursWaivers ?? [];
-  const waiverToday = activeHoursWaiver(hoursWaivers, input.today ?? centralTodayIso());
   const courseCompletions = input.courseCompletions ?? [];
   const courseHours = completionHours(courseCompletions);
   // The gate's countersignature rule is per ENGINE site (unchanged); the
@@ -200,25 +187,22 @@ export function buildTrainingProfile(input: ProfileInputs): StaffTrainingProfile
     if (!counter?.staffSignedAt) staffCountersigned = false;
     if (!counter?.hmSignedAt) hmCountersigned = false;
   }
-  const gate = evaluateInRatioGate(
-    {
-      signoffs: signoffs.map((row) => ({
-        hoursTotal: row.hoursTotal,
-        hoursWithHm: row.hoursWithHm,
-        na: row.na,
-      })),
-      requiredTotal: required,
-      completeCount: complete,
-      pendingCount: pending,
-      overdueCount: overdue,
-      staffCountersigned,
-      hmCountersigned,
-      sessionHours: sessionHours(input.sessions),
-      courseHours,
-      hoursWaiver: waiverToday,
-    },
-    rules,
-  );
+  // D55: hours are summed for display; they never enter the verdict.
+  const gate = evaluateInRatioGate({
+    signoffs: signoffs.map((row) => ({
+      hoursTotal: row.hoursTotal,
+      hoursWithHm: row.hoursWithHm,
+      na: row.na,
+    })),
+    requiredTotal: required,
+    completeCount: complete,
+    pendingCount: pending,
+    overdueCount: overdue,
+    staffCountersigned,
+    hmCountersigned,
+    sessionHours: sessionHours(input.sessions),
+    courseHours,
+  });
   const reasons = [...gate.reasons];
   if (requirements.length === 0) {
     // The gate reason stays exactly as before (rosters and tests key on it);
@@ -244,15 +228,10 @@ export function buildTrainingProfile(input: ProfileInputs): StaffTrainingProfile
     sessions: input.sessions ?? [],
     returns: input.returns ?? [],
     records: input.records ?? [],
-    hourRules: rules,
     chartChecklists,
     hoursWaivers,
     courseCompletions,
     courseHours,
-    // Only a waiver that is actually carrying a shortfall is "the" waiver.
-    hoursWaiver: gate.hoursWaived ? waiverToday : null,
-    hoursShort: gate.hoursShort,
-    gateWaivedNotes: gate.waivedNotes,
   };
 }
 
@@ -312,9 +291,8 @@ export interface InHomeSheetSummary {
   /** This site's line + session hours (what the sheet's frozen record shows). */
   hoursTotal: number;
   hoursWithHm: number;
-  /** T269: the staff member's catalog course hours, also counted toward readiness. */
+  /** T269: the staff member's catalog course hours (recorded; D55: never a readiness input). */
   courseHours: { hoursTotal: number; hoursWithHm: number };
-  hourRules: TrainingHourRules;
   sessions: TrainingSession[];
   firstTrainingDate: string | null;
   lastTrainingDate: string | null;
@@ -329,10 +307,6 @@ export interface InHomeSheetSummary {
   /** Site-specific work readiness: may this person work in-ratio HERE. */
   ready: boolean;
   readinessReasons: string[];
-  /** D41: the waiver meeting this sheet's hours shortfall (null when none / not short). */
-  hoursWaiver: TrainingHoursWaiver | null;
-  /** D41: the waived shortfall lines, shown with the reason (never silently passed). */
-  waivedNotes: string[];
   /**
    * Chart in-home checklists at this site (training_checklists, read — not
    * copied). Shown on the sheet; they never change status gates above.
@@ -374,7 +348,6 @@ export function summarizeSheet(
   siteName: string,
   today: string,
 ): InHomeSheetSummary {
-  const rules = profile.hourRules ?? DEFAULT_TRAINING_HOUR_RULES;
   const lines = profile.requirements.filter((row) => row.siteId === siteId);
   const sessions = (profile.sessions ?? []).filter((row) => row.siteId === siteId);
   const chartChecklists = (profile.chartChecklists ?? []).filter((row) => row.siteId === siteId);
@@ -450,25 +423,10 @@ export function summarizeSheet(
       `${missingIndividualAcks} individualized acknowledgment${missingIndividualAcks === 1 ? "" : "s"} missing`,
     );
   }
-  // D41: a waiver in force today meets the hours requirement on every sheet
-  // of this staff member — the shortfall moves to waivedNotes, with its reason.
-  // T269: catalog course hours are the staff member's, not one site's —
-  // they count toward the minimums on every sheet, as they do in the
-  // profile gate and private.training_hours_of().
+  // D55: hours (site, session and catalog course) are recorded and shown;
+  // they are never a readiness reason. T269: course hours are the staff
+  // member's, not one site's, so every sheet carries them for display.
   const courseHours = profile.courseHours ?? { hoursTotal: 0, hoursWithHm: 0 };
-  const shortfall = hourShortfallReasons(
-    {
-      hoursTotal: hoursTotal + courseHours.hoursTotal,
-      hoursWithHm: hoursWithHm + courseHours.hoursWithHm,
-    },
-    rules,
-    "House Manager",
-  );
-  const sheetWaiver = shortfall.length > 0 ? activeHoursWaiver(profile.hoursWaivers, today) : null;
-  const waivedNotes = sheetWaiver
-    ? shortfall.map((line) => `${line} — ${hoursWaiverSuffix(sheetWaiver)}`)
-    : [];
-  if (!sheetWaiver) reasons.push(...shortfall);
   if (!staffSignedAt) reasons.push("Employee signature missing");
   if (!hmSignedAt) reasons.push("House Manager signature missing");
   return {
@@ -489,7 +447,6 @@ export function summarizeSheet(
     hoursTotal,
     hoursWithHm,
     courseHours,
-    hourRules: rules,
     sessions,
     firstTrainingDate: dates[0] ?? null,
     lastTrainingDate: dates[dates.length - 1] ?? null,
@@ -503,8 +460,6 @@ export function summarizeSheet(
     overdue,
     ready: reasons.length === 0,
     readinessReasons: reasons,
-    hoursWaiver: sheetWaiver,
-    waivedNotes,
     chartChecklists,
     chartItems,
   };
@@ -540,7 +495,6 @@ export function profileSiteNameOf(profile: StaffTrainingProfile): (siteId: strin
 export type PipelineBucket =
   | "awaiting_training"
   | "in_progress"
-  | "hours_short"
   | "missing_individual"
   | "awaiting_hm"
   | "returned"
@@ -549,14 +503,13 @@ export type PipelineBucket =
 export const PIPELINE_LABEL: Record<PipelineBucket, string> = {
   awaiting_training: "Awaiting in-home training",
   in_progress: "Training in progress",
-  hours_short: "Outstanding training hours",
   missing_individual: "Missing individualized acknowledgments",
   awaiting_hm: "Awaiting House Manager approval",
   returned: "Returned for correction",
   approved: "Completed & signed",
 };
 
-/** Buckets a sheet belongs in (a sheet can be in several, e.g. in progress AND hours short). */
+/** Buckets a sheet belongs in (a sheet can be in several, e.g. in progress AND missing acknowledgments). */
 export function pipelineBuckets(sheet: InHomeSheetSummary): PipelineBucket[] {
   const out: PipelineBucket[] = [];
   if (sheet.status === "approved") out.push("approved");
@@ -564,10 +517,6 @@ export function pipelineBuckets(sheet: InHomeSheetSummary): PipelineBucket[] {
   if (sheet.status === "in_progress" || sheet.status === "ready_to_sign") out.push("in_progress");
   if (sheet.status === "returned") out.push("returned");
   if (sheet.status === "submitted") out.push("awaiting_hm");
-  // A waived shortfall is not outstanding (the sheet shows it as waived).
-  if (sheet.status !== "approved" && sheet.hoursTotal < sheet.hourRules.minHours && !sheet.hoursWaiver) {
-    out.push("hours_short");
-  }
   if (sheet.missingIndividualAcks > 0) out.push("missing_individual");
   return out;
 }
@@ -602,7 +551,8 @@ export function buildSheetSnapshot(input: {
     individuals,
     templateVersion: input.templateVersion,
     acknowledgmentText: input.acknowledgmentText,
-    hourRuleText: hourRuleText(sheet.hourRules),
+    // D55: no hours rule is stated on new records (frozen older records keep theirs).
+    hourRuleText: "",
     firstTrainingDate: sheet.firstTrainingDate,
     lastTrainingDate: sheet.lastTrainingDate,
     hoursTotal: round1(sheet.hoursTotal),
