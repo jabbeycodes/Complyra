@@ -30,7 +30,7 @@ import { MED_ADMIN_CLEARANCE_MESSAGE } from "../../data/medClearance";
 import { canSeeConsents, type ConsentRegister } from "../../data/consents";
 import { MedConsentWarning } from "../consents/MedConsentWarning";
 import { AppSelect } from "../../components/AppSelect";
-import { useMedAdminLock } from "../medAdminLock";
+import { useMedAdminLockState } from "../medAdminLock";
 import { formatPillCount, medCountdown, type MedCountdown } from "./medcount";
 import MobilePeopleList, { PersonAvatar } from "./MobilePeopleList";
 import type { WorkspaceIndividual } from "./types";
@@ -733,7 +733,9 @@ export default function MobileMar({
   const nowMinutes = hhmmToMinutes(centralNowHhmm());
   // Clearance gate: an uncleared DSP keeps the MAR view but cannot open
   // the dose/exception forms or the PRN log (the APIs refuse them too).
-  const medLocked = useMedAdminLock(api, session);
+  // T269: the lock reason names the hours missing and where to earn them.
+  const medLock = useMedAdminLockState(api, session);
+  const medLocked = medLock.locked;
   const canMark = canLogDoseException(session.roleKey) && !medLocked;
   const canPrn = canLogPrnDose(session.roleKey) && !medLocked;
   const canReset = canRecordDelivery(session.roleKey);
@@ -1088,7 +1090,7 @@ export default function MobileMar({
           </div>
           {medLocked ? (
             <p className="msh-section-note">
-              {MED_ADMIN_CLEARANCE_MESSAGE}.
+              {medLock.message ?? `${MED_ADMIN_CLEARANCE_MESSAGE}.`}
             </p>
           ) : (
             !canMark && (
@@ -1155,7 +1157,7 @@ export default function MobileMar({
         <div className="msh-list">
           {medLocked && (
             <p className="msh-section-note">
-              {MED_ADMIN_CLEARANCE_MESSAGE}.
+              {medLock.message ?? `${MED_ADMIN_CLEARANCE_MESSAGE}.`}
             </p>
           )}
           {prnMeds.length === 0 && (

@@ -105,6 +105,14 @@ export const PERMISSION_KEYS = [
   // revoke it). House Manager and RN by default (administrator holds every
   // key); enforced in public.waive_training_hours().
   "training.waive_hours",
+  // T269 course catalog (20261214090000): manage the agency's training
+  // course catalog (create, edit, publish, archive) — administrator + HR by
+  // default; assign a published course to staff — administrator, HM, PM,
+  // HR; record attendance for an in-person / HM-led session the holder led
+  // — administrator, HM, PM, RN. Read live by the catalog RPCs.
+  "training.manage_courses",
+  "training.assign_courses",
+  "training.record_attendance",
 ] as const;
 
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
@@ -186,6 +194,10 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "delegation.acknowledge",
       // D41: waive a staff member's training-hours shortfall (reason required).
       "training.waive_hours",
+      // T269: assign catalog courses; record attendance at sessions they led
+      // (an HM-led course's hours count as hours with the House Manager).
+      "training.assign_courses",
+      "training.record_attendance",
       // HR-EMPLOYEE-HUB: hub access plus the scheduling/timecard/time-off
       // duties a house manager owns for their home.
       "hub.access",
@@ -224,6 +236,9 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "documents.review",
       // ISP WORKFLOW P1: the PM owns the PCSP → ISP Data pipeline by default.
       "isp.configure",
+      // T269: assign catalog courses; record attendance at sessions they led.
+      "training.assign_courses",
+      "training.record_attendance",
       "requirements.approve",
       "requirements.complete",
       "acknowledgments.manage",
@@ -324,6 +339,8 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "lifeEvents.record",
       // D41: waive a staff member's training-hours shortfall (reason required).
       "training.waive_hours",
+      // T269: record attendance at in-person courses the RN led.
+      "training.record_attendance",
       "mileage.manage",
       "recognition.view_winners",
       // DELEGATION: assign to individuals + review/approve training + sign own.
@@ -362,6 +379,10 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "members.reset_password",
       "hr.view_staff",
       "certificates.manage",
+      // T269: HR owns the training course catalog with the administrator,
+      // and assigns courses to staff.
+      "training.manage_courses",
+      "training.assign_courses",
       "mileage.manage",
       "recognition.view_winners",
       // DELEGATION: view templates only.
@@ -540,6 +561,10 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   "health.record": "Record health tracking entries",
   // D41
   "training.waive_hours": "Waive a staff member's training-hours shortfall (with a reason)",
+  // T269
+  "training.manage_courses": "Manage the training course catalog (create, edit, publish, archive)",
+  "training.assign_courses": "Assign catalog training courses to staff",
+  "training.record_attendance": "Record attendance for an in-person or HM-led course they led",
 };
 
 /**
@@ -806,6 +831,30 @@ export function canWaiveTrainingHours(session: {
   role?: string;
 }) {
   return hasPermission(session, "training.waive_hours");
+}
+
+/**
+ * T269 — the course catalog capabilities, each read live by its RPC
+ * (public.save_training_course / set_training_course_status,
+ * assign_training_course, record_training_course_completion).
+ */
+export function canManageTrainingCourses(session: {
+  permissions?: Partial<PermissionMap>;
+  role?: string;
+}) {
+  return hasPermission(session, "training.manage_courses");
+}
+export function canAssignTrainingCourses(session: {
+  permissions?: Partial<PermissionMap>;
+  role?: string;
+}) {
+  return hasPermission(session, "training.assign_courses");
+}
+export function canRecordCourseAttendance(session: {
+  permissions?: Partial<PermissionMap>;
+  role?: string;
+}) {
+  return hasPermission(session, "training.record_attendance");
 }
 
 /** Issue #80 — who may enter shift notes against an approved ISP program. */

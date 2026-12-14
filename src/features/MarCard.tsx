@@ -12,7 +12,7 @@ import { Avatar, Empty } from "../components";
 import { useData } from "../data/DataProvider";
 import { canLogDoseException } from "../data/chart";
 import { MED_ADMIN_CLEARANCE_MESSAGE } from "../data/medClearance";
-import { useMedAdminLock } from "./medAdminLock";
+import { useMedAdminLockState } from "./medAdminLock";
 import MedConsentWarningGate from "./consents/MedConsentWarning";
 import MarMonthGrid from "./MarMonthGrid";
 import { MarViewSwitch, type MarView } from "./MarViewSwitch";
@@ -103,7 +103,9 @@ export default function MarCard({
     reason: string;
   } | null>(null);
   // Clearance gate: an uncleared DSP sees the record but no mark buttons.
-  const medLocked = useMedAdminLock(api, session);
+  // T269: the lock reason names the hours missing and where to earn them.
+  const medLock = useMedAdminLockState(api, session);
+  const medLocked = medLock.locked;
   // Wave 4C: the same on-hand countdown the phone MAR shows under each
   // med — newest count baseline minus doses recorded Given since — so
   // the chart MAR reads one figure with the board and the forecast. The
@@ -312,7 +314,7 @@ export default function MarCard({
       </p>
 
       {medLocked && roleCanMark && (
-        <p className="muted mar-lock-note">{MED_ADMIN_CLEARANCE_MESSAGE}.</p>
+        <p className="muted mar-lock-note">{medLock.message ?? `${MED_ADMIN_CLEARANCE_MESSAGE}.`}</p>
       )}
 
       {/* Founder decision 2026-11-11: an expired/missing/revoked
