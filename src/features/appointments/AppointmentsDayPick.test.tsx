@@ -1,0 +1,395 @@
+import { describe, it, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+import type { DataContextValue } from "../../data/DataProvider";
+import type { AppointmentDraft } from "../../data/appointments";
+
+/**
+ * X9 regression: the Appointments month calendar is the app's only
+ * day-grid date picker (every other date field is a native
+ * <input type="date">). A clicked day must apply:
+ *  - with the New appointment form open, the clicked day becomes the
+ *    form's Date (it used to throw the form away instead);
+ *  - a day outside the From–To window (e.g. next month) lists that
+ *    day's visits (it used to say "No caseload appointments on this
+ *    day" because the day list was still clipped to the window).
+ * Also pins the appointment Start/End time fields: an exact typed time
+ * ("2:45 PM", "14:45") is taken, and the spinner keys still step it.
+ */
+
+let dom: JSDOM;
+let React: typeof import("react");
+let createRoot: typeof import("react-dom/client").createRoot;
+let DataContext: typeof import("../../data/DataProvider").DataContext;
+let AppointmentsPage: typeof import("./AppointmentsPage").default;
+let LocalApi: typeof import("../../data/localApi").LocalApi;
+let MemoryStore: typeof import("../../data/localApi").MemoryStore;
+let createEvergreenSeed: typeof import("../../data/seed").createEvergreenSeed;
+let centralTodayIso: typeof import("../../data/menuRecords").centralTodayIso;
+let addCalendarDays: typeof import("../../data/appointments").addCalendarDays;
+
+function setGlobal(name: string, value: unknown) {
+  Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+}
+
+before(async () => {
+  dom = new JSDOM("<!doctype html><html><body></body></html>", {
+    pretendToBeVisual: true,
+    url: "http://localhost/",
+  });
+  setGlobal("window", dom.window);
+  setGlobal("document", dom.window.document);
+  setGlobal("navigator", dom.window.navigator);
+  for (const name of [
+    "HTMLElement",
+    "HTMLCanvasElement",
+    "Element",
+    "Node",
+    "ShadowRoot",
+    "DocumentFragment",
+    "HTMLInputElement",
+    "HTMLButtonElement",
+    "HTMLAnchorElement",
+    "HTMLSelectElement",
+    "HTMLTextAreaElement",
+    "HTMLFieldSetElement",
+    "HTMLFormElement",
+    "HTMLLabelElement",
+    "HTMLOptionElement",
+    "HTMLDetailsElement",
+    "MutationObserver",
+    "CustomEvent",
+    "Event",
+    "InputEvent",
+    "MouseEvent",
+    "PointerEvent",
+    "KeyboardEvent",
+    "FocusEvent",
+    "NodeFilter",
+    "AbortController",
+    "AbortSignal",
+    "localStorage",
+    "sessionStorage",
+  ]) {
+    const value = (dom.window as unknown as Record<string, unknown>)[name];
+    if (value !== undefined) setGlobal(name, value);
+  }
+  setGlobal("getComputedStyle", dom.window.getComputedStyle.bind(dom.window));
+  setGlobal("requestAnimationFrame", dom.window.requestAnimationFrame.bind(dom.window));
+  setGlobal("cancelAnimationFrame", dom.window.cancelAnimationFrame.bind(dom.window));
+  setGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const win = dom.window as unknown as {
+    HTMLElement: { prototype: Record<string, unknown> };
+    Element: { prototype: Record<string, unknown> };
+  };
+  win.HTMLElement.prototype.showPopover = function () {};
+  win.HTMLElement.prototype.hidePopover = function () {};
+  win.Element.prototype.getAnimations = () => [];
+  win.Element.prototype.scrollIntoView = function () {};
+  win.Element.prototype.checkVisibility = () => true;
+  win.Element.prototype.getClientRects = () => [];
+  dom.window.document.elementFromPoint = () => null;
+  dom.window.document.elementsFromPoint = () => [];
+  if (typeof dom.window.matchMedia !== "function") {
+    setGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      onchange: null,
+      dispatchEvent: () => false,
+    }));
+    (dom.window as unknown as { matchMedia: unknown }).matchMedia = (
+      globalThis as unknown as { matchMedia: unknown }
+    ).matchMedia;
+  }
+  setGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+
+  React = await import("react");
+  ({ createRoot } = await import("react-dom/client"));
+  ({ DataContext } = await import("../../data/DataProvider"));
+  AppointmentsPage = (await import("./AppointmentsPage")).default;
+  ({ LocalApi, MemoryStore } = await import("../../data/localApi"));
+  ({ createEvergreenSeed } = await import("../../data/seed"));
+  ({ centralTodayIso } = await import("../../data/menuRecords"));
+  ({ addCalendarDays } = await import("../../data/appointments"));
+});
+
+after(() => {
+  dom.window.close();
+});
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+async function renderPage(
+  prepare?: (api: InstanceType<typeof LocalApi>) => Promise<void>,
+) {
+  const api = new LocalApi(new MemoryStore(structuredClone(createEvergreenSeed())));
+  const session = await api.signIn({
+    agencyCode: "EVERGREEN-MO",
+    username: "sarah.mitchell",
+    password: "Evergreen!demo1",
+  });
+  await prepare?.(api);
+  const created: (AppointmentDraft & { individualId: string })[] = [];
+  const originalCreate = api.createAppointment.bind(api);
+  api.createAppointment = async (input) => {
+    created.push(input);
+    return originalCreate(input);
+  };
+  let workspace = await api.loadWorkspace(session);
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const draw = () =>
+    React.createElement(
+      DataContext.Provider,
+      {
+        value: {
+          api,
+          session,
+          workspace,
+          loading: false,
+          loadStalled: false,
+          error: "",
+          usingHostedBackend: false,
+          signIn: async () => {},
+          changePassword: async () => {},
+          signOut: async () => {},
+          deleteAccount: async () => {},
+          refresh: async () => {
+            workspace = await api.loadWorkspace(session);
+            root.render(draw());
+          },
+        } as DataContextValue,
+      },
+      React.createElement(AppointmentsPage, { onOpenPerson: () => {} }),
+    );
+  await React.act(async () => {
+    root.render(draw());
+    await settle();
+  });
+  return { api, root, container, created };
+}
+
+async function click(element: Element) {
+  await React.act(async () => {
+    (element as HTMLElement).click();
+    await settle();
+  });
+}
+
+function setNativeValue(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(
+    dom.window.HTMLInputElement.prototype,
+    "value",
+  )!.set!;
+  setter.call(input, value);
+}
+
+async function type(input: HTMLInputElement, value: string) {
+  await React.act(async () => {
+    input.focus();
+    setNativeValue(input, value);
+    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    await settle();
+  });
+}
+
+async function key(input: HTMLInputElement, keyName: string) {
+  await React.act(async () => {
+    input.dispatchEvent(
+      new dom.window.KeyboardEvent("keydown", { key: keyName, bubbles: true, cancelable: true }),
+    );
+    await settle();
+  });
+}
+
+async function blur(input: HTMLInputElement) {
+  await React.act(async () => {
+    input.blur();
+    input.dispatchEvent(new dom.window.FocusEvent("focusout", { bubbles: true }));
+    await settle();
+  });
+}
+
+function dayCell(container: Element, iso: string) {
+  const day = Number(iso.slice(8));
+  const label = new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  }).format(Date.parse(`${iso}T12:00:00`));
+  const cell = [...container.querySelectorAll<HTMLButtonElement>('[role="gridcell"]')].find(
+    (button) => button.getAttribute("aria-label")?.startsWith(`${label},`),
+  );
+  assert.ok(cell, `calendar shows a cell for ${iso} (day ${day})`);
+  return cell;
+}
+
+function buttonNamed(container: Element, name: string | RegExp) {
+  const button = [...container.querySelectorAll<HTMLButtonElement>("button")].find((el) => {
+    const text = el.getAttribute("aria-label") ?? el.textContent?.trim() ?? "";
+    return typeof name === "string" ? text === name : name.test(text);
+  });
+  assert.ok(button, `button ${String(name)} is present`);
+  return button;
+}
+
+function labelledInput(form: Element, labelText: string) {
+  const label = [...form.querySelectorAll("label")].find((el) =>
+    el.textContent?.trim().startsWith(labelText),
+  );
+  assert.ok(label, `form has a ${labelText} field`);
+  const input = label.querySelector("input");
+  assert.ok(input, `${labelText} field has an input`);
+  return input as HTMLInputElement;
+}
+
+/** A day in the shown month that is neither today nor the form's default. */
+function anotherDayThisMonth(today: string) {
+  const day = Number(today.slice(8));
+  const other = day >= 20 ? day - 7 : day + 7;
+  return `${today.slice(0, 8)}${String(other).padStart(2, "0")}`;
+}
+
+describe("Appointments calendar: a clicked day applies (X9a)", () => {
+  it("with the New appointment form open, clicking a day sets the form's Date and keeps the form", async () => {
+    const { root, container } = await renderPage();
+    const today = centralTodayIso();
+    await click(buttonNamed(container, /Add appointment/));
+    let form = container.querySelector(".appointment-form");
+    assert.ok(form, "the New appointment form opened");
+    assert.equal(labelledInput(form, "Date").value, today);
+
+    const picked = anotherDayThisMonth(today);
+    await click(dayCell(container, picked));
+
+    form = container.querySelector(".appointment-form");
+    assert.ok(form, "clicking a calendar day keeps the in-progress form open");
+    assert.equal(labelledInput(form, "Date").value, picked, "the clicked day is applied");
+    assert.equal(
+      dayCell(container, picked).getAttribute("aria-pressed"),
+      "true",
+      "the calendar marks the clicked day as selected",
+    );
+    await React.act(async () => root.unmount());
+  });
+
+  it("a day outside the From–To window lists that day's visits", async () => {
+    const today = centralTodayIso();
+    const farDay = addCalendarDays(today, 45);
+    const { root, container } = await renderPage(async (api) => {
+      const workspace = await api.loadWorkspace(
+        (await api.signIn({
+          agencyCode: "EVERGREEN-MO",
+          username: "sarah.mitchell",
+          password: "Evergreen!demo1",
+        }))!,
+      );
+      const individual = workspace.individuals[0];
+      await api.createAppointment({
+        individualId: individual.id,
+        startsOn: farDay,
+        startTime: "13:15",
+        endTime: "14:00",
+        timezone: "America/Chicago",
+        consultant: "Dr. Far Future Visit",
+        specialty: "",
+        reason: "",
+        visitAddress: "",
+      });
+    });
+    // Page forward until the far day's month is on screen.
+    for (let i = 0; i < 3 && !container.querySelector('[role="grid"]')?.getAttribute("aria-label")?.startsWith(
+      new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" }).format(
+        Date.parse(`${farDay.slice(0, 8)}01T00:00:00Z`),
+      ),
+    ); i += 1) {
+      await click(buttonNamed(container, "Next month"));
+    }
+    const cell = dayCell(container, farDay);
+    assert.match(cell.getAttribute("aria-label") ?? "", /, 1 appointment$/, "the day's count shows");
+    await click(cell);
+    assert.ok(
+      container.textContent?.includes("Dr. Far Future Visit"),
+      "the clicked day's visit is listed",
+    );
+    assert.ok(!container.textContent?.includes("No caseload appointments on this day."));
+    await React.act(async () => root.unmount());
+  });
+});
+
+describe("Appointment time fields accept a typed exact time (X9b)", () => {
+  it("typing 2:45 PM or 14:45 sets the time; the spinner keys still step it; Save sends it", async () => {
+    const { root, container, created } = await renderPage();
+    await click(buttonNamed(container, /Add appointment/));
+    const form = container.querySelector(".appointment-form")!;
+    const start = labelledInput(form, "Start");
+    const end = labelledInput(form, "End");
+
+    assert.equal(start.getAttribute("role"), "spinbutton", "Start keeps spinbutton semantics");
+    assert.notEqual(start.type, "time", "Start is a typeable field, not segment-only");
+
+    await type(start, "2:45 PM");
+    await blur(start);
+    assert.equal(start.value, "2:45 PM");
+    assert.equal(start.getAttribute("aria-valuetext"), "2:45 PM");
+
+    await type(end, "14:45");
+    await blur(end);
+    assert.equal(end.value, "2:45 PM");
+
+    // The spinner still works: ArrowUp/ArrowDown step one minute.
+    await React.act(async () => end.focus());
+    await key(end, "ArrowUp");
+    await key(end, "ArrowUp");
+    assert.equal(end.value, "2:47 PM");
+    await key(end, "ArrowDown");
+    assert.equal(end.value, "2:46 PM");
+    await type(end, "3:30 pm");
+    await blur(end);
+    assert.equal(end.value, "3:30 PM");
+
+    const individual = form.querySelector("select")!;
+    await React.act(async () => {
+      individual.value = individual.options[1].value;
+      individual.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+      await settle();
+    });
+    await type(labelledInput(form, "Consultant"), "Dr. Typed Time");
+    await React.act(async () => {
+      (form as HTMLFormElement).requestSubmit();
+      await settle();
+    });
+    assert.equal(created.length, 1, "the appointment was saved");
+    assert.equal(created[0].startTime, "14:45");
+    assert.equal(created[0].endTime, "15:30");
+    await React.act(async () => root.unmount());
+  });
+
+  it("an unreadable time is refused by the form instead of saved", async () => {
+    const { root, container, created } = await renderPage();
+    await click(buttonNamed(container, /Add appointment/));
+    const form = container.querySelector(".appointment-form") as HTMLFormElement;
+    const start = labelledInput(form, "Start");
+    await type(start, "quarter to three");
+    assert.equal(start.checkValidity(), false);
+    assert.match(start.validationMessage, /time like/i);
+    await React.act(async () => {
+      form.requestSubmit();
+      await settle();
+    });
+    assert.equal(created.length, 0);
+    await React.act(async () => root.unmount());
+  });
+});
