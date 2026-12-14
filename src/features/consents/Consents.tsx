@@ -83,7 +83,7 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
     /** Inside the Consents page's side panel: drop the explanatory copy the panel already gives. */
     embedded?: boolean;
 }) {
-    const { api, session, workspace } = useData();
+    const { api, session, workspace, refresh } = useData();
     const [data, setData] = useState<ConsentRegister | null>(null);
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
@@ -121,15 +121,27 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
             setError(e.message); });
         return () => { live = false; };
     }, [api, role, session?.userId, individualId]);
+    /**
+     * After a consent changes, reload this panel's register AND tell
+     * DataProvider to refresh (X10): every other reader of the register —
+     * the shared useConsentRegister hook behind the Overview scores and
+     * chart banners, and the Rights & consents coverage rows — reloads on
+     * that refresh. Without it they kept the pre-activation snapshot and
+     * the consent read "Draft" until a full page reload.
+     */
+    async function reloadRegister() {
+        setData(applyScope(await api.getConsents()));
+        await refresh();
+    }
     async function run(action: () => Promise<unknown>) {
         setBusy(true);
         setError('');
         try {
             await action();
-            setData(applyScope(await api.getConsents()));
             setDraft(null);
             setRevoking(null);
             setConfig(null);
+            await reloadRegister();
         }
         catch (e) {
             setError(e instanceof Error ? e.message : 'Could not save consent.');
@@ -186,7 +198,7 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
     return <section className="consents cx" id="chart-consents" aria-label="Consents register">
     {error && <p className="cx-alert" role="alert">{error}</p>}
     <RightsPackets individualId={individualId}/>
-    <Packets individualId={individualId} onFiled={async () => setData(applyScope(await api.getConsents()))}/>
+    <Packets individualId={individualId} onFiled={reloadRegister}/>
     <section className="cx-block" aria-labelledby={`cx-consents-${individualId ?? 'all'}`}>
     <div className="cx-block-head">
       <h2 id={`cx-consents-${individualId ?? 'all'}`}>{individualId ? 'Consents and version history' : 'Consents register'}</h2>
