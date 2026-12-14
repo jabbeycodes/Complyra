@@ -32,8 +32,9 @@ export type KioskPunchKind =
  * Punch payload handed to submitKioskPunch. Mirrors the store's kiosk
  * punch input: camelCase fields; verification_method is stamped
  * server-side as "kiosk_pin" by the submit_kiosk_punch RPC, so the client
- * sends NO method. Attestation is a JSON string such as
- * {"meal_break_taken": true}. Photo capture was cut entirely: there is
+ * sends NO method. The kiosk sends attestation null on every punch (T277:
+ * no meal-break question at clock-out); older punches may still carry
+ * {"meal_break_taken": true|false} as recorded. Photo capture was cut entirely: there is
  * no photo field anywhere in the kiosk punch path.
  */
 export interface KioskPunchInput {
