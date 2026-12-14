@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ConsentRegister, ConsentRecord } from "../../data/consents";
-import type { ConsentPacket } from "../../data/consentPackets";
+import { PACKET_ITEMS, PACKET_SECTIONS, type ConsentPacket } from "../../data/consentPackets";
 import type { RightsPacket } from "../../data/rightsPackets";
 import { consentBadge, coverageRows, requestStep, rightsBadge } from "./consentsView";
 
@@ -103,6 +103,29 @@ test("a declined consent is answered, named, and not a problem until its review 
   assert.deepEqual(near.declined, ["Photo/media release"]);
   assert.deepEqual(near.problems.map((p) => p.badge), [{ status: "expiring", label: "Expires in 9 days" }]);
   assert.equal(near.needsAction, true);
+});
+
+test("a packet filed through the link without its booklet receipt needs action and says so", () => {
+  const snapshot = { individualName: "Ellis Hart", agencyName: "Ag", signerName: "Jordan Lee", effectiveOn: "2026-01-01", reviewOn: "2027-01-01", copyVersion: "v2", items: PACKET_ITEMS, healthScope: [], sections: PACKET_SECTIONS } as unknown as ConsentPacket["snapshot"];
+  const linkSigner = { printedName: "Jordan Lee", authority: "Guardian", authorityOther: "", signature: "Jordan Lee", witness: "W", signedOn: "2026-11-01", accepted: true } as ConsentPacket["signer"];
+  const filed = { id: "k2", individualId: "p1", status: "filed", generatedAt: "2026-11-01T00:00:00Z", sentAt: "2026-11-01T00:00:00Z", openedAt: null, signedAt: "2026-11-01T00:00:00Z", filedAt: "2026-11-01T00:00:00Z", linkExpiresAt: null, outstandingAfterDays: 7, snapshot, signer: linkSigner } as unknown as ConsentPacket;
+  const now = new Date("2026-12-01T12:00:00Z");
+  assert.deepEqual(requestStep(filed, now), { reached: 4, label: "Filed — Rights booklet receipt pending · corrective action required", late: true });
+  const [row] = coverageRows({ register, rightsPackets: [signedRights("p1", "2026-06-01")], consentPackets: [filed], roleKey: "house_manager", today: TODAY, now });
+  assert.equal(row.receiptPendingRequests, 1);
+  assert.equal(row.needsAction, true);
+  // The same packet filed on paper, booklet receipt inside its sections, is complete.
+  const paperSigner = { ...linkSigner, sections: { booklet: { outcome: "signed", printedName: "Ellis Hart", signature: "Ellis Hart", reviewedBy: "HM", reason: "", witness: "", signedOn: "2026-11-01", checked: true } } } as unknown as ConsentPacket["signer"];
+  const paperFiled = { ...filed, signer: paperSigner } as ConsentPacket;
+  assert.equal(requestStep(paperFiled, now).label, "Signed paper copy filed");
+  const [clean] = coverageRows({ register, rightsPackets: [signedRights("p1", "2026-06-01")], consentPackets: [paperFiled], roleKey: "house_manager", today: TODAY, now });
+  assert.equal(clean.receiptPendingRequests, 0);
+  assert.equal(clean.needsAction, false);
+  // And once the receipt is recorded after filing, the packet is complete too.
+  const corrected = { ...filed, rightsReceipt: { outcome: "unable", printedName: "Ellis Hart", signature: "", reviewedBy: "HM", reason: "Physical limitation", witness: "W", signedOn: "2026-11-02", checked: true } } as unknown as ConsentPacket;
+  const [fixed] = coverageRows({ register, rightsPackets: [signedRights("p1", "2026-06-01")], consentPackets: [corrected], roleKey: "house_manager", today: TODAY, now });
+  assert.equal(fixed.receiptPendingRequests, 0);
+  assert.equal(fixed.needsAction, false);
 });
 
 test("a declined consent has its own badge, never Current", () => {

@@ -25,11 +25,13 @@ export default function ConsentsAttentionSummary({ siteId, onOpen }: { siteId?: 
     const expiring = count(s => s === 'expiring');
     const rights = needing.filter(r => r.rights.kind !== 'signed_current' && r.rights.kind !== 'unknown').length;
     const overdueRequests = needing.reduce((n, r) => n + r.outstandingRequests, 0);
+    const receipts = needing.reduce((n, r) => n + r.receiptPendingRequests, 0);
     const parts = [
         missing ? `${missing} consent${missing === 1 ? '' : 's'} missing or lapsed` : '',
         expiring ? `${expiring} expiring soon` : '',
         rights ? `${rights} rights packet${rights === 1 ? '' : 's'} due` : '',
         overdueRequests ? `${overdueRequests} signature request${overdueRequests === 1 ? '' : 's'} overdue` : '',
+        receipts ? `${receipts} booklet receipt${receipts === 1 ? '' : 's'} to record` : '',
     ].filter(Boolean);
     return <section className="panel consents-attention-summary" aria-label="Rights and consents needing attention">
       <div>

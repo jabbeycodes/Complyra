@@ -1,0 +1,116 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+set local search_path = public, extensions;
+select plan(27);
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+insert into agencies(id,name,agency_code,state_code,status) values
+ ('a8100000-0000-0000-0000-000000000001','Receipt test agency','RECEIPT-MO','MO','active');
+insert into programs(id,agency_id,name) values ('b8100000-0000-0000-0000-000000000001','a8100000-0000-0000-0000-000000000001','Receipt test program');
+insert into sites(id,agency_id,program_id,name) values
+ ('c8100000-0000-0000-0000-000000000001','a8100000-0000-0000-0000-000000000001','b8100000-0000-0000-0000-000000000001','Home One'),
+ ('c8100000-0000-0000-0000-000000000002','a8100000-0000-0000-0000-000000000001','b8100000-0000-0000-0000-000000000001','Home Two');
+insert into auth.users(id,email) values
+ ('d8100000-0000-0000-0000-000000000001','receipt-hm@example.invalid'),
+ ('d8100000-0000-0000-0000-000000000002','receipt-peer@example.invalid'),
+ ('d8100000-0000-0000-0000-000000000003','receipt-auditor@example.invalid'),
+ ('d8100000-0000-0000-0000-000000000004','receipt-dsp@example.invalid'),
+ ('d8100000-0000-0000-0000-000000000005','receipt-hr@example.invalid');
+update profiles set must_change_password=false,home_agency_id='a8100000-0000-0000-0000-000000000001' where id::text like 'd8100000-%';
+insert into memberships(agency_id,user_id,role,role_key,site_id) values
+ ('a8100000-0000-0000-0000-000000000001','d8100000-0000-0000-0000-000000000001','manager','house_manager','c8100000-0000-0000-0000-000000000001'),
+ ('a8100000-0000-0000-0000-000000000001','d8100000-0000-0000-0000-000000000002','nurse','nurse','c8100000-0000-0000-0000-000000000001'),
+ ('a8100000-0000-0000-0000-000000000001','d8100000-0000-0000-0000-000000000003','auditor','auditor',null),
+ ('a8100000-0000-0000-0000-000000000001','d8100000-0000-0000-0000-000000000004','dsp','dsp','c8100000-0000-0000-0000-000000000001'),
+ ('a8100000-0000-0000-0000-000000000001','d8100000-0000-0000-0000-000000000005','hr','hr',null);
+insert into individuals(id,agency_id,site_id,full_name,date_of_birth) values
+ ('e8100000-0000-0000-0000-000000000001','a8100000-0000-0000-0000-000000000001','c8100000-0000-0000-0000-000000000001','Individual One','1980-01-01'),
+ ('e8100000-0000-0000-0000-000000000002','a8100000-0000-0000-0000-000000000001','c8100000-0000-0000-0000-000000000002','Individual Two','1980-01-01');
+insert into staff_assignments(agency_id,user_id,individual_id,site_id) values
+ ('a8100000-0000-0000-0000-000000000001','d8100000-0000-0000-0000-000000000004','e8100000-0000-0000-0000-000000000001','c8100000-0000-0000-0000-000000000001');
+create temp table v(id uuid,id2 uuid,token text,choices jsonb,single jsonb,paper jsonb,evidence jsonb,receipt jsonb,receipt_unable jsonb);
+grant all on v to authenticated,service_role;
+insert into v(choices,single,evidence) values(
+ '{"rights":"yes","information":"yes","participation":"yes","photograph":"no","medications":"yes","emergency":"yes","outings":"yes","law_enforcement":"yes","media":"group"}',
+ jsonb_build_object('printedName','Jordan Lee','authority','Guardian','authorityOther','','signature','Jordan Lee','witness','Taylor Witness','signedOn',(now() at time zone 'America/Chicago')::date::text,'accepted',true),
+ jsonb_build_object('name','Signed packet.pdf','mime','application/pdf','base64',encode(convert_to('%PDF-1.7 test','UTF8'),'base64')));
+update v set paper=single||jsonb_build_object('sections',(select jsonb_build_object('booklet',jsonb_build_object('outcome','signed','printedName','Individual One','signature','Individual One','reviewedBy','Staff One','reason','','witness','','signedOn',d,'checked',true))
+ ||(select jsonb_object_agg(k,jsonb_build_object('printedName','Jordan Lee','authority','Guardian','authorityOther','','signature','Jordan Lee','witness','Taylor Witness','signedOn',d,'checked',true)) from unnest(array['rights','information','services','media']) k)
+ from (select (now() at time zone 'America/Chicago')::date::text d) x));
+update v set receipt=(select jsonb_build_object('outcome','signed','printedName','Individual One','signature','Individual One','reviewedBy','Staff One','reason','','witness','','signedOn',d,'checked',true) from (select (now() at time zone 'America/Chicago')::date::text d) x),
+ receipt_unable=(select jsonb_build_object('outcome','unable','printedName','Individual One','signature','','reviewedBy','Staff One','reason','Physical limitation','witness','Taylor Witness','signedOn',d,'checked',true) from (select (now() at time zone 'America/Chicago')::date::text d) x);
+-- The secure-link route: files the packet, but the receipt stays pending.
+set local role authenticated;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d8100000-0000-0000-0000-000000000001"}',true);
+update v set id=create_consent_packet(jsonb_build_object('individualId','e8100000-0000-0000-0000-000000000001','signerName','Jordan Lee','effectiveOn',(now() at time zone 'America/Chicago')::date::text,'reviewOn',((now() at time zone 'America/Chicago')::date+365)::text,'outstandingAfterDays',7));
+select generate_consent_packet(id) from v;
+reset role;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+select is(private.packet_rights_receipt_status(cp),'pending','Unsigned sectioned packet: receipt not yet recorded') from consent_packets cp where cp.id=(select id from v);
+set local role authenticated;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d8100000-0000-0000-0000-000000000001"}',true);
+select throws_ok($$select record_consent_packet_rights_receipt(id,receipt) from v$$,'42501','Packet unavailable or not yet signed.','Receipt cannot be recorded before the packet is signed');
+update v set token=send_consent_packet(id,7);
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+select lives_ok($$select complete_consent_packet_token(token,choices,single,evidence) from v$$,'Secure link files the sectioned packet with one signature');
+reset role;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+select is(private.packet_rights_receipt_status(cp),'pending','Link-filed packet: booklet receipt pending, never reads complete') from consent_packets cp where cp.id=(select id from v);
+select is((select count(*)::int from individual_consents where packet_id=(select id from v)),9,'All nine decision consents recorded');
+-- Only a consent manager can record the receipt.
+set local role authenticated;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d8100000-0000-0000-0000-000000000004"}',true);
+select throws_ok($$select record_consent_packet_rights_receipt(id,receipt) from v$$,'42501','Packet access denied.','A DSP cannot record the receipt');
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d8100000-0000-0000-0000-000000000003"}',true);
+select throws_ok($$select record_consent_packet_rights_receipt(id,receipt) from v$$,'42501','Packet access denied.','An auditor cannot record the receipt');
+-- The recorded receipt is held to the paper receipt section's rules.
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d8100000-0000-0000-0000-000000000001"}',true);
+select throws_ok($$select record_consent_packet_rights_receipt(id,jsonb_set(receipt_unable,'{reason}','""')) from v$$,'P0001','Rights booklet receipt: complete reason.','Unable to sign needs a reason');
+select throws_ok($$select record_consent_packet_rights_receipt(id,jsonb_set(receipt,'{checked}','false')) from v$$,'P0001','Rights booklet receipt: check this section against the signed copy.','Unchecked receipt refused');
+select throws_ok($$select record_consent_packet_rights_receipt(id,jsonb_set(receipt,'{signedOn}',to_jsonb(((now() at time zone 'America/Chicago')::date+1)::text))) from v$$,'P0001','Rights booklet receipt: use a valid signing date.','Future receipt date refused');
+select lives_ok($$select record_consent_packet_rights_receipt(id,receipt_unable) from v$$,'Manager records the receipt after filing');
+reset role;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+select is(private.packet_rights_receipt_status(cp),'recorded','Recorded receipt completes the packet') from consent_packets cp where cp.id=(select id from v);
+select is((select count(*)::int from consent_packet_receipts where packet_id=(select id from v)),1,'Receipt row stored');
+select is((select count(*)::int from consent_packet_audit where packet_id=(select id from v) and event='rights_receipt_recorded'),1,'Correction is in the packet audit trail');
+set local role authenticated;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d8100000-0000-0000-0000-000000000001"}',true);
+select throws_ok($$select record_consent_packet_rights_receipt(id,receipt) from v$$,'P0001','The booklet receipt is already recorded.','A second recording is refused');
+reset role;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+select throws_ok($$update consent_packet_receipts set receipt='{}'::jsonb where packet_id=(select id from v)$$,'42501','Packet evidence and history are immutable.','Recorded receipts cannot be rewritten');
+select throws_ok($$delete from consent_packet_receipts where packet_id=(select id from v)$$,'42501','Packet evidence and history are immutable.','Recorded receipts cannot be deleted');
+-- Receipt rows read like packet rows: oversight roles yes, DSPs no.
+set local role authenticated;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d8100000-0000-0000-0000-000000000003"}',true);
+select is((select count(*)::int from consent_packet_receipts),1,'Auditor can read the recorded receipt');
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d8100000-0000-0000-0000-000000000004"}',true);
+select is((select count(*)::int from consent_packet_receipts),0,'DSP cannot read packet receipts');
+reset role;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+-- The paper route: the receipt is inside the filing, recorded from the start.
+update individuals set site_id='c8100000-0000-0000-0000-000000000001' where id='e8100000-0000-0000-0000-000000000002';
+set local role authenticated;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d8100000-0000-0000-0000-000000000001"}',true);
+update v set id2=create_consent_packet(jsonb_build_object('individualId','e8100000-0000-0000-0000-000000000002','signerName','Jordan Lee','effectiveOn',(now() at time zone 'America/Chicago')::date::text,'reviewOn',((now() at time zone 'America/Chicago')::date+365)::text,'outstandingAfterDays',7));
+select generate_consent_packet(id2) from v;
+select lives_ok($$select file_paper_consent_packet(id2,choices,paper,evidence) from v$$,'Paper filing with every section signed');
+select throws_ok($$select record_consent_packet_rights_receipt(id2,receipt) from v$$,'P0001','The booklet receipt is already recorded.','Paper packet takes no second receipt');
+reset role;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+select is(private.packet_rights_receipt_status(cp),'recorded','Paper filing records the receipt inline') from consent_packets cp where cp.id=(select id2 from v);
+-- A packet prepared before sections owes no receipt and takes none.
+insert into consent_packets(id,agency_id,individual_id,created_by,snapshot,status,signed_at,filed_at,outstanding_after_days)
+ select 'f8100000-0000-0000-0000-000000000001','a8100000-0000-0000-0000-000000000001','e8100000-0000-0000-0000-000000000001',created_by,snapshot-'sections','filed',now(),now(),7 from consent_packets where id=(select id from v);
+select is(private.packet_rights_receipt_status(cp),'not_required','Pre-section packet owes no receipt') from consent_packets cp where cp.id='f8100000-0000-0000-0000-000000000001';
+set local role authenticated;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d8100000-0000-0000-0000-000000000001"}',true);
+select throws_ok($$select record_consent_packet_rights_receipt('f8100000-0000-0000-0000-000000000001',receipt) from v$$,'P0001','This packet has no booklet receipt to record.','Legacy packet takes no receipt');
+reset role;
+select ok((select relrowsecurity and relforcerowsecurity from pg_class where oid='public.consent_packet_receipts'::regclass),'Receipt RLS enabled and forced');
+select ok(not has_table_privilege('authenticated','public.consent_packet_receipts','INSERT'),'No direct receipt writes');
+select ok(has_table_privilege('authenticated','public.consent_packet_receipts','SELECT'),'Receipt reads granted to signed-in roles');
+select * from finish();
+rollback;

@@ -14,7 +14,9 @@ import {
 } from "../../data/consents";
 import {
   evidenceBlob,
+  packetDisplaySigner,
   packetOutstanding,
+  packetReceiptPending,
   packetStatus,
   type ConsentPacket,
   type PacketChoices,
@@ -523,7 +525,17 @@ export default function MobileConsents({
                   <strong>
                     {packetStatus(packet)}
                     {packetOutstanding(packet) ? " — Outstanding" : ""}
+                    {packetReceiptPending(packet)
+                      ? " — Booklet receipt pending"
+                      : ""}
                   </strong>
+                  {packetReceiptPending(packet) && (
+                    <small>
+                      Filed without the Individual’s Rights booklet receipt —
+                      corrective action required. Record the receipt on the
+                      packet from the desktop register.
+                    </small>
+                  )}
                   <small>
                     Expected signer {packet.snapshot.signerName}. Follow up
                     after {packet.outstandingAfterDays} days.
@@ -536,7 +548,7 @@ export default function MobileConsents({
                     {packet.filedAt?.slice(0, 10) ?? "—"}
                   </small>
                   {packet.signer && (
-                    <PacketSigners snapshot={packet.snapshot} signer={packet.signer} />
+                    <PacketSigners snapshot={packet.snapshot} signer={packetDisplaySigner(packet)!} />
                   )}
                   {packet.audit && packet.audit.length > 0 && (
                     <Collapsible
@@ -584,7 +596,7 @@ export default function MobileConsents({
                               buildConsentPacketPdf(
                                 packet.snapshot,
                                 packet.choices,
-                                packet.signer,
+                                packetDisplaySigner(packet),
                                 { logoDataUrl: logoDataUrl ?? null },
                               ).output("blob") as Blob,
                             )
@@ -601,7 +613,7 @@ export default function MobileConsents({
                               buildConsentPacketPdf(
                                 packet.snapshot,
                                 packet.choices,
-                                packet.signer,
+                                packetDisplaySigner(packet),
                                 { logoDataUrl: logoDataUrl ?? null },
                               ).output("blob") as Blob,
                               "print",

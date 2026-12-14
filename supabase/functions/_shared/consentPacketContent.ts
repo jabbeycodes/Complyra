@@ -141,6 +141,38 @@ function validateSections(sections: SectionSignatures, expected: readonly Packet
     }
 }
 /**
+ * The booklet receipt on its own: the same rules validateSections applies
+ * to the receipt section, for a receipt recorded after a packet has filed
+ * (the secure link can never collect it). Date bounds (not future, not
+ * after the review date) are enforced by the caller and the database,
+ * exactly as for a paper filing.
+ */
+export function validatePacketReceipt(receipt: ReceiptSignature, snapshot?: Pick<PacketSnapshot, 'sections'>) {
+    const section = snapshot?.sections?.find(s => s.kind === 'receipt');
+    const title = section?.title ?? 'Rights booklet receipt';
+    const fail = (what: string) => { throw new Error(`${title}: ${what}`); };
+    if (!receipt || typeof receipt !== 'object' || !('outcome' in receipt))
+        return fail('record whether the Individual signed.');
+    const need = (field: string, what: string) => { if (!receipt[field as keyof ReceiptSignature]?.toString().trim()) fail(what); };
+    need('printedName', 'enter the printed name.');
+    if (receipt.outcome === 'signed')
+        need('signature', 'enter the signature shown on the page.');
+    else if (receipt.outcome === 'unable') {
+        need('reason', 'give the reason the Individual could not sign.');
+        need('witness', 'enter the witness.');
+    }
+    else
+        fail('record whether the Individual signed.');
+    need('reviewedBy', 'enter who reviewed the rights.');
+    if (!validDay(receipt.signedOn))
+        fail('use a valid signing date.');
+    if (receipt.checked !== true)
+        fail('check this section against the signed copy.');
+    if (Object.values(receipt).some(v => typeof v === 'string' && v.length > 500))
+        fail('keep signature fields within 500 characters.');
+}
+
+/**
  * Paper copies of a sectioned packet need every section's own signature.
  * The secure link takes one signature for the decision sections and can
  * never stand in for a section signed on paper. Packets without sections
