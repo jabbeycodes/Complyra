@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import {
   buildSubmitKioskPunchParams,
   createHrStore,
+  kioskStateFromPunches,
   normalizeSsnLast4,
   type HrStore,
   type KioskPunchInput,
@@ -517,6 +518,59 @@ describe("submitKioskPunch", () => {
       punchedAt: todayAt(17),
     });
     assert.equal((await store.listOpenPunches(SEED.siteId)).length, 0);
+  });
+});
+
+describe("kiosk punch state (A2: server-confirmed state wins)", () => {
+  let store: HrStore;
+  beforeEach(() => {
+    store = makeStore();
+  });
+
+  test("kioskPunchState returns the signed-in person's open clock-in from the store record", async () => {
+    await kioskPunch(store, basePunchInput({ punchedAt: todayAt(8) }));
+    const pass = await signInAt(store, new Date().toISOString());
+    const state = await store.kioskPunchState(SEED.rawToken, pass);
+    assert.equal(state.staffId, SEED.staffId, "the person comes from the pass");
+    assert.equal(state.clockedIn, true);
+    assert.equal(state.sinceIso, todayAt(8));
+    assert.deepEqual(state.punches.map((p) => p.kind), ["in"]);
+  });
+
+  test("kioskPunchState needs the kiosk token and a pass issued on it", async () => {
+    await assert.rejects(() => store.kioskPunchState(SEED.rawToken, "not-a-pass"), /not valid. Sign in again/);
+    const pass = await signInAt(store, new Date().toISOString());
+    await assert.rejects(() => store.kioskPunchState("wrong-token", pass), /Invalid kiosk token/);
+  });
+
+  test("a second clock-in on top of an open one is refused in plain words naming its start", async () => {
+    await kioskPunch(store, basePunchInput({ punchedAt: todayAt(8) }));
+    await assert.rejects(
+      () => kioskPunch(store, basePunchInput({ punchedAt: todayAt(9) })),
+      /^Error: Already clocked in since 8:00\u202fAM — clock out first\.$|^Error: Already clocked in since 8:00 AM — clock out first\.$/,
+    );
+  });
+
+  test("an overnight shift: the clock-out after midnight closes the evening clock-in", async () => {
+    const out = todayAt(6);
+    const inAt = new Date(Date.parse(out) - 8 * 3_600_000).toISOString();
+    await kioskPunch(store, basePunchInput({ punchedAt: inAt }));
+    const closed = await kioskPunch(store, basePunchInput({ kind: "out", punchedAt: out }));
+    assert.equal(closed.kind, "out");
+  });
+
+  test("kioskStateFromPunches compares instants, not text, and keeps the first in of an open run", () => {
+    const state = kioskStateFromPunches("s1", [
+      { kind: "in", punchedAt: "2026-12-13T13:00:00.000Z" },
+      // The server's spelling of a LATER instant sorts before "...Z" as text.
+      { kind: "out", punchedAt: "2026-12-13T14:00:00+00:00" },
+      { kind: "in", punchedAt: "2026-12-13T15:00:00.000Z" },
+      { kind: "in", punchedAt: "2026-12-13T15:30:00.000Z" },
+    ]);
+    assert.equal(state.clockedIn, true);
+    assert.equal(state.sinceIso, "2026-12-13T15:00:00.000Z");
+    const earlier = kioskStateFromPunches("s1", state.punches, "2026-12-13T14:30:00.000Z");
+    assert.equal(earlier.clockedIn, false, "as of a backdated time, the later punches don't count");
   });
 });
 

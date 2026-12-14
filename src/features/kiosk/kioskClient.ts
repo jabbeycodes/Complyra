@@ -118,6 +118,19 @@ export interface KioskShiftStatus {
   breakSinceIso: string | null;
 }
 
+/**
+ * A2: the signed-in person's punch state as the SERVER holds it (the
+ * pass-gated kiosk_punch_state RPC). `punches` are that person's own recent
+ * punches, used to match a queued punch to its server copy.
+ */
+export interface KioskServerPunchState {
+  clockedIn: boolean;
+  sinceIso: string | null;
+  onBreak: boolean;
+  breakSinceIso: string | null;
+  punches: { kind: KioskPunchKind; punchedAt: string }[];
+}
+
 export interface KioskIndividual {
   id: string;
   name: string;
@@ -162,6 +175,13 @@ export interface KioskClient {
       sourceKey: string;
     },
   ) => Promise<boolean>;
+  /**
+   * A2: the signed-in person's server-confirmed punch state, gated by the
+   * kiosk token + that sign-in's clock pass (sessionless-safe). Optional so
+   * older registered clients keep working; when absent the page falls back
+   * to fetchKioskStatus and the sync cannot match queued punches.
+   */
+  fetchKioskPunchState?: (token: string, pass: string) => Promise<KioskServerPunchState>;
   /** Current clock state, derived from today's open punches. */
   fetchKioskStatus: (staffId: string, siteId: string) => Promise<KioskShiftStatus>;
   /** Individuals served at this site, for the EVV "individual served" picker. */

@@ -182,6 +182,16 @@ function adaptStore(store: HrStore, site: KioskSite): KioskClient {
         note: input.note ?? null,
       }),
     noteKioskLateClockIn: (token, input) => store.noteKioskLateClockIn(token, input),
+    fetchKioskPunchState: async (token, pass) => {
+      const state = await store.kioskPunchState(token, pass);
+      return {
+        clockedIn: state.clockedIn,
+        sinceIso: state.sinceIso,
+        onBreak: state.onBreak,
+        breakSinceIso: state.breakSinceIso,
+        punches: state.punches.map((p) => ({ kind: p.kind, punchedAt: p.punchedAt })),
+      };
+    },
     fetchKioskStatus: (staffId, siteId) =>
       fetchKioskStatus(store, staffId, siteId),
     fetchKioskIndividuals: (siteId) => fetchKioskIndividuals(store, siteId),

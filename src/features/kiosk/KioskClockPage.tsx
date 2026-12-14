@@ -22,9 +22,19 @@
  * without a touch on any signed-in step.
  *
  * Offline: signing in needs the server (nothing on the device can check the
- * pair). A punch whose submit fails AFTER a successful sign-in is queued with
- * its original time and its pass (kioskQueue) and synced later; the server
- * accepts it when its time sits inside that sign-in's window.
+ * pair). A punch whose submit fails with a NETWORK failure after a successful
+ * sign-in is queued with its original time and its pass (kioskQueue) and
+ * synced later; the server accepts it when its time sits inside that
+ * sign-in's window. A punch the server REFUSES (already clocked in, sign-in
+ * expired, ...) is never queued: the refusal is shown in plain words.
+ *
+ * A2 punch state: on every sign-in the kiosk first runs a sync pass, then
+ * reads the person's SERVER-CONFIRMED punches (kiosk_punch_state, gated by
+ * the token + clock pass) and lays any still-unconfirmed queued punches on
+ * top (kioskReconcile). A server-confirmed clock-in always wins over a stale
+ * local "not clocked in", so the worker is offered Clock Out, never a second
+ * Clock In. A queued punch the server already holds leaves the queue without
+ * being re-sent, and its "saved on this kiosk" note clears on screen.
  *
  * verification_method is stamped "kiosk_pin" server-side by the
  * submit_kiosk_punch RPC and the punch is flagged remote=false. There is no
@@ -49,7 +59,8 @@ import {
   type KioskSite,
 } from "./kioskClient";
 import { createKioskClient } from "./kioskStoreAdapter";
-import { enqueuePunch } from "./kioskQueue";
+import { enqueuePunch, listQueued, type QueuedPunch } from "./kioskQueue";
+import { overlayPending, statusFromServer } from "./kioskReconcile";
 import { useKioskSync } from "./useKioskSync";
 import { isSupabaseConfigured } from "../../data";
 import { recordKioskLateClockIn } from "../../data/localApi";
@@ -89,6 +100,8 @@ interface ConfirmInfo {
   kindLabel: string;
   time: string;
   offline: boolean;
+  /** Queue id of the punch when it was saved on this kiosk. */
+  queueId: string | null;
 }
 
 const CONFIRM_RESET_MS = 8000;
@@ -115,7 +128,22 @@ function initialsOf(name: string): string {
 function looksOffline(err: unknown): boolean {
   if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
   const message = err instanceof Error ? err.message : String(err ?? "");
-  return err instanceof TypeError || /failed to fetch|network|load failed/i.test(message);
+  return (
+    err instanceof TypeError ||
+    /failed to fetch|network|load failed|timed? ?out|aborted/i.test(message)
+  );
+}
+
+/**
+ * Plain words for a punch the server refused. Store errors may carry a
+ * "Could not …:" prefix from the data layer; the kiosk shows only the reason.
+ */
+function punchRefusalMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? "");
+  const reason = raw.replace(/^Could not [^:]+:\s*/i, "").trim();
+  return reason
+    ? `That punch was not recorded. ${reason}`
+    : "That punch was not recorded. Please try again or tell your manager.";
 }
 const PUNCH_KIND_LABELS: Record<KioskPunchKind, string> = {
   in: "Clocked in",
@@ -213,7 +241,7 @@ export default function KioskClockPage({ token }: { token: string }) {
   const [punchBusy, setPunchBusy] = useState(false);
   const [confirmInfo, setConfirmInfo] = useState<ConfirmInfo | null>(null);
 
-  const { pendingCount } = useKioskSync(client);
+  const { pendingCount, pending, syncNow, refreshCount } = useKioskSync(client);
 
   /* ---- token resolution + client bootstrap (mount / token change) ---- */
   useEffect(() => {
@@ -291,13 +319,42 @@ export default function KioskClockPage({ token }: { token: string }) {
     return () => window.clearTimeout(timer);
   }, [step, idleBump, resetToId]);
 
+  /**
+   * A2: the person's status = the SERVER-CONFIRMED state (token + clock pass)
+   * with their still-unconfirmed queued punches laid on top. Falls back to
+   * fetchKioskStatus for clients without the pass-gated read.
+   */
   const loadStatus = useCallback(
-    async (activeClient: KioskClient, staffId: string, siteId: string) => {
-      const next = await activeClient.fetchKioskStatus(staffId, siteId);
+    async (
+      activeClient: KioskClient,
+      who: Pick<Session, "staffId" | "pass">,
+      siteId: string,
+      shiftLabel: string | null,
+    ) => {
+      let base: KioskShiftStatus | null = null;
+      if (activeClient.fetchKioskPunchState) {
+        try {
+          base = statusFromServer(
+            await activeClient.fetchKioskPunchState(token, who.pass),
+            shiftLabel,
+          );
+        } catch {
+          base = null;
+        }
+      }
+      if (!base) {
+        const fallback = await activeClient.fetchKioskStatus(who.staffId, siteId);
+        base = {
+          ...fallback,
+          scheduledShiftLabel: fallback.scheduledShiftLabel ?? shiftLabel,
+        };
+      }
+      const queued: QueuedPunch[] = await listQueued().catch(() => []);
+      const next = overlayPending(base, queued, who.staffId);
       setStatus(next);
       return next;
     },
-    [],
+    [token],
   );
 
   const loadIndividuals = useCallback(
@@ -354,11 +411,18 @@ export default function KioskClockPage({ token }: { token: string }) {
         const suggestionPromise = client
           .suggestKioskShift(result.staffId, site.siteId)
           .catch(() => null);
-        const [nextStatus, nextSuggestion] = await Promise.all([
-          loadStatus(client, result.staffId, site.siteId),
+        // A2: reconcile before showing any state — flush/confirm the queue,
+        // then read this person's server-confirmed punches.
+        const [nextSuggestion] = await Promise.all([
           suggestionPromise,
+          syncNow().catch(() => undefined),
         ]);
-        setStatus(nextStatus);
+        await loadStatus(
+          client,
+          nextSession,
+          site.siteId,
+          nextSuggestion?.shiftLabel ?? null,
+        );
         setSuggestion(nextSuggestion);
         void loadIndividuals(client, site.siteId, nextSuggestion);
         // Post-identity landing: the kiosk home with the staff photo (the
@@ -468,12 +532,33 @@ export default function KioskClockPage({ token }: { token: string }) {
       note: nextIntent.kind === "transfer" ? "Service/individual transfer at kiosk" : null,
     };
     let offline = false;
+    let queueId: string | null = null;
     try {
       await client.submitKioskPunch(token, input);
-    } catch {
+    } catch (err) {
+      if (!looksOffline(err)) {
+        // The server answered and refused (already clocked in, sign-in
+        // expired, ...). Queuing it would show "saved on this kiosk" for a
+        // punch that will never sync — say why instead, and re-read the
+        // state so the buttons match the server.
+        setError(punchRefusalMessage(err));
+        setPunchBusy(false);
+        setStep("action");
+        try {
+          await loadStatus(client, session, site.siteId, suggestion?.shiftLabel ?? null);
+        } catch {
+          // Keep the current state; the refusal is already on screen.
+        }
+        return;
+      }
       try {
-        await enqueuePunch(input, token);
+        queueId = await enqueuePunch(input, token);
         offline = true;
+        // Show it as pending first, then try to deliver it right away: if
+        // the punch did reach the server (only the answer was lost), the
+        // pass confirms it and the note clears on screen.
+        await refreshCount();
+        void syncNow();
       } catch {
         // Queue unavailable too — the punch is still acknowledged on screen;
         // the failed submit is surfaced so staff can tell a manager.
@@ -507,16 +592,34 @@ export default function KioskClockPage({ token }: { token: string }) {
       kindLabel: PUNCH_KIND_LABELS[nextIntent.kind],
       time: formatClockTime(punchedAt),
       offline,
+      queueId,
     });
     setPunchBusy(false);
     setStep("confirm");
     // Refresh status for the next person at this kiosk.
     try {
-      await loadStatus(client, session.staffId, site.siteId);
+      await loadStatus(client, session, site.siteId, suggestion?.shiftLabel ?? null);
     } catch {
       // Non-fatal; the confirmation already went through.
     }
   };
+
+  /* ---- A2: keep the shown state in step with the queue ----
+   * When a sync pass confirms or delivers a queued punch, the pending list
+   * changes: the confirmation note flips from "saved on this kiosk" to
+   * "sent", and a signed-in person's status is re-read — no reload, no
+   * second sign-in. */
+  const confirmStillQueued =
+    confirmInfo?.queueId != null && pending.some((r) => r.id === confirmInfo.queueId);
+  const pendingKey = pending.map((r) => r.id).join(",");
+  useEffect(() => {
+    if (!client || !site || !session || !SIGNED_IN_STEPS.includes(step)) return;
+    void loadStatus(client, session, site.siteId, suggestion?.shiftLabel ?? null).catch(
+      () => undefined,
+    );
+    // Only queue changes trigger this re-read (the session/step are read
+    // as they are at that moment).
+  }, [pendingKey]);
 
   /* -------------------------------- render ------------------------------ */
 
@@ -985,11 +1088,16 @@ export default function KioskClockPage({ token }: { token: string }) {
             <p className="kiosk-big">{confirmInfo.kindLabel}</p>
             <p className="kiosk-confirm-name">{confirmInfo.displayName}</p>
             <p className="kiosk-muted">{confirmInfo.time}</p>
-            {confirmInfo.offline && (
-              <p className="kiosk-note">
-                Saved on this kiosk — will sync when the connection returns.
-              </p>
-            )}
+            {confirmInfo.offline &&
+              (confirmStillQueued ? (
+                <p className="kiosk-note">
+                  Saved on this kiosk — will sync when the connection returns.
+                </p>
+              ) : (
+                <p className="kiosk-note" data-testid="kiosk-synced-note">
+                  Sent — it’s on your timecard now.
+                </p>
+              ))}
             <button
               type="button"
               className="kiosk-btn kiosk-btn-primary"

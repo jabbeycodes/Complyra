@@ -481,3 +481,203 @@ describe("KioskClockPage", () => {
     expect(submitted[0].input.individualId).toBe("ind-1");
   });
 });
+
+/* ------------------- A2: punch state reconciliation ------------------- */
+
+/**
+ * A small server model: the punches the server holds, the pass-gated state
+ * read (fetchKioskPunchState) and a submit that can be told to fail as a
+ * network error — either BEFORE writing (genuinely offline) or AFTER writing
+ * (the punch reached the server, only the answer was lost).
+ */
+function makeServerClient(initial: Array<{ kind: KioskPunchInput["kind"]; punchedAt: string }> = []) {
+  const serverPunches = [...initial];
+  const submitted: Array<{ token: string; input: KioskPunchInput }> = [];
+  const stateCalls: string[][] = [];
+  let mode: "ok" | "offline" | "lost-answer" = "ok";
+  const derive = () => {
+    let clockedIn = false;
+    let sinceIso: string | null = null;
+    let onBreak = false;
+    let breakSinceIso: string | null = null;
+    for (const p of [...serverPunches].sort((a, b) => Date.parse(a.punchedAt) - Date.parse(b.punchedAt))) {
+      if (p.kind === "in") {
+        if (!clockedIn) sinceIso = p.punchedAt;
+        clockedIn = true;
+      } else if (p.kind === "out") {
+        clockedIn = false;
+        sinceIso = null;
+        onBreak = false;
+        breakSinceIso = null;
+      } else if (p.kind === "break_in") {
+        onBreak = true;
+        breakSinceIso = p.punchedAt;
+      } else if (p.kind === "break_out") {
+        onBreak = false;
+        breakSinceIso = null;
+      }
+    }
+    return { clockedIn, sinceIso, onBreak, breakSinceIso };
+  };
+  const { client } = makeClient({
+    // The anon read the old kiosk relied on: always empty, never clocked in.
+    fetchKioskStatus: async () => ({
+      clockedIn: false,
+      sinceIso: null,
+      scheduledShiftLabel: "Day 7a–3p",
+      onBreak: false,
+      breakSinceIso: null,
+    }),
+    fetchKioskPunchState: async (token: string, pass: string) => {
+      stateCalls.push([token, pass]);
+      if (mode === "offline") throw new TypeError("Failed to fetch");
+      return { ...derive(), punches: serverPunches.map((p) => ({ ...p })) };
+    },
+    submitKioskPunch: async (token: string, input: KioskPunchInput) => {
+      if (mode === "offline") throw new TypeError("Failed to fetch");
+      const state = derive();
+      if (input.kind === "in" && state.clockedIn) {
+        throw new Error(
+          `Already clocked in since ${new Date(state.sinceIso as string).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })} — clock out first.`,
+        );
+      }
+      if (input.kind === "out" && !state.clockedIn) throw new Error("No open clock-in to close.");
+      serverPunches.push({ kind: input.kind, punchedAt: input.punchedAt });
+      submitted.push({ token, input });
+      if (mode === "lost-answer") throw new TypeError("Failed to fetch");
+      return { ok: true };
+    },
+  });
+  return {
+    client,
+    serverPunches,
+    submitted,
+    stateCalls,
+    setMode: (next: "ok" | "offline" | "lost-answer") => {
+      mode = next;
+    },
+  };
+}
+
+async function clockInWithSuggestion() {
+  fireEvent.click(screen.getByRole("button", { name: "CLOCK IN" }));
+  expect(await screen.findByText("Day 7a–3p")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "CONFIRM" }));
+}
+
+describe("KioskClockPage — A2 punch state reconciliation", () => {
+  it("sign-in after a server-confirmed clock-in shows Clocked in with Clock Out enabled (the retest path)", async () => {
+    const since = new Date(Date.now() - 20 * 60_000).toISOString();
+    const server = makeServerClient([{ kind: "in", punchedAt: since }]);
+    setKioskClient(server.client as never);
+    render(<KioskClockPage token="good-token" />);
+    await loginToActions();
+
+    expect(await screen.findByText(/Clocked in since/)).toBeTruthy();
+    expect(screen.queryByText("Not clocked in.")).toBeNull();
+    expect((screen.getByRole("button", { name: "CLOCK OUT" }) as HTMLButtonElement).disabled).toBe(false);
+    // Never a second Clock In on top of the open punch.
+    expect((screen.getByRole("button", { name: "CLOCK IN" }) as HTMLButtonElement).disabled).toBe(true);
+    // The state came from the pass-gated server read for THIS sign-in.
+    expect(server.stateCalls).toContainEqual(["good-token", "pass-abc"]);
+  });
+
+  it("clears a queued punch's 'saved on this kiosk' state when the server confirms it — no duplicate, no reload", async () => {
+    installFakeIndexedDB();
+    const server = makeServerClient();
+    server.setMode("lost-answer");
+    setKioskClient(server.client as never);
+    render(<KioskClockPage token="good-token" />);
+    await loginToActions();
+    await clockInWithSuggestion();
+
+    expect(await screen.findByText("Clocked in")).toBeTruthy();
+    // The answer was lost, so the kiosk queued it — then the immediate sync
+    // pass found it on the server and cleared it without re-sending.
+    server.setMode("ok");
+    expect(await screen.findByTestId("kiosk-synced-note")).toBeTruthy();
+    expect(screen.queryByText(/Saved on this kiosk/)).toBeNull();
+    await waitFor(async () => {
+      expect(await listQueued()).toHaveLength(0);
+    });
+    expect(screen.queryByText(/waiting to sync/)).toBeNull();
+    expect(server.serverPunches.filter((p) => p.kind === "in")).toHaveLength(1);
+    expect(server.submitted).toHaveLength(1);
+
+    // The next sign-in offers Clock Out, not a second Clock In.
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await loginToActions();
+    expect(await screen.findByText(/Clocked in since/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "CLOCK OUT" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: "CLOCK IN" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("offline queue → reconnect: punches keep their original times and order, and the state reconciles", async () => {
+    installFakeIndexedDB();
+    const server = makeServerClient();
+    setKioskClient(server.client as never);
+    render(<KioskClockPage token="good-token" />);
+    await loginToActions();
+
+    // The connection drops after sign-in: the clock-in is saved on the kiosk.
+    server.setMode("offline");
+    await clockInWithSuggestion();
+    expect(await screen.findByText(/Saved on this kiosk/)).toBeTruthy();
+    expect(await screen.findByText("1 punch waiting to sync")).toBeTruthy();
+
+    // Still offline on the next sign-in: the unsent clock-in still counts, so
+    // the worker can clock out (also saved on the kiosk).
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await loginToActions();
+    expect(await screen.findByText(/Clocked in since/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "CLOCK OUT" }));
+    fireEvent.click(await screen.findByRole("button", { name: "YES" }));
+    expect(await screen.findByText("Clocked out")).toBeTruthy();
+    expect(await screen.findByText("2 punches waiting to sync")).toBeTruthy();
+
+    const queued = await listQueued();
+    expect(queued.map((r) => r.input.kind)).toEqual(["in", "out"]);
+    const times = queued.map((r) => r.input.punchedAt);
+
+    // Connection returns: both deliver, in order, with the original times.
+    server.setMode("ok");
+    window.dispatchEvent(new Event("online"));
+    await waitFor(async () => {
+      expect(await listQueued()).toHaveLength(0);
+    });
+    expect(server.submitted.map((p) => p.input.kind)).toEqual(["in", "out"]);
+    expect(server.submitted.map((p) => p.input.punchedAt)).toEqual(times);
+    expect(server.submitted.every((p) => p.input.offline)).toBe(true);
+    await waitFor(() => expect(screen.queryByText(/waiting to sync/)).toBeNull());
+
+    // Reconciled: the next sign-in shows the server's closed shift.
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await loginToActions();
+    expect(await screen.findByText("Not clocked in.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "CLOCK IN" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("refuses a second Clock In against an open punch in plain words — never queued as 'saved on this kiosk'", async () => {
+    installFakeIndexedDB();
+    const server = makeServerClient();
+    setKioskClient(server.client as never);
+    render(<KioskClockPage token="good-token" />);
+    await loginToActions();
+    expect(await screen.findByText("Not clocked in.")).toBeTruthy();
+
+    // Meanwhile the person clocked in somewhere else (another kiosk).
+    const since = new Date(Date.now() - 5 * 60_000).toISOString();
+    server.serverPunches.push({ kind: "in", punchedAt: since });
+    await clockInWithSuggestion();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/^That punch was not recorded\. Already clocked in since .+ — clock out first\.$/);
+    expect(screen.queryByText(/Saved on this kiosk/)).toBeNull();
+    expect(await listQueued()).toHaveLength(0);
+    expect(server.serverPunches.filter((p) => p.kind === "in")).toHaveLength(1);
+    // The screen re-reads the server: Clock Out is now offered.
+    expect(await screen.findByText(/Clocked in since/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "CLOCK OUT" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
