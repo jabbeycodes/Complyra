@@ -98,6 +98,12 @@ select throws_ok($$select public.save_training_course('a2690000-0000-0000-0000-0
 select throws_ok($$select public.save_training_course('a2690000-0000-0000-0000-000000000001', null, 'Odd hours', '', 'General', 1.3, 'self_paced')$$,
   'P0001','Credit hours must be between 0.25 and 40, in quarter hours.',
   'credit hours in quarter hours');
+-- Capture the draft's id while a catalog manager is the caller: under the
+-- House Manager's RLS the draft is invisible, so an inline
+-- (select id from training_courses ...) lookup in that seat returns NULL and
+-- the publish check below would stop at "Course not found." before it ever
+-- reached the grant check it is meant to prove.
+select set_config('t269.med_basics_id', (select id::text from training_courses where title='Medication basics'), true);
 
 -- Drafts are hidden from staff.
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d2690000-0000-0000-0000-000000000002"}',true);
@@ -105,7 +111,7 @@ select is((select count(*)::int from training_courses), 0, 'a DSP does not see d
 
 -- Publishing is a grant too.
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d2690000-0000-0000-0000-000000000001"}',true);
-select throws_ok($$select public.set_training_course_status((select id from training_courses where title='Medication basics'), 'published')$$,
+select throws_ok($$select public.set_training_course_status(current_setting('t269.med_basics_id')::uuid, 'published')$$,
   'P0001','You don''t have permission to manage the course catalog.',
   'a seat without the grant cannot publish');
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d2690000-0000-0000-0000-000000000005"}',true);
