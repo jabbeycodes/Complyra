@@ -140,6 +140,9 @@ import {
   canViewPersonalSpending,
   canViewTrainingRoster,
   canWaiveTrainingHours,
+  canManageTrainingCourses,
+  canAssignTrainingCourses,
+  canRecordCourseAttendance,
   canRecordPersonalSpending,
   canClosePersonalSpendingMonth,
   canOfferPersonalSpendingEntryForm,
@@ -232,6 +235,12 @@ import {
 import { canResetStaffPassword, passwordResetLink, validRecoveryPassword } from "./passwordRecovery";
 import { assignedSiteIds, canAccessSite, isAgencyWideViewer } from "./dashboard";
 import { trainingRosterEntries } from "./trainingRosterScope";
+import {
+  completionRefusal,
+  creditFor,
+  validateCompletionDate,
+  validateCourseInput,
+} from "../features/training/courseCatalog";
 import type { ReadinessRecord, ReadinessSources } from "./readinessEvidence";
 import {
   canActAtSite,
@@ -295,6 +304,13 @@ import type {
   ReturnTrainingSheetInput,
   TrainingHoursWaiver,
   WaiveTrainingHoursInput,
+  AssignTrainingCourseInput,
+  RecordCourseCompletionInput,
+  SaveTrainingCourseInput,
+  TrainingCatalog,
+  TrainingCourse,
+  TrainingCourseAssignment,
+  TrainingCourseCompletion,
   SaveTrainingTemplateInput,
   TrainingSession,
   TrainingSheetRecord,
@@ -553,7 +569,7 @@ import {
 } from "./dueItems";
 import { readLocalCoverage } from "./localSchedule";
 import {
-  MED_ADMIN_CLEARANCE_MESSAGE,
+  medAdminClearanceMessage,
   roleRequiresMedClearance,
 } from "./medClearance";
 import {
@@ -1496,6 +1512,28 @@ export interface ComplyraApi {
   waiveTrainingHours(input: WaiveTrainingHoursInput): Promise<TrainingHoursWaiver>;
   /** D41: revoke a waiver (same roles; reason required; Activity-logged). */
   revokeTrainingHoursWaiver(waiverId: string, reason: string): Promise<void>;
+  // ===== T269 TRAINING COURSE CATALOG =====
+  /**
+   * The catalog as `userId` (default: the caller) sees it: visible courses
+   * (drafts only for training.manage_courses holders) plus that staff
+   * member's assignments and completions. Another staff member's records
+   * follow the training roster read rule.
+   */
+  getTrainingCatalog(userId?: string): Promise<TrainingCatalog>;
+  /** training.manage_courses: add (as a draft) or edit a course. Activity-logged. */
+  saveTrainingCourse(input: SaveTrainingCourseInput): Promise<TrainingCourse>;
+  /** training.manage_courses: publish a draft or archive a course. Activity-logged. */
+  setTrainingCourseStatus(courseId: string, status: "published" | "archived"): Promise<TrainingCourse>;
+  /** training.assign_courses: assign a published course to a staff member in scope. */
+  assignTrainingCourse(input: AssignTrainingCourseInput): Promise<TrainingCourseAssignment>;
+  /**
+   * Record a completion (self-paced: by the staff member, attested;
+   * in-person / HM-led: attendance by the person who led it). Its hours
+   * join the in-ratio total. One standing completion per course.
+   */
+  recordTrainingCourseCompletion(input: RecordCourseCompletionInput): Promise<TrainingCourseCompletion>;
+  /** Void a completion recorded in error (recorder or catalog manager; reason required). */
+  voidTrainingCourseCompletion(completionId: string, reason: string): Promise<void>;
   /**
    * Freeze an approved sheet into an append-only record (idempotent: one
    * record per approval). Returns null while the sheet is not approved.
@@ -8154,7 +8192,7 @@ export class LocalApi implements ComplyraApi {
     if (!roleRequiresMedClearance(session.roleKey)) return;
     const profile = await this.getStaffTrainingProfile(session.userId);
     if (!profile.clearedForInRatio) {
-      throw new Error(MED_ADMIN_CLEARANCE_MESSAGE);
+      throw new Error(medAdminClearanceMessage(profile));
     }
   }
 
@@ -10952,6 +10990,9 @@ export class LocalApi implements ComplyraApi {
     trainingSheetRecords: TrainingSheetRecord[];
     trainingTemplateVersions: TrainingTemplateSettings[];
     trainingHoursWaivers: TrainingHoursWaiver[];
+    trainingCourses: TrainingCourse[];
+    trainingCourseAssignments: TrainingCourseAssignment[];
+    trainingCourseCompletions: TrainingCourseCompletion[];
   } {
     const db = this.store.db as unknown as {
       trainingRequirements?: TrainingRequirement[];
@@ -10964,6 +11005,9 @@ export class LocalApi implements ComplyraApi {
       trainingSheetRecords?: TrainingSheetRecord[];
       trainingTemplateVersions?: TrainingTemplateSettings[];
       trainingHoursWaivers?: TrainingHoursWaiver[];
+      trainingCourses?: TrainingCourse[];
+      trainingCourseAssignments?: TrainingCourseAssignment[];
+      trainingCourseCompletions?: TrainingCourseCompletion[];
     };
     db.trainingRequirements ??= [];
     db.trainingSignoffs ??= [];
@@ -10975,6 +11019,9 @@ export class LocalApi implements ComplyraApi {
     db.trainingSheetRecords ??= [];
     db.trainingTemplateVersions ??= [];
     db.trainingHoursWaivers ??= [];
+    db.trainingCourses ??= [];
+    db.trainingCourseAssignments ??= [];
+    db.trainingCourseCompletions ??= [];
     return db as ReturnType<LocalApi["p2Collections"]>;
   }
 
@@ -11390,6 +11437,7 @@ export class LocalApi implements ComplyraApi {
       hourRules: this.p2HourRules(session.agencyId),
       chartChecklists,
       hoursWaivers: mine(coll.trainingHoursWaivers),
+      courseCompletions: mine(coll.trainingCourseCompletions),
       today,
     });
   }
@@ -12051,6 +12099,306 @@ export class LocalApi implements ComplyraApi {
     );
     await persistMeta(this.store);
     return row;
+  }
+
+  // ===== T269 TRAINING COURSE CATALOG (mirrors 20261214090000's RPCs) =====
+
+  async getTrainingCatalog(userId?: string): Promise<TrainingCatalog> {
+    const session = assertSession(this.store);
+    const target = userId ?? session.userId;
+    if (target !== session.userId) assertTrainingRosterRead(session);
+    const coll = this.p2Collections();
+    const manager = canManageTrainingCourses(session);
+    return {
+      courses: coll.trainingCourses
+        .filter((row) => row.agencyId === session.agencyId && (row.status !== "draft" || manager))
+        .map((row) => ({ ...row })),
+      assignments: coll.trainingCourseAssignments
+        .filter((row) => row.agencyId === session.agencyId && row.userId === target)
+        .map((row) => ({ ...row })),
+      completions: coll.trainingCourseCompletions
+        .filter((row) => row.agencyId === session.agencyId && row.userId === target)
+        .map((row) => ({ ...row })),
+    };
+  }
+
+  async saveTrainingCourse(input: SaveTrainingCourseInput): Promise<TrainingCourse> {
+    const session = assertSession(this.store);
+    if (!canManageTrainingCourses(session)) {
+      throw new Error("You don't have permission to manage the course catalog.");
+    }
+    const valid = validateCourseInput(input);
+    const coll = this.p2Collections();
+    const existing = valid.id
+      ? coll.trainingCourses.find((row) => row.id === valid.id && row.agencyId === session.agencyId)
+      : undefined;
+    if (valid.id && !existing) throw new Error("Course not found.");
+    if (existing?.status === "archived") {
+      throw new Error("This course is archived — archived courses cannot be edited.");
+    }
+    const clash = coll.trainingCourses.some(
+      (row) =>
+        row.agencyId === session.agencyId &&
+        row.status !== "archived" &&
+        row.id !== valid.id &&
+        row.title.trim().toLowerCase() === valid.title.toLowerCase(),
+    );
+    if (clash) throw new Error("A course with this title is already in the catalog.");
+    const now = new Date().toISOString();
+    const delivery = valid.deliveryType.replace("_", "-");
+    if (existing) {
+      const previous = { title: existing.title, creditHours: existing.creditHours, deliveryType: existing.deliveryType };
+      Object.assign(existing, {
+        title: valid.title,
+        description: valid.description,
+        category: valid.category,
+        creditHours: valid.creditHours,
+        deliveryType: valid.deliveryType,
+        updatedAt: now,
+      });
+      log(
+        this.store,
+        session,
+        "training.course_updated",
+        `Course "${existing.title}" edited (${existing.creditHours.toFixed(2)} hours, ${delivery}); completions already recorded keep their hours`,
+        "training_course",
+        existing.id,
+        { previous },
+      );
+      await persistMeta(this.store);
+      return { ...existing };
+    }
+    const row: TrainingCourse = {
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      title: valid.title,
+      description: valid.description,
+      category: valid.category,
+      creditHours: valid.creditHours,
+      deliveryType: valid.deliveryType,
+      status: "draft",
+      createdByUserId: session.userId,
+      createdAt: now,
+      updatedAt: now,
+      publishedAt: null,
+      archivedAt: null,
+    };
+    coll.trainingCourses.push(row);
+    log(
+      this.store,
+      session,
+      "training.course_created",
+      `Course "${row.title}" added to the catalog as a draft (${row.creditHours.toFixed(2)} hours, ${delivery})`,
+      "training_course",
+      row.id,
+    );
+    await persistMeta(this.store);
+    return { ...row };
+  }
+
+  async setTrainingCourseStatus(
+    courseId: string,
+    status: "published" | "archived",
+  ): Promise<TrainingCourse> {
+    const session = assertSession(this.store);
+    const row = this.p2Collections().trainingCourses.find(
+      (item) => item.id === courseId && item.agencyId === session.agencyId,
+    );
+    if (!row) throw new Error("Course not found.");
+    if (!canManageTrainingCourses(session)) {
+      throw new Error("You don't have permission to manage the course catalog.");
+    }
+    const now = new Date().toISOString();
+    if (status === "published") {
+      if (row.status !== "draft") throw new Error("Only a draft course can be published.");
+      row.status = "published";
+      row.publishedAt = now;
+      row.updatedAt = now;
+      log(
+        this.store,
+        session,
+        "training.course_published",
+        `Course "${row.title}" published to the catalog (${row.creditHours.toFixed(2)} hours)`,
+        "training_course",
+        row.id,
+      );
+    } else if (status === "archived") {
+      if (row.status === "archived") throw new Error("This course is already archived.");
+      row.status = "archived";
+      row.archivedAt = now;
+      row.updatedAt = now;
+      log(
+        this.store,
+        session,
+        "training.course_archived",
+        `Course "${row.title}" archived: no new completions; recorded completions keep their hours`,
+        "training_course",
+        row.id,
+      );
+    } else {
+      throw new Error("A course can be published or archived.");
+    }
+    await persistMeta(this.store);
+    return { ...row };
+  }
+
+  /** The course, visible to the caller (drafts only to catalog managers). */
+  private p2Course(session: SessionUser, courseId: string): TrainingCourse {
+    const row = this.p2Collections().trainingCourses.find(
+      (item) => item.id === courseId && item.agencyId === session.agencyId,
+    );
+    if (!row || (row.status === "draft" && !canManageTrainingCourses(session))) {
+      throw new Error("Course not found.");
+    }
+    return row;
+  }
+
+  private p2AssertAgencyStaff(session: SessionUser, userId: string) {
+    const today = centralTodayIso();
+    const member = this.store.db.memberships.some(
+      (row) =>
+        row.agencyId === session.agencyId &&
+        row.userId === userId &&
+        (!row.expiresOn || row.expiresOn >= today),
+    );
+    if (!member) throw new Error("Staff member not found.");
+  }
+
+  async assignTrainingCourse(input: AssignTrainingCourseInput): Promise<TrainingCourseAssignment> {
+    const session = assertSession(this.store);
+    const course = this.p2Course(session, input.courseId);
+    if (!canAssignTrainingCourses(session)) {
+      throw new Error("You don't have permission to assign courses.");
+    }
+    if (course.status !== "published") throw new Error("Only a published course can be assigned.");
+    this.p2AssertAgencyStaff(session, input.userId);
+    this.p2AssertWaiverScope(session, input.userId);
+    const dueOn = input.dueOn ? input.dueOn.slice(0, 10) : null;
+    if (dueOn && dueOn < centralTodayIso()) throw new Error("The due date cannot be in the past.");
+    const coll = this.p2Collections();
+    if (coll.trainingCourseAssignments.some((row) => row.courseId === course.id && row.userId === input.userId)) {
+      throw new Error("This course is already assigned to this staff member.");
+    }
+    const actor = this.store.db.profiles.find((row) => row.id === session.userId)?.fullName ?? session.fullName;
+    const row: TrainingCourseAssignment = {
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      courseId: course.id,
+      userId: input.userId,
+      dueOn,
+      assignedByUserId: session.userId,
+      assignedByName: actor ?? "",
+      assignedAt: new Date().toISOString(),
+    };
+    coll.trainingCourseAssignments.push(row);
+    log(
+      this.store,
+      session,
+      "training.course_assigned",
+      `Course "${course.title}" assigned to ${ownerName(this.store, input.userId)}${dueOn ? `, due ${dueOn}` : ""}`,
+      "training_course_assignment",
+      row.id,
+    );
+    await persistMeta(this.store);
+    return { ...row };
+  }
+
+  async recordTrainingCourseCompletion(
+    input: RecordCourseCompletionInput,
+  ): Promise<TrainingCourseCompletion> {
+    const session = assertSession(this.store);
+    const course = this.p2Course(session, input.courseId);
+    const refusal = completionRefusal({
+      course,
+      actorUserId: session.userId,
+      actorRoleKey: session.roleKey,
+      actorCanRecordAttendance: canRecordCourseAttendance(session),
+      staffUserId: input.userId,
+    });
+    if (refusal) throw new Error(refusal);
+    const completedOn = validateCompletionDate(input.completedOn, centralTodayIso());
+    this.p2AssertAgencyStaff(session, input.userId);
+    const attestation = (input.attestation ?? "").trim().slice(0, 500) || null;
+    if (course.deliveryType === "self_paced") {
+      if (!attestation) throw new Error("Confirm you completed the whole course.");
+    } else {
+      this.p2AssertWaiverScope(session, input.userId);
+    }
+    const coll = this.p2Collections();
+    const standing = coll.trainingCourseCompletions.some(
+      (row) =>
+        row.agencyId === session.agencyId &&
+        row.courseId === course.id &&
+        row.userId === input.userId &&
+        !row.voidedAt,
+    );
+    if (standing) throw new Error("This course is already recorded as completed for this staff member.");
+    const actor = this.store.db.profiles.find((row) => row.id === session.userId)?.fullName ?? session.fullName;
+    const credit = creditFor(course);
+    const led = course.deliveryType !== "self_paced";
+    const row: TrainingCourseCompletion = {
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      courseId: course.id,
+      userId: input.userId,
+      completedOn,
+      courseTitle: course.title,
+      deliveryType: course.deliveryType,
+      hoursCredited: credit.hoursCredited,
+      hoursWithHm: credit.hoursWithHm,
+      trainerUserId: led ? session.userId : null,
+      trainerName: led ? actor ?? "" : null,
+      attestation,
+      recordedByUserId: session.userId,
+      recordedByName: actor ?? "",
+      recordedAt: new Date().toISOString(),
+      voidedAt: null,
+      voidedByUserId: null,
+      voidReason: null,
+    };
+    coll.trainingCourseCompletions.push(row);
+    const how =
+      row.hoursWithHm > 0
+        ? ` (${row.hoursWithHm.toFixed(2)} with the House Manager, led by ${actor || "the House Manager"})`
+        : led
+          ? ` (attendance recorded by ${actor || "the trainer"})`
+          : " (self-paced, attested)";
+    log(
+      this.store,
+      session,
+      "training.course_completed",
+      `${ownerName(this.store, input.userId)} completed "${course.title}" on ${completedOn}: ${row.hoursCredited.toFixed(2)} training hours credited${how}`,
+      "training_course_completion",
+      row.id,
+    );
+    await persistMeta(this.store);
+    return { ...row };
+  }
+
+  async voidTrainingCourseCompletion(completionId: string, reason: string): Promise<void> {
+    const session = assertSession(this.store);
+    const row = this.p2Collections().trainingCourseCompletions.find(
+      (item) => item.id === completionId && item.agencyId === session.agencyId,
+    );
+    if (!row) throw new Error("Course completion not found.");
+    if (row.recordedByUserId !== session.userId && !canManageTrainingCourses(session)) {
+      throw new Error("Only the person who recorded this completion or a catalog manager can void it.");
+    }
+    if (row.voidedAt) throw new Error("This course completion is already voided.");
+    const trimmed = (reason ?? "").trim().slice(0, 500);
+    if (!trimmed) throw new Error("Write why this completion is being voided.");
+    row.voidedAt = new Date().toISOString();
+    row.voidedByUserId = session.userId;
+    row.voidReason = trimmed;
+    log(
+      this.store,
+      session,
+      "training.course_completion_voided",
+      `Completion of "${row.courseTitle}" on ${row.completedOn} voided for ${ownerName(this.store, row.userId)} (${row.hoursCredited.toFixed(2)} hours no longer counted): ${trimmed}`,
+      "training_course_completion",
+      row.id,
+    );
+    await persistMeta(this.store);
   }
 
   /** D41: the staff member is on the caller's training roster (trainingRosterEntries). */

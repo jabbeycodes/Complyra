@@ -115,6 +115,13 @@ import type {
   ReturnTrainingSheetInput,
   TrainingHoursWaiver,
   WaiveTrainingHoursInput,
+  AssignTrainingCourseInput,
+  RecordCourseCompletionInput,
+  SaveTrainingCourseInput,
+  TrainingCatalog,
+  TrainingCourse,
+  TrainingCourseAssignment,
+  TrainingCourseCompletion,
   SaveTrainingTemplateInput,
   TrainingHourRules,
   TrainingSession,
@@ -276,6 +283,9 @@ import {
   canViewPersonalSpending,
   canViewTrainingRoster,
   canWaiveTrainingHours,
+  canManageTrainingCourses,
+  canAssignTrainingCourses,
+  canRecordCourseAttendance,
   canRecordPersonalSpending,
   canClosePersonalSpendingMonth,
   canOfferPersonalSpendingEntryForm,
@@ -425,7 +435,7 @@ import { agencyClock, dueItemClock, medUnrecordedRowRetired, operatingReminderNo
 import { canRetireStaleMissingNoteNotices, operatingNoticeBlockReason } from "./operatingNoticeGate";
 import { NOTIFICATION_RECENT_WINDOW, windowNotifications } from "../features/notifications/notify";
 import {
-  MED_ADMIN_CLEARANCE_MESSAGE,
+  medAdminClearanceMessage,
   roleRequiresMedClearance,
 } from "./medClearance";
 import {
@@ -734,6 +744,11 @@ import {
   trainingHourRulesFrom,
   trainingDueOnFrom,
 } from "../features/training/gate";
+import {
+  completionRefusal,
+  validateCompletionDate,
+  validateCourseInput,
+} from "../features/training/courseCatalog";
 
 import { mapReadinessSources, type ReadinessSources } from "./readinessEvidence";
 
@@ -9007,6 +9022,65 @@ export class HostedApi implements ComplyraApi {
     };
   }
 
+  /** T269: a training_courses row. */
+  private mapTrainingCourse(row: Record<string, unknown>): TrainingCourse {
+    const text = (value: unknown) => (value == null ? null : String(value));
+    return {
+      id: String(row.id),
+      agencyId: String(row.agency_id),
+      title: String(row.title ?? ""),
+      description: String(row.description ?? ""),
+      category: String(row.category ?? "General"),
+      creditHours: Number(row.credit_hours ?? 0),
+      deliveryType: row.delivery_type as TrainingCourse["deliveryType"],
+      status: row.status as TrainingCourse["status"],
+      createdByUserId: String(row.created_by),
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at ?? row.created_at),
+      publishedAt: text(row.published_at),
+      archivedAt: text(row.archived_at),
+    };
+  }
+
+  /** T269: a training_course_assignments row. */
+  private mapTrainingCourseAssignment(row: Record<string, unknown>): TrainingCourseAssignment {
+    return {
+      id: String(row.id),
+      agencyId: String(row.agency_id),
+      courseId: String(row.course_id),
+      userId: String(row.user_id),
+      dueOn: row.due_on == null ? null : String(row.due_on).slice(0, 10),
+      assignedByUserId: String(row.assigned_by),
+      assignedByName: String(row.assigned_by_name ?? ""),
+      assignedAt: String(row.assigned_at),
+    };
+  }
+
+  /** T269: a training_course_completions row. */
+  private mapTrainingCourseCompletion(row: Record<string, unknown>): TrainingCourseCompletion {
+    const text = (value: unknown) => (value == null ? null : String(value));
+    return {
+      id: String(row.id),
+      agencyId: String(row.agency_id),
+      courseId: String(row.course_id),
+      userId: String(row.user_id),
+      completedOn: String(row.completed_on).slice(0, 10),
+      courseTitle: String(row.course_title ?? ""),
+      deliveryType: row.delivery_type as TrainingCourseCompletion["deliveryType"],
+      hoursCredited: Number(row.hours_credited ?? 0),
+      hoursWithHm: Number(row.hours_with_hm ?? 0),
+      trainerUserId: text(row.trainer_user_id),
+      trainerName: text(row.trainer_name),
+      attestation: text(row.attestation),
+      recordedByUserId: String(row.recorded_by),
+      recordedByName: String(row.recorded_by_name ?? ""),
+      recordedAt: String(row.recorded_at),
+      voidedAt: text(row.voided_at),
+      voidedByUserId: text(row.voided_by),
+      voidReason: text(row.void_reason),
+    };
+  }
+
   /** D41: a training_hours_waivers row. */
   private mapTrainingHoursWaiver(row: Record<string, unknown>): TrainingHoursWaiver {
     const text = (value: unknown) => (value == null ? null : String(value));
@@ -9369,7 +9443,7 @@ export class HostedApi implements ComplyraApi {
       chartChecklists: false,
     });
     if (!profile.clearedForInRatio) {
-      throw new Error(MED_ADMIN_CLEARANCE_MESSAGE);
+      throw new Error(medAdminClearanceMessage(profile));
     }
   }
 
@@ -9473,12 +9547,15 @@ export class HostedApi implements ComplyraApi {
         .eq("user_id", userId);
       return (data ?? []) as Record<string, unknown>[];
     };
-    const [sessionRows, returnRows, recordRows, hourRules, waiverRows] = await Promise.all([
+    const [sessionRows, returnRows, recordRows, hourRules, waiverRows, completionRows] = await Promise.all([
       fetchRows("training_sessions"),
       fetchRows("training_sheet_returns"),
       fetchRows("training_sheet_records"),
       this.p2HourRules(session),
       fetchRows("training_hours_waivers"),
+      // T269: catalog completions — their hours join the in-ratio total,
+      // as private.training_hours_of() counts them server-side.
+      fetchRows("training_course_completions"),
     ]);
     const sessions = sessionRows.map((row) => this.mapTrainingSession(row));
     const siteIds = [
@@ -9511,6 +9588,7 @@ export class HostedApi implements ComplyraApi {
       hourRules,
       chartChecklists,
       hoursWaivers: waiverRows.map((row) => this.mapTrainingHoursWaiver(row)),
+      courseCompletions: completionRows.map((row) => this.mapTrainingCourseCompletion(row)),
       today,
     });
   }
@@ -10007,6 +10085,146 @@ export class HostedApi implements ComplyraApi {
       p_reason: trimmed,
     });
     if (error) throw new Error(error.message || "Could not revoke the waiver.");
+  }
+
+  // ===== T269 TRAINING COURSE CATALOG =====
+  // The RPCs (20261214090000) enforce every rule — the capability read live,
+  // scope, who may record which delivery type, one standing completion per
+  // course, archived courses closed — and write the Activity entries. The
+  // client checks here only fail fast with the same words.
+
+  async getTrainingCatalog(userId?: string): Promise<TrainingCatalog> {
+    const session = await this.requireSession();
+    const target = userId ?? session.userId;
+    if (
+      target !== session.userId &&
+      !canViewTrainingRoster(session) &&
+      !canOverseeTraining(session.roleKey) &&
+      !canAssignTrainingCourses(session)
+    ) {
+      this.requirePermission(session, "hr.view_staff");
+    }
+    const [courses, assignments, completions] = await Promise.all([
+      this.client
+        .from("training_courses")
+        .select("*")
+        .eq("agency_id", session.agencyId)
+        .order("title", { ascending: true }),
+      this.client
+        .from("training_course_assignments")
+        .select("*")
+        .eq("agency_id", session.agencyId)
+        .eq("user_id", target),
+      this.client
+        .from("training_course_completions")
+        .select("*")
+        .eq("agency_id", session.agencyId)
+        .eq("user_id", target)
+        .order("completed_on", { ascending: false }),
+    ]);
+    throwIf(courses.error, "Could not load the course catalog.");
+    throwIf(assignments.error, "Could not load course assignments.");
+    throwIf(completions.error, "Could not load course completions.");
+    return {
+      courses: ((courses.data ?? []) as Record<string, unknown>[]).map((row) => this.mapTrainingCourse(row)),
+      assignments: ((assignments.data ?? []) as Record<string, unknown>[]).map((row) =>
+        this.mapTrainingCourseAssignment(row),
+      ),
+      completions: ((completions.data ?? []) as Record<string, unknown>[]).map((row) =>
+        this.mapTrainingCourseCompletion(row),
+      ),
+    };
+  }
+
+  async saveTrainingCourse(input: SaveTrainingCourseInput): Promise<TrainingCourse> {
+    const session = await this.requireSession();
+    if (!canManageTrainingCourses(session)) {
+      throw new Error("You don't have permission to manage the course catalog.");
+    }
+    const valid = validateCourseInput(input);
+    const { data, error } = await this.client.rpc("save_training_course", {
+      p_agency_id: session.agencyId,
+      p_course_id: valid.id ?? null,
+      p_title: valid.title,
+      p_description: valid.description,
+      p_category: valid.category,
+      p_credit_hours: valid.creditHours,
+      p_delivery_type: valid.deliveryType,
+    });
+    if (error) throw new Error(error.message || "Could not save the course.");
+    return this.mapTrainingCourse(data as Record<string, unknown>);
+  }
+
+  async setTrainingCourseStatus(
+    courseId: string,
+    status: "published" | "archived",
+  ): Promise<TrainingCourse> {
+    const session = await this.requireSession();
+    if (!canManageTrainingCourses(session)) {
+      throw new Error("You don't have permission to manage the course catalog.");
+    }
+    const { data, error } = await this.client.rpc("set_training_course_status", {
+      p_course_id: courseId,
+      p_status: status,
+    });
+    if (error) throw new Error(error.message || "Could not update the course.");
+    return this.mapTrainingCourse(data as Record<string, unknown>);
+  }
+
+  async assignTrainingCourse(input: AssignTrainingCourseInput): Promise<TrainingCourseAssignment> {
+    const session = await this.requireSession();
+    if (!canAssignTrainingCourses(session)) {
+      throw new Error("You don't have permission to assign courses.");
+    }
+    const { data, error } = await this.client.rpc("assign_training_course", {
+      p_course_id: input.courseId,
+      p_user_id: input.userId,
+      p_due_on: input.dueOn ? input.dueOn.slice(0, 10) : null,
+    });
+    if (error) throw new Error(error.message || "Could not assign the course.");
+    return this.mapTrainingCourseAssignment(data as Record<string, unknown>);
+  }
+
+  async recordTrainingCourseCompletion(
+    input: RecordCourseCompletionInput,
+  ): Promise<TrainingCourseCompletion> {
+    const session = await this.requireSession();
+    const completedOn = validateCompletionDate(input.completedOn, centralTodayIso());
+    const { data: courseRow, error: courseError } = await this.client
+      .from("training_courses")
+      .select("*")
+      .eq("id", input.courseId)
+      .eq("agency_id", session.agencyId)
+      .maybeSingle();
+    throwIf(courseError, "Could not load the course.");
+    if (!courseRow) throw new Error("Course not found.");
+    const refusal = completionRefusal({
+      course: this.mapTrainingCourse(courseRow as Record<string, unknown>),
+      actorUserId: session.userId,
+      actorRoleKey: session.roleKey,
+      actorCanRecordAttendance: canRecordCourseAttendance(session),
+      staffUserId: input.userId,
+    });
+    if (refusal) throw new Error(refusal);
+    const { data, error } = await this.client.rpc("record_training_course_completion", {
+      p_course_id: input.courseId,
+      p_user_id: input.userId,
+      p_completed_on: completedOn,
+      p_attestation: input.attestation?.trim() || null,
+    });
+    if (error) throw new Error(error.message || "Could not record the completion.");
+    return this.mapTrainingCourseCompletion(data as Record<string, unknown>);
+  }
+
+  async voidTrainingCourseCompletion(completionId: string, reason: string): Promise<void> {
+    await this.requireSession();
+    const trimmed = (reason ?? "").trim();
+    if (!trimmed) throw new Error("Write why this completion is being voided.");
+    const { error } = await this.client.rpc("void_training_course_completion", {
+      p_completion_id: completionId,
+      p_reason: trimmed,
+    });
+    if (error) throw new Error(error.message || "Could not void the completion.");
   }
 
   async finalizeTrainingSheet(userId: string, siteId: string): Promise<TrainingSheetRecord | null> {

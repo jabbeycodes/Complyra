@@ -30,6 +30,7 @@ import type {
   ChartTrainingChecklistView,
   StaffTrainingProfile,
   TrainingCountersignature,
+  TrainingCourseCompletion,
   TrainingHourRules,
   TrainingHoursWaiver,
   TrainingRequirementView,
@@ -50,6 +51,7 @@ import {
 } from "./gate";
 import { IN_HOME_SECTIONS, hourRuleText } from "./inHomeTemplate";
 import { TRAINING_TOPIC_BY_ID } from "./topics";
+import { completionHours } from "./courseCatalog";
 
 /* ------------------------------------------------------------------ */
 /* Shared profile computation                                          */
@@ -70,6 +72,8 @@ export interface ProfileInputs {
   chartChecklists?: ChartTrainingChecklistView[];
   /** D41: every hours waiver recorded for this staff member. */
   hoursWaivers?: TrainingHoursWaiver[];
+  /** T269: catalog course completions (voided ones are kept, not counted). */
+  courseCompletions?: TrainingCourseCompletion[];
   /** The Central day the gate is judged on (injectable for tests). */
   today?: string;
 }
@@ -160,6 +164,8 @@ export function buildTrainingProfile(input: ProfileInputs): StaffTrainingProfile
   const chartChecklists = input.chartChecklists ?? [];
   const hoursWaivers = input.hoursWaivers ?? [];
   const waiverToday = activeHoursWaiver(hoursWaivers, input.today ?? centralTodayIso());
+  const courseCompletions = input.courseCompletions ?? [];
+  const courseHours = completionHours(courseCompletions);
   // The gate's countersignature rule is per ENGINE site (unchanged); the
   // site list shown on the profile also names chart checklist homes.
   const siteIds = [...new Set(requirements.map((row) => row.siteId).filter(Boolean))] as string[];
@@ -208,6 +214,7 @@ export function buildTrainingProfile(input: ProfileInputs): StaffTrainingProfile
       staffCountersigned,
       hmCountersigned,
       sessionHours: sessionHours(input.sessions),
+      courseHours,
       hoursWaiver: waiverToday,
     },
     rules,
@@ -240,6 +247,8 @@ export function buildTrainingProfile(input: ProfileInputs): StaffTrainingProfile
     hourRules: rules,
     chartChecklists,
     hoursWaivers,
+    courseCompletions,
+    courseHours,
     // Only a waiver that is actually carrying a shortfall is "the" waiver.
     hoursWaiver: gate.hoursWaived ? waiverToday : null,
     hoursShort: gate.hoursShort,
@@ -300,8 +309,11 @@ export interface InHomeSheetSummary {
   missingIndividualAcks: number;
   /** N/A entries the staff member proposed that the House Manager has not approved yet. */
   naAwaitingReview: number;
+  /** This site's line + session hours (what the sheet's frozen record shows). */
   hoursTotal: number;
   hoursWithHm: number;
+  /** T269: the staff member's catalog course hours, also counted toward readiness. */
+  courseHours: { hoursTotal: number; hoursWithHm: number };
   hourRules: TrainingHourRules;
   sessions: TrainingSession[];
   firstTrainingDate: string | null;
@@ -440,7 +452,18 @@ export function summarizeSheet(
   }
   // D41: a waiver in force today meets the hours requirement on every sheet
   // of this staff member — the shortfall moves to waivedNotes, with its reason.
-  const shortfall = hourShortfallReasons({ hoursTotal, hoursWithHm }, rules, "House Manager");
+  // T269: catalog course hours are the staff member's, not one site's —
+  // they count toward the minimums on every sheet, as they do in the
+  // profile gate and private.training_hours_of().
+  const courseHours = profile.courseHours ?? { hoursTotal: 0, hoursWithHm: 0 };
+  const shortfall = hourShortfallReasons(
+    {
+      hoursTotal: hoursTotal + courseHours.hoursTotal,
+      hoursWithHm: hoursWithHm + courseHours.hoursWithHm,
+    },
+    rules,
+    "House Manager",
+  );
   const sheetWaiver = shortfall.length > 0 ? activeHoursWaiver(profile.hoursWaivers, today) : null;
   const waivedNotes = sheetWaiver
     ? shortfall.map((line) => `${line} — ${hoursWaiverSuffix(sheetWaiver)}`)
@@ -465,6 +488,7 @@ export function summarizeSheet(
     naAwaitingReview,
     hoursTotal,
     hoursWithHm,
+    courseHours,
     hourRules: rules,
     sessions,
     firstTrainingDate: dates[0] ?? null,

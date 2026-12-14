@@ -505,6 +505,14 @@ export interface StaffTrainingProfile {
    * private.med_admin_cleared evaluates them server-side.
    */
   chartChecklists?: ChartTrainingChecklistView[];
+  /**
+   * T269: catalog course completions (standing and voided). Standing ones
+   * add their hours to hoursTotal / hoursWithHm — the same hours the gate
+   * and private.training_hours_of() count.
+   */
+  courseCompletions?: TrainingCourseCompletion[];
+  /** T269: the hours standing course completions credit (part of hoursTotal). */
+  courseHours?: { hoursTotal: number; hoursWithHm: number };
   /** D41: every hours waiver recorded for this staff member (active and revoked). */
   hoursWaivers?: TrainingHoursWaiver[];
   /** D41: the waiver covering today, when the hours are short and waived. */
@@ -685,6 +693,89 @@ export interface TrainingHoursWaiver {
   revokedByUserId: string | null;
   revokedByName: string | null;
   revokeReason: string | null;
+}
+// ===== T269 TRAINING COURSE CATALOG =====
+export type TrainingCourseDelivery = "self_paced" | "in_person" | "hm_led";
+export type TrainingCourseStatus = "draft" | "published" | "archived";
+/** One course in the agency's catalog (public.training_courses). */
+export interface TrainingCourse {
+  id: string;
+  agencyId: string;
+  title: string;
+  description: string;
+  category: string;
+  /** Hours a completion credits toward the in-ratio minimums. */
+  creditHours: number;
+  deliveryType: TrainingCourseDelivery;
+  status: TrainingCourseStatus;
+  createdByUserId: string;
+  createdAt: string;
+  updatedAt: string;
+  publishedAt: string | null;
+  archivedAt: string | null;
+}
+export interface SaveTrainingCourseInput {
+  /** Omit to add a new (draft) course. */
+  id?: string;
+  title: string;
+  description: string;
+  category: string;
+  creditHours: number;
+  deliveryType: TrainingCourseDelivery;
+}
+export interface TrainingCourseAssignment {
+  id: string;
+  agencyId: string;
+  courseId: string;
+  userId: string;
+  dueOn: string | null;
+  assignedByUserId: string;
+  assignedByName: string;
+  assignedAt: string;
+}
+export interface AssignTrainingCourseInput {
+  courseId: string;
+  userId: string;
+  dueOn?: string | null;
+}
+/**
+ * A completion RECORD (public.training_course_completions): the course's
+ * title, delivery type and hours are frozen on it, so a later course edit
+ * never rewrites hours already earned. Voided rows stay for audit only.
+ */
+export interface TrainingCourseCompletion {
+  id: string;
+  agencyId: string;
+  courseId: string;
+  userId: string;
+  completedOn: string;
+  courseTitle: string;
+  deliveryType: TrainingCourseDelivery;
+  hoursCredited: number;
+  /** Non-zero only for an HM-led course recorded by the House Manager who led it. */
+  hoursWithHm: number;
+  trainerUserId: string | null;
+  trainerName: string | null;
+  attestation: string | null;
+  recordedByUserId: string;
+  recordedByName: string;
+  recordedAt: string;
+  voidedAt: string | null;
+  voidedByUserId: string | null;
+  voidReason: string | null;
+}
+export interface RecordCourseCompletionInput {
+  courseId: string;
+  userId: string;
+  completedOn: string;
+  /** Required for a self-paced course (the staff member's own confirmation). */
+  attestation?: string;
+}
+/** What the catalog surface reads: visible courses + one staff member's records. */
+export interface TrainingCatalog {
+  courses: TrainingCourse[];
+  assignments: TrainingCourseAssignment[];
+  completions: TrainingCourseCompletion[];
 }
 export interface WaiveTrainingHoursInput {
   userId: string;

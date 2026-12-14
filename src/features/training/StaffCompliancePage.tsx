@@ -57,6 +57,9 @@ import { routeHash } from "../../navigation/routes";
 import AssignTrainingModal from "./AssignTrainingModal";
 import InHomeSheetPanel from "./InHomeSheetPanel";
 import TrainingHoursWaiverPanel from "./TrainingHoursWaiverPanel";
+import CourseCatalogPanel from "./CourseCatalogPanel";
+import ProfileCourseCompletions from "./ProfileCourseCompletions";
+import { TRAINING_HOURS_PATH } from "../../data/medClearance";
 import { chartChecklistProgress, summarizeSheets } from "./inHomeSheet";
 import ChartChecklistList from "./ChartChecklistList";
 import { DEFAULT_TRAINING_HOUR_RULES } from "./gate";
@@ -241,6 +244,18 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
         )}
       </PageHeading>
       {error && <p className="form-error">{error}</p>}
+
+      {/* T269: the course catalog — where training hours are earned. A
+          completion reloads the open profile and the roster so hours and
+          clearance update at once. */}
+      <CourseCatalogPanel
+        onSaved={onSaved}
+        onChanged={async () => {
+          await refresh();
+          if (selected) await loadProfile(selected);
+          if (canRoster) await loadRows();
+        }}
+      />
 
       {canRoster && roster.kind === "loading" && (
         <section className="panel" aria-label="Staff training status">
@@ -758,6 +773,17 @@ function ProfilePanel({
         {profile.individualNames.length > 0 &&
           ` · Individuals: ${profile.individualNames.map((p) => p.fullName).join(", ")}`}
       </p>
+
+      {profile.hoursShort && !profile.hoursWaiver && (
+        <p className="muted" role="note">
+          {formatHours(Math.max(0, rules.minHours - profile.hoursTotal))} more training hours
+          {profile.hoursWithHm < rules.minHmHours &&
+            ` (${formatHours(rules.minHmHours - profile.hoursWithHm)} of them with the House Manager)`}{" "}
+          needed — earn them in {TRAINING_HOURS_PATH} at the top of this page.
+        </p>
+      )}
+
+      <ProfileCourseCompletions profile={profile} busy={busy} run={run} />
 
       <TrainingHoursWaiverPanel profile={profile} busy={busy} run={run} />
 

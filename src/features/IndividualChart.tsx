@@ -81,7 +81,7 @@ import {
   type DelegationStatus,
 } from "../data/delegationStatus";
 import { MED_ADMIN_CLEARANCE_MESSAGE } from "../data/medClearance";
-import { useMedAdminLock } from "./medAdminLock";
+import { useMedAdminLockState } from "./medAdminLock";
 import AssignedDocsPanel from "./AssignedDocsPanel";
 import PhysicianOrdersList from "./medicationOrders/PhysicianOrdersList";
 import IntakeStatus from "./documents/IntakeStatus";
@@ -175,7 +175,9 @@ export default function IndividualChart({
   // Clearance gate: an uncleared DSP keeps the chart but loses the PRN
   // administration forms (MAR marks live in MarCard, which self-gates;
   // the APIs refuse these writes too).
-  const medLocked = useMedAdminLock(api, session);
+  // T269: the lock reason names the hours missing and where to earn them.
+  const medLock = useMedAdminLockState(api, session);
+  const medLocked = medLock.locked;
 
   // Med cluster: the board's headline count is the countdown figure (the
   // same baseline-and-burn-down number the mobile MAR shows), and the PRN
@@ -961,7 +963,7 @@ export default function IndividualChart({
                   />
                 )}
                 {med.kind === "prn" && canLogPrnDose(session.roleKey) && medLocked && (
-                  <p className="muted">{MED_ADMIN_CLEARANCE_MESSAGE}.</p>
+                  <p className="muted">{medLock.message ?? `${MED_ADMIN_CLEARANCE_MESSAGE}.`}</p>
                 )}
                 {med.kind === "prn" && canLogPrnDose(session.roleKey) && !medLocked && (
                   <div className="stack">

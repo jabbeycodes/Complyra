@@ -33,9 +33,58 @@
  * (a supervised inventory task recorded by manager/RN/PM roles).
  */
 
+import type { StaffTrainingProfile } from "./types";
+
 /** Plain reason shown wherever medication actions are locked. */
 export const MED_ADMIN_CLEARANCE_MESSAGE =
   "Medication actions unlock when your training is cleared";
+
+/** Where training hours are earned (T269): named in every hours shortfall. */
+export const TRAINING_HOURS_PATH = "Training → Course catalog";
+
+const fmt = (hours: number) => (Math.round(hours * 10) / 10).toFixed(1);
+
+/**
+ * The lock reason WITH the path to clearance (T269): the gate used to say
+ * only "unlocks when your training is cleared" — with no catalog and no
+ * hours anywhere, a DSP had no way to learn what was missing or where to
+ * earn it. Now: how many hours are missing (total and with the House
+ * Manager), where to earn them, and whatever else still gates (checklist
+ * lines, signatures). A waiver in force meets the hours, exactly as the
+ * gate rules — this only explains the verdict, it never changes it.
+ */
+export function medAdminClearanceMessage(
+  profile: Pick<
+    StaffTrainingProfile,
+    "hoursTotal" | "hoursWithHm" | "hourRules" | "gateReasons" | "hoursShort" | "hoursWaiver"
+  > | null | undefined,
+): string {
+  if (!profile) return `${MED_ADMIN_CLEARANCE_MESSAGE}.`;
+  const parts = [`${MED_ADMIN_CLEARANCE_MESSAGE}.`];
+  const rules = profile.hourRules ?? { minHours: 20, minHmHours: 8 };
+  const missingTotal = Math.max(0, rules.minHours - profile.hoursTotal);
+  const missingHm = Math.max(0, rules.minHmHours - profile.hoursWithHm);
+  const waived = Boolean(profile.hoursWaiver);
+  if (!waived && (missingTotal > 0 || missingHm > 0)) {
+    const have =
+      `You have ${fmt(profile.hoursTotal)} of ${rules.minHours} training hours ` +
+      `(${fmt(profile.hoursWithHm)} of ${rules.minHmHours} with the House Manager).`;
+    const need =
+      missingTotal > 0 && missingHm > 0
+        ? `Earn ${fmt(missingTotal)} more hours, ${fmt(missingHm)} of them in courses led by the House Manager,`
+        : missingTotal > 0
+          ? `Earn ${fmt(missingTotal)} more hours`
+          : `Earn ${fmt(missingHm)} more hours in courses led by the House Manager`;
+    parts.push(have, `${need} in ${TRAINING_HOURS_PATH}.`);
+  }
+  // Everything else that still gates, in the gate's own words (hours lines
+  // are already said above).
+  const other = (profile.gateReasons ?? []).filter(
+    (reason) => !/^Training hours:|^Hours with the /.test(reason),
+  );
+  if (other.length > 0) parts.push(`Also needed: ${other.join("; ")}.`);
+  return parts.join(" ");
+}
 
 /** Roles subject to the new-hire training gate before administering meds. */
 export function roleRequiresMedClearance(roleKey: string): boolean {

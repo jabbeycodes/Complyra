@@ -163,6 +163,11 @@ export interface GateInputs {
   /** Hours from logged training sessions (added to line hours). */
   sessionHours?: { hoursTotal: number; hoursWithHm: number };
   /**
+   * T269: hours from standing catalog course completions (added to line and
+   * session hours — the same sum private.training_hours_of() makes).
+   */
+  courseHours?: { hoursTotal: number; hoursWithHm: number };
+  /**
    * D41: the waiver covering the day being judged (see activeHoursWaiver).
    * It meets the HOURS requirement only — every other reason still gates.
    */
@@ -264,8 +269,14 @@ export function evaluateInRatioGate(
   rules: TrainingHourRules = DEFAULT_TRAINING_HOUR_RULES,
 ): GateResult {
   const lineHours = sumHours(input.signoffs);
-  const hoursTotal = lineHours.hoursTotal + Math.max(0, input.sessionHours?.hoursTotal ?? 0);
-  const hoursWithHm = lineHours.hoursWithHm + Math.max(0, input.sessionHours?.hoursWithHm ?? 0);
+  const hoursTotal =
+    lineHours.hoursTotal +
+    Math.max(0, input.sessionHours?.hoursTotal ?? 0) +
+    Math.max(0, input.courseHours?.hoursTotal ?? 0);
+  const hoursWithHm =
+    lineHours.hoursWithHm +
+    Math.max(0, input.sessionHours?.hoursWithHm ?? 0) +
+    Math.max(0, input.courseHours?.hoursWithHm ?? 0);
   const reasons: string[] = [];
   const shortfall = hourShortfallReasons({ hoursTotal, hoursWithHm }, rules);
   const hoursShort = shortfall.length > 0;
