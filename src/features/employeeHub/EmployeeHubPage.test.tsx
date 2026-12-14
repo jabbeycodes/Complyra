@@ -504,6 +504,14 @@ function makeStubStore(): HrStore {
       siteName: "Maple House",
       agencyId: "agency-1",
     }),
+    kioskPunchState: async () => ({
+      staffId: "u1",
+      clockedIn: false,
+      sinceIso: null,
+      onBreak: false,
+      breakSinceIso: null,
+      punches: [],
+    }),
     submitKioskPunch: async (token, input) => ({
       id: "kp1",
       agencyId: "agency-1",

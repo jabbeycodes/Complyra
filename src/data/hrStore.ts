@@ -621,6 +621,13 @@ export interface HrStore {
    */
   submitKioskPunch(token: string, input: KioskPunchInput): Promise<HrPunch>;
   /**
+   * A2: the signed-in person's clock state as the server holds it, via the
+   * pass-gated definer RPC kiosk_punch_state (sessionless-safe — a kiosk
+   * cannot read hr_punches directly). The staff member comes from the clock
+   * pass. Throws when the token or pass is not valid.
+   */
+  kioskPunchState(token: string, pass: string): Promise<KioskPunchState>;
+  /**
    * Record a lateness point for a kiosk clock-in that is already stored.
    * The hosted path has no signed-in session, so the database checks the
    * kiosk token and the punch itself. Returns false when the clock-in is
@@ -1513,38 +1520,119 @@ function kioskSessionOpen(punches: GuardPunch[]): boolean {
   return open;
 }
 
-/** Latest break_in with no later break_out, or null. */
-function openBreakPunch(punches: GuardPunch[]): GuardPunch | null {
-  const sorted = [...punches].sort((a, b) =>
-    a.punchedAt < b.punchedAt ? -1 : a.punchedAt > b.punchedAt ? 1 : 0,
-  );
-  let open: GuardPunch | null = null;
-  for (const p of sorted) {
-    if (p.kind === "break_in") open = p;
-    else if (p.kind === "break_out") open = null;
-  }
-  return open;
+/**
+ * A2 (kiosk punch sync): the person's clock state as the SERVER holds it.
+ *
+ * The hosted kiosk is sessionless (anon), and hr_punches_select is granted to
+ * `authenticated` only, so every direct read of hr_punches from a kiosk comes
+ * back EMPTY. That is why the kiosk showed "Not clocked in" over a
+ * server-confirmed clock-in and let a second clock-in through. The state now
+ * comes from the pass-gated definer RPC public.kiosk_punch_state (the staff
+ * member comes from the clock pass, like submit_kiosk_punch), and this one
+ * pure function derives the state for both stores and the kiosk's sync.
+ */
+export interface KioskPunchState {
+  staffId: string;
+  clockedIn: boolean;
+  /** Start of the open clock-in (the first "in" of the open run). */
+  sinceIso: string | null;
+  onBreak: boolean;
+  breakSinceIso: string | null;
+  /** The person's punches inside the window, oldest first. */
+  punches: GuardPunch[];
 }
 
 /**
- * Domain punch guards for kiosk submissions. Reuses hr.ts's validateClockIn /
- * validateClockOut (narrowed to in/out punches) so the kiosk surfaces the same
- * user-facing messages as the hub clock.
+ * How far back the kiosk state looks. Covers a queued punch's 7-day
+ * redemption window (submit_kiosk_punch) plus a day, and an overnight shift
+ * that crosses midnight — the old Central-day window refused the 6 AM
+ * clock-out of a 10 PM clock-in.
  */
-function guardKioskPunch(
-  todays: GuardPunch[],
-  kind: HrPunch["kind"],
-  punchedAt: string,
-): void {
-  const session = todays.filter((p) => p.kind === "in" || p.kind === "out");
-  if (kind === "in") {
-    validateClockIn(session as HrPunch[], punchedAt);
-  } else if (kind === "out" || kind === "transfer" || kind === "break_in") {
-    validateClockOut(session as HrPunch[]);
-  } else {
-    if (!openBreakPunch(todays)) {
-      throw new Error("No open break to end.");
+export const KIOSK_STATE_WINDOW_DAYS = 8;
+
+function punchMs(iso: string): number {
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+/**
+ * Derive the clock state from the person's punches, optionally as of a punch
+ * time (a backdated offline punch is checked against what was true then).
+ * Times compare as instants, never as text: the server writes "+00:00",
+ * the browser "Z".
+ */
+export function kioskStateFromPunches(
+  staffId: string,
+  punches: GuardPunch[],
+  asOfIso?: string,
+): KioskPunchState {
+  const cutoff = asOfIso === undefined ? null : punchMs(asOfIso);
+  const sorted = punches
+    .map((p) => ({ kind: p.kind, punchedAt: p.punchedAt }))
+    .sort((a, b) => punchMs(a.punchedAt) - punchMs(b.punchedAt));
+  let clockedIn = false;
+  let sinceIso: string | null = null;
+  let onBreak = false;
+  let breakSinceIso: string | null = null;
+  for (const p of sorted) {
+    if (cutoff !== null && punchMs(p.punchedAt) > cutoff) break;
+    if (p.kind === "in") {
+      if (!clockedIn) sinceIso = p.punchedAt;
+      clockedIn = true;
+    } else if (p.kind === "out") {
+      clockedIn = false;
+      sinceIso = null;
+      onBreak = false;
+      breakSinceIso = null;
+    } else if (p.kind === "break_in") {
+      onBreak = true;
+      breakSinceIso = p.punchedAt;
+    } else if (p.kind === "break_out") {
+      onBreak = false;
+      breakSinceIso = null;
     }
+    // "transfer" keeps the open clock-in as-is.
+  }
+  return { staffId, clockedIn, sinceIso, onBreak, breakSinceIso, punches: sorted };
+}
+
+/** "7:02 AM", or "Sat 10:02 PM" when the start is not today (Central). */
+export function kioskStartLabel(iso: string, now: Date = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const time = d.toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "America/Chicago",
+  });
+  if (centralTodayIso(d) === centralTodayIso(now)) return time;
+  const day = d.toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    timeZone: "America/Chicago",
+  });
+  return `${day}, ${time}`;
+}
+
+/**
+ * Kiosk punch guards against the server-derived state. A clock-in on top of
+ * an open clock-in is refused in plain words naming when that shift started
+ * — never written as a second "in".
+ */
+export function guardKioskPunchState(
+  state: Pick<KioskPunchState, "clockedIn" | "sinceIso" | "onBreak">,
+  kind: HrPunch["kind"],
+): void {
+  if (kind === "in") {
+    if (state.clockedIn) {
+      const since = state.sinceIso ? ` since ${kioskStartLabel(state.sinceIso)}` : "";
+      throw new Error(`Already clocked in${since} — clock out first.`);
+    }
+  } else if (kind === "out" || kind === "transfer" || kind === "break_in") {
+    if (!state.clockedIn) throw new Error("No open clock-in to close.");
+  } else if (!state.onBreak) {
+    throw new Error("No open break to end.");
   }
 }
 
@@ -3938,11 +4026,33 @@ export class SupabaseHrStore implements HrStore {
     };
   }
 
-  private kioskDayRange(punchedAt: string): { from: string; to: string } {
-    const d = new Date(punchedAt);
-    if (Number.isNaN(d.getTime())) throw new Error("Invalid punch time.");
-    const stamp = todayStamp(d);
-    return { from: `${stamp}T00:00:00`, to: `${stamp}T23:59:59.999` };
+  async kioskPunchState(token: string, pass: string): Promise<KioskPunchState> {
+    // A2: pass-gated definer RPC (migration 20261213230000_kiosk_punch_state).
+    // A sessionless kiosk gets ZERO rows from hr_punches (select is granted to
+    // authenticated only), so this is the only honest source of "is this
+    // person clocked in" on a kiosk device.
+    const { data, error } = await this.client.rpc("kiosk_punch_state", {
+      p_token: token,
+      p_pass: pass,
+    });
+    throwIf(error, "Could not load your clock status");
+    const row = (data ?? {}) as {
+      ok?: boolean;
+      staff_id?: string | null;
+      punches?: { kind?: string; punched_at?: string }[] | null;
+    };
+    if (!row.ok || row.staff_id == null) {
+      throw new Error(
+        "This kiosk sign-in is not valid. Sign in again with your employee number and last 4.",
+      );
+    }
+    const punches: GuardPunch[] = (row.punches ?? [])
+      .filter((p) => p && typeof p.punched_at === "string" && typeof p.kind === "string")
+      .map((p) => ({
+        kind: p.kind as HrPunch["kind"],
+        punchedAt: new Date(String(p.punched_at)).toISOString(),
+      }));
+    return kioskStateFromPunches(String(row.staff_id), punches);
   }
 
   async submitKioskPunch(
@@ -3952,9 +4062,27 @@ export class SupabaseHrStore implements HrStore {
     // The RPC is the ONLY punch-writing path for kiosk devices (anon has no
     // table policies). verification_method is stamped 'kiosk_pin'
     // server-side; no client method is accepted or sent.
-    const { from, to } = this.kioskDayRange(input.punchedAt);
-    const todays = await this.listPunches(input.staffId, from, to);
-    guardKioskPunch(todays, input.kind, input.punchedAt);
+    // A2: guard against the SERVER's record of this person (the old guard
+    // read hr_punches directly, which a sessionless kiosk sees as empty — so
+    // a second clock-in went straight through).
+    // Code ships with the Worker on merge; the migration is applied by hand.
+    // Until kiosk_punch_state exists, punches keep flowing exactly as before
+    // (unguarded) instead of every kiosk punch failing.
+    let state: KioskPunchState | null = null;
+    try {
+      state = await this.kioskPunchState(token, input.pass);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (!/PGRST202|could not find the function|function .*kiosk_punch_state.* does not exist/i.test(message)) {
+        throw err;
+      }
+    }
+    if (state) {
+      guardKioskPunchState(
+        kioskStateFromPunches(state.staffId, state.punches, input.punchedAt),
+        input.kind,
+      );
+    }
     const { data, error } = await this.client.rpc(
       "submit_kiosk_punch",
       buildSubmitKioskPunchParams(token, input),
@@ -3970,10 +4098,9 @@ export class SupabaseHrStore implements HrStore {
       .select("*")
       .eq("id", punchId)
       .maybeSingle();
-    if (fetchError) {
-      throw new Error(`Could not read the submitted punch: ${fetchError.message}`);
-    }
-    if (row) return mapPunch(row as Record<string, unknown>);
+    // A2: the punch is already committed here. A failed read-back must NOT
+    // throw — the kiosk would treat it as unsent, queue it and replay it.
+    if (!fetchError && row) return mapPunch(row as Record<string, unknown>);
     return {
       id: punchId,
       agencyId: this.agencyId,
@@ -7968,6 +8095,38 @@ class LocalHrStore implements HrStore {
     };
   }
 
+  /** The person's punches in the kiosk state window (local mirror). */
+  private kioskPunchStateLocal(b: LocalBucket, staffId: string): KioskPunchState {
+    const from = Date.now() - KIOSK_STATE_WINDOW_DAYS * 86_400_000;
+    const punches = b.punches
+      .filter(
+        (p) =>
+          p.agencyId === this.agencyId &&
+          p.staffId === staffId &&
+          Date.parse(p.punchedAt) >= from,
+      )
+      .map((p) => ({ kind: p.kind, punchedAt: p.punchedAt }));
+    return kioskStateFromPunches(staffId, punches);
+  }
+
+  /**
+   * Local mirror of kiosk_punch_state: the token must be active and the pass
+   * must belong to it (and be under 7 days old); the staff member comes from
+   * the pass; the answer is that person's recent punches and derived state.
+   */
+  async kioskPunchState(token: string, rawPass: string): Promise<KioskPunchState> {
+    await this.ensureKioskSeed();
+    const bucket = this.load();
+    const tokenRow = this.findTokenLocal(bucket, await sha256Hex(token));
+    if (!tokenRow) throw new Error("Invalid kiosk token.");
+    const passHash = await sha256Hex(rawPass ?? "");
+    const pass = bucket.clockPasses.find((p) => p.passHash === passHash && p.tokenId === tokenRow.id);
+    if (!pass || Date.now() > Date.parse(pass.issuedAt) + CLOCK_PASS_REDEEM_DAYS * 86_400_000) {
+      throw new Error("This kiosk sign-in is not valid. Sign in again with your employee number and last 4.");
+    }
+    return this.kioskPunchStateLocal(bucket, pass.staffId);
+  }
+
   /**
    * Local mirror of the submit_kiosk_punch definer RPC: the raw token is
    * required and must belong to an active token (otherwise it throws
@@ -8002,13 +8161,11 @@ class LocalHrStore implements HrStore {
       throw new Error("This punch time is outside its kiosk sign-in. Sign in again with your employee number and last 4.");
     }
     const staffId = pass.staffId;
-    const stamp = todayStamp(d);
-    const todays = await this.listPunches(
-      staffId,
-      `${stamp}T00:00:00`,
-      `${stamp}T23:59:59.999`,
+    const state = this.kioskPunchStateLocal(bucket, staffId);
+    guardKioskPunchState(
+      kioskStateFromPunches(staffId, state.punches, input.punchedAt),
+      input.kind,
     );
-    guardKioskPunch(todays, input.kind, input.punchedAt);
     const punch: HrPunch = {
       id: newId(),
       agencyId: this.agencyId,
