@@ -40,13 +40,13 @@
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 14px 16px;
-  background: var(--white, #fff);
+  background: var(--white);
 }
 .catalog-course--completed {
   border-color: var(--moss);
 }
 .catalog-course--overdue {
-  border-color: #b4532f;
+  border-color: var(--color-overdue-text);
 }
 .catalog-course--draft {
   border-style: dashed;
@@ -67,7 +67,7 @@
 .catalog-note {
   margin: 0;
   font-size: 14px;
-  color: var(--color-h-5c5246, #5c5246);
+  color: var(--color-text-quiet);
 }
 .catalog-description {
   margin: 8px 0 0;
@@ -87,7 +87,7 @@
   margin-top: 12px;
   padding: 14px;
   border-radius: 10px;
-  background: var(--color-h-f6f1e8, #f6f1e8);
+  background: var(--color-sheet-soft);
 }
 .catalog-form label {
   display: grid;
