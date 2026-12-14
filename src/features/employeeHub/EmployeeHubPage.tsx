@@ -11,7 +11,7 @@
  * push-notification API for these, so the counts live on the tabs themselves.
  */
 import { downloadBlob } from "../../data/openFile";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import InHomeTrainingHubTab from "../training/InHomeTrainingHubTab";
 import {
@@ -120,8 +120,9 @@ import {
   formatPayRate,
   normalizePayRate,
   hrShiftSpanProblem,
-  pairPunches,
   rollupCompliance,
+  timecardLines,
+  type TimecardLine,
   timecardDecisionActions,
   timecardState,
   TIMECARD_STATE_LABEL,
@@ -325,6 +326,47 @@ function fmtDateTime(iso: string): string {
 
 function fmtHours(minutes: number): string {
   return `${(minutes / 60).toFixed(2)}h`;
+}
+
+/**
+ * T278: what one timecard line shows. "Missing" is reserved for a shift that
+ * is genuinely still open; a repeat clock-in and a stray clock-out are their
+ * own lines with no hours, in plain words.
+ */
+function timecardLineCells(line: TimecardLine): {
+  key: string;
+  clockIn: ReactNode;
+  clockOut: ReactNode;
+  hours: string;
+  punch: HrPunch;
+} {
+  if (line.type === "shift") {
+    return {
+      key: line.in.id,
+      clockIn: fmtDateTime(line.in.punchedAt),
+      clockOut: line.out ? fmtDateTime(line.out.punchedAt) : <em>Missing</em>,
+      hours: fmtHours(line.minutes),
+      punch: line.in,
+    };
+  }
+  if (line.type === "repeat_in") {
+    return {
+      key: line.punch.id,
+      clockIn: fmtDateTime(line.punch.punchedAt),
+      clockOut: (
+        <em>Extra clock-in — already clocked in since {fmtTime(line.openSince.punchedAt)}. No hours counted.</em>
+      ),
+      hours: fmtHours(0),
+      punch: line.punch,
+    };
+  }
+  return {
+    key: line.punch.id,
+    clockIn: <em>No clock-in recorded. No hours counted.</em>,
+    clockOut: fmtDateTime(line.punch.punchedAt),
+    hours: fmtHours(0),
+    punch: line.punch,
+  };
 }
 
 /** A fresh duplicate-submission key for one filled-in ledger form (H-04). */
@@ -1951,7 +1993,9 @@ function MyTimecardTab({
       ),
     [windowPunches, period, overtimeRules, weekStartsOn],
   );
-  const segments = useMemo(() => pairPunches(punches), [punches]);
+  // T278: lines follow the clock session (the state the kiosk reads), so a
+  // closed shift never shows "Missing" and a repeat clock-in is its own line.
+  const lines = useMemo(() => timecardLines(punches), [punches]);
   // T136: an approved timecard shows the hours its approval covers — never
   // hours recorded after it. Changes since approval are shown as such.
   const approvedSummary = useMemo(
@@ -2043,7 +2087,7 @@ function MyTimecardTab({
             )}
             {approval && <span className={statusClass(cardState)}>{TIMECARD_STATE_LABEL[cardState]}</span>}
           </div>
-          {segments.length === 0 ? (
+          {lines.length === 0 ? (
             <Empty title="No punches in this period" text="Clock in from the Time Clock tab." mark="quiet" />
           ) : (
             <div className="hub-table-scroll">
@@ -2057,30 +2101,27 @@ function MyTimecardTab({
                   </tr>
                 </thead>
                 <tbody>
-                  {segments.map((s, i) => {
-                    const punch = punches.find((p) => p.punchedAt === s.clockIn);
+                  {lines.map((line) => {
+                    const { key, clockIn, clockOut, hours, punch } = timecardLineCells(line);
                     return (
-                      <tr key={i}>
-                        <td>{fmtDateTime(s.clockIn)}</td>
-                        <td>{s.clockOut ? fmtDateTime(s.clockOut) : <em>Missing</em>}</td>
-                        <td>{fmtHours(s.minutes)}</td>
+                      <tr key={key}>
+                        <td>{clockIn}</td>
+                        <td>{clockOut}</td>
+                        <td>{hours}</td>
                         <td>
-                          {punch && (
-                            <button
-                              className="hub-btn"
-                              onClick={() => {
-                                setCorrectingId(punch.id);
-                                // Corrections target in/out punches only: the row
-                                // is a segment's clock-in, so it is always "in"
-                                // unless a break/transfer punch shares the
-                                // timestamp (defensive "out" branch).
-                                setCorrKind(punch.kind === "out" ? "out" : "in");
-                                setCorrAt(toLocalInputValue(punch.punchedAt));
-                              }}
-                            >
-                              Request correction
-                            </button>
-                          )}
+                          <button
+                            className="hub-btn"
+                            onClick={() => {
+                              setCorrectingId(punch.id);
+                              // Corrections target in/out punches only: a
+                              // shift or repeat line's punch is its clock-in,
+                              // a stray line's punch is its clock-out.
+                              setCorrKind(punch.kind === "out" ? "out" : "in");
+                              setCorrAt(toLocalInputValue(punch.punchedAt));
+                            }}
+                          >
+                            Request correction
+                          </button>
                         </td>
                       </tr>
                     );

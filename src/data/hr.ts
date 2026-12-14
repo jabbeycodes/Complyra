@@ -15,10 +15,14 @@
  *  - A work segment is attributed to the calendar date its CLOCK-IN falls
  *    on (night-shift rule): a 22:00–06:00 shift counts toward the day it
  *    started, so daily totals never split one shift across two days.
- *  - Punch pairing is FIFO per staff member: each "out" closes the earliest
- *    still-open "in". An "in" that arrives while another is still open is
- *    kept as its own open segment AND flagged as an overlapping_punch
- *    exception — the data is anomalous, so both segments stay visible.
+ *  - Punch pairing follows the clock SESSION, the same state machine the
+ *    kiosk reads from the server (kioskStateFromPunches in hrStore.ts): an
+ *    "in" opens a session, an "out" closes the open session, and the pair is
+ *    (the "in" that opened it, that "out"). An "in" recorded while a session
+ *    is already open is a REPEAT clock-in: it opens nothing, earns no hours,
+ *    is never an open/"Missing" punch, and is flagged as an overlapping_punch
+ *    exception and returned as its own anomaly line (T278). An "out" with no
+ *    open session is a stray clock-out, likewise its own line, no hours.
  *  - summarizeTimecard treats the supplied punches as ONE work week and
  *    computes overtime as minutes beyond 40h for that week. For a pay
  *    period use summarizePayPeriod (payPeriod.ts), which groups by week.
@@ -559,13 +563,26 @@ interface PairedPunch {
 }
 
 /**
- * Core punch analysis shared by pairPunches and detectExceptions.
- * Groups by staff, sorts by time, and walks a FIFO queue of open "in"s:
- * each "out" closes the earliest still-open "in"; an "out" with nothing open
- * is orphan data and is ignored (the clock-out guard prevents new ones).
- * An "in" that arrives while the queue is non-empty is recorded as an
- * overlap AND kept as its own open segment — the anomaly stays visible in
- * both the segments list and the exception feed.
+ * Core punch analysis shared by pairPunches, detectExceptions, the pay-period
+ * summary, the payroll export and the approval snapshot.
+ *
+ * T278: pairing follows the clock SESSION, not sequence position. hr_punches
+ * carries no column linking an "out" to the "in" it closed (shift_id points at
+ * a scheduled shift, transfer_group at transfer legs), so the recorded linkage
+ * is the punch state machine itself — the one the kiosk reads from the server
+ * (kioskStateFromPunches / kioskSessionOpen in hrStore.ts): an "in" opens a
+ * session, an "out" closes WHATEVER session is open. So:
+ *  - "in" with no open session  -> opens a session (the shift's clock-in).
+ *  - "in" while a session is open -> a repeat clock-in. It opens nothing and
+ *    is returned in `overlaps` (overlapping_punch exception, its own timecard
+ *    line). It never becomes an open segment, so it can never render as a
+ *    "Missing" clock-out the kiosk would call closed.
+ *  - "out" with an open session  -> closes it: the pair is (opening "in", out).
+ *  - "out" with no open session  -> stray clock-out, returned in `strayOuts`.
+ * The old FIFO walk paired the Nth "in" with the Nth "out", so one pre-A2
+ * double clock-in shifted every later pair by one: wrong pairs, hours counted
+ * twice over the overlap, and a phantom open punch on a closed shift.
+ * Sessions never overlap, so total minutes never exceed clocked-in time.
  * Non-pairable kinds ("break_in", "break_out", "transfer") are timeline
  * events, never segment boundaries: they neither open nor close segments,
  * so a transfer logged between an "in" and an "out" never breaks pairing.
@@ -573,6 +590,7 @@ interface PairedPunch {
 function analyzePunches(punches: HrPunch[]): {
   segments: PairedPunch[];
   overlaps: HrPunch[];
+  strayOuts: HrPunch[];
 } {
   const byStaff = new Map<string, HrPunch[]>();
   for (const punch of punches) {
@@ -582,23 +600,13 @@ function analyzePunches(punches: HrPunch[]): {
   }
   const segments: PairedPunch[] = [];
   const overlaps: HrPunch[] = [];
+  const strayOuts: HrPunch[] = [];
   for (const list of byStaff.values()) {
-    const sorted = [...list].sort((a, b) =>
-      a.punchedAt < b.punchedAt ? -1 : a.punchedAt > b.punchedAt ? 1 : 0,
-    );
-    const open: HrPunch[] = [];
-    for (const punch of sorted) {
-      if (punch.kind === "in") {
-        if (open.length > 0) overlaps.push(punch);
-        open.push(punch);
-      } else if (punch.kind === "out") {
-        const match = open.shift(); // FIFO: earliest open "in" closes first
-        if (match) segments.push({ in: match, out: punch });
-        // else: orphan "out" — ignored; validateClockOut prevents new ones.
-      }
-      // break_in / break_out / transfer: timeline events, not pairable.
+    for (const step of walkSessions(list)) {
+      if (step.type === "session") segments.push({ in: step.in, out: step.out });
+      else if (step.type === "repeat_in") overlaps.push(step.punch);
+      else strayOuts.push(step.punch);
     }
-    for (const remaining of open) segments.push({ in: remaining, out: null });
   }
   segments.sort((a, b) =>
     a.in.punchedAt < b.in.punchedAt
@@ -609,7 +617,98 @@ function analyzePunches(punches: HrPunch[]): {
           ? -1
           : 1,
   );
-  return { segments, overlaps };
+  return { segments, overlaps, strayOuts };
+}
+
+type SessionStep<P extends Pick<HrPunch, "kind" | "punchedAt">> =
+  | { type: "session"; in: P; out: P | null }
+  | { type: "repeat_in"; punch: P; openSince: P }
+  | { type: "stray_out"; punch: P };
+
+/**
+ * One person's punches as clock sessions, in time order. Times compare as
+ * instants (the server writes "+00:00", the browser "Z"); equal instants keep
+ * their input order. Callers pass ONE staff member's punches.
+ */
+function walkSessions<P extends Pick<HrPunch, "kind" | "punchedAt">>(
+  punches: P[],
+): SessionStep<P>[] {
+  const sorted = punches
+    .map((punch, index) => ({ punch, index, ms: parseTime(punch.punchedAt) }))
+    .sort((a, b) => {
+      const byTime =
+        Number.isNaN(a.ms) || Number.isNaN(b.ms)
+          ? a.punch.punchedAt < b.punch.punchedAt
+            ? -1
+            : a.punch.punchedAt > b.punch.punchedAt
+              ? 1
+              : 0
+          : a.ms - b.ms;
+      return byTime || a.index - b.index;
+    })
+    .map((entry) => entry.punch);
+  const steps: SessionStep<P>[] = [];
+  let open: { type: "session"; in: P; out: P | null } | null = null;
+  for (const punch of sorted) {
+    if (punch.kind === "in") {
+      if (open) {
+        steps.push({ type: "repeat_in", punch, openSince: open.in });
+      } else {
+        open = { type: "session", in: punch, out: null };
+        steps.push(open);
+      }
+    } else if (punch.kind === "out") {
+      if (open) {
+        open.out = punch;
+        open = null;
+      } else {
+        steps.push({ type: "stray_out", punch });
+      }
+    }
+    // break_in / break_out / transfer: timeline events, not pairable.
+  }
+  return steps;
+}
+
+/**
+ * One line of a person's timecard, in time order (T278). A "shift" is a true
+ * clock session (out === null only when the session is genuinely still open);
+ * "repeat_in" is a clock-in recorded while already clocked in (no hours);
+ * "stray_out" is a clock-out with no open clock-in (no hours).
+ */
+export type TimecardLine =
+  | { type: "shift"; in: HrPunch; out: HrPunch | null; minutes: number }
+  | { type: "repeat_in"; punch: HrPunch; openSince: HrPunch }
+  | { type: "stray_out"; punch: HrPunch };
+
+export function timecardLines(punches: HrPunch[]): TimecardLine[] {
+  const byStaff = new Map<string, HrPunch[]>();
+  for (const punch of punches) {
+    const list = byStaff.get(punch.staffId);
+    if (list) list.push(punch);
+    else byStaff.set(punch.staffId, [punch]);
+  }
+  const lines: Array<{ at: number; line: TimecardLine }> = [];
+  for (const list of byStaff.values()) {
+    for (const step of walkSessions(list)) {
+      if (step.type === "session") {
+        lines.push({
+          at: parseTime(step.in.punchedAt),
+          line: {
+            type: "shift",
+            in: step.in,
+            out: step.out,
+            minutes: step.out ? minutesBetween(step.in.punchedAt, step.out.punchedAt) : 0,
+          },
+        });
+      } else {
+        lines.push({ at: parseTime(step.punch.punchedAt), line: step });
+      }
+    }
+  }
+  return lines
+    .sort((a, b) => (Number.isNaN(a.at) || Number.isNaN(b.at) ? 0 : a.at - b.at))
+    .map((entry) => entry.line);
 }
 
 /**
@@ -619,7 +718,7 @@ function analyzePunches(punches: HrPunch[]): {
  * whether the open punch is a problem.
  */
 /**
- * The punch records behind each work segment (same FIFO pairing as
+ * The punch records behind each work segment (same session pairing as
  * pairPunches, in clock-in order). D53: the payroll export reads the site
  * off the paired punches to attribute each segment's hours to a site.
  */
@@ -803,16 +902,15 @@ function openInPunch(punches: HrPunch[], nowIso?: string): HrPunch | null {
     cutoff === null
       ? punches
       : punches.filter((p) => parseTime(p.punchedAt) <= cutoff);
-  const stack: HrPunch[] = [];
-  const sorted = [...relevant].sort((a, b) =>
-    a.punchedAt < b.punchedAt ? -1 : a.punchedAt > b.punchedAt ? 1 : 0,
-  );
-  for (const punch of sorted) {
-    if (punch.kind === "in") stack.push(punch);
-    else if (punch.kind === "out" && stack.length > 0) stack.pop();
-    // break_in / break_out / transfer never open or close a session.
+  // T278: the same session walk as the timecard and the kiosk — an "out"
+  // closes the open session even after a repeat clock-in (the old LIFO stack
+  // left the first "in" open there, disagreeing with the kiosk).
+  const steps = walkSessions(relevant);
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i];
+    if (step.type === "session") return step.out === null ? step.in : null;
   }
-  return stack.length > 0 ? stack[stack.length - 1] : null;
+  return null;
 }
 
 /**

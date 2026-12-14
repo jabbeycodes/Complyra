@@ -411,3 +411,71 @@ describe("T136 — the owner's My Timecard after a change since approval", () =>
     }
   });
 });
+
+describe("T278 — My Timecard pairs punches by clock session", () => {
+  const agency = "agency-t278-owner";
+  before(() => {
+    installDom();
+    Object.defineProperty(globalThis, "localStorage", {
+      value: new SharedBucketStorage(agency, [REVIEWER, PERSON_A, PERSON_B]),
+      configurable: true,
+      writable: true,
+    });
+  });
+  after(() => {
+    delete (globalThis as Record<string, unknown>).localStorage;
+    removeDom();
+  });
+
+  const ownerView = async (userId: string, fullName: string) => {
+    const owner = createHrStore({ agencyId: agency, userId, roleKey: "dsp" });
+    const ownerSession = {
+      ...session,
+      userId,
+      fullName,
+      role: "dsp",
+      roleKey: "dsp",
+      agencyId: agency,
+      permissions: { "hub.access": true },
+    } as unknown as SessionUser;
+    return mount(
+      <EmployeeHubShell session={ownerSession} store={owner} staffList={staffList} sites={[]} initialTab="timecard" />,
+    );
+  };
+
+  it("repeat clock-ins are their own no-hours lines; a closed shift never shows Missing; totals are the true pairs", async () => {
+    const reviewer = () => createHrStore({ agencyId: agency, userId: REVIEWER, roleKey: "hr" });
+    const today = todayIso();
+    await reviewer().createPayPeriod(today, today);
+    // Three clock-ins minutes apart (pre-A2 shape), one clock-out, then a shift.
+    for (const [kind, ago] of [["in", 130], ["in", 128], ["in", 121], ["out", 104], ["in", 60], ["out", 10]] as const) {
+      await reviewer().addPunchForStaff({ staffId: PERSON_A, kind, punchedAt: minutesAgo(ago), reason: "Entry" });
+    }
+    // Person Bravo is genuinely still clocked in.
+    await reviewer().addPunchForStaff({ staffId: PERSON_B, kind: "in", punchedAt: minutesAgo(30), reason: "Entry" });
+
+    const view = await ownerView(PERSON_A, "Person Alpha");
+    try {
+      const card = view.container.querySelector('[aria-label="My timecard"]') as HTMLElement;
+      const rows = [...card.querySelectorAll("tbody tr")].map((r) => r.textContent ?? "");
+      assert.equal(rows.length, 4, `rows: ${JSON.stringify(rows)}`);
+      assert.ok(!rows.some((r) => r.includes("Missing")), `no Missing on a closed day: ${JSON.stringify(rows)}`);
+      assert.equal(rows.filter((r) => r.includes("Extra clock-in — already clocked in since")).length, 2);
+      assert.ok(rows.filter((r) => r.includes("Extra clock-in")).every((r) => r.includes("No hours counted.")));
+      // 26 min + 50 min = 76 min.
+      assert.ok((card.textContent ?? "").includes("1.27h total"), `total: ${(card.textContent ?? "").slice(0, 300)}`);
+    } finally {
+      await view.unmount();
+    }
+
+    const open = await ownerView(PERSON_B, "Person Bravo");
+    try {
+      const card = open.container.querySelector('[aria-label="My timecard"]') as HTMLElement;
+      const rows = [...card.querySelectorAll("tbody tr")].map((r) => r.textContent ?? "");
+      assert.equal(rows.length, 1);
+      assert.ok(rows[0].includes("Missing"), "a genuinely open clock-in still shows Missing");
+    } finally {
+      await open.unmount();
+    }
+  });
+});
