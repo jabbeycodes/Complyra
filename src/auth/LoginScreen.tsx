@@ -11,6 +11,7 @@ import loginPanelTall from "../assets/login-panel-tall.webp";
 import loginPanelWide from "../assets/login-panel-wide.webp";
 import { handleExternalLinkClick } from "../mobile/externalLink";
 import { loginFooterLinks } from "./loginLinks";
+import LoginSetupEntry from "./LoginSetupEntry";
 
 export default function LoginScreen({
   prefill,
@@ -142,6 +143,7 @@ export default function LoginScreen({
             setError("");
             setRequested(false);
           }}>{recovering ? "Back to sign in" : "Forgot password?"}</button>
+          {!recovering && <LoginSetupEntry />}
           {!recovering && (
             <div className="login-secondary">
               <nav className="login-legal" aria-label="Legal">

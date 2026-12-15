@@ -5457,6 +5457,21 @@ th {
   text-decoration-thickness: 2px;
 }
 
+/* New-agency entry under the sign-in form (T313): a short prompt over the
+ * outlined pill link to #/setup. Existing tokens only. */
+.login-split .login-setup {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0 0;
+  font-size: 16px;
+  line-height: 1.45;
+  text-align: center;
+  color: var(--color-ink-2);
+}
+.login-split .login-setup .login-outline {
+  text-decoration: none;
+}
+
 /* Secondary actions, below a hairline and visibly subordinate. */
 .login-split .login-secondary {
   display: grid;

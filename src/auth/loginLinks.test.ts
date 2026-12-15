@@ -1,6 +1,6 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { BOOK_A_DEMO_URL, loginFooterLinks } from "./loginLinks";
+import { BOOK_A_DEMO_URL, LOGIN_SETUP_ENTRY, loginFooterLinks } from "./loginLinks";
 import { SETUP_HASH, authModeFromHash } from "./authEntryRoute";
 
 const g = globalThis as { Capacitor?: unknown; window?: unknown };
@@ -43,4 +43,11 @@ test("the agency setup form has its own address; everything else is sign-in", ()
   assert.equal(authModeFromHash(""), "signin");
   assert.equal(authModeFromHash("#/overview"), "signin");
   assert.equal(authModeFromHash("#/setup-extra"), "signin");
+});
+
+test("T313: the sign-in screen's setup entry is plainly worded and opens the setup form", () => {
+  assert.equal(LOGIN_SETUP_ENTRY.prompt, "New to ComplyRer?");
+  assert.equal(LOGIN_SETUP_ENTRY.label, "Set up your agency");
+  assert.equal(LOGIN_SETUP_ENTRY.href, SETUP_HASH);
+  assert.equal(authModeFromHash(LOGIN_SETUP_ENTRY.href), "setup");
 });
