@@ -1,4 +1,5 @@
 import { publicAppOrigin } from "../mobile/native";
+import { SETUP_HASH } from "./authEntryRoute";
 
 /** The marketing site's contact form (also the App Store Support URL). */
 export const BOOK_A_DEMO_URL = "https://complyrer.com/#contact";
@@ -20,3 +21,14 @@ export function loginFooterLinks(): LoginFooterLink[] {
     { label: "Book a demo", href: BOOK_A_DEMO_URL },
   ];
 }
+
+/**
+ * The sign-in screen's way into agency setup (T313). A same-page hash link:
+ * AuthEntry already listens for #/setup and swaps to the setup form, so it
+ * works on the website and inside the phone app without leaving the bundle.
+ */
+export const LOGIN_SETUP_ENTRY = {
+  prompt: "New to ComplyRer?",
+  label: "Set up your agency",
+  href: SETUP_HASH,
+} as const;

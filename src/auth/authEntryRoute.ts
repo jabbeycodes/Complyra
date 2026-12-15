@@ -1,7 +1,7 @@
 /**
  * The signed-out entry screens. Sign-in is the default; the agency setup
- * form has its own public address so the marketing site can link to it
- * (it is no longer offered from the sign-in screen).
+ * form has its own public address, linked from the sign-in screen
+ * ("New to ComplyRer? Set up your agency") and from the marketing site.
  */
 export const SETUP_HASH = "#/setup";
 
