@@ -1,5 +1,5 @@
 import { medicationOrderReminders } from "../../../src/data/medicationOrderReminders.ts";
-import { latestCertificateReminders } from "../../../src/data/certificateReminders.ts";
+import { latestCertificateReminders, type CertificateReminderFact } from "../../../src/data/certificateReminders.ts";
 import { buildNotificationRow } from "../../../src/features/notifications/notify.ts";
 /**
  * The sweep itself, kept free of Deno and jsr imports so the unit suite can
@@ -68,7 +68,10 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string, now =
   const activeMemberIds = new Set(memberships
     .filter((member: { expiresOn: string | null }) => !member.expiresOn || member.expiresOn >= clock.today)
     .map((member: { userId: string }) => member.userId));
-  const certificateNotices = latestCertificateReminders(
+  // Certificate reminders run alongside the rest of the sweep. The outcome is
+  // captured here so a failure is reported at the end, never left unhandled.
+  const certificateDelivery = deliverCertificateReminders(
+    admin,
     agencyId,
     (certificateRows ?? []).flatMap((row: Record<string, unknown>) =>
       activeMemberIds.has(String(row.user_id)) ? [{
@@ -78,7 +81,7 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string, now =
     ),
     rules.certificationReminderDays,
     clock.today,
-  );
+  ).then((count) => ({ count, error: null as unknown }), (error: unknown) => ({ count: 0, error }));
   const peopleById = new Map((peopleRows ?? []).map((row: Record<string, unknown>) => [
     String(row.id), { name: String(row.full_name), siteId: row.site_id ? String(row.site_id) : null },
   ] as const));
@@ -89,17 +92,17 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string, now =
       endReviewDate: row.end_review_date ? String(row.end_review_date) : null,
     }, person, memberships, clock.today, rules.orderReminderDays) : [];
   });
-  const expiryNotices = [...certificateNotices, ...orderNotices];
-  const expiryDelivery = expiryNotices.length
-    ? admin.from("notifications").upsert(expiryNotices.map(buildNotificationRow), {
+  const orderDelivery = orderNotices.length
+    ? admin.from("notifications").upsert(orderNotices.map(buildNotificationRow), {
         onConflict: "agency_id,dedupe_key", ignoreDuplicates: true, count: "exact",
       })
     : Promise.resolve({ count: 0, error: null });
-  if (siteError || !siteRows?.length) {
-    const delivery = await expiryDelivery;
-    if (delivery.error) throw new Error("Could not queue expiry reminders.");
-    return Number(delivery.count ?? 0);
-  }
+  const expiryDelivery = async () => {
+    const [orders, certificates] = await Promise.all([orderDelivery, certificateDelivery]);
+    if (orders.error || certificates.error) throw new Error("Could not queue expiry reminders.");
+    return Number(orders.count ?? 0) + certificates.count;
+  };
+  if (siteError || !siteRows?.length) return expiryDelivery();
   const siteIds = siteRows.map((row: { id: unknown }) => String(row.id));
   const people = (peopleRows ?? [])
     .filter((row: Record<string, unknown>) => row.site_id)
@@ -315,9 +318,48 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string, now =
       p_live_ids: liveIds,
     });
   }
-  const delivery = await expiryDelivery;
-  if (delivery.error) throw new Error("Could not queue expiry reminders.");
-  return queued + Number(delivery.count ?? 0);
+  return queued + await expiryDelivery();
+}
+
+/**
+ * Certificate reminders for one agency: the holder plus the HR and
+ * Administrator seats, at each configured lead time and once expired.
+ * queue_certificate_reminders re-checks every notice against the agency's own
+ * certificates before it stores anything, and skips any it has already sent.
+ * Returns how many notices were new.
+ */
+export async function deliverCertificateReminders(
+  admin: SupabaseClient,
+  agencyId: string,
+  certificates: CertificateReminderFact[],
+  thresholds: number[],
+  today: string,
+): Promise<number> {
+  const due = latestCertificateReminders(agencyId, certificates, thresholds, today);
+  if (!due.length) return 0;
+  // The HR and Administrator notices name the person, so read their names.
+  const dueIds = new Set(due.map((notice) => notice.entityId));
+  const holderIds = [...new Set(certificates
+    .filter((cert) => dueIds.has(cert.certificateId))
+    .map((cert) => cert.userId))];
+  const { data: profileRows, error: profileError } = await admin
+    .from("profiles").select("id, full_name").in("id", holderIds);
+  // A notice is sent once, so never send one without the name: retry next run.
+  if (profileError) throw new Error("Could not read certificate holders.");
+  const names = new Map((profileRows ?? []).map((row: Record<string, unknown>) =>
+    [String(row.id), String(row.full_name ?? "")] as const));
+  const notices = latestCertificateReminders(
+    agencyId,
+    certificates.map((cert) => ({ ...cert, holderName: names.get(cert.userId) ?? "" })),
+    thresholds,
+    today,
+  );
+  const { data, error } = await admin.rpc("queue_certificate_reminders", {
+    p_agency_id: agencyId,
+    p_notices: notices.map(buildNotificationRow),
+  });
+  if (error) throw new Error("Could not queue certificate reminders.");
+  return Number(data ?? 0);
 }
 
 

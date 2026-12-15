@@ -52,14 +52,23 @@ function stubClient(rows: Record<string, unknown[]>) {
     };
     return q;
   };
+  const certificateBatches: Array<{ agencyId: string; rows: Array<Record<string, unknown>> }> = [];
   const client: SweepClient = {
     from: query,
     rpc: (name: string, args?: Record<string, unknown>) => {
       if (name !== "effective_rules") writes.push(`${name}:${String(args?.p_agency_id)}`);
+      if (name === "queue_certificate_reminders") {
+        // Stands in for the database function: (agency_id, dedupe_key) unique.
+        const rows = args?.p_notices as Array<Record<string, unknown>>;
+        certificateBatches.push({ agencyId: String(args?.p_agency_id), rows });
+        const prior = notices.size;
+        for (const row of rows) notices.add(String(row.dedupe_key));
+        return respond({ data: notices.size - prior, error: null });
+      }
       return respond({ data: name === "effective_rules" ? [] : 0, error: null });
     },
   };
-  return { client, writes, notices, peak: () => peak };
+  return { client, writes, notices, certificateBatches, peak: () => peak };
 }
 
 const AGENCIES = ["a1", "a2", "a3", "a4"];
@@ -120,6 +129,71 @@ test("an expiry sweep delivers one notice per recipient and band across reruns",
   );
   assert.deepEqual(
     [...stub.notices].filter((key) => key.startsWith("certificate.expiring:")),
-    [30, 7].map((band) => `certificate.expiring:cert:2026-12-31:${band}`),
+    [30, 7].flatMap((band) => [
+      `certificate.expiring:cert:2026-12-31:${band}`,
+      `certificate.expiring:hr:cert:2026-12-31:${band}`,
+      `certificate.expiring:administrator:cert:2026-12-31:${band}`,
+    ]),
   );
+});
+
+const CERT_ROWS: Record<string, unknown[]> = {
+  ...ROWS,
+  memberships: [
+    ...ROWS.memberships,
+    { user_id: "a1-dsp", role_key: "dsp", site_id: "a1-site", agency_id: "a1" },
+    { user_id: "a2-dsp", role_key: "dsp", site_id: "a2-site", agency_id: "a2" },
+    { user_id: "a1-left", role_key: "dsp", site_id: "a1-site", agency_id: "a1", expires_on: "2020-01-01" },
+  ],
+  profiles: [
+    { id: "a1-dsp", full_name: "Pat Example" },
+    { id: "a2-dsp", full_name: "Sam Sample" },
+  ],
+  staff_certificates: [
+    { id: "a1-cpr", agency_id: "a1", user_id: "a1-dsp", cert_name: "CPR", expires_on: "2026-12-31" },
+    { id: "a1-old", agency_id: "a1", user_id: "a1-left", cert_name: "CPR", expires_on: "2026-12-31" },
+    { id: "a2-cpr", agency_id: "a2", user_id: "a2-dsp", cert_name: "CPR", expires_on: "2026-12-20" },
+  ],
+};
+
+test("a certificate 19 days from expiry reaches the holder, HR and the Administrator", async () => {
+  const stub = stubClient(CERT_ROWS);
+  const queued = await sweepAgency(stub.client, "a1", new Date("2026-12-12T18:00:00Z"));
+  assert.equal(queued, 3);
+  const rows = stub.certificateBatches.flatMap((batch) => batch.rows);
+  assert.deepEqual(rows.map((row) => [row.user_id, row.role_key ?? null]), [
+    ["a1-dsp", null], [null, "hr"], [null, "administrator"],
+  ]);
+  assert.match(String(rows[1].body), /^Pat Example's CPR expires on December 31, 2026\./);
+});
+
+test("a certificate sweep never crosses agencies", async () => {
+  const stub = stubClient(CERT_ROWS);
+  await sweepAgencies(stub.client, ["a1", "a2"]);
+  for (const batch of stub.certificateBatches) {
+    for (const row of batch.rows) {
+      assert.equal(row.agency_id, batch.agencyId, "every notice is sent under its own agency");
+      assert.ok(String(row.entity_id).startsWith(`${batch.agencyId}-`), "and is about that agency's certificate");
+    }
+  }
+  assert.deepEqual(stub.certificateBatches.map((batch) => batch.agencyId).sort(), ["a1", "a2"]);
+  const a2 = stub.certificateBatches.find((batch) => batch.agencyId === "a2")!;
+  assert.ok(a2.rows.every((row) => !String(row.body).includes("Pat Example")));
+});
+
+test("certificates of people who have left the agency send nothing", async () => {
+  const stub = stubClient(CERT_ROWS);
+  await sweepAgency(stub.client, "a1", new Date("2026-12-12T18:00:00Z"));
+  assert.ok([...stub.notices].every((key) => !key.includes("a1-old")));
+});
+
+test("a failed certificate delivery is reported, not swallowed", async () => {
+  const stub = stubClient(CERT_ROWS);
+  const rpc = stub.client.rpc;
+  stub.client.rpc = (name, args) =>
+    name === "queue_certificate_reminders"
+      ? Promise.resolve({ data: null, error: { message: "boom" } })
+      : rpc(name, args);
+  await assert.rejects(sweepAgency(stub.client, "a1", new Date("2026-12-12T18:00:00Z")));
+  assert.equal(await sweepAgencies(stub.client, ["a1"]), null);
 });
