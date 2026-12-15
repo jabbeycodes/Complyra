@@ -20662,7 +20662,9 @@ export class LocalApi implements ComplyraApi {
         .map((cert) => ({ ...cert, certificateId: cert.id })),
       this.rulesForAgency(session.agencyId).certificationReminderDays,
       today,
-    );
+    ).filter((reminder) => reminder.userId === session.userId);
+    // This local sweep reads only the signed-in person's own certificates, so
+    // it keeps only their notice; HR and Administrator copies are hosted-sweep work.
     for (const reminder of reminders) {
       this.pushRecognitionNotification({
         ...reminder,
