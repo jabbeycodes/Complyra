@@ -2,14 +2,17 @@
  * T269 — catalog course completions on a staff member's training profile:
  * the hours each standing completion credits (and who led it), voided ones
  * kept with their reason, and the way to void a completion recorded in
- * error (the person who recorded it, or a catalog manager — enforced again
- * by public.void_training_course_completion, which Activity-logs it).
+ * error. T280 / D56: only an HR or administrator seat sees Void, and never on
+ * their own completion — enforced again by
+ * public.void_training_course_completion and the completions guard trigger
+ * (20261216130000), which Activity-logs it. A DSP viewing their own profile
+ * sees no Void control at all.
  */
 import { useState } from "react";
 import "./courseCatalog.css";
 import { formatDate } from "../../components";
 import { useData } from "../../data/DataProvider";
-import { canManageTrainingCourses } from "../../data/permissions";
+import { canVoidTrainingCourseCompletion } from "../../data/permissions";
 import type { StaffTrainingProfile } from "../../data/types";
 import { COURSE_DELIVERY_LABEL, formatCreditHours } from "./courseCatalog";
 
@@ -28,7 +31,6 @@ export default function ProfileCourseCompletions({
     .slice()
     .sort((a, b) => b.completedOn.localeCompare(a.completedOn));
   if (!session || rows.length === 0) return null;
-  const canManage = canManageTrainingCourses(session);
   const course = profile.courseHours ?? { hoursTotal: 0, hoursWithHm: 0 };
   return (
     <section className="course-catalog catalog-history" aria-label="Course completions">
@@ -47,7 +49,7 @@ export default function ProfileCourseCompletions({
             {row.voidedAt ? (
               <span className="muted"> · voided: {row.voidReason} (not counted)</span>
             ) : (
-              (row.recordedByUserId === session.userId || canManage) &&
+              canVoidTrainingCourseCompletion(session, row) &&
               (voiding?.id === row.id ? (
                 <form
                   className="catalog-form"

@@ -141,6 +141,8 @@ import {
   canViewTrainingRoster,
   canWaiveTrainingHours,
   canManageTrainingCourses,
+  canVoidTrainingCourseCompletion,
+  COURSE_COMPLETION_VOID_ROLE_KEYS,
   canAssignTrainingCourses,
   canRecordCourseAttendance,
   canRecordPersonalSpending,
@@ -12378,8 +12380,12 @@ export class LocalApi implements ComplyraApi {
       (item) => item.id === completionId && item.agencyId === session.agencyId,
     );
     if (!row) throw new Error("Course completion not found.");
-    if (row.recordedByUserId !== session.userId && !canManageTrainingCourses(session)) {
-      throw new Error("Only the person who recorded this completion or a catalog manager can void it.");
+    // T280 / D56: HR/Admin seats only, never their own (parity with the RPC).
+    if (!COURSE_COMPLETION_VOID_ROLE_KEYS.includes(session.roleKey)) {
+      throw new Error("Only HR or an administrator can void a course completion.");
+    }
+    if (!canVoidTrainingCourseCompletion(session, row)) {
+      throw new Error("Nobody can void their own course completion — another HR or administrator seat must.");
     }
     if (row.voidedAt) throw new Error("This course completion is already voided.");
     const trimmed = (reason ?? "").trim().slice(0, 500);

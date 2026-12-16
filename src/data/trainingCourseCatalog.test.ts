@@ -35,7 +35,10 @@ import type { SaveTrainingCourseInput, TrainingCourse } from "./types";
 import { centralTodayIso } from "./menuRecords";
 import { MED_ADMIN_CLEARANCE_MESSAGE } from "./medClearance";
 import { summarizeSheets } from "../features/training/inHomeSheet";
+import { courseRowsFor } from "../features/training/courseCatalog";
 import { defaultPermissions } from "./permissions";
+
+const HR_USERNAME = "tanya.brooks";
 
 function login(username: string) {
   return { agencyCode: DEMO_AGENCY_CODE, username, password: DEMO_PASSWORD };
@@ -320,7 +323,7 @@ test("T269: completions accrue hours into the profile total; HM-led hours land i
   assert.ok(completed.some((e) => /8\.00 with the House Manager/.test(e.detail)));
 });
 
-test("T269: voiding a completion (reason required) drops its hours; it can then be recorded again", async () => {
+test("T269 + D56: HR voids a completion (reason required); its hours drop; it can then be recorded again", async () => {
   const { store, api, dsp } = await zeroHourDsp();
   const course = await publishedCourse(api, SELF_PACED);
   await api.signIn(login(DEMO_DSP_USERNAME));
@@ -330,20 +333,16 @@ test("T269: voiding a completion (reason required) drops its hours; it can then 
     completedOn: centralTodayIso(),
     attestation: "Done",
   });
-  await assert.rejects(() => api.voidTrainingCourseCompletion(row.id, "  "), /Write why/);
 
-  await api.signIn(login(DEMO_HM_USERNAME));
-  await assert.rejects(
-    () => api.voidTrainingCourseCompletion(row.id, "Not theirs"),
-    /Only the person who recorded this completion or a catalog manager/,
-  );
+  await api.signIn(login(HR_USERNAME));
+  await assert.rejects(() => api.voidTrainingCourseCompletion(row.id, "  "), /Write why/);
+  await api.voidTrainingCourseCompletion(row.id, "Completed the wrong module");
+  await assert.rejects(() => api.voidTrainingCourseCompletion(row.id, "again"), /already voided/);
 
   await api.signIn(login(DEMO_DSP_USERNAME));
-  await api.voidTrainingCourseCompletion(row.id, "Completed the wrong module");
   let profile = await api.getStaffTrainingProfile(dsp.userId);
   assert.equal(profile.hoursTotal, 0, "voided hours no longer count");
   assert.equal(profile.courseCompletions?.length, 1, "the voided record is kept");
-  await assert.rejects(() => api.voidTrainingCourseCompletion(row.id, "again"), /already voided/);
 
   await api.recordTrainingCourseCompletion({
     courseId: course.id,
@@ -354,6 +353,79 @@ test("T269: voiding a completion (reason required) drops its hours; it can then 
   profile = await api.getStaffTrainingProfile(dsp.userId);
   assert.equal(profile.hoursTotal, 12);
   assert.ok(store.db.audit.some((e) => e.action === "training.course_completion_voided" && e.targetId === row.id));
+});
+
+test("T280 / D56: voiding is HR/Admin-only and never your own — DSP, HM (even with the catalog grant) and self-void refused", async () => {
+  const { api, dsp } = await zeroHourDsp();
+  const course = await publishedCourse(api, SELF_PACED);
+  // The seat is pinned, not the grant: give the House Manager role the catalog grant.
+  const admin = await api.signIn(login(DEMO_ADMIN_USERNAME));
+  await api.updateAgencyRole("house_manager", {
+    ...defaultPermissions("house_manager"),
+    "training.manage_courses": true,
+  });
+  await api.assignTrainingCourse({ courseId: course.id, userId: dsp.userId });
+  const adminRow = await api.recordTrainingCourseCompletion({
+    courseId: course.id,
+    userId: admin.userId,
+    completedOn: centralTodayIso(),
+    attestation: "Done",
+  });
+  const hr = await api.signIn(login(HR_USERNAME));
+  const hrRow = await api.recordTrainingCourseCompletion({
+    courseId: course.id,
+    userId: hr.userId,
+    completedOn: centralTodayIso(),
+    attestation: "Done",
+  });
+  await api.signIn(login(DEMO_DSP_USERNAME));
+  const dspRow = await api.recordTrainingCourseCompletion({
+    courseId: course.id,
+    userId: dsp.userId,
+    completedOn: centralTodayIso(),
+    attestation: "Done",
+  });
+
+  // 1. A DSP cannot void — not even the completion they recorded and attested.
+  await assert.rejects(
+    () => api.voidTrainingCourseCompletion(dspRow.id, "Completed the wrong module"),
+    /Only HR or an administrator can void a course completion/,
+  );
+  // A House Manager holding training.manage_courses cannot either.
+  await api.signIn(login(DEMO_HM_USERNAME));
+  await assert.rejects(
+    () => api.voidTrainingCourseCompletion(dspRow.id, "Wrong staff member"),
+    /Only HR or an administrator can void a course completion/,
+  );
+
+  // 4. Nobody voids their own — HR and the administrator included.
+  await api.signIn(login(HR_USERNAME));
+  await assert.rejects(
+    () => api.voidTrainingCourseCompletion(hrRow.id, "Mine"),
+    /Nobody can void their own course completion/,
+  );
+  await api.signIn(login(DEMO_ADMIN_USERNAME));
+  await assert.rejects(
+    () => api.voidTrainingCourseCompletion(adminRow.id, "Mine"),
+    /Nobody can void their own course completion/,
+  );
+
+  // 2 + 3. HR voids the DSP's with a reason: kept, attributed, hours back, assignment open.
+  await api.signIn(login(HR_USERNAME));
+  await assert.rejects(() => api.voidTrainingCourseCompletion(dspRow.id, ""), /Write why/);
+  await api.voidTrainingCourseCompletion(dspRow.id, "Completed the wrong module");
+  await api.signIn(login(DEMO_DSP_USERNAME));
+  const profile = await api.getStaffTrainingProfile(dsp.userId);
+  assert.equal(profile.hoursTotal, 0, "earned hours roll back");
+  const kept = profile.courseCompletions?.find((c) => c.id === dspRow.id);
+  assert.ok(kept, "the voided record stays visible");
+  assert.equal(kept.voidedByUserId, hr.userId, "voided-by is recorded");
+  assert.ok(kept.voidedAt, "voided-on is recorded");
+  assert.equal(kept.voidReason, "Completed the wrong module");
+  const catalog = await api.getTrainingCatalog();
+  const rows = courseRowsFor({ ...catalog, userId: dsp.userId }, centralTodayIso());
+  const state = rows.find((r) => r.course.id === course.id)?.state;
+  assert.equal(state, "assigned", "the assignment reopens");
 });
 
 test("T269: archived courses take no new completions or assignments but keep their history and hours", async () => {

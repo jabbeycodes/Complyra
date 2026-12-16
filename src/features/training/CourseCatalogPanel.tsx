@@ -14,6 +14,11 @@
  *                                (HM-led: House Managers only)
  * Every write is Activity-logged by the data layer, which enforces each
  * rule again; this surface only offers what the caller may do.
+ *
+ * T280 / D56: "My course completions" lists only the viewer's OWN records,
+ * and nobody voids their own completion — so this list carries no Void
+ * control for any seat. HR/Admin void other staff members' completions from
+ * the staff training profile (ProfileCourseCompletions).
  */
 import { useEffect, useMemo, useState } from "react";
 import "./courseCatalog.css";
@@ -49,8 +54,7 @@ type Form =
   | { kind: "complete"; courseId: string; completedOn: string; confirmed: boolean }
   | { kind: "attendance"; courseId: string; userId: string; completedOn: string }
   | { kind: "assign"; courseId: string; userId: string; dueOn: string }
-  | { kind: "archive"; courseId: string }
-  | { kind: "void"; completionId: string; reason: string };
+  | { kind: "archive"; courseId: string };
 
 const BLANK_COURSE: SaveTrainingCourseInput = {
   title: "",
@@ -665,54 +669,7 @@ export default function CourseCatalogPanel({
                 {formatCreditHours(row.hoursCredited)} hours
                 {row.hoursWithHm > 0 && ` (${formatCreditHours(row.hoursWithHm)} with the House Manager)`}
                 {row.trainerName ? ` · led by ${row.trainerName}` : " · self-paced"}
-                {row.voidedAt ? (
-                  <span className="muted"> · voided: {row.voidReason} (not counted)</span>
-                ) : (
-                  (row.recordedByUserId === session.userId || canManage) &&
-                  (form?.kind === "void" && form.completionId === row.id ? (
-                    <form
-                      className="catalog-form"
-                      aria-label={`Void the completion of ${row.courseTitle}`}
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        run(
-                          () => api.voidTrainingCourseCompletion(row.id, form.reason),
-                          "Completion voided — its hours no longer count.",
-                        );
-                      }}
-                    >
-                      <label>
-                        Why is this completion being voided?
-                        <input
-                          value={form.reason}
-                          required
-                          onChange={(e) => setForm({ ...form, reason: e.target.value })}
-                          placeholder="e.g. Recorded on the wrong course"
-                        />
-                      </label>
-                      <div className="catalog-actions">
-                        <button className="button primary" type="submit" disabled={busy || !form.reason.trim()}>
-                          Void completion
-                        </button>
-                        <button className="button" type="button" onClick={() => setForm(null)}>
-                          Keep it
-                        </button>
-                      </div>
-                    </form>
-                  ) : (
-                    <>
-                      {" "}
-                      <button
-                        type="button"
-                        className="button catalog-inline"
-                        disabled={busy}
-                        onClick={() => setForm({ kind: "void", completionId: row.id, reason: "" })}
-                      >
-                        Void
-                      </button>
-                    </>
-                  ))
-                )}
+                {row.voidedAt && <span className="muted"> · voided: {row.voidReason} (not counted)</span>}
               </li>
             ))}
           </ul>

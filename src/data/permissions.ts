@@ -845,6 +845,22 @@ export function canManageTrainingCourses(session: {
 }) {
   return hasPermission(session, "training.manage_courses");
 }
+/**
+ * T280 / D56 (founder ruling 2026-12-15): an attested course completion is
+ * a compliance record. Only an HR or administrator SEAT may void one (the
+ * seat is pinned — no grant opens it), and nobody voids their own
+ * completion, HR and administrators included. Mirrors
+ * public.void_training_course_completion + the completions guard trigger
+ * (20261216130000), which are the enforcement of record.
+ */
+export const COURSE_COMPLETION_VOID_ROLE_KEYS: readonly string[] = ["administrator", "hr"];
+export function canVoidTrainingCourseCompletion(
+  session: { userId: string; roleKey?: string },
+  completion: { userId: string },
+) {
+  if (completion.userId === session.userId) return false;
+  return COURSE_COMPLETION_VOID_ROLE_KEYS.includes(session.roleKey ?? "");
+}
 export function canAssignTrainingCourses(session: {
   permissions?: Partial<PermissionMap>;
   role?: string;
