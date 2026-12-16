@@ -139,6 +139,7 @@ import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
 import PipelineGrantsControl from "./features/roles/PipelineGrantsControl";
+import { PROTECTED_VALUE_GRANT_KEYS } from "./data/ispConfiguration";
 import {
   canReviewDocuments,
 } from "./features/documents/documents";
@@ -2332,6 +2333,24 @@ function WorkspaceApp() {
                                 name={member.name}
                                 roleKey={member.roleKey}
                                 onChanged={notify}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Protected cover sheet values</h3>
+                              <p className="cell-sub">
+                                Full SSN, date of birth and driver’s license number. HR holds this by default; grant it to
+                                anyone else here. Every grant, revoke and reveal is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-protected`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={PROTECTED_VALUE_GRANT_KEYS}
+                                showHistory={false}
                               />
                             </section>
                           )}

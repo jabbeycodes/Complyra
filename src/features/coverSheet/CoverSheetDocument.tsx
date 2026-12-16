@@ -1,11 +1,12 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
-  CheckCircle2, CircleDashed, CircleDot, FileSignature, Lock, LockOpen, ShieldCheck, UserRound,
+  CheckCircle2, CircleDashed, CircleDot, Eye, EyeOff, FileSignature, Lock, LockOpen, ShieldCheck, UserRound,
   UsersRound, type LucideIcon,
 } from "lucide-react";
 import {
   COVER_SHEET_STATES, COVER_SHEET_STATE_LABELS, EMPLOYMENT_TYPES, coverSheetStateIndex, employmentTypeLabel,
-  money, shortDate, type CoverSheetDocument as Doc, type CoverSheetManagerOption, type CoverSheetState,
+  formatRevealedValue, money, shortDate, type CoverSheetDocument as Doc, type CoverSheetManagerOption,
+  type CoverSheetRevealField, type CoverSheetState,
 } from "./coverSheet";
 
 export type CoverSheetAudience = "hr" | "manager" | "candidate";
@@ -77,6 +78,102 @@ function Field({
   );
 }
 
+/** A revealed value goes back to masked on its own after this long. */
+export const REVEAL_HIDE_AFTER_MS = 60_000;
+
+const REVEAL_NAMES: Record<CoverSheetRevealField, string> = {
+  ssn: "Social Security number",
+  dob: "date of birth",
+  dl_number: "driver’s license number",
+};
+
+/**
+ * T425 / D58 — a protected value, masked, with the eye control when the
+ * viewer may reveal. Presentational: `revealed` is the full value or null.
+ * The full value is rendered ONLY on screen (`cover-reveal-screen`); the
+ * masked value is what prints (`cover-reveal-print`) — the print stylesheet
+ * swaps them, so even a browser print of a revealed screen stays masked.
+ */
+export function ProtectedValueView({
+  field, masked, revealed, prefix, canReveal, pending = false, error = "", onToggle = () => undefined,
+}: {
+  field: CoverSheetRevealField;
+  masked: string | null | undefined;
+  revealed: string | null;
+  prefix?: string | null;
+  canReveal: boolean;
+  pending?: boolean;
+  error?: string;
+  onToggle?: () => void;
+}) {
+  const maskedText = [prefix, masked].filter(Boolean).join(" ");
+  if (!masked) return <span className="cover-empty">Not entered</span>;
+  if (!canReveal) return <>{maskedText}</>;
+  const shown = revealed !== null;
+  const name = REVEAL_NAMES[field];
+  return (
+    <span className="cover-reveal">
+      {shown ? (
+        <>
+          <span className="cover-reveal-screen" aria-live="polite">
+            {[prefix, formatRevealedValue(field, revealed)].filter(Boolean).join(" ")}
+          </span>
+          <span className="cover-reveal-print" aria-hidden="true">{maskedText}</span>
+        </>
+      ) : (
+        <span>{maskedText}</span>
+      )}
+      <button type="button" className="cover-reveal-toggle" aria-pressed={shown} disabled={pending}
+        aria-label={shown ? `Hide the full ${name}` : `Show the full ${name} (logged)`}
+        title={shown ? `Hide the full ${name}` : `Show the full ${name}. Every reveal is logged.`}
+        onClick={onToggle}>
+        {shown ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+      </button>
+      {error && <span className="cover-reveal-error" role="alert">{error}</span>}
+    </span>
+  );
+}
+
+/** The stateful eye control: asks the data layer for ONE value, holds it only in memory, re-masks. */
+function ProtectedValue({ field, masked, prefix, onReveal }: {
+  field: CoverSheetRevealField;
+  masked: string | null | undefined;
+  prefix?: string | null;
+  onReveal?: (field: CoverSheetRevealField) => Promise<string | null>;
+}) {
+  const [revealed, setRevealed] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (revealed === null) return;
+    const timer = setTimeout(() => setRevealed(null), REVEAL_HIDE_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [revealed]);
+  async function toggle() {
+    if (revealed !== null) {
+      setRevealed(null);
+      return;
+    }
+    if (!onReveal) return;
+    setPending(true);
+    setError("");
+    try {
+      const value = await onReveal(field);
+      setRevealed(value);
+      if (value === null) setError("Nothing on file to reveal.");
+    } catch (failure) {
+      // The data layer's own message (permission / availability); never a value.
+      setError(failure instanceof Error ? failure.message : "Could not reveal this value.");
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <ProtectedValueView field={field} masked={masked} prefix={prefix} revealed={revealed}
+      canReveal={Boolean(onReveal)} pending={pending} error={error} onToggle={() => void toggle()} />
+  );
+}
+
 export interface CoverSheetDocumentProps {
   doc: Doc;
   audience: CoverSheetAudience;
@@ -92,6 +189,14 @@ export interface CoverSheetDocumentProps {
   section3Slot?: ReactNode;
   /** Rendered under each section heading for HR (reopen controls). */
   sectionActions?: (section: 1 | 2 | 3) => ReactNode;
+  /**
+   * T425 / D58: passed ONLY for a viewer holding hr.reveal_cover_sheet_values.
+   * Renders the eye control on each masked protected value; the callback asks
+   * the data layer (public.cover_sheet_reveal) for one value. Revealed values
+   * live in this view's memory only — never in `doc`, so the printable, which
+   * renders from `doc`, stays masked.
+   */
+  onReveal?: (field: CoverSheetRevealField) => Promise<string | null>;
 }
 
 /**
@@ -102,12 +207,13 @@ export interface CoverSheetDocumentProps {
  */
 export default function CoverSheetDocumentView({
   doc, audience, editing = null, draft = {}, onDraft = () => undefined, managers = [], locationSuggestions = [],
-  startDateSlot, section3Slot, sectionActions,
+  startDateSlot, section3Slot, sectionActions, onReveal,
 }: CoverSheetDocumentProps) {
   const s1 = doc.section1;
   const s2 = doc.section2;
   const s3 = doc.section3;
   const protectedText = audience === "hr" ? null : "Protected — HR only";
+  const reveal = audience === "hr" ? onReveal : undefined;
   return (
     <article className="cover-doc" aria-label="Applicant cover sheet and background authorization">
       <header className="cover-doc-head">
@@ -209,9 +315,14 @@ export default function CoverSheetDocumentView({
             <Value label="Legal name" value={[s3.firstName, s3.middleName, s3.lastName].filter(Boolean).join(" ")} />
             <Value label="Maiden / other names" value={s3.otherNames} />
             {audience !== "manager" && <Value label="Address" value={[s3.address, s3.cityStateZip].filter(Boolean).join(", ")} />}
-            <Value label="Social Security number" value={protectedText ?? s3.ssnMasked} />
-            <Value label="Date of birth" value={protectedText ?? s3.dobMasked} />
-            <Value label="Driver’s license" value={protectedText ?? [s3.dlState, s3.dlNumberMasked].filter(Boolean).join(" ")} />
+            <Value label="Social Security number" value={protectedText ?? (s3.ssnMasked &&
+              <ProtectedValue key={`${doc.id}-ssn`} field="ssn" masked={s3.ssnMasked} onReveal={reveal} />)} />
+            <Value label="Date of birth" value={protectedText ?? (s3.dobMasked &&
+              <ProtectedValue key={`${doc.id}-dob`} field="dob" masked={s3.dobMasked} onReveal={reveal} />)} />
+            <Value label="Driver’s license" value={protectedText ?? (s3.dlNumberMasked
+              ? <ProtectedValue key={`${doc.id}-dl`} field="dl_number" masked={s3.dlNumberMasked} prefix={s3.dlState}
+                  onReveal={reveal} />
+              : s3.dlState)} />
             <Value label="Signature"
               value={s3.signed
                 ? <span className="cover-signed"><ShieldCheck size={16} aria-hidden="true" /> Signed {shortDate(s3.signedOn)}

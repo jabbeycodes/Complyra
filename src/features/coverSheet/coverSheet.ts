@@ -101,8 +101,10 @@ export interface CoverSheetSection2 {
 /**
  * Section 3 as each audience receives it. HR gets masked protected values;
  * the manager gets `protected: true` and no address; the candidate gets only
- * "on file" flags. No audience ever receives a full SSN, date of birth or
- * license number.
+ * "on file" flags. No document payload ever carries a full SSN, date of
+ * birth or license number — T425 / D58: a holder of
+ * hr.reveal_cover_sheet_values reads ONE value at a time through
+ * public.cover_sheet_reveal (logged), held outside the document.
  */
 export interface CoverSheetSection3 {
   lastName: string | null;
@@ -255,6 +257,16 @@ export function paperDate(iso: string | null | undefined): string {
   if (!iso) return "";
   const [y, m, d] = iso.slice(0, 10).split("-");
   return y && m && d ? `${m}/${d}/${y}` : iso;
+}
+
+/** T425 / D58: the protected values the eye control can reveal (public.cover_sheet_reveal's p_field). */
+export type CoverSheetRevealField = "ssn" | "dob" | "dl_number";
+
+/** A revealed value as the screen shows it: SSN ###-##-####, date of birth MM/DD/YYYY. */
+export function formatRevealedValue(field: CoverSheetRevealField, value: string): string {
+  if (field === "ssn" && /^\d{9}$/.test(value)) return `${value.slice(0, 3)}-${value.slice(3, 5)}-${value.slice(5)}`;
+  if (field === "dob") return paperDate(value);
+  return value;
 }
 
 export function money(value: string | number | null | undefined): string {
