@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(41);
+select plan(42);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 -- T269 (20261214090000 + seed 20261214090100): the training course catalog
@@ -187,10 +187,17 @@ select set_config('request.jwt.claims','{"role":"authenticated","sub":"d2690000-
 select throws_ok($$update training_course_completions set hours_credited = 40$$,
   '42501', null, 'no direct update of a completion');
 select throws_ok($$select public.void_training_course_completion((select id from training_course_completions where course_title='House orientation'), 'Not mine')$$,
-  'P0001','Only the person who recorded this completion or a catalog manager can void it.',
+  'P0001','Only HR or an administrator can void a course completion.',
   'a DSP cannot void a completion someone else recorded');
+-- T280 / D56: voiding is HR/Admin-only — the DSP can no longer void even the
+-- self-paced completion they recorded; HR voids it (full rules in
+-- supabase/tests/training_course_void_hr_admin.sql).
+select throws_ok($$select public.void_training_course_completion((select id from training_course_completions where course_title='Medication basics'), 'Completed the wrong module')$$,
+  'P0001','Only HR or an administrator can void a course completion.',
+  'D56: the DSP cannot void their own completion');
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d2690000-0000-0000-0000-000000000006"}',true);
 select lives_ok($$select public.void_training_course_completion((select id from training_course_completions where course_title='Medication basics'), 'Completed the wrong module')$$,
-  'the DSP voids their own completion with a reason');
+  'HR voids the DSP''s completion with a reason');
 reset role;
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 select is((select total from private.training_hours_of('a2690000-0000-0000-0000-000000000001','d2690000-0000-0000-0000-000000000002')), 8::numeric,
