@@ -7,9 +7,16 @@
  *
  * Flow: token check -> employee number (keypad) -> last 4 of the SSN
  * (keypad) -> "is this you?" home with the staff photo -> action
- * (CLOCK IN / CLOCK OUT / BREAK / TRANSFER) -> per-action steps
+ * (CLOCK IN / CLOCK OUT / TRANSFER) -> per-action steps
  * (shift suggestion + EVV pick for clock-in; clock-out records straight
  * away) -> confirmation (auto-resets after 8s).
+ *
+ * T426 / D59: there is no BREAK / END BREAK control. A staffer mid-shift is
+ * on paid time, so the kiosk never starts or ends a break (PunchIntent only
+ * takes in / out / transfer). Break kinds still exist in the data: an old
+ * open break_in shows as "on break since …" until clock-out (which closes
+ * it), and a break punch already sitting in this kiosk's offline queue from
+ * before the change syncs as recorded.
  *
  * T277: there are no meal breaks in this operation, so clock-out asks no
  * break question and the out punch carries no attestation (null, the same
@@ -57,6 +64,7 @@ import {
   getRegisteredKioskClient,
   type KioskClient,
   type KioskIndividual,
+  type KioskNewPunchKind,
   type KioskPunchInput,
   type KioskPunchKind,
   type KioskShiftStatus,
@@ -90,7 +98,8 @@ interface Session {
 }
 
 interface PunchIntent {
-  kind: KioskPunchKind;
+  /** T426: only in / out / transfer — the kiosk never starts a break. */
+  kind: KioskNewPunchKind;
 }
 
 interface ConfirmInfo {
@@ -143,11 +152,9 @@ function punchRefusalMessage(err: unknown): string {
     ? `That punch was not recorded. ${reason}`
     : "That punch was not recorded. Please try again or tell your manager.";
 }
-const PUNCH_KIND_LABELS: Record<KioskPunchKind, string> = {
+const PUNCH_KIND_LABELS: Record<KioskNewPunchKind, string> = {
   in: "Clocked in",
   out: "Clocked out",
-  break_in: "Break started",
-  break_out: "Break ended",
   transfer: "Transfer recorded",
 };
 
@@ -464,12 +471,6 @@ export default function KioskClockPage({ token }: { token: string }) {
   const beginClockOut = () => {
     setError(null);
     void submitPunch({ kind: "out" });
-  };
-
-  const beginBreak = () => {
-    if (!status) return;
-    setError(null);
-    void submitPunch({ kind: status.onBreak ? "break_out" : "break_in" });
   };
 
   const beginTransfer = () => {
@@ -898,14 +899,6 @@ export default function KioskClockPage({ token }: { token: string }) {
                 disabled={!status?.clockedIn || punchBusy}
               >
                 CLOCK OUT
-              </button>
-              <button
-                type="button"
-                className="kiosk-btn kiosk-btn-break"
-                onClick={beginBreak}
-                disabled={!status?.clockedIn || punchBusy}
-              >
-                {status?.onBreak ? "END BREAK" : "BREAK"}
               </button>
               {status?.clockedIn && (
                 <button

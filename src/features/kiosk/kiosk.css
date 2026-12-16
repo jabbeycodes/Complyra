@@ -223,13 +223,6 @@ select.kiosk-input {
   font-size: 1.9rem;
 }
 
-.kiosk-btn-break {
-  background: var(--color-h-7a5a1e);
-  color: var(--color-h-fbf7ec);
-  min-height: 96px;
-  font-size: 1.9rem;
-}
-
 .kiosk-btn-ghost {
   background: transparent;
   border-color: var(--color-h-6b5d4a);
@@ -369,8 +362,7 @@ select.kiosk-input {
     min-height: 76px;
   }
   .kiosk-btn-clockin,
-  .kiosk-btn-clockout,
-  .kiosk-btn-break {
+  .kiosk-btn-clockout {
     min-height: 84px;
     font-size: 1.6rem;
   }
@@ -384,8 +376,7 @@ select.kiosk-input {
     min-height: 60px;
   }
   .kiosk-btn-clockin,
-  .kiosk-btn-clockout,
-  .kiosk-btn-break {
+  .kiosk-btn-clockout {
     min-height: 76px;
   }
   .kiosk-panel {
