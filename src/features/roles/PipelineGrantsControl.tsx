@@ -17,7 +17,7 @@ import { useData } from "../../data/DataProvider";
 import { PERMISSION_CHANGE_ACTIONS } from "../../data/activityQuery";
 import type { Activity } from "../../domain";
 import {
-  PIPELINE_GRANTABLE_KEYS,
+  PCSP_PIPELINE_KEYS,
   PIPELINE_GRANT_LABELS,
   type PipelineGrantableKey,
   type StaffPermissionGrant,
@@ -29,11 +29,17 @@ export default function PipelineGrantsControl({
   name,
   roleKey,
   onChanged,
+  keys = PCSP_PIPELINE_KEYS,
+  showHistory = true,
 }: {
   userId: string;
   name: string;
   roleKey: string;
   onChanged: (message: string) => void;
+  /** Which grantable keys this section offers (T425: the protected-values section reuses the control). */
+  keys?: readonly PipelineGrantableKey[];
+  /** The per-person change history; shown once per person (the first section). */
+  showHistory?: boolean;
 }) {
   const { api, session } = useData();
   const [grants, setGrants] = useState<StaffPermissionGrant[] | null>(null);
@@ -42,10 +48,10 @@ export default function PipelineGrantsControl({
   const [busyKey, setBusyKey] = useState<PipelineGrantableKey | null>(null);
   const [error, setError] = useState("");
   const rolePermissions = ROLE_TEMPLATES.find((t) => t.key === roleKey)?.permissions;
-  const canReadHistory = Boolean(api.listActivity && session);
+  const canReadHistory = showHistory && Boolean(api.listActivity && session);
 
   const loadHistory = useCallback(async () => {
-    if (!api.listActivity || !session) return;
+    if (!showHistory || !api.listActivity || !session) return;
     try {
       setHistory(
         await api.listActivity(session, {
@@ -59,7 +65,7 @@ export default function PipelineGrantsControl({
     } catch (err) {
       setHistoryError((err as Error).message || "Could not load the change history.");
     }
-  }, [api, session, userId]);
+  }, [api, session, userId, showHistory]);
 
   const load = useCallback(async () => {
     try {
@@ -103,7 +109,7 @@ export default function PipelineGrantsControl({
         </p>
       )}
       <ul className="pipeline-grants-list">
-        {PIPELINE_GRANTABLE_KEYS.map((key) => {
+        {keys.map((key) => {
           const grant = active(key);
           const byRole = Boolean(rolePermissions?.[key]);
           const on = Boolean(grant) || byRole;

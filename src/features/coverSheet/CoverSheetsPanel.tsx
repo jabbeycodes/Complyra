@@ -4,7 +4,7 @@ import {
 } from "lucide-react";
 import { createSupabaseBrowserClient, isSupabaseConfigured } from "../../data";
 import { openPrintable } from "../../data/openFile";
-import { hasPermission } from "../../data/permissions";
+import { canRevealCoverSheetValues, hasPermission } from "../../data/permissions";
 import { centralTodayIso } from "../../data/menuRecords";
 import type { SessionUser } from "../../data/types";
 import { ShareLinkBox } from "../candidates/CandidateRecord";
@@ -46,6 +46,7 @@ const EVENT_LABELS: Record<string, string> = {
   link_issued: "Signing link sent",
   link_revoked: "Signing link revoked",
   link_opened: "Candidate opened the link",
+  value_revealed: "Protected value revealed",
 };
 
 export function CoverSheetTrackingList({ rows, selectedId, today, onSelect }: {
@@ -82,6 +83,13 @@ export function CoverSheetTrackingList({ rows, selectedId, today, onSelect }: {
   );
 }
 
+/** T425 / D58: which value a reveal showed (the history names the field, never the value). */
+const REVEALED_FIELD_LABELS: Record<string, string> = {
+  ssn: "Social Security number",
+  dob: "date of birth",
+  dl_number: "driver’s license number",
+};
+
 function History_({ doc }: { doc: CoverSheetDocument }) {
   if (!doc.events?.length) return null;
   return (
@@ -93,6 +101,9 @@ function History_({ doc }: { doc: CoverSheetDocument }) {
             <strong>{EVENT_LABELS[e.event] ?? e.event}{e.section ? ` · Section ${e.section}` : ""}</strong>
             {" — "}{e.actorName}, {new Date(e.at).toLocaleString()}
             {e.toState && e.fromState !== e.toState && <> · now {COVER_SHEET_STATE_LABELS[e.toState]}</>}
+            {e.event === "value_revealed" && typeof e.metadata?.field === "string" && (
+              <> · {REVEALED_FIELD_LABELS[e.metadata.field] ?? "protected value"}</>
+            )}
             {e.reason && <p className="cover-reason">Reason: {e.reason}</p>}
           </li>
         ))}
@@ -336,7 +347,16 @@ export default function CoverSheetsPanel({ session, siteNames = [], focusCandida
             <CoverSheetDocumentView doc={doc} audience={isHr ? "hr" : "manager"} editing={editing} draft={draft}
               onDraft={(key, value) => setDraft((current) => ({ ...current, [key]: value }))}
               managers={managers} locationSuggestions={siteNames} startDateSlot={startDateSlot}
-              section3Slot={section3Slot} sectionActions={hrSectionActions} />
+              section3Slot={section3Slot} sectionActions={hrSectionActions}
+              onReveal={isHr && hr && canRevealCoverSheetValues(session)
+                ? async (field) => {
+                    const value = await hr.reveal(doc.id, field);
+                    // The reveal is logged server-side; refresh just the history so it shows here.
+                    void hr.detail(doc.id).then((next) => setDoc((current) =>
+                      current && current.id === next.id ? { ...current, events: next.events } : current)).catch(() => undefined);
+                    return value;
+                  }
+                : undefined} />
             {editing && (
               <div className="cover-submit">
                 {missing.length > 0 && <p className="cover-hint">Still needed to submit: {missing.join(", ")}.</p>}

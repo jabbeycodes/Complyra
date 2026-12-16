@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
-  CoverSheetDocument, CoverSheetListRow, CoverSheetManagerOption, ManagerCoverSheetRow,
+  CoverSheetDocument, CoverSheetListRow, CoverSheetManagerOption, CoverSheetRevealField, ManagerCoverSheetRow,
 } from "./coverSheet";
 
 /**
@@ -28,6 +28,18 @@ export function hrCoverSheets(client: SupabaseClient, agencyId: string) {
       call<CoverSheetDocument>("reopen", id, { section: String(section), reason }),
     issueLink: (id: string, days: number) => call<CoverSheetDocument & { token: string }>("issue_link", id, { days }),
     revokeLink: (id: string) => call<CoverSheetDocument>("revoke_link", id),
+    /**
+     * T425 / D58: ONE protected value in full, from its own permission-checked
+     * RPC (refuses without hr.reveal_cover_sheet_values; every reveal is
+     * Activity-logged without the value). The value is returned to the caller
+     * only — never cached, never merged into a document.
+     */
+    reveal: async (id: string, field: CoverSheetRevealField): Promise<string | null> => {
+      const { data, error } = await client.rpc("cover_sheet_reveal", { p_agency: agencyId, p_id: id, p_field: field });
+      if (error) throw new Error(error.message);
+      const value = (data as { value?: unknown } | null)?.value;
+      return typeof value === "string" ? value : null;
+    },
   };
 }
 

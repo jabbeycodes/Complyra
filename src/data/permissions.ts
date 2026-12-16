@@ -114,6 +114,14 @@ export const PERMISSION_KEYS = [
   "training.manage_courses",
   "training.assign_courses",
   "training.record_attendance",
+  // T425 / D58 (Joshua, 2026-12-15): reveal the Applicant Cover Sheet's
+  // protected values (full SSN, date of birth, driver's license number) on
+  // screen. HR by default; grantable to / revocable from any one staff member
+  // by an administrator (Manage access). Read live by
+  // public.cover_sheet_reveal() (private.can_reveal_cover_sheet_values) — the
+  // only data path that decrypts; every reveal is Activity-logged without the
+  // value, and printouts always stay masked.
+  "hr.reveal_cover_sheet_values",
 ] as const;
 
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
@@ -160,7 +168,13 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
     capability: "administrator",
     // LIFEPATH-P4 (certificates): certificates.manage is NOT in the
     // administrator default set — it is grantable explicitly via Roles & access.
-    permissions: pack(ALL.filter((key) => key !== "certificates.manage")),
+    // T425 / D58: hr.reveal_cover_sheet_values is likewise not an
+    // administrator default — the ruling gives it to the HR seat by default;
+    // an administrator can switch it on for any role or grant it per person
+    // (themselves included), and every grant and reveal is logged.
+    permissions: pack(
+      ALL.filter((key) => key !== "certificates.manage" && key !== "hr.reveal_cover_sheet_values"),
+    ),
   },
   {
     key: "house_manager",
@@ -384,6 +398,9 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       // and assigns courses to staff.
       "training.manage_courses",
       "training.assign_courses",
+      // T425 / D58: HR reveals a cover sheet's full protected values
+      // (vendor disputes, form corrections). Logged per reveal.
+      "hr.reveal_cover_sheet_values",
       "mileage.manage",
       "recognition.view_winners",
       // DELEGATION: view templates only.
@@ -566,6 +583,8 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   "training.manage_courses": "Manage the training course catalog (create, edit, publish, archive)",
   "training.assign_courses": "Assign catalog training courses to staff",
   "training.record_attendance": "Record attendance for an in-person or HM-led course they led",
+  // T425 / D58
+  "hr.reveal_cover_sheet_values": "Reveal a cover sheet's full SSN, date of birth and driver's license number (every reveal is logged; printouts stay masked)",
 };
 
 /**
@@ -856,6 +875,18 @@ export function canRecordCourseAttendance(session: {
   role?: string;
 }) {
   return hasPermission(session, "training.record_attendance");
+}
+
+/**
+ * T425 / D58 — may this person reveal a cover sheet's protected values?
+ * Role default (HR) or a per-person grant (both arrive in
+ * session.permissions). UI only: public.cover_sheet_reveal() re-checks.
+ */
+export function canRevealCoverSheetValues(session: {
+  permissions?: Partial<PermissionMap>;
+  role?: string;
+}) {
+  return hasPermission(session, "hr.reveal_cover_sheet_values");
 }
 
 /** Issue #80 — who may enter shift notes against an approved ISP program. */

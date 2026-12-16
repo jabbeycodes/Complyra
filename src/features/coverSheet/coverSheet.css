@@ -385,3 +385,46 @@
   align-self: center;
   accent-color: var(--color-accent);
 }
+
+/* T425 / D58 — the eye control on protected values (holders of
+   hr.reveal_cover_sheet_values only). The full value is screen-only: the
+   print rules below swap it back to the masked value, so printing a revealed
+   screen still prints masked. */
+.cover-reveal {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.cover-reveal-screen { font-variant-numeric: tabular-nums; }
+.cover-reveal-print { display: none; }
+.cover-reveal-toggle {
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--tap-min, 48px);
+  min-height: var(--tap-min, 48px);
+  margin: -12px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+.cover-reveal-toggle:hover { color: var(--color-ink); }
+.cover-reveal-toggle:focus-visible { outline: 2px solid currentColor; outline-offset: -6px; }
+.cover-reveal-toggle[aria-pressed="true"] { color: var(--color-ink); }
+.cover-reveal-toggle:disabled { cursor: progress; opacity: 0.6; }
+.cover-reveal-error {
+  flex-basis: 100%;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--color-status-missing, var(--color-muted));
+}
+
+@media print {
+  .cover-reveal-screen,
+  .cover-reveal-toggle,
+  .cover-reveal-error { display: none !important; }
+  .cover-reveal-print { display: inline !important; }
+}

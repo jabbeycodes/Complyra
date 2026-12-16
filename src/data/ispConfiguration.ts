@@ -174,8 +174,24 @@ export const PIPELINE_GRANTABLE_KEYS = [
   "documents.upload",
   "documents.review",
   "isp.configure",
+  // T425 / D58: not a pipeline step, but the same per-person grant path
+  // (set_pipeline_permission_grant, logged; Manage access). HR holds it by
+  // role default; the database reads it in private.can_reveal_cover_sheet_values().
+  "hr.reveal_cover_sheet_values",
 ] as const;
 export type PipelineGrantableKey = (typeof PIPELINE_GRANTABLE_KEYS)[number];
+
+/** The PCSP pipeline keys proper (the Manage access "PCSP pipeline" section). */
+export const PCSP_PIPELINE_KEYS = [
+  "documents.upload",
+  "documents.review",
+  "isp.configure",
+] as const satisfies readonly PipelineGrantableKey[];
+
+/** T425 / D58: the protected-values keys (the Manage access "Protected values" section). */
+export const PROTECTED_VALUE_GRANT_KEYS = [
+  "hr.reveal_cover_sheet_values",
+] as const satisfies readonly PipelineGrantableKey[];
 
 export const PIPELINE_GRANT_LABELS: Record<PipelineGrantableKey, { title: string; help: string }> = {
   "documents.upload": {
@@ -189,6 +205,10 @@ export const PIPELINE_GRANT_LABELS: Record<PipelineGrantableKey, { title: string
   "isp.configure": {
     title: "Edit and publish ISP data",
     help: "Change the draft ISP data tasks, then publish them to staff.",
+  },
+  "hr.reveal_cover_sheet_values": {
+    title: "Reveal full cover sheet values",
+    help: "Show the full SSN, date of birth and driver’s license number on a completed cover sheet. Every reveal is logged; printouts stay masked.",
   },
 };
 
