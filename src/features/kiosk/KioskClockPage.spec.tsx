@@ -297,15 +297,15 @@ describe("KioskClockPage", () => {
     setKioskClient(client as never);
     render(<KioskClockPage token="good-token" />);
     await loginToActions();
-    fireEvent.click(screen.getByRole("button", { name: "BREAK" }));
-    await screen.findByText("Break started");
+    fireEvent.click(screen.getByRole("button", { name: "CLOCK OUT" }));
+    await screen.findByText("Clocked out");
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     const id = (await screen.findByLabelText("Employee number")) as HTMLInputElement;
     expect(id.value).toBe("");
     expect(screen.queryByText(/Test Staffer/)).toBeNull();
     await loginToActions();
-    fireEvent.click(screen.getByRole("button", { name: "BREAK" }));
-    await screen.findByText("Break started");
+    fireEvent.click(screen.getByRole("button", { name: "CLOCK OUT" }));
+    await screen.findByText("Clocked out");
     expect(submitted.map((p) => p.input.pass)).toEqual(["pass-one", "pass-two"]);
   });
 
@@ -390,29 +390,57 @@ describe("KioskClockPage", () => {
     expect(submitted[0].input.attestation).toBeNull();
   });
 
-  it("records a break punch straight from the action screen", async () => {
-    const { client, submitted } = makeClient({
+  it("T426: the action screen renders no break control, clocked in or out", async () => {
+    let clockedIn = true;
+    const { client } = makeClient({
       fetchKioskStatus: async () => ({
-        clockedIn: true,
-        sinceIso: "2026-09-16T12:00:00.000Z",
+        clockedIn,
+        sinceIso: clockedIn ? "2026-09-16T12:00:00.000Z" : null,
         scheduledShiftLabel: "Day 7a–3p",
         onBreak: false,
         breakSinceIso: null,
       }),
     });
     setKioskClient(client as never);
+    const { unmount } = render(<KioskClockPage token="good-token" />);
+    await loginToActions();
+    expect(screen.getByRole("button", { name: "CLOCK IN" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "CLOCK OUT" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "TRANSFER" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /break/i })).toBeNull();
+    expect(document.querySelector(".kiosk-btn-break")).toBeNull();
+    unmount();
+
+    clockedIn = false;
+    render(<KioskClockPage token="good-token" />);
+    await loginToActions();
+    expect(screen.getByText("Not clocked in.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /break/i })).toBeNull();
+  });
+
+  it("T426: an old open break still displays, offers no END BREAK, and clock-out still records", async () => {
+    const { client, submitted } = makeClient({
+      fetchKioskStatus: async () => ({
+        clockedIn: true,
+        sinceIso: "2026-09-16T12:00:00.000Z",
+        scheduledShiftLabel: "Day 7a–3p",
+        onBreak: true,
+        breakSinceIso: "2026-09-16T15:00:00.000Z",
+      }),
+    });
+    setKioskClient(client as never);
     render(<KioskClockPage token="good-token" />);
     await loginToActions();
 
-    fireEvent.click(screen.getByRole("button", { name: "BREAK" }));
-    expect(await screen.findByText("Break started")).toBeTruthy();
+    // Historical break state is display-only and keeps rendering.
+    expect(screen.getByText(/on break since/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /break/i })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "CLOCK OUT" }));
+    expect(await screen.findByText("Clocked out")).toBeTruthy();
     expect(submitted).toHaveLength(1);
-    expect(submitted[0].token).toBe("good-token");
-    expect(submitted[0].input.kind).toBe("break_in");
-    expect("verificationMethod" in submitted[0].input).toBe(false);
-    expect(submitted[0].input.serviceType).toBeNull();
-    expect(submitted[0].input.individualId).toBeNull();
-    expect("photoDataUrl" in submitted[0].input).toBe(false);
+    expect(submitted[0].input.kind).toBe("out");
+    expect(submitted.some((p) => p.input.kind === "break_in" || p.input.kind === "break_out")).toBe(false);
   });
 
   it("queues the punch offline and syncs it when the connection returns", async () => {

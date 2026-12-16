@@ -29,6 +29,15 @@ export type KioskPunchKind =
   | "transfer";
 
 /**
+ * T426 / D59: the kinds the kiosk can START today. There are no breaks
+ * (T277), so the kiosk never creates a new "break_in" / "break_out". The
+ * wider KioskPunchKind stays because historical punches, server state and
+ * punches already sitting in an offline queue may still carry break kinds;
+ * those are read and synced as recorded, never created here.
+ */
+export type KioskNewPunchKind = Exclude<KioskPunchKind, "break_in" | "break_out">;
+
+/**
  * Punch payload handed to submitKioskPunch. Mirrors the store's kiosk
  * punch input: camelCase fields; verification_method is stamped
  * server-side as "kiosk_pin" by the submit_kiosk_punch RPC, so the client
