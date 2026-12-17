@@ -34,16 +34,28 @@ export function hrCoverSheets(client: SupabaseClient, agencyId: string) {
      * Activity-logged without the value). The value is returned to the caller
      * only — never cached, never merged into a document.
      */
-    reveal: async (id: string, field: CoverSheetRevealField): Promise<string | null> => {
-      const { data, error } = await client.rpc("cover_sheet_reveal", { p_agency: agencyId, p_id: id, p_field: field });
-      if (error) throw new Error(error.message);
-      const value = (data as { value?: unknown } | null)?.value;
-      return typeof value === "string" ? value : null;
-    },
+    reveal: (id: string, field: CoverSheetRevealField) => revealCoverSheetValue(client, agencyId, id, field),
   };
 }
 
-export function managerCoverSheets(client: SupabaseClient) {
+/**
+ * T425 / D58, T451: the ONE reveal call, shared by every seat that may hold
+ * hr.reveal_cover_sheet_values (HR by role default, anyone by per-person
+ * grant). Authority is the permission, checked by the RPC itself
+ * (private.can_reveal_cover_sheet_values) — never the caller's role or which
+ * cover-sheet entry point they opened the sheet from. The value is returned
+ * to the caller only: never cached, never merged into a document.
+ */
+export async function revealCoverSheetValue(
+  client: SupabaseClient, agencyId: string, id: string, field: CoverSheetRevealField,
+): Promise<string | null> {
+  const { data, error } = await client.rpc("cover_sheet_reveal", { p_agency: agencyId, p_id: id, p_field: field });
+  if (error) throw new Error(error.message);
+  const value = (data as { value?: unknown } | null)?.value;
+  return typeof value === "string" ? value : null;
+}
+
+export function managerCoverSheets(client: SupabaseClient, agencyId: string) {
   async function call<T>(action: string, id?: string | null, payload?: object): Promise<T> {
     const { data, error } = await client.rpc("cover_sheet_manager", {
       p_action: action, p_id: id ?? null, p_payload: payload ?? {},
@@ -56,6 +68,8 @@ export function managerCoverSheets(client: SupabaseClient) {
     detail: (id: string) => call<CoverSheetDocument>("detail", id),
     saveSection2: (id: string, values: object) => call<CoverSheetDocument>("save_section2", id, values),
     submitSection2: (id: string, values: object) => call<CoverSheetDocument>("submit_section2", id, values),
+    /** T451: a granted hiring manager reveals through the same permission-checked RPC as HR. */
+    reveal: (id: string, field: CoverSheetRevealField) => revealCoverSheetValue(client, agencyId, id, field),
   };
 }
 

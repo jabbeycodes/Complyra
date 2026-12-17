@@ -122,7 +122,12 @@ export default function CoverSheetsPanel({ session, siteNames = [], focusCandida
   const client = useMemo(() => createSupabaseBrowserClient(), []);
   const isHr = canRunCoverSheets(session);
   const hr = useMemo(() => (client && isHr ? hrCoverSheets(client, session.agencyId) : null), [client, isHr, session.agencyId]);
-  const manager = useMemo(() => (client ? managerCoverSheets(client) : null), [client]);
+  const manager = useMemo(() => (client ? managerCoverSheets(client, session.agencyId) : null), [client, session.agencyId]);
+  // T451: reveal authority is the hr.reveal_cover_sheet_values PERMISSION
+  // (role default or per-person grant, both in session.permissions) — never
+  // the HR seat. The RPC re-checks it; the document view additionally shows
+  // the control only where the data layer sent masked values.
+  const mayReveal = canRevealCoverSheetValues(session);
   const [rows, setRows] = useState<CoverSheetListRow[]>([]);
   const [mine, setMine] = useState<ManagerCoverSheetRow[]>([]);
   const [managers, setManagers] = useState<CoverSheetManagerOption[]>([]);
@@ -348,12 +353,15 @@ export default function CoverSheetsPanel({ session, siteNames = [], focusCandida
               onDraft={(key, value) => setDraft((current) => ({ ...current, [key]: value }))}
               managers={managers} locationSuggestions={siteNames} startDateSlot={startDateSlot}
               section3Slot={section3Slot} sectionActions={hrSectionActions}
-              onReveal={isHr && hr && canRevealCoverSheetValues(session)
+              onReveal={mayReveal && (hr ?? manager)
                 ? async (field) => {
-                    const value = await hr.reveal(doc.id, field);
-                    // The reveal is logged server-side; refresh just the history so it shows here.
-                    void hr.detail(doc.id).then((next) => setDoc((current) =>
-                      current && current.id === next.id ? { ...current, events: next.events } : current)).catch(() => undefined);
+                    const value = await (hr ?? manager)!.reveal(doc.id, field);
+                    // The reveal is logged server-side; refresh just the history so it shows here
+                    // (HR's view carries the history; the hiring manager's does not).
+                    if (hr) {
+                      void hr.detail(doc.id).then((next) => setDoc((current) =>
+                        current && current.id === next.id ? { ...current, events: next.events } : current)).catch(() => undefined);
+                    }
                     return value;
                   }
                 : undefined} />
