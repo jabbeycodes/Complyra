@@ -10,7 +10,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(40);
+select plan(42);
 
 insert into agencies (id, name, agency_code, state_code, status) values
  ('a4540000-0000-0000-0000-000000000001', 'Assignment test agency', 'ASGTEST-MO', 'MO', 'active'),
@@ -44,6 +44,13 @@ insert into staff_assignments (id, agency_id, user_id, site_id, starts_on) value
 insert into individuals (id, agency_id, site_id, full_name, date_of_birth) values
  ('e4540000-0000-0000-0000-000000000001', 'a4540000-0000-0000-0000-000000000001', 'c4540000-0000-0000-0000-000000000001', 'Home A person', '1980-01-01'),
  ('e4540000-0000-0000-0000-000000000002', 'a4540000-0000-0000-0000-000000000001', 'c4540000-0000-0000-0000-000000000002', 'Home B person', '1980-01-01');
+-- A note the DSP wrote for the Home B person (read back after end-dating).
+insert into isp_programs (id, agency_id, individual_id, plan_year, name, effective_on, expires_on, status) values
+ ('f4540000-0000-0000-0000-000000000030', 'a4540000-0000-0000-0000-000000000001', 'e4540000-0000-0000-0000-000000000002',
+  '2026', 'Program B', current_date - 30, current_date + 300, 'approved');
+insert into shift_notes (id, agency_id, individual_id, program_id, note_date, shift, summary, staff_user_id, staff_name) values
+ ('f4540000-0000-0000-0000-000000000031', 'a4540000-0000-0000-0000-000000000001', 'e4540000-0000-0000-0000-000000000002',
+  'f4540000-0000-0000-0000-000000000030', current_date, 'day', 'DSP Home B note', 'd4540000-0000-0000-0000-000000000003', 'Test DSP');
 
 create function pg_temp.as_user(p_user text) returns void language sql as $$
   select set_config('request.jwt.claims', json_build_object('role', 'authenticated', 'sub', p_user)::text, true);
@@ -152,9 +159,20 @@ select is((select count(*)::integer from audit_events where action = 'staff_assi
 select pg_temp.as_user('d4540000-0000-0000-0000-000000000003');
 select is(private.can_read_site('a4540000-0000-0000-0000-000000000001', 'c4540000-0000-0000-0000-000000000002'), false,
   'The ended row no longer places the DSP at Home B (can_read_site)');
+-- Existing rule, unchanged: the DSP read scope (private.can_read_individual
+-- -> dsp_works_at_site, used by every notes / MAR policy) ignores ends_on so
+-- a former DSP can still read and correct their own notes.
+select is(private.can_read_individual('a4540000-0000-0000-0000-000000000001', 'e4540000-0000-0000-0000-000000000002'), true,
+  'Existing rule, unchanged: DSP read scope ignores ends_on (can_read_individual)');
 set local role authenticated;
-select is(pg_temp.home_b_people(), 1,
-  'Existing rule, unchanged: DSP read access ignores ends_on (own-note corrections)');
+select is((select count(*)::integer from shift_notes where id = 'f4540000-0000-0000-0000-000000000031'), 1,
+  'Existing rule, unchanged: the former DSP still reads their own Home B note');
+-- Also existing and unchanged by T454: the Individual roster row itself sits
+-- behind the restrictive audit_site_scope policy (can_read_site, which
+-- respects ends_on) on public.individuals, so it hides once a NON-home
+-- house row ends. The membership home house never hides (access_boundaries).
+select is(pg_temp.home_b_people(), 0,
+  'Existing site scope, unchanged: the ended non-home house''s roster row is hidden');
 
 -- ------------------------------- grantable to / revocable from one person --
 select pg_temp.as_user('d4540000-0000-0000-0000-000000000001');
