@@ -100,7 +100,11 @@ export interface CoverSheetSection2 {
 
 /**
  * Section 3 as each audience receives it. HR gets masked protected values;
- * the manager gets `protected: true` and no address; the candidate gets only
+ * the manager gets `protected: true` and no address — unless they hold
+ * hr.reveal_cover_sheet_values right now (T451: role default or an active
+ * per-person grant, private.can_reveal_cover_sheet_values), in which case the
+ * data layer sends `protected: false` with the same masked values HR gets
+ * (still no address); the candidate gets only
  * "on file" flags. No document payload ever carries a full SSN, date of
  * birth or license number — T425 / D58: a holder of
  * hr.reveal_cover_sheet_values reads ONE value at a time through

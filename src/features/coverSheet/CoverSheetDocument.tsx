@@ -190,7 +190,8 @@ export interface CoverSheetDocumentProps {
   /** Rendered under each section heading for HR (reopen controls). */
   sectionActions?: (section: 1 | 2 | 3) => ReactNode;
   /**
-   * T425 / D58: passed ONLY for a viewer holding hr.reveal_cover_sheet_values.
+   * T425 / D58: passed ONLY for a viewer holding hr.reveal_cover_sheet_values
+   * (any seat — T451: the permission, not the HR role, is the authority).
    * Renders the eye control on each masked protected value; the callback asks
    * the data layer (public.cover_sheet_reveal) for one value. Revealed values
    * live in this view's memory only — never in `doc`, so the printable, which
@@ -202,7 +203,8 @@ export interface CoverSheetDocumentProps {
 /**
  * The whole document, as one sheet with three sections. Every party sees all
  * three; only the section passed in `editing` renders inputs. Section 3's
- * protected values render masked for HR and as "Protected — HR only" for
+ * protected values render masked for HR (and for a hiring manager who holds
+ * hr.reveal_cover_sheet_values — T451) and as "Protected — HR only" for
  * everyone else.
  */
 export default function CoverSheetDocumentView({
@@ -212,8 +214,13 @@ export default function CoverSheetDocumentView({
   const s1 = doc.section1;
   const s2 = doc.section2;
   const s3 = doc.section3;
-  const protectedText = audience === "hr" ? null : "Protected — HR only";
-  const reveal = audience === "hr" ? onReveal : undefined;
+  // T451: masked values (and so the eye control) render for HR, and for a
+  // hiring manager ONLY when the data layer sent them — it does that solely
+  // for a current holder of hr.reveal_cover_sheet_values (role default or an
+  // active per-person grant). The candidate never gets the control.
+  const valuesShown = audience === "hr" || (audience === "manager" && s3.protected === false);
+  const protectedText = valuesShown ? null : "Protected — HR only";
+  const reveal = valuesShown ? onReveal : undefined;
   return (
     <article className="cover-doc" aria-label="Applicant cover sheet and background authorization">
       <header className="cover-doc-head">
