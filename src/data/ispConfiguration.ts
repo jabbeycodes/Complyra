@@ -178,6 +178,9 @@ export const PIPELINE_GRANTABLE_KEYS = [
   // (set_pipeline_permission_grant, logged; Manage access). HR holds it by
   // role default; the database reads it in private.can_reveal_cover_sheet_values().
   "hr.reveal_cover_sheet_values",
+  // T454: same per-person grant path; administrator holds it by role
+  // default; the database reads it in private.can_manage_staff_assignments().
+  "members.manage_assignments",
 ] as const;
 export type PipelineGrantableKey = (typeof PIPELINE_GRANTABLE_KEYS)[number];
 
@@ -191,6 +194,11 @@ export const PCSP_PIPELINE_KEYS = [
 /** T425 / D58: the protected-values keys (the Manage access "Protected values" section). */
 export const PROTECTED_VALUE_GRANT_KEYS = [
   "hr.reveal_cover_sheet_values",
+] as const satisfies readonly PipelineGrantableKey[];
+
+/** T454: the assignment-management key (the Manage access "Houses and people" grant). */
+export const STAFF_ASSIGNMENT_GRANT_KEYS = [
+  "members.manage_assignments",
 ] as const satisfies readonly PipelineGrantableKey[];
 
 export const PIPELINE_GRANT_LABELS: Record<PipelineGrantableKey, { title: string; help: string }> = {
@@ -209,6 +217,10 @@ export const PIPELINE_GRANT_LABELS: Record<PipelineGrantableKey, { title: string
   "hr.reveal_cover_sheet_values": {
     title: "Reveal full cover sheet values",
     help: "Show the full SSN, date of birth and driver’s license number on a completed cover sheet. Every reveal is logged; printouts stay masked.",
+  },
+  "members.manage_assignments": {
+    title: "Manage extra houses and people",
+    help: "Add a house or a person to any staff member’s assignments, or end one. Every change is logged.",
   },
 };
 

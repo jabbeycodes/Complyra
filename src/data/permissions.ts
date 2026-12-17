@@ -122,6 +122,14 @@ export const PERMISSION_KEYS = [
   // only data path that decrypts; every reveal is Activity-logged without the
   // value, and printouts always stay masked.
   "hr.reveal_cover_sheet_values",
+  // T454 (2026-12-16): add a staff member's extra houses and people
+  // (staff_assignments rows) alongside their home house, and end-date them.
+  // Administrator by default; grantable to / revocable from any one staff
+  // member by an administrator (Manage access). Read live by
+  // public.add_staff_assignment / end_staff_assignment /
+  // list_staff_assignments (private.can_manage_staff_assignments); every
+  // change is Activity-logged.
+  "members.manage_assignments",
 ] as const;
 
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
@@ -585,6 +593,8 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   "training.record_attendance": "Record attendance for an in-person or HM-led course they led",
   // T425 / D58
   "hr.reveal_cover_sheet_values": "Reveal a cover sheet's full SSN, date of birth and driver's license number (every reveal is logged; printouts stay masked)",
+  // T454
+  "members.manage_assignments": "Add or end a staff member's extra houses and people (assignments; every change is logged)",
 };
 
 /**
@@ -903,6 +913,19 @@ export function canRevealCoverSheetValues(session: {
   role?: string;
 }) {
   return hasPermission(session, "hr.reveal_cover_sheet_values");
+}
+
+/**
+ * T454 — may this person add or end a staff member's house / person
+ * assignments? Role default (administrator) or a per-person grant (both
+ * arrive in session.permissions). UI only: the add / end / list RPCs
+ * re-check private.can_manage_staff_assignments().
+ */
+export function canManageStaffAssignments(session: {
+  permissions?: Partial<PermissionMap>;
+  role?: string;
+}) {
+  return hasPermission(session, "members.manage_assignments");
 }
 
 /** Issue #80 — who may enter shift notes against an approved ISP program. */

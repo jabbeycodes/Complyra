@@ -301,6 +301,11 @@ import {
 } from "./permissions";
 import { activityLogScope, filterActivityRows, isPersonGrantableKey } from "./activityAccess";
 import {
+  checkAddStaffAssignment,
+  type AddStaffAssignmentInput,
+  type StaffAssignmentView,
+} from "./staffAssignments";
+import {
   ACTIVITY_LATEST_LIMIT,
   ACTIVITY_SEARCH_LIMIT,
   activitySearchTerms,
@@ -18081,6 +18086,43 @@ export class HostedApi implements ComplyraApi {
     throwIf(error, "Could not change access.");
   }
 
+  /* T454 — staff assignment management (20261217100000). The RPCs re-check
+     private.can_manage_staff_assignments(); the client guard only avoids a
+     pointless round trip. */
+
+  async listStaffAssignments(userId: string): Promise<StaffAssignmentView[]> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "members.manage_assignments");
+    const { data, error } = await this.client.rpc("list_staff_assignments", { p_user_id: userId });
+    throwIf(error, "Could not load assignments.");
+    return ((data ?? []) as Record<string, unknown>[]).map(mapStaffAssignmentView);
+  }
+
+  async addStaffAssignment(input: AddStaffAssignmentInput): Promise<StaffAssignmentView> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "members.manage_assignments");
+    checkAddStaffAssignment(input, centralTodayIso());
+    const { data, error } = await this.client.rpc("add_staff_assignment", {
+      p_user_id: input.userId,
+      p_site_id: input.siteId || null,
+      p_individual_id: input.individualId || null,
+      p_starts_on: input.startsOn || null,
+    });
+    throwIf(error, "Could not add that assignment.");
+    return mapStaffAssignmentView((data ?? {}) as Record<string, unknown>);
+  }
+
+  async endStaffAssignment(assignmentId: string, endsOn?: string | null): Promise<StaffAssignmentView> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "members.manage_assignments");
+    const { data, error } = await this.client.rpc("end_staff_assignment", {
+      p_assignment_id: assignmentId,
+      p_ends_on: endsOn || null,
+    });
+    throwIf(error, "Could not end that assignment.");
+    return mapStaffAssignmentView((data ?? {}) as Record<string, unknown>);
+  }
+
   async listPhysicianOrders(individualId: string): Promise<PhysicianOrderLine[]> {
     await this.requireSession();
     // RLS: individual_physician_orders_select follows chart read access.
@@ -18524,6 +18566,24 @@ function mapIspReadiness(row: Record<string, unknown>): IspReadiness {
 }
 
 /** ISP workflow P1: active pipeline grants → a permission overlay. */
+/** T454: one list_staff_assignments / add / end row in the app shape. */
+export function mapStaffAssignmentView(row: Record<string, unknown>): StaffAssignmentView {
+  const text = (value: unknown) => (value === null || value === undefined || value === "" ? null : String(value));
+  return {
+    id: String(row.id ?? ""),
+    agencyId: String(row.agency_id ?? ""),
+    userId: String(row.user_id ?? ""),
+    kind: row.kind === "person" || (row.kind === undefined && row.individual_id) ? "person" : "house",
+    siteId: text(row.site_id),
+    siteName: text(row.site_name),
+    individualId: text(row.individual_id),
+    individualName: text(row.individual_name),
+    startsOn: String(row.starts_on ?? "").slice(0, 10),
+    endsOn: row.ends_on ? String(row.ends_on).slice(0, 10) : null,
+    createdAt: String(row.created_at ?? ""),
+  };
+}
+
 function pipelineGrantOverlay(rows: { permission_key?: unknown }[]): Partial<PermissionMap> {
   const overlay: Partial<PermissionMap> = {};
   for (const row of rows) {

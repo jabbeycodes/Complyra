@@ -139,7 +139,7 @@ import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
 import PipelineGrantsControl from "./features/roles/PipelineGrantsControl";
-import { PROTECTED_VALUE_GRANT_KEYS } from "./data/ispConfiguration";
+import { PROTECTED_VALUE_GRANT_KEYS, STAFF_ASSIGNMENT_GRANT_KEYS } from "./data/ispConfiguration";
 import {
   canReviewDocuments,
 } from "./features/documents/documents";
@@ -205,6 +205,7 @@ import { useOperatingRules } from "./features/employeeHub/useOvertimeLines";
 import { placementsAtSites } from "./data/siteCapacity";
 import { individualsAtSite, packetsVisibleTo, personalQueue, requirementsVisibleTo, sitesVisibleTo, staffVisibleTo } from "./data/dashboard";
 import { canCreateIndividual } from "./data/permissions";
+import StaffAssignmentsControl from "./features/roles/StaffAssignmentsControl";
 import { canResetSampleWorkspace } from "./data/workspaceReset";
 import { can, defaultLandingPage, pageVisible, roleLabel } from "./data/status";
 import { REQUIREMENT_STATUS_TABS, matchesStatusTab } from "./data/statusTabs";
@@ -972,6 +973,9 @@ function WorkspaceApp() {
   const canAssign = can(session, "members.assign_roles");
   // ISP workflow P1: per-person grants of the PCSP pipeline permissions.
   const canManagePipelineGrants = can(session, "roles.manage");
+  // T454: the additive house / person assignment list (role default or a
+  // per-person grant; the RPCs re-check).
+  const canManageAssignments = can(session, "members.manage_assignments");
   // HR-ROLES (2026-09-13): the Roles & access page edits role templates —
   // HR can assign roles to people but cannot redefine the roles themselves.
   const canManageRoles = can(session, "roles.manage");
@@ -2190,7 +2194,7 @@ function WorkspaceApp() {
                             <th>Open requirements</th>
                             {/* LIFEPATH-P4 (certificates) */}
                             {canViewCerts && <th>Certificates</th>}
-                            {(canAssign || canResetPassword || canManagePipelineGrants) && <th>Access</th>}
+                            {(canAssign || canResetPassword || canManagePipelineGrants || canManageAssignments) && <th>Access</th>}
                             <th />
                           </tr>
                         </thead>
@@ -2259,7 +2263,7 @@ function WorkspaceApp() {
                                     )}
                                   </td>
                                 )}
-                                {(canAssign || canResetPassword || canManagePipelineGrants) && (
+                                {(canAssign || canResetPassword || canManagePipelineGrants || canManageAssignments) && (
                                   <td>
                                     <button
                                       type="button"
@@ -2321,6 +2325,23 @@ function WorkspaceApp() {
                               />
                             </section>
                           )}
+                          {canManageAssignments && (
+                            <section>
+                              <h3>Extra houses and people</h3>
+                              <p className="cell-sub">
+                                Give {member.name} more houses or people to work with, alongside their home house.
+                                Every change is logged.
+                              </p>
+                              <StaffAssignmentsControl
+                                key={`${member.id}-assignments`}
+                                userId={member.id}
+                                name={member.name}
+                                homeSiteId={member.siteId}
+                                homeSiteName={member.siteId ? member.site : ""}
+                                onChanged={notify}
+                              />
+                            </section>
+                          )}
                           {canManagePipelineGrants && (
                             <section>
                               <h3>PCSP pipeline permissions</h3>
@@ -2350,6 +2371,24 @@ function WorkspaceApp() {
                                 roleKey={member.roleKey}
                                 onChanged={notify}
                                 keys={PROTECTED_VALUE_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Who can manage houses and people</h3>
+                              <p className="cell-sub">
+                                Administrators hold this by default; grant it to anyone else here. Every grant and
+                                revoke is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-assignment-grant`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={STAFF_ASSIGNMENT_GRANT_KEYS}
                                 showHistory={false}
                               />
                             </section>

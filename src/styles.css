@@ -10205,6 +10205,64 @@ button.qa-row:hover {
   gap: 6px;
 }
 
+/* T454: Extra houses and people (Manage access). Existing tokens only;
+   status is always icon + text; every control is at least 48px tall. */
+.staff-assignments { display: grid; gap: 12px; }
+.staff-assignment-home { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; color: var(--color-ink); }
+.staff-assignment-subhead { margin: 6px 0 0; font-size: 0.9375rem; color: var(--color-ink); }
+.staff-assignment-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.staff-assignment-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  background: var(--color-sheet);
+}
+.staff-assignment-main { display: grid; gap: 4px; min-width: 0; }
+.staff-assignment-main strong { color: var(--color-ink); font-size: 1rem; }
+.staff-assignment-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.staff-assignment-status.is-current { color: var(--color-status-good); background: var(--color-status-good-bg); }
+.staff-assignment-status.is-upcoming { color: var(--color-status-due); background: var(--color-status-due-bg); }
+.staff-assignment-status.is-ended { color: var(--color-text-quiet); background: var(--color-sheet-soft); }
+.staff-assignment-row .button,
+.staff-assignment-add .button,
+.staff-assignment-end .button { min-height: 48px; padding-inline: 20px; border-radius: 10px; }
+.staff-assignment-end { flex-basis: 100%; display: grid; gap: 8px; }
+.staff-assignment-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.staff-assignment-add { display: grid; gap: 10px; padding-top: 4px; }
+.staff-assignment-add label,
+.staff-assignment-end label { display: grid; gap: 4px; font-weight: 600; color: var(--color-ink); }
+.staff-assignment-add select,
+.staff-assignment-add input[type="date"],
+.staff-assignment-end input[type="date"] {
+  width: 100%;
+  min-height: 48px;
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  padding: 0 12px;
+  font-size: 1rem;
+  color: var(--color-ink);
+  background: var(--color-sheet);
+}
+.staff-assignment-kind { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; padding: 0; border: 0; }
+.staff-assignment-kind legend { padding: 0; margin-bottom: 4px; }
+.staff-assignment-kind label { display: inline-flex; align-items: center; gap: 10px; min-height: 48px; font-weight: 600; }
+.staff-assignment-kind input { width: 22px; height: 22px; }
+.staff-assignment-add .button { justify-self: start; }
+
 /* QA auditor grant (Manage access). */
 .qa-auditor-grant { display: grid; gap: 10px; justify-items: start; }
 .qa-auditor-grant .button { min-height: 48px; }
