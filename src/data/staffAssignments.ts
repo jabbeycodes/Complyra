@@ -51,6 +51,18 @@ export interface AddStaffAssignmentInput {
   startsOn?: string | null;
 }
 
+/**
+ * T478 — what the "Add a house or a person" pickers offer for one staffer:
+ * the agency's houses and people the permission-holder may assign them TO
+ * (list_staff_assignment_options), NOT the viewer's own scoped workspace.
+ * Houses exclude the staffer's home house and houses with a current house
+ * assignment; people exclude those with a current person assignment.
+ */
+export interface StaffAssignmentOptions {
+  houses: { id: string; name: string }[];
+  people: { id: string; name: string; siteId: string | null; siteName: string | null }[];
+}
+
 /** The Activity log actions an add / end writes (target: the staffer's profile). */
 export const STAFF_ASSIGNMENT_ACTIONS = [
   "staff_assignment.added",

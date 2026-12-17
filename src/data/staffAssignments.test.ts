@@ -26,7 +26,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { LocalApi, MemoryStore } from "./localApi";
-import { HostedApi, mapStaffAssignmentView } from "./hostedApi";
+import { HostedApi, mapStaffAssignmentOptions, mapStaffAssignmentView } from "./hostedApi";
 import { createEvergreenSeed, DEMO_AGENCY_CODE } from "./seed";
 import * as appTypes from "./types";
 import type { SessionUser } from "./types";
@@ -64,6 +64,8 @@ const KEY = "members.manage_assignments" as const;
 
 const migration = readFileSync(
   new URL("../../supabase/migrations/20261217100000_staff_assignment_management.sql", import.meta.url), "utf8");
+const t478 = readFileSync(
+  new URL("../../supabase/migrations/20261217130000_staff_assignment_options_and_actor.sql", import.meta.url), "utf8");
 const seed = readFileSync(
   new URL("../../supabase/migrations/20261217100100_staff_assignment_permission_seed.sql", import.meta.url), "utf8");
 
@@ -438,5 +440,212 @@ describe("T454: the migration is the enforcement of record", () => {
     assert.doesNotMatch(migration, /create or replace function private\.has_permission/);
     assert.doesNotMatch(migration, /create or replace function private\.(can_read_site|dsp_works_at_site|can_read_individual)\b/,
       "no access rule changes");
+  });
+});
+
+describe("T478: a GRANTED house manager can assign beyond their own house", () => {
+  /** The seed's one house manager (home: Willow) and a Willow-home DSP. */
+  function granted() {
+    const w = world();
+    const hm = w.s.db.memberships.find((m) => m.roleKey === "house_manager")!;
+    assert.equal(hm.siteId, w.willow.id, "fixture: the house manager's own house is Willow");
+    const willowDsp = w.s.db.memberships.find((m) => m.roleKey === "dsp" && m.siteId === w.willow.id)!;
+    const cedarPerson = w.s.db.individuals.find((p) => p.siteId === w.cedar.id)!;
+    return { ...w, hm, willowDsp, cedarPerson };
+  }
+
+  it("the picker options are the agency's houses and people, not the holder's own scope", async () => {
+    const w = granted();
+    await w.asRole("administrator");
+    await w.api.setPipelinePermissionGrant(w.hm.userId, KEY, true);
+    await w.as(w.hm.userId);
+    const options = await w.api.listStaffAssignmentOptions(w.willowDsp.userId);
+    // The live failure: home house dropped from the viewer's single house left
+    // nothing. The options now come from the agency.
+    assert.deepEqual(options.houses.map((h) => h.name), ["Cedar House"],
+      "Cedar (outside the house manager's scope) is offered; the staffer's home (Willow) is not");
+    assert.ok(options.people.some((p) => p.id === w.cedarPerson.id && p.siteName === "Cedar House"),
+      "people at other houses are offered, with their house");
+    // Exactly the agency's people minus those with a current person assignment.
+    const today = centralTodayIso();
+    const held = new Set(w.s.db.assignments
+      .filter((a) => a.userId === w.willowDsp.userId && a.individualId && (!a.endsOn || a.endsOn >= today))
+      .map((a) => a.individualId));
+    assert.deepEqual(
+      options.people.map((p) => p.id).sort(),
+      w.s.db.individuals.filter((p) => p.agencyId === w.cedar.agencyId && !held.has(p.id)).map((p) => p.id).sort(),
+    );
+    assert.ok(options.people.every((p) => w.s.db.individuals.find((i) => i.id === p.id)!.agencyId === w.cedar.agencyId),
+      "never another agency's people");
+  });
+
+  it("a granted house manager adds a house outside their own scope, and it persists", async () => {
+    const w = granted();
+    await w.asRole("administrator");
+    await w.api.setPipelinePermissionGrant(w.hm.userId, KEY, true);
+    await w.as(w.hm.userId);
+    const row = await w.api.addStaffAssignment({ userId: w.willowDsp.userId, siteId: w.cedar.id });
+    assert.equal(row.siteName, "Cedar House");
+    // Persists: the list (a fresh read) carries it, and the picker no longer offers it.
+    await w.as(w.hm.userId);
+    const list = await w.api.listStaffAssignments(w.willowDsp.userId);
+    assert.ok(list.some((r) => r.id === row.id && r.siteId === w.cedar.id && r.endsOn === null));
+    const after = await w.api.listStaffAssignmentOptions(w.willowDsp.userId);
+    assert.deepEqual(after.houses, [], "a house with a current assignment is not offered again");
+    // …and a person at a house outside their scope.
+    const person = await w.api.addStaffAssignment({ userId: w.willowDsp.userId, individualId: w.cedarPerson.id });
+    assert.equal(person.siteId, w.cedar.id);
+    assert.ok(!(await w.api.listStaffAssignmentOptions(w.willowDsp.userId)).people.some((p) => p.id === w.cedarPerson.id));
+  });
+
+  it("an ungranted seat still cannot open the options or write", async () => {
+    const w = granted();
+    for (const role of ["house_manager", "dsp", "program_manager", "hr"]) {
+      await w.asRole(role);
+      await assert.rejects(w.api.listStaffAssignmentOptions(w.willowDsp.userId), /permission to manage assignments/, role);
+      await assert.rejects(w.api.addStaffAssignment({ userId: w.willowDsp.userId, siteId: w.cedar.id }),
+        /permission to manage assignments/, role);
+    }
+    // A revoke closes the options again.
+    await w.asRole("administrator");
+    await w.api.setPipelinePermissionGrant(w.hm.userId, KEY, true);
+    await w.api.setPipelinePermissionGrant(w.hm.userId, KEY, false);
+    await w.as(w.hm.userId);
+    await assert.rejects(w.api.listStaffAssignmentOptions(w.willowDsp.userId), /permission to manage assignments/);
+  });
+
+  it("cross-agency assignment is refused: another agency's house, person or staffer", async () => {
+    const w = granted();
+    const other = w.s.db.memberships.find((m) => m.agencyId !== w.cedar.agencyId)!;
+    w.s.db.sites.push({ ...structuredClone(w.cedar), id: "other-agency-site", agencyId: other.agencyId, name: "Other agency house" });
+    w.s.db.individuals.push({ ...structuredClone(w.cedarPerson), id: "other-agency-person", agencyId: other.agencyId, siteId: "other-agency-site" });
+    await w.asRole("administrator");
+    await w.api.setPipelinePermissionGrant(w.hm.userId, KEY, true);
+    await w.as(w.hm.userId);
+    const options = await w.api.listStaffAssignmentOptions(w.willowDsp.userId);
+    assert.ok(!options.houses.some((h) => h.id === "other-agency-site"), "not offered");
+    assert.ok(!options.people.some((p) => p.id === "other-agency-person"), "not offered");
+    await assert.rejects(w.api.addStaffAssignment({ userId: w.willowDsp.userId, siteId: "other-agency-site" }), /House not found/);
+    await assert.rejects(w.api.addStaffAssignment({ userId: w.willowDsp.userId, individualId: "other-agency-person" }), /Person not found/);
+    await assert.rejects(w.api.listStaffAssignmentOptions(other.userId), /Staff member not found/);
+    await assert.rejects(w.api.addStaffAssignment({ userId: other.userId, siteId: w.cedar.id }), /Staff member not found/);
+  });
+});
+
+describe("T477: the add / end Activity entries name the actor", () => {
+  it("the detail names who added and who ended, like the permission-change entries", async () => {
+    const w = world();
+    const hm = w.s.db.memberships.find((m) => m.roleKey === "house_manager")!;
+    const admin = await w.asRole("administrator");
+    await w.api.setPipelinePermissionGrant(hm.userId, KEY, true);
+    const grant = w.s.db.audit.find((e) => e.action === "access.permission_granted")!;
+    assert.ok(grant.detail.startsWith(`${admin.fullName} granted`), "the reference: permission entries lead with the actor");
+
+    const hmSession = await w.as(hm.userId);
+    const row = await w.api.addStaffAssignment({ userId: w.dsp.userId, siteId: w.willow.id });
+    const added = w.s.db.audit.find((e) => e.action === "staff_assignment.added")!;
+    assert.equal(added.actorId, hmSession.userId);
+    assert.ok(added.detail.startsWith(`${hmSession.fullName} added an assignment for `), added.detail);
+
+    await w.asRole("administrator");
+    await w.api.endStaffAssignment(row.id);
+    const ended = w.s.db.audit.find((e) => e.action === "staff_assignment.ended")!;
+    assert.ok(ended.detail.startsWith(`${admin.fullName} ended an assignment for `), ended.detail);
+  });
+});
+
+describe("T478: hosted half — the options RPC", () => {
+  const SESSION = {
+    userId: "hm-1", agencyId: "agency-1", roleKey: "house_manager", role: "house_manager",
+    siteId: "site-1", permissions: { ...defaultPermissions("house_manager"), [KEY]: true },
+  } as unknown as SessionUser;
+
+  function hosted(session: SessionUser, reply: unknown) {
+    const calls: { fn: string; args: Record<string, unknown> }[] = [];
+    const client = {
+      rpc: async (fn: string, args: Record<string, unknown>) => {
+        calls.push({ fn, args });
+        return { data: reply, error: null };
+      },
+      from: () => {
+        throw new Error("no direct table access expected — the options come from the RPC, not scoped tables");
+      },
+    } as unknown as SupabaseClient;
+    const api = new HostedApi(client);
+    (api as unknown as { getSession: () => Promise<SessionUser> }).getSession = async () => session;
+    return { api, calls };
+  }
+
+  const REPLY = {
+    houses: [{ id: "site-2", name: "Willow House" }],
+    people: [{ id: "ind-9", name: "A person", site_id: "site-2", site_name: "Willow House" }],
+  };
+
+  it("a granted seat calls list_staff_assignment_options and maps the reply", async () => {
+    const { api, calls } = hosted(SESSION, REPLY);
+    const options = await api.listStaffAssignmentOptions("dsp-1");
+    assert.deepEqual(calls, [{ fn: "list_staff_assignment_options", args: { p_user_id: "dsp-1" } }]);
+    assert.deepEqual(options, {
+      houses: [{ id: "site-2", name: "Willow House" }],
+      people: [{ id: "ind-9", name: "A person", siteId: "site-2", siteName: "Willow House" }],
+    });
+  });
+
+  it("an ungranted seat sends nothing", async () => {
+    const { api, calls } = hosted({ ...SESSION, permissions: defaultPermissions("house_manager") } as unknown as SessionUser, REPLY);
+    await assert.rejects(api.listStaffAssignmentOptions("dsp-1"), /permission/);
+    assert.equal(calls.length, 0);
+  });
+
+  it("an empty or partial reply maps to empty lists", () => {
+    assert.deepEqual(mapStaffAssignmentOptions({}), { houses: [], people: [] });
+  });
+});
+
+describe("T478 / T477: the migration is the enforcement of record", () => {
+  const body = (fn: string) => {
+    const start = t478.indexOf(`create or replace function public.${fn}(`);
+    assert.ok(start >= 0, `${fn} defined`);
+    return t478.slice(start, t478.indexOf("$$;", t478.indexOf("as $$", start)));
+  };
+
+  it("the options RPC uses the same agency + permission gate as the writes, and only reads", () => {
+    const options = body("list_staff_assignment_options");
+    assert.match(options, /private\.staff_assignment_agency\(p_user_id\)/);
+    assert.match(options, /private\.can_manage_staff_assignments\(v_agency_id\)/);
+    assert.match(options, /s\.agency_id = v_agency_id/, "houses: this agency only");
+    assert.match(options, /i\.agency_id = v_agency_id/, "people: this agency only");
+    assert.match(options, /s\.id is distinct from v_home/, "never the staffer's home house");
+    assert.doesNotMatch(options, /\b(insert|update|delete)\b/i, "read-only");
+    assert.match(options, /\bstable\b/);
+    assert.match(t478, /revoke all on function public\.list_staff_assignment_options\(uuid\) from public, anon/);
+    assert.match(t478, /grant execute on function public\.list_staff_assignment_options\(uuid\) to authenticated/);
+  });
+
+  it("the writes keep every check — write authority is not widened", () => {
+    for (const fn of ["add_staff_assignment", "end_staff_assignment"]) {
+      assert.match(body(fn), /private\.can_manage_staff_assignments\(/, fn);
+      assert.match(t478, new RegExp(`revoke all on function public\\.${fn}\\([^)]*\\) from public, anon`));
+    }
+    const add = body("add_staff_assignment");
+    assert.match(add, /private\.staff_assignment_agency\(p_user_id\)/);
+    assert.match(add, /from public\.sites where id = p_site_id and agency_id = v_agency_id/, "house must be in the agency");
+    assert.match(add, /where id = p_individual_id and agency_id = v_agency_id/, "person must be in the agency");
+    assert.doesNotMatch(add, /update public\.memberships|update public\.staff_assignments/i);
+    assert.doesNotMatch(t478, /delete from public\.staff_assignments/i);
+    assert.doesNotMatch(t478, /create or replace function private\.(has_permission|can_read_site|dsp_works_at_site|can_read_individual|can_manage_staff_assignments)\b/,
+      "no access rule or gate changes");
+  });
+
+  it("add / end details lead with the actor's name, and never an Individual's name", () => {
+    const add = body("add_staff_assignment");
+    const end = body("end_staff_assignment");
+    for (const b of [add, end]) {
+      assert.match(b, /select nullif\(btrim\(full_name\), ''\) into v_actor from public\.profiles where id = auth\.uid\(\)/);
+      assert.doesNotMatch(b, /v_individual\.full_name|i\.full_name/);
+    }
+    assert.match(add, /format\('%s added an assignment for %s: house/);
+    assert.match(add, /format\('%s added an assignment for %s: one person at house/);
+    assert.match(end, /format\('%s ended an assignment for %s:/);
   });
 });
