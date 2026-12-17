@@ -254,6 +254,12 @@ import {
   staffActiveAtSite,
 } from "./access";
 import { assertSiteHasCapacity, countIndividualsAtSite } from "./siteCapacity";
+import {
+  checkAddStaffAssignment,
+  checkEndStaffAssignment,
+  type AddStaffAssignmentInput,
+  type StaffAssignmentView,
+} from "./staffAssignments";
 import type {
   AcknowledgmentPacket,
   AddCertificateInput,
@@ -294,6 +300,7 @@ import type {
   ServiceLogEntry,
   ServiceLogKind,
   SessionUser,
+  StaffAssignment,
   StaffCertificate,
   StaffClearanceRow,
   StaffTrainingProfile,
@@ -2361,6 +2368,23 @@ export interface ComplyraApi {
     permissionKey: import("./ispConfiguration").PipelineGrantableKey,
     granted: boolean,
   ): Promise<void>;
+  /**
+   * T454 — one staff member's house / person assignments, newest first
+   * (members.manage_assignments, role default or per-person grant).
+   */
+  listStaffAssignments(userId: string): Promise<import("./staffAssignments").StaffAssignmentView[]>;
+  /**
+   * T454 — add one house OR person assignment alongside the existing ones.
+   * Never touches the membership home or other rows. Logged.
+   */
+  addStaffAssignment(
+    input: import("./staffAssignments").AddStaffAssignmentInput,
+  ): Promise<import("./staffAssignments").StaffAssignmentView>;
+  /** T454 — end-date one assignment (its last day; default today). Never deletes. Logged. */
+  endStaffAssignment(
+    assignmentId: string,
+    endsOn?: string | null,
+  ): Promise<import("./staffAssignments").StaffAssignmentView>;
 }
 
 /**
@@ -20366,6 +20390,163 @@ export class LocalApi implements ComplyraApi {
       log(this.store, session, "access.permission_revoked", `${session.fullName} revoked the permission "${label}" from ${staffName}.`, "profile", staffId);
     }
     await persistMeta(this.store);
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* T454 — staff assignment management. Mirrors list_staff_assignments */
+  /* / add_staff_assignment / end_staff_assignment (20261217100000).    */
+  /* ---------------------------------------------------------------- */
+
+  /** The agency of a current member the caller shares, after the capability check. */
+  private assignmentScope(userId: string) {
+    const session = assertSession(this.store);
+    const today = centralTodayIso();
+    const member = this.store.db.memberships.find(
+      (m) =>
+        m.userId === userId &&
+        m.agencyId === session.agencyId &&
+        (!m.expiresOn || m.expiresOn >= today),
+    );
+    if (!member) throw new Error("Staff member not found in your agency.");
+    if (!hasPermission(session, "members.manage_assignments")) {
+      throw new Error("You don't have permission to manage assignments.");
+    }
+    return { session, member, today };
+  }
+
+  private assignmentView(session: SessionUser, row: StaffAssignment): StaffAssignmentView {
+    const person = row.individualId
+      ? this.store.db.individuals.find((p) => p.id === row.individualId && p.agencyId === row.agencyId)
+      : undefined;
+    const siteId = row.siteId ?? person?.siteId ?? null;
+    const site = siteId
+      ? this.store.db.sites.find((s) => s.id === siteId && s.agencyId === row.agencyId)
+      : undefined;
+    const readable = person
+      ? canReadIndividual(session, person, this.store.db.assignments, this.store.db.individuals)
+      : false;
+    return {
+      id: row.id,
+      agencyId: row.agencyId,
+      userId: row.userId,
+      kind: row.individualId ? "person" : "house",
+      siteId,
+      siteName: site?.name ?? null,
+      individualId: row.individualId,
+      individualName: readable ? person!.fullName : null,
+      startsOn: row.startsOn,
+      endsOn: row.endsOn,
+      createdAt: "",
+    };
+  }
+
+  async listStaffAssignments(userId: string): Promise<StaffAssignmentView[]> {
+    const { session } = this.assignmentScope(userId);
+    return this.store.db.assignments
+      .map((row, index) => ({ row, index }))
+      .filter(({ row }) => row.agencyId === session.agencyId && row.userId === userId)
+      .sort((a, b) => b.row.startsOn.localeCompare(a.row.startsOn) || b.index - a.index)
+      .map(({ row }) => this.assignmentView(session, row));
+  }
+
+  async addStaffAssignment(input: AddStaffAssignmentInput): Promise<StaffAssignmentView> {
+    const { session, member, today } = this.assignmentScope(input.userId);
+    const startsOn = checkAddStaffAssignment(input, today);
+    const mine = this.store.db.assignments.filter(
+      (a) =>
+        a.agencyId === session.agencyId &&
+        a.userId === input.userId &&
+        (!a.endsOn || a.endsOn >= today),
+    );
+    let siteId: string;
+    let individualId: string | null = null;
+    if (input.siteId) {
+      const site = this.store.db.sites.find((s) => s.id === input.siteId && s.agencyId === session.agencyId);
+      if (!site) throw new Error("House not found.");
+      if (member.siteId === site.id) throw new Error("This house is already their home house.");
+      if (mine.some((a) => !a.individualId && a.siteId === site.id)) {
+        throw new Error("They already have a current assignment to this house.");
+      }
+      siteId = site.id;
+    } else {
+      const person = this.store.db.individuals.find(
+        (p) => p.id === input.individualId && p.agencyId === session.agencyId,
+      );
+      if (!person) throw new Error("Person not found.");
+      if (mine.some((a) => a.individualId === person.id)) {
+        throw new Error("They already have a current assignment to this person.");
+      }
+      siteId = person.siteId;
+      individualId = person.id;
+    }
+    const row: StaffAssignment = {
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      userId: input.userId,
+      individualId,
+      siteId,
+      startsOn,
+      endsOn: null,
+    };
+    this.store.db.assignments.push(row);
+    const siteName = this.store.db.sites.find((s) => s.id === siteId)?.name ?? "a house";
+    const staffName = ownerName(this.store, input.userId);
+    log(
+      this.store,
+      session,
+      "staff_assignment.added",
+      individualId
+        ? `Assignment added for ${staffName}: one person at house "${siteName}", starting ${startsOn}, no end date.`
+        : `Assignment added for ${staffName}: house "${siteName}", starting ${startsOn}, no end date.`,
+      "profile",
+      input.userId,
+      {
+        assignment_id: row.id,
+        user_id: row.userId,
+        kind: individualId ? "person" : "house",
+        site_id: row.siteId,
+        individual_id: row.individualId,
+        starts_on: row.startsOn,
+        ends_on: row.endsOn,
+      },
+    );
+    await persistMeta(this.store);
+    return this.assignmentView(session, row);
+  }
+
+  async endStaffAssignment(assignmentId: string, endsOn?: string | null): Promise<StaffAssignmentView> {
+    const session = assertSession(this.store);
+    const row = this.store.db.assignments.find(
+      (a) => a.id === assignmentId && a.agencyId === session.agencyId,
+    );
+    if (!row) throw new Error("Assignment not found.");
+    if (!hasPermission(session, "members.manage_assignments")) {
+      throw new Error("You don't have permission to manage assignments.");
+    }
+    const last = checkEndStaffAssignment(row, endsOn, centralTodayIso());
+    row.endsOn = last;
+    const view = this.assignmentView(session, row);
+    log(
+      this.store,
+      session,
+      "staff_assignment.ended",
+      `Assignment ended for ${ownerName(this.store, row.userId)}: ${
+        row.individualId ? "one person at house" : "house"
+      } "${view.siteName ?? "a house"}", last day ${last}.`,
+      "profile",
+      row.userId,
+      {
+        assignment_id: row.id,
+        user_id: row.userId,
+        kind: view.kind,
+        site_id: row.siteId,
+        individual_id: row.individualId,
+        starts_on: row.startsOn,
+        ends_on: row.endsOn,
+      },
+    );
+    await persistMeta(this.store);
+    return view;
   }
 
   async listPhysicianOrders(individualId: string): Promise<PhysicianOrderLine[]> {
