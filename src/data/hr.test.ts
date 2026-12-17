@@ -857,7 +857,8 @@ test("HR-HUB: all hub keys are declared with labels", () => {
   assert.equal(PERMISSION_LABELS["hub.view_team"], "View team schedules and attendance");
   assert.equal(
     PERMISSION_LABELS["hub.approve_payroll"],
-    "Lock pay periods and prepare payroll",
+    // D64: locking / exporting moved to the payroll.* keys.
+    "Open the Payroll tab (pay periods and who approved each timecard)",
   );
   assert.equal(PERMISSION_LABELS["hub.manage_documents"], "Manage HR documents");
 });
@@ -1645,11 +1646,14 @@ test("PHASE2: validateShiftSwap ignores the offered shift itself in the requeste
 // hub.manage_pay_settings permission
 // ---------------------------------------------------------------------------
 
-test("PHASE2: hub.manage_pay_settings defaults for admin/PM/HR only", () => {
-  for (const role of ["administrator", "program_manager", "hr"]) {
+test("PHASE2 + D64: hub.manage_pay_settings defaults for admin/HR only", () => {
+  for (const role of ["administrator", "hr"]) {
     assert.equal(defaultPermissions(role)["hub.manage_pay_settings"], true, role);
   }
   for (const role of [
+    // D64 (2026-12-17): pay settings are HR / administrator by default; a PM
+    // gets them only by a per-person grant or a role change.
+    "program_manager",
     "house_manager",
     "dsp",
     "nurse",
@@ -1663,7 +1667,7 @@ test("PHASE2: hub.manage_pay_settings defaults for admin/PM/HR only", () => {
   }
   assert.equal(
     PERMISSION_LABELS["hub.manage_pay_settings"],
-    "Configure accrual policies and overtime rules",
+    "Edit pay settings and pay rates (overtime rules, leave accrual, per-site pay rates, employee numbers)",
   );
 });
 
