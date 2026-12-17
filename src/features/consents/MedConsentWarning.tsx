@@ -1,6 +1,8 @@
 /**
  * MedConsentWarning — the loud, non-blocking medication-consent
- * banner (founder decision 2026-11-11). Renders only when the
+ * banner (founder decision 2026-11-11). Chart surface only: D65
+ * (founder, 2026-12-17) took it off every MAR surface — desktop MAR
+ * card and phone MAR — so it must not be mounted on a MAR. Renders only when the
  * Individual's medication administration consent is expired,
  * missing, revoked, or declined (medConsentWarningText); it never disables
  * or gates a medication action. The load state is part of the
@@ -42,7 +44,7 @@ export function MedConsentWarning({
 
 /**
  * The DataProvider-backed form for surfaces that do not already
- * hold the consent register (the chart, the chart MAR card): loads
+ * hold the consent register (the Individual chart header): loads
  * the register through the shared hook and renders nothing while
  * it loads, fails, or the viewer's role cannot see consents.
  */

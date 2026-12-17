@@ -2,7 +2,6 @@ import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import type { Medication } from "../data/chart";
-import { DEFAULT_CONSENT_TYPES } from "../data/consents";
 import { projectMedInventory } from "../data/medInventory";
 import { centralTodayIso } from "../data/menuRecords";
 import { marDayHeading, shiftIsoDate } from "./mobile/mar";
@@ -165,36 +164,6 @@ describe("desktop MAR dated view (rendered)", () => {
         });
       },
       getStaffTrainingProfile: async () => ({ clearedForInRatio: true }),
-      // The card also loads the consent register (the 2026-11-11
-      // medication-consent warning); this Individual holds a current
-      // medication consent, so no banner renders.
-      getConsents: async () => ({
-        types: DEFAULT_CONSENT_TYPES,
-        records: [
-          {
-            id: "c-med-fixture",
-            individualId: "ind-1",
-            agencyId: "a",
-            typeId: "medication",
-            covers: "Medication administration",
-            giver: "guardian",
-            giverName: "Sam Rivera",
-            relationship: "Parent and guardian",
-            signedOn: "2026-01-12",
-            effectiveOn: "2026-01-12",
-            reviewOn: "2027-01-12",
-            supersedesId: null,
-            createdBy: "hm",
-            createdAt: "2026-01-12T15:00:00.000Z",
-            activatedBy: "hm",
-            activatedAt: "2026-01-12T15:05:00.000Z",
-          },
-        ],
-        revocations: [],
-        individuals: [
-          { id: "ind-1", agencyId: "a", siteId: "s1", fullName: "Fixture Person" },
-        ],
-      }),
     };
     const api = new Proxy(known, {
       get: (target, prop: string) => target[prop] ?? (async () => []),
