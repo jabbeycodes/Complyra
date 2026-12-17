@@ -874,9 +874,12 @@ describe("settled time stays settled, and nobody decides their own", () => {
     await store.lockPayPeriod(p.id);
     await assert.rejects(() => store.decidePunchCorrection(c.id, true), /locked/);
     await assert.rejects(() => store.submitTimecard(p.id), /locked/);
-    const reopened = await store.reopenPayPeriod(p.id);
+    // D64 / T443: a reopen needs a reason.
+    await assert.rejects(() => store.reopenPayPeriod(p.id, "  "), /Say why/);
+    const reopened = await store.reopenPayPeriod(p.id, "Late correction");
     assert.equal(reopened.status, "open");
     assert.equal(reopened.lockedAt, null);
+    assert.equal(reopened.reopenReason, "Late correction");
     await store.decidePunchCorrection(c.id, true);
     assert.equal((await readPunch()).punchedAt, todayAt(7));
   });
@@ -888,6 +891,9 @@ describe("settled time stays settled, and nobody decides their own", () => {
       () => store.decideTimecard(p.id, SEED.staffId, "changes_requested", "With a reason"),
       /already approved/,
     );
+    // D64: a period is locked before it is exported (the database refuses open → exported).
+    await assert.rejects(() => store.markPayPeriodExported(p.id), /Lock the pay period/);
+    await store.lockPayPeriod(p.id);
     await store.markPayPeriodExported(p.id);
     await assert.rejects(() => store.decideTimecard(p.id, SEED.staffId, "changes_requested", "x"), /sent to payroll/);
   });

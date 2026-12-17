@@ -4861,7 +4861,15 @@ function PayrollTab({
   sites?: HubSite[];
 }) {
   const canManagePaySettings = hasPermission(session, "hub.manage_pay_settings");
+  // D64: each pay-period power is its own permission (HR + administrator by
+  // default, grantable per person). A seat without one simply does not get
+  // that control; the database refuses the write either way.
+  const canCreatePeriod = hasPermission(session, "payroll.create_period");
+  const canLockPeriod = hasPermission(session, "payroll.lock_period");
+  const canReopenPeriod = hasPermission(session, "payroll.reopen_period");
+  const canExportPayroll = hasPermission(session, "payroll.export");
   const [reopeningId, setReopeningId] = useState<string | null>(null);
+  const [reopenReason, setReopenReason] = useState("");
   const [periods, setPeriods] = useState<HrPayPeriod[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -4922,12 +4930,18 @@ function PayrollTab({
   };
 
   const reopen = async (id: string) => {
+    const why = reopenReason.trim();
+    if (!why) {
+      setError("Say why this pay period is being reopened.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      const updated = await store.reopenPayPeriod(id);
+      const updated = await store.reopenPayPeriod(id, why);
       setPeriods((prev) => prev.map((p) => (p.id === id ? updated : p)));
       setReopeningId(null);
+      setReopenReason("");
     } catch (err) {
       setError(errMessage(err, "Could not reopen the period."));
     } finally {
@@ -5021,6 +5035,7 @@ function PayrollTab({
         for Paycor/ADP/Gusto import. No payroll is processed inside Complyrer.
       </p>
       {error && <div className="hub-error" role="alert">{error}</div>}
+      {canCreatePeriod && (
       <div className="hub-inline-form" style={{ marginBottom: 20 }}>
         <h3>New pay period</h3>
         <div className="hub-form">
@@ -5039,10 +5054,15 @@ function PayrollTab({
           </button>
         </div>
       </div>
+      )}
       {loading ? (
         <p>Loading pay periods…</p>
       ) : periods.length === 0 ? (
-        <Empty title="No pay periods yet" text="Create the first period above." mark="quiet" />
+        <Empty
+          title="No pay periods yet"
+          text={canCreatePeriod ? "Create the first period above." : "Pay periods appear here once one is created."}
+          mark="quiet"
+        />
       ) : (
         <ul className="hub-list">
           {periods.map((p) => (
@@ -5061,35 +5081,65 @@ function PayrollTab({
               </div>
               <div className="hub-row">
                 <span className={statusClass(p.status)}>{p.status}</span>
-                {p.status === "open" && (
+                {p.status === "open" && canLockPeriod && (
                   <button className="hub-btn" disabled={busy} onClick={() => lock(p.id)}>
                     <Lock size={16} /> Lock period
                   </button>
                 )}
                 {p.status !== "open" && reopeningId !== p.id && (
                   <>
-                    <button className="hub-btn" disabled={busy} onClick={() => setReopeningId(p.id)}>
-                      Reopen period
-                    </button>
-                    <button className="hub-btn primary" disabled={busy} onClick={() => exportCsv(p)}>
-                      <Download size={16} /> Export CSV
-                    </button>
+                    {canReopenPeriod && (
+                      <button
+                        className="hub-btn"
+                        disabled={busy}
+                        onClick={() => {
+                          setReopeningId(p.id);
+                          setReopenReason("");
+                        }}
+                      >
+                        Reopen period
+                      </button>
+                    )}
+                    {canExportPayroll && (
+                      <button className="hub-btn primary" disabled={busy} onClick={() => exportCsv(p)}>
+                        <Download size={16} /> Export CSV
+                      </button>
+                    )}
                   </>
                 )}
               </div>
-              {reopeningId === p.id && (
-                <div className="hub-row">
+              {p.status === "open" && p.reopenReason && (
+                <span className="hub-item-sub">Reopened: {p.reopenReason}</span>
+              )}
+              {reopeningId === p.id && canReopenPeriod && (
+                <div className="hub-inline-form">
                   <span className="hub-item-sub">
                     {p.status === "exported"
                       ? "This period was already exported. If payroll was run from that file, changes here will not reach it until you export again."
                       : "Timecards in this period can change again until you lock it."}
                   </span>
-                  <button className="hub-btn danger" disabled={busy} onClick={() => reopen(p.id)}>
-                    Yes, reopen
-                  </button>
-                  <button className="hub-btn" disabled={busy} onClick={() => setReopeningId(null)}>
-                    Cancel
-                  </button>
+                  <label>
+                    Why are you reopening it?
+                    <textarea
+                      value={reopenReason}
+                      onChange={(e) => setReopenReason(e.target.value)}
+                      maxLength={1000}
+                      rows={2}
+                      required
+                    />
+                  </label>
+                  <div className="hub-form-actions">
+                    <button
+                      className="hub-btn danger"
+                      disabled={busy || !reopenReason.trim()}
+                      onClick={() => reopen(p.id)}
+                    >
+                      Yes, reopen
+                    </button>
+                    <button className="hub-btn" disabled={busy} onClick={() => setReopeningId(null)}>
+                      Cancel
+                    </button>
+                  </div>
                 </div>
               )}
               <PayPeriodTimecards

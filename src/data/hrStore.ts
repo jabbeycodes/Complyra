@@ -476,7 +476,12 @@ export interface HrStore {
   createPayPeriod(startsOn: string, endsOn: string): Promise<HrPayPeriod>;
   lockPayPeriod(id: string): Promise<HrPayPeriod>;
   markPayPeriodExported(id: string): Promise<HrPayPeriod>;
-  reopenPayPeriod(id: string): Promise<HrPayPeriod>;
+  /**
+   * D64 / T443: reopen a locked or exported period. The reason is required
+   * (the database refuses a reopen without one) and is written to the
+   * Activity log with the actor. Needs payroll.reopen_period.
+   */
+  reopenPayPeriod(id: string, reason: string): Promise<HrPayPeriod>;
   getTimecardApproval(periodId: string, staffId: string): Promise<HrTimecardApproval | null>;
   /** Every visible timecard approval row in one pay period (Payroll tab). */
   listTimecardApprovals(periodId: string): Promise<HrTimecardApproval[]>;
@@ -928,6 +933,9 @@ function mapPeriod(r: Record<string, unknown>): HrPayPeriod {
     status: r.status as HrPayPeriod["status"],
     lockedBy: r.locked_by == null ? null : String(r.locked_by),
     lockedAt: r.locked_at == null ? null : String(r.locked_at),
+    reopenReason: r.reopen_reason == null ? null : String(r.reopen_reason),
+    reopenedBy: r.reopened_by == null ? null : String(r.reopened_by),
+    reopenedAt: r.reopened_at == null ? null : String(r.reopened_at),
   };
 }
 
@@ -2120,14 +2128,20 @@ export class SupabaseHrStore implements HrStore {
     return mapPeriod(data as Record<string, unknown>);
   }
 
-  private async setPeriodStatus(id: string, status: HrPayPeriod["status"]): Promise<HrPayPeriod> {
+  /**
+   * D64: one status write. The database's pay-period guard
+   * (private.guard_hr_pay_period) checks the specific permission for the
+   * transition, stamps who and when, and logs it — so the client sends only
+   * the new status (and, on a reopen, the reason).
+   */
+  private async setPeriodStatus(
+    id: string,
+    status: HrPayPeriod["status"],
+    reopenReason?: string,
+  ): Promise<HrPayPeriod> {
     const { data, error } = await this.client
       .from("hr_pay_periods")
-      .update({
-        status,
-        locked_by: status === "open" ? null : this.userId,
-        locked_at: status === "open" ? null : nowIso(),
-      })
+      .update(status === "open" ? { status, reopen_reason: reopenReason ?? null } : { status })
       .eq("id", id)
       .eq("agency_id", this.agencyId)
       .select()
@@ -2144,8 +2158,10 @@ export class SupabaseHrStore implements HrStore {
     return this.setPeriodStatus(id, "exported");
   }
 
-  async reopenPayPeriod(id: string): Promise<HrPayPeriod> {
-    return this.setPeriodStatus(id, "open");
+  async reopenPayPeriod(id: string, reason: string): Promise<HrPayPeriod> {
+    const why = reason.trim();
+    if (!why) throw new Error("Say why this pay period is being reopened.");
+    return this.setPeriodStatus(id, "open", why);
   }
 
   async getTimecardApproval(
@@ -6236,13 +6252,33 @@ class LocalHrStore implements HrStore {
     });
   }
 
-  private setPeriodStatus(id: string, status: HrPayPeriod["status"]): HrPayPeriod {
+  /** Mirrors private.guard_hr_pay_period's transition rules (D64). */
+  private setPeriodStatus(id: string, status: HrPayPeriod["status"], reopenReason?: string): HrPayPeriod {
     return this.mutate((b) => {
       const p = b.periods.find((x) => x.id === id);
       if (!p) throw new Error("Pay period not found.");
+      if (status === "exported" && p.status === "open") {
+        throw new Error("Lock the pay period before exporting it.");
+      }
+      if (status === "locked" && p.status === "exported") {
+        throw new Error("An exported pay period can only be reopened.");
+      }
+      if (status === "open" && p.status !== "open") {
+        const why = (reopenReason ?? "").trim();
+        if (!why) throw new Error("Say why this pay period is being reopened.");
+        p.reopenReason = why;
+        p.reopenedBy = this.userId;
+        p.reopenedAt = nowIso();
+        p.lockedBy = null;
+        p.lockedAt = null;
+      } else if (status !== "open") {
+        p.lockedBy = this.userId;
+        p.lockedAt = nowIso();
+        p.reopenReason = null;
+        p.reopenedBy = null;
+        p.reopenedAt = null;
+      }
       p.status = status;
-      p.lockedBy = status === "open" ? null : this.userId;
-      p.lockedAt = status === "open" ? null : nowIso();
       return p;
     });
   }
@@ -6255,8 +6291,8 @@ class LocalHrStore implements HrStore {
     return this.setPeriodStatus(id, "exported");
   }
 
-  async reopenPayPeriod(id: string): Promise<HrPayPeriod> {
-    return this.setPeriodStatus(id, "open");
+  async reopenPayPeriod(id: string, reason: string): Promise<HrPayPeriod> {
+    return this.setPeriodStatus(id, "open", reason);
   }
 
   async getTimecardApproval(

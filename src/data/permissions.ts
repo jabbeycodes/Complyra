@@ -130,6 +130,23 @@ export const PERMISSION_KEYS = [
   // list_staff_assignments (private.can_manage_staff_assignments); every
   // change is Activity-logged.
   "members.manage_assignments",
+  // D64 (founder ruling 2026-12-17; closes T428, folds in T443): supervisors
+  // own time, HR / payroll admins own money and the payroll cycle. Each pay
+  // period power is its own permission — HR + administrator by default, the
+  // Program Manager keeps timecard approval (hub.review_timecards) only — and
+  // each is grantable to / revocable from any one staff member by an
+  // administrator (Manage access; set_pipeline_permission_grant, logged).
+  // Enforced on every write path by private.guard_hr_pay_period (the
+  // hr_pay_periods trigger) through private.has_permission, which honours
+  // the per-person grants (20261217140000).
+  "payroll.create_period",
+  "payroll.lock_period",
+  // Reopening a locked or exported period requires a reason, written to the
+  // Activity log with the actor (T443 / D40).
+  "payroll.reopen_period",
+  // Mark a period exported, plus the export's own data reads (per-site pay
+  // rates, employee numbers, assigning a missing number at export).
+  "payroll.export",
 ] as const;
 
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
@@ -286,8 +303,14 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "delegation.training.review",
       "delegation.training.approve",
       "delegation.acknowledge",
-      // HR-EMPLOYEE-HUB: full hub management (scheduling, timecards, time-off,
-      // team view, payroll lock, HR documents).
+      // HR-EMPLOYEE-HUB: hub management (scheduling, timecard approval,
+      // time-off, team view, HR documents). D64 (2026-12-17): the PM keeps
+      // timecard approval and the Payroll tab's view (hub.approve_payroll:
+      // pay periods and who approved each timecard). Creating, locking,
+      // reopening and exporting pay periods (payroll.*) and pay settings /
+      // pay rates (hub.manage_pay_settings) are HR + administrator by
+      // default; an administrator grants any of them to a trusted PM in
+      // Manage access, or switches them on for the role.
       "hub.access",
       "hub.manage_schedule",
       "hub.review_timecards",
@@ -297,8 +320,6 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "hub.manage_documents",
       // HR-STAFFING (2026-09-16): recurring staffing patterns agency-wide.
       "hub.manage_staffing",
-      // HR-PHASE2 (2026-09-16): accrual policies + overtime rules.
-      "hub.manage_pay_settings",
       // MESSAGING: staff-to-staff internal messaging.
       "messages.use",
       // THERAP-CORE-GAPS-1: event reports, behavior supports, health tracking.
@@ -434,6 +455,12 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "hub.manage_staffing",
       // HR-PHASE2 (2026-09-16): accrual policies + overtime rules.
       "hub.manage_pay_settings",
+      // D64: HR owns the payroll cycle — create, lock, reopen (with a
+      // logged reason) and export pay periods.
+      "payroll.create_period",
+      "payroll.lock_period",
+      "payroll.reopen_period",
+      "payroll.export",
       // MESSAGING: HR is an operational staff role for internal messaging
       // (messaging is staff communication, not a care-record surface).
       "messages.use",
@@ -568,11 +595,12 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   "hub.review_timecards": "Review and correct staff timecards",
   "hub.approve_time_off": "Approve or deny time-off requests",
   "hub.view_team": "View team schedules and attendance",
-  "hub.approve_payroll": "Lock pay periods and prepare payroll",
+  // D64: no longer writes pay periods — the payroll.* keys below do.
+  "hub.approve_payroll": "Open the Payroll tab (pay periods and who approved each timecard)",
   "hub.manage_documents": "Manage HR documents",
   "hub.manage_staffing": "Configure recurring staffing patterns",
   // HR-PHASE2
-  "hub.manage_pay_settings": "Configure accrual policies and overtime rules",
+  "hub.manage_pay_settings": "Edit pay settings and pay rates (overtime rules, leave accrual, per-site pay rates, employee numbers)",
   // KIOSK — granted per staff member by admins (see hr_staff_permission_grants),
   // never enabled by default in any role pack.
   "hub.remote_punch": "Clock in/out from a personal device",
@@ -595,6 +623,11 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   "hr.reveal_cover_sheet_values": "Reveal a cover sheet's full SSN, date of birth and driver's license number (every reveal is logged; printouts stay masked)",
   // T454
   "members.manage_assignments": "Add or end a staff member's extra houses and people (assignments; every change is logged)",
+  // D64
+  "payroll.create_period": "Create pay periods",
+  "payroll.lock_period": "Lock pay periods",
+  "payroll.reopen_period": "Reopen a locked or exported pay period (a reason is required and logged)",
+  "payroll.export": "Export payroll (mark a period sent to payroll; reads pay rates and employee numbers for the file)",
 };
 
 /**

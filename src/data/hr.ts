@@ -144,6 +144,10 @@ export interface HrPayPeriod {
   status: "open" | "locked" | "exported";
   lockedBy: string | null;
   lockedAt: string | null;
+  /** D64 / T443: why the period was last reopened (set on reopen, cleared on lock/export). */
+  reopenReason?: string | null;
+  reopenedBy?: string | null;
+  reopenedAt?: string | null;
 }
 
 export interface HrTimecardApproval {
