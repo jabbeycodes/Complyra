@@ -9956,6 +9956,17 @@ button.qa-row:hover {
 .readiness-reasons { margin: 0; padding-left: 18px; font-size: var(--text-sm, 0.875rem); line-height: 1.35; overflow-wrap: anywhere; }
 .readiness-reasons li + li { margin-top: 2px; }
 .readiness-reasons-more { list-style: none; margin-left: -18px; color: var(--muted, #5f6b5a); }
+
+/* D63 — Individual chart readiness: "x of y" + named missing items + N/A
+   reasons. Icon + text carry status; colour only reinforces it. */
+.individual-readiness.is-compact { display: grid; gap: 6px; text-align: left; }
+.individual-readiness.is-compact > .badge { justify-self: start; }
+.individual-readiness-figure { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 6px; }
+.individual-readiness h3 { margin: 14px 0 6px; font-size: var(--text-sm, 0.875rem); }
+.individual-readiness-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.individual-readiness-list > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.individual-readiness-na { display: grid; gap: 6px; flex-basis: 100%; }
+.individual-readiness-na textarea { min-height: 64px; width: 100%; }
 .readiness-reasons-inline { font-size: var(--text-sm, 0.875rem); line-height: 1.35; overflow-wrap: anywhere; }
 .readiness-verdict-note { font-size: var(--text-sm, 0.875rem); color: var(--muted, #5f6b5a); }
 .readiness-self { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin: 8px 0 12px; }

@@ -1,6 +1,7 @@
 import type { Appointment } from "./appointments";
 import type { DelegationForm, IndividualRecord, SessionUser } from "./types";
 import { centralTodayIso } from "./menuRecords";
+import { normalizeReadinessExclusions, type ReadinessExclusion } from "./readinessExclusions";
 
 export type ObligationKind =
   | "pcsp"
@@ -93,6 +94,12 @@ export interface IndividualProfile {
   /** Structured allergy list for the consultation packet (Health H1). */
   allergies: Allergy[];
   allergiesStamp: AllergiesStamp | null;
+  /**
+   * D63: required readiness items marked Not applicable for this
+   * Individual, each with its recorded reason. Reasonless rows are
+   * dropped on read (normalizeReadinessExclusions).
+   */
+  readinessExclusions?: ReadinessExclusion[];
 }
 
 export interface ObligationItem {
@@ -304,6 +311,7 @@ const SURVEY_PROFILE_DEFAULTS = {
   enrolledOn: "",
   allergies: [] as Allergy[],
   allergiesStamp: null as AllergiesStamp | null,
+  readinessExclusions: [] as ReadinessExclusion[],
 };
 
 export function emptyProfile(person: IndividualRecord): IndividualProfile {
@@ -345,6 +353,7 @@ export function normalizeProfile(
     enrolledOn: profile?.enrolledOn ?? "",
     allergies: normalizeAllergies(profile?.allergies),
     allergiesStamp: normalizeAllergiesStamp(profile?.allergiesStamp),
+    readinessExclusions: normalizeReadinessExclusions(profile?.readinessExclusions),
   };
 }
 

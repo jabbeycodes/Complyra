@@ -407,7 +407,7 @@ import {
   type PlanStackView,
   type ProviderContact,
 } from "./planStack";
-import { onboardingReadiness } from "./onboardingReadiness";
+import { withReadinessExclusion, withoutReadinessExclusion } from "./readinessExclusions";
 import {
   ACKNOWLEDGING_ROLE_KEYS,
   ISP_SCALES,
@@ -964,6 +964,16 @@ export interface ComplyraApi {
   updateIndividualDiagnosis(
     individualId: string,
     diagnosis: string,
+  ): Promise<void>;
+  /**
+   * D63 — mark one required readiness item Not applicable for an
+   * Individual, with a recorded reason (refused without one), or clear it
+   * (`reason: null`) so the item counts again. PM / administrator only.
+   */
+  setReadinessExclusion(
+    individualId: string,
+    itemKey: string,
+    reason: string | null,
   ): Promise<void>;
   /**
    * Issue #80 — ISP program + shift-note data for one Individual's chart.
@@ -2440,7 +2450,6 @@ export interface WorkspaceView {
     initials: string;
     color: string;
     profile: IndividualProfile | null;
-    onboardingReadiness?: number;
     photoUrl?: string | null;
     photoTakenOn?: string | null;
   }[];
@@ -4267,10 +4276,6 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
     individuals: individuals.map((person, i) => {
       const site = sites.find((s) => s.id === person.siteId)!;
       const profile = normalizeProfile(person, person.profile);
-      const pcspFiled = store.db.documents.some((doc) => doc.individualId === person.id && doc.kind === "pcsp" &&
-        versions.some((version) => version.documentId === doc.id && version.status !== "archived"));
-      const ispGoalRecorded = store.db.ispPrograms.some((program) =>
-        program.individualId === person.id && program.status !== "superseded" && program.status !== "discarded");
       return {
         id: person.id,
         name: person.fullName,
@@ -4284,9 +4289,6 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
           .join(""),
         color: colors[i % 4],
         profile,
-        onboardingReadiness: canConfigureIspTasks(session.roleKey)
-          ? onboardingReadiness(pcspFiled, ispGoalRecorded, profile)
-          : undefined,
         photoUrl: null,
         photoTakenOn: null,
       };
@@ -6862,6 +6864,22 @@ export class LocalApi implements ComplyraApi {
     const person = accessibleIndividual(this.store, session, individualId);
     const profile = normalizeProfile(person, person.profile);
     profile.diagnosis = diagnosis.trim();
+    person.profile = profile;
+    await persistMeta(this.store);
+  }
+
+  /** D63 — Not applicable (with a reason) for one readiness item, or clear it. */
+  async setReadinessExclusion(individualId: string, itemKey: string, reason: string | null) {
+    const session = assertSession(this.store);
+    if (!canEditCover(session.roleKey)) {
+      throw new Error("Only a PM or administrator can mark a required item not applicable.");
+    }
+    const person = accessibleIndividual(this.store, session, individualId);
+    const profile = normalizeProfile(person, person.profile);
+    profile.readinessExclusions =
+      reason === null
+        ? withoutReadinessExclusion(profile.readinessExclusions ?? [], itemKey)
+        : withReadinessExclusion(profile.readinessExclusions ?? [], { itemKey, reason }, { userId: session.userId, name: session.fullName });
     person.profile = profile;
     await persistMeta(this.store);
   }
