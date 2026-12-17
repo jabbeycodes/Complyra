@@ -27,6 +27,8 @@ function thread(partial: Partial<MessageThreadView>): MessageThreadView {
   return {
     id: "t-1",
     agencyId: "a-1",
+    kind: "direct",
+    siteId: null,
     subject: "",
     title: "James Wilson",
     individualId: null,
@@ -112,4 +114,12 @@ test("the time label carries month, day and time like the desktop list", () => {
   const label = messageTimeLabel("2026-10-29T14:15:00.000Z");
   assert.match(label, /Oct 29/);
   assert.match(label, /\d{1,2}:\d{2}\s(AM|PM)/);
+});
+
+test("D67: a house group offers nobody to add by hand", () => {
+  const detail = {
+    ...thread({ kind: "site_group", siteId: "site-1", title: "Maple House" }),
+    messages: [],
+  } as MessageThreadDetail;
+  assert.deepEqual(addableContacts(CONTACTS, detail), []);
 });

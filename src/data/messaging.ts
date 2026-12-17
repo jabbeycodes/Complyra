@@ -28,10 +28,22 @@ export const MESSAGE_PREVIEW_MAX = 140;
 
 export type MessageKind = "user" | "system";
 
+/**
+ * "direct": a conversation staff start themselves (participants chosen by
+ * the creator). "site_group": D67 — the one staff group per program site,
+ * named after the site, created and kept in sync by the system (membership
+ * follows home house + house assignments; nobody adds or removes by hand).
+ */
+export type MessageThreadKind = "direct" | "site_group";
+
 /** Stored thread row (local store shape; the hosted API maps snake_case to this). */
 export interface MessageThreadRow {
   id: string;
   agencyId: string;
+  /** Absent on rows stored before D67 — read as "direct". */
+  kind?: MessageThreadKind;
+  /** The program site a site group belongs to (null for direct threads). */
+  siteId?: string | null;
   subject: string;
   individualId: string | null;
   createdBy: string;
@@ -83,6 +95,8 @@ export interface MessageView {
 export interface MessageThreadView {
   id: string;
   agencyId: string;
+  kind: MessageThreadKind;
+  siteId: string | null;
   subject: string;
   /** Subject when set, otherwise the other participants' names. */
   title: string;
@@ -255,6 +269,8 @@ export function assembleThreadView(input: ThreadAssemblyInput): MessageThreadVie
   return {
     id: thread.id,
     agencyId: thread.agencyId,
+    kind: thread.kind ?? "direct",
+    siteId: thread.siteId ?? null,
     subject: thread.subject,
     title: threadTitle(thread.subject, participantViews, selfUserId),
     individualId: thread.individualId,
@@ -289,4 +305,74 @@ export function assembleMessageViews(
     body: row.body,
     createdAt: row.createdAt,
   }));
+}
+
+/** T2: the one sentence a failed conversation start shows (detail is logged). */
+export const CONVERSATION_START_FAILED = "Couldn't start that conversation. Please try again.";
+
+/** Site groups manage their own membership (D67); nobody adds by hand. */
+export const SITE_GROUP_MANAGED_MESSAGE =
+  "House groups follow house assignments. To add someone, give them an assignment to this house.";
+
+export function isSiteGroup(thread: { kind?: MessageThreadKind | null }): boolean {
+  return thread.kind === "site_group";
+}
+
+/**
+ * D67 — the site staff-group membership rule (TS mirror of
+ * private.site_group_member in 20261217220000). A person belongs to a
+ * site's group when their membership in the site's agency is current, their
+ * role can use messaging, and the site is their HOME house or they hold a
+ * current HOUSE-LEVEL assignment to it (individual_id null,
+ * startsOn <= today <= endsOn). Person-level assignments do not count.
+ */
+export function siteGroupMemberIds(input: {
+  site: { id: string; agencyId: string };
+  memberships: Array<{
+    agencyId: string;
+    userId: string;
+    siteId: string | null;
+    expiresOn: string | null;
+  }>;
+  assignments: Array<{
+    agencyId: string;
+    userId: string;
+    individualId: string | null;
+    siteId: string | null;
+    startsOn: string;
+    endsOn: string | null;
+  }>;
+  /** Central-day ISO date (YYYY-MM-DD). */
+  today: string;
+  /** Profile active + role can use messaging (auditors never). */
+  isEligible: (userId: string) => boolean;
+}): string[] {
+  const { site, today } = input;
+  const ids = new Set<string>();
+  for (const membership of input.memberships) {
+    if (membership.agencyId !== site.agencyId) continue;
+    if (membership.expiresOn && membership.expiresOn < today) continue;
+    if (!input.isEligible(membership.userId)) continue;
+    const home = membership.siteId === site.id;
+    const assigned = input.assignments.some(
+      (row) =>
+        row.agencyId === site.agencyId &&
+        row.userId === membership.userId &&
+        row.individualId === null &&
+        row.siteId === site.id &&
+        row.startsOn <= today &&
+        (!row.endsOn || row.endsOn >= today),
+    );
+    if (home || assigned) ids.add(membership.userId);
+  }
+  return [...ids].sort();
+}
+
+/** Visible notes when the system changes a site group's membership. */
+export function siteGroupJoinedBody(name: string): string {
+  return `${name} joined this house group.`;
+}
+
+export function siteGroupLeftBody(name: string): string {
+  return `${name} left this house group.`;
 }
