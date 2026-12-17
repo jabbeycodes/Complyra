@@ -7,10 +7,14 @@
 -- new-work access under the existing rules and never deletes; every add /
 -- end is Activity-logged without an Individual's name; clients cannot update
 -- or delete rows directly. Parity with src/data/staffAssignments.test.ts.
+-- T478 (20261217130000): list_staff_assignment_options gives a GRANTED house
+-- manager the agency's houses / people (not their own scope), behind the same
+-- gate; ungranted and cross-agency callers are refused. T477: the add / end
+-- Activity detail names the actor.
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(42);
+select plan(57);
 
 insert into agencies (id, name, agency_code, state_code, status) values
  ('a4540000-0000-0000-0000-000000000001', 'Assignment test agency', 'ASGTEST-MO', 'MO', 'active'),
@@ -19,7 +23,12 @@ insert into programs (id, agency_id, name) values
  ('b4540000-0000-0000-0000-000000000001', 'a4540000-0000-0000-0000-000000000001', 'Program');
 insert into sites (id, agency_id, program_id, name) values
  ('c4540000-0000-0000-0000-000000000001', 'a4540000-0000-0000-0000-000000000001', 'b4540000-0000-0000-0000-000000000001', 'Home A'),
- ('c4540000-0000-0000-0000-000000000002', 'a4540000-0000-0000-0000-000000000001', 'b4540000-0000-0000-0000-000000000001', 'Home B');
+ ('c4540000-0000-0000-0000-000000000002', 'a4540000-0000-0000-0000-000000000001', 'b4540000-0000-0000-0000-000000000001', 'Home B'),
+ ('c4540000-0000-0000-0000-000000000003', 'a4540000-0000-0000-0000-000000000001', 'b4540000-0000-0000-0000-000000000001', 'Home C');
+insert into programs (id, agency_id, name) values
+ ('b4540000-0000-0000-0000-000000000002', 'a4540000-0000-0000-0000-000000000002', 'Other program');
+insert into sites (id, agency_id, program_id, name) values
+ ('c4540000-0000-0000-0000-000000000009', 'a4540000-0000-0000-0000-000000000002', 'b4540000-0000-0000-0000-000000000002', 'Other agency house');
 insert into auth.users (id, email) values
  ('d4540000-0000-0000-0000-000000000001', 'asg-admin@example.invalid'),
  ('d4540000-0000-0000-0000-000000000002', 'asg-hm@example.invalid'),
@@ -43,7 +52,9 @@ insert into staff_assignments (id, agency_id, user_id, site_id, starts_on) value
   'c4540000-0000-0000-0000-000000000001', '2026-01-01');
 insert into individuals (id, agency_id, site_id, full_name, date_of_birth) values
  ('e4540000-0000-0000-0000-000000000001', 'a4540000-0000-0000-0000-000000000001', 'c4540000-0000-0000-0000-000000000001', 'Home A person', '1980-01-01'),
- ('e4540000-0000-0000-0000-000000000002', 'a4540000-0000-0000-0000-000000000001', 'c4540000-0000-0000-0000-000000000002', 'Home B person', '1980-01-01');
+ ('e4540000-0000-0000-0000-000000000002', 'a4540000-0000-0000-0000-000000000001', 'c4540000-0000-0000-0000-000000000002', 'Home B person', '1980-01-01'),
+ ('e4540000-0000-0000-0000-000000000003', 'a4540000-0000-0000-0000-000000000001', 'c4540000-0000-0000-0000-000000000003', 'Home C person', '1980-01-01'),
+ ('e4540000-0000-0000-0000-000000000009', 'a4540000-0000-0000-0000-000000000002', 'c4540000-0000-0000-0000-000000000009', 'Other agency person', '1980-01-01');
 -- A note the DSP wrote for the Home B person (read back after end-dating).
 insert into isp_programs (id, agency_id, individual_id, plan_year, name, effective_on, expires_on, status) values
  ('f4540000-0000-0000-0000-000000000030', 'a4540000-0000-0000-0000-000000000001', 'e4540000-0000-0000-0000-000000000002',
@@ -77,6 +88,11 @@ select throws_ok($$ select add_staff_assignment('d4540000-0000-0000-0000-0000000
 select pg_temp.as_user('d4540000-0000-0000-0000-000000000005');
 select throws_ok($$ select list_staff_assignments('d4540000-0000-0000-0000-000000000003') $$,
   'P0001', 'Staff member not found in your agency.', 'Another agency''s administrator cannot reach the staffer');
+select throws_ok($$ select list_staff_assignment_options('d4540000-0000-0000-0000-000000000003') $$,
+  'P0001', 'Staff member not found in your agency.', 'T478: another agency''s administrator gets no options for the staffer');
+select pg_temp.as_user('d4540000-0000-0000-0000-000000000002');
+select throws_ok($$ select list_staff_assignment_options('d4540000-0000-0000-0000-000000000003') $$,
+  '42501', 'You don''t have permission to manage assignments.', 'T478: an ungranted house manager cannot open the options');
 
 -- ------------------------------------------------------- add a house ------
 select pg_temp.as_user('d4540000-0000-0000-0000-000000000001');
@@ -102,6 +118,11 @@ select is((select ends_on from staff_assignments where id = 'f4540000-0000-0000-
   'Adding never touches an existing row');
 select is((select starts_on from staff_assignments where user_id = 'd4540000-0000-0000-0000-000000000003'
     and site_id = 'c4540000-0000-0000-0000-000000000002'), pg_temp.today(), 'The start date defaults to today');
+select ok((select detail from audit_events where action = 'staff_assignment.added'
+    and actor_id = 'd4540000-0000-0000-0000-000000000001'
+    and target_id = 'd4540000-0000-0000-0000-000000000003' limit 1)
+    like (select full_name from profiles where id = 'd4540000-0000-0000-0000-000000000001') || ' added an assignment for %',
+  'T477: the add entry names the actor');
 select is((select count(*)::integer from audit_events where action = 'staff_assignment.added'
     and actor_id = 'd4540000-0000-0000-0000-000000000001' and target_type = 'profile'
     and target_id = 'd4540000-0000-0000-0000-000000000003'
@@ -156,6 +177,10 @@ select is((select count(*)::integer from staff_assignments where user_id in
     ('d4540000-0000-0000-0000-000000000003', 'd4540000-0000-0000-0000-000000000004')), 3, 'Ending never deletes');
 select is((select count(*)::integer from audit_events where action = 'staff_assignment.ended'
     and actor_id = 'd4540000-0000-0000-0000-000000000001'), 2, 'Each end is logged');
+select is((select count(*)::integer from audit_events where action = 'staff_assignment.ended'
+    and actor_id = 'd4540000-0000-0000-0000-000000000001'
+    and detail like (select full_name from profiles where id = 'd4540000-0000-0000-0000-000000000001') || ' ended an assignment for %'), 2,
+  'T477: each end entry names the actor');
 select pg_temp.as_user('d4540000-0000-0000-0000-000000000003');
 select is(private.can_read_site('a4540000-0000-0000-0000-000000000001', 'c4540000-0000-0000-0000-000000000002'), false,
   'The ended row no longer places the DSP at Home B (can_read_site)');
@@ -187,6 +212,37 @@ select is(jsonb_array_length(list_staff_assignments('d4540000-0000-0000-0000-000
   'The granted house manager can list assignments');
 select lives_ok($$ select add_staff_assignment('d4540000-0000-0000-0000-000000000004', 'c4540000-0000-0000-0000-000000000002') $$,
   'The granted house manager can add one');
+-- T478: the granted Home A house manager's own scope is Home A only, yet the
+-- options are the agency's houses minus the staffer's home (Home A) and the
+-- houses they already hold (the DSP's Home B row ended yesterday, so it is
+-- offered again).
+select is((select array_agg(h->>'name' order by h->>'name') from jsonb_array_elements(
+    list_staff_assignment_options('d4540000-0000-0000-0000-000000000003')->'houses') h),
+  array['Home B', 'Home C'], 'T478: the granted house manager is offered houses outside their own scope, never the home house');
+select is((select array_agg(h->>'name' order by h->>'name') from jsonb_array_elements(
+    list_staff_assignment_options('d4540000-0000-0000-0000-000000000004')->'houses') h),
+  array['Home C'], 'T478: a house with a current assignment is not offered again');
+select ok(list_staff_assignment_options('d4540000-0000-0000-0000-000000000003')->'people' @> '[{"name": "Home C person", "site_name": "Home C"}]'::jsonb,
+  'T478: people at other houses are offered, with their house');
+select ok(not (list_staff_assignment_options('d4540000-0000-0000-0000-000000000003')::text ilike '%Other agency%'),
+  'T478: never another agency''s houses or people');
+select is((add_staff_assignment('d4540000-0000-0000-0000-000000000003', 'c4540000-0000-0000-0000-000000000003')->>'site_name'),
+  'Home C', 'T478: the granted house manager adds a house outside their own scope');
+select throws_ok($$ select add_staff_assignment('d4540000-0000-0000-0000-000000000003', 'c4540000-0000-0000-0000-000000000009') $$,
+  'P0001', 'House not found.', 'T478: cross-agency house refused');
+select throws_ok($$ select add_staff_assignment('d4540000-0000-0000-0000-000000000003', null, 'e4540000-0000-0000-0000-000000000009') $$,
+  'P0001', 'Person not found.', 'T478: cross-agency person refused');
+select throws_ok($$ select add_staff_assignment('d4540000-0000-0000-0000-000000000005', 'c4540000-0000-0000-0000-000000000003') $$,
+  'P0001', 'Staff member not found in your agency.', 'T478: cross-agency staffer refused');
+reset role;
+select ok((select detail from audit_events where action = 'staff_assignment.added'
+    and actor_id = 'd4540000-0000-0000-0000-000000000002'
+    and metadata->>'site_id' = 'c4540000-0000-0000-0000-000000000003' limit 1)
+    like (select full_name from profiles where id = 'd4540000-0000-0000-0000-000000000002') || ' added an assignment for %',
+  'T477: the granted house manager''s add names them as the actor');
+select is((select count(*)::integer from staff_assignments where user_id = 'd4540000-0000-0000-0000-000000000003'
+    and site_id = 'c4540000-0000-0000-0000-000000000003' and ends_on is null), 1, 'T478: the added house persists');
+set local role authenticated;
 reset role;
 select is((select count(*)::integer from audit_events where action = 'access.permission_granted'
     and metadata->>'permission_key' = 'members.manage_assignments'
@@ -198,6 +254,8 @@ select lives_ok($$ select set_pipeline_permission_grant('d4540000-0000-0000-0000
 select pg_temp.as_user('d4540000-0000-0000-0000-000000000002');
 select throws_ok($$ select list_staff_assignments('d4540000-0000-0000-0000-000000000003') $$,
   '42501', 'You don''t have permission to manage assignments.', 'After the revoke the house manager is refused again');
+select throws_ok($$ select list_staff_assignment_options('d4540000-0000-0000-0000-000000000003') $$,
+  '42501', 'You don''t have permission to manage assignments.', 'T478: after the revoke the options are refused too');
 
 -- --------------------------------- the role default is an agency choice ----
 reset role;

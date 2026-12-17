@@ -12,8 +12,15 @@
  *
  * Enforcement is the database (add_staff_assignment / end_staff_assignment /
  * list_staff_assignments, members.manage_assignments); this is the surface.
+ *
+ * T478: the House and Person pickers read their choices from the data layer
+ * (api.listStaffAssignmentOptions → list_staff_assignment_options, the same
+ * permission gate as the writes) — the agency's houses and people this
+ * staffer may be assigned to. They never read the viewer's own workspace,
+ * which RLS scopes to the viewer's houses and left a granted single-house
+ * manager with an empty House list.
  */
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { CheckCircle2, Clock, Home, MinusCircle, Plus } from "lucide-react";
 import { useData } from "../../data/DataProvider";
 import { todayStamp } from "../../data/status";
@@ -24,6 +31,7 @@ import {
   shiftDate,
   staffAssignmentPlace,
   staffAssignmentStatus,
+  type StaffAssignmentOptions,
   type StaffAssignmentStatus,
   type StaffAssignmentView,
 } from "../../data/staffAssignments";
@@ -55,20 +63,20 @@ function longDate(day: string) {
 export default function StaffAssignmentsControl({
   userId,
   name,
-  homeSiteId,
   homeSiteName,
   onChanged,
 }: {
   userId: string;
   name: string;
-  homeSiteId: string | null;
   homeSiteName: string;
   onChanged: (message: string) => void;
 }) {
-  const { api, session, workspace, refresh } = useData();
+  const { api, session, refresh } = useData();
   const today = todayStamp();
   const [rows, setRows] = useState<StaffAssignmentView[] | null>(null);
   const [loadError, setLoadError] = useState("");
+  const [options, setOptions] = useState<StaffAssignmentOptions | null>(null);
+  const [optionsError, setOptionsError] = useState("");
   const [history, setHistory] = useState<Activity[] | null>(null);
   const [historyUnavailable, setHistoryUnavailable] = useState(false);
   const [kind, setKind] = useState<"house" | "person">("house");
@@ -106,6 +114,12 @@ export default function StaffAssignmentsControl({
     } catch (err) {
       setLoadError((err as Error).message || "Could not load assignments.");
     }
+    try {
+      setOptions(await api.listStaffAssignmentOptions(userId));
+      setOptionsError("");
+    } catch (err) {
+      setOptionsError((err as Error).message || "Could not load the houses and people to choose from.");
+    }
     await loadHistory();
   }, [api, userId, loadHistory]);
 
@@ -113,11 +127,8 @@ export default function StaffAssignmentsControl({
     void load();
   }, [load]);
 
-  const sites = workspace?.sites ?? [];
-  const people = useMemo(
-    () => [...(workspace?.individuals ?? [])].sort((a, b) => a.name.localeCompare(b.name)),
-    [workspace],
-  );
+  const houses = options?.houses ?? [];
+  const people = options?.people ?? [];
   const open = (rows ?? []).filter((row) => staffAssignmentStatus(row, today) !== "ended");
   const past = (rows ?? []).filter((row) => staffAssignmentStatus(row, today) === "ended");
 
@@ -283,19 +294,25 @@ export default function StaffAssignmentsControl({
             <span>One person</span>
           </label>
         </fieldset>
+        {optionsError && (
+          <p className="inline-error" role="alert">
+            {optionsError}
+          </p>
+        )}
         {kind === "house" ? (
           <label>
             <span>House</span>
             <select value={siteId} onChange={(e) => setSiteId(e.target.value)} required>
               <option value="">Choose a house…</option>
-              {sites
-                .filter((site) => site.id !== homeSiteId)
-                .map((site) => (
-                  <option key={site.id} value={site.id}>
-                    {site.name}
-                  </option>
-                ))}
+              {houses.map((house) => (
+                <option key={house.id} value={house.id}>
+                  {house.name}
+                </option>
+              ))}
             </select>
+            {options && houses.length === 0 && (
+              <span className="cell-sub">No other houses to add — {name} already has every house.</span>
+            )}
           </label>
         ) : (
           <label>
@@ -304,10 +321,13 @@ export default function StaffAssignmentsControl({
               <option value="">Choose a person…</option>
               {people.map((person) => (
                 <option key={person.id} value={person.id}>
-                  {person.name} — {person.site}
+                  {person.siteName ? `${person.name} — ${person.siteName}` : person.name}
                 </option>
               ))}
             </select>
+            {options && people.length === 0 && (
+              <span className="cell-sub">No other people to add.</span>
+            )}
           </label>
         )}
         <label>

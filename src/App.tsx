@@ -2336,7 +2336,6 @@ function WorkspaceApp() {
                                 key={`${member.id}-assignments`}
                                 userId={member.id}
                                 name={member.name}
-                                homeSiteId={member.siteId}
                                 homeSiteName={member.siteId ? member.site : ""}
                                 onChanged={notify}
                               />

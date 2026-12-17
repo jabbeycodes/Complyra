@@ -258,6 +258,7 @@ import {
   checkAddStaffAssignment,
   checkEndStaffAssignment,
   type AddStaffAssignmentInput,
+  type StaffAssignmentOptions,
   type StaffAssignmentView,
 } from "./staffAssignments";
 import type {
@@ -2373,6 +2374,12 @@ export interface ComplyraApi {
    * (members.manage_assignments, role default or per-person grant).
    */
   listStaffAssignments(userId: string): Promise<import("./staffAssignments").StaffAssignmentView[]>;
+  /**
+   * T478 — the houses and people this staffer may be assigned TO, agency-wide
+   * (same gate as addStaffAssignment), for the add pickers. Never the
+   * viewer's own scoped workspace.
+   */
+  listStaffAssignmentOptions(userId: string): Promise<import("./staffAssignments").StaffAssignmentOptions>;
   /**
    * T454 — add one house OR person assignment alongside the existing ones.
    * Never touches the membership home or other rows. Logged.
@@ -20449,6 +20456,35 @@ export class LocalApi implements ComplyraApi {
       .map(({ row }) => this.assignmentView(session, row));
   }
 
+  /** Mirrors list_staff_assignment_options (20261217130000). */
+  async listStaffAssignmentOptions(userId: string): Promise<StaffAssignmentOptions> {
+    const { session, member, today } = this.assignmentScope(userId);
+    const current = this.store.db.assignments.filter(
+      (a) =>
+        a.agencyId === session.agencyId &&
+        a.userId === userId &&
+        (!a.endsOn || a.endsOn >= today),
+    );
+    const sites = this.store.db.sites.filter((s) => s.agencyId === session.agencyId);
+    const byName = <T extends { name: string; id: string }>(a: T, b: T) =>
+      a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+    return {
+      houses: sites
+        .filter((s) => s.id !== member.siteId && !current.some((a) => !a.individualId && a.siteId === s.id))
+        .map((s) => ({ id: s.id, name: s.name }))
+        .sort(byName),
+      people: this.store.db.individuals
+        .filter((p) => p.agencyId === session.agencyId && !current.some((a) => a.individualId === p.id))
+        .map((p) => ({
+          id: p.id,
+          name: p.fullName,
+          siteId: p.siteId ?? null,
+          siteName: sites.find((s) => s.id === p.siteId)?.name ?? null,
+        }))
+        .sort(byName),
+    };
+  }
+
   async addStaffAssignment(input: AddStaffAssignmentInput): Promise<StaffAssignmentView> {
     const { session, member, today } = this.assignmentScope(input.userId);
     const startsOn = checkAddStaffAssignment(input, today);
@@ -20496,8 +20532,8 @@ export class LocalApi implements ComplyraApi {
       session,
       "staff_assignment.added",
       individualId
-        ? `Assignment added for ${staffName}: one person at house "${siteName}", starting ${startsOn}, no end date.`
-        : `Assignment added for ${staffName}: house "${siteName}", starting ${startsOn}, no end date.`,
+        ? `${session.fullName} added an assignment for ${staffName}: one person at house "${siteName}", starting ${startsOn}, no end date.`
+        : `${session.fullName} added an assignment for ${staffName}: house "${siteName}", starting ${startsOn}, no end date.`,
       "profile",
       input.userId,
       {
@@ -20530,7 +20566,7 @@ export class LocalApi implements ComplyraApi {
       this.store,
       session,
       "staff_assignment.ended",
-      `Assignment ended for ${ownerName(this.store, row.userId)}: ${
+      `${session.fullName} ended an assignment for ${ownerName(this.store, row.userId)}: ${
         row.individualId ? "one person at house" : "house"
       } "${view.siteName ?? "a house"}", last day ${last}.`,
       "profile",

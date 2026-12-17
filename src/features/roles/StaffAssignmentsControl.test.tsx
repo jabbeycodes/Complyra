@@ -8,6 +8,12 @@
  * default); ending sends a last day (today by default) and never a delete;
  * the Role and home picker is still the untouched AssignRoleControl.
  *
+ * T478: the House / Person pickers list what api.listStaffAssignmentOptions
+ * returns (the agency's houses and people), never the viewer's own scoped
+ * workspace — the stub workspace below holds only the viewer's one house, the
+ * granted-house-manager shape that left the live House list empty.
+ * T477: the Change history shows the entry text, which names the actor.
+ *
  * Run: node --import tsx --import ./src/testSupport/cssStub.mts --test src/features/roles/StaffAssignmentsControl.test.tsx
  */
 import { describe, it, before, after } from "node:test";
@@ -20,7 +26,11 @@ import { DataContext, type DataContextValue } from "../../data/DataProvider";
 import { defaultPermissions } from "../../data/permissions";
 import { todayStamp } from "../../data/status";
 import type { SessionUser } from "../../data/types";
-import type { StaffAssignmentView, AddStaffAssignmentInput } from "../../data/staffAssignments";
+import type {
+  StaffAssignmentView,
+  AddStaffAssignmentInput,
+  StaffAssignmentOptions,
+} from "../../data/staffAssignments";
 
 const TODAY = todayStamp();
 
@@ -56,16 +66,33 @@ describe("StaffAssignmentsControl", () => {
 
   after(() => dom.window.close());
 
-  async function mount(rows: StaffAssignmentView[]) {
-    const calls: { add: AddStaffAssignmentInput[]; end: { id: string; endsOn?: string | null }[] } = { add: [], end: [] };
+  const OPTIONS: StaffAssignmentOptions = {
+    houses: [
+      { id: "site-3", name: "Birch House" },
+      { id: "site-2", name: "Willow House" },
+    ],
+    people: [
+      { id: "ind-1", name: "Test Person", siteId: "site-2", siteName: "Willow House" },
+      { id: "ind-2", name: "Other Person", siteId: "site-3", siteName: "Birch House" },
+    ],
+  };
+
+  async function mount(rows: StaffAssignmentView[], options: StaffAssignmentOptions = OPTIONS) {
+    const calls: { add: AddStaffAssignmentInput[]; end: { id: string; endsOn?: string | null }[]; options: string[] } = { add: [], end: [], options: [] };
     const messages: string[] = [];
     let current = [...rows];
+    // A granted house manager whose own scope is one house (Cedar, which is
+    // also the staffer's home house).
     const session = {
-      userId: "admin-1", roleKey: "administrator", role: "administrator", agencyId: "agency-1",
-      permissions: defaultPermissions("administrator"),
+      userId: "hm-1", roleKey: "house_manager", role: "house_manager", agencyId: "agency-1", siteId: "site-1",
+      permissions: { ...defaultPermissions("house_manager"), "members.manage_assignments": true },
     } as unknown as SessionUser;
     const api = {
       listStaffAssignments: async () => current,
+      listStaffAssignmentOptions: async (userId: string) => {
+        calls.options.push(userId);
+        return options;
+      },
       addStaffAssignment: async (input: AddStaffAssignmentInput) => {
         calls.add.push(input);
         const added = row({ id: "asg-new", siteId: input.siteId ?? null, siteName: "Birch House", startsOn: input.startsOn ?? TODAY });
@@ -78,18 +105,14 @@ describe("StaffAssignmentsControl", () => {
         return current.find((r) => r.id === id)!;
       },
       listActivity: async () => [
-        { id: "e1", detail: 'Assignment added for a staff member: house "Willow House", starting 2026-11-02, no end date.', time: "2026-11-02T15:00:00Z" },
+        { id: "e1", detail: 'A Test Manager added an assignment for Test Staffer: house "Willow House", starting 2026-11-02, no end date.', time: "2026-11-02T15:00:00Z" },
       ],
     };
     const value = {
       api, session,
       workspace: {
-        sites: [
-          { id: "site-1", name: "Cedar House" },
-          { id: "site-2", name: "Willow House" },
-          { id: "site-3", name: "Birch House" },
-        ],
-        individuals: [{ id: "ind-1", name: "Test Person", site: "Willow House", siteId: "site-2" }],
+        sites: [{ id: "site-1", name: "Cedar House" }],
+        individuals: [{ id: "ind-0", name: "Own House Person", site: "Cedar House", siteId: "site-1" }],
       },
       loading: false, error: "", usingHostedBackend: false, loadStalled: false,
       signIn: async () => {}, changePassword: async () => {}, signOut: async () => {},
@@ -104,7 +127,6 @@ describe("StaffAssignmentsControl", () => {
           <StaffAssignmentsControl
             userId="staff-1"
             name="Test Staffer"
-            homeSiteId="site-1"
             homeSiteName="Cedar House"
             onChanged={(m) => messages.push(m)}
           />
@@ -151,9 +173,12 @@ describe("StaffAssignmentsControl", () => {
     }
     assert.equal(buttons(view.container, "End assignment").length, 2, "ended rows cannot be ended again");
     assert.match(text, /Change history/);
-    // The home house is not offered as an extra house.
+    // T478: the House list is the options call's, not the viewer's one-house workspace.
+    assert.deepEqual(view.calls.options, ["staff-1"]);
     const houseSelect = view.container.querySelector<HTMLSelectElement>(".staff-assignment-add select")!;
-    assert.deepEqual([...houseSelect.options].map((o) => o.textContent), ["Choose a house…", "Willow House", "Birch House"]);
+    assert.deepEqual([...houseSelect.options].map((o) => o.textContent), ["Choose a house…", "Birch House", "Willow House"]);
+    // T477: the Change history names who made the change.
+    assert.match(text, /A Test Manager added an assignment for Test Staffer/);
     await view.unmount();
   });
 
@@ -180,7 +205,12 @@ describe("StaffAssignmentsControl", () => {
     const radios = view.container.querySelectorAll<HTMLInputElement>('.staff-assignment-kind input[type="radio"]');
     await act(async () => radios[1].click());
     const form = view.container.querySelector<HTMLFormElement>(".staff-assignment-add")!;
-    await choose(form.querySelector("select")!, "ind-1");
+    const personSelect = form.querySelector("select")!;
+    assert.deepEqual([...personSelect.options].map((o) => o.textContent),
+      ["Choose a person…", "Test Person — Willow House", "Other Person — Birch House"],
+      "agency people from the options call, never only the viewer's own house");
+    assert.ok(![...personSelect.options].some((o) => o.textContent?.includes("Own House Person")));
+    await choose(personSelect, "ind-1");
     await act(async () => {
       form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
       await new Promise((r) => setTimeout(r, 20));
@@ -204,6 +234,22 @@ describe("StaffAssignmentsControl", () => {
     assert.deepEqual(view.calls.end, [{ id: "asg-1", endsOn: TODAY }]);
     assert.match(view.messages[0], /Willow House ends for Test Staffer/);
     await view.unmount();
+  });
+
+  it("says so plainly when there is no other house to add, and re-reads the choices after an add", async () => {
+    const view = await mount([], { houses: [], people: [] });
+    assert.match(view.container.textContent ?? "", /No other houses to add/);
+    await view.unmount();
+
+    const again = await mount([]);
+    const form = again.container.querySelector<HTMLFormElement>(".staff-assignment-add")!;
+    await choose(form.querySelector("select")!, "site-3");
+    await act(async () => {
+      form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    assert.equal(again.calls.options.length, 2, "the choices refresh after the add");
+    await again.unmount();
   });
 
   it("the Role and home picker stays the untouched AssignRoleControl in Manage access", () => {

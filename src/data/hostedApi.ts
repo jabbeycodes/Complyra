@@ -303,6 +303,7 @@ import { activityLogScope, filterActivityRows, isPersonGrantableKey } from "./ac
 import {
   checkAddStaffAssignment,
   type AddStaffAssignmentInput,
+  type StaffAssignmentOptions,
   type StaffAssignmentView,
 } from "./staffAssignments";
 import {
@@ -18098,6 +18099,15 @@ export class HostedApi implements ComplyraApi {
     return ((data ?? []) as Record<string, unknown>[]).map(mapStaffAssignmentView);
   }
 
+  /** T478: picker options from the data layer — not the viewer's RLS-scoped workspace. */
+  async listStaffAssignmentOptions(userId: string): Promise<StaffAssignmentOptions> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "members.manage_assignments");
+    const { data, error } = await this.client.rpc("list_staff_assignment_options", { p_user_id: userId });
+    throwIf(error, "Could not load the houses and people to choose from.");
+    return mapStaffAssignmentOptions((data ?? {}) as Record<string, unknown>);
+  }
+
   async addStaffAssignment(input: AddStaffAssignmentInput): Promise<StaffAssignmentView> {
     const session = await this.requireSession();
     this.requirePermission(session, "members.manage_assignments");
@@ -18581,6 +18591,21 @@ export function mapStaffAssignmentView(row: Record<string, unknown>): StaffAssig
     startsOn: String(row.starts_on ?? "").slice(0, 10),
     endsOn: row.ends_on ? String(row.ends_on).slice(0, 10) : null,
     createdAt: String(row.created_at ?? ""),
+  };
+}
+
+/** T478: one list_staff_assignment_options reply in the app shape. */
+export function mapStaffAssignmentOptions(reply: Record<string, unknown>): StaffAssignmentOptions {
+  const list = (value: unknown) => (Array.isArray(value) ? (value as Record<string, unknown>[]) : []);
+  const text = (value: unknown) => (value === null || value === undefined || value === "" ? null : String(value));
+  return {
+    houses: list(reply.houses).map((h) => ({ id: String(h.id ?? ""), name: String(h.name ?? "") })),
+    people: list(reply.people).map((p) => ({
+      id: String(p.id ?? ""),
+      name: String(p.name ?? ""),
+      siteId: text(p.site_id),
+      siteName: text(p.site_name),
+    })),
   };
 }
 
