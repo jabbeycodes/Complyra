@@ -43,7 +43,7 @@ const LATEST_SEED_MIGRATION_PATH = join(
   repoRoot,
   "supabase",
   "migrations",
-  "20261217100100_staff_assignment_permission_seed.sql",
+  "20261217150100_d62_intake_permission_seed.sql",
 );
 
 // Files whose permission guards were consolidated onto the canonical module.

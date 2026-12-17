@@ -9,6 +9,13 @@ import { useOperatingRules } from "./employeeHub/useOvertimeLines";
 import PhotoEditor from "./photos/PhotoEditor";
 import AddSiteForm from "./AddSiteForm";
 import { can } from "../data/status";
+import { canActivateIntake, canSaveIntakeDraft } from "../data/permissions";
+import {
+  intakeDraftHasContent,
+  intakeDraftMissing,
+  type IntakeDraft,
+  type IntakeDraftFields,
+} from "../data/intakeDrafts";
 import { countIndividualsAtSite, siteAtCapacityMessage, siteIndividualCap } from "../data/siteCapacity";
 import { canUploadDocuments, getDocumentsApi } from "./documents/documents";
 import { runAiDocumentUpload, type AiUploadPhase } from "./documents/aiUpload";
@@ -47,9 +54,18 @@ const NEW_SITE_VALUE = "__new_site__";
 export default function AddIndividualForm({
   initialSiteId,
   onCreated,
+  draft,
+  onDraftSaved,
 }: {
   initialSiteId?: string | null;
   onCreated?: (name: string, uploaded: boolean, siteName: string, followUp?: IntakeFollowUp) => void;
+  /**
+   * D62: resume this Intake draft. Remount the form (React key) to resume a
+   * different one. A draft is not an Individual; only activating creates one.
+   */
+  draft?: IntakeDraft | null;
+  /** D62: a draft was saved (first save or saved changes). */
+  onDraftSaved?: (draft: IntakeDraft) => void;
 }) {
   const { api, session, workspace, refresh } = useData();
   const docs = useMemo(() => getDocumentsApi(api), [api]);
@@ -61,17 +77,26 @@ export default function AddIndividualForm({
   const lockedSiteId =
     session?.roleKey === "house_manager" ? session.siteId : null;
   const sites = workspace?.sites ?? [];
-  const [mode, setMode] = useState<Mode>("pcsp");
+  const [mode, setMode] = useState<Mode>(draft ? "manual" : "pcsp");
   const [existingId, setExistingId] = useState("");
-  const [fullName, setFullName] = useState("");
-  const [goesBy, setGoesBy] = useState("");
-  const [dateOfBirth, setDateOfBirth] = useState("");
-  const [dmhId, setDmhId] = useState("");
-  const [siteId, setSiteId] = useState(lockedSiteId ?? initialSiteId ?? "");
+  const [fullName, setFullName] = useState(draft?.fields.fullName ?? "");
+  const [goesBy, setGoesBy] = useState(draft?.fields.goesBy ?? "");
+  const [dateOfBirth, setDateOfBirth] = useState(draft?.fields.dateOfBirth ?? "");
+  const [dmhId, setDmhId] = useState(draft?.fields.dmhId ?? "");
+  const [siteId, setSiteId] = useState(
+    lockedSiteId ?? (draft ? draft.fields.siteId : initialSiteId ?? ""),
+  );
+  // D62: the draft this form is editing (set after the first Save draft).
+  const [draftId, setDraftId] = useState<string | null>(draft?.id ?? null);
+  const [draftNote, setDraftNote] = useState("");
+  const mayDraft = Boolean(session && canSaveIntakeDraft(session));
+  const mayActivate = Boolean(session && canActivateIntake(session));
   // A house manager is locked to their own home, so never adds one here.
   const canAddSite = !lockedSiteId && Boolean(session && can(session, "sites.create"));
   const [addingSite, setAddingSite] = useState(false);
-  const [enrolledOn, setEnrolledOn] = useState(centralTodayIso());
+  const [enrolledOn, setEnrolledOn] = useState(
+    draft ? draft.fields.enrolledOn : centralTodayIso(),
+  );
   const [file, setFile] = useState<File | null>(null);
   const [pageCount, setPageCount] = useState("");
   const [planEffectiveOn, setEffectiveOn] = useState("");
@@ -96,9 +121,9 @@ export default function AddIndividualForm({
   const atCap = Boolean(selectedSite) && occupancy >= cap;
 
   useEffect(() => {
-    const next = lockedSiteId ?? initialSiteId ?? "";
+    const next = lockedSiteId ?? (draft ? "" : initialSiteId ?? "");
     if (next) setSiteId(next);
-  }, [lockedSiteId, initialSiteId]);
+  }, [lockedSiteId, initialSiteId, draft]);
 
   useEffect(() => {
     if (!canExtract) return;
@@ -118,6 +143,38 @@ export default function AddIndividualForm({
   );
   const selectedPerson = people.find((person) => person.id === existingId);
   const runAi = mode !== "manual" && canExtract && aiAvailable === true && extractWithAi;
+  const draftFields: IntakeDraftFields = {
+    fullName,
+    goesBy,
+    dateOfBirth,
+    dmhId,
+    siteId: addingSite ? "" : siteId,
+    enrolledOn,
+  };
+  const missingForActivation = intakeDraftMissing(draftFields);
+
+  async function saveDraft() {
+    if (busy) return;
+    if (!intakeDraftHasContent(draftFields)) {
+      setError("Enter at least one detail before saving a draft.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setDraftNote("");
+    try {
+      const saved = await api.saveIntakeDraft({ id: draftId, fields: draftFields });
+      setDraftId(saved.id);
+      setDraftNote(
+        "Draft saved. It is not on any roster yet. A photo or PCSP file is not kept in a draft; add it when you activate.",
+      );
+      onDraftSaved?.(saved);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <form
@@ -125,6 +182,10 @@ export default function AddIndividualForm({
       onSubmit={async (e) => {
         e.preventDefault();
         if (busy) return;
+        if (!existing && !mayActivate) {
+          setError("You can save this as a draft. Someone who can activate Individuals will finish it.");
+          return;
+        }
         if (mode !== "manual" && !file) {
           setError("Choose a valid PCSP PDF before continuing.");
           return;
@@ -157,6 +218,7 @@ export default function AddIndividualForm({
             file: mode === "pcsp" ? file ?? undefined : undefined,
             pageCount: Number(pageCount) || 1,
             effectiveOn,
+            intakeDraftId: draftId ?? undefined,
           });
           if (existing && file) {
             await api.uploadDocument({
@@ -244,7 +306,7 @@ export default function AddIndividualForm({
             <strong>Add by hand</strong>
             <span>Name, date of birth, and site. No file required.</span>
           </TabsTab>
-          {session && can(session, "documents.upload") && (
+          {session && can(session, "documents.upload") && !draftId && (
             <TabsTab
               value="existing"
               disabled={busy}
@@ -472,6 +534,32 @@ export default function AddIndividualForm({
           {PHASE_LABELS[phase]}
         </p>
       )}
+      {draftNote && (
+        <p className="quiet-note" role="status" aria-live="polite">
+          {draftNote}
+        </p>
+      )}
+      {!existing && draftId && missingForActivation.length > 0 && (
+        <p className="quiet-note">
+          Still needed to activate: {missingForActivation.join(", ")}.
+        </p>
+      )}
+      {!existing && !mayActivate && mayDraft && (
+        <p className="quiet-note">
+          You can save this intake as a draft. Someone who can activate Individuals will finish it.
+        </p>
+      )}
+      {!existing && mayDraft && (
+        <button
+          className="button full"
+          type="button"
+          onClick={() => void saveDraft()}
+          disabled={busy}
+        >
+          {draftId ? "Save draft changes" : "Save draft"}
+        </button>
+      )}
+      {(existing || mayActivate) && (
       <button className="button primary full" type="submit" disabled={busy || (!existing && atCap)}>
         {busy && phase === "creating"
           ? existing ? "Filing…" : "Adding…"
@@ -483,8 +571,11 @@ export default function AddIndividualForm({
               ? "Add Individual and extract requirements"
               : mode === "pcsp"
                 ? "Add Individual and send plan for review"
-                : "Add Individual"}
+                : draftId
+                  ? "Activate Individual"
+                  : "Add Individual"}
       </button>
+      )}
     </form>
   );
 }

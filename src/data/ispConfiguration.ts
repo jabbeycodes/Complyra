@@ -181,6 +181,11 @@ export const PIPELINE_GRANTABLE_KEYS = [
   // T454: same per-person grant path; administrator holds it by role
   // default; the database reads it in private.can_manage_staff_assignments().
   "members.manage_assignments",
+  // D62: same per-person grant path; administrator / PM / HM / RN hold both
+  // by role default; the database reads them in private.can_save_intake_draft()
+  // and private.can_activate_intake().
+  "intake.save_draft",
+  "intake.activate",
 ] as const;
 export type PipelineGrantableKey = (typeof PIPELINE_GRANTABLE_KEYS)[number];
 
@@ -199,6 +204,12 @@ export const PROTECTED_VALUE_GRANT_KEYS = [
 /** T454: the assignment-management key (the Manage access "Houses and people" grant). */
 export const STAFF_ASSIGNMENT_GRANT_KEYS = [
   "members.manage_assignments",
+] as const satisfies readonly PipelineGrantableKey[];
+
+/** D62: the Intake keys (the Manage access "Intake" grant). */
+export const INTAKE_GRANT_KEYS = [
+  "intake.save_draft",
+  "intake.activate",
 ] as const satisfies readonly PipelineGrantableKey[];
 
 export const PIPELINE_GRANT_LABELS: Record<PipelineGrantableKey, { title: string; help: string }> = {
@@ -221,6 +232,14 @@ export const PIPELINE_GRANT_LABELS: Record<PipelineGrantableKey, { title: string
   "members.manage_assignments": {
     title: "Manage extra houses and people",
     help: "Add a house or a person to any staff member’s assignments, or end one. Every change is logged.",
+  },
+  "intake.save_draft": {
+    title: "Save intake drafts",
+    help: "Save an unfinished intake, come back to it, or discard it. A draft is not on any roster or score.",
+  },
+  "intake.activate": {
+    title: "Activate an Individual",
+    help: "Turn a completed intake into a live Individual on a program site. Every activation is logged.",
   },
 };
 

@@ -130,6 +130,16 @@ export const PERMISSION_KEYS = [
   // list_staff_assignments (private.can_manage_staff_assignments); every
   // change is Activity-logged.
   "members.manage_assignments",
+  // D62 (founder ruling 2026-12-17, closes T17): incomplete intake is an
+  // in-progress work-queue state, never a live record. intake.save_draft
+  // saves, resumes and discards Intake drafts (public.intake_drafts, which no
+  // roster, count or score reads); intake.activate turns a COMPLETED intake
+  // into the live Individual (the restrictive individuals INSERT policy and
+  // the draft-activation trigger in 20261217150000 read it). Both default to
+  // the seats that already ran Intake (administrator, PM, HM, RN) and both are
+  // grantable to / revocable from any one staff member (Manage access).
+  "intake.save_draft",
+  "intake.activate",
 ] as const;
 
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
@@ -241,6 +251,9 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "behavior.record",
       "behavior.plan",
       "health.record",
+      // D62: Intake drafts and activation (grantable; see PERMISSION_KEYS).
+      "intake.save_draft",
+      "intake.activate",
     ]),
   },
   {
@@ -308,6 +321,9 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "behavior.record",
       "behavior.plan",
       "health.record",
+      // D62: Intake drafts and activation (grantable; see PERMISSION_KEYS).
+      "intake.save_draft",
+      "intake.activate",
     ]),
   },
   {
@@ -384,6 +400,9 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "behavior.record",
       "behavior.plan",
       "health.record",
+      // D62: Intake drafts and activation (grantable; see PERMISSION_KEYS).
+      "intake.save_draft",
+      "intake.activate",
     ]),
   },
   {
@@ -595,6 +614,9 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   "hr.reveal_cover_sheet_values": "Reveal a cover sheet's full SSN, date of birth and driver's license number (every reveal is logged; printouts stay masked)",
   // T454
   "members.manage_assignments": "Add or end a staff member's extra houses and people (assignments; every change is logged)",
+  // D62
+  "intake.save_draft": "Save, resume and discard Intake drafts (a draft is not an Individual yet)",
+  "intake.activate": "Activate a completed intake as a live Individual",
 };
 
 /**
@@ -816,6 +838,27 @@ export function canCreateSite(roleKey: string) {
   return Boolean(
     isRoleKey(roleKey) && ROLE_TEMPLATE_BY_KEY[roleKey].permissions["sites.create"],
   );
+}
+
+/**
+ * D62 — may this person save / resume / discard an Intake draft, and may
+ * they activate a completed intake as the live Individual? Capability
+ * checks (role default or a per-person grant, both in session.permissions),
+ * never role names. UI and client guards only: public.save_intake_draft /
+ * discard_intake_draft and the individuals INSERT policy + activation
+ * trigger (20261217150000) are the enforcement of record.
+ */
+export function canSaveIntakeDraft(session: {
+  permissions?: Partial<PermissionMap>;
+  role?: string;
+}) {
+  return hasPermission(session, "intake.save_draft");
+}
+export function canActivateIntake(session: {
+  permissions?: Partial<PermissionMap>;
+  role?: string;
+}) {
+  return hasPermission(session, "intake.activate");
 }
 
 export function canCreateIndividual(roleKey: string) {
