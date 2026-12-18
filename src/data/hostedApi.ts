@@ -548,6 +548,7 @@ import {
   buildGerReportRow,
   canDecideGerReport,
   canEditGerReportBody,
+  canReadGerReport,
   canViewGerReports,
   gerNeedsFollowUp,
   gerReportFromRow,
@@ -12751,6 +12752,12 @@ export class HostedApi implements ComplyraApi {
     if (!canAccessSite(session, report.siteId) && session.roleKey !== "nurse") {
       throw new Error("Event report not found.");
     }
+    // Reporter-only read for DSPs: a report they did not author is
+    // indistinguishable from one that does not exist. (RLS enforces the
+    // same rule on the row itself; this keeps the error identical.)
+    if (!canReadGerReport(report, session)) {
+      throw new Error("Event report not found.");
+    }
     return report;
   }
 
@@ -12764,9 +12771,9 @@ export class HostedApi implements ComplyraApi {
       .eq("agency_id", session.agencyId)
       .eq("site_id", input.siteId);
     throwIf(error, "Could not load event reports.");
-    const rows = (data ?? []).map((row) =>
-      gerReportFromRow(row as Record<string, unknown>),
-    );
+    const rows = (data ?? [])
+      .map((row) => gerReportFromRow(row as Record<string, unknown>))
+      .filter((row) => canReadGerReport(row, session));
     await this.queueGerOverdueAlerts(session, rows);
     return sortGerReports(rows);
   }
@@ -12783,7 +12790,9 @@ export class HostedApi implements ComplyraApi {
     const rows = (data ?? [])
       .map((row) => gerReportFromRow(row as Record<string, unknown>))
       .filter(
-        (row) => canAccessSite(session, row.siteId) || session.roleKey === "nurse",
+        (row) =>
+          (canAccessSite(session, row.siteId) || session.roleKey === "nurse") &&
+          canReadGerReport(row, session),
       );
     await this.queueGerOverdueAlerts(session, rows);
     return sortGerReports(rows);

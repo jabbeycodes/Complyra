@@ -6,7 +6,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(84);
+select plan(87);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -67,14 +67,23 @@ select lives_ok($$delete from ger_reports where id='f2700000-0000-0000-0000-0000
   'Cross-user delete runs without error but must touch no row');
 select is((select count(*)::int from ger_reports where id='f2700000-0000-0000-0000-000000000001'),1,
   'Another DSP cannot delete the author''s draft');
+-- Reporter-only read (20261206120000): this second DSP is assigned to the
+-- same Individual, so individual scope passes — only the tightened SELECT
+-- policy can keep the house-mate's report out of their hands.
+select is((select count(*)::int from ger_reports where id='f2700000-0000-0000-0000-000000000001'),0,
+  'A DSP cannot read a house-mate''s event report at the database layer');
 
 -- ── GER: lifecycle — submit, review, approve, then the body locks ──
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d2700000-0000-0000-0000-000000000001"}',true);
+select is((select count(*)::int from ger_reports where id='f2700000-0000-0000-0000-000000000001'),1,
+  'The author reads their own event report');
 select lives_ok($$update ger_reports set description='Slipped on a wet kitchen floor.' where id='f2700000-0000-0000-0000-000000000001'$$,
   'The author edits their own draft');
 select lives_ok($$update ger_reports set status='submitted' where id='f2700000-0000-0000-0000-000000000001'$$,
   'The author submits their draft');
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d2700000-0000-0000-0000-000000000003"}',true);
+select is((select count(*)::int from ger_reports where id='f2700000-0000-0000-0000-000000000001'),1,
+  'A house manager reads the house event report list');
 select throws_ok($$update ger_reports set description='Rewritten by a manager' where id='f2700000-0000-0000-0000-000000000001'$$,
   '23514', null, 'A submitted report''s body cannot be edited, even by a manager');
 select throws_ok($$update ger_reports set status='approved', reviewed_by_user_id='d2700000-0000-0000-0000-000000000001', reviewed_at=now() where id='f2700000-0000-0000-0000-000000000001'$$,
