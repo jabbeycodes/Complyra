@@ -339,6 +339,33 @@ describe("D62: a draft is not a live Individual (local API)", () => {
     const row = w.s.db.intakeDrafts!.find((d) => d.id === otherDraft.id)!;
     assert.equal(row.status, "draft", "the other site's draft is untouched");
     assert.equal(row.fields.fullName, PARTIAL.fullName, "the other site's draft details are not scrubbed");
+
+    // Even with an active house assignment at the other site (making the draft readable),
+    // a house manager still cannot activate that house's draft into their own site.
+    w.s.db.assignments.push({
+      id: "assign-hm-other-house",
+      agencyId: w.agencyId,
+      userId: hm.userId,
+      individualId: null,
+      siteId: otherHouse,
+      startsOn: centralTodayIso(),
+      endsOn: null,
+    });
+    const visibleDrafts = await w.api.listIntakeDrafts();
+    assert.ok(visibleDrafts.some((d) => d.id === otherDraft.id), "assigned house's draft is readable");
+    await assert.rejects(
+      w.api.createIndividual({
+        fullName: PARTIAL.fullName,
+        dateOfBirth: "1990-04-02",
+        siteId: hmSiteId,
+        intakeDraftId: otherDraft.id,
+        intakeDraftVersion: otherDraft.version,
+      }),
+      /own site/,
+    );
+    assert.equal(w.s.db.individuals.length, countBefore);
+    assert.equal(row.status, "draft", "the assigned house's draft is still untouched");
+    assert.equal(row.fields.fullName, PARTIAL.fullName, "the assigned house's draft details are still not scrubbed");
   });
 });
 
@@ -445,6 +472,7 @@ describe("D62: hosted enforcement (20261218180000)", () => {
     assert.match(migration, /create unique index if not exists individuals_intake_draft_id_key/);
     assert.match(migration, /for update;\s+if v_draft\.id is null/);
     assert.match(migration, /and v_draft\.site_id is not null\s+and not private\.can_read_site\(new\.agency_id, v_draft\.site_id\)/);
+    assert.match(migration, /m\.role_key = 'house_manager'[\s\S]*?v_draft\.site_id is not null and m\.site_id <> v_draft\.site_id/);
     assert.match(migration, /if v_draft\.status <> 'draft' then\s+raise exception 'That intake draft was already activated\.'/);
     assert.match(migration, /v_row\.version <> p_expected_version/);
     assert.match(migration, /v_draft\.version <> new\.intake_draft_version/);

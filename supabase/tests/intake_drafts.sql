@@ -12,7 +12,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(45);
+select plan(46);
 
 insert into agencies (id, name, agency_code, state_code, status) values
  ('a0620000-0000-0000-0000-000000000001', 'Intake draft test agency', 'D62TEST-MO', 'MO', 'active'),
@@ -102,6 +102,26 @@ select throws_ok($$
   values ('a0620000-0000-0000-0000-000000000001', 'c0620000-0000-0000-0000-000000000001',
     'Home B draft', '1990-04-02', pg_temp.draft('other_site'), 1)
 $$, 'P0001', 'That intake draft was not found.', 'A house manager cannot activate another site''s draft');
+reset role;
+select set_config('request.jwt.claims', '', true);
+insert into staff_assignments (agency_id, user_id, site_id, starts_on)
+values ('a0620000-0000-0000-0000-000000000001', 'd0620000-0000-0000-0000-000000000002',
+  'c0620000-0000-0000-0000-000000000002', (now() at time zone 'America/Chicago')::date);
+set local role authenticated;
+select pg_temp.as_user('d0620000-0000-0000-0000-000000000002');
+select throws_ok($$
+  insert into individuals (agency_id, site_id, full_name, date_of_birth, intake_draft_id, intake_draft_version)
+  values ('a0620000-0000-0000-0000-000000000001', 'c0620000-0000-0000-0000-000000000001',
+    'Home B draft', '1990-04-02', pg_temp.draft('other_site'), 1)
+$$, 'P0001', 'House managers can add individuals to their own site.',
+  'A house manager with an extra house assignment still cannot activate that house''s draft');
+reset role;
+select set_config('request.jwt.claims', '', true);
+delete from staff_assignments
+ where agency_id = 'a0620000-0000-0000-0000-000000000001'
+   and user_id = 'd0620000-0000-0000-0000-000000000002'
+   and site_id = 'c0620000-0000-0000-0000-000000000002';
+set local role authenticated;
 select pg_temp.as_user('d0620000-0000-0000-0000-000000000001');
 select lives_ok($$ select discard_intake_draft(pg_temp.draft('other_site')) $$,
   'The other site''s draft was untouched and can still be discarded by an admin');

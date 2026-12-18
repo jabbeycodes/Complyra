@@ -10982,6 +10982,14 @@ export class LocalApi implements ComplyraApi {
       : undefined;
     if (input.intakeDraftId && !draft) throw new Error("That intake draft was not found.");
     if (draft && draft.status !== "draft") throw new Error("That intake draft was already activated.");
+    if (
+      draft?.siteId &&
+      session.roleKey === "house_manager" &&
+      session.siteId &&
+      session.siteId !== draft.siteId
+    ) {
+      throw new Error("House managers can add individuals to their own site.");
+    }
     if (draft) {
       const currentVersion = draft.version ?? 1;
       if (input.intakeDraftVersion == null || currentVersion !== input.intakeDraftVersion) {

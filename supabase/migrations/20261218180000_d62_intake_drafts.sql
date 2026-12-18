@@ -432,6 +432,19 @@ begin
   if auth.uid() is not null and not private.can_activate_intake(new.agency_id) then
     raise exception 'You do not have permission to activate an Individual.';
   end if;
+  if auth.uid() is not null
+     and exists (
+       select 1 from public.memberships m
+       where m.user_id = auth.uid()
+         and m.agency_id = new.agency_id
+         and m.role_key = 'house_manager'
+         and m.site_id is not null
+         and (m.expires_on is null or m.expires_on >= (now() at time zone 'America/Chicago')::date)
+         and (m.site_id <> new.site_id
+              or (v_draft.site_id is not null and m.site_id <> v_draft.site_id))
+     ) then
+    raise exception 'House managers can add individuals to their own site.';
+  end if;
   if (auth.uid() is not null and new.intake_draft_version is null)
      or (new.intake_draft_version is not null and v_draft.version <> new.intake_draft_version) then
     raise exception 'This intake draft was updated by someone else. Refresh the drafts list and resume it before activating.';
