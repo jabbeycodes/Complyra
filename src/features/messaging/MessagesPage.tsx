@@ -14,10 +14,12 @@ import { EyeOff, MessageSquare, Plus, Send, UserPlus } from "lucide-react";
 import { Empty } from "../../components";
 import { useData } from "../../data/DataProvider";
 import { plainErrorMessage } from "../../data/plainErrors";
-import type {
-  MessageContact,
-  MessageThreadDetail,
-  MessageThreadView,
+import {
+  HOUSE_GROUP_MEMBERSHIP_NOTE,
+  houseGroupIntroText,
+  type MessageContact,
+  type MessageThreadDetail,
+  type MessageThreadView,
 } from "../../data/messaging";
 import "./messaging.css";
 
@@ -41,6 +43,9 @@ export default function MessagesPage({
 }) {
   const { api, session, workspace } = useData();
   const [threads, setThreads] = useState<MessageThreadView[]>([]);
+  // T489: the house-group sentence waits for the list, so nobody is
+  // promised a group before we know they have one.
+  const [threadsLoaded, setThreadsLoaded] = useState(false);
   const [detail, setDetail] = useState<MessageThreadDetail | null>(null);
   const [contacts, setContacts] = useState<MessageContact[]>([]);
   const [error, setError] = useState("");
@@ -57,6 +62,7 @@ export default function MessagesPage({
   const reloadThreads = useCallback(async () => {
     try {
       setThreads(await api.listMessageThreads());
+      setThreadsLoaded(true);
     } catch (err) {
       setError(plainErrorMessage(err, "Couldn't load your conversations. Please try again."));
     }
@@ -168,10 +174,14 @@ export default function MessagesPage({
       <h1 id="messages-heading">Messages</h1>
       <p className="stack-help">
         Conversations with other staff in this agency. Only the people in a
-        conversation can read it. Your house group is set up for you and
-        includes everyone who works at that house. Messages cannot be edited
-        or deleted after they are sent.
+        conversation can read it. Messages cannot be edited or deleted after
+        they are sent.
       </p>
+      {threadsLoaded && (
+        <p className="stack-help" data-testid="house-group-intro">
+          {houseGroupIntroText(threads)}
+        </p>
+      )}
       {error && (
         <p role="alert" className="form-error">
           {error}
@@ -313,14 +323,10 @@ export default function MessagesPage({
               <>
                 <p className="message-participants">
                   <span className="message-group-label">House group</span>{" "}
-                  Everyone who works at {detail.title}:{" "}
+                  Everyone who works at or oversees {detail.title}:{" "}
                   {detail.participants.map((row) => row.fullName).join(", ")}
                 </p>
-                <p className="stack-help">
-                  People join this group when they start working at this
-                  house and leave when their assignment ends. New members can
-                  read earlier messages.
-                </p>
+                <p className="stack-help">{HOUSE_GROUP_MEMBERSHIP_NOTE}</p>
               </>
             ) : (
               <p className="message-participants">

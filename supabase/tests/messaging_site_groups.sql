@@ -7,8 +7,8 @@
 -- auditor recipients are refused at the data layer and leave nothing behind.
 --
 -- D67: each program site has exactly one staff group named after it, holding
--- exactly the site's staff (home house + current house-level assignments,
--- messaging roles only); an assignment joins, an end date leaves, a home
+-- exactly the site's staff (home house + current house-level assignments +
+-- T489 house oversight, messaging roles only); an assignment joins, an end date leaves, a home
 -- change moves; non-members cannot read or post (including the live gate
 -- when the materialised list is stale); nobody adds members by hand; every
 -- change is Activity-logged with staff or system attribution.
@@ -165,16 +165,19 @@ insert into t67 values
  ('maple', (select id from message_threads where kind='site_group' and site_id='c6700000-0000-0000-0000-000000000001')),
  ('oak', (select id from message_threads where kind='site_group' and site_id='c6700000-0000-0000-0000-000000000002')),
  ('birch', (select id from message_threads where kind='site_group' and site_id='c6700000-0000-0000-0000-000000000003'));
+-- T489 (20261218100000): the agency-wide PM oversees every house, so she
+-- is site staff for each group; the administrator and auditor are not.
 select is((select array_agg(user_id::text order by user_id) from message_participants where thread_id=(select v from t67 where k='maple')),
-  array['d6700000-0000-0000-0000-000000000001','d6700000-0000-0000-0000-000000000002'],
-  'Maple House group = exactly its staff (home DSP + home HM; no auditor, no agency-wide PM/admin)');
-select is((select array_agg(user_id::text) from message_participants where thread_id=(select v from t67 where k='oak')),
-  array['d6700000-0000-0000-0000-000000000004'], 'Oak House group = exactly its home DSP');
+  array['d6700000-0000-0000-0000-000000000001','d6700000-0000-0000-0000-000000000002','d6700000-0000-0000-0000-000000000003'],
+  'Maple House group = exactly its staff (home DSP + home HM + overseeing PM; no auditor, no admin)');
+select is((select array_agg(user_id::text order by user_id) from message_participants where thread_id=(select v from t67 where k='oak')),
+  array['d6700000-0000-0000-0000-000000000003','d6700000-0000-0000-0000-000000000004'],
+  'Oak House group = exactly its home DSP + the overseeing PM');
 select ok((select count(*) from audit_events where action='message_group.created'
   and target_id=(select v from t67 where k='maple') and actor_id is null and metadata->>'actor'='system') = 1,
   'Group creation is in the Activity log, attributed to the system');
 select is((select count(*)::int from audit_events where action='message_group.member_joined'
-  and target_id=(select v from t67 where k='maple')), 2, 'Each opening member''s join is in the Activity log');
+  and target_id=(select v from t67 where k='maple')), 3, 'Each opening member''s join is in the Activity log');
 
 -- A new site gets its group at creation, attributed to whoever added it.
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d6700000-0000-0000-0000-000000000007"}',true);

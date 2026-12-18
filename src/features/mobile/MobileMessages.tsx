@@ -6,6 +6,7 @@ import type { SessionUser } from "../../data/types";
 import {
   MESSAGE_BODY_MAX,
   THREAD_SUBJECT_MAX,
+  houseGroupIntroText,
   type MessageContact,
   type MessageThreadDetail,
   type MessageThreadView,
@@ -61,6 +62,7 @@ export default function MobileMessages({
   const [detail, setDetail] = useState<MessageThreadDetail | null>(null);
   const [contacts, setContacts] = useState<MessageContact[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [threadsLoaded, setThreadsLoaded] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [reply, setReply] = useState("");
@@ -78,6 +80,7 @@ export default function MobileMessages({
   const reloadThreads = useCallback(async () => {
     try {
       setThreads(await api.listMessageThreads());
+      setThreadsLoaded(true);
     } catch (err) {
       setError(plainErrorMessage(err, "Couldn't load your conversations. Please try again."));
     } finally {
@@ -211,10 +214,10 @@ export default function MobileMessages({
         <h3 className="msh-pass-title">{detail.title}</h3>
         {detail.kind === "site_group" ? (
           <p className="msh-section-note">
-            House group · Everyone who works at {detail.title}:{" "}
+            House group · Everyone who works at or oversees {detail.title}:{" "}
             {detail.participants.map((row) => row.fullName).join(", ")}. People
-            join when they start working at this house and leave when their
-            assignment ends.
+            join when they start working at or overseeing this house and leave
+            when that assignment or oversight ends.
           </p>
         ) : (
           <p className="msh-section-note">
@@ -472,6 +475,11 @@ export default function MobileMessages({
         conversation can read it. Messages cannot be edited or deleted after
         they are sent.
       </p>
+      {threadsLoaded && (
+        <p className="msh-section-note" data-testid="house-group-intro">
+          {houseGroupIntroText(threads)}
+        </p>
+      )}
       {unreadSummary && (
         <p className="msh-section-note" role="status">
           {unreadSummary}
