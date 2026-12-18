@@ -106,7 +106,8 @@ import {
   isSiteGroup,
   siteGroupJoinedBody,
   siteGroupLeftBody,
-  siteGroupMemberIds,
+  siteGroupMemberReasons,
+  siteGroupReasonLabel,
   messageDedupeKey,
   messagePreview,
   sortThreads,
@@ -5240,15 +5241,14 @@ export class LocalApi implements ComplyraApi {
         thread.subject = name;
         changed = true;
       }
-      const want = new Set(
-        siteGroupMemberIds({
-          site,
-          memberships: db.memberships,
-          assignments: db.assignments,
-          today,
-          isEligible,
-        }),
-      );
+      const reasons = siteGroupMemberReasons({
+        site,
+        memberships: db.memberships,
+        assignments: db.assignments,
+        today,
+        isEligible,
+      });
+      const want = new Set(reasons.keys());
       const have = this.threadParticipants(thread.id);
       for (const userId of want) {
         if (have.some((row) => row.userId === userId)) continue;
@@ -5263,8 +5263,10 @@ export class LocalApi implements ComplyraApi {
           hiddenAt: null,
         });
         if (!fresh) this.pushSystemNote(thread, siteGroupJoinedBody(staff));
+        const reason = reasons.get(userId)!;
         audit("message_group.member_joined", thread,
-          `${staff} joined the staff group "${thread.subject}".`, { user_id: userId });
+          `${staff} joined the staff group "${thread.subject}" (${siteGroupReasonLabel(reason)}).`,
+          { user_id: userId, reason });
         changed = true;
       }
       for (const row of have) {

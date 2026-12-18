@@ -318,21 +318,28 @@ export function isSiteGroup(thread: { kind?: MessageThreadKind | null }): boolea
   return thread.kind === "site_group";
 }
 
+/** Why someone is in a house group (mirrors private.site_group_reason). */
+export type SiteGroupReason = "home" | "assignment" | "oversight";
+
 /**
- * D67 — the site staff-group membership rule (TS mirror of
- * private.site_group_member in 20261217220000). A person belongs to a
- * site's group when their membership in the site's agency is current, their
- * role can use messaging, and the site is their HOME house or they hold a
- * current HOUSE-LEVEL assignment to it (individual_id null,
- * startsOn <= today <= endsOn). Person-level assignments do not count.
+ * Roles whose oversight scope covers every site in their agency (T489, D66
+ * Therap parity: oversight counts as site staff). Mirrors the role branch of
+ * private.can_read_site for the PM/HM oversight the ruling names; a house
+ * manager's oversight is their home house plus assignments, which the rule
+ * already counts.
  */
-export function siteGroupMemberIds(input: {
+export const SITE_OVERSIGHT_ROLE_KEYS: readonly string[] = ["program_manager"];
+
+type SiteGroupRuleInput = {
   site: { id: string; agencyId: string };
   memberships: Array<{
     agencyId: string;
     userId: string;
     siteId: string | null;
     expiresOn: string | null;
+    /** Agency role key (falls back to `role`). Needed for oversight. */
+    roleKey?: string | null;
+    role?: string | null;
   }>;
   assignments: Array<{
     agencyId: string;
@@ -346,14 +353,31 @@ export function siteGroupMemberIds(input: {
   today: string;
   /** Profile active + role can use messaging (auditors never). */
   isEligible: (userId: string) => boolean;
-}): string[] {
+};
+
+/**
+ * D67 + T489 — the site staff-group membership rule (TS mirror of
+ * private.site_group_reason / site_group_member in 20261218100000). A
+ * person belongs to a site's group when their membership in the site's
+ * agency is current, their role can use messaging, and:
+ *   - the site is their HOME house, or
+ *   - they hold a current HOUSE-LEVEL assignment to it (individual_id null,
+ *     startsOn <= today <= endsOn; person-level assignments do not count), or
+ *   - they OVERSEE it: a program manager oversees every site in the agency.
+ * Returns a map of member user id → reason.
+ */
+export function siteGroupMemberReasons(input: SiteGroupRuleInput): Map<string, SiteGroupReason> {
   const { site, today } = input;
-  const ids = new Set<string>();
+  const reasons = new Map<string, SiteGroupReason>();
   for (const membership of input.memberships) {
     if (membership.agencyId !== site.agencyId) continue;
     if (membership.expiresOn && membership.expiresOn < today) continue;
     if (!input.isEligible(membership.userId)) continue;
-    const home = membership.siteId === site.id;
+    const roleKey = membership.roleKey ?? membership.role ?? "";
+    if (membership.siteId === site.id) {
+      reasons.set(membership.userId, "home");
+      continue;
+    }
     const assigned = input.assignments.some(
       (row) =>
         row.agencyId === site.agencyId &&
@@ -363,10 +387,46 @@ export function siteGroupMemberIds(input: {
         row.startsOn <= today &&
         (!row.endsOn || row.endsOn >= today),
     );
-    if (home || assigned) ids.add(membership.userId);
+    if (assigned) reasons.set(membership.userId, "assignment");
+    else if (SITE_OVERSIGHT_ROLE_KEYS.includes(roleKey)) reasons.set(membership.userId, "oversight");
   }
-  return [...ids].sort();
+  return reasons;
 }
+
+export function siteGroupMemberIds(input: SiteGroupRuleInput): string[] {
+  return [...siteGroupMemberReasons(input).keys()].sort();
+}
+
+/** Activity wording for why someone joined (matches the hosted log). */
+export function siteGroupReasonLabel(reason: SiteGroupReason): string {
+  if (reason === "home") return "home house";
+  if (reason === "assignment") return "house assignment";
+  return "house oversight";
+}
+
+/**
+ * T489 — the inbox's house-group sentence, honest for every seat. It only
+ * promises a group the viewer actually has in their list; a seat that works
+ * at no house and oversees none (or whose list is still loading) is never
+ * told a group "is set up for you".
+ */
+export function houseGroupIntroText(
+  threads: ReadonlyArray<{ kind?: MessageThreadKind | null }> | null,
+): string {
+  if (threads === null) return "";
+  const groups = threads.filter((thread) => thread.kind === "site_group").length;
+  if (groups === 1) {
+    return "Your house group is set up for you and includes everyone who works at or oversees that house.";
+  }
+  if (groups > 1) {
+    return "Your house groups are set up for you. Each includes everyone who works at or oversees that house.";
+  }
+  return "No house group is in your list. House groups are set up automatically for staff who work at or oversee a house.";
+}
+
+/** The group's own description (who is in it, how they join and leave). */
+export const HOUSE_GROUP_MEMBERSHIP_NOTE =
+  "People join this group when they start working at or overseeing this house and leave when that assignment or oversight ends. New members can read earlier messages.";
 
 /** Visible notes when the system changes a site group's membership. */
 export function siteGroupJoinedBody(name: string): string {

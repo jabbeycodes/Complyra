@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assembleThreadView, siteGroupMemberIds } from "./messaging";
+import {
+  assembleThreadView,
+  houseGroupIntroText,
+  siteGroupMemberIds,
+  siteGroupMemberReasons,
+  siteGroupReasonLabel,
+} from "./messaging";
 import { plainErrorMessage } from "./plainErrors";
 
 /**
@@ -116,4 +122,94 @@ test("no raw policy text reaches the screen; app sentences pass through", () => 
     "Choose at least one staff member.",
   );
   assert.equal(plainErrorMessage("not an error", fallback), fallback);
+});
+
+/**
+ * T489 (D66 Therap parity + D67): oversight scope counts as site staff. A
+ * program manager oversees every site in the agency (private.can_read_site's
+ * role branch), so she is in each site's group even with no home house.
+ */
+function roleMembers(
+  rows: Array<[userId: string, roleKey: string, siteId: string | null, expiresOn?: string | null, agencyId?: string]>,
+) {
+  return rows.map(([userId, roleKey, siteId, expiresOn = null, agencyId = "agency-a"]) => ({
+    userId, roleKey, siteId, expiresOn, agencyId,
+  }));
+}
+const OAK = { id: "site-oak", agencyId: "agency-a" };
+
+test("T489: an agency-wide PM overseeing a house is in its group, by oversight", () => {
+  const input = {
+    site: SITE,
+    memberships: roleMembers([["dsp-1", "dsp", "site-maple"], ["pm-1", "program_manager", null]]),
+    assignments: [],
+    today: TODAY,
+    isEligible: everyoneEligible,
+  };
+  assert.deepEqual(siteGroupMemberIds(input), ["dsp-1", "pm-1"]);
+  assert.equal(siteGroupMemberReasons(input).get("pm-1"), "oversight");
+  assert.equal(siteGroupMemberReasons(input).get("dsp-1"), "home");
+  assert.equal(siteGroupReasonLabel("oversight"), "house oversight");
+});
+
+test("T489: a PM overseeing two houses is in both groups", () => {
+  const memberships = roleMembers([["pm-1", "program_manager", null]]);
+  for (const site of [SITE, OAK]) {
+    assert.deepEqual(
+      siteGroupMemberIds({ site, memberships, assignments: [], today: TODAY, isEligible: everyoneEligible }),
+      ["pm-1"], site.id);
+  }
+});
+
+test("T489: home house and assignments still win as the reason for a PM", () => {
+  const input = {
+    site: SITE,
+    memberships: roleMembers([["pm-home", "program_manager", "site-maple"], ["pm-assigned", "program_manager", "site-oak"]]),
+    assignments: [assignment("pm-assigned", "site-maple", "2026-12-01")],
+    today: TODAY,
+    isEligible: everyoneEligible,
+  };
+  const reasons = siteGroupMemberReasons(input);
+  assert.equal(reasons.get("pm-home"), "home");
+  assert.equal(reasons.get("pm-assigned"), "assignment");
+});
+
+test("T489: removing oversight removes membership (role change, expiry, messaging off)", () => {
+  const base = { site: SITE, assignments: [], today: TODAY, isEligible: everyoneEligible };
+  assert.deepEqual(siteGroupMemberIds({ ...base, memberships: roleMembers([["pm-1", "hr", null]]) }), [],
+    "no longer a program manager");
+  assert.deepEqual(siteGroupMemberIds({ ...base, memberships: roleMembers([["pm-1", "program_manager", null, "2026-12-16"]]) }), [],
+    "access expired");
+  assert.deepEqual(siteGroupMemberIds({ ...base, memberships: roleMembers([["pm-1", "program_manager", null]]), isEligible: () => false }), [],
+    "account off or role cannot message");
+});
+
+test("T489: oversight never crosses agencies, and roles outside the ruling are not added by oversight", () => {
+  const ids = siteGroupMemberIds({
+    site: SITE,
+    memberships: roleMembers([
+      ["pm-other-agency", "program_manager", null, null, "agency-b"],
+      ["admin", "administrator", null],
+      ["hr", "hr", null],
+      ["floating-hm", "house_manager", null],
+      ["nurse", "nurse", null],
+    ]),
+    assignments: [],
+    today: TODAY,
+    isEligible: everyoneEligible,
+  });
+  assert.deepEqual(ids, []);
+});
+
+test("T489: the inbox only promises a house group the viewer actually has", () => {
+  assert.equal(houseGroupIntroText(null), "", "nothing is promised while the list loads");
+  const none = houseGroupIntroText([{ kind: "direct" }]);
+  assert.doesNotMatch(none, /set up for you/);
+  assert.equal(none,
+    "No house group is in your list. House groups are set up automatically for staff who work at or oversee a house.");
+  assert.equal(houseGroupIntroText([]), none, "an empty inbox is not promised a group either");
+  assert.match(houseGroupIntroText([{ kind: "site_group" }, { kind: "direct" }]),
+    /^Your house group is set up for you and includes everyone who works at or oversees that house\.$/);
+  assert.match(houseGroupIntroText([{ kind: "site_group" }, { kind: "site_group" }]),
+    /^Your house groups are set up for you\./);
 });
