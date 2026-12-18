@@ -115,7 +115,7 @@ function decode(value: string): string | null {
  * Whether a token is valid is decided by each page and its RPC, not here.
  */
 export function isStandaloneHash(hash: string): boolean {
-  return /^#?\/(?:(?:clock\/k|consent-sign|candidate-intake|employee-activate|cover-sheet)\/|(?:family-activate|set-password)(?:\/|$)|setup\/?$)/.test(hash);
+  return /^#?\/(?:(?:clock\/k|candidate-intake|employee-activate|cover-sheet)\/|(?:family-activate|set-password|consent-sign)(?:\/|$)|setup\/?$)/.test(hash);
 }
 
 /** Parse a location hash into a route, or null when it is not a route. */
