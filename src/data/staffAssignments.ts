@@ -70,6 +70,61 @@ export const STAFF_ASSIGNMENT_ACTIONS = [
   "staff_assignment.ended",
 ] as const;
 
+/**
+ * Date wording older (pre-D68) assignment entries carry — "starting
+ * 2026-12-01", "no end date", "last day 2026-12-16". D68 has no dates
+ * anywhere, so the change history never shows them. The stored Activity
+ * row is untouched (actor, action and timestamp stay exactly as written);
+ * only the words shown are cleaned.
+ */
+const ASSIGNMENT_DATE_WORDING: readonly RegExp[] = [
+  /,?\s*\b(?:starting|starts(?: on)?|start(?:ing)? date|effective|from|last day|last date|ending|ends(?: on)?|end(?:ing)? date|until|through)\b:?\s*(?:on\s+)?\d{4}-\d{2}-\d{2}/gi,
+  /,?\s*\bno (?:end|last|start) (?:date|day)\b/gi,
+];
+
+/**
+ * D68 retest: how one staff_assignment.* Activity entry reads, wherever it is
+ * shown (Manage access → Change history, the Activity log, the dashboard).
+ *
+ *  - No start / last-day wording, including on entries written before D68.
+ *  - A person-level entry names the Individual — but only for a viewer who
+ *    may read that Individual's record: `nameOf` answers from the viewer's
+ *    own RLS-scoped individuals (hosted) or canReadIndividual (local) and
+ *    returns null otherwise. The name is resolved when the entry is shown,
+ *    never written into the audit text, so an Activity reader who cannot
+ *    open that record (HR, a granted manager outside the house) still sees
+ *    "one person at house …".
+ *
+ * Any other action passes through unchanged.
+ */
+export function staffAssignmentActivityDetail(
+  action: string,
+  detail: string,
+  metadata: Record<string, unknown> | null | undefined,
+  nameOf: (individualId: string) => string | null | undefined,
+): string {
+  if (!action.startsWith("staff_assignment.")) return detail;
+  let text = detail;
+  for (const pattern of ASSIGNMENT_DATE_WORDING) text = text.replace(pattern, "");
+  const individualId = typeof metadata?.individual_id === "string" ? metadata.individual_id : null;
+  const name = individualId ? nameOf(individualId)?.trim() : null;
+  if (name) text = text.replace(/\bone person at house\b/i, `${name} at house`);
+  return text.replace(/\s+([.,])/g, "$1").replace(/\s{2,}/g, " ").trim();
+}
+
+/** The Individual ids person-level assignment entries refer to (for name lookup). */
+export function staffAssignmentActivityIndividualIds(
+  rows: readonly { action?: unknown; metadata?: unknown }[],
+): string[] {
+  const ids = new Set<string>();
+  for (const row of rows) {
+    if (typeof row.action !== "string" || !row.action.startsWith("staff_assignment.")) continue;
+    const meta = row.metadata as Record<string, unknown> | null | undefined;
+    if (typeof meta?.individual_id === "string") ids.add(meta.individual_id);
+  }
+  return [...ids];
+}
+
 /** Validate an add request's shape: exactly one house or one person. */
 export function checkAddStaffAssignment(input: AddStaffAssignmentInput): void {
   const hasSite = Boolean(input.siteId);

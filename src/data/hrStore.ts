@@ -1842,7 +1842,9 @@ export class SupabaseHrStore implements HrStore {
       .from("staff_assignments")
       .select("site_id")
       .eq("agency_id", this.agencyId)
-      .eq("user_id", this.userId);
+      .eq("user_id", this.userId)
+      // D68 retest: only house-level rows place someone at a house.
+      .is("individual_id", null);
     const directory: StaffSiteRef[] = rows.map((r) => ({
       id: String(r.user_id),
       siteId: r.site_id == null ? null : String(r.site_id),

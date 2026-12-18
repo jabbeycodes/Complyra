@@ -307,6 +307,8 @@ import {
 import { activityLogScope, filterActivityRows, isPersonGrantableKey } from "./activityAccess";
 import {
   checkAddStaffAssignment,
+  staffAssignmentActivityDetail,
+  staffAssignmentActivityIndividualIds,
   type AddStaffAssignmentInput,
   type StaffAssignmentOptions,
   type StaffAssignmentView,
@@ -819,11 +821,21 @@ function asRole(value: string): AppRole {
   return "dsp";
 }
 
-function hostedActivity(event: Record<string, unknown>): Activity {
+function hostedActivity(
+  event: Record<string, unknown>,
+  nameOf: (individualId: string) => string | null = () => null,
+): Activity {
   return {
     id: event.id as string,
     text: String(event.action).replaceAll(".", " "),
-    detail: (event.detail as string) ?? "",
+    // D68 retest: assignment entries read without dates and name the
+    // Individual for a viewer who may read them (staffAssignmentActivityDetail).
+    detail: staffAssignmentActivityDetail(
+      String(event.action),
+      (event.detail as string) ?? "",
+      event.metadata as Record<string, unknown> | null | undefined,
+      nameOf,
+    ),
     time: event.created_at as string,
     kind: activityKind(String(event.action)),
   };
@@ -3405,7 +3417,23 @@ export class HostedApi implements ComplyraApi {
     if (query.text !== undefined && terms.length === 0) return [];
     const { data, error } = await this.activityRows(session.agencyId, query, terms);
     throwIf(error, query.text ? "Could not search the Activity log." : "Could not load the Activity log.");
-    return this.readableActivity(data ?? [], scope, session);
+    return this.readableActivity(data ?? [], scope, session, await this.activityIndividualNames(data ?? []));
+  }
+
+  /**
+   * D68 retest: names for the Individuals person-level assignment entries
+   * refer to, read through the caller's own RLS (individuals_select →
+   * private.can_read_individual) — an Individual the caller may not read
+   * simply has no name here. A failed lookup only means no names.
+   */
+  private async activityIndividualNames(
+    rows: readonly Record<string, unknown>[],
+  ): Promise<Map<string, string>> {
+    const ids = staffAssignmentActivityIndividualIds(rows);
+    if (ids.length === 0) return new Map();
+    const { data, error } = await this.client.from("individuals").select("id, full_name").in("id", ids);
+    if (error) return new Map();
+    return new Map((data ?? []).map((row) => [row.id as string, row.full_name as string]));
   }
 
   /**
@@ -3440,13 +3468,15 @@ export class HostedApi implements ComplyraApi {
     rows: readonly Record<string, unknown>[],
     scope: ReturnType<typeof activityLogScope>,
     session: SessionUser,
+    individualNames: ReadonlyMap<string, string> = new Map(),
   ): Activity[] {
     if (scope === "own") return [];
+    const nameOf = (id: string) => individualNames.get(id) ?? null;
     return filterActivityRows(
       rows.map((event) => ({ ...event, action: String(event.action) })),
       scope,
       session.userId,
-    ).map(hostedActivity);
+    ).map((event) => hostedActivity(event, nameOf));
   }
 
   async loadWorkspace(session: SessionUser): Promise<WorkspaceView> {
@@ -3566,6 +3596,20 @@ export class HostedApi implements ComplyraApi {
     const individuals = canViewPeople
       ? (individualsRes.data ?? []).map(mapIndividual)
       : [];
+    // D68 retest: a person-level assignee reads one Individual but not their
+    // house (sites_select stays closed, so no site filter entry). The house
+    // NAME still labels that person — read through a definer RPC that only
+    // answers for houses of Individuals the caller may read.
+    const visibleSiteIds = new Set(sites.map((site) => site.id));
+    const individualSiteLabels = new Map<string, string>();
+    if (individuals.some((person) => person.siteId && !visibleSiteIds.has(person.siteId))) {
+      const { data: labelRows, error: labelError } = await this.client.rpc("readable_individual_site_names");
+      if (!labelError) {
+        for (const row of (labelRows ?? []) as { id: string; name: string }[]) {
+          individualSiteLabels.set(row.id, row.name);
+        }
+      }
+    }
     const profiles = (profilesRes.data ?? []).map(mapProfile);
     const memberships = membershipsRes.data ?? [];
     const documents = canViewPeople
@@ -3740,23 +3784,35 @@ export class HostedApi implements ComplyraApi {
     // and (ends_on null or >= today), mirroring the assignment branch of
     // private.can_read_site). RLS already scoped assignmentsRes to rows
     // this caller may read; filter to their own rows here.
+    // D68 retest (access scope): HOUSE-level rows only. A person-level row
+    // opens one Individual, never their house (no site filter entry).
     const assignmentToday = todayIso();
-    const individualSiteById = Object.fromEntries(
-      (individualsRes.data ?? []).map((row) => [row.id as string, row.site_id as string]),
-    );
     const assignmentSiteIds = [...new Set(
       ((assignmentsRes.data ?? []) as Record<string, unknown>[])
         .filter((row) => row.user_id === session.userId &&
+          !row.individual_id &&
           (row.starts_on as string) <= assignmentToday &&
           (!row.ends_on || (row.ends_on as string) >= assignmentToday))
-        .map((row) => (row.site_id as string | null) ??
-          (row.individual_id ? individualSiteById[row.individual_id as string] ?? null : null))
+        .map((row) => row.site_id as string | null)
         .filter((id): id is string => Boolean(id)),
+    )];
+    // D68 retest: the people a person-level row opens (their house stays out
+    // of `sites`); only those the caller's RLS actually returned.
+    const readableIndividualIds = new Set(individuals.map((person) => person.id));
+    const assignedIndividualIds = [...new Set(
+      ((assignmentsRes.data ?? []) as Record<string, unknown>[])
+        .filter((row) => row.user_id === session.userId &&
+          Boolean(row.individual_id) &&
+          (row.starts_on as string) <= assignmentToday &&
+          (!row.ends_on || (row.ends_on as string) >= assignmentToday))
+        .map((row) => row.individual_id as string)
+        .filter((id) => readableIndividualIds.has(id)),
     )];
 
     return {
       session,
       assignmentSiteIds,
+      assignedIndividualIds,
       sites: sites.map((site, i) => ({
         id: site.id,
         name: site.name,
@@ -3775,7 +3831,7 @@ export class HostedApi implements ComplyraApi {
         return {
           id: person.id,
           name: person.fullName,
-          site: site?.name ?? "Unknown site",
+          site: site?.name ?? individualSiteLabels.get(person.siteId) ?? "Unknown site",
           siteId: person.siteId,
           dateOfBirth: person.dateOfBirth,
           manager: managerBySite[person.siteId] ?? fallbackManager,
@@ -3832,7 +3888,8 @@ export class HostedApi implements ComplyraApi {
           person: row.individualId
             ? (individualById[row.individualId]?.fullName ?? "Unknown")
             : "Site-wide",
-          site: siteById[row.siteId]?.name ?? "Unknown site",
+          individualId: row.individualId,
+          site: siteById[row.siteId]?.name ?? individualSiteLabels.get(row.siteId) ?? "Unknown site",
           category: row.category,
           owner: owner?.fullName ?? "Unassigned",
           role: roleLabel(asRole((ownerMembership?.role as string) ?? "dsp"), owner?.jobTitle),
@@ -3857,7 +3914,7 @@ export class HostedApi implements ComplyraApi {
             id: version.id,
             name: document.title,
             person: individual.fullName,
-            site: siteById[individual.siteId]?.name ?? "Unknown site",
+            site: siteById[individual.siteId]?.name ?? individualSiteLabels.get(individual.siteId) ?? "Unknown site",
             version: version.versionLabel,
             effective: version.effectiveOn,
             status: reviewStatusLabel(version.status),
@@ -3865,13 +3922,21 @@ export class HostedApi implements ComplyraApi {
           } satisfies Plan,
         ];
       }),
-      activity: this.readableActivity(auditRes.data ?? [], activityScope, session),
+      // The workspace's individuals are already the caller's RLS-scoped set.
+      activity: this.readableActivity(auditRes.data ?? [], activityScope, session,
+        new Map(individuals.map((person) => [person.id, person.fullName]))),
       packets: packets.flatMap((packet) => {
         const individual = individualById[packet.individualId];
         const version = versionById[packet.documentVersionId];
         const document = version ? documentById[version.documentId] : undefined;
-        const site = individual ? siteById[individual.siteId] : undefined;
-        if (!individual || !version || !document || !site) return [];
+        if (!individual || !version || !document) return [];
+        const site: SiteRecord = siteById[individual.siteId] ?? {
+          id: individual.siteId,
+          agencyId: individual.agencyId,
+          programId: "",
+          name: individualSiteLabels.get(individual.siteId) ?? "Unknown site",
+          address: "",
+        };
         const packetRows = rows
           .filter((row) => row.packetId === packet.id)
           .sort((a, b) => {

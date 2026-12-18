@@ -402,9 +402,14 @@ export function personalQueue(input: {
   const planStacks = individualIds
     ? input.planStacks.filter((stack) => individualIds.has(stack.individualId))
     : input.planStacks;
-  const packets = siteIds
-    ? input.packets.filter((packet) => siteIds.has(packet.site.id))
-    : input.packets;
+  const packets =
+    siteIds || individualIds
+      ? input.packets.filter(
+          (packet) =>
+            (siteIds?.has(packet.site.id) ?? false) ||
+            (individualIds?.has(packet.individual.id) ?? false),
+        )
+      : input.packets;
 
   for (const stack of planStacks) {
     for (const view of stack.required) {

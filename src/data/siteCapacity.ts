@@ -62,6 +62,22 @@ export function placementsAtSites<T extends { site?: string; siteId?: string | n
   );
 }
 
+/**
+ * D68 retest: the Individuals a viewer's people views show — the placements
+ * at their visible houses (placementsAtSites) PLUS anyone they read through
+ * a person-level assignment, whose house is deliberately not visible.
+ * Order follows `people`.
+ */
+export function individualsInScope<T extends { id: string; site?: string; siteId?: string | null }>(
+  people: T[],
+  sites: Array<{ id: string; name: string }>,
+  assignedIndividualIds: readonly string[] = [],
+): T[] {
+  const placed = new Set(placementsAtSites(people, sites).map((person) => person.id));
+  const assigned = new Set(assignedIndividualIds);
+  return people.filter((person) => placed.has(person.id) || assigned.has(person.id));
+}
+
 /** Words for a placement count the viewer cannot read. */
 export const PLACEMENTS_NOT_IN_ACCESS = "Individuals not in your access";
 
