@@ -40,6 +40,7 @@ export interface IntakeDraft {
   siteId: string | null;
   siteName: string;
   fields: IntakeDraftFields;
+  version: number;
   startedBy: string | null;
   startedByName: string;
   startedAt: string;
@@ -55,6 +56,7 @@ export interface LocalIntakeDraftRow {
   siteId: string | null;
   fields: IntakeDraftFields;
   status: "draft" | "activated";
+  version: number;
   startedBy: string;
   startedAt: string;
   updatedBy: string;
@@ -141,6 +143,7 @@ export function mapIntakeDraft(row: Record<string, unknown>): IntakeDraft {
     siteId: row.site_id ? String(row.site_id) : null,
     siteName: String(row.site_name ?? ""),
     fields,
+    version: Number(row.version ?? 1),
     startedBy: row.started_by ? String(row.started_by) : null,
     startedByName: String(row.started_by_name ?? ""),
     startedAt: String(row.started_at ?? ""),

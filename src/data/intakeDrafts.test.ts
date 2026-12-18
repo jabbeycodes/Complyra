@@ -155,12 +155,13 @@ describe("D62: pure draft rules", () => {
 
   it("maps the hosted RPC row", () => {
     const d = mapIntakeDraft({
-      id: "d1", agency_id: "a", site_id: null, site_name: "", status: "draft",
+      id: "d1", agency_id: "a", site_id: null, site_name: "", status: "draft", version: 3,
       fields: { fullName: " X ", extra: "dropped" }, started_by: "u", started_by_name: "Starter",
       started_at: "2026-12-17T10:00:00Z", updated_by: "u", updated_by_name: "Starter", updated_at: "2026-12-17T10:00:00Z",
     });
     assert.equal(d.fields.fullName, "X");
     assert.equal((d.fields as unknown as Record<string, unknown>).extra, undefined);
+    assert.equal(d.version, 3);
     assert.equal(d.startedByName, "Starter");
   });
 });
@@ -191,11 +192,75 @@ describe("D62: a draft is not a live Individual (local API)", () => {
     assert.ok(listed!.startedAt, "when");
 
     await w.asRole("house_manager");
-    const updated = await w.api.saveIntakeDraft({ id: first.id, fields: { ...listed!.fields, dmhId: "DMH-0" } });
+    const updated = await w.api.saveIntakeDraft({
+      id: first.id,
+      expectedVersion: listed!.version,
+      fields: { ...listed!.fields, dmhId: "DMH-0" },
+    });
     assert.equal(updated.id, first.id);
+    assert.equal(updated.version, first.version + 1);
     assert.equal(updated.fields.dmhId, "DMH-0");
     assert.equal(w.s.db.intakeDrafts!.length, 1, "no second row");
     assert.equal(updated.startedBy, pm.userId, "the starter is kept");
+  });
+
+  it("rejects stale draft saves and stale activations instead of overwriting newer edits", async () => {
+    const w = world();
+    const house = await w.emptyHouse();
+    await w.asRole("program_manager");
+    const v1 = await w.api.saveIntakeDraft({ fields: { ...PARTIAL, siteId: house } });
+    assert.equal(v1.version, 1);
+
+    // Another staff member saves a newer revision.
+    await w.asRole("administrator");
+    const v2 = await w.api.saveIntakeDraft({
+      id: v1.id,
+      expectedVersion: v1.version,
+      fields: { ...v1.fields, goesBy: "Newer Name", dmhId: "DMH-99" },
+    });
+    assert.equal(v2.version, 2);
+
+    // A stale save using v1 is rejected and preserves v2's fields.
+    await w.asRole("program_manager");
+    await assert.rejects(
+      w.api.saveIntakeDraft({
+        id: v1.id,
+        expectedVersion: v1.version,
+        fields: { ...v1.fields, goesBy: "Stale Name" },
+      }),
+      /updated by someone else/,
+    );
+    const [afterStaleSave] = await w.api.listIntakeDrafts();
+    assert.equal(afterStaleSave!.version, 2);
+    assert.equal(afterStaleSave!.fields.goesBy, "Newer Name");
+    assert.equal(afterStaleSave!.fields.dmhId, "DMH-99");
+
+    // A stale activation using v1 is rejected, creates no Individual, and keeps the draft intact.
+    const countBefore = w.s.db.individuals.length;
+    await assert.rejects(
+      w.api.createIndividual({
+        fullName: PARTIAL.fullName,
+        dateOfBirth: "1990-04-02",
+        siteId: house,
+        intakeDraftId: v1.id,
+        intakeDraftVersion: v1.version,
+      }),
+      /updated by someone else/,
+    );
+    assert.equal(w.s.db.individuals.length, countBefore);
+    const [stillOpen] = await w.api.listIntakeDrafts();
+    assert.equal(stillOpen!.version, 2);
+    assert.equal(stillOpen!.fields.goesBy, "Newer Name");
+
+    // Activating with the current version succeeds.
+    await w.api.createIndividual({
+      fullName: PARTIAL.fullName,
+      dateOfBirth: "1990-04-02",
+      siteId: house,
+      intakeDraftId: v2.id,
+      intakeDraftVersion: v2.version,
+    });
+    assert.equal(w.s.db.individuals.length, countBefore + 1);
   });
 
   it("discard removes the draft and its details", async () => {
@@ -220,6 +285,7 @@ describe("D62: a draft is not a live Individual (local API)", () => {
       dateOfBirth: "1990-04-02",
       siteId: house,
       intakeDraftId: draft.id,
+      intakeDraftVersion: draft.version,
     });
     assert.equal(w.s.db.individuals.length, countBefore + 1);
     assert.equal(w.s.db.individuals.filter((p) => p.fullName === PARTIAL.fullName).length, 1);
@@ -231,13 +297,48 @@ describe("D62: a draft is not a live Individual (local API)", () => {
 
     await assert.rejects(
       w.api.createIndividual({
-        fullName: "Another Test Person", dateOfBirth: "1991-01-01", siteId: house, intakeDraftId: draft.id,
+        fullName: "Another Test Person",
+        dateOfBirth: "1991-01-01",
+        siteId: house,
+        intakeDraftId: draft.id,
+        intakeDraftVersion: draft.version,
       }),
       /already activated/,
     );
     assert.equal(w.s.db.individuals.length, countBefore + 1, "the second attempt created nothing");
-    await assert.rejects(w.api.saveIntakeDraft({ id: draft.id, fields: { ...PARTIAL } }), /not found/,
-      "an activated draft cannot be edited back into the queue");
+    await assert.rejects(
+      w.api.saveIntakeDraft({ id: draft.id, expectedVersion: draft.version, fields: { ...PARTIAL } }),
+      /not found/,
+      "an activated draft cannot be edited back into the queue",
+    );
+  });
+
+  it("refuses activating a draft scoped to another site", async () => {
+    const w = world();
+    const otherHouse = await w.emptyHouse();
+    await w.asRole("program_manager");
+    const otherDraft = await w.api.saveIntakeDraft({
+      fields: { ...PARTIAL, siteId: otherHouse },
+    });
+
+    // A house manager scoped to their own site cannot consume another site's draft.
+    const hm = await w.asRole("house_manager");
+    const hmSiteId = hm.siteId!;
+    const countBefore = w.s.db.individuals.length;
+    await assert.rejects(
+      w.api.createIndividual({
+        fullName: PARTIAL.fullName,
+        dateOfBirth: "1990-04-02",
+        siteId: hmSiteId,
+        intakeDraftId: otherDraft.id,
+        intakeDraftVersion: otherDraft.version,
+      }),
+      /not found/,
+    );
+    assert.equal(w.s.db.individuals.length, countBefore);
+    const row = w.s.db.intakeDrafts!.find((d) => d.id === otherDraft.id)!;
+    assert.equal(row.status, "draft", "the other site's draft is untouched");
+    assert.equal(row.fields.fullName, PARTIAL.fullName, "the other site's draft details are not scrubbed");
   });
 });
 
@@ -295,11 +396,15 @@ describe("D62: Activity log", () => {
     const house = await w.emptyHouse();
     const pm = await w.asRole("program_manager");
     const a = await w.api.saveIntakeDraft({ fields: { ...PARTIAL } });
-    await w.api.saveIntakeDraft({ id: a.id, fields: { ...PARTIAL, goesBy: "Test" } });
+    const a2 = await w.api.saveIntakeDraft({ id: a.id, expectedVersion: a.version, fields: { ...PARTIAL, goesBy: "Test" } });
     const b = await w.api.saveIntakeDraft({ fields: { ...PARTIAL, fullName: "Second Test Person" } });
     await w.api.discardIntakeDraft(b.id);
     const created = await w.api.createIndividual({
-      fullName: PARTIAL.fullName, dateOfBirth: "1990-04-02", siteId: house, intakeDraftId: a.id,
+      fullName: PARTIAL.fullName,
+      dateOfBirth: "1990-04-02",
+      siteId: house,
+      intakeDraftId: a2.id,
+      intakeDraftVersion: a2.version,
     });
     const rows = w.s.db.audit.filter((r) => (INTAKE_DRAFT_ACTIONS as readonly string[]).includes(r.action));
     assert.deepEqual(rows.map((r) => r.action).reverse(), [
@@ -336,10 +441,13 @@ describe("D62: hosted enforcement (20261218180000)", () => {
     assert.match(migration, /insert into public\.audit_events \(agency_id, actor_id,/);
   });
 
-  it("activation is one-to-one, locked, permission-checked and restrictive", () => {
+  it("activation is one-to-one, locked, site-scoped, version-checked, permission-checked and restrictive", () => {
     assert.match(migration, /create unique index if not exists individuals_intake_draft_id_key/);
     assert.match(migration, /for update;\s+if v_draft\.id is null/);
+    assert.match(migration, /and v_draft\.site_id is not null\s+and not private\.can_read_site\(new\.agency_id, v_draft\.site_id\)/);
     assert.match(migration, /if v_draft\.status <> 'draft' then\s+raise exception 'That intake draft was already activated\.'/);
+    assert.match(migration, /v_row\.version <> p_expected_version/);
+    assert.match(migration, /v_draft\.version <> new\.intake_draft_version/);
     assert.match(migration, /create policy individuals_insert_intake_activate on public\.individuals\s+as restrictive for insert to authenticated/);
     assert.match(migration, /before insert or update of intake_draft_id on public\.individuals/);
   });

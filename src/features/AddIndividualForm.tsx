@@ -88,6 +88,7 @@ export default function AddIndividualForm({
   );
   // D62: the draft this form is editing (set after the first Save draft).
   const [draftId, setDraftId] = useState<string | null>(draft?.id ?? null);
+  const [draftVersion, setDraftVersion] = useState<number | null>(draft?.version ?? null);
   const [draftNote, setDraftNote] = useState("");
   const mayDraft = Boolean(session && canSaveIntakeDraft(session));
   const mayActivate = Boolean(session && canActivateIntake(session));
@@ -163,8 +164,13 @@ export default function AddIndividualForm({
     setError("");
     setDraftNote("");
     try {
-      const saved = await api.saveIntakeDraft({ id: draftId, fields: draftFields });
+      const saved = await api.saveIntakeDraft({
+        id: draftId,
+        expectedVersion: draftId ? draftVersion ?? undefined : undefined,
+        fields: draftFields,
+      });
       setDraftId(saved.id);
+      setDraftVersion(saved.version);
       setDraftNote(
         "Draft saved. It is not on any roster yet. A photo or PCSP file is not kept in a draft; add it when you activate.",
       );
@@ -219,6 +225,7 @@ export default function AddIndividualForm({
             pageCount: Number(pageCount) || 1,
             effectiveOn,
             intakeDraftId: draftId ?? undefined,
+            intakeDraftVersion: draftId ? draftVersion ?? undefined : undefined,
           });
           if (existing && file) {
             await api.uploadDocument({

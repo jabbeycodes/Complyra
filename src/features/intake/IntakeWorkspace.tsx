@@ -72,6 +72,7 @@ export default function IntakeWorkspace({
   function startFresh() {
     setResuming(null);
     setFormKey((k) => k + 1);
+    void load();
   }
 
   async function discard(draft: IntakeDraft) {

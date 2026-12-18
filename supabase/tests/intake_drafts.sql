@@ -12,7 +12,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(41);
+select plan(45);
 
 insert into agencies (id, name, agency_code, state_code, status) values
  ('a0620000-0000-0000-0000-000000000001', 'Intake draft test agency', 'D62TEST-MO', 'MO', 'active'),
@@ -77,8 +77,11 @@ select is(list_intake_drafts()->0->'fields'->>'fullName', 'Draft test person', '
 select is(list_intake_drafts()->0->>'started_by', 'd0620000-0000-0000-0000-000000000002', 'The list says who started it');
 
 select is((save_intake_draft(pg_temp.draft('a'),
-    '{"fullName":"Draft test person","goesBy":"DTP","siteId":"c0620000-0000-0000-0000-000000000001"}'::jsonb)->>'id')::uuid,
+    '{"fullName":"Draft test person","goesBy":"DTP","siteId":"c0620000-0000-0000-0000-000000000001"}'::jsonb, 1)->>'id')::uuid,
   pg_temp.draft('a'), 'Saving changes updates the same draft');
+select throws_ok($$ select save_intake_draft(pg_temp.draft('a'), '{"fullName":"Stale overwrite"}'::jsonb, 1) $$,
+  'P0001', 'This intake draft was updated by someone else. Refresh the drafts list and resume it to see the latest details.',
+  'A stale draft save is refused and does not overwrite newer edits');
 select is(jsonb_array_length(list_intake_drafts()), 1, 'Still one draft');
 select is(list_intake_drafts()->0->'fields'->>'goesBy', 'DTP', 'The saved change is there on resume');
 select is(list_intake_drafts()->0->>'site_name', 'Home A', 'The list names the program site');
@@ -89,6 +92,20 @@ select throws_ok($$ select save_intake_draft(null, '{"dateOfBirth":"2026-02-31"}
 select throws_ok($$ select save_intake_draft(null, '{"siteId":"c0620000-0000-0000-0000-000000000002"}'::jsonb) $$,
   'P0001', 'Choose a program site you can add Individuals to.', 'A house manager cannot file a draft at another house');
 
+-- -------------------------------------------------- site scope on activate --
+select pg_temp.as_user('d0620000-0000-0000-0000-000000000001');
+insert into pg_temp.d62_ids
+select 'other_site', (save_intake_draft(null, '{"fullName":"Home B draft","siteId":"c0620000-0000-0000-0000-000000000002"}'::jsonb)->>'id')::uuid;
+select pg_temp.as_user('d0620000-0000-0000-0000-000000000002');
+select throws_ok($$
+  insert into individuals (agency_id, site_id, full_name, date_of_birth, intake_draft_id, intake_draft_version)
+  values ('a0620000-0000-0000-0000-000000000001', 'c0620000-0000-0000-0000-000000000001',
+    'Home B draft', '1990-04-02', pg_temp.draft('other_site'), 1)
+$$, 'P0001', 'That intake draft was not found.', 'A house manager cannot activate another site''s draft');
+select pg_temp.as_user('d0620000-0000-0000-0000-000000000001');
+select lives_ok($$ select discard_intake_draft(pg_temp.draft('other_site')) $$,
+  'The other site''s draft was untouched and can still be discarded by an admin');
+
 -- -------------------------------------------------- ungranted seat ------
 select pg_temp.as_user('d0620000-0000-0000-0000-000000000003');
 select throws_ok($$ select save_intake_draft(null, '{"fullName":"Draft test person 2"}'::jsonb) $$,
@@ -98,27 +115,33 @@ select throws_ok($$ select list_intake_drafts() $$,
 select throws_ok($$ select discard_intake_draft(pg_temp.draft('a')) $$,
   'P0001', 'You do not have permission to discard intake drafts.', 'A DSP cannot discard a draft');
 select throws_ok($$
-  insert into individuals (agency_id, site_id, full_name, date_of_birth, intake_draft_id)
+  insert into individuals (agency_id, site_id, full_name, date_of_birth, intake_draft_id, intake_draft_version)
   values ('a0620000-0000-0000-0000-000000000001', 'c0620000-0000-0000-0000-000000000001',
-    'Draft test person', '1990-04-02', pg_temp.draft('a'))
+    'Draft test person', '1990-04-02', pg_temp.draft('a'), 2)
 $$, 'P0001', 'You do not have permission to activate an Individual.', 'A DSP cannot activate a draft (the activation trigger refuses)');
 select pg_temp.as_user('d0620000-0000-0000-0000-000000000005');
 select is(jsonb_array_length(list_intake_drafts()), 0, 'Another agency never sees the draft');
 
 -- ---------------------------------------------------------- activate ------
 select pg_temp.as_user('d0620000-0000-0000-0000-000000000004');
-select lives_ok($$
-  insert into individuals (agency_id, site_id, full_name, date_of_birth, intake_draft_id)
+select throws_ok($$
+  insert into individuals (agency_id, site_id, full_name, date_of_birth, intake_draft_id, intake_draft_version)
   values ('a0620000-0000-0000-0000-000000000001', 'c0620000-0000-0000-0000-000000000001',
-    'Draft test person', '1990-04-02', pg_temp.draft('a'))
+    'Draft test person', '1990-04-02', pg_temp.draft('a'), 1)
+$$, 'P0001', 'This intake draft was updated by someone else. Refresh the drafts list and resume it before activating.',
+  'A stale activation version is refused');
+select lives_ok($$
+  insert into individuals (agency_id, site_id, full_name, date_of_birth, intake_draft_id, intake_draft_version)
+  values ('a0620000-0000-0000-0000-000000000001', 'c0620000-0000-0000-0000-000000000001',
+    'Draft test person', '1990-04-02', pg_temp.draft('a'), 2)
 $$, 'A nurse activates the completed intake');
 select throws_ok($$
-  insert into individuals (agency_id, site_id, full_name, date_of_birth, intake_draft_id)
+  insert into individuals (agency_id, site_id, full_name, date_of_birth, intake_draft_id, intake_draft_version)
   values ('a0620000-0000-0000-0000-000000000001', 'c0620000-0000-0000-0000-000000000001',
-    'Another test person', '1991-01-01', pg_temp.draft('a'))
+    'Another test person', '1991-01-01', pg_temp.draft('a'), 2)
 $$, 'P0001', 'That intake draft was already activated.', 'A draft cannot be activated twice');
 select is(jsonb_array_length(list_intake_drafts()), 0, 'The activated draft leaves the drafts list');
-select throws_ok($$ select save_intake_draft(pg_temp.draft('a'), '{"fullName":"Draft test person"}'::jsonb) $$,
+select throws_ok($$ select save_intake_draft(pg_temp.draft('a'), '{"fullName":"Draft test person"}'::jsonb, 2) $$,
   'P0001', 'That intake draft was not found. It may have been activated or discarded.',
   'An activated draft cannot be edited back into the queue');
 
