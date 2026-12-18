@@ -1,0 +1,93 @@
+/**
+ * D63 display contract: wherever the Individual readiness percentage
+ * appears it reads "x of y" with the missing items named beside it, N/A
+ * items are listed with their reasons, and status is icon + text. An
+ * unknown result shows no figure.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { computeIndividualReadiness, healthItemKey, readinessTone, withReadinessExclusion } from "../../data/individualReadiness";
+import {
+  IndividualReadinessCompact,
+  IndividualReadinessPanel,
+  individualReadinessLine,
+} from "./IndividualReadinessSummary";
+
+const types = [
+  { id: "service", label: "Service consent", required: true },
+  { id: "media", label: "Photo/media release", required: true },
+];
+
+function result(exclusions = [] as ReturnType<typeof withReadinessExclusion>) {
+  return computeIndividualReadiness({
+    consents: { types, statusOf: (id) => (id === "service" ? "Active" : "Missing") },
+    rights: { kind: "never_signed", text: "Not yet signed", packet: null, renewal: null },
+    carePlan: false,
+    renewals: [{ kind: "physician_orders", status: "overdue", lastUploadedOn: "2025-01-01", nextDueOn: "2026-01-01" }],
+    exclusions,
+  });
+}
+
+test("compact card shows x of y, the percent, and the missing items by name", () => {
+  const r = result();
+  const html = renderToStaticMarkup(<IndividualReadinessCompact readiness={r} limit={2} />);
+  assert.match(html, new RegExp(`${r.completed} of ${r.required} · ${r.percent}%`));
+  assert.match(html, /Medication &amp; equipment orders \(annual\) — Overdue since 2026-01-01/);
+  assert.match(html, /\+\d+ more/);
+  assert.match(html, /✕<\/span> Items overdue/);
+});
+
+test("the dashboard line carries the count and the first missing item", () => {
+  const line = individualReadinessLine(result());
+  assert.match(line, /^Readiness 1 of \d+ \(\d+%\) · missing Medication & equipment orders \(annual\) \+\d+ more$/);
+});
+
+test("the chart panel lists every missing item and every N/A with its reason", () => {
+  const exclusions = withReadinessExclusion([], { itemKey: healthItemKey("flu_shot"), reason: "Physician-documented allergy" }, { userId: "u", name: "Test manager" }, "2026-12-17T09:00:00Z");
+  const r = result(exclusions);
+  const html = renderToStaticMarkup(<IndividualReadinessPanel readiness={r} canExclude onExclude={async () => {}} />);
+  for (const item of r.missing) assert.ok(html.includes(`data-item="${item.key}"`), `${item.key} listed`);
+  assert.match(html, /Not applicable \(1\) — excluded from the count/);
+  assert.match(html, /Flu immunization<\/strong> — Reason: Physician-documented allergy · recorded by Test manager on 2026-12-17/);
+  assert.match(html, /Mark not applicable/);
+});
+
+test("an unknown result shows no figure", () => {
+  const r = computeIndividualReadiness({ consents: null, rights: null, carePlan: null, renewals: null, exclusions: [] });
+  const html = renderToStaticMarkup(<IndividualReadinessCompact readiness={r} />);
+  assert.doesNotMatch(html, /%/);
+  assert.match(html, /<strong>—<\/strong>/);
+});
+
+test("all items N/A renders 'nothing counted' with every reason — never 100%, never a Complete badge", () => {
+  const all = result().items.reduce(
+    (list, item) => withReadinessExclusion(list, { itemKey: item.key, reason: `Not served: ${item.key}` }, { userId: "u", name: "Test manager" }),
+    [] as ReturnType<typeof withReadinessExclusion>,
+  );
+  const r = result(all);
+  assert.equal(r.required, 0);
+  const tone = readinessTone(r);
+  assert.equal(tone.tone, "excluded");
+  assert.notEqual(tone.label, "Complete");
+  assert.match(tone.label, /Nothing counted — all items not applicable/);
+
+  for (const html of [
+    renderToStaticMarkup(<IndividualReadinessCompact readiness={r} />),
+    renderToStaticMarkup(<IndividualReadinessPanel readiness={r} canExclude onExclude={async () => {}} />),
+  ]) {
+    assert.match(html, /data-readiness="all-excluded"/);
+    assert.match(html, /None counted/);
+    assert.doesNotMatch(html, /\d+%/, "no percentage at all");
+    assert.doesNotMatch(html, /0 of 0/);
+    assert.doesNotMatch(html, /Complete</);
+    assert.doesNotMatch(html, /on-track/, "never the green pass badge");
+    assert.doesNotMatch(html, /✓/);
+    assert.match(html, /data-tone="excluded"/);
+    for (const item of r.excluded) assert.ok(html.includes(`Not served: ${item.key}`), `${item.key} reason shown`);
+  }
+  const line = individualReadinessLine(r);
+  assert.equal(line, `Readiness: nothing counted — all ${r.excluded.length} items not applicable`);
+  assert.doesNotMatch(line, /%/);
+});

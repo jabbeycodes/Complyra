@@ -27,6 +27,8 @@
  * until every record the figure counts has loaded.
  */
 import { useMemo } from "react";
+import { useIndividualReadiness } from "../readiness/useIndividualReadiness";
+import { IndividualReadinessCompact, individualReadinessLine } from "../readiness/IndividualReadinessSummary";
 import { ArrowLeft, ArrowUpRight, Gauge } from "lucide-react";
 import { useData } from "../../data/DataProvider";
 import { HOUSE_DONUT_ROLES } from "../personalCompliance/personalCompliance";
@@ -121,6 +123,9 @@ export default function ComplianceScoresPanel({
   const siteIds = useMemo(() => sites.map((s) => s.id), [sites]);
   // Scores are built once for the whole scope; the filters only slice it.
   const set = useScoreSet(siteIds);
+  // D63: per-Individual chart readiness — the same computation the chart
+  // and the Individuals roster use, never a slice of a house score.
+  const readinessOf = useIndividualReadiness();
   const allowed = Boolean(session && HOUSE_DONUT_ROLES.has(session.roleKey));
   if (!allowed || !set || !sites.length) return null;
 
@@ -171,6 +176,7 @@ export default function ComplianceScoresPanel({
         )}
       </div>
       <div className="compliance-scores-body">
+        {individual && <IndividualReadinessCompact readiness={readinessOf(individual.id)} limit={20} />}
         <ScoreCardRow
           set={set}
           filter={filter}
@@ -221,7 +227,9 @@ export default function ComplianceScoresPanel({
                 <h3>By Individual</h3>
                 <ul className="dash-house-bars" aria-label="Scores by Individual">
                   {housePeople.map((p) => {
-                    const line = rowLine(set, kinds, { siteIds: [oneHouse.id], individualId: p.id });
+                    const scores = rowLine(set, kinds, { siteIds: [oneHouse.id], individualId: p.id });
+                    const readinessText = individualReadinessLine(readinessOf(p.id));
+                    const line = { text: `${readinessText} · ${scores.text}`, label: `${readinessText}, ${scores.label}` };
                     return (
                       <li key={p.id} className="dash-house-bar">
                         <button

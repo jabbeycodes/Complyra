@@ -1,6 +1,8 @@
 import Consents from "./consents/Consents";
 import MedConsentWarningGate from "./consents/MedConsentWarning";
 import CareScreeningSection from "./CareScreeningSection";
+import { canViewIndividualReadiness, useIndividualReadiness } from "./readiness/useIndividualReadiness";
+import { IndividualReadinessPanel } from "./readiness/IndividualReadinessSummary";
 import { useCallback, useEffect, useRef, useState } from "react";
 import ChartSectionNav from "./ChartSectionNav";
 import "./chartRefresh.css";
@@ -65,6 +67,7 @@ import {
 } from "../data/appointments";
 import { openPrintable } from "../data/openFile";
 import {
+  canEditCover,
   canSeeRenewals,
   canToggleDelegation,
   canRemoveRenewalFile,
@@ -178,6 +181,10 @@ export default function IndividualChart({
   // The lock reason names what still gates (D55: never training hours).
   const medLock = useMedAdminLockState(api, session);
   const medLocked = medLock.locked;
+  // D63: the one Individual readiness computation (same as the roster and
+  // the dashboard). Shown to roles that can read every source it counts.
+  const readinessOf = useIndividualReadiness();
+  const showReadiness = session !== null && canViewIndividualReadiness(session.roleKey);
 
   // Med cluster: the board's headline count is the countdown figure (the
   // same baseline-and-burn-down number the mobile MAR shows), and the PRN
@@ -555,6 +562,16 @@ export default function IndividualChart({
       )}
 
       <div className="chart-grid">
+        {showReadiness && (
+          <IndividualReadinessPanel
+            readiness={readinessOf(individualId)}
+            canExclude={canEditCover(chartSession.roleKey)}
+            onExclude={async (itemKey, reason) => {
+              await api.setReadinessExclusion(individualId, itemKey, reason);
+              await refresh();
+            }}
+          />
+        )}
         <CareScreeningSection key={individualId} individualId={individualId} />
         {stack.carePlan && (
           <section className="chart-widget" aria-labelledby="care-plan-heading">

@@ -393,7 +393,8 @@ import {
   type PlanStackView,
   type ProviderContact,
 } from "./planStack";
-import { onboardingReadiness } from "./onboardingReadiness";
+import { validateReadinessExclusion, withReadinessExclusion, withoutReadinessExclusion } from "./readinessExclusions";
+import { assertReadinessItemKey } from "./individualReadiness";
 import {
   allLinesInitialed,
   canEditDiagnoses,
@@ -3697,15 +3698,6 @@ export class HostedApi implements ComplyraApi {
           }),
         )
       : [];
-    const ispGoals = canViewPeople && canConfigureIspTasks(session.roleKey)
-      ? await this.client.from("isp_programs").select("individual_id")
-          .eq("agency_id", agencyId).neq("status", "superseded").neq("status", "discarded")
-      : null;
-    const peopleWithGoals = new Set((ispGoals?.data ?? []).map((row) => row.individual_id));
-    const peopleWithPcsp = new Set(versions.flatMap((version) => {
-      const document = documentById[version.documentId];
-      return document?.kind === "pcsp" && version.status !== "archived" ? [document.individualId] : [];
-    }));
     const monthly = {
       equipment: (equipmentRes.data ?? []).map(mapAdaptiveEquipment),
       equipmentLogs: (equipmentLogsRes.data ?? []).map(mapEquipmentMonthLog),
@@ -3792,9 +3784,6 @@ export class HostedApi implements ComplyraApi {
             .join(""),
           color: colors[i % 4],
           profile: individualProfiles.get(person.id) ?? null,
-          onboardingReadiness: ispGoals && !ispGoals.error
-            ? onboardingReadiness(peopleWithPcsp.has(person.id), peopleWithGoals.has(person.id), individualProfiles.get(person.id) ?? null)
-            : undefined,
           photoUrl: photos.get(person.id)?.url ?? null,
           photoTakenOn: photos.get(person.id)?.takenOn ?? null,
         };
@@ -4451,6 +4440,46 @@ export class HostedApi implements ComplyraApi {
       { onConflict: "individual_id" },
     );
     throwIf(profileError, "Could not save the contacts.");
+  }
+
+  /** D63 — Not applicable (with a reason) for one readiness item, or clear it. Only that field is written. */
+  async setReadinessExclusion(individualId: string, itemKey: string, reason: string | null) {
+    const session = await this.requireSession();
+    if (!canEditCover(session.roleKey)) {
+      throw new Error("Only a PM or administrator can mark a required item not applicable.");
+    }
+    // Shape check only: the trigger private.guard_readiness_exclusions
+    // (20261217230000) is the authority — it refuses a non-PM/admin seat, a
+    // missing reason and an unknown key, stamps who and when, and writes the
+    // Activity log entry.
+    assertReadinessItemKey(itemKey, null);
+    if (reason !== null) validateReadinessExclusion({ itemKey, reason });
+    const { data: person, error: personError } = await this.client
+      .from("individuals")
+      .select("*")
+      .eq("id", individualId)
+      .single();
+    throwIf(personError, "Individual not found.");
+    const record = mapIndividual(person!);
+    const { data: profileRow } = await this.client
+      .from("individual_profiles")
+      .select("profile")
+      .eq("individual_id", record.id)
+      .maybeSingle();
+    const current = normalizeProfile(record, profileRow?.profile ?? null);
+    current.readinessExclusions =
+      reason === null
+        ? withoutReadinessExclusion(current.readinessExclusions ?? [], itemKey)
+        : withReadinessExclusion(current.readinessExclusions ?? [], { itemKey, reason }, { userId: session.userId, name: session.fullName });
+    const { error: profileError } = await this.client.from("individual_profiles").upsert(
+      {
+        agency_id: session.agencyId,
+        individual_id: record.id,
+        profile: current,
+      },
+      { onConflict: "individual_id" },
+    );
+    throwIf(profileError, "Could not save the not-applicable reason.");
   }
 
   /** Issue #81 — narrowly scoped diagnosis update; only the diagnosis field is written. */
