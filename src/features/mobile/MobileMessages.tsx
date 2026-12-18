@@ -62,6 +62,7 @@ export default function MobileMessages({
   const [detail, setDetail] = useState<MessageThreadDetail | null>(null);
   const [contacts, setContacts] = useState<MessageContact[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [threadsLoaded, setThreadsLoaded] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [reply, setReply] = useState("");
@@ -79,6 +80,7 @@ export default function MobileMessages({
   const reloadThreads = useCallback(async () => {
     try {
       setThreads(await api.listMessageThreads());
+      setThreadsLoaded(true);
     } catch (err) {
       setError(plainErrorMessage(err, "Couldn't load your conversations. Please try again."));
     } finally {
@@ -473,7 +475,7 @@ export default function MobileMessages({
         conversation can read it. Messages cannot be edited or deleted after
         they are sent.
       </p>
-      {loaded && (
+      {threadsLoaded && (
         <p className="msh-section-note" data-testid="house-group-intro">
           {houseGroupIntroText(threads)}
         </p>
