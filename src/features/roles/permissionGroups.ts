@@ -40,9 +40,24 @@ export function searchPermissionGroups(query: string): PermissionGroup[] {
   })).filter((g) => g.keys.length > 0);
 }
 
+const LIVE_PERMISSION_KEYS = PERMISSION_KEYS.filter(
+  (k) => !RETIRED_PERMISSION_KEYS.includes(k),
+);
+
 export function permissionChanges(before: PermissionMap, after: PermissionMap) {
   return {
-    added: PERMISSION_KEYS.filter((k) => !before[k] && after[k]),
-    removed: PERMISSION_KEYS.filter((k) => before[k] && !after[k]),
+    added: LIVE_PERMISSION_KEYS.filter((k) => !before[k] && after[k]),
+    removed: LIVE_PERMISSION_KEYS.filter((k) => before[k] && !after[k]),
   };
+}
+
+export function defaultEditorPermissions(
+  current: PermissionMap,
+  defaults: PermissionMap,
+): PermissionMap {
+  const next: PermissionMap = { ...defaults };
+  for (const key of RETIRED_PERMISSION_KEYS) {
+    if (key in current) next[key] = current[key];
+  }
+  return next;
 }
