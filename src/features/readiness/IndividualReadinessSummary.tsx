@@ -8,6 +8,7 @@
 import { useState } from "react";
 import {
   EXCLUSION_REASON_MIN,
+  isAllExcluded,
   readinessTone,
   type IndividualReadiness,
   type ReadinessItem,
@@ -18,6 +19,8 @@ const TONE_BADGE: Record<ReturnType<typeof readinessTone>["tone"], string> = {
   warn: "due-soon",
   bad: "overdue",
   unknown: "pending",
+  // All items N/A: neutral, never the green "on-track" of a clean pass.
+  excluded: "pending",
 };
 
 function ReadinessBadge({ readiness }: { readiness: IndividualReadiness }) {
@@ -49,6 +52,21 @@ export function IndividualReadinessCompact({
           <strong>—</strong>
         </div>
         <p className="stack-help">Readiness appears once every chart record it counts has loaded.</p>
+      </div>
+    );
+  }
+  if (isAllExcluded(readiness)) {
+    return (
+      <div className="individual-readiness is-compact" data-readiness="all-excluded" title={readiness.summary}>
+        <div className="person-card-progress">
+          <span>Chart readiness</span>
+          <strong>{readiness.countText}</strong>
+        </div>
+        <ReadinessBadge readiness={readiness} />
+        <p className="stack-help">
+          All {readiness.excluded.length} required items are marked not applicable:{" "}
+          {readiness.excluded.map((item) => `${item.label} (${item.exclusion!.reason})`).join("; ")}
+        </p>
       </div>
     );
   }
@@ -88,6 +106,7 @@ export function IndividualReadinessCompact({
 /** One-line text for dense rows (dashboard By Individual). */
 export function individualReadinessLine(readiness: IndividualReadiness): string {
   if (readiness.status === "unknown") return "Readiness —";
+  if (isAllExcluded(readiness)) return `Readiness: nothing counted — all ${readiness.excluded.length} items not applicable`;
   const missing = readiness.missing.length
     ? ` · missing ${readiness.missing[0].label}${readiness.missing.length > 1 ? ` +${readiness.missing.length - 1} more` : ""}`
     : "";
@@ -134,13 +153,23 @@ export function IndividualReadinessPanel({
         <p className="muted">{readiness.summary}</p>
       ) : (
         <>
-          <p className="individual-readiness-figure">
-            <strong>{readiness.countText}</strong> required items complete ({readiness.percent}%){" "}
-            <ReadinessBadge readiness={readiness} />
-          </p>
-          <div className="progress-track" aria-hidden="true">
-            <span style={{ width: `${readiness.percent}%` }} />
-          </div>
+          {isAllExcluded(readiness) ? (
+            <p className="individual-readiness-figure" data-readiness="all-excluded">
+              <strong>{readiness.countText}</strong> — all {readiness.excluded.length} required items are marked not
+              applicable, so there is no score.{" "}
+              <ReadinessBadge readiness={readiness} />
+            </p>
+          ) : (
+            <>
+              <p className="individual-readiness-figure">
+                <strong>{readiness.countText}</strong> required items complete ({readiness.percent}%){" "}
+                <ReadinessBadge readiness={readiness} />
+              </p>
+              <div className="progress-track" aria-hidden="true">
+                <span style={{ width: `${readiness.percent}%` }} />
+              </div>
+            </>
+          )}
           <p className="stack-help">
             One required set for every Individual: care plan, rights packet, each required consent, and the annual
             health items. Training hours are never part of this score.

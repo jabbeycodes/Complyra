@@ -181,6 +181,15 @@ export const PIPELINE_GRANTABLE_KEYS = [
   // T454: same per-person grant path; administrator holds it by role
   // default; the database reads it in private.can_manage_staff_assignments().
   "members.manage_assignments",
+  // D64: the payroll powers and pay settings — HR + administrator by role
+  // default; an administrator grants any of them to one person (e.g. a
+  // trusted PM). private.has_permission() honours the grant, so every
+  // pay-period write and pay-settings table reads it.
+  "payroll.create_period",
+  "payroll.lock_period",
+  "payroll.reopen_period",
+  "payroll.export",
+  "hub.manage_pay_settings",
 ] as const;
 export type PipelineGrantableKey = (typeof PIPELINE_GRANTABLE_KEYS)[number];
 
@@ -199,6 +208,15 @@ export const PROTECTED_VALUE_GRANT_KEYS = [
 /** T454: the assignment-management key (the Manage access "Houses and people" grant). */
 export const STAFF_ASSIGNMENT_GRANT_KEYS = [
   "members.manage_assignments",
+] as const satisfies readonly PipelineGrantableKey[];
+
+/** D64: the payroll keys (the Manage access "Payroll" section). */
+export const PAYROLL_GRANT_KEYS = [
+  "payroll.create_period",
+  "payroll.lock_period",
+  "payroll.reopen_period",
+  "payroll.export",
+  "hub.manage_pay_settings",
 ] as const satisfies readonly PipelineGrantableKey[];
 
 export const PIPELINE_GRANT_LABELS: Record<PipelineGrantableKey, { title: string; help: string }> = {
@@ -221,6 +239,26 @@ export const PIPELINE_GRANT_LABELS: Record<PipelineGrantableKey, { title: string
   "members.manage_assignments": {
     title: "Manage extra houses and people",
     help: "Add a house or a person to any staff member’s assignments, or end one. Every change is logged.",
+  },
+  "payroll.create_period": {
+    title: "Create pay periods",
+    help: "Start a new pay period, and change an open period’s dates.",
+  },
+  "payroll.lock_period": {
+    title: "Lock pay periods",
+    help: "Lock an open period so its timecards stop changing.",
+  },
+  "payroll.reopen_period": {
+    title: "Reopen pay periods",
+    help: "Reopen a locked or exported period. A reason is required and logged.",
+  },
+  "payroll.export": {
+    title: "Export payroll",
+    help: "Download the payroll file for a locked period and mark it sent to payroll.",
+  },
+  "hub.manage_pay_settings": {
+    title: "Edit pay settings and pay rates",
+    help: "Overtime rules, leave accrual, per-site pay rates and employee numbers.",
   },
 };
 

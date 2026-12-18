@@ -390,6 +390,7 @@ import {
   type ProviderContact,
 } from "./planStack";
 import { validateReadinessExclusion, withReadinessExclusion, withoutReadinessExclusion } from "./readinessExclusions";
+import { assertReadinessItemKey } from "./individualReadiness";
 import {
   allLinesInitialed,
   canEditDiagnoses,
@@ -4438,6 +4439,11 @@ export class HostedApi implements ComplyraApi {
     if (!canEditCover(session.roleKey)) {
       throw new Error("Only a PM or administrator can mark a required item not applicable.");
     }
+    // Shape check only: the trigger private.guard_readiness_exclusions
+    // (20261217230000) is the authority — it refuses a non-PM/admin seat, a
+    // missing reason and an unknown key, stamps who and when, and writes the
+    // Activity log entry.
+    assertReadinessItemKey(itemKey, null);
     if (reason !== null) validateReadinessExclusion({ itemKey, reason });
     const { data: person, error: personError } = await this.client
       .from("individuals")

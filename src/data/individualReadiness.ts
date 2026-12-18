@@ -216,6 +216,23 @@ export function computeIndividualReadiness(facts: IndividualReadinessFacts): Ind
   // Floored, so the figure can only reach 100 when nothing is missing or
   // overdue; nothing counted (an empty or all-N/A set) is 0, never 100.
   const percent = required === 0 ? 0 : Math.floor((100 * completed) / required);
+  if (required === 0) {
+    // Every required item is N/A. This is not a clean pass: no figure, no
+    // "Complete" — the chart reads "nothing counted" with every reason listed.
+    return {
+      status: "ready",
+      completed,
+      required,
+      percent,
+      items,
+      missing,
+      excluded,
+      countText: "None counted",
+      summary:
+        `No required chart items counted: all ${excluded.length} are marked not applicable. ` +
+        `Not applicable: ${excluded.map((item) => `${item.label} (${item.exclusion!.reason})`).join(", ")}.`,
+    };
+  }
   const countText = `${completed} of ${required}`;
   const summary =
     `${countText} required chart items complete (${percent}%).` +
@@ -264,9 +281,58 @@ export function individualReadinessFrom(input: {
 }
 
 /** Short status label + icon for the readiness figure (never colour alone). */
-export function readinessTone(result: IndividualReadiness): { icon: string; label: string; tone: "ok" | "warn" | "bad" | "unknown" } {
+export function readinessTone(result: IndividualReadiness): {
+  icon: string;
+  label: string;
+  tone: "ok" | "warn" | "bad" | "unknown" | "excluded";
+} {
   if (result.status === "unknown") return { icon: "…", label: "Not available yet", tone: "unknown" };
+  // All N/A is checked before "Complete": an empty count is never a pass.
+  if (isAllExcluded(result)) return { icon: "!", label: "Nothing counted — all items not applicable", tone: "excluded" };
   if (result.missing.length === 0) return { icon: "✓", label: "Complete", tone: "ok" };
   if (result.missing.some((item) => item.state === "overdue")) return { icon: "✕", label: "Items overdue", tone: "bad" };
   return { icon: "!", label: "Items missing", tone: "warn" };
+}
+
+/** True when every required item is N/A — nothing is counted, so there is no score to show. */
+export function isAllExcluded(result: IndividualReadiness): boolean {
+  return result.status === "ready" && result.required === 0;
+}
+
+/** Every item key an exclusion may name: the fixed items plus the agency's required consent types. */
+export function readinessItemKeys(requiredConsentTypeIds: readonly string[]): Set<string> {
+  return new Set([
+    ...READINESS_CORE_ITEMS.map((item) => item.key),
+    ...READINESS_HEALTH_ITEMS.map((item) => healthItemKey(item.kind)),
+    ...requiredConsentTypeIds.map(consentItemKey),
+  ]);
+}
+
+/**
+ * Refuse an exclusion for a key outside the required set — it would be
+ * stored but never listed, against "never silently dropped". With
+ * `requiredConsentTypeIds` null (the hosted client, which does not hold the
+ * register here) any non-empty consent key passes the shape check and the
+ * database trigger (private.readiness_item_keys) checks it exactly.
+ */
+export function assertReadinessItemKey(itemKey: string, requiredConsentTypeIds: readonly string[] | null) {
+  const key = itemKey.trim();
+  const known =
+    requiredConsentTypeIds === null
+      ? readinessItemKeys([]).has(key) || /^consent:\S+$/.test(key)
+      : readinessItemKeys(requiredConsentTypeIds).has(key);
+  if (!known) throw new Error("That is not a required readiness item.");
+}
+
+/** The display label for an item key (the Activity log sentence). */
+export function readinessItemLabel(
+  itemKey: string,
+  consentTypes: readonly Pick<ConsentType, "id" | "label">[],
+): string {
+  const core = READINESS_CORE_ITEMS.find((item) => item.key === itemKey);
+  if (core) return core.label;
+  const health = READINESS_HEALTH_ITEMS.find((item) => healthItemKey(item.kind) === itemKey);
+  if (health) return health.label;
+  const consent = consentTypes.find((type) => consentItemKey(type.id) === itemKey);
+  return consent?.label ?? itemKey;
 }

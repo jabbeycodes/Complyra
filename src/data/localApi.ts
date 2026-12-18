@@ -408,6 +408,7 @@ import {
   type ProviderContact,
 } from "./planStack";
 import { withReadinessExclusion, withoutReadinessExclusion } from "./readinessExclusions";
+import { assertReadinessItemKey, readinessItemLabel } from "./individualReadiness";
 import {
   ACKNOWLEDGING_ROLE_KEYS,
   ISP_SCALES,
@@ -6874,13 +6875,31 @@ export class LocalApi implements ComplyraApi {
     if (!canEditCover(session.roleKey)) {
       throw new Error("Only a PM or administrator can mark a required item not applicable.");
     }
+    const consentTypes = this.store.db.consentTypes?.[session.agencyId] ?? DEFAULT_CONSENT_TYPES;
+    assertReadinessItemKey(itemKey, consentTypes.filter((type) => type.required).map((type) => type.id));
     const person = accessibleIndividual(this.store, session, individualId);
     const profile = normalizeProfile(person, person.profile);
+    const key = itemKey.trim();
+    const previous = (profile.readinessExclusions ?? []).find((row) => row.itemKey === key) ?? null;
+    if (reason === null && !previous) return;
     profile.readinessExclusions =
       reason === null
-        ? withoutReadinessExclusion(profile.readinessExclusions ?? [], itemKey)
-        : withReadinessExclusion(profile.readinessExclusions ?? [], { itemKey, reason }, { userId: session.userId, name: session.fullName });
+        ? withoutReadinessExclusion(profile.readinessExclusions ?? [], key)
+        : withReadinessExclusion(profile.readinessExclusions ?? [], { itemKey: key, reason }, { userId: session.userId, name: session.fullName });
     person.profile = profile;
+    // Mirrors private.guard_readiness_exclusions (20261217230000): every
+    // add, change and clear is in the Activity log with the actor and reason.
+    const label = readinessItemLabel(key, consentTypes);
+    const metadata = { individual_id: person.id, item_key: key, reason: reason?.trim() ?? null, previous_reason: previous?.reason ?? null };
+    if (reason === null) {
+      log(this.store, session, "readiness.exclusion_cleared",
+        `${session.fullName} counted ${label} again in ${person.fullName}'s chart readiness (the not-applicable reason was: ${previous!.reason}).`,
+        "individual", person.id, metadata);
+    } else {
+      log(this.store, session, "readiness.exclusion_marked",
+        `${session.fullName} marked ${label} not applicable for ${person.fullName}'s chart readiness. Reason: ${reason.trim()}${previous ? ` (was: ${previous.reason})` : ""}`,
+        "individual", person.id, metadata);
+    }
     await persistMeta(this.store);
   }
 

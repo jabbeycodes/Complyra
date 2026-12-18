@@ -28,6 +28,11 @@ insert into memberships(agency_id,user_id,role,role_key,site_id) values
  ('aa0a0000-0000-0000-0000-000000000001','da0a0000-0000-0000-0000-000000000002','manager','program_manager',null),
  ('aa0a0000-0000-0000-0000-000000000001','da0a0000-0000-0000-0000-000000000003','manager','house_manager','ca0a0000-0000-0000-0000-000000000001'),
  ('aa0a0000-0000-0000-0000-000000000001','da0a0000-0000-0000-0000-000000000004','dsp','dsp','ca0a0000-0000-0000-0000-000000000001');
+-- D64 (20261217140000): pay settings are no longer a PM default; this PM
+-- holds them through a per-person grant from the administrator, which
+-- private.has_permission honours.
+insert into hr_staff_permission_grants(agency_id,staff_id,permission_key,granted_by) values
+ ('aa0a0000-0000-0000-0000-000000000001','da0a0000-0000-0000-0000-000000000002','hub.manage_pay_settings','da0a0000-0000-0000-0000-000000000001');
 
 -- 1. Before any grant, the program manager does not hold qa.audit.
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"da0a0000-0000-0000-0000-000000000002"}',true);

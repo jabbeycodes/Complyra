@@ -144,7 +144,11 @@ select throws_ok($$update hr_punch_corrections set status='approved' where id='e
 select throws_ok($$select decide_missed_punch_report('e5100000-0000-0000-0000-000000000042', true)$$, 'P0001', null, 'nor their own missed punch');
 select throws_ok($$select approve_punch_as_is('e5100000-0000-0000-0000-000000000022','Mine')$$, 'P0001', null, 'nor approve their own punch as-is');
 select throws_ok($$update hr_punches set note='x' where id='e5100000-0000-0000-0000-000000000022'$$, 'P0001', null, 'nor edit their own punch');
-update hr_pay_periods set status='open' where id='e5100000-0000-0000-0000-000000000002';
+reset role;
+-- D64: reopening is HR's by default (payroll.reopen_period), with a reason.
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d5100000-0000-0000-0000-000000000003"}',true);
+set local role authenticated;
+update hr_pay_periods set status='open', reopen_reason='Late correction' where id='e5100000-0000-0000-0000-000000000002';
 reset role;
 set local role service_role;
 select is((select count(*)::int from audit_events where action='payroll.period_status' and target_id='e5100000-0000-0000-0000-000000000002'), 1, 'Reopening a period is recorded');

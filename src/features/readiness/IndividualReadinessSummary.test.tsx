@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { computeIndividualReadiness, healthItemKey, withReadinessExclusion } from "../../data/individualReadiness";
+import { computeIndividualReadiness, healthItemKey, readinessTone, withReadinessExclusion } from "../../data/individualReadiness";
 import {
   IndividualReadinessCompact,
   IndividualReadinessPanel,
@@ -59,4 +59,35 @@ test("an unknown result shows no figure", () => {
   const html = renderToStaticMarkup(<IndividualReadinessCompact readiness={r} />);
   assert.doesNotMatch(html, /%/);
   assert.match(html, /<strong>—<\/strong>/);
+});
+
+test("all items N/A renders 'nothing counted' with every reason — never 100%, never a Complete badge", () => {
+  const all = result().items.reduce(
+    (list, item) => withReadinessExclusion(list, { itemKey: item.key, reason: `Not served: ${item.key}` }, { userId: "u", name: "Test manager" }),
+    [] as ReturnType<typeof withReadinessExclusion>,
+  );
+  const r = result(all);
+  assert.equal(r.required, 0);
+  const tone = readinessTone(r);
+  assert.equal(tone.tone, "excluded");
+  assert.notEqual(tone.label, "Complete");
+  assert.match(tone.label, /Nothing counted — all items not applicable/);
+
+  for (const html of [
+    renderToStaticMarkup(<IndividualReadinessCompact readiness={r} />),
+    renderToStaticMarkup(<IndividualReadinessPanel readiness={r} canExclude onExclude={async () => {}} />),
+  ]) {
+    assert.match(html, /data-readiness="all-excluded"/);
+    assert.match(html, /None counted/);
+    assert.doesNotMatch(html, /\d+%/, "no percentage at all");
+    assert.doesNotMatch(html, /0 of 0/);
+    assert.doesNotMatch(html, /Complete</);
+    assert.doesNotMatch(html, /on-track/, "never the green pass badge");
+    assert.doesNotMatch(html, /✓/);
+    assert.match(html, /data-tone="excluded"/);
+    for (const item of r.excluded) assert.ok(html.includes(`Not served: ${item.key}`), `${item.key} reason shown`);
+  }
+  const line = individualReadinessLine(r);
+  assert.equal(line, `Readiness: nothing counted — all ${r.excluded.length} items not applicable`);
+  assert.doesNotMatch(line, /%/);
 });

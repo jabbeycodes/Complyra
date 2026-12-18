@@ -20,6 +20,7 @@ import {
   healthItemKey,
   individualReadinessFrom,
   normalizeReadinessExclusions,
+  readinessTone,
   validateReadinessExclusion,
   withReadinessExclusion,
   type IndividualReadinessFacts,
@@ -274,6 +275,12 @@ test("an all-N/A set reads 0%, never 100%", () => {
   const r = individualReadinessFrom({ ...input, exclusions });
   assert.equal(r.required, 0);
   assert.equal(r.percent, 0);
+  // Not a clean pass: no "x of y", the tone is "excluded", the summary names every reason.
+  assert.equal(r.countText, "None counted");
+  assert.equal(readinessTone(r).tone, "excluded");
+  assert.notEqual(readinessTone(r).label, "Complete");
+  assert.match(r.summary, /^No required chart items counted: all \d+ are marked not applicable\./);
+  assert.equal(r.excluded.length, r.items.length);
 });
 
 test("the profile keeps reasoned N/A records and drops reasonless ones", () => {

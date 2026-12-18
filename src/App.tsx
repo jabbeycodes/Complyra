@@ -140,7 +140,7 @@ import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
 import PipelineGrantsControl from "./features/roles/PipelineGrantsControl";
-import { PROTECTED_VALUE_GRANT_KEYS, STAFF_ASSIGNMENT_GRANT_KEYS } from "./data/ispConfiguration";
+import { PAYROLL_GRANT_KEYS, PROTECTED_VALUE_GRANT_KEYS, STAFF_ASSIGNMENT_GRANT_KEYS } from "./data/ispConfiguration";
 import {
   canReviewDocuments,
 } from "./features/documents/documents";
@@ -2340,6 +2340,24 @@ function WorkspaceApp() {
                                 roleKey={member.roleKey}
                                 onChanged={notify}
                                 keys={STAFF_ASSIGNMENT_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Payroll</h3>
+                              <p className="cell-sub">
+                                HR and administrators hold these by default. Grant any of them to anyone else here.
+                                Every grant and revoke is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-payroll`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={PAYROLL_GRANT_KEYS}
                                 showHistory={false}
                               />
                             </section>
