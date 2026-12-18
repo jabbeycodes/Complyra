@@ -204,7 +204,7 @@ import { useData } from "./data/DataProvider";
 import FamilyView from "./features/family/FamilyView";
 import { furthestReminderDay } from "./data/rules";
 import { useOperatingRules } from "./features/employeeHub/useOvertimeLines";
-import { individualsAtSite, packetsVisibleTo, personalQueue, requirementsVisibleTo, sitesVisibleTo, staffVisibleTo } from "./data/dashboard";
+import { individualsAtSite, individualsVisibleTo, packetsVisibleTo, personalQueue, requirementsVisibleTo, sitesVisibleTo, staffVisibleTo } from "./data/dashboard";
 import { canCreateIndividual } from "./data/permissions";
 import StaffAssignmentsControl from "./features/roles/StaffAssignmentsControl";
 import { canResetSampleWorkspace } from "./data/workspaceReset";
@@ -770,9 +770,11 @@ function WorkspaceApp() {
     // Same scope as the lists: only people and sites this user can see.
     const visibleSites = sitesVisibleTo(session, workspace.sites, workspace.staff, workspace.assignmentSiteIds);
     if (pendingRoute.page === "Individual chart") {
-      const match = workspace.individuals.find(
-        (p) => p.id === pendingRoute.individualId,
-      );
+      const match = individualsVisibleTo(
+        workspace.individuals,
+        visibleSites,
+        workspace.sites,
+      ).find((p) => p.id === pendingRoute.individualId);
       if (match && pageVisible(session, "Individual chart")) {
         setPerson(match.name);
         setChartSection(pendingRoute.anchor ?? null);
@@ -928,11 +930,10 @@ function WorkspaceApp() {
             kind: "unknown",
             reason: consentRegisterState.kind === "error" ? "error" : "loading",
           };
-  // D68 retest: workspace.individuals is already scoped by canReadIndividual /
-  // RLS and includes person-only assignees whose house is not in `sites`.
-  // Site cards and the Sites summary still narrow to placementsAtSites /
-  // individualsAtSite themselves.
-  const individuals = workspace.individuals;
+  // Keep placements at visible sites plus person-only assignees whose house
+  // is absent from workspace.sites, while still hiding people at houses
+  // workspace.sites returned but sitesVisibleTo excluded.
+  const individuals = individualsVisibleTo(workspace.individuals, sites, workspace.sites);
   // Wave 6 item 4: the Staff directory follows the same site scoping as
   // every other staff list (staffVisibleTo) — a house manager sees the
   // staff of her homes, not the whole agency.
