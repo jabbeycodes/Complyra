@@ -2698,6 +2698,74 @@ async function readFile(path: string): Promise<Blob | null> {
   });
 }
 
+/**
+ * D68: mirror migration 20261218140000 for persisted local stores.
+ * Ended rows (endsOn < today) and duplicate current rows move to
+ * staffAssignmentHistory and leave db.assignments; remaining current rows
+ * have endsOn cleared and any future startsOn clamped to today.
+ */
+export function normalizeLocalAssignments(
+  db: LocalDatabase,
+  today = centralTodayIso(),
+): boolean {
+  const rows = db.assignments ?? [];
+  const history = (db.staffAssignmentHistory ??= []);
+  const seenHistory = new Set(history.map((h) => h.id));
+  const seenCurrent = new Set<string>();
+  const kept: StaffAssignment[] = [];
+  let changed = false;
+
+  const archive = (
+    row: StaffAssignment,
+    reason: "migrated_ended" | "migrated_duplicate",
+  ) => {
+    if (seenHistory.has(row.id)) return;
+    seenHistory.add(row.id);
+    history.push({
+      id: row.id,
+      agencyId: row.agencyId,
+      userId: row.userId,
+      individualId: row.individualId,
+      siteId: row.siteId,
+      removedAt: new Date().toISOString(),
+      removedBy: null,
+      reason,
+    });
+  };
+
+  for (const row of rows) {
+    if (row.endsOn && row.endsOn < today) {
+      archive(row, "migrated_ended");
+      changed = true;
+      continue;
+    }
+    const target = row.individualId
+      ? `person:${row.individualId}`
+      : `house:${row.siteId ?? ""}`;
+    const key = `${row.agencyId}:${row.userId}:${target}`;
+    if (seenCurrent.has(key)) {
+      archive(row, "migrated_duplicate");
+      changed = true;
+      continue;
+    }
+    seenCurrent.add(key);
+    if (row.endsOn !== null) {
+      row.endsOn = null;
+      changed = true;
+    }
+    if (!row.startsOn || row.startsOn > today) {
+      row.startsOn = today;
+      changed = true;
+    }
+    kept.push(row);
+  }
+
+  if (changed) {
+    db.assignments = kept;
+  }
+  return changed;
+}
+
 async function hydrate() {
   if (hydrated) return;
   hydrated = true;
@@ -2770,6 +2838,8 @@ async function hydrate() {
       browserStore.db.behaviorPlans = browserStore.db.behaviorPlans ?? [];
       browserStore.db.behaviorEntries = browserStore.db.behaviorEntries ?? [];
       browserStore.db.healthTrackEntries = browserStore.db.healthTrackEntries ?? [];
+      browserStore.db.staffAssignmentHistory = browserStore.db.staffAssignmentHistory ?? [];
+      const assignmentsNormalized = normalizeLocalAssignments(browserStore.db);
       seedDemoLogoPath(browserStore);
       for (const item of browserStore.db.obligations) {
         item.delegatingRnUserId = item.delegatingRnUserId ?? null;
@@ -2782,6 +2852,9 @@ async function hydrate() {
       }
       for (const row of browserStore.db.clinicalRenewals) {
         row.fileId = row.fileId ?? null;
+      }
+      if (assignmentsNormalized) {
+        void persistMeta(browserStore);
       }
     }
   } catch {
@@ -6872,22 +6945,25 @@ export class LocalApi implements ComplyraApi {
     const individual = this.store.db.individuals.find((p) => p.id === individualId);
     if (!individual) throw new Error("Individual not found.");
     accessibleIndividual(this.store, session, individual.id);
+    const today = centralTodayIso();
+    normalizeLocalAssignments(this.store.db, today);
     // D68: one row per staffer + person (on/off) — assigning again is a no-op.
     if (
-      !this.store.db.assignments.some(
+      this.store.db.assignments.some(
         (a) => a.agencyId === session.agencyId && a.userId === userId && a.individualId === individualId,
       )
     ) {
-      this.store.db.assignments.push({
-        id: crypto.randomUUID(),
-        agencyId: session.agencyId,
-        userId,
-        individualId,
-        siteId: individual.siteId,
-        startsOn: centralTodayIso(),
-        endsOn: null,
-      });
+      return;
     }
+    this.store.db.assignments.push({
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      userId,
+      individualId,
+      siteId: individual.siteId,
+      startsOn: today,
+      endsOn: null,
+    });
     for (const packet of this.store.db.packets.filter(
       (p) => p.individualId === individualId && p.status === "open",
     )) {
@@ -20622,6 +20698,7 @@ export class LocalApi implements ComplyraApi {
     if (!hasPermission(session, "members.manage_assignments")) {
       throw new Error("You don't have permission to manage assignments.");
     }
+    normalizeLocalAssignments(this.store.db, today);
     return { session, member, today };
   }
 
