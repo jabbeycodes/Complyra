@@ -1,18 +1,20 @@
 /**
- * T454 — the "Extra houses and people" list in Manage access, mounted in
- * jsdom against a stub data layer.
+ * T454 / D68 — the "Extra houses and people" list in Manage access, mounted
+ * in jsdom against a stub data layer.
  *
- * Pins: the list shows house- and person-level rows with start and end
- * dates and an icon + text status; the home house is named and left alone;
- * adding sends exactly one house OR one person with a start date (today by
- * default); ending sends a last day (today by default) and never a delete;
- * the Role and home picker is still the untouched AssignRoleControl.
+ * D68 (Josh, 2026-12-18): "I don't want start dates or last dates anywhere."
+ * Pins: no date input, date text or "ended" list anywhere on the surface;
+ * the list shows house- and person-level rows as plain on/off rows; the home
+ * house is named and left alone; adding sends exactly one house OR one
+ * person and nothing else; Remove (after a confirm) sends only the
+ * assignment id and the row leaves the list; the change history (Activity,
+ * naming the actor) keeps its timestamps; the Role and home picker is still
+ * the untouched AssignRoleControl.
  *
  * T478: the House / Person pickers list what api.listStaffAssignmentOptions
  * returns (the agency's houses and people), never the viewer's own scoped
  * workspace — the stub workspace below holds only the viewer's one house, the
  * granted-house-manager shape that left the live House list empty.
- * T477: the Change history shows the entry text, which names the actor.
  *
  * Run: node --import tsx --import ./src/testSupport/cssStub.mts --test src/features/roles/StaffAssignmentsControl.test.tsx
  */
@@ -24,7 +26,6 @@ import { JSDOM } from "jsdom";
 import StaffAssignmentsControl from "./StaffAssignmentsControl";
 import { DataContext, type DataContextValue } from "../../data/DataProvider";
 import { defaultPermissions } from "../../data/permissions";
-import { todayStamp } from "../../data/status";
 import type { SessionUser } from "../../data/types";
 import type {
   StaffAssignmentView,
@@ -32,13 +33,14 @@ import type {
   StaffAssignmentOptions,
 } from "../../data/staffAssignments";
 
-const TODAY = todayStamp();
+/** Date wording that must never appear on the assignment surface. */
+const DATE_WORDS = /start date|starting|last day|end date|ends for|from (january|february|march|april|may|june|july|august|september|october|november|december)|ended assignments|starts later/i;
 
 function row(over: Partial<StaffAssignmentView>): StaffAssignmentView {
   return {
     id: "asg-1", agencyId: "agency-1", userId: "staff-1", kind: "house", siteId: "site-2",
     siteName: "Willow House", individualId: null, individualName: null,
-    startsOn: "2026-11-02", endsOn: null, createdAt: "", ...over,
+    createdAt: "", ...over,
   };
 }
 
@@ -78,7 +80,7 @@ describe("StaffAssignmentsControl", () => {
   };
 
   async function mount(rows: StaffAssignmentView[], options: StaffAssignmentOptions = OPTIONS) {
-    const calls: { add: AddStaffAssignmentInput[]; end: { id: string; endsOn?: string | null }[]; options: string[] } = { add: [], end: [], options: [] };
+    const calls: { add: AddStaffAssignmentInput[]; remove: unknown[][]; options: string[] } = { add: [], remove: [], options: [] };
     const messages: string[] = [];
     let current = [...rows];
     // A granted house manager whose own scope is one house (Cedar, which is
@@ -95,17 +97,19 @@ describe("StaffAssignmentsControl", () => {
       },
       addStaffAssignment: async (input: AddStaffAssignmentInput) => {
         calls.add.push(input);
-        const added = row({ id: "asg-new", siteId: input.siteId ?? null, siteName: "Birch House", startsOn: input.startsOn ?? TODAY });
+        const added = row({ id: "asg-new", siteId: input.siteId ?? null, siteName: "Birch House" });
         current = [added, ...current];
         return added;
       },
-      endStaffAssignment: async (id: string, endsOn?: string | null) => {
-        calls.end.push({ id, endsOn });
-        current = current.map((r) => (r.id === id ? { ...r, endsOn: endsOn ?? TODAY } : r));
-        return current.find((r) => r.id === id)!;
+      removeStaffAssignment: async (...args: unknown[]) => {
+        calls.remove.push(args);
+        const gone = current.find((r) => r.id === args[0])!;
+        current = current.filter((r) => r.id !== args[0]);
+        return gone;
       },
       listActivity: async () => [
-        { id: "e1", detail: 'A Test Manager added an assignment for Test Staffer: house "Willow House", starting 2026-11-02, no end date.', time: "2026-11-02T15:00:00Z" },
+        { id: "e1", detail: 'A Test Manager added house "Willow House" to Test Staffer\'s assignments.', time: "2026-11-02T15:00:00Z" },
+        { id: "e2", detail: 'A Test Manager removed house "Birch House" from Test Staffer\'s assignments.', time: "2026-11-03T15:00:00Z" },
       ],
     };
     const value = {
@@ -150,56 +154,60 @@ describe("StaffAssignmentsControl", () => {
     });
   }
 
-  it("lists house and person rows with dates and an icon + text status, and names the home house", async () => {
+  /** The rendered assignment surface minus the Activity change history (whose timestamps stay). */
+  function surfaceText(el: Element) {
+    const clone = el.cloneNode(true) as Element;
+    clone.querySelector(".pipeline-grant-history")?.remove();
+    return clone.textContent ?? "";
+  }
+
+  it("lists house and person rows as plain on/off rows — no dates, no status words, no ended list", async () => {
     const view = await mount([
       row({}),
-      row({ id: "asg-2", kind: "person", individualId: "ind-1", individualName: "Test Person", startsOn: "2026-10-01" }),
-      row({ id: "asg-3", siteName: "Birch House", startsOn: "2026-01-01", endsOn: "2026-06-30" }),
+      row({ id: "asg-2", kind: "person", individualId: "ind-1", individualName: "Test Person" }),
+      row({ id: "asg-3", siteName: "Birch House" }),
     ]);
     const text = view.container.textContent ?? "";
     assert.match(text, /Home house: Cedar House/);
     assert.match(text, /never replaces it/);
     assert.match(text, /Willow House/);
     assert.match(text, /Test Person \(at Willow House\)/);
-    assert.match(text, /From November 2, 2026/);
-    assert.match(text, /No end date/);
-    assert.match(text, /Ended assignments/);
-    assert.match(text, /Last day June 30, 2026/);
-    const statuses = [...view.container.querySelectorAll(".staff-assignment-status")];
-    assert.ok(statuses.length === 3);
-    for (const s of statuses) {
-      assert.ok(s.querySelector("svg"), "every status has an icon");
-      assert.match(s.textContent ?? "", /Current|Ended|Starts later/, "…and words");
-    }
-    assert.equal(buttons(view.container, "End assignment").length, 2, "ended rows cannot be ended again");
+    assert.match(text, /Whole house/);
+    assert.match(text, /One person/);
+    assert.doesNotMatch(surfaceText(view.container), DATE_WORDS, "no date wording on the assignment surface");
+    assert.equal(view.container.querySelectorAll('input[type="date"]').length, 0, "no date input anywhere");
+    assert.equal(view.container.querySelectorAll(".staff-assignment-status").length, 0, "no Current / Ended / Starts later status");
+    assert.equal(buttons(view.container, "Remove").length, 3, "every row can be removed");
+    assert.equal(buttons(view.container, "End assignment").length, 0);
     assert.match(text, /Change history/);
     // T478: the House list is the options call's, not the viewer's one-house workspace.
     assert.deepEqual(view.calls.options, ["staff-1"]);
     const houseSelect = view.container.querySelector<HTMLSelectElement>(".staff-assignment-add select")!;
     assert.deepEqual([...houseSelect.options].map((o) => o.textContent), ["Choose a house…", "Birch House", "Willow House"]);
-    // T477: the Change history names who made the change.
-    assert.match(text, /A Test Manager added an assignment for Test Staffer/);
+    // History lives in Activity: who added / removed, with its timestamp.
+    assert.match(text, /A Test Manager added house "Willow House" to Test Staffer's assignments\./);
+    assert.match(text, /A Test Manager removed house "Birch House" from Test Staffer's assignments\./);
+    assert.equal(view.container.querySelectorAll(".pipeline-grant-history time").length, 2, "Activity timestamps stay");
     await view.unmount();
   });
 
-  it("adds a house with today's start date by default", async () => {
+  it("adds a house alongside the home house with no date field to fill and none sent", async () => {
     const view = await mount([row({})]);
     const form = view.container.querySelector<HTMLFormElement>(".staff-assignment-add")!;
-    const date = form.querySelector<HTMLInputElement>('input[type="date"]')!;
-    assert.equal(date.value, TODAY);
-    assert.equal(date.max, TODAY, "no future starts");
+    assert.equal(form.querySelectorAll("input:not([type=radio])").length, 0, "the add form is a choice and a button");
     await choose(form.querySelector("select")!, "site-3");
     await act(async () => {
       form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
       await new Promise((r) => setTimeout(r, 20));
     });
-    assert.deepEqual(view.calls.add, [{ userId: "staff-1", siteId: "site-3", individualId: null, startsOn: TODAY }]);
+    assert.deepEqual(view.calls.add, [{ userId: "staff-1", siteId: "site-3", individualId: null }]);
     assert.match(view.messages[0], /Birch House added for Test Staffer/);
     assert.match(view.container.textContent ?? "", /Birch House/);
+    assert.doesNotMatch(surfaceText(view.container), DATE_WORDS);
     await view.unmount();
   });
 
-  it("adds one person instead of a house when 'One person' is chosen", async () => {
+  it("adds one person instead of a house when 'One person' is chosen — still no date", async () => {
     const view = await mount([]);
     assert.match(view.container.textContent ?? "", /No extra houses or people yet/);
     const radios = view.container.querySelectorAll<HTMLInputElement>('.staff-assignment-kind input[type="radio"]');
@@ -210,29 +218,37 @@ describe("StaffAssignmentsControl", () => {
       ["Choose a person…", "Test Person — Willow House", "Other Person — Birch House"],
       "agency people from the options call, never only the viewer's own house");
     assert.ok(![...personSelect.options].some((o) => o.textContent?.includes("Own House Person")));
+    assert.equal(form.querySelectorAll('input[type="date"]').length, 0);
     await choose(personSelect, "ind-1");
     await act(async () => {
       form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
       await new Promise((r) => setTimeout(r, 20));
     });
-    assert.deepEqual(view.calls.add, [{ userId: "staff-1", siteId: null, individualId: "ind-1", startsOn: TODAY }]);
+    assert.deepEqual(view.calls.add, [{ userId: "staff-1", siteId: null, individualId: "ind-1" }]);
     await view.unmount();
   });
 
-  it("ends an assignment with a last day (today by default) — an end date, never a delete", async () => {
-    const view = await mount([row({})]);
-    await act(async () => buttons(view.container, "End assignment")[0].click());
+  it("removes an assignment after a confirm — only the id is sent, and the row leaves the list", async () => {
+    const view = await mount([row({}), row({ id: "asg-2", siteName: "Birch House" })]);
+    await act(async () => buttons(view.container, "Remove")[0].click());
     const panel = view.container.querySelector(".staff-assignment-end")!;
-    assert.ok(panel, "the last-day panel opens");
-    const last = panel.querySelector<HTMLInputElement>('input[type="date"]')!;
-    assert.equal(last.value, TODAY);
-    assert.match(panel.textContent ?? "", /pick yesterday/);
+    assert.ok(panel, "the confirm opens");
+    assert.equal(panel.querySelectorAll("input").length, 0, "no last-day picker");
+    assert.match(panel.textContent ?? "", /loses this right away/);
+    assert.doesNotMatch(panel.textContent ?? "", DATE_WORDS);
+    // Keep it backs out without a call.
+    await act(async () => buttons(panel, "Keep it")[0].click());
+    assert.equal(view.calls.remove.length, 0);
+    await act(async () => buttons(view.container, "Remove")[0].click());
     await act(async () => {
-      buttons(panel, "End assignment")[0].click();
+      buttons(view.container.querySelector(".staff-assignment-end")!, "Remove assignment")[0].click();
       await new Promise((r) => setTimeout(r, 20));
     });
-    assert.deepEqual(view.calls.end, [{ id: "asg-1", endsOn: TODAY }]);
-    assert.match(view.messages[0], /Willow House ends for Test Staffer/);
+    assert.deepEqual(view.calls.remove, [["asg-1"]], "remove sends the assignment id and nothing else");
+    assert.match(view.messages[0], /Willow House removed from Test Staffer's assignments\./);
+    const list = view.container.querySelector(".staff-assignment-list")!;
+    assert.doesNotMatch(list.textContent ?? "", /Willow House/, "gone from the list — no ended row stays behind");
+    assert.match(list.textContent ?? "", /Birch House/);
     await view.unmount();
   });
 
