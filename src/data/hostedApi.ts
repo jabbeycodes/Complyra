@@ -4233,13 +4233,16 @@ export class HostedApi implements ComplyraApi {
       .eq("id", individualId)
       .single();
     throwIf(error, "Individual not found.");
+    // D68: assignments are on/off — one row per staffer + person (unique
+    // index), no dates (the database guard sets the internal start).
+    // Assigning someone who already has this person is a no-op.
     const { error: assignError } = await this.client.from("staff_assignments").insert({
       agency_id: session.agencyId,
       user_id: userId,
       individual_id: individualId,
       site_id: individual!.site_id,
-      starts_on: centralTodayIso(),
     });
+    if (assignError?.code === "23505") return;
     throwIf(assignError, "Could not assign that staff member.");
     const { data: packets } = await this.client
       .from("acknowledgment_packets")
@@ -18121,9 +18124,10 @@ export class HostedApi implements ComplyraApi {
     throwIf(error, "Could not change access.");
   }
 
-  /* T454 — staff assignment management (20261217100000). The RPCs re-check
+  /* T454 / D68 — staff assignment management, on/off
+     (20261218140000_d68_assignment_on_off). The RPCs re-check
      private.can_manage_staff_assignments(); the client guard only avoids a
-     pointless round trip. */
+     pointless round trip. No dates are sent or read. */
 
   async listStaffAssignments(userId: string): Promise<StaffAssignmentView[]> {
     const session = await this.requireSession();
@@ -18145,25 +18149,23 @@ export class HostedApi implements ComplyraApi {
   async addStaffAssignment(input: AddStaffAssignmentInput): Promise<StaffAssignmentView> {
     const session = await this.requireSession();
     this.requirePermission(session, "members.manage_assignments");
-    checkAddStaffAssignment(input, centralTodayIso());
+    checkAddStaffAssignment(input);
     const { data, error } = await this.client.rpc("add_staff_assignment", {
       p_user_id: input.userId,
       p_site_id: input.siteId || null,
       p_individual_id: input.individualId || null,
-      p_starts_on: input.startsOn || null,
     });
     throwIf(error, "Could not add that assignment.");
     return mapStaffAssignmentView((data ?? {}) as Record<string, unknown>);
   }
 
-  async endStaffAssignment(assignmentId: string, endsOn?: string | null): Promise<StaffAssignmentView> {
+  async removeStaffAssignment(assignmentId: string): Promise<StaffAssignmentView> {
     const session = await this.requireSession();
     this.requirePermission(session, "members.manage_assignments");
-    const { data, error } = await this.client.rpc("end_staff_assignment", {
+    const { data, error } = await this.client.rpc("remove_staff_assignment", {
       p_assignment_id: assignmentId,
-      p_ends_on: endsOn || null,
     });
-    throwIf(error, "Could not end that assignment.");
+    throwIf(error, "Could not remove that assignment.");
     return mapStaffAssignmentView((data ?? {}) as Record<string, unknown>);
   }
 
@@ -18610,7 +18612,7 @@ function mapIspReadiness(row: Record<string, unknown>): IspReadiness {
 }
 
 /** ISP workflow P1: active pipeline grants → a permission overlay. */
-/** T454: one list_staff_assignments / add / end row in the app shape. */
+/** T454 / D68: one list_staff_assignments / add / remove row in the app shape (no dates). */
 export function mapStaffAssignmentView(row: Record<string, unknown>): StaffAssignmentView {
   const text = (value: unknown) => (value === null || value === undefined || value === "" ? null : String(value));
   return {
@@ -18622,8 +18624,6 @@ export function mapStaffAssignmentView(row: Record<string, unknown>): StaffAssig
     siteName: text(row.site_name),
     individualId: text(row.individual_id),
     individualName: text(row.individual_name),
-    startsOn: String(row.starts_on ?? "").slice(0, 10),
-    endsOn: row.ends_on ? String(row.ends_on).slice(0, 10) : null,
     createdAt: String(row.created_at ?? ""),
   };
 }

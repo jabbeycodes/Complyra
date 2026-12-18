@@ -638,7 +638,7 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   // T425 / D58
   "hr.reveal_cover_sheet_values": "Reveal a cover sheet's full SSN, date of birth and driver's license number (every reveal is logged; printouts stay masked)",
   // T454
-  "members.manage_assignments": "Add or end a staff member's extra houses and people (assignments; every change is logged)",
+  "members.manage_assignments": "Add or remove a staff member's extra houses and people (assignments; every change is logged)",
   // D64
   "payroll.create_period": "Create pay periods",
   "payroll.lock_period": "Lock pay periods",

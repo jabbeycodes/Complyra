@@ -8,7 +8,6 @@ import {
   DEMO_DSP_USERNAME,
 } from "./seed";
 import { DEMO_PASSWORD } from "./types";
-import { centralTodayIso } from "./menuRecords";
 import { houseGroupIntroText, SITE_GROUP_MANAGED_MESSAGE } from "./messaging";
 
 /**
@@ -77,17 +76,15 @@ test("a house assignment joins the group; ending it leaves; both are logged as s
 
   const added = await api.addStaffAssignment({ userId: dspMembership.userId, siteId: otherSite.id });
   await api.listMessageThreads();
-  assert.equal(isMember(), true, "an assignment starting today joins");
+  assert.equal(isMember(), true, "an assignment joins the moment it is added (no start date)");
   assert.ok(store.db.audit.some((row) => row.action === "message_group.member_joined"
     && row.targetId === group().id && row.actorId === null
     && (row.metadata as { user_id?: string }).user_id === dspMembership.userId));
 
-  const today = centralTodayIso();
-  const yesterday = new Date(`${today}T12:00:00Z`);
-  yesterday.setUTCDate(yesterday.getUTCDate() - 1);
-  await api.endStaffAssignment(added.id, yesterday.toISOString().slice(0, 10));
+  // D68: on/off — removing the assignment leaves the group at once.
+  await api.removeStaffAssignment(added.id);
   await api.listMessageThreads();
-  assert.equal(isMember(), false, "an ended assignment leaves");
+  assert.equal(isMember(), false, "a removed assignment leaves");
   assert.ok(store.db.audit.some((row) => row.action === "message_group.member_left"
     && row.targetId === group().id && row.actorId === null));
   assert.ok(store.db.messages!.some((row) => row.threadId === group().id && row.kind === "system"

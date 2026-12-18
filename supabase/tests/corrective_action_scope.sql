@@ -57,9 +57,11 @@ insert into individuals(id,agency_id,site_id,full_name,date_of_birth) values
  ('e5000000-0000-0000-0000-000000000001','a5000000-0000-0000-0000-000000000001','c5000000-0000-0000-0000-000000000001','Home A person','1980-01-01');
 insert into staff_assignments(agency_id,user_id,individual_id,site_id,starts_on,ends_on) values
  -- floater: membership home is B, ACTIVE assignment to the Home A person.
- ('a5000000-0000-0000-0000-000000000001','d5000000-0000-0000-0000-000000000008','e5000000-0000-0000-0000-000000000001',null,'2026-01-01',null),
- -- former: assignment to the Home A person ENDED in 2020.
- ('a5000000-0000-0000-0000-000000000001','d5000000-0000-0000-0000-000000000009','e5000000-0000-0000-0000-000000000001',null,'2020-01-01','2020-06-01');
+ ('a5000000-0000-0000-0000-000000000001','d5000000-0000-0000-0000-000000000008','e5000000-0000-0000-0000-000000000001',null,'2026-01-01',null);
+-- former: assignment to the Home A person ENDED in 2020. Since D68
+-- (assignments are on/off) an ended assignment lives only in history.
+insert into staff_assignment_history(id,agency_id,user_id,individual_id,site_id,removed_at,reason,legacy_starts_on,legacy_ends_on) values
+ ('f5000000-0000-0000-0000-0000000000a9','a5000000-0000-0000-0000-000000000001','d5000000-0000-0000-0000-000000000009','e5000000-0000-0000-0000-000000000001',null,'2020-06-02','migrated_ended','2020-01-01','2020-06-01');
 
 -- Fixture actions (service role): one per home + one agency-level.
 insert into corrective_actions(id,agency_id,title,assigned_to_user_id,site_id,created_by_user_id) values

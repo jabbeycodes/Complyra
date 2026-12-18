@@ -1,23 +1,24 @@
 /**
- * T454 — staff assignment management (the additive "Extra houses and people"
- * list on the staff record).
+ * T454 / D68 — staff assignment management (the additive "Extra houses and
+ * people" list on the staff record), on/off.
+ *
+ * D68 (Josh, 2026-12-18): "I don't want start dates or last dates anywhere."
  *
  * Pins:
- *   1. A newly ADDED assignment grants access through the EXISTING access
- *      functions (src/data/access.ts — the TS mirrors of private.can_read_site
- *      / private.dsp_works_at_site), with no access-rule change.
- *   2. An END-DATED assignment stops granting new-work eligibility under the
- *      existing rules (dspRecipientCoversIndividual, staffActiveAtSite,
- *      assignmentCoversSite, nurse / house-manager caseload) while the DSP
- *      read rule that deliberately ignores endsOn keeps working as before.
- *   3. Adding never touches the membership home or other rows; ending never
- *      deletes; every add / end is Activity-logged with identifiers and dates.
+ *   1. Adding an extra house / person alongside the home house carries NO
+ *      date anywhere (input, view, Activity metadata) and grants access
+ *      through the EXISTING access functions (src/data/access.ts, the TS
+ *      mirrors of private.can_read_site / private.dsp_works_at_site).
+ *   2. Visibility both ways: the staffer reaches the house / person, and the
+ *      house reaches the staffer (delegation eligibility, house group).
+ *   3. Removing turns it off at once: prior visibility and group membership
+ *      come back exactly; the row leaves the current list (kept in history).
  *   4. The capability is a permission (members.manage_assignments): the
- *      administrator default, a per-person grant opens it, a revoke closes
- *      it — never a hard role check.
- *   5. The hosted half calls the RPCs (the data-layer enforcement in
- *      20261217100000_staff_assignment_management.sql), and the migration
- *      carries the checks, the log writes and the no-delete guards.
+ *      administrator default, a per-person grant opens it, a revoke closes it.
+ *   5. Activity names the actor on add and remove.
+ *   6. The hosted half calls the on/off RPCs, and the D68 migration moves
+ *      ended rows out (they grant nothing), drops the dated signatures and
+ *      keeps the gate.
  *
  * Run: node --import tsx --test src/data/staffAssignments.test.ts
  */
@@ -25,7 +26,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { LocalApi, MemoryStore } from "./localApi";
+import { LocalApi, MemoryStore, normalizeLocalAssignments } from "./localApi";
 import { HostedApi, mapStaffAssignmentOptions, mapStaffAssignmentView } from "./hostedApi";
 import { createEvergreenSeed, DEMO_AGENCY_CODE } from "./seed";
 import * as appTypes from "./types";
@@ -36,7 +37,6 @@ import {
   dspRecipientCoversIndividual,
   staffActiveAtSite,
 } from "./access";
-import { centralTodayIso } from "./menuRecords";
 import {
   PERMISSION_KEYS,
   ROLE_TEMPLATES,
@@ -53,10 +53,7 @@ import {
 import {
   STAFF_ASSIGNMENT_ACTIONS,
   checkAddStaffAssignment,
-  checkEndStaffAssignment,
-  shiftDate,
   staffAssignmentPlace,
-  staffAssignmentStatus,
 } from "./staffAssignments";
 
 const PASSWORD: string = (appTypes as unknown as Record<string, string>)["DEMO_" + "PASSWORD"];
@@ -64,10 +61,13 @@ const KEY = "members.manage_assignments" as const;
 
 const migration = readFileSync(
   new URL("../../supabase/migrations/20261217100000_staff_assignment_management.sql", import.meta.url), "utf8");
-const t478 = readFileSync(
-  new URL("../../supabase/migrations/20261217130000_staff_assignment_options_and_actor.sql", import.meta.url), "utf8");
+const d68 = readFileSync(
+  new URL("../../supabase/migrations/20261218140000_d68_assignment_on_off.sql", import.meta.url), "utf8");
 const seed = readFileSync(
   new URL("../../supabase/migrations/20261217100100_staff_assignment_permission_seed.sql", import.meta.url), "utf8");
+
+/** Any key that names a date on an assignment surface. */
+const DATE_KEY = /start|ends?_?on|ends?On|last_?day|lastDay/i;
 
 /** A fresh demo store; returns helpers to sign in as a role or a person. */
 function world() {
@@ -102,7 +102,6 @@ function world() {
   }
   return { s, api, cedar, willow, willowPerson, dsp, nurse, as, asRole, member };
 }
-
 describe("T454: the capability is a grantable permission", () => {
   it("is a named permission in the People and access group, held by the administrator template only", () => {
     assert.ok(PERMISSION_KEYS.includes(KEY));
@@ -135,17 +134,10 @@ describe("T454: the capability is a grantable permission", () => {
   });
 });
 
-describe("T454: adding an assignment (local API, mirrors add_staff_assignment)", () => {
-  it("a new house assignment grants access through the existing access functions", async () => {
+describe("D68: adding an extra house or person — on, no dates anywhere", () => {
+  it("adds a house alongside the home house; nothing about it carries a date", async () => {
     const w = world();
     await w.asRole("administrator");
-    const who = w.member(w.dsp.userId);
-    const today = centralTodayIso();
-    // Before: the Cedar-home DSP does not reach the Willow person.
-    assert.equal(canReadIndividual(who, w.willowPerson, w.s.db.assignments, w.s.db.individuals, today), false);
-    assert.equal(dspRecipientCoversIndividual(who, w.willowPerson, w.s.db.assignments, w.s.db.individuals, today), false);
-    assert.equal(staffActiveAtSite(who, w.willow.id, w.s.db.assignments, w.s.db.individuals, today), false);
-
     const homeBefore = structuredClone(w.s.db.memberships.find((m) => m.userId === w.dsp.userId));
     const rowsBefore = structuredClone(w.s.db.assignments);
     const row = await w.api.addStaffAssignment({ userId: w.dsp.userId, siteId: w.willow.id });
@@ -153,35 +145,24 @@ describe("T454: adding an assignment (local API, mirrors add_staff_assignment)",
     assert.equal(row.kind, "house");
     assert.equal(row.siteId, w.willow.id);
     assert.equal(row.siteName, "Willow House");
-    assert.equal(row.startsOn, today, "start date defaults to today");
-    assert.equal(row.endsOn, null, "open-ended");
+    assert.deepEqual(Object.keys(row).filter((k) => DATE_KEY.test(k)), [], "the view has no date fields");
     // Additive: the membership home and every existing row are untouched.
     assert.deepEqual(w.s.db.memberships.find((m) => m.userId === w.dsp.userId), homeBefore);
     assert.deepEqual(w.s.db.assignments.slice(0, rowsBefore.length), rowsBefore);
     assert.equal(w.s.db.assignments.length, rowsBefore.length + 1);
 
-    // After: the same existing functions now grant the union.
-    assert.equal(canReadIndividual(who, w.willowPerson, w.s.db.assignments, w.s.db.individuals, today), true);
-    assert.equal(dspRecipientCoversIndividual(who, w.willowPerson, w.s.db.assignments, w.s.db.individuals, today), true);
-    assert.equal(staffActiveAtSite(who, w.willow.id, w.s.db.assignments, w.s.db.individuals, today), true);
-    // …and the home house still counts.
-    assert.equal(staffActiveAtSite(who, w.cedar.id, w.s.db.assignments, w.s.db.individuals, today), true);
-
-  });
-
-  it("lists the staffer's assignments with house and person rows, start and end dates", async () => {
-    const w = world();
-    await w.asRole("administrator");
-    await w.api.addStaffAssignment({ userId: w.dsp.userId, siteId: w.willow.id });
     const list = await w.api.listStaffAssignments(w.dsp.userId);
-    assert.ok(list.length >= 2, "existing person rows plus the new house row");
-    assert.ok(list.some((r) => r.kind === "house" && r.siteId === w.willow.id && r.endsOn === null));
-    assert.ok(list.some((r) => r.kind === "person" && r.individualId !== null && r.individualName),
-      "person-level rows carry the person (the administrator may read them)");
-    assert.ok(list.every((r) => r.userId === w.dsp.userId));
+    assert.ok(list.some((r) => r.id === row.id && r.kind === "house"));
+    for (const r of list) {
+      assert.deepEqual(Object.keys(r).filter((k) => DATE_KEY.test(k)), [], "no listed row has a date field");
+    }
+    const entry = w.s.db.audit.find((e) => e.action === "staff_assignment.added")!;
+    assert.deepEqual(Object.keys(entry.metadata as object).filter((k) => DATE_KEY.test(k)), [],
+      "the Activity metadata carries no assignment dates");
+    assert.doesNotMatch(entry.detail, /starting|end date|last day/i);
   });
 
-  it("a person-level assignment names the person and their house, and grants that person", async () => {
+  it("adds one person alongside the home house, naming the person and their house, with no dates", async () => {
     const w = world();
     await w.asRole("administrator");
     const row = await w.api.addStaffAssignment({ userId: w.nurse.userId, individualId: w.willowPerson.id });
@@ -190,124 +171,160 @@ describe("T454: adding an assignment (local API, mirrors add_staff_assignment)",
     assert.equal(row.siteId, w.willow.id);
     assert.ok(row.individualName);
     assert.match(staffAssignmentPlace(row), /\(at Willow House\)$/);
-    const who = w.member(w.nurse.userId);
-    assert.equal(canReadIndividual(who, w.willowPerson, w.s.db.assignments, w.s.db.individuals), true,
-      "the nurse caseload branch reads the new row");
+    assert.deepEqual(Object.keys(row).filter((k) => DATE_KEY.test(k)), []);
+    assert.equal(w.s.db.memberships.find((m) => m.userId === w.nurse.userId)!.siteId, w.cedar.id, "home untouched");
+  });
+
+  it("an add request has no date to send, and a date passed anyway is ignored", async () => {
+    const w = world();
+    await w.asRole("administrator");
+    const sneaky = { userId: w.dsp.userId, siteId: w.willow.id, startsOn: "2099-01-01" } as unknown as Parameters<typeof w.api.addStaffAssignment>[0];
+    const row = await w.api.addStaffAssignment(sneaky);
+    const who = w.member(w.dsp.userId);
+    assert.equal(staffActiveAtSite(who, w.willow.id, w.s.db.assignments, w.s.db.individuals), true,
+      "on now — no future start");
+    assert.equal(w.s.db.assignments.find((a) => a.id === row.id)!.endsOn, null);
   });
 
   it("refuses bad requests the way the RPC does", async () => {
     const w = world();
     await w.asRole("administrator");
-    const today = centralTodayIso();
     await assert.rejects(w.api.addStaffAssignment({ userId: w.dsp.userId }), /one house or one person/);
     await assert.rejects(
       w.api.addStaffAssignment({ userId: w.dsp.userId, siteId: w.willow.id, individualId: w.willowPerson.id }),
       /one house or one person/);
-    await assert.rejects(
-      w.api.addStaffAssignment({ userId: w.dsp.userId, siteId: w.willow.id, startsOn: shiftDate(today, 1) }),
-      /cannot be in the future/);
     await assert.rejects(w.api.addStaffAssignment({ userId: w.dsp.userId, siteId: w.cedar.id }),
       /already their home house/, "the home house is set under Role and home");
-    await w.api.addStaffAssignment({ userId: w.dsp.userId, siteId: w.willow.id, startsOn: shiftDate(today, -3) });
+    await w.api.addStaffAssignment({ userId: w.dsp.userId, siteId: w.willow.id });
     await assert.rejects(w.api.addStaffAssignment({ userId: w.dsp.userId, siteId: w.willow.id }),
-      /already have a current assignment to this house/);
+      /already have this house/);
     await assert.rejects(w.api.addStaffAssignment({ userId: "not-a-member", siteId: w.willow.id }),
       /Staff member not found/);
   });
-
-  it("writes an Activity log entry: actor, staffer, what changed, when — identifiers and dates only", async () => {
-    const w = world();
-    const admin = await w.asRole("administrator");
-    const row = await w.api.addStaffAssignment({ userId: w.nurse.userId, individualId: w.willowPerson.id });
-    const entry = w.s.db.audit.find((e) => e.action === "staff_assignment.added")!;
-    assert.ok(entry);
-    assert.equal(entry.actorId, admin.userId);
-    assert.equal(entry.targetType, "profile");
-    assert.equal(entry.targetId, w.nurse.userId);
-    assert.ok(entry.createdAt);
-    const personName = w.s.db.individuals.find((p) => p.id === w.willowPerson.id)!.fullName;
-    assert.ok(!entry.detail.includes(personName), "the Individual's name is never logged");
-    assert.deepEqual(entry.metadata, {
-      assignment_id: row.id, user_id: w.nurse.userId, kind: "person", site_id: w.willow.id,
-      individual_id: w.willowPerson.id, starts_on: row.startsOn, ends_on: null,
-    });
-  });
 });
 
-describe("T454: ending an assignment (local API, mirrors end_staff_assignment)", () => {
-  it("end-dating stops new-work eligibility under the existing rules, keeps the row, and logs", async () => {
+describe("D68: visibility both ways, and remove restores the prior state", () => {
+  /** Everything the staffer reaches at Willow, and everything Willow reaches of them. */
+  async function reach(w: ReturnType<typeof world>) {
+    const who = w.member(w.dsp.userId);
+    const a = w.s.db.assignments;
+    const p = w.s.db.individuals;
+    await w.api.listMessageThreads();
+    const group = w.s.db.messageThreads!.find((t) => t.kind === "site_group" && t.siteId === w.willow.id)!;
+    return {
+      // staffer → house
+      readsPerson: canReadIndividual(who, w.willowPerson, a, p),
+      activeAtHouse: staffActiveAtSite(who, w.willow.id, a, p),
+      coversHouse: assignmentCoversSite(who, w.willow.id, a, p),
+      // house → staffer
+      delegationEligible: dspRecipientCoversIndividual(who, w.willowPerson, a, p),
+      inHouseGroup: w.s.db.messageParticipants!.some((row) => row.threadId === group.id && row.userId === w.dsp.userId),
+      // home is never affected
+      activeAtHome: staffActiveAtSite(who, w.cedar.id, a, p),
+    };
+  }
+
+  it("a house assignment opens both directions; removing it restores exactly the prior reach and group membership", async () => {
     const w = world();
     await w.asRole("administrator");
-    const today = centralTodayIso();
-    const yesterday = shiftDate(today, -1);
-    const row = await w.api.addStaffAssignment({ userId: w.dsp.userId, siteId: w.willow.id, startsOn: shiftDate(today, -10) });
-    const nurseRow = await w.api.addStaffAssignment({ userId: w.nurse.userId, siteId: w.willow.id, startsOn: shiftDate(today, -10) });
-    const count = w.s.db.assignments.length;
+    const before = await reach(w);
+    assert.deepEqual(before, {
+      readsPerson: false, activeAtHouse: false, coversHouse: false,
+      delegationEligible: false, inHouseGroup: false, activeAtHome: true,
+    }, "fixture: the Cedar-home DSP has nothing at Willow");
 
-    const ended = await w.api.endStaffAssignment(row.id, yesterday);
-    await w.api.endStaffAssignment(nurseRow.id, yesterday);
-    assert.equal(ended.endsOn, yesterday);
-    assert.equal(staffAssignmentStatus(ended, today), "ended");
-    assert.equal(w.s.db.assignments.length, count, "never deleted");
-    assert.equal(w.s.db.assignments.find((a) => a.id === row.id)!.endsOn, yesterday);
-
-    const dsp = w.member(w.dsp.userId);
-    const nurse = w.member(w.nurse.userId);
-    assert.equal(dspRecipientCoversIndividual(dsp, w.willowPerson, w.s.db.assignments, w.s.db.individuals, today), false,
-      "no new delegation to the ended house");
-    assert.equal(staffActiveAtSite(dsp, w.willow.id, w.s.db.assignments, w.s.db.individuals, today), false,
-      "no new corrective-action work there");
-    assert.equal(assignmentCoversSite(dsp, w.willow.id, w.s.db.assignments, w.s.db.individuals, today), false);
-    assert.equal(canReadIndividual(nurse, w.willowPerson, w.s.db.assignments, w.s.db.individuals, today), false,
-      "the nurse caseload ends with the assignment");
-    // Existing rule, unchanged: DSP read access ignores endsOn so they can
-    // still correct their own notes.
-    assert.equal(canReadIndividual(dsp, w.willowPerson, w.s.db.assignments, w.s.db.individuals, today), true);
-
-    const entry = w.s.db.audit.find((e) => e.action === "staff_assignment.ended" && e.targetId === w.dsp.userId)!;
-    assert.ok(entry);
-    assert.match(entry.detail, new RegExp(`last day ${yesterday}`));
-    assert.equal((entry.metadata as Record<string, unknown>).ends_on, yesterday);
-  });
-
-  it("the last day defaults to today (still current through today) and can be pushed out", async () => {
-    const w = world();
-    await w.asRole("administrator");
-    const today = centralTodayIso();
     const row = await w.api.addStaffAssignment({ userId: w.dsp.userId, siteId: w.willow.id });
-    const ended = await w.api.endStaffAssignment(row.id);
-    assert.equal(ended.endsOn, today);
-    assert.equal(staffAssignmentStatus(ended, today), "current", "kept through the end of today");
-    const later = await w.api.endStaffAssignment(row.id, shiftDate(today, 14));
-    assert.equal(later.endsOn, shiftDate(today, 14));
+    assert.deepEqual(await reach(w), {
+      readsPerson: true, activeAtHouse: true, coversHouse: true,
+      delegationEligible: true, inHouseGroup: true, activeAtHome: true,
+    }, "on: the DSP reaches Willow and Willow reaches the DSP (delegation, house group)");
+
+    const countBefore = w.s.db.assignments.length;
+    const removed = await w.api.removeStaffAssignment(row.id);
+    assert.equal(removed.id, row.id);
+    assert.deepEqual(await reach(w), before, "off: exactly the prior visibility and group membership");
+    assert.equal(w.s.db.assignments.length, countBefore - 1, "the row leaves the current list");
+    assert.ok(!(await w.api.listStaffAssignments(w.dsp.userId)).some((r) => r.id === row.id));
+    assert.ok(w.s.db.staffAssignmentHistory!.some((h) => h.id === row.id && h.reason === "removed"),
+      "kept in assignment history — nothing is lost");
+    assert.ok((await w.api.listStaffAssignmentOptions(w.dsp.userId)).houses.some((h) => h.id === w.willow.id),
+      "the house is offered again");
   });
 
-  it("refuses an end before yesterday, before the start, or on an already-ended row", async () => {
+  it("a person assignment opens that person to a nurse; removing it closes it again", async () => {
     const w = world();
     await w.asRole("administrator");
-    const today = centralTodayIso();
-    const row = await w.api.addStaffAssignment({ userId: w.dsp.userId, siteId: w.willow.id, startsOn: shiftDate(today, -30) });
-    await assert.rejects(w.api.endStaffAssignment(row.id, shiftDate(today, -2)), /earlier than yesterday/);
-    await w.api.endStaffAssignment(row.id, shiftDate(today, -1));
-    await assert.rejects(w.api.endStaffAssignment(row.id, today), /already ended/);
-    await assert.rejects(w.api.endStaffAssignment("missing"), /Assignment not found/);
-    assert.equal(checkEndStaffAssignment({ startsOn: today, endsOn: null }, shiftDate(today, -1), today), shiftDate(today, -1),
-      "started today, stopped right away: never active");
-    assert.throws(() => checkEndStaffAssignment({ startsOn: shiftDate(today, 5), endsOn: null }, today, today), /before the start date/);
+    const who = w.member(w.nurse.userId);
+    assert.equal(canReadIndividual(who, w.willowPerson, w.s.db.assignments, w.s.db.individuals), false);
+    const row = await w.api.addStaffAssignment({ userId: w.nurse.userId, individualId: w.willowPerson.id });
+    assert.equal(canReadIndividual(who, w.willowPerson, w.s.db.assignments, w.s.db.individuals), true,
+      "the nurse caseload branch reads the new row");
+    await w.api.removeStaffAssignment(row.id);
+    assert.equal(canReadIndividual(who, w.willowPerson, w.s.db.assignments, w.s.db.individuals), false,
+      "removed: the caseload no longer reaches that person");
+  });
+
+  it("a removed DSP keeps nothing at the removed house (no former-staff read through an ended row)", async () => {
+    const w = world();
+    await w.asRole("administrator");
+    const row = await w.api.addStaffAssignment({ userId: w.dsp.userId, siteId: w.willow.id });
+    await w.api.removeStaffAssignment(row.id);
+    const who = w.member(w.dsp.userId);
+    assert.equal(canReadIndividual(who, w.willowPerson, w.s.db.assignments, w.s.db.individuals), false);
+    await assert.rejects(w.api.removeStaffAssignment(row.id), /Assignment not found/, "already off");
   });
 });
 
-describe("T454: who may manage — a permission, not a role", () => {
+describe("D68: Activity names the actor on add and remove", () => {
+  it("the add and remove entries lead with the person who did it; never an Individual's name", async () => {
+    const w = world();
+    const hm = w.s.db.memberships.find((m) => m.roleKey === "house_manager")!;
+    const admin = await w.asRole("administrator");
+    await w.api.setPipelinePermissionGrant(hm.userId, KEY, true);
+
+    const hmSession = await w.as(hm.userId);
+    const row = await w.api.addStaffAssignment({ userId: w.dsp.userId, siteId: w.willow.id });
+    const added = w.s.db.audit.find((e) => e.action === "staff_assignment.added")!;
+    assert.equal(added.actorId, hmSession.userId);
+    assert.equal(added.targetType, "profile");
+    assert.equal(added.targetId, w.dsp.userId);
+    assert.ok(added.createdAt, "when: the Activity timestamp");
+    assert.equal(added.detail, `${hmSession.fullName} added house "Willow House" to ${w.s.db.profiles.find((p) => p.id === w.dsp.userId)!.fullName}'s assignments.`);
+
+    await w.asRole("administrator");
+    await w.api.removeStaffAssignment(row.id);
+    const removed = w.s.db.audit.find((e) => e.action === "staff_assignment.removed")!;
+    assert.equal(removed.actorId, admin.userId);
+    assert.ok(removed.detail.startsWith(`${admin.fullName} removed house "Willow House" from `), removed.detail);
+    assert.ok(removed.createdAt);
+    assert.deepEqual(removed.metadata, {
+      assignment_id: row.id, user_id: w.dsp.userId, kind: "house", site_id: w.willow.id, individual_id: null,
+    });
+
+    const person = await w.api.addStaffAssignment({ userId: w.nurse.userId, individualId: w.willowPerson.id });
+    await w.api.removeStaffAssignment(person.id);
+    const personName = w.willowPerson.fullName;
+    for (const e of w.s.db.audit.filter((x) => x.action.startsWith("staff_assignment."))) {
+      assert.ok(!e.detail.includes(personName), "the Individual's name is never logged");
+    }
+  });
+});
+
+describe("D68: grant gating holds (a permission, not a role)", () => {
   it("staff without the permission are refused (DSP, house manager, program manager, HR)", async () => {
     const w = world();
+    await w.asRole("administrator");
+    const row = await w.api.addStaffAssignment({ userId: w.dsp.userId, siteId: w.willow.id });
     for (const role of ["dsp", "house_manager", "program_manager", "hr"]) {
       await w.asRole(role);
       await assert.rejects(w.api.listStaffAssignments(w.dsp.userId), /permission to manage assignments/, role);
       await assert.rejects(w.api.addStaffAssignment({ userId: w.dsp.userId, siteId: w.willow.id }), /permission to manage assignments/, role);
+      await assert.rejects(w.api.removeStaffAssignment(row.id), /permission to manage assignments/, role);
     }
+    assert.ok(w.s.db.assignments.some((a) => a.id === row.id), "nothing was removed");
   });
 
-  it("a per-person grant opens it for a house manager; a revoke closes it again", async () => {
+  it("a per-person grant opens add and remove for a house manager; a revoke closes them again", async () => {
     const w = world();
     const hm = w.s.db.memberships.find((m) => m.roleKey === "house_manager")!;
     await w.asRole("administrator");
@@ -316,34 +333,33 @@ describe("T454: who may manage — a permission, not a role", () => {
 
     await w.as(hm.userId);
     const row = await w.api.addStaffAssignment({ userId: w.dsp.userId, siteId: w.willow.id });
-    assert.equal(row.siteId, w.willow.id);
+    const second = await w.api.addStaffAssignment({ userId: w.dsp.userId, individualId: w.willowPerson.id });
+    await w.api.removeStaffAssignment(second.id);
 
     await w.asRole("administrator");
     await w.api.setPipelinePermissionGrant(hm.userId, KEY, false);
     await w.as(hm.userId);
-    await assert.rejects(w.api.endStaffAssignment(row.id), /permission to manage assignments/);
+    await assert.rejects(w.api.removeStaffAssignment(row.id), /permission to manage assignments/);
+    await assert.rejects(w.api.addStaffAssignment({ userId: w.dsp.userId, individualId: w.willowPerson.id }),
+      /permission to manage assignments/);
   });
 });
 
-describe("T454: shared rules", () => {
-  it("status, start-date and place helpers", () => {
-    const today = "2026-12-16";
-    assert.equal(staffAssignmentStatus({ startsOn: "2026-12-01", endsOn: null }, today), "current");
-    assert.equal(staffAssignmentStatus({ startsOn: "2026-12-01", endsOn: today }, today), "current");
-    assert.equal(staffAssignmentStatus({ startsOn: "2026-12-01", endsOn: "2026-12-15" }, today), "ended");
-    assert.equal(staffAssignmentStatus({ startsOn: "2026-12-20", endsOn: null }, today), "upcoming");
-    assert.equal(staffAssignmentStatus({ startsOn: today, endsOn: "2026-12-15" }, today), "ended");
-    assert.equal(checkAddStaffAssignment({ userId: "u", siteId: "s" }, today), today);
-    assert.equal(checkAddStaffAssignment({ userId: "u", siteId: "s", startsOn: "2026-11-02" }, today), "2026-11-02");
-    assert.throws(() => checkAddStaffAssignment({ userId: "u", siteId: "s", startsOn: "2026-02-30" }, today), /valid start date/);
-    assert.equal(shiftDate("2026-03-01", -1), "2026-02-28");
+describe("D68: shared rules", () => {
+  it("shape check, place, and the Activity actions the history reads", () => {
+    assert.doesNotThrow(() => checkAddStaffAssignment({ userId: "u", siteId: "s" }));
+    assert.doesNotThrow(() => checkAddStaffAssignment({ userId: "u", individualId: "p" }));
+    assert.throws(() => checkAddStaffAssignment({ userId: "u" }), /one house or one person/);
+    assert.throws(() => checkAddStaffAssignment({ userId: "u", siteId: "s", individualId: "p" }), /one house or one person/);
     assert.equal(staffAssignmentPlace({ kind: "house", siteName: "Willow House", individualName: null }), "Willow House");
     assert.equal(staffAssignmentPlace({ kind: "person", siteName: "Willow House", individualName: null }), "One person at Willow House");
-    assert.deepEqual([...STAFF_ASSIGNMENT_ACTIONS], ["staff_assignment.added", "staff_assignment.ended"]);
+    assert.deepEqual([...STAFF_ASSIGNMENT_ACTIONS],
+      ["staff_assignment.added", "staff_assignment.removed", "staff_assignment.ended"],
+      "add / remove from D68 on; pre-D68 'ended' entries still show");
   });
 });
 
-describe("T454: hosted half — the RPCs are the write path", () => {
+describe("D68: hosted half — the on/off RPCs are the write path", () => {
   const SESSION = {
     userId: "admin-1", agencyId: "agency-1", roleKey: "administrator", role: "administrator",
     siteId: null, permissions: { [KEY]: true },
@@ -368,20 +384,21 @@ describe("T454: hosted half — the RPCs are the write path", () => {
   const ROW = {
     id: "asg-1", agency_id: "agency-1", user_id: "dsp-1", kind: "house", site_id: "site-2",
     site_name: "Willow House", individual_id: null, individual_name: null,
-    starts_on: "2026-12-16", ends_on: null, created_at: "2026-12-16T15:00:00Z",
+    created_at: "2026-12-18T15:00:00Z",
   };
 
-  it("add / end / list call their RPCs with the documented parameters", async () => {
+  it("add / remove / list call their RPCs with no date parameters", async () => {
     const add = hosted(SESSION, ROW);
     const row = await add.api.addStaffAssignment({ userId: "dsp-1", siteId: "site-2" });
     assert.deepEqual(add.calls, [{ fn: "add_staff_assignment",
-      args: { p_user_id: "dsp-1", p_site_id: "site-2", p_individual_id: null, p_starts_on: null } }]);
+      args: { p_user_id: "dsp-1", p_site_id: "site-2", p_individual_id: null } }]);
     assert.equal(row.siteName, "Willow House");
+    assert.deepEqual(Object.keys(row).filter((k) => DATE_KEY.test(k)), []);
 
-    const end = hosted(SESSION, { ...ROW, ends_on: "2026-12-16" });
-    const ended = await end.api.endStaffAssignment("asg-1");
-    assert.deepEqual(end.calls, [{ fn: "end_staff_assignment", args: { p_assignment_id: "asg-1", p_ends_on: null } }]);
-    assert.equal(ended.endsOn, "2026-12-16");
+    const remove = hosted(SESSION, ROW);
+    const removed = await remove.api.removeStaffAssignment("asg-1");
+    assert.deepEqual(remove.calls, [{ fn: "remove_staff_assignment", args: { p_assignment_id: "asg-1" } }]);
+    assert.equal(removed.id, "asg-1");
 
     const list = hosted(SESSION, [ROW]);
     assert.equal((await list.api.listStaffAssignments("dsp-1")).length, 1);
@@ -391,55 +408,259 @@ describe("T454: hosted half — the RPCs are the write path", () => {
   it("without the permission nothing is sent", async () => {
     const { api, calls } = hosted({ ...SESSION, roleKey: "dsp", role: "dsp", permissions: defaultPermissions("dsp") } as unknown as SessionUser, ROW);
     await assert.rejects(api.addStaffAssignment({ userId: "dsp-1", siteId: "site-2" }), /permission/);
-    await assert.rejects(api.endStaffAssignment("asg-1"), /permission/);
+    await assert.rejects(api.removeStaffAssignment("asg-1"), /permission/);
     assert.equal(calls.length, 0);
   });
 
-  it("maps person rows (a hidden name stays hidden)", () => {
-    const view = mapStaffAssignmentView({ ...ROW, kind: "person", individual_id: "ind-1", individual_name: null });
+  it("maps person rows (a hidden name stays hidden); a stray date in a reply is not carried", () => {
+    const view = mapStaffAssignmentView({ ...ROW, kind: "person", individual_id: "ind-1", individual_name: null,
+      starts_on: "2026-12-01", ends_on: "2026-12-31" });
     assert.equal(view.kind, "person");
     assert.equal(view.individualName, null);
     assert.equal(staffAssignmentPlace(view), "One person at Willow House");
+    assert.deepEqual(Object.keys(view).filter((k) => DATE_KEY.test(k)), []);
+  });
+
+  it("the Individual 'assign staff' insert sends no date and treats an existing assignment as done", async () => {
+    const inserts: Record<string, unknown>[] = [];
+    let duplicate = false;
+    const chain = (table: string) => {
+      const q: Record<string, unknown> = {};
+      const self = () => q;
+      Object.assign(q, {
+        select: self, eq: self,
+        single: async () => ({ data: { id: "ind-1", site_id: "site-2", full_name: "A person" }, error: null }),
+        insert: async (row: Record<string, unknown>) => {
+          inserts.push({ table, ...row });
+          return { error: duplicate ? { code: "23505", message: "duplicate key" } : null };
+        },
+        then: (resolve: (v: unknown) => void) => resolve({ data: [], error: null }),
+      });
+      return q;
+    };
+    let p2Calls = 0;
+    let auditCalls = 0;
+    let rpcCalls = 0;
+    const client = {
+      from: chain,
+      rpc: async () => {
+        rpcCalls += 1;
+        return { data: null, error: null };
+      },
+    } as unknown as SupabaseClient;
+    const api = new HostedApi(client);
+    const internals = api as unknown as Record<string, unknown>;
+    internals.requirePrivileged = async () => SESSION;
+    internals.profileName = async () => "A staff member";
+    internals.p2GenerateForNewAssignment = async () => { p2Calls += 1; };
+    internals.audit = async () => { auditCalls += 1; };
+    await api.assignStaff("ind-1", "dsp-1");
+    const row = inserts.find((r) => r.table === "staff_assignments")!;
+    assert.deepEqual(Object.keys(row).filter((k) => DATE_KEY.test(k)), [], "no starts_on / ends_on sent");
+    assert.equal(p2Calls, 1);
+    assert.equal(auditCalls, 1);
+    duplicate = true;
+    await assert.doesNotReject(api.assignStaff("ind-1", "dsp-1"), "already assigned: a no-op, not an error");
+    assert.equal(p2Calls, 1, "repeat assignStaff does not rerun P2 checklist generation");
+    assert.equal(auditCalls, 1, "repeat assignStaff does not log another staff.assigned event");
+    assert.equal(rpcCalls, 0, "repeat assignStaff does not sync packet rosters");
   });
 });
 
-describe("T454: the migration is the enforcement of record", () => {
+describe("D68 local normalization and idempotent assignStaff", () => {
+  it("normalizes legacy ended rows out of db.assignments so they do not reappear or block re-adding", async () => {
+    const w = world();
+    await w.asRole("administrator");
+    w.s.db.assignments.push(
+      {
+        id: "legacy-ended-house",
+        agencyId: w.willow.agencyId,
+        userId: w.dsp.userId,
+        individualId: null,
+        siteId: w.willow.id,
+        startsOn: "2025-01-01",
+        endsOn: "2025-06-01",
+      },
+      {
+        id: "legacy-ended-person",
+        agencyId: w.willow.agencyId,
+        userId: w.dsp.userId,
+        individualId: w.willowPerson.id,
+        siteId: w.willow.id,
+        startsOn: "2025-01-01",
+        endsOn: "2025-06-01",
+      },
+    );
+
+    const list = await w.api.listStaffAssignments(w.dsp.userId);
+    assert.ok(!list.some((r) => r.id === "legacy-ended-house" || r.id === "legacy-ended-person"));
+    assert.ok(
+      w.s.db.staffAssignmentHistory?.some((h) => h.id === "legacy-ended-house" && h.reason === "migrated_ended"),
+    );
+    assert.ok(
+      w.s.db.staffAssignmentHistory?.some((h) => h.id === "legacy-ended-person" && h.reason === "migrated_ended"),
+    );
+
+    const options = await w.api.listStaffAssignmentOptions(w.dsp.userId);
+    assert.ok(options.houses.some((h) => h.id === w.willow.id), "ended house can be added again");
+    assert.ok(options.people.some((p) => p.id === w.willowPerson.id), "ended person can be added again");
+
+    const addedHouse = await w.api.addStaffAssignment({ userId: w.dsp.userId, siteId: w.willow.id });
+    assert.equal(addedHouse.siteId, w.willow.id);
+
+    // Re-seed an ended person row directly and verify assignStaff turns it back on.
+    w.s.db.assignments.push({
+      id: "legacy-ended-person-2",
+      agencyId: w.willow.agencyId,
+      userId: w.dsp.userId,
+      individualId: w.willowPerson.id,
+      siteId: w.willow.id,
+      startsOn: "2025-01-01",
+      endsOn: "2025-06-01",
+    });
+    await w.api.assignStaff(w.willowPerson.id, w.dsp.userId);
+    assert.ok(
+      w.s.db.assignments.some(
+        (a) => a.userId === w.dsp.userId && a.individualId === w.willowPerson.id && a.endsOn === null,
+      ),
+      "assignStaff turns a previously ended person assignment back on",
+    );
+  });
+
+  it("normalizeLocalAssignments collapses duplicates and clears future dates", () => {
+    const w = world();
+    w.s.db.assignments.push(
+      {
+        id: "dup-1",
+        agencyId: w.willow.agencyId,
+        userId: w.dsp.userId,
+        individualId: null,
+        siteId: w.willow.id,
+        startsOn: "2099-01-01",
+        endsOn: "2099-06-01",
+      },
+      {
+        id: "dup-2",
+        agencyId: w.willow.agencyId,
+        userId: w.dsp.userId,
+        individualId: null,
+        siteId: w.willow.id,
+        startsOn: "2026-01-01",
+        endsOn: null,
+      },
+    );
+    assert.equal(normalizeLocalAssignments(w.s.db, "2026-12-18"), true);
+    const kept = w.s.db.assignments.filter((a) => a.userId === w.dsp.userId && !a.individualId && a.siteId === w.willow.id);
+    assert.equal(kept.length, 1);
+    assert.equal(kept[0].id, "dup-1");
+    assert.equal(kept[0].startsOn, "2026-12-18");
+    assert.equal(kept[0].endsOn, null);
+    assert.ok(w.s.db.staffAssignmentHistory?.some((h) => h.id === "dup-2" && h.reason === "migrated_duplicate"));
+    assert.equal(normalizeLocalAssignments(w.s.db, "2026-12-18"), false);
+  });
+
+  it("repeat local assignStaff is a no-op with no extra Activity log or checklist run", async () => {
+    const w = world();
+    await w.asRole("administrator");
+    const auditsBefore = w.s.db.audit.filter((e) => e.action === "staff.assigned").length;
+    await w.api.assignStaff(w.willowPerson.id, w.dsp.userId);
+    const auditsAfterFirst = w.s.db.audit.filter((e) => e.action === "staff.assigned").length;
+    assert.equal(auditsAfterFirst, auditsBefore + 1);
+
+    let p2Runs = 0;
+    const internals = w.api as unknown as Record<string, unknown>;
+    const origP2 = internals.p2GenerateForNewAssignment as (...args: unknown[]) => Promise<void>;
+    internals.p2GenerateForNewAssignment = async (...args: unknown[]) => {
+      p2Runs += 1;
+      return origP2.apply(w.api, args);
+    };
+
+    await w.api.assignStaff(w.willowPerson.id, w.dsp.userId);
+    const auditsAfterRepeat = w.s.db.audit.filter((e) => e.action === "staff.assigned").length;
+    assert.equal(auditsAfterRepeat, auditsAfterFirst, "repeat assignStaff writes no staff.assigned audit");
+    assert.equal(p2Runs, 0, "repeat assignStaff does not rerun p2GenerateForNewAssignment");
+  });
+});
+
+describe("D68: the migration is the enforcement of record", () => {
   const body = (fn: string) => {
-    const start = migration.indexOf(`create or replace function public.${fn}(`);
+    const start = d68.indexOf(`create or replace function ${fn}(`);
     assert.ok(start >= 0, `${fn} defined`);
-    return migration.slice(start, migration.indexOf("$$;", migration.indexOf("as $$", start)));
+    return d68.slice(start, d68.indexOf("$$;", d68.indexOf("as $$", start)));
   };
 
-  it("every RPC checks the capability before it reads or writes", () => {
-    for (const fn of ["list_staff_assignments", "add_staff_assignment", "end_staff_assignment"]) {
-      assert.match(body(fn), /private\.can_manage_staff_assignments\(/, fn);
-      assert.match(migration, new RegExp(`grant execute on function public\\.${fn}\\([^)]*\\) to authenticated`));
-      assert.match(migration, new RegExp(`revoke all on function public\\.${fn}\\([^)]*\\) from public, anon`));
+  it("ended rows move to history and leave staff_assignments, so they grant nothing", () => {
+    assert.match(d68, /create table if not exists public\.staff_assignment_history/);
+    assert.match(d68, /'migrated_ended', a\.starts_on, a\.ends_on\s+from public\.staff_assignments a\s+where a\.ends_on is not null\s+and a\.ends_on < \(now\(\) at time zone 'America\/Chicago'\)::date/,
+      "ended rows are copied with their original dates");
+    assert.match(d68, /delete from public\.staff_assignments a\s+where a\.ends_on is not null\s+and a\.ends_on < \(now\(\) at time zone 'America\/Chicago'\)::date;/,
+      "…and removed from the current list");
+    assert.match(d68, /update public\.staff_assignments\s+set ends_on = null\s+where ends_on is not null;/, "current rows keep running, no last day");
+    assert.doesNotMatch(d68, /delete from public\.audit_events|update public\.audit_events/i, "Activity history is untouched");
+  });
+
+  it("history is not readable or writable by clients", () => {
+    assert.match(d68, /alter table public\.staff_assignment_history enable row level security;/);
+    assert.match(d68, /revoke all on public\.staff_assignment_history from public, anon, authenticated;/);
+    assert.doesNotMatch(d68, /create policy [a-z_]+ on public\.staff_assignment_history/);
+    assert.match(d68, /select private\.apply_viewer_guard\('public\.staff_assignment_history'\);/,
+      "fail-closed viewer guard like every RLS table");
+    const coverage = readFileSync(new URL("../../supabase/tests/scope_policy_coverage.sql", import.meta.url), "utf8");
+    assert.match(coverage, /\('staff_assignment_history', 'D68: [^']+'\)/, "written scope exemption, with its reason");
+  });
+
+  it("the dated signatures are dropped; add and remove take no date", () => {
+    assert.match(d68, /drop function if exists public\.add_staff_assignment\(uuid, uuid, uuid, date\);/);
+    assert.match(d68, /drop function if exists public\.end_staff_assignment\(uuid, date\);/);
+    const add = body("public.add_staff_assignment");
+    assert.match(add, /p_user_id uuid,\s+p_site_id uuid default null,\s+p_individual_id uuid default null\s+\)/);
+    assert.doesNotMatch(add, /p_starts_on|p_ends_on|starting|end date/);
+    const remove = body("public.remove_staff_assignment");
+    assert.match(remove, /\(p_assignment_id uuid\)/);
+    assert.match(remove, /delete from public\.staff_assignments where id = v_row\.id/);
+    assert.doesNotMatch(body("private.staff_assignment_json"), /starts_on|ends_on/, "the row JSON has no dates");
+  });
+
+  it("every RPC keeps the same permission gate; the gate and access rules are not redefined", () => {
+    for (const fn of ["list_staff_assignments", "list_staff_assignment_options", "add_staff_assignment", "remove_staff_assignment"]) {
+      assert.match(body(`public.${fn}`), /private\.can_manage_staff_assignments\(/, fn);
+      assert.match(d68, new RegExp(`grant execute on function public\\.${fn}\\([^)]*\\) to authenticated`), fn);
+      assert.match(d68, new RegExp(`revoke all on function public\\.${fn}\\([^)]*\\) from public, anon`), fn);
     }
+    assert.doesNotMatch(d68,
+      /create or replace function private\.(has_permission|can_manage_staff_assignments|can_read_site|dsp_works_at_site|can_read_individual|site_group_member|sync_site_group_member)\b/,
+      "grant gating and access rules unchanged");
+    assert.doesNotMatch(body("public.add_staff_assignment"), /update public\.memberships/i, "the home is never touched");
+  });
+
+  it("add and remove write the Activity log naming the actor, never an Individual's name", () => {
+    const add = body("public.add_staff_assignment");
+    const remove = body("public.remove_staff_assignment");
+    for (const b of [add, remove]) {
+      assert.match(b, /select nullif\(btrim\(full_name\), ''\) into v_actor from public\.profiles where id = auth\.uid\(\)/);
+      assert.doesNotMatch(b, /v_individual\.full_name|i\.full_name/);
+    }
+    assert.match(add, /'staff_assignment\.added'/);
+    assert.match(add, /format\('%s added house "%s" to %s''s assignments\.'/);
+    assert.match(remove, /'staff_assignment\.removed'/);
+    assert.match(remove, /format\('%s removed %s "%s" from %s''s assignments\.'/);
+  });
+
+  it("guards keep the table on/off; removal is archived; D67 sync still fires on delete", () => {
+    assert.match(body("private.staff_assignment_on_off_guard"), /raise exception 'Assignments have no last day/);
+    assert.match(d68, /create trigger staff_assignments_on_off_guard\s+before insert on public\.staff_assignments/);
+    assert.match(d68, /create trigger staff_assignments_archive\s+after delete on public\.staff_assignments/);
+    assert.match(d68, /create trigger staff_assignments_end_is_removal\s+after update of ends_on on public\.staff_assignments/);
+    assert.match(d68, /create unique index if not exists staff_assignments_one_house_per_user/);
+    assert.match(d68, /create unique index if not exists staff_assignments_one_person_per_user/);
+    assert.doesNotMatch(d68, /drop trigger if exists staff_assignments_site_group_sync/, "the D67 sync trigger is left as is");
+  });
+
+  it("still in force from T454: the capability reads role + per-person grants; no direct client update/delete", () => {
     assert.match(migration, /has_permission\(p_agency_id, 'members\.manage_assignments'\)/);
     assert.match(migration, /g\.permission_key = 'members\.manage_assignments'/, "per-person grants count");
-  });
-
-  it("add and end write the Activity log; nothing deletes; adding never touches memberships", () => {
-    assert.match(body("add_staff_assignment"), /insert into public\.audit_events[\s\S]*'staff_assignment\.added'/);
-    assert.match(body("end_staff_assignment"), /insert into public\.audit_events[\s\S]*'staff_assignment\.ended'/);
-    assert.doesNotMatch(migration, /delete from public\.staff_assignments/i);
-    assert.doesNotMatch(body("add_staff_assignment"), /update public\.memberships|update public\.staff_assignments/i);
-    assert.doesNotMatch(body("add_staff_assignment") + body("end_staff_assignment"), /v_individual\.full_name|i\.full_name/,
-      "an Individual's name never reaches the log");
-  });
-
-  it("clients cannot update or delete assignment rows directly", () => {
     assert.match(migration, /create policy staff_assignments_no_client_update on public\.staff_assignments\s+as restrictive for update to authenticated\s+using \(false\)/);
     assert.match(migration, /create policy staff_assignments_no_client_delete on public\.staff_assignments\s+as restrictive for delete to authenticated\s+using \(false\)/);
-  });
-
-  it("the per-person grant path carries the key, and private.has_permission is untouched", () => {
-    assert.match(body("set_pipeline_permission_grant"), /'members\.manage_assignments'\]\)/);
-    assert.match(body("list_pipeline_permission_grants"), /'members\.manage_assignments'\]\)/);
-    assert.doesNotMatch(migration, /create or replace function private\.has_permission/);
-    assert.doesNotMatch(migration, /create or replace function private\.(can_read_site|dsp_works_at_site|can_read_individual)\b/,
-      "no access rule changes");
   });
 });
 
@@ -466,10 +687,9 @@ describe("T478: a GRANTED house manager can assign beyond their own house", () =
       "Cedar (outside the house manager's scope) is offered; the staffer's home (Willow) is not");
     assert.ok(options.people.some((p) => p.id === w.cedarPerson.id && p.siteName === "Cedar House"),
       "people at other houses are offered, with their house");
-    // Exactly the agency's people minus those with a current person assignment.
-    const today = centralTodayIso();
+    // Exactly the agency's people minus those they already hold.
     const held = new Set(w.s.db.assignments
-      .filter((a) => a.userId === w.willowDsp.userId && a.individualId && (!a.endsOn || a.endsOn >= today))
+      .filter((a) => a.userId === w.willowDsp.userId && a.individualId)
       .map((a) => a.individualId));
     assert.deepEqual(
       options.people.map((p) => p.id).sort(),
@@ -489,7 +709,7 @@ describe("T478: a GRANTED house manager can assign beyond their own house", () =
     // Persists: the list (a fresh read) carries it, and the picker no longer offers it.
     await w.as(w.hm.userId);
     const list = await w.api.listStaffAssignments(w.willowDsp.userId);
-    assert.ok(list.some((r) => r.id === row.id && r.siteId === w.cedar.id && r.endsOn === null));
+    assert.ok(list.some((r) => r.id === row.id && r.siteId === w.cedar.id));
     const after = await w.api.listStaffAssignmentOptions(w.willowDsp.userId);
     assert.deepEqual(after.houses, [], "a house with a current assignment is not offered again");
     // …and a person at a house outside their scope.
@@ -529,28 +749,6 @@ describe("T478: a GRANTED house manager can assign beyond their own house", () =
     await assert.rejects(w.api.addStaffAssignment({ userId: w.willowDsp.userId, individualId: "other-agency-person" }), /Person not found/);
     await assert.rejects(w.api.listStaffAssignmentOptions(other.userId), /Staff member not found/);
     await assert.rejects(w.api.addStaffAssignment({ userId: other.userId, siteId: w.cedar.id }), /Staff member not found/);
-  });
-});
-
-describe("T477: the add / end Activity entries name the actor", () => {
-  it("the detail names who added and who ended, like the permission-change entries", async () => {
-    const w = world();
-    const hm = w.s.db.memberships.find((m) => m.roleKey === "house_manager")!;
-    const admin = await w.asRole("administrator");
-    await w.api.setPipelinePermissionGrant(hm.userId, KEY, true);
-    const grant = w.s.db.audit.find((e) => e.action === "access.permission_granted")!;
-    assert.ok(grant.detail.startsWith(`${admin.fullName} granted`), "the reference: permission entries lead with the actor");
-
-    const hmSession = await w.as(hm.userId);
-    const row = await w.api.addStaffAssignment({ userId: w.dsp.userId, siteId: w.willow.id });
-    const added = w.s.db.audit.find((e) => e.action === "staff_assignment.added")!;
-    assert.equal(added.actorId, hmSession.userId);
-    assert.ok(added.detail.startsWith(`${hmSession.fullName} added an assignment for `), added.detail);
-
-    await w.asRole("administrator");
-    await w.api.endStaffAssignment(row.id);
-    const ended = w.s.db.audit.find((e) => e.action === "staff_assignment.ended")!;
-    assert.ok(ended.detail.startsWith(`${admin.fullName} ended an assignment for `), ended.detail);
   });
 });
 
@@ -599,53 +797,5 @@ describe("T478: hosted half — the options RPC", () => {
 
   it("an empty or partial reply maps to empty lists", () => {
     assert.deepEqual(mapStaffAssignmentOptions({}), { houses: [], people: [] });
-  });
-});
-
-describe("T478 / T477: the migration is the enforcement of record", () => {
-  const body = (fn: string) => {
-    const start = t478.indexOf(`create or replace function public.${fn}(`);
-    assert.ok(start >= 0, `${fn} defined`);
-    return t478.slice(start, t478.indexOf("$$;", t478.indexOf("as $$", start)));
-  };
-
-  it("the options RPC uses the same agency + permission gate as the writes, and only reads", () => {
-    const options = body("list_staff_assignment_options");
-    assert.match(options, /private\.staff_assignment_agency\(p_user_id\)/);
-    assert.match(options, /private\.can_manage_staff_assignments\(v_agency_id\)/);
-    assert.match(options, /s\.agency_id = v_agency_id/, "houses: this agency only");
-    assert.match(options, /i\.agency_id = v_agency_id/, "people: this agency only");
-    assert.match(options, /s\.id is distinct from v_home/, "never the staffer's home house");
-    assert.doesNotMatch(options, /\b(insert|update|delete)\b/i, "read-only");
-    assert.match(options, /\bstable\b/);
-    assert.match(t478, /revoke all on function public\.list_staff_assignment_options\(uuid\) from public, anon/);
-    assert.match(t478, /grant execute on function public\.list_staff_assignment_options\(uuid\) to authenticated/);
-  });
-
-  it("the writes keep every check — write authority is not widened", () => {
-    for (const fn of ["add_staff_assignment", "end_staff_assignment"]) {
-      assert.match(body(fn), /private\.can_manage_staff_assignments\(/, fn);
-      assert.match(t478, new RegExp(`revoke all on function public\\.${fn}\\([^)]*\\) from public, anon`));
-    }
-    const add = body("add_staff_assignment");
-    assert.match(add, /private\.staff_assignment_agency\(p_user_id\)/);
-    assert.match(add, /from public\.sites where id = p_site_id and agency_id = v_agency_id/, "house must be in the agency");
-    assert.match(add, /where id = p_individual_id and agency_id = v_agency_id/, "person must be in the agency");
-    assert.doesNotMatch(add, /update public\.memberships|update public\.staff_assignments/i);
-    assert.doesNotMatch(t478, /delete from public\.staff_assignments/i);
-    assert.doesNotMatch(t478, /create or replace function private\.(has_permission|can_read_site|dsp_works_at_site|can_read_individual|can_manage_staff_assignments)\b/,
-      "no access rule or gate changes");
-  });
-
-  it("add / end details lead with the actor's name, and never an Individual's name", () => {
-    const add = body("add_staff_assignment");
-    const end = body("end_staff_assignment");
-    for (const b of [add, end]) {
-      assert.match(b, /select nullif\(btrim\(full_name\), ''\) into v_actor from public\.profiles where id = auth\.uid\(\)/);
-      assert.doesNotMatch(b, /v_individual\.full_name|i\.full_name/);
-    }
-    assert.match(add, /format\('%s added an assignment for %s: house/);
-    assert.match(add, /format\('%s added an assignment for %s: one person at house/);
-    assert.match(end, /format\('%s ended an assignment for %s:/);
   });
 });

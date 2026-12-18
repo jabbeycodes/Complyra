@@ -248,7 +248,7 @@ export const PIPELINE_GRANT_LABELS: Record<PipelineGrantableKey, { title: string
   },
   "members.manage_assignments": {
     title: "Manage extra houses and people",
-    help: "Add a house or a person to any staff member’s assignments, or end one. Every change is logged.",
+    help: "Add a house or a person to any staff member’s assignments, or remove one. Every change is logged.",
   },
   "payroll.create_period": {
     title: "Create pay periods",

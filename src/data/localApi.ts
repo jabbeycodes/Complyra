@@ -263,7 +263,6 @@ import {
 import { assertSiteHasCapacity, countIndividualsAtSite } from "./siteCapacity";
 import {
   checkAddStaffAssignment,
-  checkEndStaffAssignment,
   type AddStaffAssignmentInput,
   type StaffAssignmentOptions,
   type StaffAssignmentView,
@@ -2388,8 +2387,9 @@ export interface ComplyraApi {
     granted: boolean,
   ): Promise<void>;
   /**
-   * T454 — one staff member's house / person assignments, newest first
-   * (members.manage_assignments, role default or per-person grant).
+   * T454 / D68 — one staff member's CURRENT house / person assignments,
+   * newest first (members.manage_assignments, role default or per-person
+   * grant). Assignments are on/off: no dates.
    */
   listStaffAssignments(userId: string): Promise<import("./staffAssignments").StaffAssignmentView[]>;
   /**
@@ -2399,17 +2399,19 @@ export interface ComplyraApi {
    */
   listStaffAssignmentOptions(userId: string): Promise<import("./staffAssignments").StaffAssignmentOptions>;
   /**
-   * T454 — add one house OR person assignment alongside the existing ones.
-   * Never touches the membership home or other rows. Logged.
+   * T454 / D68 — turn one house OR person assignment on, alongside the
+   * existing ones. No start date. Never touches the membership home or other
+   * rows. Logged (names the actor).
    */
   addStaffAssignment(
     input: import("./staffAssignments").AddStaffAssignmentInput,
   ): Promise<import("./staffAssignments").StaffAssignmentView>;
-  /** T454 — end-date one assignment (its last day; default today). Never deletes. Logged. */
-  endStaffAssignment(
-    assignmentId: string,
-    endsOn?: string | null,
-  ): Promise<import("./staffAssignments").StaffAssignmentView>;
+  /**
+   * D68 — turn one assignment off, now. It leaves the current list (kept in
+   * assignment history) and grants nothing from that moment. Logged (names
+   * the actor). Returns the assignment as it was.
+   */
+  removeStaffAssignment(assignmentId: string): Promise<import("./staffAssignments").StaffAssignmentView>;
 }
 
 /**
@@ -2696,6 +2698,74 @@ async function readFile(path: string): Promise<Blob | null> {
   });
 }
 
+/**
+ * D68: mirror migration 20261218140000 for persisted local stores.
+ * Ended rows (endsOn < today) and duplicate current rows move to
+ * staffAssignmentHistory and leave db.assignments; remaining current rows
+ * have endsOn cleared and any future startsOn clamped to today.
+ */
+export function normalizeLocalAssignments(
+  db: LocalDatabase,
+  today = centralTodayIso(),
+): boolean {
+  const rows = db.assignments ?? [];
+  const history = (db.staffAssignmentHistory ??= []);
+  const seenHistory = new Set(history.map((h) => h.id));
+  const seenCurrent = new Set<string>();
+  const kept: StaffAssignment[] = [];
+  let changed = false;
+
+  const archive = (
+    row: StaffAssignment,
+    reason: "migrated_ended" | "migrated_duplicate",
+  ) => {
+    if (seenHistory.has(row.id)) return;
+    seenHistory.add(row.id);
+    history.push({
+      id: row.id,
+      agencyId: row.agencyId,
+      userId: row.userId,
+      individualId: row.individualId,
+      siteId: row.siteId,
+      removedAt: new Date().toISOString(),
+      removedBy: null,
+      reason,
+    });
+  };
+
+  for (const row of rows) {
+    if (row.endsOn && row.endsOn < today) {
+      archive(row, "migrated_ended");
+      changed = true;
+      continue;
+    }
+    const target = row.individualId
+      ? `person:${row.individualId}`
+      : `house:${row.siteId ?? ""}`;
+    const key = `${row.agencyId}:${row.userId}:${target}`;
+    if (seenCurrent.has(key)) {
+      archive(row, "migrated_duplicate");
+      changed = true;
+      continue;
+    }
+    seenCurrent.add(key);
+    if (row.endsOn !== null) {
+      row.endsOn = null;
+      changed = true;
+    }
+    if (!row.startsOn || row.startsOn > today) {
+      row.startsOn = today;
+      changed = true;
+    }
+    kept.push(row);
+  }
+
+  if (changed) {
+    db.assignments = kept;
+  }
+  return changed;
+}
+
 async function hydrate() {
   if (hydrated) return;
   hydrated = true;
@@ -2768,6 +2838,8 @@ async function hydrate() {
       browserStore.db.behaviorPlans = browserStore.db.behaviorPlans ?? [];
       browserStore.db.behaviorEntries = browserStore.db.behaviorEntries ?? [];
       browserStore.db.healthTrackEntries = browserStore.db.healthTrackEntries ?? [];
+      browserStore.db.staffAssignmentHistory = browserStore.db.staffAssignmentHistory ?? [];
+      const assignmentsNormalized = normalizeLocalAssignments(browserStore.db);
       seedDemoLogoPath(browserStore);
       for (const item of browserStore.db.obligations) {
         item.delegatingRnUserId = item.delegatingRnUserId ?? null;
@@ -2780,6 +2852,9 @@ async function hydrate() {
       }
       for (const row of browserStore.db.clinicalRenewals) {
         row.fileId = row.fileId ?? null;
+      }
+      if (assignmentsNormalized) {
+        void persistMeta(browserStore);
       }
     }
   } catch {
@@ -5721,14 +5796,33 @@ export class LocalApi implements ComplyraApi {
     this.store.db.memberships = this.store.db.memberships.filter(
       (m) => m.userId !== session.userId,
     );
+    const removedAt = new Date().toISOString();
+    const history = (this.store.db.staffAssignmentHistory ??= []);
+    const seenHistory = new Set(history.map((h) => h.id));
+    const keptAssignments: StaffAssignment[] = [];
     for (const assignment of this.store.db.assignments) {
-      if (assignment.userId === session.userId && (!assignment.endsOn || assignment.endsOn > today)) {
-        assignment.endsOn = today;
+      if (assignment.userId === session.userId) {
+        if (!seenHistory.has(assignment.id)) {
+          seenHistory.add(assignment.id);
+          history.push({
+            id: assignment.id,
+            agencyId: assignment.agencyId,
+            userId: assignment.userId,
+            individualId: assignment.individualId,
+            siteId: assignment.siteId,
+            removedAt,
+            removedBy: session.userId,
+            reason: "account_deleted",
+          });
+        }
+      } else {
+        keptAssignments.push(assignment);
       }
     }
+    this.store.db.assignments = keptAssignments;
     profile.email = `deleted-${profile.id}@deleted.invalid`;
     profile.username = "";
-    profile.deletedAt = new Date().toISOString();
+    profile.deletedAt = removedAt;
     await this.signOut();
   }
 
@@ -6851,13 +6945,23 @@ export class LocalApi implements ComplyraApi {
     const individual = this.store.db.individuals.find((p) => p.id === individualId);
     if (!individual) throw new Error("Individual not found.");
     accessibleIndividual(this.store, session, individual.id);
+    const today = centralTodayIso();
+    normalizeLocalAssignments(this.store.db, today);
+    // D68: one row per staffer + person (on/off) — assigning again is a no-op.
+    if (
+      this.store.db.assignments.some(
+        (a) => a.agencyId === session.agencyId && a.userId === userId && a.individualId === individualId,
+      )
+    ) {
+      return;
+    }
     this.store.db.assignments.push({
       id: crypto.randomUUID(),
       agencyId: session.agencyId,
       userId,
       individualId,
       siteId: individual.siteId,
-      startsOn: centralTodayIso(),
+      startsOn: today,
       endsOn: null,
     });
     for (const packet of this.store.db.packets.filter(
@@ -20575,8 +20679,9 @@ export class LocalApi implements ComplyraApi {
   }
 
   /* ---------------------------------------------------------------- */
-  /* T454 — staff assignment management. Mirrors list_staff_assignments */
-  /* / add_staff_assignment / end_staff_assignment (20261217100000).    */
+  /* T454 / D68 — staff assignment management, on/off. Mirrors          */
+  /* list_staff_assignments / add_staff_assignment /                     */
+  /* remove_staff_assignment (20261218140000_d68_assignment_on_off).     */
   /* ---------------------------------------------------------------- */
 
   /** The agency of a current member the caller shares, after the capability check. */
@@ -20593,6 +20698,7 @@ export class LocalApi implements ComplyraApi {
     if (!hasPermission(session, "members.manage_assignments")) {
       throw new Error("You don't have permission to manage assignments.");
     }
+    normalizeLocalAssignments(this.store.db, today);
     return { session, member, today };
   }
 
@@ -20616,8 +20722,6 @@ export class LocalApi implements ComplyraApi {
       siteName: site?.name ?? null,
       individualId: row.individualId,
       individualName: readable ? person!.fullName : null,
-      startsOn: row.startsOn,
-      endsOn: row.endsOn,
       createdAt: "",
     };
   }
@@ -20627,18 +20731,15 @@ export class LocalApi implements ComplyraApi {
     return this.store.db.assignments
       .map((row, index) => ({ row, index }))
       .filter(({ row }) => row.agencyId === session.agencyId && row.userId === userId)
-      .sort((a, b) => b.row.startsOn.localeCompare(a.row.startsOn) || b.index - a.index)
+      .sort((a, b) => b.index - a.index)
       .map(({ row }) => this.assignmentView(session, row));
   }
 
-  /** Mirrors list_staff_assignment_options (20261217130000). */
+  /** Mirrors list_staff_assignment_options (20261218140000). */
   async listStaffAssignmentOptions(userId: string): Promise<StaffAssignmentOptions> {
-    const { session, member, today } = this.assignmentScope(userId);
+    const { session, member } = this.assignmentScope(userId);
     const current = this.store.db.assignments.filter(
-      (a) =>
-        a.agencyId === session.agencyId &&
-        a.userId === userId &&
-        (!a.endsOn || a.endsOn >= today),
+      (a) => a.agencyId === session.agencyId && a.userId === userId,
     );
     const sites = this.store.db.sites.filter((s) => s.agencyId === session.agencyId);
     const byName = <T extends { name: string; id: string }>(a: T, b: T) =>
@@ -20662,12 +20763,9 @@ export class LocalApi implements ComplyraApi {
 
   async addStaffAssignment(input: AddStaffAssignmentInput): Promise<StaffAssignmentView> {
     const { session, member, today } = this.assignmentScope(input.userId);
-    const startsOn = checkAddStaffAssignment(input, today);
+    checkAddStaffAssignment(input);
     const mine = this.store.db.assignments.filter(
-      (a) =>
-        a.agencyId === session.agencyId &&
-        a.userId === input.userId &&
-        (!a.endsOn || a.endsOn >= today),
+      (a) => a.agencyId === session.agencyId && a.userId === input.userId,
     );
     let siteId: string;
     let individualId: string | null = null;
@@ -20676,7 +20774,7 @@ export class LocalApi implements ComplyraApi {
       if (!site) throw new Error("House not found.");
       if (member.siteId === site.id) throw new Error("This house is already their home house.");
       if (mine.some((a) => !a.individualId && a.siteId === site.id)) {
-        throw new Error("They already have a current assignment to this house.");
+        throw new Error("They already have this house.");
       }
       siteId = site.id;
     } else {
@@ -20685,7 +20783,7 @@ export class LocalApi implements ComplyraApi {
       );
       if (!person) throw new Error("Person not found.");
       if (mine.some((a) => a.individualId === person.id)) {
-        throw new Error("They already have a current assignment to this person.");
+        throw new Error("They already have this person.");
       }
       siteId = person.siteId;
       individualId = person.id;
@@ -20696,7 +20794,8 @@ export class LocalApi implements ComplyraApi {
       userId: input.userId,
       individualId,
       siteId,
-      startsOn,
+      // Internal only (the access mirrors read it): on from today.
+      startsOn: today,
       endsOn: null,
     };
     this.store.db.assignments.push(row);
@@ -20707,8 +20806,8 @@ export class LocalApi implements ComplyraApi {
       session,
       "staff_assignment.added",
       individualId
-        ? `${session.fullName} added an assignment for ${staffName}: one person at house "${siteName}", starting ${startsOn}, no end date.`
-        : `${session.fullName} added an assignment for ${staffName}: house "${siteName}", starting ${startsOn}, no end date.`,
+        ? `${session.fullName} added one person at house "${siteName}" to ${staffName}'s assignments.`
+        : `${session.fullName} added house "${siteName}" to ${staffName}'s assignments.`,
       "profile",
       input.userId,
       {
@@ -20717,33 +20816,43 @@ export class LocalApi implements ComplyraApi {
         kind: individualId ? "person" : "house",
         site_id: row.siteId,
         individual_id: row.individualId,
-        starts_on: row.startsOn,
-        ends_on: row.endsOn,
       },
     );
     await persistMeta(this.store);
     return this.assignmentView(session, row);
   }
 
-  async endStaffAssignment(assignmentId: string, endsOn?: string | null): Promise<StaffAssignmentView> {
+  async removeStaffAssignment(assignmentId: string): Promise<StaffAssignmentView> {
     const session = assertSession(this.store);
-    const row = this.store.db.assignments.find(
+    const index = this.store.db.assignments.findIndex(
       (a) => a.id === assignmentId && a.agencyId === session.agencyId,
     );
-    if (!row) throw new Error("Assignment not found.");
+    if (index < 0) throw new Error("Assignment not found.");
     if (!hasPermission(session, "members.manage_assignments")) {
       throw new Error("You don't have permission to manage assignments.");
     }
-    const last = checkEndStaffAssignment(row, endsOn, centralTodayIso());
-    row.endsOn = last;
+    const row = this.store.db.assignments[index];
     const view = this.assignmentView(session, row);
+    // Off now: the row leaves the current list, so the access mirrors, the
+    // delegation checks and the house-group sync stop counting it at once.
+    this.store.db.assignments.splice(index, 1);
+    (this.store.db.staffAssignmentHistory ??= []).push({
+      id: row.id,
+      agencyId: row.agencyId,
+      userId: row.userId,
+      individualId: row.individualId,
+      siteId: row.siteId,
+      removedAt: new Date().toISOString(),
+      removedBy: session.userId,
+      reason: "removed",
+    });
     log(
       this.store,
       session,
-      "staff_assignment.ended",
-      `${session.fullName} ended an assignment for ${ownerName(this.store, row.userId)}: ${
-        row.individualId ? "one person at house" : "house"
-      } "${view.siteName ?? "a house"}", last day ${last}.`,
+      "staff_assignment.removed",
+      `${session.fullName} removed ${row.individualId ? "one person at house" : "house"} "${
+        view.siteName ?? "a house"
+      }" from ${ownerName(this.store, row.userId)}'s assignments.`,
       "profile",
       row.userId,
       {
@@ -20752,8 +20861,6 @@ export class LocalApi implements ComplyraApi {
         kind: view.kind,
         site_id: row.siteId,
         individual_id: row.individualId,
-        starts_on: row.startsOn,
-        ends_on: row.endsOn,
       },
     );
     await persistMeta(this.store);

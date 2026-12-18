@@ -114,6 +114,23 @@ export interface StaffAssignment {
   endsOn: string | null;
 }
 
+/**
+ * D68 — an assignment that was turned off (removed). Assignments are on/off:
+ * the current list (StaffAssignment rows) holds only assignments that are on;
+ * a removed one moves here. Mirrors public.staff_assignment_history. Who and
+ * when is also in the Activity log.
+ */
+export interface StaffAssignmentHistoryRecord {
+  id: string;
+  agencyId: string;
+  userId: string;
+  individualId: string | null;
+  siteId: string | null;
+  removedAt: string;
+  removedBy: string | null;
+  reason: "removed" | "ended" | "account_deleted" | "migrated_ended" | "migrated_duplicate";
+}
+
 export interface DocumentRecord {
   id: string;
   agencyId: string;

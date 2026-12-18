@@ -236,13 +236,13 @@ select throws_ok($$insert into message_threads(agency_id,subject,created_by,kind
   values ('a6700000-0000-0000-0000-000000000001','Fake group','d6700000-0000-0000-0000-000000000001','site_group','c6700000-0000-0000-0000-000000000002')$$,
   '42501', null, 'A client cannot create a site group');
 
--- ── Assignments: start joins, end leaves (actor = the person who changed it) ──
+-- ── Assignments (D68: on/off): adding joins, removing leaves (actor = the person who changed it) ──
 reset role;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d6700000-0000-0000-0000-000000000007"}',true);
 insert into staff_assignments(id,agency_id,user_id,individual_id,site_id,starts_on) values
  ('f6700000-0000-0000-0000-000000000001','a6700000-0000-0000-0000-000000000001','d6700000-0000-0000-0000-000000000004',null,'c6700000-0000-0000-0000-000000000001',(now() at time zone 'America/Chicago')::date);
 select ok(exists (select 1 from message_participants where thread_id=(select v from t67 where k='maple')
-  and user_id='d6700000-0000-0000-0000-000000000004'), 'An extra-house assignment starting today joins the group');
+  and user_id='d6700000-0000-0000-0000-000000000004'), 'An extra-house assignment joins the group the moment it is added');
 select is((select actor_id::text from audit_events where action='message_group.member_joined'
   and target_id=(select v from t67 where k='maple') and metadata->>'user_id'='d6700000-0000-0000-0000-000000000004'),
   'd6700000-0000-0000-0000-000000000007', 'The join is Activity-logged and attributed to the administrator who added the assignment');
@@ -256,34 +256,36 @@ select is((select count(*)::int from messages where thread_id=(select v from t67
 reset role;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d6700000-0000-0000-0000-000000000007"}',true);
 
--- Ending on today keeps them through today.
-update staff_assignments set ends_on=(now() at time zone 'America/Chicago')::date where id='f6700000-0000-0000-0000-000000000001';
-select ok(exists (select 1 from message_participants where thread_id=(select v from t67 where k='maple')
-  and user_id='d6700000-0000-0000-0000-000000000004'), 'An assignment ending today keeps the member through today');
--- Ending yesterday ("stop right away") leaves at once.
-update staff_assignments set ends_on=(now() at time zone 'America/Chicago')::date - 1 where id='f6700000-0000-0000-0000-000000000001';
+-- D68: there is no last day — removing the assignment leaves at once.
+delete from staff_assignments where id='f6700000-0000-0000-0000-000000000001';
+select ok(exists (select 1 from staff_assignment_history where id='f6700000-0000-0000-0000-000000000001'
+  and removed_by='d6700000-0000-0000-0000-000000000007'), 'The removed assignment is kept in assignment history');
 select ok(not exists (select 1 from message_participants where thread_id=(select v from t67 where k='maple')
-  and user_id='d6700000-0000-0000-0000-000000000004'), 'An ended assignment leaves the group');
+  and user_id='d6700000-0000-0000-0000-000000000004'), 'A removed assignment leaves the group');
 select is((select actor_id::text from audit_events where action='message_group.member_left'
   and target_id=(select v from t67 where k='maple') and metadata->>'user_id'='d6700000-0000-0000-0000-000000000004'),
-  'd6700000-0000-0000-0000-000000000007', 'The leave is Activity-logged and attributed to the person who ended the assignment');
+  'd6700000-0000-0000-0000-000000000007', 'The leave is Activity-logged and attributed to the person who removed the assignment');
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d6700000-0000-0000-0000-000000000004"}',true);
 select is((select count(*)::int from messages where thread_id=(select v from t67 where k='maple')), 0,
   'After leaving, the DSP reads nothing from the group');
 reset role;
 
--- Future-dated and person-level assignments do not join.
+-- D68: no future start — a dated insert is on from today and joins; a
+-- person-level assignment never joins the house group.
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 insert into staff_assignments(agency_id,user_id,individual_id,site_id,starts_on) values
  ('a6700000-0000-0000-0000-000000000001','d6700000-0000-0000-0000-000000000004',null,'c6700000-0000-0000-0000-000000000001',(now() at time zone 'America/Chicago')::date + 3),
  ('a6700000-0000-0000-0000-000000000001','d6700000-0000-0000-0000-000000000001','e6700000-0000-0000-0000-000000000001','c6700000-0000-0000-0000-000000000002',(now() at time zone 'America/Chicago')::date);
-select ok(not exists (select 1 from message_participants where thread_id=(select v from t67 where k='maple')
-  and user_id='d6700000-0000-0000-0000-000000000004'), 'An assignment that starts in the future does not join yet');
+select ok(exists (select 1 from message_participants where thread_id=(select v from t67 where k='maple')
+  and user_id='d6700000-0000-0000-0000-000000000004'), 'D68: a start date in the future is not kept — the assignment is on now and joins');
 select ok(not exists (select 1 from message_participants where thread_id=(select v from t67 where k='oak')
   and user_id='d6700000-0000-0000-0000-000000000001'), 'A one-person assignment does not join the house group (house-level assignments only)');
+delete from staff_assignments where agency_id='a6700000-0000-0000-0000-000000000001'
+  and user_id='d6700000-0000-0000-0000-000000000004' and site_id='c6700000-0000-0000-0000-000000000001' and individual_id is null;
 
 -- ── Live gate: access ends with the assignment even before the list is synced ──
+-- (D68: ending = setting a last day on any remaining path removes the row.)
 insert into staff_assignments(id,agency_id,user_id,individual_id,site_id,starts_on) values
  ('f6700000-0000-0000-0000-000000000002','a6700000-0000-0000-0000-000000000001','d6700000-0000-0000-0000-000000000004',null,'c6700000-0000-0000-0000-000000000001',(now() at time zone 'America/Chicago')::date - 10);
 alter table staff_assignments disable trigger staff_assignments_site_group_sync;

@@ -22,6 +22,7 @@ import type {
   RequirementRecord,
   SiteRecord,
   StaffAssignment,
+  StaffAssignmentHistoryRecord,
   StaffCertificate,
   MedDoseException,
 } from "./types";
@@ -131,6 +132,8 @@ export interface LocalDatabase {
   }[];
   individuals: IndividualRecord[];
   assignments: StaffAssignment[];
+  /** D68: removed (turned-off) assignments; created on first removal. */
+  staffAssignmentHistory?: StaffAssignmentHistoryRecord[];
   documents: DocumentRecord[];
   versions: DocumentVersion[];
   requirements: RequirementRecord[];
