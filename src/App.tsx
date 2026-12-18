@@ -204,7 +204,6 @@ import { useData } from "./data/DataProvider";
 import FamilyView from "./features/family/FamilyView";
 import { furthestReminderDay } from "./data/rules";
 import { useOperatingRules } from "./features/employeeHub/useOvertimeLines";
-import { placementsAtSites } from "./data/siteCapacity";
 import { individualsAtSite, packetsVisibleTo, personalQueue, requirementsVisibleTo, sitesVisibleTo, staffVisibleTo } from "./data/dashboard";
 import { canCreateIndividual } from "./data/permissions";
 import StaffAssignmentsControl from "./features/roles/StaffAssignmentsControl";
@@ -772,7 +771,7 @@ function WorkspaceApp() {
     const visibleSites = sitesVisibleTo(session, workspace.sites, workspace.staff, workspace.assignmentSiteIds);
     if (pendingRoute.page === "Individual chart") {
       const match = workspace.individuals.find(
-        (p) => p.id === pendingRoute.individualId && visibleSites.some((row) => row.name === p.site),
+        (p) => p.id === pendingRoute.individualId,
       );
       if (match && pageVisible(session, "Individual chart")) {
         setPerson(match.name);
@@ -929,10 +928,11 @@ function WorkspaceApp() {
             kind: "unknown",
             reason: consentRegisterState.kind === "error" ? "error" : "loading",
           };
-  // T179: Individuals in scope are the PLACEMENTS at the visible sites
-  // (siteId first, name only for rows without one) — the same rule every
-  // site count reads, so a site card and the People list cannot disagree.
-  const individuals = placementsAtSites(workspace.individuals, sites);
+  // D68 retest: workspace.individuals is already scoped by canReadIndividual /
+  // RLS and includes person-only assignees whose house is not in `sites`.
+  // Site cards and the Sites summary still narrow to placementsAtSites /
+  // individualsAtSite themselves.
+  const individuals = workspace.individuals;
   // Wave 6 item 4: the Staff directory follows the same site scoping as
   // every other staff list (staffVisibleTo) — a house manager sees the
   // staff of her homes, not the whole agency.
@@ -991,12 +991,17 @@ function WorkspaceApp() {
   // mode and every other role do not render it (or its Settings section).
   const canResetWorkspace = canResetSampleWorkspace(session, usingHostedBackend);
   const visibleSiteNames = new Set(sites.map((row) => row.name));
+  const visiblePersonNames = new Set(individuals.map((row) => row.name));
   // DSP-ASSIGNED-SCOPE: a DSP's Requirements surface (list, category
   // pages, search, counts) holds only requirements they own — see
   // requirementsVisibleTo. Other roles keep the site-scoped list.
+  // D68 retest: an Individual's requirement follows the Individual even
+  // when their house is not in visibleSiteNames (person-only assignment).
   const visibleRequirements = requirementsVisibleTo(
     session,
-    data.requirements.filter((r) => visibleSiteNames.has(r.site)),
+    data.requirements.filter(
+      (r) => visibleSiteNames.has(r.site) || visiblePersonNames.has(r.person),
+    ),
   );
   // DSP-ASSIGNED-SCOPE: the Acknowledgments page and its nav badge
   // show a DSP only sheets carrying their own signature row.

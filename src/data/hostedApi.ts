@@ -3875,7 +3875,7 @@ export class HostedApi implements ComplyraApi {
           person: row.individualId
             ? (individualById[row.individualId]?.fullName ?? "Unknown")
             : "Site-wide",
-          site: siteById[row.siteId]?.name ?? "Unknown site",
+          site: siteById[row.siteId]?.name ?? individualSiteLabels.get(row.siteId) ?? "Unknown site",
           category: row.category,
           owner: owner?.fullName ?? "Unassigned",
           role: roleLabel(asRole((ownerMembership?.role as string) ?? "dsp"), owner?.jobTitle),
@@ -3900,7 +3900,7 @@ export class HostedApi implements ComplyraApi {
             id: version.id,
             name: document.title,
             person: individual.fullName,
-            site: siteById[individual.siteId]?.name ?? "Unknown site",
+            site: siteById[individual.siteId]?.name ?? individualSiteLabels.get(individual.siteId) ?? "Unknown site",
             version: version.versionLabel,
             effective: version.effectiveOn,
             status: reviewStatusLabel(version.status),
@@ -3915,8 +3915,14 @@ export class HostedApi implements ComplyraApi {
         const individual = individualById[packet.individualId];
         const version = versionById[packet.documentVersionId];
         const document = version ? documentById[version.documentId] : undefined;
-        const site = individual ? siteById[individual.siteId] : undefined;
-        if (!individual || !version || !document || !site) return [];
+        if (!individual || !version || !document) return [];
+        const site: SiteRecord = siteById[individual.siteId] ?? {
+          id: individual.siteId,
+          agencyId: individual.agencyId,
+          programId: "",
+          name: individualSiteLabels.get(individual.siteId) ?? "Unknown site",
+          address: "",
+        };
         const packetRows = rows
           .filter((row) => row.packetId === packet.id)
           .sort((a, b) => {
