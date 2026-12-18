@@ -183,9 +183,18 @@ interface MedInfo extends DoseScheduleStart {
   kind: "scheduled" | "prn";
   doseTimes: string[];
   offMar: boolean;
-  /** First day the med is on order (inclusive); null = no known start. */
+  /**
+   * The days the med is on order: one span per non-draft order (start date
+   * to discontinue day, inclusive). A med discontinued and re-added under
+   * the same medication carries both orders, so the re-added order's start
+   * date counts (T490). Bounds: null startsOn = no known start, null
+   * endsOn = open-ended.
+   */
+  spans: OrderSpan[];
+}
+
+interface OrderSpan {
   startsOn: string | null;
-  /** Last day the med is on order (inclusive); null = open-ended. */
   endsOn: string | null;
 }
 
@@ -217,10 +226,19 @@ function inferredStart(view: MedInventoryView, marks: MedDoseMark[]): string | n
 
 function medInfos(input: BuildMarMonthInput): MedInfo[] {
   const orders = input.orders ?? [];
-  const orderFor = (medicationId: string) =>
+  const ordersFor = (medicationId: string) =>
     orders
       .filter((order) => order.medicationId === medicationId && order.status !== "draft")
-      .sort((a, b) => a.startDate.localeCompare(b.startDate))[0];
+      .sort((a, b) => a.startDate.localeCompare(b.startDate));
+  const orderFor = (medicationId: string) => ordersFor(medicationId)[0];
+  const spansFor = (medicationId: string, fallbackStart: string | null): OrderSpan[] => {
+    const list = ordersFor(medicationId);
+    if (list.length === 0) return [{ startsOn: fallbackStart, endsOn: null }];
+    return list.map((order) => ({
+      startsOn: order.startDate?.slice(0, 10) ?? null,
+      endsOn: order.discontinuedAt ? order.discontinuedAt.slice(0, 10) : null,
+    }));
+  };
   const infos = new Map<string, MedInfo>();
   for (const view of input.inventory) {
     const order = orderFor(view.medicationId);
@@ -231,8 +249,7 @@ function medInfos(input: BuildMarMonthInput): MedInfo[] {
       kind: view.kind,
       doseTimes: [...view.doseTimes].sort(),
       offMar: false,
-      startsOn: order?.startDate?.slice(0, 10) ?? inferredStart(view, input.marks),
-      endsOn: order?.discontinuedAt ? order.discontinuedAt.slice(0, 10) : null,
+      spans: spansFor(view.medicationId, order ? null : inferredStart(view, input.marks)),
       firstDoseDate: view.firstDoseDate ?? null,
       firstDoseTime: view.firstDoseTime ?? null,
     });
@@ -259,8 +276,7 @@ function medInfos(input: BuildMarMonthInput): MedInfo[] {
       kind: isPrn ? "prn" : "scheduled",
       doseTimes: markTimes,
       offMar: true,
-      startsOn: order?.startDate?.slice(0, 10) ?? null,
-      endsOn: order?.discontinuedAt ? order.discontinuedAt.slice(0, 10) : null,
+      spans: spansFor(medicationId, null),
     });
   }
   return [...infos.values()].sort((a, b) => {
@@ -319,7 +335,9 @@ export function buildMarMonth(input: BuildMarMonthInput): MarMonth {
   const rows: MarMonthRow[] = [];
   for (const med of medInfos({ ...input, marks, prnLogs })) {
     const onOrder = (date: string) =>
-      (!med.startsOn || date >= med.startsOn) && (!med.endsOn || date <= med.endsOn);
+      med.spans.some(
+        (span) => (!span.startsOn || date >= span.startsOn) && (!span.endsOn || date <= span.endsOn),
+      );
 
     if (med.kind === "prn") {
       const cells = days.map((date) => {
