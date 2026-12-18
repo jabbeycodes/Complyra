@@ -328,18 +328,26 @@ begin
     new.created_by := auth.uid();
     new.created_at := now();
     new.last_used_at := null;
+    new.active := true;
+    new.revoked_at := null;
     return new;
   end if;
   if new.id is distinct from old.id
      or new.agency_id is distinct from old.agency_id
      or new.site_id is distinct from old.site_id
      or new.token_hash is distinct from old.token_hash
+     or new.label is distinct from old.label
      or new.created_by is distinct from old.created_by
-     or new.created_at is distinct from old.created_at then
+     or new.created_at is distinct from old.created_at
+     or new.last_used_at is distinct from old.last_used_at then
     raise exception 'A kiosk token can only be revoked. Generate a new one instead.' using errcode = 'P0001';
   end if;
-  if old.revoked_at is not null and (new.revoked_at is null or new.active) then
+  if (old.revoked_at is not null or not old.active) and (new.revoked_at is null or new.active) then
     raise exception 'A revoked kiosk token stays revoked. Generate a new one instead.' using errcode = 'P0001';
+  end if;
+  if not new.active or new.revoked_at is not null then
+    new.active := false;
+    new.revoked_at := coalesce(old.revoked_at, new.revoked_at, now());
   end if;
   return new;
 end;
@@ -381,13 +389,39 @@ $$;
 revoke all on function private.audit_hr_kiosk_token() from public, anon, authenticated;
 
 drop trigger if exists hr_kiosk_tokens_audit on public.hr_kiosk_tokens;
-create trigger hr_kiosk_tokens_audit after insert or update of revoked_at on public.hr_kiosk_tokens
+create trigger hr_kiosk_tokens_audit after insert or update of revoked_at, active on public.hr_kiosk_tokens
 for each row execute function private.audit_hr_kiosk_token();
 
 -- ----------------------------------------------------------------------------
 -- 3. The phone clock-in switch: the RPC checks the permission; the guard
 --    makes a direct client write to the column refuse the same way.
 -- ----------------------------------------------------------------------------
+
+create or replace function public.list_site_phone_clock(p_agency_id uuid)
+returns table (
+  id uuid,
+  name text,
+  phone_clock_enabled boolean
+)
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+begin
+  if p_agency_id is null or not private.has_permission(p_agency_id, 'timeclock.manage_remote_punch') then
+    return;
+  end if;
+  return query
+    select s.id, s.name, s.phone_clock_enabled
+    from public.sites s
+    where s.agency_id = p_agency_id
+    order by s.name;
+end;
+$$;
+
+revoke all on function public.list_site_phone_clock(uuid) from public;
+grant execute on function public.list_site_phone_clock(uuid) to authenticated;
 
 create or replace function public.set_site_phone_clock(p_site_id uuid, p_enabled boolean)
 returns void

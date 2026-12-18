@@ -15,7 +15,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(42);
+select plan(49);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id,name,agency_code,state_code,status) values
@@ -105,11 +105,13 @@ select is((select count(*)::int from hr_kiosk_tokens t join sites s on s.id = t.
 -- ── The house manager (Home A), ungranted ──
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d64e0000-0000-0000-0000-000000000005"}',true);
 set local role authenticated;
--- 16-17.
+-- 16-18.
 select throws_ok($$select set_site_phone_clock('c64e0000-0000-0000-0000-000000000001', false)$$,
   '42501', 'You don''t have permission to change phone clock-in.', 'A house manager no longer flips their own home');
 select throws_ok($$update hr_kiosk_tokens set revoked_at=now(), active=false where id='e64e0000-0000-0000-0000-000000000021'$$,
   '42501', 'You don''t have permission to manage kiosk pairing tokens.', 'nor revokes their home''s kiosk token');
+select is((select count(*)::int from list_site_phone_clock('a64e0000-0000-0000-0000-000000000001')), 0,
+  'An ungranted house manager gets no rows from list_site_phone_clock');
 reset role;
 
 -- ── An administrator grants the PM both ──
@@ -192,9 +194,16 @@ select lives_ok($$select set_site_phone_clock('c64e0000-0000-0000-0000-000000000
 select lives_ok($$insert into hr_kiosk_tokens(id,agency_id,site_id,label,token_hash)
   values ('e64e0000-0000-0000-0000-000000000023','a64e0000-0000-0000-0000-000000000001','c64e0000-0000-0000-0000-000000000002','Home B desk','hash-home-b')$$,
   'HR pairs a kiosk');
-select lives_ok($$update hr_kiosk_tokens set revoked_at=now(), active=false where id='e64e0000-0000-0000-0000-000000000023'$$,
-  'HR revokes a kiosk token');
+select lives_ok($$update hr_kiosk_tokens set active=false where id='e64e0000-0000-0000-0000-000000000023'$$,
+  'HR disables a kiosk token via active=false');
+select throws_ok($$update hr_kiosk_tokens set active=true where id='e64e0000-0000-0000-0000-000000000023'$$,
+  'P0001', 'A revoked kiosk token stays revoked. Generate a new one instead.', 'A disabled kiosk token cannot be revived');
 reset role;
+select is((select revoked_at is not null from hr_kiosk_tokens where id='e64e0000-0000-0000-0000-000000000023'), true,
+  'Disabling via active=false stamps revoked_at');
+select is((select count(*)::int from audit_events where actor_id='d64e0000-0000-0000-0000-000000000003'
+  and action='timeclock.kiosk_token_revoked' and target_id='e64e0000-0000-0000-0000-000000000023'), 1,
+  'Disabling via active=false is still Activity-logged as a revoke');
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d64e0000-0000-0000-0000-000000000004"}',true);
 set local role authenticated;
 -- 37-38.
@@ -203,6 +212,17 @@ select lives_ok($$select set_site_phone_clock('c64e0000-0000-0000-0000-000000000
 select lives_ok($$insert into hr_kiosk_tokens(agency_id,site_id,label,token_hash)
   values ('a64e0000-0000-0000-0000-000000000001','c64e0000-0000-0000-0000-000000000002','Home B desk 2','hash-home-b-2')$$,
   'The administrator pairs a kiosk');
+select lives_ok($$select set_pipeline_permission_grant('d64e0000-0000-0000-0000-000000000005','timeclock.manage_remote_punch',true)$$,
+  'The administrator grants a house manager timeclock.manage_remote_punch');
+reset role;
+
+-- ── A granted house manager sees every agency home via list_site_phone_clock ──
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d64e0000-0000-0000-0000-000000000005"}',true);
+set local role authenticated;
+select is((select count(*)::int from list_site_phone_clock('a64e0000-0000-0000-0000-000000000001')), 2,
+  'A granted house manager sees every home in the agency via list_site_phone_clock');
+select lives_ok($$select set_site_phone_clock('c64e0000-0000-0000-0000-000000000002', false)$$,
+  'and can flip another home''s switch');
 reset role;
 
 -- ── A DSP ──

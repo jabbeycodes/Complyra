@@ -102,6 +102,8 @@ test("D64 ripple: the migration wires both keys through every database path", ()
   }
   assert.match(sql, /drop policy if exists hr_kiosk_tokens_write/, "the hub.manage_schedule kiosk write policy is dropped");
   assert.match(sql, /create trigger hr_kiosk_tokens_guard before insert or update on public\.hr_kiosk_tokens/);
+  assert.match(sql, /create trigger hr_kiosk_tokens_audit after insert or update of revoked_at, active on public\.hr_kiosk_tokens/);
+  assert.match(sql, /create or replace function public\.list_site_phone_clock/);
   assert.match(sql, /create trigger sites_guard_phone_clock before insert or update of phone_clock_enabled on public\.sites/);
   assert.doesNotMatch(
     sql.slice(sql.indexOf("create or replace function public.set_site_phone_clock")),

@@ -7156,11 +7156,9 @@ export class HostedApi implements ComplyraApi {
   async listHousePhoneClock(): Promise<HousePhoneClock[]> {
     const session = await this.requireSession();
     if (!seesHousePhoneClock(session)) return [];
-    const { data, error } = await this.client
-      .from("sites")
-      .select("id, name, phone_clock_enabled")
-      .eq("agency_id", session.agencyId)
-      .order("name");
+    const { data, error } = await this.client.rpc("list_site_phone_clock", {
+      p_agency_id: session.agencyId,
+    });
     throwIf(error, "Could not load the homes.");
     return ((data ?? []) as Record<string, unknown>[]).map((row) => ({
       siteId: row.id as string,
