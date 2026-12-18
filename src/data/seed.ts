@@ -129,6 +129,8 @@ export interface LocalDatabase {
     email: string;
     password: string;
     reset?: { hash: string; expiresAt: number; requestedBy: string };
+    /** T495: failed sign-in times (ms), pruned to the lockout window. */
+    signInFailures?: number[];
   }[];
   individuals: IndividualRecord[];
   assignments: StaffAssignment[];

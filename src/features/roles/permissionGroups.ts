@@ -7,7 +7,7 @@ export interface PermissionGroup {
 }
 
 export const PERMISSION_GROUPS: readonly PermissionGroup[] = [
-  { title: "People and access", keys: ["members.invite", "members.assign_roles", "members.reset_password", "roles.manage", "hr.view_staff", "certificates.manage", "training.waive_hours", "training.manage_courses", "training.assign_courses", "training.record_attendance", "hr.reveal_cover_sheet_values", "members.manage_assignments", "sites.create"] },
+  { title: "People and access", keys: ["members.invite", "members.assign_roles", "members.reset_password", "members.unlock_sign_in", "roles.manage", "hr.view_staff", "certificates.manage", "training.waive_hours", "training.manage_courses", "training.assign_courses", "training.record_attendance", "hr.reveal_cover_sheet_values", "members.manage_assignments", "sites.create"] },
   { title: "Individuals and documents", keys: ["individuals.view", "documents.view", "documents.upload", "documents.review", "isp.configure", "requirements.approve", "requirements.complete", "acknowledgments.manage", "acknowledgments.sign_own", "lifeEvents.record"] },
   { title: "Clinical and health", keys: ["clinical.view", "health.record", "behavior.record", "behavior.plan"] },
   { title: "Delegations", keys: ["delegation.templates.view", "delegation.templates.manage", "delegation.activate", "delegation.assign", "delegation.training.review", "delegation.training.approve", "delegation.acknowledge"] },

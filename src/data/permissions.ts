@@ -159,6 +159,11 @@ export const PERMISSION_KEYS = [
   //   - each home's "clock in and out from the phone" (remote punch) switch —
   //     public.set_site_phone_clock and private.guard_site_phone_clock.
   "timeclock.manage_remote_punch",
+  // T495 (2026-12-18): clear a staff member's sign-in lockout early (5 failed
+  // tries lock an account for 15 minutes). Administrator + HR by default;
+  // any agency can switch it on for another role in Roles & Access. Read live
+  // by public.unlock_staff_sign_in (20261218200000); every unlock is logged.
+  "members.unlock_sign_in",
 ] as const;
 
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
@@ -433,6 +438,8 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "members.invite",
       "members.assign_roles",
       "members.reset_password",
+      // T495: HR clears sign-in lockouts with the administrator.
+      "members.unlock_sign_in",
       "hr.view_staff",
       "certificates.manage",
       // T269: HR owns the training course catalog with the administrator,
@@ -647,6 +654,8 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   // D64 ripple
   "timeclock.manage_kiosk_credentials": "Pair house kiosks (generate, rotate and revoke kiosk tokens)",
   "timeclock.manage_remote_punch": "Turn phone clock-in (remote punch) on or off for each home",
+  // T495
+  "members.unlock_sign_in": "Unlock a staff member's sign-in after too many failed tries (every unlock is logged)",
 };
 
 /**
