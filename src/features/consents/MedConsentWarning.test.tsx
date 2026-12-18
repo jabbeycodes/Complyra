@@ -11,10 +11,10 @@ import type { SessionUser } from "../../data/types";
 /**
  * The rendered half of the 2026-11-11 medication-consent warning
  * rule: the banner appears (as an alert, with a text label — never
- * color alone) on the surfaces that mount the gate, and renders
+ * color alone) on the chart, which mounts the gate, and renders
  * nothing at all for a current consent or an unloaded register.
- * The MarCard mount also pins the non-blocking half: the MAR's
- * dose rows render unchanged alongside the banner.
+ * D65 (founder, 2026-12-17) took the banner off the MAR: the MarCard
+ * mount pins that the MAR shows no banner in either state.
  */
 
 const record = (
@@ -172,13 +172,14 @@ describe("MedConsentWarning (rendered)", () => {
     container.remove();
   });
 
-  it("the MAR card shows the banner and still renders its dose area (warning, not a block)", async () => {
+  it("D65: the MAR card shows no banner for an expired medication consent and still renders", async () => {
     const { container, root } = await mount(
       React.createElement(MarCard, { individualId: "i1" }),
       EXPIRED,
     );
     const text = container.textContent ?? "";
-    assert.ok(text.includes("Medication consent:"), text.slice(0, 400));
+    assert.ok(!text.includes("Medication consent:"), text.slice(0, 400));
+    assert.equal(container.querySelector(".med-consent-warning"), null);
     assert.ok(text.includes("Medication administration — today"), "the MAR itself renders");
     await React.act(async () => root.unmount());
     container.remove();
