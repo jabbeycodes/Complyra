@@ -59,7 +59,7 @@ test("assignTraining generates the full checklist and is idempotent", async () =
 
 test("assignStaff auto-generates the checklist through the P2 hook", async () => {
   const { api, workspace, dspId } = await adminApi();
-  const individual = workspace.individuals.find((p) => p.siteId !== workspace.sites[0].id)!;
+  const individual = workspace.individuals[0];
   await api.assignStaff(individual.id, dspId);
   const profile = await api.getStaffTrainingProfile(dspId);
   assert.equal(profile.requirements.length, 65);

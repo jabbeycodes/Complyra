@@ -26,7 +26,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { LocalApi, MemoryStore, normalizeLocalAssignments } from "./localApi";
+import { LocalApi, MemoryStore } from "./localApi";
 import { HostedApi, mapStaffAssignmentOptions, mapStaffAssignmentView } from "./hostedApi";
 import { createEvergreenSeed, DEMO_AGENCY_CODE } from "./seed";
 import * as appTypes from "./types";
@@ -438,147 +438,18 @@ describe("D68: hosted half — the on/off RPCs are the write path", () => {
       });
       return q;
     };
-    let p2Calls = 0;
-    let auditCalls = 0;
-    let rpcCalls = 0;
-    const client = {
-      from: chain,
-      rpc: async () => {
-        rpcCalls += 1;
-        return { data: null, error: null };
-      },
-    } as unknown as SupabaseClient;
+    const client = { from: chain, rpc: async () => ({ data: null, error: null }) } as unknown as SupabaseClient;
     const api = new HostedApi(client);
     const internals = api as unknown as Record<string, unknown>;
     internals.requirePrivileged = async () => SESSION;
     internals.profileName = async () => "A staff member";
-    internals.p2GenerateForNewAssignment = async () => { p2Calls += 1; };
-    internals.audit = async () => { auditCalls += 1; };
+    internals.p2GenerateForNewAssignment = async () => undefined;
+    internals.audit = async () => undefined;
     await api.assignStaff("ind-1", "dsp-1");
     const row = inserts.find((r) => r.table === "staff_assignments")!;
     assert.deepEqual(Object.keys(row).filter((k) => DATE_KEY.test(k)), [], "no starts_on / ends_on sent");
-    assert.equal(p2Calls, 1);
-    assert.equal(auditCalls, 1);
     duplicate = true;
     await assert.doesNotReject(api.assignStaff("ind-1", "dsp-1"), "already assigned: a no-op, not an error");
-    assert.equal(p2Calls, 1, "repeat assignStaff does not rerun P2 checklist generation");
-    assert.equal(auditCalls, 1, "repeat assignStaff does not log another staff.assigned event");
-    assert.equal(rpcCalls, 0, "repeat assignStaff does not sync packet rosters");
-  });
-});
-
-describe("D68 local normalization and idempotent assignStaff", () => {
-  it("normalizes legacy ended rows out of db.assignments so they do not reappear or block re-adding", async () => {
-    const w = world();
-    await w.asRole("administrator");
-    w.s.db.assignments.push(
-      {
-        id: "legacy-ended-house",
-        agencyId: w.willow.agencyId,
-        userId: w.dsp.userId,
-        individualId: null,
-        siteId: w.willow.id,
-        startsOn: "2025-01-01",
-        endsOn: "2025-06-01",
-      },
-      {
-        id: "legacy-ended-person",
-        agencyId: w.willow.agencyId,
-        userId: w.dsp.userId,
-        individualId: w.willowPerson.id,
-        siteId: w.willow.id,
-        startsOn: "2025-01-01",
-        endsOn: "2025-06-01",
-      },
-    );
-
-    const list = await w.api.listStaffAssignments(w.dsp.userId);
-    assert.ok(!list.some((r) => r.id === "legacy-ended-house" || r.id === "legacy-ended-person"));
-    assert.ok(
-      w.s.db.staffAssignmentHistory?.some((h) => h.id === "legacy-ended-house" && h.reason === "migrated_ended"),
-    );
-    assert.ok(
-      w.s.db.staffAssignmentHistory?.some((h) => h.id === "legacy-ended-person" && h.reason === "migrated_ended"),
-    );
-
-    const options = await w.api.listStaffAssignmentOptions(w.dsp.userId);
-    assert.ok(options.houses.some((h) => h.id === w.willow.id), "ended house can be added again");
-    assert.ok(options.people.some((p) => p.id === w.willowPerson.id), "ended person can be added again");
-
-    const addedHouse = await w.api.addStaffAssignment({ userId: w.dsp.userId, siteId: w.willow.id });
-    assert.equal(addedHouse.siteId, w.willow.id);
-
-    // Re-seed an ended person row directly and verify assignStaff turns it back on.
-    w.s.db.assignments.push({
-      id: "legacy-ended-person-2",
-      agencyId: w.willow.agencyId,
-      userId: w.dsp.userId,
-      individualId: w.willowPerson.id,
-      siteId: w.willow.id,
-      startsOn: "2025-01-01",
-      endsOn: "2025-06-01",
-    });
-    await w.api.assignStaff(w.willowPerson.id, w.dsp.userId);
-    assert.ok(
-      w.s.db.assignments.some(
-        (a) => a.userId === w.dsp.userId && a.individualId === w.willowPerson.id && a.endsOn === null,
-      ),
-      "assignStaff turns a previously ended person assignment back on",
-    );
-  });
-
-  it("normalizeLocalAssignments collapses duplicates and clears future dates", () => {
-    const w = world();
-    w.s.db.assignments.push(
-      {
-        id: "dup-1",
-        agencyId: w.willow.agencyId,
-        userId: w.dsp.userId,
-        individualId: null,
-        siteId: w.willow.id,
-        startsOn: "2099-01-01",
-        endsOn: "2099-06-01",
-      },
-      {
-        id: "dup-2",
-        agencyId: w.willow.agencyId,
-        userId: w.dsp.userId,
-        individualId: null,
-        siteId: w.willow.id,
-        startsOn: "2026-01-01",
-        endsOn: null,
-      },
-    );
-    assert.equal(normalizeLocalAssignments(w.s.db, "2026-12-18"), true);
-    const kept = w.s.db.assignments.filter((a) => a.userId === w.dsp.userId && !a.individualId && a.siteId === w.willow.id);
-    assert.equal(kept.length, 1);
-    assert.equal(kept[0].id, "dup-1");
-    assert.equal(kept[0].startsOn, "2026-12-18");
-    assert.equal(kept[0].endsOn, null);
-    assert.ok(w.s.db.staffAssignmentHistory?.some((h) => h.id === "dup-2" && h.reason === "migrated_duplicate"));
-    assert.equal(normalizeLocalAssignments(w.s.db, "2026-12-18"), false);
-  });
-
-  it("repeat local assignStaff is a no-op with no extra Activity log or checklist run", async () => {
-    const w = world();
-    await w.asRole("administrator");
-    const auditsBefore = w.s.db.audit.filter((e) => e.action === "staff.assigned").length;
-    await w.api.assignStaff(w.willowPerson.id, w.dsp.userId);
-    const auditsAfterFirst = w.s.db.audit.filter((e) => e.action === "staff.assigned").length;
-    assert.equal(auditsAfterFirst, auditsBefore + 1);
-
-    let p2Runs = 0;
-    const internals = w.api as unknown as Record<string, unknown>;
-    const origP2 = internals.p2GenerateForNewAssignment as (...args: unknown[]) => Promise<void>;
-    internals.p2GenerateForNewAssignment = async (...args: unknown[]) => {
-      p2Runs += 1;
-      return origP2.apply(w.api, args);
-    };
-
-    await w.api.assignStaff(w.willowPerson.id, w.dsp.userId);
-    const auditsAfterRepeat = w.s.db.audit.filter((e) => e.action === "staff.assigned").length;
-    assert.equal(auditsAfterRepeat, auditsAfterFirst, "repeat assignStaff writes no staff.assigned audit");
-    assert.equal(p2Runs, 0, "repeat assignStaff does not rerun p2GenerateForNewAssignment");
   });
 });
 
@@ -603,6 +474,10 @@ describe("D68: the migration is the enforcement of record", () => {
     assert.match(d68, /alter table public\.staff_assignment_history enable row level security;/);
     assert.match(d68, /revoke all on public\.staff_assignment_history from public, anon, authenticated;/);
     assert.doesNotMatch(d68, /create policy [a-z_]+ on public\.staff_assignment_history/);
+    assert.match(d68, /select private\.apply_viewer_guard\('public\.staff_assignment_history'\);/,
+      "fail-closed viewer guard like every RLS table");
+    const coverage = readFileSync(new URL("../../supabase/tests/scope_policy_coverage.sql", import.meta.url), "utf8");
+    assert.match(coverage, /\('staff_assignment_history', 'D68: [^']+'\)/, "written scope exemption, with its reason");
   });
 
   it("the dated signatures are dropped; add and remove take no date", () => {

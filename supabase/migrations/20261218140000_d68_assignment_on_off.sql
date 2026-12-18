@@ -84,6 +84,8 @@ create index if not exists staff_assignment_history_user_idx
 -- log (who added / removed, when). RLS on with no policies = deny.
 alter table public.staff_assignment_history enable row level security;
 revoke all on public.staff_assignment_history from public, anon, authenticated;
+-- Fail-closed family-viewer guard, like every RLS table (20261206220000).
+select private.apply_viewer_guard('public.staff_assignment_history');
 
 comment on table public.staff_assignment_history is
   'D68: staff assignments that were turned off (removed) or that had already ended when assignments became on/off. Written only by the staff_assignments delete trigger. Who / when also lives in the Activity log.';
