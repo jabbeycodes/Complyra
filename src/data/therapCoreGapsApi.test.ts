@@ -1,7 +1,8 @@
 /**
  * therapCoreGapsApi.test.ts — THERAP-CORE-GAPS-1 through the local API:
  * event reports (draft -> submit -> approve, follow-up lifecycle, manager
- * alerts), behavior plans + log, and health trackers with alerts.
+ * alerts), behavior plans (D69: the behavior log is gone), and health
+ * trackers with alerts.
  *
  * Run: node --import tsx --test src/data/therapCoreGapsApi.test.ts
  */
@@ -124,7 +125,7 @@ test("ger api: draft -> submit alerts managers -> approve -> resolve", async () 
   );
 });
 
-test("behavior api: plan is manager-owned, log is open to DSP", async () => {
+test("behavior api: plan is manager-owned; D69 removed the behavior log", async () => {
   const store = makeStore();
   const api = new LocalApi(store);
   const admin = await api.signIn(login(DEMO_ADMIN_USERNAME));
@@ -149,19 +150,18 @@ test("behavior api: plan is manager-owned, log is open to DSP", async () => {
       crisisSteps: "Z",
     }),
   );
-  const entry = await api.addBehaviorEntry(person.id, {
-    occurredOn: "2026-10-26",
-    occurredAtTime: "18:20",
-    behavior: "Verbal outbursts",
-    antecedent: "Dinner ran late",
-    durationMinutes: 8,
-    intensity: "Moderate",
-    interventionUsed: "Offered a break",
-    outcome: "Calmed",
-  });
-  assert.equal(entry.behavior, "Verbal outbursts");
-  const entries = await api.listBehaviorEntries(person.id);
-  assert.equal(entries.length, 1);
+  // D69 (2026-12-18): the behavior log is pulled out — the API carries no
+  // entry methods, and the DSP still reads the plan.
+  const removed = api as unknown as Record<string, unknown>;
+  for (const method of [
+    "listBehaviorEntries",
+    "addBehaviorEntry",
+    "deleteBehaviorEntry",
+    "correctBehaviorEntry",
+  ]) {
+    assert.equal(removed[method], undefined, `${method} must not exist`);
+  }
+  assert.equal((await api.getBehaviorPlan(person.id))?.id, plan.id);
 });
 
 test("health api batch 2: core tracker alerts reach HM + PM + nurse only", async () => {
@@ -452,76 +452,6 @@ test("ger api: changing the Individual on a draft re-derives the home", async ()
   });
   assert.equal(updated.individualId, second!.id);
   assert.equal(updated.siteId, second!.siteId);
-});
-
-test("behavior api: a correction needs a rationale and preserves the original", async () => {
-  const store = makeStore();
-  const api = new LocalApi(store);
-  const person = store.db.individuals[0];
-
-  await api.signIn(login(DEMO_DSP_USERNAME));
-  const entry = await api.addBehaviorEntry(person.id, {
-    occurredOn: "2026-10-26",
-    occurredAtTime: "18:20",
-    behavior: "Verbal outbursts",
-    antecedent: "Dinner ran late",
-    durationMinutes: 8,
-    intensity: "Moderate",
-    interventionUsed: "Offered a break",
-    outcome: "Calmed",
-  });
-
-  // The nurse may correct another recorder's entry — but never without
-  // stating the reason.
-  await api.signOut();
-  await api.signIn(login(DEMO_NURSE_USERNAME));
-  await assert.rejects(
-    () =>
-      api.correctBehaviorEntry(
-        entry.id,
-        {
-          occurredOn: "2026-10-26",
-          occurredAtTime: "18:20",
-          behavior: "Verbal outbursts",
-          antecedent: "Dinner ran late",
-          durationMinutes: 8,
-          intensity: "Moderate",
-          interventionUsed: "Offered a break",
-          outcome: "De-escalated",
-        },
-        "   ",
-      ),
-    /reason for the correction/,
-  );
-
-  const corrected = await api.correctBehaviorEntry(
-    entry.id,
-    {
-      occurredOn: "2026-10-26",
-      occurredAtTime: "18:20",
-      behavior: "Verbal outbursts",
-      antecedent: "Dinner ran late",
-      durationMinutes: 8,
-      intensity: "Moderate",
-      interventionUsed: "Offered a break",
-      outcome: "De-escalated",
-    },
-    "Outcome confirmed with the home team by phone.",
-  );
-  assert.equal(corrected.outcome, "De-escalated");
-  assert.equal(corrected.recordedByUserId, entry.recordedByUserId);
-
-  const history = store.db.behaviorEntryHistory.filter(
-    (row) => row.entryId === entry.id,
-  );
-  assert.equal(history.length, 1);
-  assert.equal(history[0].outcome, "Calmed");
-  assert.equal(history[0].isCorrection, true);
-  assert.equal(
-    history[0].correctionRationale,
-    "Outcome confirmed with the home team by phone.",
-  );
-  assert.ok(history[0].replacedByUserId);
 });
 
 test("health api: a correction needs a rationale and preserves the original", async () => {

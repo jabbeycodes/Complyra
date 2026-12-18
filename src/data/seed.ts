@@ -70,7 +70,7 @@ import {
 } from "../delegation/delegation";
 import type { CorrectiveAction } from "./correctiveActions";
 import type { GerReport } from "./ger";
-import type { BehaviorEntry, BehaviorEntryHistory, BehaviorPlan } from "./behavior";
+import type { BehaviorPlan } from "./behavior";
 import type { HealthTrackEntry, HealthTrackEntryHistory } from "./healthTrack";
 import type { ScoreSnapshot } from "./complianceScore";
 import { applyAgencyDemo } from "./demoShowcase";
@@ -171,8 +171,6 @@ export interface LocalDatabase {
   // all created through use after go-live.
   gerReports: GerReport[];
   behaviorPlans: BehaviorPlan[];
-  behaviorEntries: BehaviorEntry[];
-  behaviorEntryHistory: BehaviorEntryHistory[];
   healthTrackEntries: HealthTrackEntry[];
   healthTrackEntryHistory: HealthTrackEntryHistory[];
   // AUDIT-READINESS: compliance score snapshots for the trend chart.
@@ -892,8 +890,6 @@ export function createEvergreenSeed(): LocalDatabase {
     // THERAP-CORE-GAPS-1: filed and recorded through use after go-live.
     gerReports: [],
     behaviorPlans: [],
-    behaviorEntries: [],
-    behaviorEntryHistory: [],
     healthTrackEntries: [],
     healthTrackEntryHistory: [],
     // AUDIT-READINESS: score snapshots accumulate as the command center runs.

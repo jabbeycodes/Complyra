@@ -9254,7 +9254,6 @@ button.qa-row:hover {
 .ger-review label,
 .ger-resolution label,
 .behavior-plan-form label,
-.behavior-entry-form label,
 .health-track-form label {
   display: block;
   margin: 8px 0;
@@ -9268,8 +9267,6 @@ button.qa-row:hover {
 .ger-resolution select,
 .ger-resolution textarea,
 .behavior-plan-form textarea,
-.behavior-entry-form input,
-.behavior-entry-form select,
 .health-track-form input,
 .health-track-form select {
   display: block;

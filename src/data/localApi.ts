@@ -661,16 +661,9 @@ import {
   type GerResolutionPatch,
 } from "./ger";
 import {
-  canCorrectBehaviorEntry,
   canManageBehaviorPlan,
-  canRecordBehavior,
   canViewBehavior,
-  validateBehaviorCorrection,
-  validateBehaviorEntryDraft,
   validateBehaviorPlanDraft,
-  type BehaviorEntry,
-  type BehaviorEntryDraft,
-  type BehaviorEntryHistory,
   type BehaviorPlan,
   type BehaviorPlanDraft,
 } from "./behavior";
@@ -1690,22 +1683,7 @@ export interface ComplyraApi {
     individualId: string,
     draft: BehaviorPlanDraft,
   ): Promise<BehaviorPlan>;
-  listBehaviorEntries(individualId: string): Promise<BehaviorEntry[]>;
-  addBehaviorEntry(
-    individualId: string,
-    draft: BehaviorEntryDraft,
-  ): Promise<BehaviorEntry>;
-  deleteBehaviorEntry(id: string): Promise<void>;
-  /**
-   * Correct an entry with a stated reason. The replaced version is kept
-   * in the entry history with the rationale — the only way an entry's
-   * recorded values change after the fact.
-   */
-  correctBehaviorEntry(
-    id: string,
-    draft: BehaviorEntryDraft,
-    rationale: string,
-  ): Promise<BehaviorEntry>;
+  // D69 (2026-12-18): the behavior log was removed — no entry methods.
   // ===== THERAP-CORE-GAPS-1 API (health trackers) =====
   listHealthTrackEntries(input: {
     individualId: string;
@@ -2877,7 +2855,6 @@ async function hydrate() {
       // THERAP-CORE-GAPS-1: new collections for older stored DBs.
       browserStore.db.gerReports = browserStore.db.gerReports ?? [];
       browserStore.db.behaviorPlans = browserStore.db.behaviorPlans ?? [];
-      browserStore.db.behaviorEntries = browserStore.db.behaviorEntries ?? [];
       browserStore.db.healthTrackEntries = browserStore.db.healthTrackEntries ?? [];
       browserStore.db.staffAssignmentHistory = browserStore.db.staffAssignmentHistory ?? [];
       const assignmentsNormalized = normalizeLocalAssignments(browserStore.db);
@@ -3061,7 +3038,7 @@ function accessibleIndividual(store: MemoryStore, session: SessionUser, id: stri
 
 /**
  * Correction-path access, mirroring the database RPCs
- * (correct_behavior_entry / correct_health_track_entry): the caller must be
+ * (correct_health_track_entry): the caller must be
  * able to read the Individual at their own sites OR hold the nurse role,
  * whose agency-wide read is what makes a cross-home correction possible.
  */
@@ -13975,16 +13952,8 @@ export class LocalApi implements ComplyraApi {
     return (this.store.db.behaviorPlans ??= []);
   }
 
-  private behaviorEntriesOf() {
-    return (this.store.db.behaviorEntries ??= []);
-  }
-
   private healthTrackEntriesOf() {
     return (this.store.db.healthTrackEntries ??= []);
-  }
-
-  private behaviorEntryHistoryOf() {
-    return (this.store.db.behaviorEntryHistory ??= []);
   }
 
   private healthTrackEntryHistoryOf() {
@@ -14478,141 +14447,6 @@ export class LocalApi implements ComplyraApi {
     this.behaviorPlansOf().unshift(plan);
     await persistMeta(this.store);
     return plan;
-  }
-
-  async listBehaviorEntries(individualId: string): Promise<BehaviorEntry[]> {
-    const session = assertSession(this.store);
-    if (!canViewBehavior(session)) return [];
-    accessibleIndividual(this.store, session, individualId);
-    return this.behaviorEntriesOf()
-      .filter(
-        (row) => row.agencyId === session.agencyId && row.individualId === individualId,
-      )
-      .sort((a, b) =>
-        `${b.occurredOn} ${b.occurredAtTime}`.localeCompare(
-          `${a.occurredOn} ${a.occurredAtTime}`,
-        ),
-      );
-  }
-
-  async addBehaviorEntry(
-    individualId: string,
-    draft: BehaviorEntryDraft,
-  ): Promise<BehaviorEntry> {
-    const session = assertSession(this.store);
-    assertCan(session, "behavior.record");
-    if (!canRecordBehavior(session.roleKey)) {
-      throw new Error("You do not have permission to do that.");
-    }
-    accessibleIndividual(this.store, session, individualId);
-    const errors = validateBehaviorEntryDraft(draft);
-    if (errors.length > 0) throw new Error(errors[0]);
-    const entry: BehaviorEntry = {
-      id: crypto.randomUUID(),
-      agencyId: session.agencyId,
-      individualId,
-      occurredOn: draft.occurredOn,
-      occurredAtTime: draft.occurredAtTime ?? "",
-      behavior: draft.behavior.trim(),
-      antecedent: (draft.antecedent ?? "").trim(),
-      durationMinutes: draft.durationMinutes ?? null,
-      intensity: draft.intensity,
-      interventionUsed: (draft.interventionUsed ?? "").trim(),
-      outcome: (draft.outcome ?? "").trim(),
-      recordedByUserId: session.userId,
-      createdAt: new Date().toISOString(),
-    };
-    this.behaviorEntriesOf().unshift(entry);
-    await persistMeta(this.store);
-    return entry;
-  }
-
-  async deleteBehaviorEntry(id: string): Promise<void> {
-    const session = assertSession(this.store);
-    assertCan(session, "behavior.record");
-    const entry = this.behaviorEntriesOf().find(
-      (row) => row.id === id && row.agencyId === session.agencyId,
-    );
-    if (!entry) throw new Error("Behavior record not found.");
-    accessibleIndividual(this.store, session, entry.individualId);
-    if (
-      entry.recordedByUserId !== session.userId &&
-      !canManageBehaviorPlan(session.roleKey)
-    ) {
-      throw new Error("You can only remove behavior records you recorded.");
-    }
-    this.store.db.behaviorEntries = this.behaviorEntriesOf().filter(
-      (row) => row.id !== id,
-    );
-    await persistMeta(this.store);
-  }
-
-  async correctBehaviorEntry(
-    id: string,
-    draft: BehaviorEntryDraft,
-    rationale: string,
-  ): Promise<BehaviorEntry> {
-    const session = assertSession(this.store);
-    assertCan(session, "behavior.record");
-    const entry = this.behaviorEntriesOf().find(
-      (row) => row.id === id && row.agencyId === session.agencyId,
-    );
-    if (!entry) throw new Error("Behavior record not found.");
-    accessibleIndividualForCorrection(this.store, session, entry.individualId);
-    if (
-      entry.recordedByUserId !== session.userId &&
-      !canCorrectBehaviorEntry(session.roleKey)
-    ) {
-      throw new Error("You can only correct behavior records you recorded.");
-    }
-    const errors = validateBehaviorCorrection(draft, rationale);
-    if (errors.length > 0) throw new Error(errors[0]);
-    const corrected = {
-      occurredOn: draft.occurredOn,
-      occurredAtTime: draft.occurredAtTime ?? "",
-      behavior: draft.behavior.trim(),
-      antecedent: (draft.antecedent ?? "").trim(),
-      durationMinutes: draft.durationMinutes ?? null,
-      intensity: draft.intensity,
-      interventionUsed: (draft.interventionUsed ?? "").trim(),
-      outcome: (draft.outcome ?? "").trim(),
-    };
-    if (
-      corrected.occurredOn === entry.occurredOn &&
-      corrected.occurredAtTime === entry.occurredAtTime &&
-      corrected.behavior === entry.behavior &&
-      corrected.antecedent === entry.antecedent &&
-      corrected.durationMinutes === entry.durationMinutes &&
-      corrected.intensity === entry.intensity &&
-      corrected.interventionUsed === entry.interventionUsed &&
-      corrected.outcome === entry.outcome
-    ) {
-      throw new Error("The correction does not change the record.");
-    }
-    const history: BehaviorEntryHistory = {
-      id: crypto.randomUUID(),
-      entryId: entry.id,
-      agencyId: entry.agencyId,
-      individualId: entry.individualId,
-      occurredOn: entry.occurredOn,
-      occurredAtTime: entry.occurredAtTime,
-      behavior: entry.behavior,
-      antecedent: entry.antecedent,
-      durationMinutes: entry.durationMinutes,
-      intensity: entry.intensity,
-      interventionUsed: entry.interventionUsed,
-      outcome: entry.outcome,
-      recordedByUserId: entry.recordedByUserId,
-      entryCreatedAt: entry.createdAt,
-      replacedByUserId: session.userId,
-      replacedAt: new Date().toISOString(),
-      isCorrection: true,
-      correctionRationale: rationale.trim(),
-    };
-    this.behaviorEntryHistoryOf().unshift(history);
-    Object.assign(entry, corrected);
-    await persistMeta(this.store);
-    return entry;
   }
 
   // ----- Health trackers -----

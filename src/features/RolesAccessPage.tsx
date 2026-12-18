@@ -11,7 +11,7 @@ import {
   type PermissionMap,
   type RoleKey,
 } from "../data/permissions";
-import { PERMISSION_GROUPS, permissionChanges, searchPermissionGroups } from "./roles/permissionGroups";
+import { PERMISSION_GROUPS, defaultEditorPermissions, permissionChanges, searchPermissionGroups } from "./roles/permissionGroups";
 import { canResetStaffPassword } from "../data/passwordRecovery";
 import "./roles/roles.css";
 
@@ -103,7 +103,7 @@ export default function RolesAccessPage({
               className="button"
               type="button"
               disabled={busy}
-              onClick={() => setDraft(defaultPermissions(selected))}
+              onClick={() => setDraft(defaultEditorPermissions(role.permissions, defaultPermissions(selected)))}
             >
               <RotateCcw size={16} /> Use default access
             </button>

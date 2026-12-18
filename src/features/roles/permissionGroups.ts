@@ -6,10 +6,21 @@ export interface PermissionGroup {
   keys: readonly PermissionKey[];
 }
 
+/**
+ * Keys still in the catalog (the SQL role_permission_matrix seed and the
+ * retained table's RLS reference them, and permissionTruth.test.ts binds the
+ * catalog to the seed) but tied to a feature the app no longer has, so the
+ * editor does not offer them.
+ *
+ * - behavior.record — D69 (2026-12-18) removed the behavior log; the key
+ *   grants nothing in the app.
+ */
+export const RETIRED_PERMISSION_KEYS: readonly PermissionKey[] = ["behavior.record"];
+
 export const PERMISSION_GROUPS: readonly PermissionGroup[] = [
   { title: "People and access", keys: ["members.invite", "members.assign_roles", "members.reset_password", "roles.manage", "hr.view_staff", "certificates.manage", "training.waive_hours", "training.manage_courses", "training.assign_courses", "training.record_attendance", "hr.reveal_cover_sheet_values", "members.manage_assignments", "sites.create"] },
   { title: "Individuals and documents", keys: ["individuals.view", "documents.view", "documents.upload", "documents.review", "isp.configure", "requirements.approve", "requirements.complete", "acknowledgments.manage", "acknowledgments.sign_own", "lifeEvents.record", "intake.save_draft", "intake.activate"] },
-  { title: "Clinical and health", keys: ["clinical.view", "health.record", "behavior.record", "behavior.plan"] },
+  { title: "Clinical and health", keys: ["clinical.view", "health.record", "behavior.plan"] },
   { title: "Delegations", keys: ["delegation.templates.view", "delegation.templates.manage", "delegation.activate", "delegation.assign", "delegation.training.review", "delegation.training.approve", "delegation.acknowledge"] },
   { title: "Event reports", keys: ["ger.create", "ger.review", "ger.resolve"] },
   { title: "Audits and corrective actions", keys: ["audit.read", "audit.export", "activity.read", "qa.audit", "qa.dispute", "qa.schedule", "correctiveActions.manage"] },
@@ -29,9 +40,24 @@ export function searchPermissionGroups(query: string): PermissionGroup[] {
   })).filter((g) => g.keys.length > 0);
 }
 
+const LIVE_PERMISSION_KEYS = PERMISSION_KEYS.filter(
+  (k) => !RETIRED_PERMISSION_KEYS.includes(k),
+);
+
 export function permissionChanges(before: PermissionMap, after: PermissionMap) {
   return {
-    added: PERMISSION_KEYS.filter((k) => !before[k] && after[k]),
-    removed: PERMISSION_KEYS.filter((k) => before[k] && !after[k]),
+    added: LIVE_PERMISSION_KEYS.filter((k) => !before[k] && after[k]),
+    removed: LIVE_PERMISSION_KEYS.filter((k) => before[k] && !after[k]),
   };
+}
+
+export function defaultEditorPermissions(
+  current: PermissionMap,
+  defaults: PermissionMap,
+): PermissionMap {
+  const next: PermissionMap = { ...defaults };
+  for (const key of RETIRED_PERMISSION_KEYS) {
+    if (key in current) next[key] = current[key];
+  }
+  return next;
 }
