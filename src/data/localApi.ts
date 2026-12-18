@@ -4,6 +4,13 @@ import {
   seesHousePhoneClock,
   type HousePhoneClock,
 } from "./housePhoneClock";
+import {
+  intakeDraftSaveProblem,
+  normalizeIntakeDraftFields,
+  type IntakeDraft,
+  type IntakeDraftFields,
+  type LocalIntakeDraftRow,
+} from "./intakeDrafts";
 import { notifyReadinessChanged } from "./readinessSignal";
 import { normalizeAgencyIdentity, type AgencyIdentity } from "./agencyIdentity";
 import { buildConsentPacketPdf } from '../pdf/consentPacketPdf';
@@ -1459,7 +1466,33 @@ export interface ComplyraApi {
     pageCount?: number;
     effectiveOn?: string;
     enrolledOn?: string;
+    /**
+     * D62: activate from this Intake draft. The draft must still be a draft;
+     * on success it is marked activated (one draft, one Individual).
+     */
+    intakeDraftId?: string;
+    /**
+     * D62: the draft version (its updatedAt) the form was showing. Activation
+     * is refused if the draft was saved again since, so an old copy never
+     * scrubs a newer save.
+     */
+    intakeDraftUpdatedAt?: string;
   }): Promise<{ id: string; name: string }>;
+  /** D62: Intake drafts the signed-in person may see, newest first. */
+  listIntakeDrafts(): Promise<IntakeDraft[]>;
+  /**
+   * D62: save a new draft (no id) or save changes to one. Partial details
+   * are allowed; nothing here creates or touches a live Individual. Saving
+   * changes needs expectedUpdatedAt (the version that was loaded); a save
+   * over a newer save is refused rather than silently overwriting it.
+   */
+  saveIntakeDraft(input: {
+    id?: string | null;
+    fields: Partial<IntakeDraftFields>;
+    expectedUpdatedAt?: string | null;
+  }): Promise<IntakeDraft>;
+  /** D62: discard a draft (its details are removed; the Activity entry stays). */
+  discardIntakeDraft(id: string): Promise<void>;
   /**
    * Move an Individual onto another program site. Same cap as Intake —
    * a full house cannot take the transfer.
@@ -10931,14 +10964,37 @@ export class LocalApi implements ComplyraApi {
     pageCount?: number;
     effectiveOn?: string;
     enrolledOn?: string;
+    intakeDraftId?: string;
+    intakeDraftUpdatedAt?: string;
   }) {
     const session = assertSession(this.store);
-    if (!canCreateIndividual(session.roleKey)) {
-      throw new Error("Only a PM, nurse, or house manager can add an individual.");
+    // D62: creating the live Individual is the intake.activate capability
+    // (role default or per-person grant) — mirrors the restrictive
+    // individuals INSERT policy in 20261218180000.
+    if (!hasPermission(session, "intake.activate")) {
+      throw new Error("You do not have permission to activate an Individual.");
     }
     if (input.file) {
       assertCan(session, "documents.upload");
       assertChartPdf(input.file);
+    }
+    const draft = input.intakeDraftId
+      ? (this.store.db.intakeDrafts ?? []).find(
+          (row) => row.id === input.intakeDraftId && row.agencyId === session.agencyId,
+        )
+      : undefined;
+    // Same reach as save / list / discard (mirrors the activation trigger).
+    if (
+      input.intakeDraftId &&
+      (!draft ||
+        (draft.siteId &&
+          !canActAtSite(session, draft.siteId, this.store.db.assignments, this.store.db.individuals)))
+    ) {
+      throw new Error("That intake draft was not found.");
+    }
+    if (draft && draft.status !== "draft") throw new Error("That intake draft was already activated.");
+    if (draft && input.intakeDraftUpdatedAt !== draft.updatedAt) {
+      throw new Error("Someone else saved this intake draft after you opened it. Reopen it from Intake drafts to see the latest, then activate.");
     }
     const fullName = input.fullName.trim();
     if (!fullName) throw new Error("Enter the individual’s legal name.");
@@ -10998,6 +11054,29 @@ export class LocalApi implements ComplyraApi {
       "individual",
       person.id,
     );
+    if (draft) {
+      // Mirrors private.individuals_intake_draft_activation(): scrub the
+      // draft's details, link it to the new Individual, log the activation.
+      const now = new Date().toISOString();
+      Object.assign(draft, {
+        status: "activated" as const,
+        fields: normalizeIntakeDraftFields({}),
+        activatedIndividualId: person.id,
+        activatedBy: session.userId,
+        activatedAt: now,
+        updatedBy: session.userId,
+        updatedAt: now,
+      });
+      log(
+        this.store,
+        session,
+        "intake_draft.activated",
+        `${session.fullName} activated an Individual from an intake draft.`,
+        "individual",
+        person.id,
+        { intake_draft_id: draft.id, site_id: site.id, started_by: draft.startedBy, started_at: draft.startedAt },
+      );
+    }
     ensureTrainingChecklists(this.store);
     await persistMeta(this.store);
     if (input.file) {
@@ -11024,6 +11103,128 @@ export class LocalApi implements ComplyraApi {
       }
     }
     return { id: person.id, name: fullName };
+  }
+
+  // ===== D62: Intake drafts (mirrors save_intake_draft / list_intake_drafts /
+  // discard_intake_draft in 20261218180000). Drafts never enter
+  // db.individuals, so no roster, count, score or obligation sees them.
+  private intakeDraftVisible(session: SessionUser, row: LocalIntakeDraftRow) {
+    return (
+      row.agencyId === session.agencyId &&
+      row.status === "draft" &&
+      (!row.siteId ||
+        canActAtSite(session, row.siteId, this.store.db.assignments, this.store.db.individuals))
+    );
+  }
+
+  private intakeDraftView(row: LocalIntakeDraftRow): IntakeDraft {
+    const name = (id: string | null) =>
+      (id && this.store.db.profiles.find((p) => p.id === id)?.fullName) || "";
+    return {
+      id: row.id,
+      agencyId: row.agencyId,
+      siteId: row.siteId,
+      siteName: (row.siteId && this.store.db.sites.find((s) => s.id === row.siteId)?.name) || "",
+      fields: { ...row.fields },
+      startedBy: row.startedBy,
+      startedByName: name(row.startedBy),
+      startedAt: row.startedAt,
+      updatedBy: row.updatedBy,
+      updatedByName: name(row.updatedBy),
+      updatedAt: row.updatedAt,
+    };
+  }
+
+  async listIntakeDrafts(): Promise<IntakeDraft[]> {
+    const session = assertSession(this.store);
+    if (!hasPermission(session, "intake.save_draft") && !hasPermission(session, "intake.activate")) {
+      throw new Error("You do not have permission to see intake drafts.");
+    }
+    return (this.store.db.intakeDrafts ?? [])
+      .filter((row) => this.intakeDraftVisible(session, row))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((row) => this.intakeDraftView(row));
+  }
+
+  async saveIntakeDraft(input: {
+    id?: string | null;
+    fields: Partial<IntakeDraftFields>;
+    expectedUpdatedAt?: string | null;
+  }): Promise<IntakeDraft> {
+    const session = assertSession(this.store);
+    if (!hasPermission(session, "intake.save_draft")) {
+      throw new Error("You do not have permission to save intake drafts.");
+    }
+    const fields = normalizeIntakeDraftFields(input.fields as Record<string, unknown>);
+    const problem = intakeDraftSaveProblem(fields, centralTodayIso());
+    if (problem) throw new Error(problem);
+    if (fields.siteId) {
+      const site = this.store.db.sites.find(
+        (row) => row.id === fields.siteId && row.agencyId === session.agencyId,
+      );
+      if (!site || !canActAtSite(session, site.id, this.store.db.assignments, this.store.db.individuals)) {
+        throw new Error("Choose a program site you can add Individuals to.");
+      }
+    }
+    const drafts = (this.store.db.intakeDrafts ??= []);
+    const now = new Date().toISOString();
+    let row: LocalIntakeDraftRow;
+    if (!input.id) {
+      row = {
+        id: crypto.randomUUID(),
+        agencyId: session.agencyId,
+        siteId: fields.siteId || null,
+        fields,
+        status: "draft",
+        startedBy: session.userId,
+        startedAt: now,
+        updatedBy: session.userId,
+        updatedAt: now,
+        activatedIndividualId: null,
+        activatedBy: null,
+        activatedAt: null,
+      };
+      drafts.push(row);
+      log(this.store, session, "intake_draft.created",
+        `${session.fullName} started an intake draft.`, "intake_draft", row.id,
+        { intake_draft_id: row.id, site_id: row.siteId });
+    } else {
+      const found = drafts.find((d) => d.id === input.id && this.intakeDraftVisible(session, d));
+      if (!found) {
+        throw new Error("That intake draft was not found. It may have been activated or discarded.");
+      }
+      if (!input.expectedUpdatedAt || input.expectedUpdatedAt !== found.updatedAt) {
+        throw new Error("Someone else saved this intake draft after you opened it. Reopen it from Intake drafts to see the latest, then make your changes.");
+      }
+      // A strictly newer version even within the same millisecond, so the
+      // concurrency check above can always tell two saves apart.
+      const version =
+        now > found.updatedAt ? now : new Date(Date.parse(found.updatedAt) + 1).toISOString();
+      Object.assign(found, { fields, siteId: fields.siteId || null, updatedBy: session.userId, updatedAt: version });
+      row = found;
+      log(this.store, session, "intake_draft.updated",
+        `${session.fullName} saved changes to an intake draft.`, "intake_draft", row.id,
+        { intake_draft_id: row.id, site_id: row.siteId, started_by: row.startedBy });
+    }
+    await persistMeta(this.store);
+    return this.intakeDraftView(row);
+  }
+
+  async discardIntakeDraft(id: string): Promise<void> {
+    const session = assertSession(this.store);
+    if (!hasPermission(session, "intake.save_draft")) {
+      throw new Error("You do not have permission to discard intake drafts.");
+    }
+    const drafts = this.store.db.intakeDrafts ?? [];
+    const index = drafts.findIndex((d) => d.id === id && this.intakeDraftVisible(session, d));
+    if (index < 0) {
+      throw new Error("That intake draft was not found. It may have been activated or discarded.");
+    }
+    const [row] = drafts.splice(index, 1);
+    log(this.store, session, "intake_draft.discarded",
+      `${session.fullName} discarded an intake draft.`, "intake_draft", row.id,
+      { intake_draft_id: row.id, site_id: row.siteId, started_by: row.startedBy, started_at: row.startedAt });
+    await persistMeta(this.store);
   }
 
   async reassignIndividualToSite(individualId: string, siteId: string) {
