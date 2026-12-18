@@ -610,12 +610,31 @@ describe("KioskAdmin", () => {
     assert.ok(html.includes('type="password"') === false, "no entry field until HR picks a row");
   });
 
-  it("gates the token section on hub.manage_staffing and the sign-in card on the HR seat", () => {
+  it("gates the token section on timeclock.manage_kiosk_credentials and the sign-in card on the HR seat", () => {
     const store = makeKioskStore();
+    // D64 ripple: a default Program Manager (hub.manage_staffing, no grant)
+    // is no longer offered the pairing tokens.
+    const pmDefault = renderToStaticMarkup(
+      <KioskAdmin
+        session={makeSession({
+          role: "manager",
+          roleKey: "program_manager",
+          permissions: { ...PM_PERMISSIONS, "hub.manage_pay_settings": false, "timeclock.manage_kiosk_credentials": false },
+        } as Partial<SessionUser>)}
+        store={store}
+        sites={sites}
+        staffList={staffList}
+        initialTokens={tokens}
+        initialSignIn={signIn}
+      />,
+    );
+    assert.ok(!pmDefault.includes("Pairing tokens"), "a default PM is not offered the kiosk tokens");
+    assert.ok(!pmDefault.includes("Rotate"), "nor rotate");
+
     const staffingOnly = renderToStaticMarkup(
       <KioskAdmin
         session={makeSession({
-          permissions: { "hub.access": true, "hub.manage_staffing": true, "hub.manage_pay_settings": false },
+          permissions: { "hub.access": true, "timeclock.manage_kiosk_credentials": true, "hub.manage_pay_settings": false },
         })}
         store={store}
         sites={sites}
@@ -624,13 +643,13 @@ describe("KioskAdmin", () => {
         initialSignIn={signIn}
       />,
     );
-    assert.ok(staffingOnly.includes("Pairing tokens"));
+    assert.ok(staffingOnly.includes("Pairing tokens"), "a granted seat is offered the kiosk tokens");
     assert.ok(!staffingOnly.includes("Kiosk clock sign-in"), "a program manager does not get the last-4 card");
 
     const payOnly = renderToStaticMarkup(
       <KioskAdmin
         session={makeSession({
-          permissions: { "hub.access": true, "hub.manage_staffing": false, "hub.manage_pay_settings": true },
+          permissions: { "hub.access": true, "timeclock.manage_kiosk_credentials": false, "hub.manage_pay_settings": true },
         })}
         store={store}
         sites={sites}
@@ -639,7 +658,7 @@ describe("KioskAdmin", () => {
         initialSignIn={signIn}
       />,
     );
-    assert.ok(!payOnly.includes("Pairing tokens"), "tokens hidden without hub.manage_staffing");
+    assert.ok(!payOnly.includes("Pairing tokens"), "tokens hidden without timeclock.manage_kiosk_credentials");
     assert.ok(!payOnly.includes("Kiosk clock sign-in"), "pay settings alone is not the HR seat");
 
     const hrNoInvite = renderToStaticMarkup(

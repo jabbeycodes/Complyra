@@ -147,6 +147,18 @@ export const PERMISSION_KEYS = [
   // Mark a period exported, plus the export's own data reads (per-site pay
   // rates, employee numbers, assigning a missing number at export).
   "payroll.export",
+  // D64 ripple (2026-12-18): the two pay-adjacent time-clock controls the
+  // Program Manager could still change by default join the same grantable
+  // family — HR + administrator by default, grantable to / revocable from any
+  // one staff member by an administrator (Manage access;
+  // set_pipeline_permission_grant, logged), read live by the database
+  // (20261218020000):
+  //   - the house kiosks' pairing credentials (generate / rotate / revoke a
+  //     kiosk token) — private.guard_hr_kiosk_token on hr_kiosk_tokens;
+  "timeclock.manage_kiosk_credentials",
+  //   - each home's "clock in and out from the phone" (remote punch) switch —
+  //     public.set_site_phone_clock and private.guard_site_phone_clock.
+  "timeclock.manage_remote_punch",
 ] as const;
 
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
@@ -461,6 +473,10 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "payroll.lock_period",
       "payroll.reopen_period",
       "payroll.export",
+      // D64 ripple: HR owns the time-clock credentials and the per-home
+      // phone clock-in switch.
+      "timeclock.manage_kiosk_credentials",
+      "timeclock.manage_remote_punch",
       // MESSAGING: HR is an operational staff role for internal messaging
       // (messaging is staff communication, not a care-record surface).
       "messages.use",
@@ -628,6 +644,9 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   "payroll.lock_period": "Lock pay periods",
   "payroll.reopen_period": "Reopen a locked or exported pay period (a reason is required and logged)",
   "payroll.export": "Export payroll (mark a period sent to payroll; reads pay rates and employee numbers for the file)",
+  // D64 ripple
+  "timeclock.manage_kiosk_credentials": "Pair house kiosks (generate, rotate and revoke kiosk tokens)",
+  "timeclock.manage_remote_punch": "Turn phone clock-in (remote punch) on or off for each home",
 };
 
 /**

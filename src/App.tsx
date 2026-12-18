@@ -135,12 +135,13 @@ import AgencyLogoSettings, { AgencyMark } from "./features/AgencyLogoSettings";
 import ProfileSignatureSection from "./features/signatures/ProfileSignatureSection";
 import SignatureSettingsSection from "./features/signatures/SignatureSettingsSection";
 import HousePhoneClockSettings from "./features/settings/HousePhoneClockSettings";
+import { seesHousePhoneClock } from "./data/housePhoneClock";
 import { DeleteAccountSection } from "./features/settings/DeleteAccountSection";
 import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
 import PipelineGrantsControl from "./features/roles/PipelineGrantsControl";
-import { PAYROLL_GRANT_KEYS, PROTECTED_VALUE_GRANT_KEYS, STAFF_ASSIGNMENT_GRANT_KEYS } from "./data/ispConfiguration";
+import { PAYROLL_GRANT_KEYS, PROTECTED_VALUE_GRANT_KEYS, STAFF_ASSIGNMENT_GRANT_KEYS, TIMECLOCK_GRANT_KEYS } from "./data/ispConfiguration";
 import {
   canReviewDocuments,
 } from "./features/documents/documents";
@@ -2362,6 +2363,24 @@ function WorkspaceApp() {
                               />
                             </section>
                           )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Time clock</h3>
+                              <p className="cell-sub">
+                                HR and administrators hold these by default. Grant either of them to anyone else
+                                here. Every grant and revoke is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-timeclock`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={TIMECLOCK_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
                           {canManageQaAuditorGrants(session) && (
                             <section>
                               <h3>QA auditor</h3>
@@ -2942,17 +2961,20 @@ function WorkspaceApp() {
                     signatures: <SignatureSettingsSection onSaved={notify} />,
                     homes: (
                       <>
-                        <div className="settings-row">
-                          <span>
-                            <strong>Shift times and home facts</strong>
-                            <small>{programSiteCountLabel(sites.length)}</small>
-                            <small>Set on each home’s own page. Agency rules apply to every home.</small>
-                          </span>
-                          <button className="button" onClick={() => navigate("Sites & programs")}>
-                            Open homes
-                          </button>
-                        </div>
-                        <HousePhoneClockSettings onSaved={notify} />
+                        {["administrator", "program_manager", "house_manager"].includes(session.roleKey) && (
+                          <div className="settings-row">
+                            <span>
+                              <strong>Shift times and home facts</strong>
+                              <small>{programSiteCountLabel(sites.length)}</small>
+                              <small>Set on each home’s own page. Agency rules apply to every home.</small>
+                            </span>
+                            <button className="button" onClick={() => navigate("Sites & programs")}>
+                              Open homes
+                            </button>
+                          </div>
+                        )}
+                        {/* D64 ripple: offered only to holders of timeclock.manage_remote_punch. */}
+                        {seesHousePhoneClock(session) && <HousePhoneClockSettings onSaved={notify} />}
                       </>
                     ),
                     personal: (

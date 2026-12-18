@@ -1,5 +1,6 @@
 import {
   canChangeHousePhoneClock,
+  PHONE_CLOCK_REFUSED_MESSAGE,
   seesHousePhoneClock,
   type HousePhoneClock,
 } from "./housePhoneClock";
@@ -7184,11 +7185,9 @@ export class HostedApi implements ComplyraApi {
   async listHousePhoneClock(): Promise<HousePhoneClock[]> {
     const session = await this.requireSession();
     if (!seesHousePhoneClock(session)) return [];
-    const { data, error } = await this.client
-      .from("sites")
-      .select("id, name, phone_clock_enabled")
-      .eq("agency_id", session.agencyId)
-      .order("name");
+    const { data, error } = await this.client.rpc("list_site_phone_clock", {
+      p_agency_id: session.agencyId,
+    });
     throwIf(error, "Could not load the homes.");
     return ((data ?? []) as Record<string, unknown>[]).map((row) => ({
       siteId: row.id as string,
@@ -7201,13 +7200,10 @@ export class HostedApi implements ComplyraApi {
   async setHousePhoneClock(siteId: string, enabled: boolean) {
     const session = await this.requireSession();
     if (!canChangeHousePhoneClock(session, siteId)) {
-      throw new Error(
-        session.roleKey === "house_manager"
-          ? "House managers can change their own home only."
-          : "Only an administrator or a manager can change phone clock-in.",
-      );
+      throw new Error(PHONE_CLOCK_REFUSED_MESSAGE);
     }
-    // The database checks the role again and writes the audit row.
+    // The database checks timeclock.manage_remote_punch again (role default
+    // or per-person grant) and writes the audit row.
     const { error } = await this.client.rpc("set_site_phone_clock", {
       p_site_id: siteId,
       p_enabled: enabled,

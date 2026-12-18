@@ -1,5 +1,6 @@
 import {
   canChangeHousePhoneClock,
+  PHONE_CLOCK_REFUSED_MESSAGE,
   seesHousePhoneClock,
   type HousePhoneClock,
 } from "./housePhoneClock";
@@ -10440,11 +10441,7 @@ export class LocalApi implements ComplyraApi {
     );
     if (!site) throw new Error("Home not found.");
     if (!canChangeHousePhoneClock(session, site.id)) {
-      throw new Error(
-        session.roleKey === "house_manager"
-          ? "House managers can change their own home only."
-          : "Only an administrator or a manager can change phone clock-in.",
-      );
+      throw new Error(PHONE_CLOCK_REFUSED_MESSAGE);
     }
     if ((site.phoneClockEnabled !== false) === enabled) return;
     site.phoneClockEnabled = enabled;

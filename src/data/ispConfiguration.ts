@@ -190,6 +190,10 @@ export const PIPELINE_GRANTABLE_KEYS = [
   "payroll.reopen_period",
   "payroll.export",
   "hub.manage_pay_settings",
+  // D64 ripple: the time-clock controls — HR + administrator by role default,
+  // grantable per person the same way (20261218020000).
+  "timeclock.manage_kiosk_credentials",
+  "timeclock.manage_remote_punch",
 ] as const;
 export type PipelineGrantableKey = (typeof PIPELINE_GRANTABLE_KEYS)[number];
 
@@ -217,6 +221,12 @@ export const PAYROLL_GRANT_KEYS = [
   "payroll.reopen_period",
   "payroll.export",
   "hub.manage_pay_settings",
+] as const satisfies readonly PipelineGrantableKey[];
+
+/** D64 ripple: the time-clock keys (the Manage access "Time clock" section). */
+export const TIMECLOCK_GRANT_KEYS = [
+  "timeclock.manage_kiosk_credentials",
+  "timeclock.manage_remote_punch",
 ] as const satisfies readonly PipelineGrantableKey[];
 
 export const PIPELINE_GRANT_LABELS: Record<PipelineGrantableKey, { title: string; help: string }> = {
@@ -259,6 +269,14 @@ export const PIPELINE_GRANT_LABELS: Record<PipelineGrantableKey, { title: string
   "hub.manage_pay_settings": {
     title: "Edit pay settings and pay rates",
     help: "Overtime rules, leave accrual, per-site pay rates and employee numbers.",
+  },
+  "timeclock.manage_kiosk_credentials": {
+    title: "Pair house kiosks",
+    help: "Generate, rotate and revoke the pairing tokens that open a home’s kiosk time clock.",
+  },
+  "timeclock.manage_remote_punch": {
+    title: "Turn phone clock-in on or off",
+    help: "Choose, home by home, whether staff may clock in and out from their phone. The kiosk is never affected.",
   },
 };
 
