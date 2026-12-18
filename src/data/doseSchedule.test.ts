@@ -1,6 +1,7 @@
 /**
- * T119: the pure next-due-dose rule and the dose consumers that honour it
- * (site due items / bell, the closed-app sweep, shift accountability).
+ * The pure first-dose rule (T490 / D66: from the order's start date) and the
+ * dose consumers that honour the stamp (site due items / bell, the
+ * closed-app sweep, shift accountability; T119 cutoff mechanics).
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -11,36 +12,42 @@ import { medicationAccountabilityItems } from "./shiftAccountability";
 
 const BID = ["08:00", "20:00"];
 
-test("T119 firstDueDose: activation before the first dose time keeps all of today's doses", () => {
-  assert.deepEqual(firstDueDose({ doseTimes: BID, now: new Date("2026-12-10T13:30:00Z") }), { date: "2026-12-10", time: "08:00" });
+test("T490 firstDueDose: an order starting today schedules today's first dose whatever the activation minute", () => {
+  for (const now of ["2026-12-10T13:30:00Z", "2026-12-10T18:00:00Z", "2026-12-11T03:30:00Z", "2026-12-10T14:00:59Z"]) {
+    assert.deepEqual(
+      firstDueDose({ doseTimes: BID, now: new Date(now), startDate: "2026-12-10" }),
+      { date: "2026-12-10", time: "08:00" },
+      `activated ${now}`,
+    );
+  }
 });
 
-test("T119 firstDueDose: activation between two dose times starts at the later one", () => {
-  assert.deepEqual(firstDueDose({ doseTimes: BID, now: new Date("2026-12-10T18:00:00Z") }), { date: "2026-12-10", time: "20:00" });
+test("T490 firstDueDose: the reported case — 8 a.m. daily, start Dec 16, activated Dec 17 9:30 a.m. -> Dec 16 08:00", () => {
+  assert.deepEqual(
+    firstDueDose({ doseTimes: ["08:00"], now: new Date("2026-12-17T15:30:00Z"), startDate: "2026-12-16" }),
+    { date: "2026-12-16", time: "08:00" },
+  );
 });
 
-test("T119 firstDueDose: activation after the last dose time starts tomorrow", () => {
-  assert.deepEqual(firstDueDose({ doseTimes: BID, now: new Date("2026-12-11T03:30:00Z") }), { date: "2026-12-11", time: "08:00" });
-});
-
-test("T119 firstDueDose: activation at the dose minute keeps that dose", () => {
-  assert.deepEqual(firstDueDose({ doseTimes: BID, now: new Date("2026-12-10T14:00:59Z") }), { date: "2026-12-10", time: "08:00" });
-});
-
-test("T119 firstDueDose: the agency-timezone boundary — judged on Central, not UTC or the device", () => {
-  // 01:00 UTC Dec 11 = 7:00 p.m. CST Dec 10.
-  assert.deepEqual(firstDueDose({ doseTimes: BID, now: new Date("2026-12-11T01:00:00Z") }), { date: "2026-12-10", time: "20:00" });
-  // 05:30 UTC Dec 11 = 11:30 p.m. CST Dec 10 -> next Central morning.
-  assert.deepEqual(firstDueDose({ doseTimes: BID, now: new Date("2026-12-11T05:30:00Z") }), { date: "2026-12-11", time: "08:00" });
-  // Daylight time: 14:30 UTC Jul 10 = 9:30 a.m. CDT.
-  assert.deepEqual(firstDueDose({ doseTimes: BID, now: new Date("2026-07-10T14:30:00Z") }), { date: "2026-07-10", time: "20:00" });
-});
-
-test("T119 firstDueDose: a future start date starts there; a back-dated one never back-fills", () => {
+test("T490 firstDueDose: a back-dated start surfaces the doses in between; a future start starts there", () => {
   const noon = new Date("2026-12-10T18:00:00Z");
+  assert.deepEqual(firstDueDose({ doseTimes: BID, now: noon, startDate: "2026-12-01" }), { date: "2026-12-01", time: "08:00" });
   assert.deepEqual(firstDueDose({ doseTimes: BID, now: noon, startDate: "2026-12-15" }), { date: "2026-12-15", time: "08:00" });
-  assert.deepEqual(firstDueDose({ doseTimes: BID, now: noon, startDate: "2026-12-01" }), { date: "2026-12-10", time: "20:00" });
-  assert.deepEqual(firstDueDose({ doseTimes: BID, now: noon, startDate: "2026-12-10" }), { date: "2026-12-10", time: "20:00" });
+  assert.deepEqual(firstDueDose({ doseTimes: BID, now: noon, startDate: "2026-12-15T00:00:00Z" }), { date: "2026-12-15", time: "08:00" });
+});
+
+test("T490 firstDueDose: no start date falls back to the activation day on the agency (Central) clock", () => {
+  // 05:30 UTC Dec 11 = 11:30 p.m. CST Dec 10.
+  assert.deepEqual(firstDueDose({ doseTimes: BID, now: new Date("2026-12-11T05:30:00Z") }), { date: "2026-12-10", time: "08:00" });
+  // 06:30 UTC Dec 11 = 12:30 a.m. CST Dec 11.
+  assert.deepEqual(firstDueDose({ doseTimes: BID, now: new Date("2026-12-11T06:30:00Z") }), { date: "2026-12-11", time: "08:00" });
+});
+
+test("T490 firstDueDose: unsorted / repeated times are ordered by time of day", () => {
+  assert.deepEqual(
+    firstDueDose({ doseTimes: ["20:00", " 08:00", "08:00"], now: new Date("2026-12-10T18:00:00Z"), startDate: "2026-12-10" }),
+    { date: "2026-12-10", time: "08:00" },
+  );
 });
 
 test("T119 firstDueDose: PRN / no dose times schedule nothing", () => {
@@ -126,5 +133,21 @@ test("T119: shift accountability owes no dose before the first dose", () => {
   assert.deepEqual(
     items.map((item) => item.id),
     ["acc-med:2026-12-10:lev:20:00", "acc-med:2026-12-11:lev:08:00", "acc-med:2026-12-11:lev:20:00"],
+  );
+});
+
+test("T490: a slot on the start date that has passed is owed (overdue), not skipped", () => {
+  const first = firstDueDose({ doseTimes: BID, now: new Date("2026-12-10T18:00:00Z"), startDate: "2026-12-10" })!;
+  const start = { firstDoseDate: first.date, firstDoseTime: first.time };
+  assert.deepEqual(scheduledDoseTimesOn(BID, start, "2026-12-10"), ["08:00", "20:00"]);
+  assert.deepEqual(scheduledDoseTimesOn(BID, start, "2026-12-09"), [], "nothing before the start date");
+  assert.deepEqual(
+    computeMedDueItems({
+      doseDate: "2026-12-10",
+      nowMinutes: 12 * 60,
+      marks: [],
+      scheduledDoses: [dose({ firstDoseDate: first.date, firstDoseTime: first.time })],
+    }).map((i) => `${i.doseTime} ${i.state}`),
+    ["08:00 overdue"],
   );
 });

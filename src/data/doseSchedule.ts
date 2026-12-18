@@ -1,33 +1,38 @@
 /**
- * T119: where an activated order's dose schedule begins.
+ * Where an activated order's dose schedule begins.
  *
- * Activating a medication order starts its MAR schedule at the NEXT DUE
- * DOSE. A dose time that already passed on the activation day is never
- * scheduled, so it is never "due", "overdue", "unmarked" or "no record".
- * The first dose is worked out on the AGENCY clock (America/Chicago, the
- * same clock as dueItemClock and the database's agency-day rules), never
- * on UTC or the viewer's device clock:
+ * T490 / D66 (Therap parity): the schedule begins on the ORDER'S START
+ * DATE, not at the activation timestamp. The first scheduled dose is the
+ * earliest dose time on the start date, judged on the AGENCY clock
+ * (America/Chicago, the same clock as dueItemClock and the database's
+ * agency-day rules):
  *
- * - The order starts in the future (its start date is after the agency's
- *   today): the first dose is the earliest dose time on the start date.
- * - Otherwise, a dose time still ahead of now (or at the current minute)
- *   today is the first dose. An order activated before today's first time
- *   keeps all of today's doses.
- * - Every dose time today has passed: the first dose is the earliest dose
- *   time tomorrow.
+ * - Start date today: every dose time today is scheduled, so a dose due
+ *   today is recordable today (a time already past reads late / overdue
+ *   in the usual way, never "before the first scheduled dose").
+ * - Start date in the past (back-dated, or an order discontinued and
+ *   re-added with an earlier start): the doses between the start date and
+ *   today surface on the MAR as owed, with the usual late / overdue
+ *   treatment; none is silently skipped.
+ * - Start date in the future: nothing is markable early; the first dose
+ *   is the earliest dose time on the start date.
+ * - No start date (local rows that predate the field): the activation day
+ *   on the agency clock stands in for it.
  * - PRN, or no fixed dose times: nothing is scheduled, so there is no first
- *   dose (null). A PRN medication can be given and logged from activation;
- *   it never has scheduled slots to back-fill.
+ *   dose (null).
+ *
+ * This replaces the T119 rule ("start at the next due dose after
+ * activation"), which keyed the first dose to the activation moment and
+ * made a script whose first dose is today unrecordable until tomorrow.
  *
  * The first dose is stamped on the medication's inventory row
  * (med_inventory.first_dose_date / first_dose_time). On hosted, a database
- * trigger stamps it on the order's draft -> active flip using the database
- * clock, so every client gets the same schedule. Rows without a stamp
- * (every medication activated before T119, and meds set up off-order)
- * schedule every slot as before.
+ * trigger stamps it on the order's draft -> active flip, so every client
+ * gets the same schedule. Rows without a stamp (meds activated before
+ * T119, and meds set up off-order) schedule every slot.
  *
  * The SQL twin is private.med_first_due_dose() in
- * supabase/migrations/20261210120000_med_activation_next_due_dose.sql.
+ * supabase/migrations/20261218030000_t490_first_dose_from_start_date.sql.
  */
 
 export const DOSE_SCHEDULE_TIME_ZONE = "America/Chicago";
@@ -69,20 +74,16 @@ export function agencyDayMinutes(
   };
 }
 
-function nextIsoDay(isoDate: string): string {
-  const [y, m, d] = isoDate.split("-").map(Number);
-  const next = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + 1));
-  return next.toISOString().slice(0, 10);
-}
-
 /**
- * The next due dose for a schedule activated at `now` (agency clock).
+ * The first scheduled dose of an order: the earliest dose time on its start
+ * date (agency clock). `now` only stands in for a missing start date.
  * Null when there is nothing to schedule (PRN / no dose times).
  */
 export function firstDueDose(input: {
   doseTimes: readonly string[];
+  /** The activation moment; its agency day is used only when there is no start date. */
   now: Date;
-  /** The order's start date; a future start date moves the first dose there. */
+  /** The order's start date (YYYY-MM-DD); the schedule begins on it. */
   startDate?: string | null;
   timeZone?: string;
 }): FirstDueDose | null {
@@ -90,12 +91,10 @@ export function firstDueDose(input: {
     (a, b) => minutesOf(a) - minutesOf(b),
   );
   if (times.length === 0) return null;
-  const clock = agencyDayMinutes(input.now, input.timeZone);
-  const startDate = input.startDate ? input.startDate.slice(0, 10) : null;
-  if (startDate && startDate > clock.date) return { date: startDate, time: times[0] };
-  const later = times.find((t) => minutesOf(t) >= clock.minutes);
-  if (later) return { date: clock.date, time: later };
-  return { date: nextIsoDay(clock.date), time: times[0] };
+  const startDate = input.startDate
+    ? input.startDate.slice(0, 10)
+    : agencyDayMinutes(input.now, input.timeZone).date;
+  return { date: startDate, time: times[0] };
 }
 
 /** True when the dose slot (agency day + HH:MM) is on the schedule. */

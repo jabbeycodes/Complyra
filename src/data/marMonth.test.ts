@@ -216,6 +216,63 @@ describe("buildMarMonth", () => {
     assert.equal(month.rows[0].dueCount, 3);
   });
 
+  it("T490: a med discontinued and re-added on the same medication stays on order from the re-added start date", () => {
+    const discontinued = {
+      id: "o1",
+      medicationId: "med-1",
+      medicationName: "Simulamine",
+      dose: "10 mg",
+      isPrn: false,
+      status: "discontinued",
+      startDate: "2026-11-07",
+      discontinuedAt: "2026-11-07T16:00:00.000Z",
+    } as MedicationOrder;
+    const readded = {
+      ...discontinued,
+      id: "o2",
+      status: "active",
+      startDate: "2026-11-06",
+      discontinuedAt: null,
+    } as MedicationOrder;
+    const month = buildMarMonth(
+      base({
+        inventory: [view({ doseTimes: ["08:00"], firstDoseDate: "2026-11-06", firstDoseTime: "08:00" })],
+        orders: [discontinued, readded],
+        nowMinutes: 10 * 60,
+      }),
+    );
+    const cells = month.rows[0].cells;
+    assert.equal(cells[4].status, "not_ordered", "Nov 5: before the re-added start date");
+    assert.equal(cells[5].status, "no_record", "Nov 6: the re-added start date is owed");
+    assert.equal(cells[7].status, "no_record", "Nov 8: past the old order's discontinue day, the re-added order still covers it");
+    assert.equal(cells[9].status, "no_record", "Nov 10 (today, window closed): owed today");
+    assert.equal(cells[10].status, "not_due");
+  });
+
+  it("ends an order span on the Central discontinue day, not the next UTC day", () => {
+    const earlier = {
+      id: "o1",
+      medicationId: "med-1",
+      medicationName: "Simulamine",
+      dose: "10 mg",
+      isPrn: false,
+      status: "discontinued",
+      startDate: "2026-11-02",
+      discontinuedAt: "2026-11-03T18:00:00.000Z",
+    } as MedicationOrder;
+    const later = {
+      ...earlier,
+      id: "o2",
+      startDate: "2026-11-05",
+      // 7:30 PM CST on Nov 7 is already Nov 8 in UTC.
+      discontinuedAt: "2026-11-08T01:30:00.000Z",
+    } as MedicationOrder;
+    const month = buildMarMonth(base({ orders: [earlier, later] }));
+    const cells = month.rows[0].cells;
+    assert.equal(cells[6].status, "no_record", "Nov 7: Central discontinue day is still on order");
+    assert.equal(cells[7].status, "not_ordered", "Nov 8: next Central day is not on order");
+  });
+
   it("counts PRN doses per day on the PRN row", () => {
     const month = buildMarMonth(
       base({

@@ -1,32 +1,33 @@
--- T119 ACTIVATION SCHEDULES FROM THE NEXT DUE DOSE: hosted enforcement.
--- Activating an order mid-day used to back-fill the dose whose time had
--- already passed, and it read overdue at once. The draft -> active flip now
--- stamps the first scheduled dose on the agency (Central) clock, and only
--- activation may set it.
+-- ACTIVATION STAMPS THE FIRST SCHEDULED DOSE: hosted enforcement.
+-- T119 added the stamp on the draft -> active flip (agency / Central clock)
+-- and the guard that only activation may set it. T490 / D66 changed the
+-- rule: the first dose is the earliest dose time on the ORDER'S START DATE,
+-- so a dose due today is recordable today and a back-dated start surfaces
+-- the doses in between.
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 select plan(21);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
--- ── The next-due rule itself (fixed instants, agency clock) ──
-select is((select row(first_date, first_time)::text from private.med_first_due_dose(ARRAY['08:00','20:00'], null, '2026-12-10 07:30 America/Chicago')),
-  row('2026-12-10'::date, '08:00'::text)::text, 'Activated before the first dose time: today''s doses are all kept');
-select is((select row(first_date, first_time)::text from private.med_first_due_dose(ARRAY['08:00','20:00'], null, '2026-12-10 12:00 America/Chicago')),
-  row('2026-12-10'::date, '20:00'::text)::text, 'Activated between two dose times: the passed one is skipped, the later one kept');
-select is((select row(first_date, first_time)::text from private.med_first_due_dose(ARRAY['08:00','20:00'], null, '2026-12-10 21:00 America/Chicago')),
-  row('2026-12-11'::date, '08:00'::text)::text, 'Activated after the last dose time: the schedule starts tomorrow');
-select is((select row(first_date, first_time)::text from private.med_first_due_dose(ARRAY['08:00','20:00'], null, '2026-12-10 08:00 America/Chicago')),
-  row('2026-12-10'::date, '08:00'::text)::text, 'Activated at the dose minute: that dose is still due');
-select is((select row(first_date, first_time)::text from private.med_first_due_dose(ARRAY['08:00','20:00'], null, '2026-12-11T01:00:00Z')),
-  row('2026-12-10'::date, '20:00'::text)::text, 'Agency-timezone boundary: 01:00 UTC is 7 p.m. Central the day before, so tonight''s 8 p.m. dose is next');
+-- ── The first-dose rule itself (T490 / D66: from the order's start date) ──
+select is((select row(first_date, first_time)::text from private.med_first_due_dose(ARRAY['08:00','20:00'], '2026-12-10', '2026-12-10 07:30 America/Chicago')),
+  row('2026-12-10'::date, '08:00'::text)::text, 'Starts today, activated before the first dose time: today''s doses are all scheduled');
+select is((select row(first_date, first_time)::text from private.med_first_due_dose(ARRAY['08:00','20:00'], '2026-12-10', '2026-12-10 12:00 America/Chicago')),
+  row('2026-12-10'::date, '08:00'::text)::text, 'T490: starts today, activated after a dose time: that dose is still scheduled (recordable today, late)');
+select is((select row(first_date, first_time)::text from private.med_first_due_dose(ARRAY['08:00','20:00'], '2026-12-10', '2026-12-10 21:00 America/Chicago')),
+  row('2026-12-10'::date, '08:00'::text)::text, 'T490: starts today, activated after the last dose time: today is still scheduled, not tomorrow');
+select is((select row(first_date, first_time)::text from private.med_first_due_dose(ARRAY['08:00'], '2026-12-16', '2026-12-17 09:30 America/Chicago')),
+  row('2026-12-16'::date, '08:00'::text)::text, 'T490 repro: once-daily 8:00 order starting Dec 16, activated Dec 17 9:30 -> first dose Dec 16 8:00, not Dec 18');
 select is((select row(first_date, first_time)::text from private.med_first_due_dose(ARRAY['08:00','20:00'], null, '2026-12-11T05:30:00Z')),
-  row('2026-12-11'::date, '08:00'::text)::text, 'Agency-timezone boundary: 11:30 p.m. Central starts at the next Central morning');
+  row('2026-12-10'::date, '08:00'::text)::text, 'No start date: the activation day on the Central clock (11:30 p.m. CST Dec 10), not the UTC day');
+select is((select row(first_date, first_time)::text from private.med_first_due_dose(ARRAY['08:00','20:00'], null, '2026-12-11T06:30:00Z')),
+  row('2026-12-11'::date, '08:00'::text)::text, 'No start date: just past Central midnight is the new Central day');
 select is((select row(first_date, first_time)::text from private.med_first_due_dose(ARRAY['08:00','20:00'], '2026-12-15', '2026-12-10 12:00 America/Chicago')),
   row('2026-12-15'::date, '08:00'::text)::text, 'An order that starts in the future starts at its start date''s first dose');
 select is((select row(first_date, first_time)::text from private.med_first_due_dose(ARRAY['08:00','20:00'], '2026-12-01', '2026-12-10 12:00 America/Chicago')),
-  row('2026-12-10'::date, '20:00'::text)::text, 'A back-dated start date never back-fills');
-select is((select row(first_date, first_time)::text from private.med_first_due_dose(ARRAY['20:00','08:00','08:00'], null, '2026-12-10 07:00 America/Chicago')),
+  row('2026-12-01'::date, '08:00'::text)::text, 'T490: a back-dated start surfaces the doses in between (first dose = the start date)');
+select is((select row(first_date, first_time)::text from private.med_first_due_dose(ARRAY['20:00','08:00','08:00'], '2026-12-10', '2026-12-10 07:00 America/Chicago')),
   row('2026-12-10'::date, '08:00'::text)::text, 'Unsorted / repeated dose times are ordered by time of day');
 select ok((select first_date is null and first_time is null from private.med_first_due_dose('{}'::text[], null, now())),
   'PRN / no dose times: nothing to schedule, no first dose');
@@ -86,13 +87,11 @@ select lives_ok($$update med_inventory set dose_times = ARRAY['08:00','14:00','2
 
 -- ── What the activation stamped ──
 select is((select row(first_dose_date, first_dose_time)::text from med_inventory where medication_id='f1190000-0000-0000-0000-000000000101'),
-  (select row(first_date, first_time)::text from private.med_first_due_dose(ARRAY['08:00','20:00'], (now() at time zone 'America/Chicago')::date, now())),
-  'Activation stamped the next due dose from the database clock, and the later schedule edit left it alone');
-select ok((select (first_dose_date, split_part(first_dose_time,':',1)::int * 60 + split_part(first_dose_time,':',2)::int)
-             >= ((now() at time zone 'America/Chicago')::date,
-                 extract(hour from now() at time zone 'America/Chicago')::int * 60 + extract(minute from now() at time zone 'America/Chicago')::int)
+  row((now() at time zone 'America/Chicago')::date, '08:00'::text)::text,
+  'T490: activation stamped the start date''s first dose time, whatever the activation minute, and the later schedule edit left it alone');
+select ok((select first_dose_date <= (now() at time zone 'America/Chicago')::date
            from med_inventory where medication_id='f1190000-0000-0000-0000-000000000101'),
-  'The first scheduled dose is never earlier than the activation minute (no back-filled, instantly overdue dose)');
+  'T490: an order starting today has its first scheduled dose today (recordable today, never pushed to tomorrow)');
 select is((select row(first_dose_date, first_dose_time)::text from med_inventory where medication_id='f1190000-0000-0000-0000-000000000102'),
   row((now() at time zone 'America/Chicago')::date + 3, '08:00'::text)::text,
   'A future-start order''s first dose is the start date''s first time');

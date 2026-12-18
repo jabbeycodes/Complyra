@@ -8872,9 +8872,10 @@ export class LocalApi implements ComplyraApi {
       });
     }
     // Project the order's dose times onto the MAR schedule (med_inventory).
-    // T119: the schedule starts at the NEXT DUE DOSE on the agency clock —
-    // times already passed today are never back-filled (the hosted twin is
-    // the database trigger on the draft -> active flip).
+    // T490 / D66: the schedule starts on the ORDER'S START DATE (earliest
+    // dose time that day, agency clock) — a dose due today is recordable
+    // today and a back-dated start surfaces the doses in between (the
+    // hosted twin is the database trigger on the draft -> active flip).
     if (medicationId) {
       const doseTimes = fields.kind === "scheduled" ? fields.doseTimes : [];
       const first = firstDueDose({ doseTimes, now: new Date(now), startDate: order.startDate });
