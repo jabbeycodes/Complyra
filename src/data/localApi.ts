@@ -5723,14 +5723,33 @@ export class LocalApi implements ComplyraApi {
     this.store.db.memberships = this.store.db.memberships.filter(
       (m) => m.userId !== session.userId,
     );
+    const removedAt = new Date().toISOString();
+    const history = (this.store.db.staffAssignmentHistory ??= []);
+    const seenHistory = new Set(history.map((h) => h.id));
+    const keptAssignments: StaffAssignment[] = [];
     for (const assignment of this.store.db.assignments) {
-      if (assignment.userId === session.userId && (!assignment.endsOn || assignment.endsOn > today)) {
-        assignment.endsOn = today;
+      if (assignment.userId === session.userId) {
+        if (!seenHistory.has(assignment.id)) {
+          seenHistory.add(assignment.id);
+          history.push({
+            id: assignment.id,
+            agencyId: assignment.agencyId,
+            userId: assignment.userId,
+            individualId: assignment.individualId,
+            siteId: assignment.siteId,
+            removedAt,
+            removedBy: session.userId,
+            reason: "account_deleted",
+          });
+        }
+      } else {
+        keptAssignments.push(assignment);
       }
     }
+    this.store.db.assignments = keptAssignments;
     profile.email = `deleted-${profile.id}@deleted.invalid`;
     profile.username = "";
-    profile.deletedAt = new Date().toISOString();
+    profile.deletedAt = removedAt;
     await this.signOut();
   }
 
