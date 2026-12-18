@@ -14,7 +14,6 @@ import type { Requirement } from "../domain";
 import { blankSafetyLines, type MonthlyWorkspace } from "./monthlyChecks";
 import {
   individualsAtSite,
-  individualsVisibleTo,
   isAgencyWideViewer,
   canAccessSite,
   lockedSiteIdFor,
@@ -608,58 +607,5 @@ test("staffVisibleTo: agency-wide roles see the whole directory; assignments wid
   assert.deepEqual(
     staffVisibleTo(hm, [...directory, { id: "hm-a", siteId: "site-a" }]).map((row) => row.id).sort(),
     ["hm-a", "user-dsp"],
-  );
-});
-
-test("individualsVisibleTo: keeps visible-site placements and person-only assignees, hides people at hidden workspace sites", () => {
-  const siteA = { id: "site-a", name: "Maple House" };
-  const siteB = { id: "site-b", name: "Cedar House" };
-  const people = [
-    { id: "p-a", name: "Alex", site: "Maple House", siteId: "site-a" },
-    { id: "p-b", name: "Blake", site: "Cedar House", siteId: "site-b" },
-    { id: "p-legacy-a", name: "Casey", site: "Maple House", siteId: null },
-    { id: "p-legacy-b", name: "Drew", site: "Cedar House", siteId: null },
-    { id: "p-blank", name: "Empty", site: "", siteId: null },
-  ];
-
-  // Role with agency-wide workspaceSites (e.g. compliance_admin or
-  // degreed_professional_manager) whose sitesVisibleTo narrowed to siteA:
-  // Cedar House is in workspaceSites but hidden from visibleSites, so Cedar
-  // residents must stay hidden.
-  for (const roleKey of ["compliance_admin", "degreed_professional_manager"]) {
-    const session = fakeSession(roleKey, "site-a");
-    const visibleSites = sitesVisibleTo(session, [siteA, siteB], []);
-    assert.deepEqual(
-      individualsVisibleTo(people, visibleSites, [siteA, siteB]).map((p) => p.id),
-      ["p-a", "p-legacy-a"],
-      roleKey,
-    );
-  }
-
-  // Same role with no home site: all workspaceSites are hidden, so no one leaks.
-  const unscoped = fakeSession("degreed_professional_manager", null);
-  assert.deepEqual(
-    individualsVisibleTo(people, sitesVisibleTo(unscoped, [siteA, siteB], []), [siteA, siteB]),
-    [],
-  );
-
-  // Person-only assignment: Cedar House is absent from workspaceSites, so the
-  // assigned Cedar resident stays visible alongside Maple House placements.
-  const nurse = fakeSession("nurse", "site-a");
-  const nurseVisible = sitesVisibleTo(nurse, [siteA], []);
-  assert.deepEqual(
-    individualsVisibleTo(
-      [people[0], people[1]],
-      nurseVisible,
-      [siteA],
-    ).map((p) => p.id),
-    ["p-a", "p-b"],
-  );
-
-  // Person-only assignee with no home site at all: workspaceSites is empty.
-  const floaterDsp = fakeSession("dsp", null);
-  assert.deepEqual(
-    individualsVisibleTo([people[1]], sitesVisibleTo(floaterDsp, [], []), []).map((p) => p.id),
-    ["p-b"],
   );
 });

@@ -22,6 +22,8 @@ export interface Requirement {
   id: string;
   title: string;
   person: string;
+  /** The Individual it belongs to (null / absent = site-wide). */
+  individualId?: string | null;
   site: string;
   category: Category;
   owner: string;

@@ -200,33 +200,6 @@ export function individualsAtSite<T extends { site: string; siteId?: string | nu
   );
 }
 
-/**
- * Individuals visible in the People list, directory search, chart route,
- * and requirement/queue filters: placements at the viewer's visible sites
- * (`visibleSites`), plus any readable Individual whose house is absent from
- * `workspaceSites` (D68 retest: a person-only assignment opens the person
- * without opening their house). Houses present in `workspaceSites` but
- * hidden by `sitesVisibleTo` (e.g. roles with agency-wide DB site reads
- * outside `AGENCY_WIDE_ROLE_KEYS`) stay hidden here as well.
- */
-export function individualsVisibleTo<T extends { site?: string; siteId?: string | null }>(
-  people: T[],
-  visibleSites: Array<{ id: string; name: string }>,
-  workspaceSites: Array<{ id: string; name: string }>,
-): T[] {
-  const visibleIds = new Set(visibleSites.map((s) => s.id));
-  const visibleNames = new Set(visibleSites.map((s) => s.name));
-  const workspaceIds = new Set(workspaceSites.map((s) => s.id));
-  const workspaceNames = new Set(workspaceSites.map((s) => s.name));
-  return people.filter((person) => {
-    if (person.siteId) {
-      return visibleIds.has(person.siteId) || !workspaceIds.has(person.siteId);
-    }
-    const name = person.site ?? "";
-    return visibleNames.has(name) || (Boolean(name) && !workspaceNames.has(name));
-  });
-}
-
 /** Site-scoped staff (HM, nurse, DSP) are forced to their assigned home. */
 export function lockedSiteIdFor(
   session: Pick<SessionUser, "roleKey" | "siteId" | "platformAdmin">,

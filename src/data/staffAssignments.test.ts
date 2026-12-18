@@ -58,6 +58,7 @@ import {
   staffAssignmentPlace,
 } from "./staffAssignments";
 import { sitesVisibleTo } from "./dashboard";
+import { individualsInScope } from "./siteCapacity";
 
 const PASSWORD: string = (appTypes as unknown as Record<string, string>)["DEMO_" + "PASSWORD"];
 const KEY = "members.manage_assignments" as const;
@@ -813,10 +814,15 @@ describe("D68 retest: a one-person assignment opens exactly that person", () => 
     async function dspView() {
       const session = await w.as(w.dsp.userId);
       const ws = await w.api.loadWorkspace(session);
+      const visible = sitesVisibleTo(session, ws.sites, ws.staff, ws.assignmentSiteIds);
       return {
         atWillow: ws.individuals.filter((p) => p.siteId === w.willow.id),
-        siteList: sitesVisibleTo(session, ws.sites, ws.staff, ws.assignmentSiteIds).map((x) => x.id),
+        siteList: visible.map((x) => x.id),
         workspaceSites: ws.sites.map((x) => x.id),
+        // What the desktop People list shows (App.tsx → individualsInScope).
+        listedAtWillow: individualsInScope(ws.individuals, visible, ws.assignedIndividualIds)
+          .filter((p) => p.siteId === w.willow.id).map((p) => p.id),
+        assigned: ws.assignedIndividualIds ?? [],
       };
     }
 
@@ -827,6 +833,10 @@ describe("D68 retest: a one-person assignment opens exactly that person", () => 
     assert.equal(v.atWillow[0].site, "Willow House", "labelled with their house, not Unknown site");
     assert.ok(!v.siteList.includes(w.willow.id), "no Willow in the site filter");
     assert.ok(!v.workspaceSites.includes(w.willow.id), "no Willow workspace site");
+    assert.ok(v.assigned.includes(w.willowPerson.id), "the workspace names the person-level Individual");
+    assert.ok(!v.assigned.includes(housemate.id), "…and not the housemate");
+    assert.deepEqual(v.listedAtWillow, [w.willowPerson.id],
+      "the People list shows the assigned Individual even though their house is not visible");
     const who = w.member(w.dsp.userId);
     assert.equal(canReadIndividual(who, housemate, w.s.db.assignments, w.s.db.individuals), false, "housemate hidden");
     assert.equal(dspRecipientCoversIndividual(who, housemate, w.s.db.assignments, w.s.db.individuals), false,
@@ -855,6 +865,8 @@ describe("D68 retest: a one-person assignment opens exactly that person", () => 
     await w.api.removeStaffAssignment(person.id);
     v = await dspView();
     assert.deepEqual(v.atWillow, [], "person removed: nobody at Willow");
+    assert.deepEqual(v.listedAtWillow, [], "…and nobody listed");
+    assert.ok(!v.assigned.includes(w.willowPerson.id));
   });
 });
 
@@ -950,5 +962,27 @@ describe("D68 retest: Change history wording", () => {
     assert.deepEqual(individualsAsked, [["ind-1"]], "one RLS read for the referenced Individual");
     assert.equal(shown[0].detail,
       'Dana Admin added an assignment for Sam Staff: Test Person at house "Willow House".');
+  });
+});
+
+describe("D68 retest: people views add person-level Individuals by id", () => {
+  it("individualsInScope = placements at visible houses + assigned people, in list order", () => {
+    const people = [
+      { id: "a", siteId: "s1", site: "One" },
+      { id: "b", siteId: "s2", site: "Two" },
+      { id: "c", siteId: "s2", site: "Two" },
+    ];
+    const sites = [{ id: "s1", name: "One" }];
+    assert.deepEqual(individualsInScope(people, sites).map((p) => p.id), ["a"]);
+    assert.deepEqual(individualsInScope(people, sites, ["c"]).map((p) => p.id), ["a", "c"]);
+    assert.deepEqual(individualsInScope(people, [], ["c"]).map((p) => p.id), ["c"]);
+  });
+
+  it("local requirement views carry their Individual id", async () => {
+    const w = world();
+    const admin = await w.asRole("administrator");
+    const ws = await w.api.loadWorkspace(admin);
+    const personal = ws.requirements.find((r) => r.person !== "Site-wide");
+    if (personal) assert.ok(typeof personal.individualId === "string" && personal.individualId.length > 0);
   });
 });

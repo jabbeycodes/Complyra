@@ -3796,10 +3796,23 @@ export class HostedApi implements ComplyraApi {
         .map((row) => row.site_id as string | null)
         .filter((id): id is string => Boolean(id)),
     )];
+    // D68 retest: the people a person-level row opens (their house stays out
+    // of `sites`); only those the caller's RLS actually returned.
+    const readableIndividualIds = new Set(individuals.map((person) => person.id));
+    const assignedIndividualIds = [...new Set(
+      ((assignmentsRes.data ?? []) as Record<string, unknown>[])
+        .filter((row) => row.user_id === session.userId &&
+          Boolean(row.individual_id) &&
+          (row.starts_on as string) <= assignmentToday &&
+          (!row.ends_on || (row.ends_on as string) >= assignmentToday))
+        .map((row) => row.individual_id as string)
+        .filter((id) => readableIndividualIds.has(id)),
+    )];
 
     return {
       session,
       assignmentSiteIds,
+      assignedIndividualIds,
       sites: sites.map((site, i) => ({
         id: site.id,
         name: site.name,
@@ -3875,6 +3888,7 @@ export class HostedApi implements ComplyraApi {
           person: row.individualId
             ? (individualById[row.individualId]?.fullName ?? "Unknown")
             : "Site-wide",
+          individualId: row.individualId,
           site: siteById[row.siteId]?.name ?? individualSiteLabels.get(row.siteId) ?? "Unknown site",
           category: row.category,
           owner: owner?.fullName ?? "Unassigned",

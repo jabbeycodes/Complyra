@@ -2451,6 +2451,13 @@ export interface WorkspaceView {
    * Feeds sitesVisibleTo so assignment-only homes appear in site lists.
    */
   assignmentSiteIds: string[];
+  /**
+   * D68 retest: the Individuals the SESSION user reads through an active
+   * PERSON-level assignment (mirrors private.holds_person_assignment).
+   * Their house is not in `sites`, so site-scoped views add these people
+   * by id (individualsInScope) — the person shows; the house does not.
+   */
+  assignedIndividualIds?: string[];
   individuals: {
     id: string;
     name: string;
@@ -3676,6 +3683,7 @@ function mapRequirement(store: MemoryStore, row: RequirementRecord): Requirement
     id: row.id,
     title: row.title,
     person: personName(store, row.individualId),
+    individualId: row.individualId,
     site: siteName(store, row.siteId),
     category: row.category,
     owner: ownerName(store, row.ownerUserId),
@@ -4303,6 +4311,15 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
       .map((row) => row.siteId)
       .filter((id): id is string => Boolean(id)),
   )];
+  const assignedIndividualIds = [...new Set(
+    store.db.assignments
+      .filter((row) => row.agencyId === session.agencyId &&
+        row.userId === session.userId &&
+        row.individualId &&
+        row.startsOn <= today &&
+        (!row.endsOn || row.endsOn >= today))
+      .map((row) => row.individualId as string),
+  )];
   // A site-scoped viewer's workspace sites are their membership home
   // PLUS any home an active staff assignment places them at — parity
   // with hosted RLS (private.can_read_site's assignment branch) and
@@ -4468,6 +4485,7 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
       )))),
     branding: { logoUrl: null },
     assignmentSiteIds,
+    assignedIndividualIds: assignedIndividualIds.filter((id) => personIds.has(id)),
   };
 }
 
