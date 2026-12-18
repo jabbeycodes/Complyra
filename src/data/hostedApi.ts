@@ -11,6 +11,7 @@ import {
   type QaAuditorGrant,
 } from "./qaAuditorGrant";
 import { notifyReadinessChanged } from "./readinessSignal";
+import { isRawErrorText } from "./plainErrors";
 import { agencyIdentityFromRow, normalizeAgencyIdentity, type AgencyIdentity } from "./agencyIdentity";
 import { parseRequirementScorecard } from "./scorecard";
 import { assertChartPdf } from "./documentLimits";
@@ -244,10 +245,13 @@ import {
   withBackfillMarker,
 } from "./mileage";
 import {
+  CONVERSATION_START_FAILED,
+  SITE_GROUP_MANAGED_MESSAGE,
   assembleMessageViews,
   assembleThreadView,
   firstUnreadMessageId,
   isMessagingRole,
+  isSiteGroup,
   messageDedupeKey,
   messagePreview,
   sortThreads,
@@ -765,6 +769,25 @@ const PHOTO_LINK_SECONDS = 8 * 60 * 60;
 
 function throwIf(error: { message: string } | null | undefined, fallback: string) {
   if (error) throw new Error(error.message || fallback);
+}
+
+/**
+ * Messaging (T2): never surface database text. Only refusals the messaging
+ * RPCs raise themselves as plain sentences (errcode P0001) pass through;
+ * anything else — RLS, constraint, network — shows the caller's plain
+ * fallback and logs the detail for support.
+ */
+function throwMessagingIf(
+  error: { message?: string; code?: string } | null | undefined,
+  fallback: string,
+) {
+  if (!error) return;
+  const message = error.message ?? "";
+  if (error.code === "P0001" && message && !isRawErrorText(message)) {
+    throw new Error(message);
+  }
+  console.error("[messaging]", fallback, error);
+  throw new Error(fallback);
 }
 
 /**
@@ -2335,9 +2358,12 @@ export class HostedApi implements ComplyraApi {
     return {
       id: row.id as string,
       agencyId: row.agency_id as string,
+      kind: row.kind === "site_group" ? "site_group" : "direct",
+      siteId: (row.site_id as string | null) ?? null,
       subject: (row.subject as string) ?? "",
       individualId: (row.individual_id as string | null) ?? null,
-      createdBy: row.created_by as string,
+      // Site groups are created by the system (no creating staff member).
+      createdBy: (row.created_by as string | null) ?? "",
       createdAt: row.created_at as string,
       lastMessageAt: row.last_message_at as string,
     };
@@ -2384,9 +2410,9 @@ export class HostedApi implements ComplyraApi {
         .eq("agency_id", session.agencyId).in("thread_id", threadIds)
         .order("created_at", { ascending: true }),
     ]);
-    throwIf(threadsRes.error, "Could not load conversations.");
-    throwIf(partsRes.error, "Could not load conversations.");
-    throwIf(msgsRes.error, "Could not load messages.");
+    throwMessagingIf(threadsRes.error, "Could not load conversations.");
+    throwMessagingIf(partsRes.error, "Could not load conversations.");
+    throwMessagingIf(msgsRes.error, "Could not load messages.");
     return {
       threads: (threadsRes.data ?? []).map((row) =>
         this.messageThreadFromRow(row as Record<string, unknown>)),
@@ -2520,7 +2546,7 @@ export class HostedApi implements ComplyraApi {
       .eq("thread_id", threadId)
       .eq("user_id", session.userId)
       .maybeSingle();
-    throwIf(error, "Could not load the conversation.");
+    throwMessagingIf(error, "Could not load the conversation.");
     return data ? this.messageParticipantFromRow(data as Record<string, unknown>) : null;
   }
 
@@ -2533,7 +2559,7 @@ export class HostedApi implements ComplyraApi {
       .eq("id", threadId)
       .eq("agency_id", session.agencyId)
       .maybeSingle();
-    throwIf(error, "Could not load the conversation.");
+    throwMessagingIf(error, "Could not load the conversation.");
     if (!data) throw new Error("Conversation not found.");
     return {
       thread: this.messageThreadFromRow(data as Record<string, unknown>),
@@ -2558,7 +2584,7 @@ export class HostedApi implements ComplyraApi {
       this.client.from("memberships").select("*").eq("agency_id", session.agencyId),
       this.client.from("agency_roles").select("*").eq("agency_id", session.agencyId),
     ]);
-    throwIf(membershipsRes.error, "Could not load staff.");
+    throwMessagingIf(membershipsRes.error, "Could not load staff.");
     const rolePermissions = new Map<string, Record<string, boolean>>();
     for (const row of rolesRes.data ?? []) {
       const record = row as { template_key: string; permissions: Record<string, boolean> };
@@ -2642,7 +2668,7 @@ export class HostedApi implements ComplyraApi {
       .select("thread_id")
       .eq("agency_id", session.agencyId)
       .eq("user_id", session.userId);
-    throwIf(error, "Could not load conversations.");
+    throwMessagingIf(error, "Could not load conversations.");
     const threadIds = (data ?? []).map((row) => (row as { thread_id: string }).thread_id);
     const bundle = await this.messageBundle(session, threadIds);
     const people = await this.messagePeople(
@@ -2728,61 +2754,43 @@ export class HostedApi implements ComplyraApi {
     if (input.individualId) {
       individualId = (await this.assertIndividualReadable(session, input.individualId)).id;
     }
-    const { data: threadData, error: threadError } = await this.client
-      .from("message_threads")
-      .insert({
-        agency_id: session.agencyId,
-        subject,
-        individual_id: individualId,
-        created_by: session.userId,
-      })
-      .select("*")
-      .single();
-    throwIf(threadError, "Could not start the conversation.");
-    const thread = this.messageThreadFromRow(threadData as Record<string, unknown>);
-    const participantRows = [
+    // T2: one RLS-checked RPC (20261217220000). The old path inserted the
+    // thread with insert().select() — INSERT ... RETURNING — which the
+    // participants-only SELECT policy always refused for a brand-new thread.
+    const { data: threadId, error: createError } = await this.client.rpc(
+      "create_message_thread",
       {
-        thread_id: thread.id,
-        agency_id: session.agencyId,
-        user_id: session.userId,
-        added_by: null,
-        last_read_at: thread.createdAt,
+        p_agency_id: session.agencyId,
+        p_recipient_ids: recipientIds,
+        p_subject: subject,
+        p_body: body,
+        p_individual_id: individualId,
       },
-      ...recipientIds.map((userId) => ({
-        thread_id: thread.id,
-        agency_id: session.agencyId,
-        user_id: userId,
-        added_by: session.userId,
-        last_read_at: null,
-      })),
-    ];
-    const { error: partsError } = await this.client
-      .from("message_participants")
-      .insert(participantRows);
-    throwIf(partsError, "Could not start the conversation.");
-    const { data: messageData, error: messageError } = await this.client
-      .from("messages")
-      .insert({
-        thread_id: thread.id,
-        agency_id: session.agencyId,
-        sender_id: session.userId,
-        kind: "user",
-        body,
-      })
-      .select("*")
-      .single();
-    throwIf(messageError, "Could not send the first message.");
-    const message = this.messageFromRow(messageData as Record<string, unknown>);
-    const bundle = await this.messageBundle(session, [thread.id]);
-    await this.notifyMessageRecipients(
-      session,
-      thread,
-      bundle.participants,
-      bundle.messages,
-      message,
-      recipientIds,
     );
-    return thread.id;
+    throwMessagingIf(createError, CONVERSATION_START_FAILED);
+    if (typeof threadId !== "string" || !threadId) {
+      throw new Error(CONVERSATION_START_FAILED);
+    }
+    // A notification hiccup after a successful create must never report the
+    // create as failed: the conversation exists.
+    try {
+      const { thread } = await this.requireHostedParticipant(session, threadId);
+      const bundle = await this.messageBundle(session, [threadId]);
+      const message = bundle.messages.find((row) => row.kind === "user");
+      if (message) {
+        await this.notifyMessageRecipients(
+          session,
+          thread,
+          bundle.participants,
+          bundle.messages,
+          message,
+          recipientIds,
+        );
+      }
+    } catch (err) {
+      console.error("[messaging] conversation started; notifying recipients failed", err);
+    }
+    return threadId;
   }
 
   async sendMessage(threadId: string, body: string) {
@@ -2801,14 +2809,14 @@ export class HostedApi implements ComplyraApi {
       })
       .select("*")
       .single();
-    throwIf(error, "Could not send the message.");
+    throwMessagingIf(error, "Could not send the message.");
     const message = this.messageFromRow(data as Record<string, unknown>);
     const { error: readError } = await this.client
       .from("message_participants")
       .update({ last_read_at: message.createdAt, hidden_at: null })
       .eq("thread_id", thread.id)
       .eq("user_id", session.userId);
-    throwIf(readError, "Could not update the conversation.");
+    throwMessagingIf(readError, "Could not update the conversation.");
     const bundle = await this.messageBundle(session, [thread.id]);
     await this.notifyMessageRecipients(
       session,
@@ -2846,13 +2854,14 @@ export class HostedApi implements ComplyraApi {
       .update({ last_read_at: latest.created_at })
       .eq("thread_id", threadId)
       .eq("user_id", session.userId);
-    throwIf(error, "Could not mark the conversation read.");
+    throwMessagingIf(error, "Could not mark the conversation read.");
   }
 
   async addThreadParticipant(threadId: string, userId: string) {
     const session = await this.requireSession();
     this.assertMessaging(session);
     const { thread } = await this.requireHostedParticipant(session, threadId);
+    if (isSiteGroup(thread)) throw new Error(SITE_GROUP_MANAGED_MESSAGE);
     const existing = await this.client
       .from("message_participants")
       .select("user_id")
@@ -2872,7 +2881,7 @@ export class HostedApi implements ComplyraApi {
       user_id: userId,
       added_by: session.userId,
     });
-    throwIf(error, "Could not add that staff member.");
+    throwMessagingIf(error, "Could not add that staff member.");
     // The DB trigger writes the visible "added" system note; it also bumps
     // the thread's last activity. Notify only the person who was added.
     const bundle = await this.messageBundle(session, [thread.id]);
@@ -2898,7 +2907,7 @@ export class HostedApi implements ComplyraApi {
       .update({ hidden_at: new Date().toISOString() })
       .eq("thread_id", threadId)
       .eq("user_id", session.userId);
-    throwIf(error, "Could not hide the conversation.");
+    throwMessagingIf(error, "Could not hide the conversation.");
   }
 
   async listIndividualMessageThreads(individualId: string) {
@@ -2914,7 +2923,7 @@ export class HostedApi implements ComplyraApi {
       .select("id")
       .eq("agency_id", session.agencyId)
       .eq("individual_id", individualId);
-    throwIf(error, "Could not load conversations.");
+    throwMessagingIf(error, "Could not load conversations.");
     const threadIds = (data ?? []).map((row) => (row as { id: string }).id);
     const bundle = await this.messageBundle(session, threadIds);
     const mine = new Set(

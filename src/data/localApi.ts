@@ -98,9 +98,14 @@ import {
   type SaveConsultationFormInput,
 } from "./consultationForms";
 import {
+  SITE_GROUP_MANAGED_MESSAGE,
   assembleMessageViews,
   assembleThreadView,
   firstUnreadMessageId,
+  isSiteGroup,
+  siteGroupJoinedBody,
+  siteGroupLeftBody,
+  siteGroupMemberIds,
   messageDedupeKey,
   messagePreview,
   sortThreads,
@@ -5167,6 +5172,131 @@ export class LocalApi implements ComplyraApi {
     return { thread, participant };
   }
 
+  /**
+   * D67 — one staff group per program site, membership by rule (mirror of
+   * the hosted triggers + hourly reconcile in 20261217220000). The local
+   * store has no triggers, so every messaging call re-syncs the signed-in
+   * agency first; joins and leaves are Activity-logged as system changes.
+   * Returns true when anything changed (the caller persists).
+   */
+  private syncLocalSiteGroups(agencyId: string): boolean {
+    const db = this.ensureMessaging();
+    const today = todayIso();
+    let changed = false;
+    const audit = (
+      action: string,
+      thread: import("./messaging").MessageThreadRow,
+      detail: string,
+      metadata: Record<string, unknown>,
+    ) => {
+      db.audit.unshift({
+        id: crypto.randomUUID(),
+        agencyId,
+        actorId: null,
+        action,
+        targetType: "message_thread",
+        targetId: thread.id,
+        detail,
+        createdAt: new Date().toISOString(),
+        metadata: { ...metadata, thread_id: thread.id, site_id: thread.siteId, actor: "system", source: "local_sync" },
+      });
+    };
+    const isEligible = (userId: string) => {
+      const profile = db.profiles.find((row) => row.id === userId);
+      return Boolean(profile && !profile.deletedAt) && this.messagingEligible(userId, agencyId);
+    };
+    for (const site of db.sites.filter((row) => row.agencyId === agencyId)) {
+      let thread = db.messageThreads!.find(
+        (row) => isSiteGroup(row) && row.siteId === site.id,
+      );
+      const name = site.name.trim().slice(0, 120);
+      let fresh = false;
+      if (!thread) {
+        const now = this.messageNow();
+        thread = {
+          id: crypto.randomUUID(),
+          agencyId,
+          kind: "site_group",
+          siteId: site.id,
+          subject: name,
+          individualId: null,
+          createdBy: "",
+          createdAt: now,
+          lastMessageAt: now,
+        };
+        db.messageThreads!.push(thread);
+        fresh = true;
+        changed = true;
+        audit("message_group.created", thread,
+          `Staff group "${name}" was created automatically for the house.`, {});
+      } else if (thread.subject !== name) {
+        audit("message_group.renamed", thread,
+          `Staff group "${thread.subject}" was renamed to "${name}" when the house was renamed.`,
+          { previous_name: thread.subject, name });
+        thread.subject = name;
+        changed = true;
+      }
+      const want = new Set(
+        siteGroupMemberIds({
+          site,
+          memberships: db.memberships,
+          assignments: db.assignments,
+          today,
+          isEligible,
+        }),
+      );
+      const have = this.threadParticipants(thread.id);
+      for (const userId of want) {
+        if (have.some((row) => row.userId === userId)) continue;
+        const staff = this.staffName(userId);
+        db.messageParticipants!.push({
+          threadId: thread.id,
+          agencyId,
+          userId,
+          addedBy: null,
+          addedAt: this.messageNow(),
+          lastReadAt: null,
+          hiddenAt: null,
+        });
+        if (!fresh) this.pushSystemNote(thread, siteGroupJoinedBody(staff));
+        audit("message_group.member_joined", thread,
+          `${staff} joined the staff group "${thread.subject}".`, { user_id: userId });
+        changed = true;
+      }
+      for (const row of have) {
+        if (want.has(row.userId)) continue;
+        const staff = this.staffName(row.userId);
+        db.messageParticipants = db.messageParticipants!.filter(
+          (item) => !(item.threadId === thread!.id && item.userId === row.userId),
+        );
+        this.pushSystemNote(thread, siteGroupLeftBody(staff));
+        audit("message_group.member_left", thread,
+          `${staff} left the staff group "${thread.subject}".`, { user_id: row.userId });
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  private pushSystemNote(thread: import("./messaging").MessageThreadRow, body: string) {
+    const note: import("./messaging").MessageRow = {
+      id: crypto.randomUUID(),
+      threadId: thread.id,
+      agencyId: thread.agencyId,
+      senderId: null,
+      kind: "system",
+      body,
+      createdAt: this.messageNow(),
+    };
+    this.store.db.messages!.push(note);
+    thread.lastMessageAt = note.createdAt;
+  }
+
+  /** Sync site groups for the signed-in agency; persist when anything moved. */
+  private async syncMessagingForSession(session: SessionUser) {
+    if (this.syncLocalSiteGroups(session.agencyId)) await persistMeta(this.store);
+  }
+
   private assembleLocalThread(
     thread: import("./messaging").MessageThreadRow,
     session: SessionUser,
@@ -5263,6 +5393,7 @@ export class LocalApi implements ComplyraApi {
     const session = assertSession(this.store);
     if (!canUseMessaging(session)) return [];
     this.ensureMessaging();
+    await this.syncMessagingForSession(session);
     const mine = (this.store.db.messageParticipants ?? []).filter(
       (row) => row.agencyId === session.agencyId && row.userId === session.userId,
     );
@@ -5282,6 +5413,7 @@ export class LocalApi implements ComplyraApi {
     const session = assertSession(this.store);
     assertMessaging(session);
     this.ensureMessaging();
+    await this.syncMessagingForSession(session);
     const { thread } = this.requireParticipant(threadId, session);
     const view = this.assembleLocalThread(thread, session);
     return {
@@ -5366,6 +5498,7 @@ export class LocalApi implements ComplyraApi {
     const session = assertSession(this.store);
     assertMessaging(session);
     this.ensureMessaging();
+    await this.syncMessagingForSession(session);
     const db = this.store.db;
     const { thread, participant } = this.requireParticipant(threadId, session);
     const message: import("./messaging").MessageRow = {
@@ -5399,6 +5532,7 @@ export class LocalApi implements ComplyraApi {
     const session = assertSession(this.store);
     assertMessaging(session);
     this.ensureMessaging();
+    await this.syncMessagingForSession(session);
     const { participant } = this.requireParticipant(threadId, session);
     const messages = this.threadMessages(threadId);
     if (messages.length) {
@@ -5411,8 +5545,10 @@ export class LocalApi implements ComplyraApi {
     const session = assertSession(this.store);
     assertMessaging(session);
     this.ensureMessaging();
+    await this.syncMessagingForSession(session);
     const db = this.store.db;
     const { thread } = this.requireParticipant(threadId, session);
+    if (isSiteGroup(thread)) throw new Error(SITE_GROUP_MANAGED_MESSAGE);
     if (userId === session.userId || this.participantRow(threadId, userId)) {
       throw new Error("That staff member is already in this conversation.");
     }
@@ -5448,6 +5584,7 @@ export class LocalApi implements ComplyraApi {
     const session = assertSession(this.store);
     assertMessaging(session);
     this.ensureMessaging();
+    await this.syncMessagingForSession(session);
     const { participant } = this.requireParticipant(threadId, session);
     participant.hiddenAt = this.messageNow();
     await persistMeta(this.store);
@@ -5457,6 +5594,7 @@ export class LocalApi implements ComplyraApi {
     const session = assertSession(this.store);
     if (!canUseMessaging(session)) return [];
     this.ensureMessaging();
+    await this.syncMessagingForSession(session);
     try {
       accessibleIndividual(this.store, session, individualId);
     } catch {

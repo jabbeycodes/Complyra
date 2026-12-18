@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { plainErrorMessage } from "../../data/plainErrors";
 import { Download, Plus, Sparkles, Trash2 } from "lucide-react";
 import { Radio, RadioGroup } from "@ui-sdk/react/radio";
 import { Badge, PageHeading } from "../../components";
@@ -39,41 +40,12 @@ import {
 const ANSWERS: ChecklistAnswer[] = ["Y", "N", "N/A"];
 
 /**
- * Raw database / runtime error fragments. The hosted API passes PostgREST
- * messages through verbatim (e.g. `new row violates row-level security
- * policy for table "hm_weekly_checklists"` — simulation pass 16, batch
- * 213), and this page used to print them straight to the house manager.
- * A message carrying any of these fragments is an internal fault, not
- * something the HM can act on, so the surface shows its own human
- * wording instead. Deliberate app messages (the API's own validation
- * sentences) contain none of these and pass through untouched.
+ * Human wording for a checklist failure — never the raw error text. The
+ * raw-fragment list now lives in src/data/plainErrors.ts (shared with
+ * Messages, T2).
  */
-const RAW_ERROR_FRAGMENTS = [
-  "row-level security",
-  "permission denied",
-  "violates row-level",
-  "violates foreign key",
-  "violates check constraint",
-  "duplicate key",
-  "null value in column",
-  "pgrst",
-  "jwt",
-  "relation \"",
-  "column \"",
-  "cannot read properties",
-  "is not a function",
-  "undefined is not",
-];
-
-/** Human wording for a checklist failure — never the raw error text. */
 export function checklistErrorMessage(err: unknown, fallback: string): string {
-  const message = err instanceof Error ? err.message : "";
-  if (!message) return fallback;
-  const lower = message.toLowerCase();
-  if (RAW_ERROR_FRAGMENTS.some((fragment) => lower.includes(fragment))) {
-    return fallback;
-  }
-  return message;
+  return plainErrorMessage(err, fallback);
 }
 
 const LOAD_ERROR_TEXT =

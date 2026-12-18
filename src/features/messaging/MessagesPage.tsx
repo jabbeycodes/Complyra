@@ -13,6 +13,7 @@ import { useCallback, useEffect, useState } from "react";
 import { EyeOff, MessageSquare, Plus, Send, UserPlus } from "lucide-react";
 import { Empty } from "../../components";
 import { useData } from "../../data/DataProvider";
+import { plainErrorMessage } from "../../data/plainErrors";
 import type {
   MessageContact,
   MessageThreadDetail,
@@ -57,7 +58,7 @@ export default function MessagesPage({
     try {
       setThreads(await api.listMessageThreads());
     } catch (err) {
-      setError((err as Error).message);
+      setError(plainErrorMessage(err, "Couldn't load your conversations. Please try again."));
     }
   }, [api]);
 
@@ -82,7 +83,7 @@ export default function MessagesPage({
         await api.markThreadRead(threadId);
         await reloadThreads();
       } catch (err) {
-        setError((err as Error).message);
+        setError(plainErrorMessage(err, "Couldn't open that conversation. Please try again."));
       }
     },
     [api, reloadThreads],
@@ -101,7 +102,7 @@ export default function MessagesPage({
     try {
       await action();
     } catch (err) {
-      setError((err as Error).message);
+      setError(plainErrorMessage(err, "That didn't go through. Please try again."));
     } finally {
       setBusy(false);
     }
@@ -154,7 +155,8 @@ export default function MessagesPage({
     });
   }
 
-  const addableContacts = detail
+  const detailIsGroup = detail?.kind === "site_group";
+  const addableContacts = detail && !detailIsGroup
     ? contacts.filter(
         (contact) =>
           !detail.participants.some((row) => row.userId === contact.userId),
@@ -166,8 +168,9 @@ export default function MessagesPage({
       <h1 id="messages-heading">Messages</h1>
       <p className="stack-help">
         Conversations with other staff in this agency. Only the people in a
-        conversation can read it. Messages cannot be edited or deleted after
-        they are sent.
+        conversation can read it. Your house group is set up for you and
+        includes everyone who works at that house. Messages cannot be edited
+        or deleted after they are sent.
       </p>
       {error && (
         <p role="alert" className="form-error">
@@ -281,8 +284,14 @@ export default function MessagesPage({
               aria-current={detail?.id === thread.id ? "true" : undefined}
             >
               <h3>{thread.title}</h3>
-              <p>{thread.lastMessagePreview}</p>
+              <p>
+                {thread.lastMessagePreview ||
+                  (thread.kind === "site_group" ? "No messages yet." : "")}
+              </p>
               <span className="message-thread-meta">
+                {thread.kind === "site_group" && (
+                  <span className="message-group-label">House group</span>
+                )}
                 <span>{timeLabel(thread.lastMessageAt)}</span>
                 {thread.individualName && (
                   <span>About {thread.individualName}</span>
@@ -300,12 +309,27 @@ export default function MessagesPage({
         {detail && (
           <article className="message-view" aria-labelledby="thread-heading">
             <h2 id="thread-heading">{detail.title}</h2>
-            <p className="message-participants">
-              With{" "}
-              {detail.participants
-                .map((row) => row.fullName)
-                .join(", ")}
-            </p>
+            {detailIsGroup ? (
+              <>
+                <p className="message-participants">
+                  <span className="message-group-label">House group</span>{" "}
+                  Everyone who works at {detail.title}:{" "}
+                  {detail.participants.map((row) => row.fullName).join(", ")}
+                </p>
+                <p className="stack-help">
+                  People join this group when they start working at this
+                  house and leave when their assignment ends. New members can
+                  read earlier messages.
+                </p>
+              </>
+            ) : (
+              <p className="message-participants">
+                With{" "}
+                {detail.participants
+                  .map((row) => row.fullName)
+                  .join(", ")}
+              </p>
+            )}
             <div className="message-toolbar">
               {detail.individualId && onOpenIndividual && (
                 <button

@@ -11,6 +11,7 @@ import {
   type MessageThreadView,
 } from "../../data/messaging";
 import { canUseMessaging } from "../../data/permissions";
+import { plainErrorMessage } from "../../data/plainErrors";
 import { AppSelect } from "../../components/AppSelect";
 import {
   addableContacts,
@@ -78,7 +79,7 @@ export default function MobileMessages({
     try {
       setThreads(await api.listMessageThreads());
     } catch (err) {
-      setError((err as Error).message);
+      setError(plainErrorMessage(err, "Couldn't load your conversations. Please try again."));
     } finally {
       setLoaded(true);
     }
@@ -117,7 +118,7 @@ export default function MobileMessages({
         await api.markThreadRead(threadId);
         await reloadThreads();
       } catch (err) {
-        setError((err as Error).message);
+        setError(plainErrorMessage(err, "Couldn't open that conversation. Please try again."));
       }
     },
     [api, reloadThreads],
@@ -137,7 +138,7 @@ export default function MobileMessages({
     try {
       await action();
     } catch (err) {
-      setError((err as Error).message);
+      setError(plainErrorMessage(err, "That didn't go through. Please try again."));
     } finally {
       setBusy(false);
     }
@@ -208,9 +209,18 @@ export default function MobileMessages({
           ‹ Conversations
         </button>
         <h3 className="msh-pass-title">{detail.title}</h3>
-        <p className="msh-section-note">
-          With {detail.participants.map((row) => row.fullName).join(", ")}
-        </p>
+        {detail.kind === "site_group" ? (
+          <p className="msh-section-note">
+            House group · Everyone who works at {detail.title}:{" "}
+            {detail.participants.map((row) => row.fullName).join(", ")}. People
+            join when they start working at this house and leave when their
+            assignment ends.
+          </p>
+        ) : (
+          <p className="msh-section-note">
+            With {detail.participants.map((row) => row.fullName).join(", ")}
+          </p>
+        )}
         {error && (
           <p className="msh-alert" role="alert">
             {error}
@@ -501,9 +511,14 @@ export default function MobileMessages({
                 <span className="msh-row-main">
                   <strong>{thread.title}</strong>
                   <small className="msh-snippet">
-                    {thread.lastMessageSenderName}: {thread.lastMessagePreview}
+                    {thread.lastMessagePreview
+                      ? thread.lastMessageSenderName
+                        ? `${thread.lastMessageSenderName}: ${thread.lastMessagePreview}`
+                        : thread.lastMessagePreview
+                      : "No messages yet."}
                   </small>
                   <small>
+                    {thread.kind === "site_group" ? "House group · " : ""}
                     {messageTimeLabel(thread.lastMessageAt)}
                     {thread.individualName
                       ? ` · About ${thread.individualName}`
