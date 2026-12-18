@@ -224,6 +224,22 @@ function inferredStart(view: MedInventoryView, marks: MedDoseMark[]): string | n
   return dates.sort()[0] ?? null;
 }
 
+/**
+ * T490: where a med's span starts when no order is in hand. DSP seats
+ * cannot read medication_orders (RLS keeps them MAR-only), so the grid
+ * receives no orders there. The activated order's start date still reaches
+ * every seat: the activation trigger stamps it on the inventory row as
+ * first_dose_date (private.med_first_due_dose / firstDueDose), the same
+ * value the Day view schedules from. Only when nothing was stamped (meds
+ * set up off-order, or activated before T119) does the earliest delivery /
+ * mark stand in — keying the span to a delivery counted on the activation
+ * day is what hid the first day of a back-dated order on the DSP Month.
+ */
+function unreadOrderStart(view: MedInventoryView, marks: MedDoseMark[]): string | null {
+  if (view.firstDoseDate) return view.firstDoseDate.slice(0, 10);
+  return inferredStart(view, marks);
+}
+
 function agencyDayOf(iso: string): string {
   if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
   const parsed = new Date(iso);
@@ -255,7 +271,7 @@ function medInfos(input: BuildMarMonthInput): MedInfo[] {
       kind: view.kind,
       doseTimes: [...view.doseTimes].sort(),
       offMar: false,
-      spans: spansFor(view.medicationId, order ? null : inferredStart(view, input.marks)),
+      spans: spansFor(view.medicationId, order ? null : unreadOrderStart(view, input.marks)),
       firstDoseDate: view.firstDoseDate ?? null,
       firstDoseTime: view.firstDoseTime ?? null,
     });
