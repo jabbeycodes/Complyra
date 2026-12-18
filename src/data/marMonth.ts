@@ -12,7 +12,7 @@
  * "Not due" vs "No record" for a dose without a mark uses the agency's own
  * dose window (medication.window_after_minutes), never a hard-coded hour.
  */
-import { doseSlotScheduled, type DoseScheduleStart } from "./doseSchedule";
+import { agencyDayMinutes, doseSlotScheduled, type DoseScheduleStart } from "./doseSchedule";
 import type {
   MedDoseException,
   MedDoseMark,
@@ -224,6 +224,12 @@ function inferredStart(view: MedInventoryView, marks: MedDoseMark[]): string | n
   return dates.sort()[0] ?? null;
 }
 
+function agencyDayOf(iso: string): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+  const parsed = new Date(iso);
+  return Number.isNaN(parsed.getTime()) ? iso.slice(0, 10) : agencyDayMinutes(parsed).date;
+}
+
 function medInfos(input: BuildMarMonthInput): MedInfo[] {
   const orders = input.orders ?? [];
   const ordersFor = (medicationId: string) =>
@@ -236,7 +242,7 @@ function medInfos(input: BuildMarMonthInput): MedInfo[] {
     if (list.length === 0) return [{ startsOn: fallbackStart, endsOn: null }];
     return list.map((order) => ({
       startsOn: order.startDate?.slice(0, 10) ?? null,
-      endsOn: order.discontinuedAt ? order.discontinuedAt.slice(0, 10) : null,
+      endsOn: order.discontinuedAt ? agencyDayOf(order.discontinuedAt) : null,
     }));
   };
   const infos = new Map<string, MedInfo>();

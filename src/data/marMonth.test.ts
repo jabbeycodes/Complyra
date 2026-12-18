@@ -249,6 +249,30 @@ describe("buildMarMonth", () => {
     assert.equal(cells[10].status, "not_due");
   });
 
+  it("ends an order span on the Central discontinue day, not the next UTC day", () => {
+    const earlier = {
+      id: "o1",
+      medicationId: "med-1",
+      medicationName: "Simulamine",
+      dose: "10 mg",
+      isPrn: false,
+      status: "discontinued",
+      startDate: "2026-11-02",
+      discontinuedAt: "2026-11-03T18:00:00.000Z",
+    } as MedicationOrder;
+    const later = {
+      ...earlier,
+      id: "o2",
+      startDate: "2026-11-05",
+      // 7:30 PM CST on Nov 7 is already Nov 8 in UTC.
+      discontinuedAt: "2026-11-08T01:30:00.000Z",
+    } as MedicationOrder;
+    const month = buildMarMonth(base({ orders: [earlier, later] }));
+    const cells = month.rows[0].cells;
+    assert.equal(cells[6].status, "no_record", "Nov 7: Central discontinue day is still on order");
+    assert.equal(cells[7].status, "not_ordered", "Nov 8: next Central day is not on order");
+  });
+
   it("counts PRN doses per day on the PRN row", () => {
     const month = buildMarMonth(
       base({
