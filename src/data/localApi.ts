@@ -249,6 +249,14 @@ import {
   type PersonalSpendingMonthClose,
 } from "./personalSpending";
 import { canResetStaffPassword, passwordResetLink, validRecoveryPassword } from "./passwordRecovery";
+import {
+  SIGN_IN_FAILURE_LIMIT,
+  SIGN_IN_LOCK_MINUTES,
+  SIGN_IN_LOCKED_MESSAGE,
+  canUnlockSignIn,
+  signInFailedMessage,
+  type SignInLockStatus,
+} from "./signInLockout";
 import { assignedSiteIds, canAccessSite, isAgencyWideViewer } from "./dashboard";
 import { trainingRosterEntries } from "./trainingRosterScope";
 import {
@@ -897,6 +905,12 @@ export interface ComplyraApi {
   listStaffPasswordResets(userId: string): Promise<{ detail: string; createdAt: string }[]>;
   requestPasswordRecovery(input: Pick<LoginInput, "agencyCode" | "username">): Promise<void>;
   redeemPasswordRecovery(token: string, password: string): Promise<string>;
+  /** T495: can this set-password link still be used? (Does not use it up.) */
+  checkPasswordRecovery?(token: string): Promise<"ready" | "unavailable">;
+  /** T495: is this staff member's sign-in locked after too many failed tries? */
+  getStaffSignInLock?(userId: string): Promise<import("./signInLockout").SignInLockStatus>;
+  /** T495: clear a sign-in lockout early (members.unlock_sign_in; Activity-logged). */
+  unlockStaffSignIn?(userId: string): Promise<void>;
   watchSessionLoss?(onLoss: () => void): () => void;
   listPendingAgencies(): Promise<PendingAgency[]>;
   /** Operator only: every agency, any status (for the Rules console). */
@@ -5785,9 +5799,21 @@ export class LocalApi implements ComplyraApi {
     if (!agency || !profile || !credential) {
       throw new Error(LOGIN_FAILED_MESSAGE);
     }
-    if (!credential.password || credential.password !== input.password) {
-      throw new Error(LOGIN_FAILED_MESSAGE);
+    // T495: the kiosk lockout standard (mirrors the sign-in edge function):
+    // 5 failed tries in 15 minutes lock the account, even against the right
+    // password, until the window passes or an administrator unlocks it.
+    const windowStart = Date.now() - SIGN_IN_LOCK_MINUTES * 60_000;
+    credential.signInFailures = (credential.signInFailures ?? []).filter((at) => at > windowStart);
+    if (credential.signInFailures.length >= SIGN_IN_FAILURE_LIMIT) {
+      throw new Error(SIGN_IN_LOCKED_MESSAGE);
     }
+    if (!credential.password || credential.password !== input.password) {
+      credential.signInFailures.push(Date.now());
+      await persistMeta(this.store);
+      const left = SIGN_IN_FAILURE_LIMIT - credential.signInFailures.length;
+      throw new Error(left < 1 ? SIGN_IN_LOCKED_MESSAGE : signInFailedMessage(left));
+    }
+    delete credential.signInFailures;
     const membership = this.store.db.memberships.find(
       (row) => row.userId === profile.id && row.agencyId === agency.id,
     );
@@ -6621,6 +6647,57 @@ export class LocalApi implements ComplyraApi {
     if (this.store.sessionUserId === credential.userId) this.store.sessionUserId = null;
     await persistMeta(this.store);
     return requestedBy;
+  }
+
+  async checkPasswordRecovery(token: string): Promise<"ready" | "unavailable"> {
+    await hydrate();
+    if (!/^[0-9a-f]{64}$/.test(token)) return "unavailable";
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+    const hash = Array.from(new Uint8Array(digest)).join(",");
+    const credential = this.store.db.credentials.find((row) => row.reset?.hash === hash);
+    const profile = this.store.db.profiles.find((row) => row.id === credential?.userId);
+    return credential?.reset && credential.reset.expiresAt > Date.now() && profile && !profile.deletedAt
+      ? "ready"
+      : "unavailable";
+  }
+
+  /** T495: the target must be staff of the caller's agency; the caller needs members.unlock_sign_in. */
+  private signInUnlockTarget(userId: string) {
+    const session = assertSession(this.store);
+    if (session.mustChangePassword || !canUnlockSignIn(session.permissions)) {
+      throw new Error("You do not have permission to unlock sign-in for this person.");
+    }
+    const membership = this.store.db.memberships.find(
+      (row) => row.userId === userId && row.agencyId === session.agencyId,
+    );
+    const profile = this.store.db.profiles.find((row) => row.id === userId);
+    const credential = this.store.db.credentials.find((row) => row.userId === userId);
+    if (!membership || !profile || profile.homeAgencyId !== session.agencyId || !credential) {
+      throw new Error("You do not have permission to unlock sign-in for this person.");
+    }
+    return { session, profile, credential };
+  }
+
+  async getStaffSignInLock(userId: string): Promise<SignInLockStatus> {
+    const { credential } = this.signInUnlockTarget(userId);
+    const windowMs = SIGN_IN_LOCK_MINUTES * 60_000;
+    const recent = (credential.signInFailures ?? []).filter((at) => at > Date.now() - windowMs).sort((a, b) => b - a);
+    const locked = recent.length >= SIGN_IN_FAILURE_LIMIT;
+    return {
+      locked,
+      lockedUntil: locked ? new Date(recent[SIGN_IN_FAILURE_LIMIT - 1] + windowMs).toISOString() : null,
+      recentFailures: recent.length,
+    };
+  }
+
+  async unlockStaffSignIn(userId: string): Promise<void> {
+    const { session, profile, credential } = this.signInUnlockTarget(userId);
+    const cleared = credential.signInFailures?.length ?? 0;
+    delete credential.signInFailures;
+    log(this.store, session, "member.sign_in_unlocked",
+      `${session.fullName} unlocked sign-in for ${profile.fullName}.`, "profile", userId,
+      { actor_name: session.fullName, target_name: profile.fullName, cleared_failures: cleared });
+    await persistMeta(this.store);
   }
 
   async listAgencies(): Promise<PendingAgency[]> {

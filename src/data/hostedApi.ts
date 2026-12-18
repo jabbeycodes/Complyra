@@ -159,6 +159,7 @@ import {
   normalizeUsername,
 } from "./types";
 import { canResetStaffPassword } from "./passwordRecovery";
+import { canUnlockSignIn, type SignInLockStatus } from "./signInLockout";
 import { canAccessSite, isAgencyWideViewer } from "./dashboard";
 import { trainingRosterEntries } from "./trainingRosterScope";
 import type { IndividualPhoto } from "./individualPhotos";
@@ -3321,6 +3322,40 @@ export class HostedApi implements ComplyraApi {
     });
     if (!error && typeof data?.requestedBy === "string") return data.requestedBy;
     throw new Error(await passwordRecoveryError(error, "Could not set the password. Try again."));
+  }
+
+  async checkPasswordRecovery(token: string): Promise<"ready" | "unavailable"> {
+    const { error } = await this.client.functions.invoke("password-recovery", {
+      body: { action: "check", token },
+    });
+    // Only a definite 410 dead-ends the page; anything uncertain shows the form.
+    if (error instanceof FunctionsHttpError && (error.context as Response | undefined)?.status === 410) {
+      return "unavailable";
+    }
+    return "ready";
+  }
+
+  async getStaffSignInLock(userId: string): Promise<SignInLockStatus> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("staff_sign_in_lock_status", { p_target: userId });
+    throwIf(error, "Could not check this person’s sign-in.");
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | { locked?: boolean; locked_until?: string | null; recent_failures?: number }
+      | null;
+    return {
+      locked: row?.locked === true,
+      lockedUntil: row?.locked_until ?? null,
+      recentFailures: Number(row?.recent_failures ?? 0),
+    };
+  }
+
+  async unlockStaffSignIn(userId: string): Promise<void> {
+    const session = await this.requireSession();
+    if (!canUnlockSignIn(session.permissions)) {
+      throw new Error("You do not have permission to unlock sign-in.");
+    }
+    const { error } = await this.client.rpc("unlock_staff_sign_in", { p_target: userId });
+    throwIf(error, "Could not unlock this person’s sign-in.");
   }
 
   async listAgencies(): Promise<PendingAgency[]> {
@@ -18781,6 +18816,11 @@ async function signInErrorMessage(error: unknown): Promise<string> {
       const body = JSON.parse(await (error.context as Response).text()) as { code?: string; error?: string };
       if (body.code === "throttled" && body.error) return body.error;
       if (body.code === "server_error") return LOGIN_RETRY_MESSAGE;
+      // T495: the server's wrong-password answer carries a plain warning
+      // when the lockout is close ("2 more tries…"). Trust only that shape.
+      if (body.code === "not_recognized" && body.error?.startsWith(LOGIN_FAILED_MESSAGE)) {
+        return body.error;
+      }
     } catch {
       /* fall through to the generic message */
     }

@@ -103,7 +103,7 @@ import {
 import { siteFilterForCreatedRecord } from "./data/siteFilterReveal";
 import AuthEntry from "./auth/AuthEntry";
 import SetPasswordScreen from "./auth/SetPasswordScreen";
-import { canResetStaffPassword } from "./data/passwordRecovery";
+import { canResetStaffPassword, setPasswordRoute } from "./data/passwordRecovery";
 import { ComplyRerWordmark } from "./brand/ComplyrerBrand";
 import AgencyLogoStep from "./auth/AgencyLogoStep";
 import { logoStepSkipped, needsLogoStep, rememberLogoStepSkipped } from "./auth/logoStep";
@@ -200,6 +200,8 @@ import OperatorSettings from "./features/operator/OperatorSettings";
 import OperatorBottomNav from "./features/operator/OperatorBottomNav";
 import { OPERATOR_NAV } from "./features/operator/operatorNav";
 import ResetPasswordControl from "./features/ResetPasswordControl";
+import SignInLockControl from "./features/SignInLockControl";
+import { canUnlockSignIn } from "./data/signInLockout";
 import RolesAccessPage from "./features/RolesAccessPage";
 import { useData } from "./data/DataProvider";
 import FamilyView from "./features/family/FamilyView";
@@ -284,15 +286,18 @@ export default function App() {
     if (signedInUserId.current && !current) {
       const currentHash = window.location.hash;
       if (currentHash && !currentHash.startsWith(KIOSK_HASH_PREFIX) &&
-          !currentHash.startsWith("#/set-password/")) {
+          !setPasswordRoute(currentHash)) {
         window.history.replaceState(null, "", window.location.pathname + window.location.search);
         setHash("");
       }
     }
     signedInUserId.current = current;
   }, [session?.userId]);
-  const token = /^#\/set-password\/([0-9a-f]{64})$/.exec(hash)?.[1];
-  if (token) return <SetPasswordScreen key={token} token={token} />;
+  // T495: every set-password address opens the set-password page — a
+  // cut-short or malformed token gets a plain explanation there, never the
+  // bare Sign in page.
+  const recovery = setPasswordRoute(hash);
+  if (recovery) return <SetPasswordScreen key={hash} token={recovery.token} />;
   return <WorkspaceApp key={session?.userId ?? "signed-out"} />;
 }
 
@@ -989,6 +994,8 @@ function WorkspaceApp() {
   const canCompleteWork = can(session, "requirements.complete");
   const canExportAudit = can(session, "audit.export");
   const canResetPassword = canResetStaffPassword(session.roleKey);
+  // T495: clear a staff member's sign-in lockout (members.unlock_sign_in).
+  const canUnlockSignInHere = canUnlockSignIn(session.permissions);
   // Wave 7N (batches 76/78): the sample-workspace reset is destructive
   // and workspace-level — administrator + local/demo mode only; hosted
   // mode and every other role do not render it (or its Settings section).
@@ -2154,7 +2161,7 @@ function WorkspaceApp() {
                             <th>Open requirements</th>
                             {/* LIFEPATH-P4 (certificates) */}
                             {canViewCerts && <th>Certificates</th>}
-                            {(canAssign || canResetPassword || canManagePipelineGrants || canManageAssignments) && <th>Access</th>}
+                            {(canAssign || canResetPassword || canUnlockSignInHere || canManagePipelineGrants || canManageAssignments) && <th>Access</th>}
                             <th />
                           </tr>
                         </thead>
@@ -2223,7 +2230,7 @@ function WorkspaceApp() {
                                     )}
                                   </td>
                                 )}
-                                {(canAssign || canResetPassword || canManagePipelineGrants || canManageAssignments) && (
+                                {(canAssign || canResetPassword || canUnlockSignInHere || canManagePipelineGrants || canManageAssignments) && (
                                   <td>
                                     <button
                                       type="button"
@@ -2414,6 +2421,17 @@ function WorkspaceApp() {
                                 userId={member.id}
                                 roleKey={member.roleKey}
                                 onChanged={notify}
+                              />
+                            </section>
+                          )}
+                          {canUnlockSignInHere && (
+                            <section>
+                              <h3>Sign-in</h3>
+                              <SignInLockControl
+                                key={`${member.id}-sign-in`}
+                                userId={member.id}
+                                name={member.name}
+                                onUnlocked={notify}
                               />
                             </section>
                           )}

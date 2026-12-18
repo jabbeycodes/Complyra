@@ -169,6 +169,11 @@ export const PERMISSION_KEYS = [
   // grantable to / revocable from any one staff member (Manage access).
   "intake.save_draft",
   "intake.activate",
+  // T495 (2026-12-18): clear a staff member's sign-in lockout early (5 failed
+  // tries lock an account for 15 minutes). Administrator + HR by default;
+  // any agency can switch it on for another role in Roles & Access. Read live
+  // by public.unlock_staff_sign_in (20261218200000); every unlock is logged.
+  "members.unlock_sign_in",
 ] as const;
 
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
@@ -452,6 +457,8 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "members.invite",
       "members.assign_roles",
       "members.reset_password",
+      // T495: HR clears sign-in lockouts with the administrator.
+      "members.unlock_sign_in",
       "hr.view_staff",
       "certificates.manage",
       // T269: HR owns the training course catalog with the administrator,
@@ -671,6 +678,8 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   // D62
   "intake.save_draft": "Save, resume and discard Intake drafts (a draft is not an Individual yet)",
   "intake.activate": "Activate a completed intake as a live Individual",
+  // T495
+  "members.unlock_sign_in": "Unlock a staff member's sign-in after too many failed tries (every unlock is logged)",
 };
 
 /**
