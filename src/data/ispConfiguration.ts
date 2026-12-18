@@ -194,6 +194,11 @@ export const PIPELINE_GRANTABLE_KEYS = [
   // grantable per person the same way (20261218020000).
   "timeclock.manage_kiosk_credentials",
   "timeclock.manage_remote_punch",
+  // D62: same per-person grant path; administrator / PM / HM / RN hold both
+  // by role default; the database reads them in private.can_save_intake_draft()
+  // and private.can_activate_intake().
+  "intake.save_draft",
+  "intake.activate",
 ] as const;
 export type PipelineGrantableKey = (typeof PIPELINE_GRANTABLE_KEYS)[number];
 
@@ -227,6 +232,12 @@ export const PAYROLL_GRANT_KEYS = [
 export const TIMECLOCK_GRANT_KEYS = [
   "timeclock.manage_kiosk_credentials",
   "timeclock.manage_remote_punch",
+] as const satisfies readonly PipelineGrantableKey[];
+
+/** D62: the Intake keys (the Manage access "Intake" grant). */
+export const INTAKE_GRANT_KEYS = [
+  "intake.save_draft",
+  "intake.activate",
 ] as const satisfies readonly PipelineGrantableKey[];
 
 export const PIPELINE_GRANT_LABELS: Record<PipelineGrantableKey, { title: string; help: string }> = {
@@ -277,6 +288,14 @@ export const PIPELINE_GRANT_LABELS: Record<PipelineGrantableKey, { title: string
   "timeclock.manage_remote_punch": {
     title: "Turn phone clock-in on or off",
     help: "Choose, home by home, whether staff may clock in and out from their phone. The kiosk is never affected.",
+  },
+  "intake.save_draft": {
+    title: "Save intake drafts",
+    help: "Save an unfinished intake, come back to it, or discard it. A draft is not on any roster or score.",
+  },
+  "intake.activate": {
+    title: "Activate an Individual",
+    help: "Turn a completed intake into a live Individual on a program site. Every activation is logged.",
   },
 };
 

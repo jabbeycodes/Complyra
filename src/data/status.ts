@@ -3,7 +3,6 @@ import type { Status } from "../domain";
 import type { SessionUser } from "./types";
 import {
   ROLE_TEMPLATE_BY_KEY,
-  canCreateIndividual,
   canReadAsAuditor,
   canSeeShiftNotes,
   canViewStaffAsProgramManager,
@@ -78,7 +77,11 @@ export function pageVisible(session: SessionUser, page: string) {
   if (page === "Site detail") {
     return true;
   }
-  if (page === "Intake") return canCreateIndividual(session.roleKey);
+  // D62: Intake is the intake.save_draft / intake.activate capabilities
+  // (role default or per-person grant) — not a role list.
+  if (page === "Intake") {
+    return hasPermission(session, "intake.save_draft") || hasPermission(session, "intake.activate");
+  }
   if (page === "Individuals" || page === "Requirements" || page === "Individual chart") {
     return can(session, "individuals.view");
   }

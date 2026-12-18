@@ -202,7 +202,7 @@ for (const viewport of VIEWPORTS) {
     });
 
     await openNavPage(page, "Intake");
-    await expect(page.getByRole("heading", { name: "Intake" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Intake", exact: true })).toBeVisible();
     await assertPageHasNoSecondGutter(page, ".setup-form");
     const intakePad = await page.evaluate(() => {
       const panel = document.querySelector(".intake-panel");

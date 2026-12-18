@@ -111,6 +111,7 @@ import ChangePasswordScreen from "./auth/ChangePasswordScreen";
 import PendingAgencyScreen from "./auth/PendingAgencyScreen";
 import AcknowledgmentSheet from "./features/AcknowledgmentSheet";
 import AddIndividualForm from "./features/AddIndividualForm";
+import IntakeWorkspace from "./features/intake/IntakeWorkspace";
 import AddSiteForm from "./features/AddSiteForm";
 import { CHART_DOCUMENT_MAX_BYTES, CHART_DOCUMENT_MAX_LABEL, CHART_DOCUMENT_TOO_LARGE } from "./data/documentLimits";
 import IndividualChart from "./features/IndividualChart";
@@ -141,7 +142,7 @@ import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
 import PipelineGrantsControl from "./features/roles/PipelineGrantsControl";
-import { PAYROLL_GRANT_KEYS, PROTECTED_VALUE_GRANT_KEYS, STAFF_ASSIGNMENT_GRANT_KEYS, TIMECLOCK_GRANT_KEYS } from "./data/ispConfiguration";
+import { INTAKE_GRANT_KEYS, PAYROLL_GRANT_KEYS, PROTECTED_VALUE_GRANT_KEYS, STAFF_ASSIGNMENT_GRANT_KEYS, TIMECLOCK_GRANT_KEYS } from "./data/ispConfiguration";
 import {
   canReviewDocuments,
 } from "./features/documents/documents";
@@ -206,7 +207,6 @@ import { furthestReminderDay } from "./data/rules";
 import { useOperatingRules } from "./features/employeeHub/useOvertimeLines";
 import { individualsInScope } from "./data/siteCapacity";
 import { individualsAtSite, packetsVisibleTo, personalQueue, requirementsVisibleTo, sitesVisibleTo, staffVisibleTo } from "./data/dashboard";
-import { canCreateIndividual } from "./data/permissions";
 import StaffAssignmentsControl from "./features/roles/StaffAssignmentsControl";
 import { canResetSampleWorkspace } from "./data/workspaceReset";
 import { can, defaultLandingPage, pageVisible, roleLabel } from "./data/status";
@@ -970,7 +970,9 @@ function WorkspaceApp() {
   const canManage = can(session, "requirements.approve");
   const canUpload = can(session, "documents.upload");
   const canAddSite = can(session, "sites.create");
-  const canAddPerson = canCreateIndividual(session.roleKey);
+  // D62: Add an individual opens Intake — saving a draft or activating,
+  // each its own grantable capability.
+  const canAddPerson = can(session, "intake.activate") || can(session, "intake.save_draft");
   const canInvite = can(session, "members.invite");
   // LIFEPATH-P4 (certificates): who may open the staff certificates section.
   const canViewCerts =
@@ -2007,16 +2009,15 @@ function WorkspaceApp() {
                 <>
                   <PageHeading
                     title="Intake"
-                    description="Intake creates an Individual and places them on a program site."
+                    description="Intake creates an Individual and places them on a program site. Save a draft when details are still missing."
                   />
-                  <section className="panel intake-panel">
-                    <AddIndividualForm
-                      onCreated={(name, _uploaded, siteName, followUp) => {
-                        revealCreatedSite(siteName);
-                        finishIntake(name, siteName, followUp);
-                      }}
-                    />
-                  </section>
+                  {/* D62: Intake drafts list + the intake form. */}
+                  <IntakeWorkspace
+                    onCreated={(name, _uploaded, siteName, followUp) => {
+                      revealCreatedSite(siteName);
+                      finishIntake(name, siteName, followUp);
+                    }}
+                  />
                 </>
               )}
               {page === "Consents" && <ConsentsWorkspace />}
@@ -2383,6 +2384,25 @@ function WorkspaceApp() {
                                 roleKey={member.roleKey}
                                 onChanged={notify}
                                 keys={TIMECLOCK_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Intake</h3>
+                              <p className="cell-sub">
+                                Saving intake drafts and activating Individuals. Administrators, program managers,
+                                house managers and nurses hold these by default; grant them to anyone else here.
+                                Every grant and revoke is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-intake-grant`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={INTAKE_GRANT_KEYS}
                                 showHistory={false}
                               />
                             </section>
