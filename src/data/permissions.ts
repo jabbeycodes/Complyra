@@ -1089,15 +1089,25 @@ export function canViewMedicationOrders(roleKey: string) {
 }
 
 /**
- * Who may create, edit, activate, or discontinue orders. Mirrors the
- * medication_orders RLS write policy (nurse / PM / admin / compliance).
+ * D61 (founder rule): does this seat hold the RN role? A member holds one
+ * role per agency, so an RN is the nurse seat. Mirrors
+ * private.holds_rn_role() in 20261219010000_d61_rn_medication_orders.sql.
+ * A hard role rule, never a grantable permission: it does not read
+ * session.permissions.
+ */
+export function holdsRnRole(roleKey: string) {
+  return roleKey === "nurse";
+}
+
+/**
+ * Who may create, edit, activate, discard, or discontinue medication
+ * orders, and attach their prescription (script): the RN only (D61).
+ * PM, HM, DSP and administrator seats are refused unless they hold the RN
+ * role. Mirrors the RESTRICTIVE medication_orders RLS policies and the
+ * medication_orders_d61_guard trigger.
  */
 export function canManageMedicationOrders(roleKey: string) {
-  return [
-    "administrator",
-    "program_manager",
-    "nurse",
-  ].includes(roleKey);
+  return holdsRnRole(roleKey);
 }
 
 /**

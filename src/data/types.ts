@@ -1279,6 +1279,8 @@ export interface MedDeliverySummary {
 /** Medication + stored inventory state + deterministic projection. */
 export interface MedInventory extends MedInventoryRecord {
   medicationName: string;
+  /** D61: the medication's prescription (script) on the chart; null when none is on file. */
+  prescriptionFileId?: string | null;
   strength: string;
   kind: "scheduled" | "prn";
   dosesPerDay: number;
@@ -1585,6 +1587,12 @@ export interface MedicationOrder {
   source?: "manual" | "pcsp";
   /** ISP workflow P1: the accepted proposal that placed this draft. */
   sourceItemId?: string | null;
+  /**
+   * D61: the prescription (script) on the chart (chart_files.kind =
+   * "prescription"). Required before the order can activate; null on
+   * drafts still waiting for one and on orders activated before D61.
+   */
+  prescriptionFileId?: string | null;
 }
 
 /** Input for creating a draft order. */
@@ -1606,6 +1614,11 @@ export interface CreateMedicationOrderInput {
    * allergy; ignored otherwise.
    */
   allergyWarningAcknowledged?: boolean;
+  /**
+   * D61: the prescription (script) — PDF, PNG or JPG. Optional when saving
+   * a draft; the order cannot activate until one is on file.
+   */
+  prescriptionFile?: File | null;
 }
 
 /** Narrow patch for editing a draft order (active/discontinued orders are frozen). */

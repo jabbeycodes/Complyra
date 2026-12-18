@@ -16,16 +16,28 @@
  * (the API and the database both refuse it otherwise). Any draft can be
  * discarded after a confirmation step — it stays as logged history and never
  * reaches the MAR.
+ *
+ * D61 (founder rule): only an RN adds, edits, activates, discards or
+ * discontinues an order (the database refuses every other seat too), and an
+ * order cannot activate until its prescription (script) is uploaded. The
+ * script can be attached when the draft is written, later from the order,
+ * or right in the activation step; each order shows its script with View /
+ * Print.
  */
 import { useEffect, useState, type FormEvent } from "react";
-import { Pill, PlusCircle, ShieldAlert, Trash2 } from "lucide-react";
+import { FileWarning, Pill, PlusCircle, ShieldAlert, Trash2, Upload } from "lucide-react";
 import { Badge, Empty, formatDateLong } from "../../components";
 import { useData } from "../../data/DataProvider";
 import {
   canManageMedicationOrders,
   canViewMedicationOrders,
 } from "../../data/permissions";
-import { orderExpiry } from "../../data/medicationOrders";
+import {
+  assertPrescriptionUpload,
+  missingScriptMessage,
+  orderExpiry,
+} from "../../data/medicationOrders";
+import MedicationScriptLink from "./MedicationScriptLink";
 import {
   findAllergyConflicts,
   isAllergyConflictError,
@@ -162,6 +174,12 @@ export default function MedicationOrdersCard({
   >([]);
   const [discardId, setDiscardId] = useState<string | null>(null);
   const [discardReason, setDiscardReason] = useState("");
+  // D61: the prescription (script) chosen on the new-order form, on an
+  // order's "Upload script" step, or in the activation step.
+  const [formScript, setFormScript] = useState<File | null>(null);
+  const [scriptOrderId, setScriptOrderId] = useState<string | null>(null);
+  const [orderScript, setOrderScript] = useState<File | null>(null);
+  const [activationScript, setActivationScript] = useState<File | null>(null);
 
   async function reload() {
     setOrders(await api.listMedicationOrders(individualId));
@@ -191,6 +209,7 @@ export default function MedicationOrdersCard({
   function openCreate() {
     setEditingId(null);
     setForm(EMPTY_FORM);
+    setFormScript(null);
     resetEntryWarning();
     setShowForm(true);
   }
@@ -243,11 +262,34 @@ export default function MedicationOrdersCard({
   const entryConflicts =
     liveEntryConflicts.length > 0 ? liveEntryConflicts : serverEntryConflicts;
 
+  /** D61: check a chosen script file in the browser before any upload. */
+  function pickScript(file: File | null, set: (file: File | null) => void) {
+    setError("");
+    if (!file) return set(null);
+    try {
+      assertPrescriptionUpload(file);
+      set(file);
+    } catch (err) {
+      set(null);
+      setError((err as Error).message);
+    }
+  }
+
+  async function saveScript(order: MedicationOrder) {
+    if (!orderScript) return;
+    await run(async () => {
+      await api.attachMedicationOrderScript(order.id, orderScript);
+      setScriptOrderId(null);
+      setOrderScript(null);
+    });
+  }
+
   async function submitForm(event: FormEvent) {
     event.preventDefault();
     const input = {
       ...formToInput(individualId, form),
       allergyWarningAcknowledged: entryConflicts.length > 0 && entryAck,
+      prescriptionFile: editingId ? null : formScript,
     };
     await run(
       async () => {
@@ -259,6 +301,7 @@ export default function MedicationOrdersCard({
         setShowForm(false);
         setEditingId(null);
         setForm(EMPTY_FORM);
+        setFormScript(null);
         resetEntryWarning();
       },
       (conflicts) => {
@@ -298,7 +341,9 @@ export default function MedicationOrdersCard({
       </div>
       <p className="stack-help">
         Prescriber orders drive the medication administration record. Activating
-        an order adds it to the MAR; discontinuing one takes it off.
+        an order adds it to the MAR; discontinuing one takes it off. Only an RN
+        adds or changes orders, and an order needs its prescription (script)
+        uploaded before it can be activated.
       </p>
 
       {error && (
@@ -310,7 +355,7 @@ export default function MedicationOrdersCard({
       {canManage && showForm && (
         <form className="renewal-upload" onSubmit={submitForm}>
           <label>
-            Medication name
+            Medication name (required)
             <input
               value={form.medicationName}
               onChange={(e) => {
@@ -321,7 +366,7 @@ export default function MedicationOrdersCard({
             />
           </label>
           <label>
-            Dose
+            Dose (required)
             <input
               value={form.dose}
               onChange={(e) => setForm({ ...form, dose: e.target.value })}
@@ -330,7 +375,7 @@ export default function MedicationOrdersCard({
             />
           </label>
           <label>
-            Route
+            Route (required)
             <input
               value={form.route}
               onChange={(e) => setForm({ ...form, route: e.target.value })}
@@ -381,7 +426,7 @@ export default function MedicationOrdersCard({
             />
           </label>
           <label>
-            Prescriber name
+            Prescriber name (required)
             <input
               value={form.prescriberName}
               onChange={(e) => setForm({ ...form, prescriberName: e.target.value })}
@@ -389,13 +434,27 @@ export default function MedicationOrdersCard({
             />
           </label>
           <label>
-            Reason for the medication
+            Reason for the medication (required)
             <input
               value={form.reason}
               onChange={(e) => setForm({ ...form, reason: e.target.value })}
               required
             />
           </label>
+          {!editingId && (
+            <label>
+              Prescription (script) — PDF, PNG or JPG
+              <input
+                type="file"
+                accept="application/pdf,image/png,image/jpeg,.pdf,.png,.jpg,.jpeg"
+                onChange={(e) => pickScript(e.target.files?.[0] ?? null, setFormScript)}
+              />
+              <span className="stack-help">
+                Needed before the order can be activated. You can also add it
+                later from the order.
+              </span>
+            </label>
+          )}
           {entryConflicts.length > 0 && (
             <div className="med-allergy-entry">
               <AllergyWarning
@@ -428,6 +487,7 @@ export default function MedicationOrdersCard({
                 setShowForm(false);
                 setEditingId(null);
                 setForm(EMPTY_FORM);
+                setFormScript(null);
                 resetEntryWarning();
               }}
             >
@@ -485,6 +545,21 @@ export default function MedicationOrdersCard({
                     : " · Open-ended"}
                 </p>
                 <p className="muted">Reason: {order.reason}</p>
+                {order.status !== "discarded" && (
+                  <MedicationScriptLink
+                    fileId={order.prescriptionFileId}
+                    medicationName={order.medicationName}
+                  />
+                )}
+                {order.status === "draft" && !order.prescriptionFileId && (
+                  <p className="med-script-needed" role="status">
+                    <FileWarning size={16} aria-hidden="true" />
+                    <span>
+                      Waiting for the prescription (script). An RN uploads it
+                      before this order can be activated.
+                    </span>
+                  </p>
+                )}
                 {order.status === "draft" && activateId !== order.id && (
                   <AllergyWarning
                     conflicts={chartConflicts}
@@ -533,6 +608,8 @@ export default function MedicationOrdersCard({
                           disabled={busy}
                           onClick={() => {
                             setActivateId(order.id);
+                            setActivationScript(null);
+                            setScriptOrderId(null);
                             setInitialCount("");
                             setOverrideReason("");
                             setServerActivationConflicts([]);
@@ -548,6 +625,19 @@ export default function MedicationOrdersCard({
                         >
                           Edit
                         </button>
+                        {scriptOrderId !== order.id && (
+                          <button
+                            className="button"
+                            disabled={busy}
+                            onClick={() => {
+                              setScriptOrderId(order.id);
+                              setOrderScript(null);
+                            }}
+                          >
+                            <Upload size={16} aria-hidden="true" />{" "}
+                            {order.prescriptionFileId ? "Replace script" : "Upload script"}
+                          </button>
+                        )}
                         <button
                           className="button"
                           disabled={busy}
@@ -611,6 +701,9 @@ export default function MedicationOrdersCard({
                           let ok = false;
                           void run(
                             async () => {
+                              if (!order.prescriptionFileId && activationScript) {
+                                await api.attachMedicationOrderScript(order.id, activationScript);
+                              }
                               await api.activateMedicationOrder(order.id, {
                                 initialCount:
                                   initialCount.trim() === ""
@@ -627,12 +720,32 @@ export default function MedicationOrdersCard({
                           ).then(() => {
                             if (ok) {
                               setActivateId(null);
+                              setActivationScript(null);
                               setOverrideReason("");
                               setServerActivationConflicts([]);
                             }
                           });
                         }}
                       >
+                        {!order.prescriptionFileId && (
+                          <div className="med-allergy-entry">
+                            <p className="med-script-needed" role="alert">
+                              <FileWarning size={16} aria-hidden="true" />
+                              <span>{missingScriptMessage(order.medicationName)}</span>
+                            </p>
+                            <label>
+                              Prescription (script) — PDF, PNG or JPG (required to activate)
+                              <input
+                                type="file"
+                                accept="application/pdf,image/png,image/jpeg,.pdf,.png,.jpg,.jpeg"
+                                onChange={(e) =>
+                                  pickScript(e.target.files?.[0] ?? null, setActivationScript)
+                                }
+                                required
+                              />
+                            </label>
+                          </div>
+                        )}
                         {activationConflicts.length > 0 && (
                           <div className="med-allergy-entry">
                             <AllergyWarning
@@ -670,6 +783,7 @@ export default function MedicationOrdersCard({
                             type="submit"
                             disabled={
                               busy ||
+                              (!order.prescriptionFileId && !activationScript) ||
                               (order.medicationId === null &&
                                 initialCount.trim() === "") ||
                               (activationConflicts.length > 0 &&
@@ -689,6 +803,59 @@ export default function MedicationOrdersCard({
                           </button>
                         </div>
                       </form>
+                    )}
+                    {(order.status === "draft" || order.status === "active") &&
+                      scriptOrderId === order.id && (
+                      <form
+                        className="renewal-upload"
+                        aria-label={`Upload the script for ${order.medicationName}`}
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          void saveScript(order);
+                        }}
+                      >
+                        <label>
+                          Prescription (script) for {order.medicationName} — PDF, PNG or JPG
+                          <input
+                            type="file"
+                            accept="application/pdf,image/png,image/jpeg,.pdf,.png,.jpg,.jpeg"
+                            onChange={(e) => pickScript(e.target.files?.[0] ?? null, setOrderScript)}
+                            required
+                          />
+                        </label>
+                        <div className="chart-actions">
+                          <button
+                            className="button primary"
+                            type="submit"
+                            disabled={busy || !orderScript}
+                          >
+                            Save script
+                          </button>
+                          <button
+                            className="button"
+                            type="button"
+                            onClick={() => {
+                              setScriptOrderId(null);
+                              setOrderScript(null);
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                    {order.status === "active" && scriptOrderId !== order.id && (
+                      <button
+                        className="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setScriptOrderId(order.id);
+                          setOrderScript(null);
+                        }}
+                      >
+                        <Upload size={16} aria-hidden="true" />{" "}
+                        {order.prescriptionFileId ? "Replace script" : "Upload script"}
+                      </button>
                     )}
                     {order.status === "active" && discontinueId !== order.id && (
                       <button

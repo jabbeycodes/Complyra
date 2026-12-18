@@ -24,6 +24,7 @@ import {
 } from "./mobile/mar";
 import { formatClock, hhmmToMinutes } from "../data/dueItems";
 import { doseSlotScheduled } from "../data/doseSchedule";
+import MedicationScriptLink from "./medicationOrders/MedicationScriptLink";
 import {
   medOnHand,
   onHandDaysLeftLabel,
@@ -423,6 +424,15 @@ export default function MarCard({
                   ) : (
                     <p className="muted mar-status mar-status-open">Not marked</p>
                   )}
+                  {/* D61: the medication's script, one tap from the MAR row. */}
+                  <MedicationScriptLink
+                    compact
+                    fileId={
+                      (views ?? []).find((view) => view.medicationId === dose.medicationId)
+                        ?.prescriptionFileId
+                    }
+                    medicationName={dose.medName}
+                  />
                   {latePrompt?.key === key && (
                     <form
                       className="stack"

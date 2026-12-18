@@ -161,6 +161,8 @@ describe("MedicationOrdersCard allergy gate (rendered)", () => {
       prescriberName: "Dr. Prescriber",
       reason: "Infection",
       allergyWarningAcknowledged: true,
+      // D61: a script on file, so this case exercises the allergy rule only.
+      prescriptionFile: new File(["%PDF-1.4"], "amoxicillin-script.pdf", { type: "application/pdf" }),
     });
     const { container, root } = await mount(ctx);
     const card = [...container.querySelectorAll("article")].find((a) =>
@@ -176,6 +178,65 @@ describe("MedicationOrdersCard allergy gate (rendered)", () => {
     assert.ok(button(container, "Activate over allergy warning")?.disabled, "no reason, no activation");
     await type(container.querySelector(".med-allergy-entry textarea"), "Prescriber confirmed prior tolerance");
     assert.equal(button(container, "Activate over allergy warning")?.disabled, false);
+    await React.act(async () => root.unmount());
+    container.remove();
+  });
+
+  it("D61: a draft without a script cannot be activated until the script is chosen; the refusal names what is missing", async () => {
+    const ctx = await setup();
+    await ctx.api.createMedicationOrder({
+      individualId: ctx.person.id,
+      medicationName: "Metformin",
+      dose: "500 mg",
+      route: "By mouth",
+      schedule: "BID",
+      scheduleTimes: ["08:00"],
+      prescriberName: "Dr. Prescriber",
+      reason: "Glucose",
+    });
+    const { container, root } = await mount(ctx);
+    const card = [...container.querySelectorAll("article")].find((a) =>
+      a.textContent?.includes("Metformin"),
+    )!;
+    assert.match(card.textContent ?? "", /No script on file/);
+    assert.match(card.textContent ?? "", /Waiting for the prescription \(script\)/);
+    await click(button(card, "Activate"));
+    assert.match(
+      container.textContent ?? "",
+      /This order cannot be activated yet: the prescription \(script\) for Metformin has not been uploaded/,
+    );
+    await type(container.querySelector('input[type="number"]'), "20");
+    assert.ok(button(container, "Confirm activation")?.disabled, "no script, no activation");
+    const fileInput = container.querySelector('.med-allergy-entry input[type="file"]') as HTMLInputElement;
+    assert.ok(fileInput, "the script can be uploaded right in the activation step");
+    const script = new dom.window.File(["%PDF-1.4"], "metformin-script.pdf", { type: "application/pdf" });
+    await React.act(async () => {
+      Object.defineProperty(fileInput, "files", { value: [script], configurable: true });
+      fileInput.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    assert.equal(button(container, "Confirm activation")?.disabled, false);
+    await React.act(async () => root.unmount());
+    container.remove();
+  });
+
+  it("D61: a Program Manager sees orders but no New order / Activate / Edit / Discard", async () => {
+    const ctx = await setup();
+    await ctx.api.createMedicationOrder({
+      individualId: ctx.person.id,
+      medicationName: "Metformin",
+      dose: "500 mg",
+      route: "By mouth",
+      schedule: "BID",
+      scheduleTimes: ["08:00"],
+      prescriberName: "Dr. Prescriber",
+      reason: "Glucose",
+    });
+    const pmSession = { ...ctx.session, roleKey: "program_manager" };
+    const { container, root } = await mount({ ...ctx, session: pmSession });
+    assert.match(container.textContent ?? "", /Metformin/);
+    for (const label of [/New order/, /^Activate$/, /^Edit$/, /Discard draft/, /Upload script/]) {
+      assert.equal(button(container, label), undefined, `no ${label} for a non-RN seat`);
+    }
     await React.act(async () => root.unmount());
     container.remove();
   });

@@ -512,7 +512,9 @@ import {
   daysUntilReview,
   isReconciliationTrigger,
   EMPTY_ORDER_SAFETY_FIELDS,
+  assertPrescriptionUpload,
   medicationStaysOnMar,
+  missingScriptMessage,
   orderExpiry,
   projectOrderToMedication,
   validateOrderInput,
@@ -1213,7 +1215,7 @@ export interface ComplyraApi {
   listMedicationOrderWorklist(): Promise<
     import("./types").MedicationOrderView[]
   >;
-  /** Create a draft order. Nurse / PM / admin only. */
+  /** Create a draft order. RN only (D61); the script may come now or later. */
   createMedicationOrder(
     input: import("./types").CreateMedicationOrderInput,
   ): Promise<import("./types").MedicationOrder>;
@@ -1244,6 +1246,13 @@ export interface ComplyraApi {
   discontinueMedicationOrder(
     orderId: string,
     reason: string,
+  ): Promise<import("./types").MedicationOrder>;
+  /** D61: attach or replace the prescription (script) on a draft or active
+   * order. RN only. On an active order the MAR medication links the new
+   * script too; earlier scripts stay on file. */
+  attachMedicationOrderScript(
+    orderId: string,
+    file: File,
   ): Promise<import("./types").MedicationOrder>;
   /** Completed + in-progress reconciliations for one Individual, newest first. */
   listReconciliations(
@@ -1323,7 +1332,7 @@ export interface ComplyraApi {
     file: File;
   }): Promise<void>;
   getChartFile(input: {
-    type: "renewal" | "discontinue" | "training" | "version" | "consultation";
+    type: "renewal" | "discontinue" | "training" | "version" | "consultation" | "prescription";
     id: string;
   }): Promise<{ blob: Blob; name: string } | null>;
   recordMedDelivery(input: {
@@ -3879,7 +3888,7 @@ function ensureClinicalRenewals(store: MemoryStore) {
  */
 function discardUnreferencedChartFile(store: MemoryStore, fileId: string) {
   const file = store.db.chartFiles.find((row) => row.id === fileId);
-  if (!file || file.kind === "other") return;
+  if (!file || file.kind === "other" || file.kind === "prescription") return;
   if (store.db.clinicalRenewals.some((row) => row.fileId === fileId)) return;
   store.db.chartFiles = store.db.chartFiles.filter((row) => row.id !== fileId);
   browserStore.files.delete(file.storagePath);
@@ -8934,10 +8943,12 @@ export class LocalApi implements ComplyraApi {
   ): Promise<MedicationOrder> {
     const session = assertSession(this.store);
     if (!canManageMedicationOrders(session.roleKey)) {
-      throw new Error("Only a nurse or Program Manager creates medication orders.");
+      throw new Error("Only an RN can add a medication order.");
     }
     const person = accessibleIndividual(this.store, session, input.individualId);
     const draft = validateOrderInput(input);
+    const scriptFile = input.prescriptionFile ?? null;
+    if (scriptFile) assertPrescriptionUpload(scriptFile);
     // T94 entry gate: a medication matching an active chart allergy is not
     // saved until the person entering it has seen the warning.
     const conflicts = findAllergyConflicts(draft.medicationName, person.profile?.allergies);
@@ -8945,6 +8956,16 @@ export class LocalApi implements ComplyraApi {
       throw new AllergyConflictError("entry", conflicts);
     }
     const now = new Date().toISOString();
+    ensurePlanCollections(this.store);
+    const prescriptionFileId = scriptFile
+      ? await saveChartFile(this.store, {
+          agencyId: session.agencyId,
+          individualId: input.individualId,
+          kind: "prescription",
+          file: scriptFile,
+          uploadedBy: session.userId,
+        })
+      : null;
     const order: MedicationOrder = {
       id: `mo-${crypto.randomUUID().slice(0, 8)}`,
       agencyId: session.agencyId,
@@ -8971,10 +8992,21 @@ export class LocalApi implements ComplyraApi {
       discontinuedAt: null,
       discontinueReason: "",
       ...EMPTY_ORDER_SAFETY_FIELDS,
+      prescriptionFileId,
       createdAt: now,
       updatedAt: now,
     };
     this.medOrderRows().push(order);
+    if (scriptFile) {
+      log(
+        this.store,
+        session,
+        "medication.prescription_uploaded",
+        `${session.fullName} uploaded the prescription (script) for ${draft.medicationName}: ${scriptFile.name}`,
+        "medication_order",
+        order.id,
+      );
+    }
     log(
       this.store,
       session,
@@ -9003,7 +9035,7 @@ export class LocalApi implements ComplyraApi {
   ): Promise<MedicationOrder> {
     const { session, order } = this.medOrderOrThrow(orderId);
     if (!canManageMedicationOrders(session.roleKey)) {
-      throw new Error("Only a nurse or Program Manager edits medication orders.");
+      throw new Error("Only an RN can edit a medication order.");
     }
     if (order.status !== "draft") {
       throw new Error("Only a draft order can be edited. Discontinue and reorder instead.");
@@ -9048,10 +9080,14 @@ export class LocalApi implements ComplyraApi {
   ): Promise<MedicationOrder> {
     const { session, order } = this.medOrderOrThrow(orderId);
     if (!canManageMedicationOrders(session.roleKey)) {
-      throw new Error("Only a nurse or Program Manager activates medication orders.");
+      throw new Error("Only an RN can activate a medication order.");
     }
     if (order.status !== "draft") {
       throw new Error("Only a draft order can be activated.");
+    }
+    // D61: no script, no activation (before any MAR write).
+    if (!order.prescriptionFileId) {
+      throw new Error(missingScriptMessage(order.medicationName));
     }
     // T94 activation gate: re-read the chart's allergies NOW (an allergy
     // recorded after the draft was written still counts) and refuse a
@@ -9092,6 +9128,7 @@ export class LocalApi implements ComplyraApi {
       existing.kind = fields.kind;
       existing.pillsPerDay = fields.pillsPerDay;
       existing.sourceOrderId = order.id;
+      existing.prescriptionFileId = order.prescriptionFileId ?? null;
     } else {
       medicationId = `med-${crypto.randomUUID().slice(0, 8)}`;
       this.store.db.medications.push({
@@ -9107,6 +9144,7 @@ export class LocalApi implements ComplyraApi {
         lastDeliveryOn: null,
         lastCountdownOn: null,
         sourceOrderId: order.id,
+        prescriptionFileId: order.prescriptionFileId ?? null,
       });
     }
     // Project the order's dose times onto the MAR schedule (med_inventory).
@@ -9189,7 +9227,7 @@ export class LocalApi implements ComplyraApi {
   async discardMedicationOrder(orderId: string, reason?: string): Promise<MedicationOrder> {
     const { session, order } = this.medOrderOrThrow(orderId);
     if (!canManageMedicationOrders(session.roleKey)) {
-      throw new Error("Only a nurse or Program Manager discards medication orders.");
+      throw new Error("Only an RN can discard a medication order.");
     }
     if (order.status !== "draft") {
       throw new Error("Only a draft order can be discarded. Discontinue an active order instead.");
@@ -9222,7 +9260,7 @@ export class LocalApi implements ComplyraApi {
   ): Promise<MedicationOrder> {
     const { session, order } = this.medOrderOrThrow(orderId);
     if (!canManageMedicationOrders(session.roleKey)) {
-      throw new Error("Only a nurse or Program Manager discontinues medication orders.");
+      throw new Error("Only an RN can discontinue a medication order.");
     }
     if (order.status !== "active") {
       throw new Error("Only an active order can be discontinued.");
@@ -9244,6 +9282,44 @@ export class LocalApi implements ComplyraApi {
         inv.updatedAt = now;
       }
     }
+    await persistMeta(this.store);
+    return { ...order };
+  }
+
+  async attachMedicationOrderScript(orderId: string, file: File): Promise<MedicationOrder> {
+    const { session, order } = this.medOrderOrThrow(orderId);
+    if (!canManageMedicationOrders(session.roleKey)) {
+      throw new Error("Only an RN can upload a medication order's script.");
+    }
+    if (order.status !== "draft" && order.status !== "active") {
+      throw new Error("A script can only be attached to a draft or active order.");
+    }
+    accessibleIndividual(this.store, session, order.individualId);
+    assertPrescriptionUpload(file);
+    ensurePlanCollections(this.store);
+    const replacing = Boolean(order.prescriptionFileId);
+    const fileId = await saveChartFile(this.store, {
+      agencyId: session.agencyId,
+      individualId: order.individualId,
+      kind: "prescription",
+      file,
+      uploadedBy: session.userId,
+    });
+    order.prescriptionFileId = fileId;
+    order.updatedAt = new Date().toISOString();
+    // Hosted twin: the medication_orders_d61_sync_script trigger.
+    if (order.status === "active" && order.medicationId) {
+      const med = this.store.db.medications.find((row) => row.id === order.medicationId);
+      if (med) med.prescriptionFileId = fileId;
+    }
+    log(
+      this.store,
+      session,
+      replacing ? "medication.prescription_replaced" : "medication.prescription_uploaded",
+      `${session.fullName} ${replacing ? "replaced" : "uploaded"} the prescription (script) for ${order.medicationName}: ${file.name}`,
+      "medication_order",
+      order.id,
+    );
     await persistMeta(this.store);
     return { ...order };
   }
@@ -9724,7 +9800,7 @@ export class LocalApi implements ComplyraApi {
   }
 
   async getChartFile(input: {
-    type: "renewal" | "discontinue" | "training" | "version" | "consultation";
+    type: "renewal" | "discontinue" | "training" | "version" | "consultation" | "prescription";
     id: string;
   }) {
     const session = assertSession(this.store);
@@ -9805,6 +9881,13 @@ export class LocalApi implements ComplyraApi {
     const file = this.store.db.chartFiles.find((row) => row.id === input.id);
     if (!file) return null;
     accessibleIndividual(this.store, session, file.individualId);
+    if (input.type === "prescription" || file.kind === "prescription") {
+      // D61: a medication's script opens for caseload staff who see the MAR.
+      if (input.type !== "prescription" || file.kind !== "prescription") return null;
+      if (!canSeeMeds(session.roleKey)) throw new Error("You cannot view medication scripts.");
+      const blob = await readFile(file.storagePath);
+      return blob ? { blob, name: file.name } : null;
+    }
     const canOpenConsultation =
       input.type === "consultation" || file.kind === "other"
         ? canSeeAppointments(session.roleKey)

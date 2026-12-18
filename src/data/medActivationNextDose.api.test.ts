@@ -20,6 +20,10 @@ import { DEMO_PASSWORD } from "./types";
 import { groupPasses } from "../features/mobile/mar";
 import { buildMarMonth } from "./marMonth";
 
+/** D61: a prescription (script) on file, so activation is not refused for a missing script. */
+const testScript = () => new File(["%PDF-1.4"], "script.pdf", { type: "application/pdf" });
+
+
 function login(username: string) {
   return { agencyCode: DEMO_AGENCY_CODE, username, password: DEMO_PASSWORD };
 }
@@ -44,6 +48,7 @@ async function addAndActivate(
   extra: { startDate?: string; isPrn?: boolean; medicationName?: string } = {},
 ) {
   const draft = await api.createMedicationOrder({
+    prescriptionFile: testScript(),
     individualId: person.id,
     medicationName: extra.medicationName ?? "Levetiracetam",
     dose: "500 mg",

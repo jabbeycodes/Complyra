@@ -9,12 +9,20 @@
  *    worklist also raises the expiring / expired alert for the nurse and
  *    Program Manager (no cron: the alert fires when a reviewer looks).
  * "Individuals" wording only.
+ *
+ * T446 / D61: the draft queue is the activation queue — it lists EVERY
+ * pending draft on every Individual the viewer may read (manual drafts and
+ * PCSP-extracted ones), with each draft's script status, and it reloads
+ * whenever the tab regains focus or the person asks, so a draft written on
+ * a chart in another tab is never missing here. Only an RN activates; other
+ * viewers see the queue read-only with that said in words.
  */
-import { useEffect, useMemo, useState } from "react";
-import { Download, Printer, TriangleAlert } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Download, FileWarning, Printer, RefreshCw, TriangleAlert } from "lucide-react";
 import { Empty, PageHeading, formatDateLong } from "../../components";
 import { useData } from "../../data/DataProvider";
-import { canViewMedicationOrders } from "../../data/permissions";
+import { canManageMedicationOrders, canViewMedicationOrders } from "../../data/permissions";
+import MedicationScriptLink from "./MedicationScriptLink";
 import { openPrintable } from "../../data/openFile";
 import {
   buildMedicationOrdersReportPdf,
@@ -45,6 +53,20 @@ export default function MedicationOrdersPage({
   const [orders, setOrders] = useState<MedicationOrderView[] | null>(null);
   const [error, setError] = useState("");
 
+  const [loading, setLoading] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      setOrders(await api.listMedicationOrderWorklist());
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, [api]);
+
   useEffect(() => {
     let live = true;
     setOrders(null);
@@ -53,10 +75,19 @@ export default function MedicationOrdersPage({
       .listMedicationOrderWorklist()
       .then((rows) => live && setOrders(rows))
       .catch((err) => live && setError((err as Error).message));
+    // T446: a draft written on a chart in another tab (or by another RN)
+    // shows up as soon as this tab is looked at again.
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    window.addEventListener("focus", onVisible);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       live = false;
+      window.removeEventListener("focus", onVisible);
+      document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [api]);
+  }, [api, load]);
 
   const drafts = useMemo(
     () => (orders ?? []).filter((order) => order.status === "draft"),
@@ -79,6 +110,7 @@ export default function MedicationOrdersPage({
     );
   }
   const viewer = session;
+  const isRn = canManageMedicationOrders(session.roleKey);
 
   async function printReport(mode: "download" | "print") {
     const generatedAt = new Date().toISOString();
@@ -100,9 +132,18 @@ export default function MedicationOrdersPage({
     <div>
       <PageHeading
         title="Medication orders"
-        description="Draft orders awaiting activation and active orders due for prescriber review."
+        description="Draft orders awaiting RN activation and active orders due for prescriber review."
       />
-      {error && <p className="form-error">{error}</p>}
+      <div className="chart-actions" style={{ marginBottom: 12 }}>
+        <button className="button" onClick={() => void load()} disabled={loading}>
+          <RefreshCw size={16} aria-hidden="true" /> {loading ? "Refreshing…" : "Refresh"}
+        </button>
+      </div>
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
 
       <section aria-labelledby="orders-expiring-heading" style={{ marginBottom: 24 }}>
         <div className="chart-widget-head">
@@ -154,8 +195,13 @@ export default function MedicationOrdersPage({
 
       <section aria-labelledby="orders-drafts-heading">
         <div className="chart-widget-head">
-          <h2 id="orders-drafts-heading">Draft orders awaiting activation ({drafts.length})</h2>
+          <h2 id="orders-drafts-heading">Draft orders awaiting RN activation ({drafts.length})</h2>
         </div>
+        <p className="stack-help">
+          {isRn
+            ? "Open the chart to check the draft against its prescription (script) and activate it. A draft cannot activate until its script is uploaded."
+            : "Only an RN activates medication orders. These drafts are waiting for an RN."}
+        </p>
         {orders && drafts.length === 0 && (
           <Empty
             mark="none"
@@ -181,7 +227,24 @@ export default function MedicationOrdersPage({
             </p>
             <p className="muted">
               Prescriber {order.prescriberName} · Reason: {order.reason}
+              {order.source === "pcsp" ? " · From the PCSP" : ""}
             </p>
+            {order.prescriptionFileId ? (
+              <MedicationScriptLink
+                fileId={order.prescriptionFileId}
+                medicationName={order.medicationName}
+              />
+            ) : (
+              <p className="med-script-needed" role="status">
+                <FileWarning size={16} aria-hidden="true" />
+                <span>No script yet — needed before this order can be activated.</span>
+              </p>
+            )}
+            <div className="chart-actions">
+              <button className="button" onClick={() => onOpenPerson(order.individualName)}>
+                {isRn ? "Open chart to activate" : "Open chart"}
+              </button>
+            </div>
           </article>
         ))}
       </section>
