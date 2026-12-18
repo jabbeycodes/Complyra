@@ -15,6 +15,7 @@ import {
   SupabaseHrStore,
   createHrStore,
   validateManagerPunch,
+  NO_BREAK_PUNCH_MESSAGE,
   type HrStore,
 } from "./hrStore";
 import { rollPayPeriodsForward, PAY_PERIOD_ROLL_MAX_DAYS } from "./hr";
@@ -276,6 +277,26 @@ describe("local store mirrors the database stamps (H-C1)", () => {
     assert.equal(stored.createdBy, MANAGER);
   });
 
+  test("D59: a manager cannot add a break or turn a punch into one", async () => {
+    const store = createHrStore({ agencyId: AGENCY, userId: MANAGER });
+    await assert.rejects(
+      () => store.addPunchForStaff({ staffId: STAFF, kind: "break_in", punchedAt: fixtureAt(9), reason: "Lunch" }),
+      { message: NO_BREAK_PUNCH_MESSAGE },
+    );
+    const added = await store.addPunchForStaff({
+      staffId: STAFF,
+      kind: "in",
+      punchedAt: fixtureAt(7),
+      reason: "Kiosk was down",
+    });
+    await assert.rejects(
+      () => store.editPunch(added.id, { kind: "break_out", punchedAt: fixtureAt(7), reason: "Make it a break" }),
+      { message: NO_BREAK_PUNCH_MESSAGE },
+    );
+    const stored = await store.listPunches(STAFF, "0000", "9999");
+    assert.deepEqual(stored.map((p) => p.kind), ["in"], "no break punch was written");
+  });
+
   test("nobody adds or edits their own time", async () => {
     const store = createHrStore({ agencyId: AGENCY, userId: MANAGER });
     await assert.rejects(
@@ -374,5 +395,21 @@ describe("validateManagerPunch", () => {
       /future/,
     );
     assert.throws(() => validateManagerPunch({ ...ok, reason: "  " }), /Add a reason/);
+  });
+
+  test("D59: no new break punches; a historical break's time can be fixed with its kind unchanged", () => {
+    const ok = { kind: "in", punchedAt: "2026-12-04T14:00:00Z", reason: "Kiosk down" };
+    for (const kind of ["break_in", "break_out"]) {
+      assert.throws(() => validateManagerPunch({ ...ok, kind }), { message: NO_BREAK_PUNCH_MESSAGE },
+        `adding ${kind} is refused`);
+      assert.throws(() => validateManagerPunch({ ...ok, kind }, "in"), { message: NO_BREAK_PUNCH_MESSAGE },
+        `turning a clock-in into ${kind} is refused`);
+      assert.doesNotThrow(() => validateManagerPunch({ ...ok, kind }, kind),
+        `a historical ${kind} keeps its kind while its time is corrected`);
+    }
+    assert.throws(() => validateManagerPunch({ ...ok, kind: "break_out" }, "break_in"),
+      { message: NO_BREAK_PUNCH_MESSAGE }, "a break start cannot become a break end");
+    assert.doesNotThrow(() => validateManagerPunch({ ...ok, kind: "out" }, "break_in"),
+      "a historical break may be corrected into a clock-out");
   });
 });

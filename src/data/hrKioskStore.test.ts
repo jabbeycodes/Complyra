@@ -15,7 +15,9 @@ import assert from "node:assert/strict";
 import {
   buildSubmitKioskPunchParams,
   createHrStore,
+  guardKioskPunchState,
   kioskStateFromPunches,
+  NO_BREAK_PUNCH_MESSAGE,
   normalizeSsnLast4,
   type HrStore,
   type KioskPunchInput,
@@ -454,26 +456,20 @@ describe("submitKioskPunch", () => {
     );
   });
 
-  test("break/transfer round trip carries EVV fields, never a photo", async () => {
+  test("D59: break punches are refused; a transfer still carries EVV fields, never a photo", async () => {
     await kioskPunch(store, {
       ...basePunchInput(),
       punchedAt: todayAt(8),
     });
-    await assert.rejects(
-      () =>
-        kioskPunch(store, {
-          ...basePunchInput(),
-          kind: "break_out",
-          punchedAt: todayAt(10),
-        }),
-      /No open break/,
-    );
-    // Proper break round trip.
-    await kioskPunch(store, {
-      ...basePunchInput(),
-      kind: "break_in",
-      punchedAt: todayAt(10, 5),
-    });
+    // There are no breaks (D59): the store refuses both break kinds in the
+    // database's words, even while clocked in.
+    for (const kind of ["break_in", "break_out"] as const) {
+      await assert.rejects(
+        () => kioskPunch(store, { ...basePunchInput(), kind, punchedAt: todayAt(10) }),
+        (err: Error) => err.message === NO_BREAK_PUNCH_MESSAGE,
+        `${kind} is refused`,
+      );
+    }
     const transfer = await kioskPunch(store, {
       ...basePunchInput(),
       kind: "transfer",
@@ -490,20 +486,33 @@ describe("submitKioskPunch", () => {
       !Object.keys(transfer).some((k) => k.toLowerCase().includes("photo")),
       "no photo field on the punch",
     );
-    await kioskPunch(store, {
-      ...basePunchInput(),
-      kind: "break_out",
-      punchedAt: todayAt(13),
-    });
-    await assert.rejects(
-      () =>
-        kioskPunch(store, {
-          ...basePunchInput(),
-          kind: "break_out",
-          punchedAt: todayAt(14),
-        }),
-      /No open break/,
-    );
+    const out = await kioskPunch(store, { ...basePunchInput(), kind: "out", punchedAt: todayAt(13) });
+    assert.equal(out.kind, "out");
+    const pass = await signInAt(store, new Date().toISOString());
+    const state = await store.kioskPunchState(SEED.rawToken, pass);
+    assert.deepEqual(state.punches.map((p) => p.kind), ["in", "transfer", "out"], "no break punch was written");
+  });
+
+  test("D59: a historical open break still closes on clock-out", () => {
+    const history = [
+      { kind: "in" as const, punchedAt: "2026-12-10T14:00:00.000Z" },
+      { kind: "break_in" as const, punchedAt: "2026-12-10T18:00:00.000Z" },
+    ];
+    const open = kioskStateFromPunches("s1", history);
+    assert.equal(open.clockedIn, true);
+    assert.equal(open.onBreak, true, "the historical break still reads as open");
+    // The kiosk guard lets the clock-out through over the open break...
+    assert.doesNotThrow(() => guardKioskPunchState(open, "out"));
+    // ...but never a break end, and never a new break.
+    assert.throws(() => guardKioskPunchState(open, "break_out"), { message: NO_BREAK_PUNCH_MESSAGE });
+    assert.throws(() => guardKioskPunchState(open, "break_in"), { message: NO_BREAK_PUNCH_MESSAGE });
+    const closed = kioskStateFromPunches("s1", [
+      ...history,
+      { kind: "out" as const, punchedAt: "2026-12-10T22:00:00.000Z" },
+    ]);
+    assert.equal(closed.clockedIn, false);
+    assert.equal(closed.onBreak, false, "the clock-out closed the historical break");
+    assert.equal(closed.breakSinceIso, null);
   });
 
   test("listOpenPunches surfaces the open session", async () => {
