@@ -1,7 +1,9 @@
 /**
  * Kiosk admin — pairing tokens and clock sign-in for the kiosk time clock.
  * Rendered on the manager "Kiosk" tab; sections are gated individually:
- *  - Pairing tokens (per site): hub.manage_staffing
+ *  - Pairing tokens (per site): timeclock.manage_kiosk_credentials (D64
+ *    ripple: HR + administrator by default, grantable per person; the
+ *    database refuses every other seat, private.guard_hr_kiosk_token)
  *  - Kiosk clock sign-in (T262: employee number + SSN last 4, derived from
  *    the staff record — no PINs): the HR seat (ClockSignInCard)
  *  - Remote punching grants: hub.manage_pay_settings
@@ -142,7 +144,7 @@ export function KioskAdmin({
   /** Seeds the clock sign-in card's first render (tests / SSR). */
   initialSignIn?: ClockSignInStatus[];
 }) {
-  const canTokens = hasPermission(session, "hub.manage_staffing");
+  const canTokens = hasPermission(session, "timeclock.manage_kiosk_credentials");
   const canRemote = hasPermission(session, "hub.manage_pay_settings");
   const canSignIn = canManageClockSignIn(session);
   const kiosk = useMemo(() => adaptKioskStore(store), [store]);

@@ -566,7 +566,7 @@ const MANAGER_TABS: TabDef[] = [
   { id: "team-compliance", label: "Team Compliance", icon: ShieldCheck, perm: "hub.view_team" },
   { id: "binder-board", label: "Binder Board", icon: ClipboardCheck, perm: "hub.view_team", roleAny: ["hr", "administrator", "auditor"] },
   { id: "payroll", label: "Payroll", icon: Wallet, perm: "hub.approve_payroll", roleAny: ["hr"] },
-  { id: "kiosk", label: "Kiosk", icon: MonitorSmartphone, permAny: ["hub.manage_staffing", "hub.manage_pay_settings"] },
+  { id: "kiosk", label: "Kiosk", icon: MonitorSmartphone, permAny: ["timeclock.manage_kiosk_credentials", "hub.manage_pay_settings"] },
 ];
 
 /* --------------------------------- shell ---------------------------------- */
@@ -1060,7 +1060,7 @@ export function EmployeeHubShell({
           <PayrollTab session={session} store={store} staffList={staffList} sites={sites} />
         
         }</TabsPanel>
-        <TabsPanel value="kiosk">{(can("hub.manage_staffing") || can("hub.manage_pay_settings")) && 
+        <TabsPanel value="kiosk">{(can("timeclock.manage_kiosk_credentials") || can("hub.manage_pay_settings")) && 
           <KioskAdmin session={session} store={store} sites={sites} staffList={staffList} />
         
         }</TabsPanel>
