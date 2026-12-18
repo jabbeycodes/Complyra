@@ -125,6 +125,19 @@ test("the applicant cover-sheet link belongs to its own screen", () => {
   assert.ok(!isStandaloneHash("#/hub/cover-sheets"), "the HR board stays an in-app page");
 });
 
+// T499 (2026-12-18): a consent-signing link that was not exactly 64 hex
+// characters fell through to the staff Sign in page. Every consent-sign
+// address, whole or not, belongs to the signing page, which explains itself.
+test("every consent-signing address, whole or cut short, belongs to the signing page", () => {
+  const token = "c0".repeat(32);
+  for (const hash of [`#/consent-sign/${token}`, `#/consent-sign/${token.slice(0, 57)}`, "#/consent-sign", "#/consent-sign/", `#/consent-sign/${token}/`]) {
+    assert.ok(isStandaloneHash(hash), `${hash} must not be rewritten by the app router`);
+    assert.equal(parseRouteHash(hash), null, `${hash} is not an in-app page`);
+  }
+  assert.ok(!isStandaloneHash("#/consent-signing"), "a different slug is not the signing link");
+  assert.ok(!isStandaloneHash("#/consents"), "the consents register stays behind sign-in");
+});
+
 test("every account-free page main.tsx serves is exempt from the router", () => {
   const token = "c0".repeat(32);
   const served = [

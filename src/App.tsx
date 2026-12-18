@@ -1,6 +1,7 @@
 import TrainingTemplateSettings from "./features/training/TrainingTemplateSettings";
 import AgencyIdentitySettings from "./features/settings/AgencyIdentityFields";
 import PublicConsentSigning from "./features/consents/PublicConsentSigning";
+import { consentSigningRoute } from "./data/consentSigningLink";
 import { centralTodayIso } from "./data/menuRecords";
 import Consents from "./features/consents/Consents";
 import ConsentsWorkspace from "./features/consents/ConsentsWorkspace";
@@ -285,8 +286,10 @@ export default function App() {
     const current = session?.userId ?? null;
     if (signedInUserId.current && !current) {
       const currentHash = window.location.hash;
-      if (currentHash && !currentHash.startsWith(KIOSK_HASH_PREFIX) &&
-          !setPasswordRoute(currentHash)) {
+      // T499: no standalone token page (consent signing, set-password,
+      // kiosk, activation links) is ever cleared when a staff session ends —
+      // a signer mid-packet on a shared device stays on their page.
+      if (currentHash && !isStandaloneHash(currentHash)) {
         window.history.replaceState(null, "", window.location.pathname + window.location.search);
         setHash("");
       }
@@ -298,6 +301,13 @@ export default function App() {
   // bare Sign in page.
   const recovery = setPasswordRoute(hash);
   if (recovery) return <SetPasswordScreen key={hash} token={recovery.token} />;
+  // T499: every consent-signing address opens the signing page, outside the
+  // session-keyed workspace, so a staff sign-in or sign-out in the same tab
+  // can neither reroute the signer nor wipe what they have entered. A
+  // cut-short or malformed link gets a plain explanation there, never the
+  // staff Sign in page.
+  const consentRoute = consentSigningRoute(hash);
+  if (consentRoute) return <PublicConsentSigning key={consentRoute.token} route={consentRoute} />;
   return <WorkspaceApp key={session?.userId ?? "signed-out"} />;
 }
 
@@ -844,8 +854,6 @@ function WorkspaceApp() {
   if (kioskToken !== null) {
     return <KioskClockPage token={kioskToken} />;
   }
-  const consentToken = /^#\/consent-sign\/([0-9a-f]{64})$/.exec(kioskHash)?.[1];
-  if (consentToken) return <PublicConsentSigning token={consentToken} />;
   if (loading) {
     if (loadStalled) {
       return (

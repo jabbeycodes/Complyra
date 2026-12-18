@@ -2134,9 +2134,11 @@ export class HostedApi implements ComplyraApi {
         if (!url || !anonKey)
             throw new Error('Hosted signing is not configured.');
         const response = await fetch(`${url}/functions/v1/consent-signing`, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: anonKey }, body: JSON.stringify(body), referrerPolicy: 'no-referrer' });
-        const result = await response.json();
-        if (!response.ok)
-            throw new Error(result.error ?? 'Signing link is unavailable or expired.');
+        // T499: a gateway or proxy error page is not JSON; never surface a
+        // parser message ("Unexpected token <") to a signer.
+        const result = await response.json().catch(() => null);
+        if (!response.ok || !result)
+            throw new Error(result?.error ?? 'Signing link is unavailable or expired.');
         return result;
     }
     async openConsentPacket(token: string): Promise<PacketPublicView> { return this.publicPacketRequest({ action: 'open', token }); }
