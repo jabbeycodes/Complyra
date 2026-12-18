@@ -1,11 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PERMISSION_KEYS, defaultPermissions } from "../../data/permissions";
-import { PERMISSION_GROUPS, permissionChanges, searchPermissionGroups } from "./permissionGroups";
+import { PERMISSION_GROUPS, RETIRED_PERMISSION_KEYS, permissionChanges, searchPermissionGroups } from "./permissionGroups";
 
-test("every permission appears in exactly one group", () => {
+test("every live permission appears in exactly one group; retired keys in none", () => {
   const grouped = PERMISSION_GROUPS.flatMap((g) => [...g.keys]);
-  assert.deepEqual([...grouped].sort(), [...PERMISSION_KEYS].sort());
+  const live = PERMISSION_KEYS.filter((k) => !RETIRED_PERMISSION_KEYS.includes(k));
+  assert.deepEqual([...grouped].sort(), [...live].sort());
+  for (const key of RETIRED_PERMISSION_KEYS) assert.ok(PERMISSION_KEYS.includes(key), `${key} stays in the catalog`);
 });
 
 test("search matches the plain label and drops empty groups", () => {

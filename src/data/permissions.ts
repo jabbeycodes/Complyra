@@ -626,7 +626,9 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   "ger.create": "Create and submit event reports",
   "ger.review": "Review event reports (approve or return)",
   "ger.resolve": "Work event report follow-up to resolution",
-  "behavior.record": "Record behavior data",
+  // D69 (2026-12-18): behavior log removed; key kept for seed/RLS parity only,
+  // hidden from the Roles & access editor (RETIRED_PERMISSION_KEYS).
+  "behavior.record": "Record behavior data (retired — the behavior log was removed)",
   "behavior.plan": "Manage behavior support plans",
   "health.record": "Record health tracking entries",
   // D41

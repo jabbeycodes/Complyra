@@ -841,7 +841,7 @@ export default function IndividualChart({
         {/* THERAP-CORE-GAPS-1: health trackers + behavior supports. Both
             sections self-gate on the session (auditors read-only, HR out). */}
         <HealthTrackSection individualId={individualId} individualName={person.name} />
-        <BehaviorSection individualId={individualId} individualName={person.name} />
+        <BehaviorSection individualId={individualId} />
 
         {showMeds && (
           <section className="chart-widget" id="chart-meds" aria-labelledby="meds-heading">

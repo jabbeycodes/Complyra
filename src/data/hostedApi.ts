@@ -554,19 +554,11 @@ import {
   type GerResolutionPatch,
 } from "./ger";
 import {
-  behaviorEntryFromRow,
   behaviorPlanFromRow,
-  buildBehaviorEntryRow,
   buildBehaviorPlanRow,
-  canCorrectBehaviorEntry,
   canManageBehaviorPlan,
-  canRecordBehavior,
   canViewBehavior,
-  validateBehaviorCorrection,
-  validateBehaviorEntryDraft,
   validateBehaviorPlanDraft,
-  type BehaviorEntry,
-  type BehaviorEntryDraft,
   type BehaviorPlan,
   type BehaviorPlanDraft,
 } from "./behavior";
@@ -12624,7 +12616,7 @@ export class HostedApi implements ComplyraApi {
   }
 
   // ===== THERAP-CORE-GAPS-1 HOSTED (event reports, behavior, health) =====
-  // Tables: public.ger_reports, public.behavior_plans, public.behavior_entries,
+  // Tables: public.ger_reports, public.behavior_plans,
   // public.health_track_entries (migration 20261027120000_therap_core_gaps_1.sql).
 
   /** Emit one incident.followup alert via notify-event; never breaks a mutation. */
@@ -13095,126 +13087,9 @@ export class HostedApi implements ComplyraApi {
     return behaviorPlanFromRow(data as Record<string, unknown>);
   }
 
-  async listBehaviorEntries(individualId: string): Promise<BehaviorEntry[]> {
-    const session = await this.requireSession();
-    if (!canViewBehavior(session)) return [];
-    await this.assertBehaviorIndividual(session, individualId);
-    const { data, error } = await this.client
-      .from("behavior_entries")
-      .select("*")
-      .eq("agency_id", session.agencyId)
-      .eq("individual_id", individualId)
-      .order("occurred_on", { ascending: false })
-      .order("occurred_at_time", { ascending: false });
-    throwIf(error, "Could not load behavior records.");
-    return (data ?? []).map((row) =>
-      behaviorEntryFromRow(row as Record<string, unknown>),
-    );
-  }
-
-  async addBehaviorEntry(
-    individualId: string,
-    draft: BehaviorEntryDraft,
-  ): Promise<BehaviorEntry> {
-    const session = await this.requireSession();
-    this.requirePermission(session, "behavior.record");
-    if (!canRecordBehavior(session.roleKey)) {
-      throw new Error("You do not have permission to do that.");
-    }
-    await this.assertBehaviorIndividual(session, individualId);
-    const errors = validateBehaviorEntryDraft(draft);
-    if (errors.length > 0) throw new Error(errors[0]);
-    const { data, error } = await this.client
-      .from("behavior_entries")
-      .insert(
-        buildBehaviorEntryRow({
-          agencyId: session.agencyId,
-          individualId,
-          recordedByUserId: session.userId,
-          draft,
-        }),
-      )
-      .select("*")
-      .single();
-    throwIf(error, "Could not save the behavior record.");
-    return behaviorEntryFromRow(data as Record<string, unknown>);
-  }
-
-  async deleteBehaviorEntry(id: string): Promise<void> {
-    const session = await this.requireSession();
-    this.requirePermission(session, "behavior.record");
-    const { data, error } = await this.client
-      .from("behavior_entries")
-      .select("*")
-      .eq("id", id)
-      .maybeSingle();
-    throwIf(error, "Could not load the behavior record.");
-    if (!data || (data as Record<string, unknown>).agency_id !== session.agencyId) {
-      throw new Error("Behavior record not found.");
-    }
-    const entry = behaviorEntryFromRow(data as Record<string, unknown>);
-    if (
-      entry.recordedByUserId !== session.userId &&
-      !canManageBehaviorPlan(session.roleKey)
-    ) {
-      throw new Error("You can only remove behavior records you recorded.");
-    }
-    const { error: deleteError } = await this.client
-      .from("behavior_entries")
-      .delete()
-      .eq("id", id);
-    throwIf(deleteError, "Could not delete the behavior record.");
-  }
-
-  async correctBehaviorEntry(
-    id: string,
-    draft: BehaviorEntryDraft,
-    rationale: string,
-  ): Promise<BehaviorEntry> {
-    const session = await this.requireSession();
-    this.requirePermission(session, "behavior.record");
-    const { data, error } = await this.client
-      .from("behavior_entries")
-      .select("*")
-      .eq("id", id)
-      .maybeSingle();
-    throwIf(error, "Could not load the behavior record.");
-    if (!data || (data as Record<string, unknown>).agency_id !== session.agencyId) {
-      throw new Error("Behavior record not found.");
-    }
-    const existing = behaviorEntryFromRow(data as Record<string, unknown>);
-    if (
-      existing.recordedByUserId !== session.userId &&
-      !canCorrectBehaviorEntry(session.roleKey)
-    ) {
-      throw new Error("You can only correct behavior records you recorded.");
-    }
-    const errors = validateBehaviorCorrection(draft, rationale);
-    if (errors.length > 0) throw new Error(errors[0]);
-    // The database correction path is the enforcement point: it re-checks
-    // the caller's scope, requires the rationale, preserves the replaced
-    // version, and writes the immutable history record.
-    const { error: rpcError } = await this.client.rpc("correct_behavior_entry", {
-      p_entry_id: id,
-      p_rationale: rationale.trim(),
-      p_occurred_on: draft.occurredOn,
-      p_occurred_at_time: draft.occurredAtTime ?? "",
-      p_behavior: draft.behavior,
-      p_antecedent: draft.antecedent ?? "",
-      p_duration_minutes: draft.durationMinutes ?? null,
-      p_intensity: draft.intensity,
-      p_intervention_used: draft.interventionUsed ?? "",
-      p_outcome: draft.outcome ?? "",
-    });
-    throwIf(rpcError, "Could not save the correction.");
-    const { data: updated, error: reloadError } = await this.client
-      .from("behavior_entries")
-      .select("*")
-      .eq("id", id)
-      .single();
-    throwIf(reloadError, "Could not load the corrected record.");
-    return behaviorEntryFromRow(updated as Record<string, unknown>);
-  }
+  // D69 (2026-12-18): the behavior log (public.behavior_entries) is retired
+  // from the app — no list/add/remove/correct path remains. Existing rows are
+  // retained in the database, untouched, and are no longer surfaced.
 
   // ----- Health trackers (hosted) -----
 
