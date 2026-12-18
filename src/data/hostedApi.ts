@@ -4242,9 +4242,8 @@ export class HostedApi implements ComplyraApi {
       individual_id: individualId,
       site_id: individual!.site_id,
     });
-    if (assignError && assignError.code !== "23505") {
-      throwIf(assignError, "Could not assign that staff member.");
-    }
+    if (assignError?.code === "23505") return;
+    throwIf(assignError, "Could not assign that staff member.");
     const { data: packets } = await this.client
       .from("acknowledgment_packets")
       .select("id")
