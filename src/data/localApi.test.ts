@@ -566,7 +566,8 @@ test("a DSP cannot add a site or an individual", async () => {
         dateOfBirth: "1990-01-01",
         siteId: workspace.sites[0].id,
       }),
-    /house manager/,
+    // D62: creating a live Individual is the intake.activate capability.
+    /permission to activate an Individual/,
   );
 });
 

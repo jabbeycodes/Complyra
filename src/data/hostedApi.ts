@@ -5,6 +5,12 @@ import {
   type HousePhoneClock,
 } from "./housePhoneClock";
 import {
+  mapIntakeDraft,
+  normalizeIntakeDraftFields,
+  type IntakeDraft,
+  type IntakeDraftFields,
+} from "./intakeDrafts";
+import {
   activeQaAuditorGrant,
   canManageQaAuditorGrants,
   qaAuditorGrantProblem,
@@ -7701,10 +7707,15 @@ export class HostedApi implements ComplyraApi {
     pageCount?: number;
     effectiveOn?: string;
     enrolledOn?: string;
+    intakeDraftId?: string;
+    intakeDraftUpdatedAt?: string;
   }): Promise<{ id: string; name: string }> {
     const session = await this.requireSession();
-    if (!canCreateIndividual(session.roleKey)) {
-      throw new Error("Only a PM, nurse, or house manager can add an individual.");
+    // D62: the live Individual is created by an intake.activate holder only.
+    // UI-side mirror; the restrictive individuals INSERT policy and the
+    // draft-activation trigger (20261218180000) are the enforcement.
+    if (!hasPermission(session, "intake.activate")) {
+      throw new Error("You do not have permission to activate an Individual.");
     }
     if (input.file) {
       this.requirePermission(session, "documents.upload");
@@ -7750,6 +7761,16 @@ export class HostedApi implements ComplyraApi {
         site_id: site.id,
         full_name: fullName,
         date_of_birth: input.dateOfBirth,
+        // D62: the activation trigger locks this draft, refuses a used or
+        // foreign one, marks it activated and logs it — in this insert.
+        // intake_draft_updated_at is the version the form showed; the trigger
+        // refuses a stale one (passed through as the exact server string).
+        ...(input.intakeDraftId
+          ? {
+              intake_draft_id: input.intakeDraftId,
+              intake_draft_updated_at: input.intakeDraftUpdatedAt ?? null,
+            }
+          : {}),
       })
       .select("*")
       .single();
@@ -7796,6 +7817,39 @@ export class HostedApi implements ComplyraApi {
       }
     }
     return { id: record.id, name: fullName };
+  }
+
+  // ===== D62: Intake drafts — the RPCs are the only door to
+  // public.intake_drafts (no table privileges for clients).
+  async listIntakeDrafts(): Promise<IntakeDraft[]> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("list_intake_drafts");
+    throwIf(error, "Could not load intake drafts.");
+    return ((data ?? []) as Record<string, unknown>[]).map(mapIntakeDraft);
+  }
+
+  async saveIntakeDraft(input: {
+    id?: string | null;
+    fields: Partial<IntakeDraftFields>;
+    expectedUpdatedAt?: string | null;
+  }): Promise<IntakeDraft> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "intake.save_draft");
+    const fields = normalizeIntakeDraftFields(input.fields as Record<string, unknown>);
+    const { data, error } = await this.client.rpc("save_intake_draft", {
+      p_draft_id: input.id ?? null,
+      p_fields: fields,
+      p_expected_updated_at: input.id ? input.expectedUpdatedAt ?? null : null,
+    });
+    throwIf(error, "Could not save the intake draft.");
+    return mapIntakeDraft((data ?? {}) as Record<string, unknown>);
+  }
+
+  async discardIntakeDraft(id: string): Promise<void> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "intake.save_draft");
+    const { error } = await this.client.rpc("discard_intake_draft", { p_draft_id: id });
+    throwIf(error, "Could not discard the intake draft.");
   }
 
   async reassignIndividualToSite(individualId: string, siteId: string) {

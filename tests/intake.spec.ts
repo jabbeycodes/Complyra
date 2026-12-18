@@ -24,7 +24,7 @@ test("admin Intake adds an Individual and opens the chart", async ({ page }, tes
   await expect(page.getByRole("heading", { name: "Poplar House", exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Intake", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Intake" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Intake", exact: true })).toBeVisible();
   await expect(
     page.getByText("Intake creates an Individual and places them on a program site."),
   ).toBeVisible();

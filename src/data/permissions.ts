@@ -159,6 +159,16 @@ export const PERMISSION_KEYS = [
   //   - each home's "clock in and out from the phone" (remote punch) switch —
   //     public.set_site_phone_clock and private.guard_site_phone_clock.
   "timeclock.manage_remote_punch",
+  // D62 (founder ruling 2026-12-17, closes T17): incomplete intake is an
+  // in-progress work-queue state, never a live record. intake.save_draft
+  // saves, resumes and discards Intake drafts (public.intake_drafts, which no
+  // roster, count or score reads); intake.activate turns a COMPLETED intake
+  // into the live Individual (the restrictive individuals INSERT policy and
+  // the draft-activation trigger in 20261218180000 read it). Both default to
+  // the seats that already ran Intake (administrator, PM, HM, RN) and both are
+  // grantable to / revocable from any one staff member (Manage access).
+  "intake.save_draft",
+  "intake.activate",
   // T495 (2026-12-18): clear a staff member's sign-in lockout early (5 failed
   // tries lock an account for 15 minutes). Administrator + HR by default;
   // any agency can switch it on for another role in Roles & Access. Read live
@@ -275,6 +285,9 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "behavior.record",
       "behavior.plan",
       "health.record",
+      // D62: Intake drafts and activation (grantable; see PERMISSION_KEYS).
+      "intake.save_draft",
+      "intake.activate",
     ]),
   },
   {
@@ -346,6 +359,9 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "behavior.record",
       "behavior.plan",
       "health.record",
+      // D62: Intake drafts and activation (grantable; see PERMISSION_KEYS).
+      "intake.save_draft",
+      "intake.activate",
     ]),
   },
   {
@@ -422,6 +438,9 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "behavior.record",
       "behavior.plan",
       "health.record",
+      // D62: Intake drafts and activation (grantable; see PERMISSION_KEYS).
+      "intake.save_draft",
+      "intake.activate",
     ]),
   },
   {
@@ -654,6 +673,9 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   // D64 ripple
   "timeclock.manage_kiosk_credentials": "Pair house kiosks (generate, rotate and revoke kiosk tokens)",
   "timeclock.manage_remote_punch": "Turn phone clock-in (remote punch) on or off for each home",
+  // D62
+  "intake.save_draft": "Save, resume and discard Intake drafts (a draft is not an Individual yet)",
+  "intake.activate": "Activate a completed intake as a live Individual",
   // T495
   "members.unlock_sign_in": "Unlock a staff member's sign-in after too many failed tries (every unlock is logged)",
 };
@@ -877,6 +899,27 @@ export function canCreateSite(roleKey: string) {
   return Boolean(
     isRoleKey(roleKey) && ROLE_TEMPLATE_BY_KEY[roleKey].permissions["sites.create"],
   );
+}
+
+/**
+ * D62 — may this person save / resume / discard an Intake draft, and may
+ * they activate a completed intake as the live Individual? Capability
+ * checks (role default or a per-person grant, both in session.permissions),
+ * never role names. UI and client guards only: public.save_intake_draft /
+ * discard_intake_draft and the individuals INSERT policy + activation
+ * trigger (20261218180000) are the enforcement of record.
+ */
+export function canSaveIntakeDraft(session: {
+  permissions?: Partial<PermissionMap>;
+  role?: string;
+}) {
+  return hasPermission(session, "intake.save_draft");
+}
+export function canActivateIntake(session: {
+  permissions?: Partial<PermissionMap>;
+  role?: string;
+}) {
+  return hasPermission(session, "intake.activate");
 }
 
 export function canCreateIndividual(roleKey: string) {

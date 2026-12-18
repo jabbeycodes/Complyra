@@ -118,6 +118,8 @@ export interface LocalDatabase {
   rightsPacketEvidence?: Record<string, import('./consentPackets').PacketEvidence>;
   careScreening?: import("./careScreening").CareScreeningData;
   individualPhotos?: import("./individualPhotos").IndividualPhoto[];
+  /** D62: Intake drafts — a work queue, never live Individuals. */
+  intakeDrafts?: import("./intakeDrafts").LocalIntakeDraftRow[];
   agencies: Agency[];
   programs: Program[];
   sites: SiteRecord[];
