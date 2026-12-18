@@ -1983,3 +1983,203 @@ button.hub-chip:focus-visible {
   margin: 0;
   font-size: 1.1rem;
 }
+
+/* ---------------------------------------------------------------------------
+ * Time exception system (2026-12-18): tiles, queue rows, score help, the
+ * approval warning and the missed-punch kind picker. Paper surfaces and the
+ * shared status tokens; every target is at least --tap-min tall; status is
+ * always an icon plus words; figures never truncate (no ellipsis anywhere).
+ * ------------------------------------------------------------------------- */
+.hub-exc-tiles {
+  list-style: none;
+  margin: 12px 0 16px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.hub-exc-tile {
+  min-height: calc(var(--tap-min) * 2);
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 12px;
+  align-items: center;
+  padding: 14px 16px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--color-line);
+  background: var(--color-sheet);
+  color: var(--color-ink);
+  text-align: left;
+  text-decoration: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.hub-exc-tile:hover {
+  border-color: var(--color-rule);
+}
+
+.hub-exc-tile:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.hub-exc-tile-icon {
+  grid-row: 1 / span 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  background: var(--color-sheet-soft);
+}
+
+.hub-exc-tile-icon.overdue {
+  background: var(--color-status-missing-bg);
+  color: var(--color-status-missing);
+}
+
+.hub-exc-tile-icon.due_soon {
+  background: var(--color-status-due-bg);
+  color: var(--color-status-due);
+}
+
+.hub-exc-tile-icon.pending {
+  background: var(--color-sheet-soft);
+  color: var(--color-ink-2);
+}
+
+.hub-exc-tile-value {
+  font-family: var(--font-display);
+  font-weight: var(--display-weight-strong);
+  font-size: var(--text-figure);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.hub-exc-tile-label {
+  font-size: 0.95rem;
+  color: var(--color-ink-2);
+}
+
+.hub-exc-anchor {
+  display: block;
+  height: 0;
+}
+
+.hub-exc-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.hub-exc-badge svg {
+  flex: none;
+}
+
+.hub-exc-detail {
+  font-size: 1rem;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+.hub-exc-row {
+  align-items: flex-start;
+}
+
+.hub-exc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.hub-exc-history {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+}
+
+.hub-exc-score {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.hub-exc-score-btn {
+  background: transparent;
+  border-color: var(--color-line);
+}
+
+.hub-exc-score-help {
+  max-width: 36rem;
+  padding: 10px 12px;
+  border-radius: var(--radius-chip);
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  font-size: 0.95rem;
+  color: var(--color-ink);
+  text-align: left;
+}
+
+.hub-exc-warning {
+  margin: 12px 0;
+  padding: 14px 16px;
+  border-radius: var(--radius-card);
+  border: 2px solid var(--color-status-missing);
+  background: var(--color-status-missing-bg);
+  color: var(--color-ink);
+  display: grid;
+  gap: 8px;
+}
+
+.hub-exc-warning-title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+  font-weight: 700;
+  color: var(--color-status-missing);
+}
+
+.hub-exc-warning-list {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 4px;
+}
+
+.hub-exc-warning textarea {
+  width: 100%;
+}
+
+.hub-punch-kind {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.hub-punch-kind legend {
+  width: 100%;
+  margin-bottom: 6px;
+}
+
+.hub-punch-kind .hub-chip {
+  min-height: var(--tap-min);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}

@@ -143,7 +143,7 @@ import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
 import PipelineGrantsControl from "./features/roles/PipelineGrantsControl";
-import { INTAKE_GRANT_KEYS, PAYROLL_GRANT_KEYS, PROTECTED_VALUE_GRANT_KEYS, STAFF_ASSIGNMENT_GRANT_KEYS, TIMECLOCK_GRANT_KEYS } from "./data/ispConfiguration";
+import { INTAKE_GRANT_KEYS, PAYROLL_GRANT_KEYS, PROTECTED_VALUE_GRANT_KEYS, STAFF_ASSIGNMENT_GRANT_KEYS, TIME_EXCEPTION_GRANT_KEYS, TIMECLOCK_GRANT_KEYS } from "./data/ispConfiguration";
 import {
   canReviewDocuments,
 } from "./features/documents/documents";
@@ -2418,6 +2418,25 @@ function WorkspaceApp() {
                                 roleKey={member.roleKey}
                                 onChanged={notify}
                                 keys={INTAKE_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Time exceptions</h3>
+                              <p className="cell-sub">
+                                The exception queue for missed punches and other time problems. Administrators, HR,
+                                program managers and house managers hold it by default; grant it to anyone else here.
+                                They see only the houses they already work in. Every grant and revoke is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-time-exceptions`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={TIME_EXCEPTION_GRANT_KEYS}
                                 showHistory={false}
                               />
                             </section>

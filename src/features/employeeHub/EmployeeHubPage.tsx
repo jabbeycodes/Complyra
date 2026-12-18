@@ -15,6 +15,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import InHomeTrainingHubTab from "../training/InHomeTrainingHubTab";
 import {
+  AlertOctagon,
   ArrowLeftRight,
   CalendarCheck,
   CalendarDays,
@@ -220,7 +221,19 @@ import CoverSheetsPanel, { canCompleteCoverSheets, canRunCoverSheets } from "../
 import { BinderBoardTab } from "../newHireBinder/BinderBoardPanel";
 import { WhosHereNow } from "./WhosHereNow";
 import { PunchExceptions } from "./PunchExceptions";
-import { MissedPunchReview } from "./MissedPunchReview";
+import {
+  ExceptionApprovalWarning,
+  TimecardScoreBadge,
+  TimeExceptionQueue,
+  TimeExceptionTiles,
+} from "./TimeExceptionQueue";
+import {
+  timeExceptionOverrideProblem,
+  timeExceptionTileCounts,
+  TIMECARD_OVERRIDE_NOTE_REQUIRED,
+  type TimeException,
+  type TimeExceptionTileCounts,
+} from "../../data/timeExceptions";
 import { ManagerPunchPanel, MissedPunchReportForm } from "./PunchEntry";
 import { isKioskStoreAvailable } from "./kioskContracts";
 import { PunchRulesConfig } from "./PunchRulesConfig";
@@ -563,6 +576,9 @@ const MANAGER_TABS: TabDef[] = [
   // (batch 103); the two waves converge on the same lines.
   { id: "attendance", label: "Attendance", icon: ClipboardList, perm: "hub.view_team", roleAny: ["hr"] },
   { id: "timecards", label: "Timecards", icon: FileText, perm: "hub.review_timecards", roleAny: ["hr"] },
+  // Time exception system (2026-12-18): the exception queue opens on the
+  // permission alone — a role default or a per-person grant, never a role.
+  { id: "exceptions", label: "Exceptions", icon: AlertOctagon, perm: "timeclock.manage_exceptions" },
   { id: "team-compliance", label: "Team Compliance", icon: ShieldCheck, perm: "hub.view_team" },
   { id: "binder-board", label: "Binder Board", icon: ClipboardCheck, perm: "hub.view_team", roleAny: ["hr", "administrator", "auditor"] },
   { id: "payroll", label: "Payroll", icon: Wallet, perm: "hub.approve_payroll", roleAny: ["hr"] },
@@ -576,6 +592,8 @@ interface BadgeCounts {
   timecards: number;
   timeoff: number;
   documents: number;
+  /** Critical time exceptions waiting (last 14 days, the viewer's scope). */
+  exceptions: number;
 }
 
 /**
@@ -798,7 +816,9 @@ export function EmployeeHubShell({
   const [coverSheetFocus, setCoverSheetFocus] = useState<string | null>(null);
   /** The binder's Performance-section jump: whose file to open. */
   const [performanceFocusId, setPerformanceFocusId] = useState<string | null>(null);
-  const [badges, setBadges] = useState<BadgeCounts>({ attendance: 0, timecards: 0, timeoff: 0, documents: 0 });
+  const [badges, setBadges] = useState<BadgeCounts>({ attendance: 0, timecards: 0, timeoff: 0, documents: 0, exceptions: 0 });
+  /** "Fix on the timecard" from the exception queue: whose card to open. */
+  const [timecardFocusId, setTimecardFocusId] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = () => setRefreshKey((k) => k + 1);
 
@@ -807,7 +827,7 @@ export function EmployeeHubShell({
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const counts: BadgeCounts = { attendance: 0, timecards: 0, timeoff: 0, documents: 0 };
+      const counts: BadgeCounts = { attendance: 0, timecards: 0, timeoff: 0, documents: 0, exceptions: 0 };
       try {
         if (canViewTeamHub) {
           const stamp = centralTodayIso();
@@ -848,6 +868,15 @@ export function EmployeeHubShell({
             counts.timecards += approvals.filter((a) => a?.status === "submitted").length;
           }
         }
+        if (can("timeclock.manage_exceptions") && store.listTimeExceptions) {
+          const today = centralTodayIso();
+          const from = new Date(`${today}T00:00:00Z`);
+          from.setUTCDate(from.getUTCDate() - 13);
+          const rows = await store
+            .listTimeExceptions({ from: from.toISOString().slice(0, 10), to: today })
+            .catch(() => [] as TimeException[]);
+          counts.exceptions = timeExceptionTileCounts(rows).critical;
+        }
         if (can("hub.approve_time_off")) {
           const reqs = await store.listTimeOffRequests({}).catch(() => []);
           counts.timeoff = reqs.filter((r) => r.status === "pending").length;
@@ -877,6 +906,7 @@ export function EmployeeHubShell({
     timecards: badges.timecards,
     timeoff: badges.timeoff,
     documents: badges.documents,
+    exceptions: badges.exceptions,
   };
 
   return (
@@ -1040,13 +1070,35 @@ export function EmployeeHubShell({
         
         }</TabsPanel>
         <TabsPanel value="attendance">{canViewTeamHub && 
-          <AttendanceTab session={session} store={store} staffList={staffList} sites={sites} />
+          <AttendanceTab session={session} store={store} staffList={staffList} sites={sites} canSeeExceptions={can("timeclock.manage_exceptions")} />
         
         }</TabsPanel>
         <TabsPanel value="timecards">{canReviewTimecards && 
-          <TimecardsTab session={session} store={store} staffList={staffList} onChanged={refresh} />
+          <TimecardsTab
+            session={session}
+            store={store}
+            staffList={staffList}
+            onChanged={refresh}
+            focusStaffId={timecardFocusId}
+          />
         
         }</TabsPanel>
+        <TabsPanel value="exceptions">{can("timeclock.manage_exceptions") && (
+          <TimeExceptionQueue
+            session={session}
+            store={store}
+            staffList={staffList}
+            sites={sites}
+            onOpenTimecard={
+              canReviewTimecards
+                ? (staffId) => {
+                    setTimecardFocusId(staffId);
+                    setTab("timecards");
+                  }
+                : undefined
+            }
+          />
+        )}</TabsPanel>
         <TabsPanel value="team-compliance">{can("hub.view_team") && 
           <TeamComplianceTab
             session={session}
@@ -4097,13 +4149,38 @@ function AttendanceTab({
   store,
   staffList,
   sites,
+  canSeeExceptions = false,
 }: {
   session: SessionUser;
   store: HrStore;
   staffList: HubStaffEntry[];
   sites: HubSite[];
+  /** Holds timeclock.manage_exceptions: show the exception tiles. */
+  canSeeExceptions?: boolean;
 }) {
   const [date, setDate] = useState(dayStamp(new Date()));
+  // Time exception system: the "right now" tiles (critical / non-critical /
+  // missed-punch requests waiting), each deep-linking to the filtered queue.
+  const [tileCounts, setTileCounts] = useState<TimeExceptionTileCounts | null>(null);
+  const [approachingOvertime, setApproachingOvertime] = useState<number | null>(null);
+  useEffect(() => {
+    if (!canSeeExceptions || !store.listTimeExceptions) return;
+    let cancelled = false;
+    const today = centralTodayIso();
+    const from = new Date(`${today}T00:00:00Z`);
+    from.setUTCDate(from.getUTCDate() - 13);
+    store
+      .listTimeExceptions({ from: from.toISOString().slice(0, 10), to: today })
+      .then((rows) => {
+        if (!cancelled) setTileCounts(timeExceptionTileCounts(rows));
+      })
+      .catch(() => {
+        if (!cancelled) setTileCounts(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [store, canSeeExceptions]);
   const [siteFilter, setSiteFilter] = useState("");
   const [punchesByStaff, setPunchesByStaff] = useState<Record<string, HrPunch[]>>({});
   const [loading, setLoading] = useState(true);
@@ -4147,8 +4224,23 @@ function AttendanceTab({
   return (
     <>
       <WhosHereNow session={session} store={store} staffList={staffList} sites={sites} />
-      <PunchExceptions session={session} store={store} staffList={staffList} sites={sites} />
-      <MissedPunchReview session={session} store={store} staffList={staffList} />
+      {canSeeExceptions && (
+        <section className="hub-card" aria-label="Time exceptions at a glance" style={{ marginTop: 16 }}>
+          <h2>Time exceptions</h2>
+          <p className="hub-sub">
+            The last 14 days for your houses. Tap a number to open those exceptions — missed-punch requests
+            are approved or denied there.
+          </p>
+          <TimeExceptionTiles counts={tileCounts} approachingOvertime={approachingOvertime} overtimeHref="#weekly-hours" />
+        </section>
+      )}
+      <PunchExceptions
+        session={session}
+        store={store}
+        staffList={staffList}
+        sites={sites}
+        onApproachingOvertimeCount={setApproachingOvertime}
+      />
       <section className="hub-card" aria-label="Attendance">
         <h2>Attendance</h2>
         <p className="hub-sub">Who clocked in on the selected day.</p>
@@ -4211,11 +4303,14 @@ function TimecardsTab({
   store,
   staffList,
   onChanged,
+  focusStaffId = null,
 }: {
   session: SessionUser;
   store: HrStore;
   staffList: HubStaffEntry[];
   onChanged: () => void;
+  /** The exception queue's "Fix on the timecard": open this person's card. */
+  focusStaffId?: string | null;
 }) {
   const [periods, setPeriods] = useState<HrPayPeriod[]>([]);
   const [periodId, setPeriodId] = useState("");
@@ -4237,6 +4332,15 @@ function TimecardsTab({
   const [noteDraft, setNoteDraft] = useState<{ key: string; text: string }>({ key: "", text: "" });
   const note = noteDraft.key === cardKey ? noteDraft.text : "";
   const setNote = (text: string) => setNoteDraft({ key: cardKey, text });
+  // Time exception system: this card's exceptions (null = not readable for
+  // this viewer — the database gate still applies) and the override note,
+  // keyed to the card like the decision note.
+  const [cardExceptions, setCardExceptions] = useState<TimeException[] | null>(null);
+  const [overrideDraft, setOverrideDraft] = useState<{ key: string; text: string }>({ key: "", text: "" });
+  const overrideNote = overrideDraft.key === cardKey ? overrideDraft.text : "";
+  const setOverrideNote = (text: string) => setOverrideDraft({ key: cardKey, text });
+  /** The server asked for an override note we could not foresee. */
+  const [serverAskedOverride, setServerAskedOverride] = useState<string>("");
   // Bumped after a manager adds or edits a punch, to reload the card.
   const [reloadKey, setReloadKey] = useState(0);
   const overtimeRules = useOvertimeRules(store);
@@ -4257,9 +4361,14 @@ function TimecardsTab({
   // existing selection that is still on the roster is left alone.
   useEffect(() => {
     if (!staffList.length) return;
+    if (focusStaffId && staffList.some((s) => s.userId === focusStaffId)) return;
     if (staffId && staffList.some((s) => s.userId === staffId)) return;
     setStaffId(defaultTimecardStaffId(session, staffList));
   }, [staffList]);
+  // "Fix on the timecard" from the exception queue.
+  useEffect(() => {
+    if (focusStaffId) setStaffId(focusStaffId);
+  }, [focusStaffId]);
 
   const period = periods.find((p) => p.id === periodId);
 
@@ -4276,9 +4385,19 @@ function TimecardsTab({
       store.listPunchCorrections({ staffId }),
       // History is additive: a missing history never blocks the card.
       store.listTimecardEvents(period.id, staffId).catch(() => [] as HrTimecardEvent[]),
+      // Exceptions are additive too: a viewer who cannot read the queue
+      // still gets the database's approval gate.
+      store.listTimeExceptions
+        ? store
+            .listTimeExceptions({ from: period.startsOn, to: period.endsOn })
+            .then((rows) => rows.filter((r) => r.staffId === staffId))
+            .catch(() => null)
+        : Promise.resolve(null),
     ])
-      .then(([p, sh, a, c, ev]) => {
+      .then(([p, sh, a, c, ev, ex]) => {
         if (cancelled) return;
+        setCardExceptions(ex);
+        setServerAskedOverride("");
         setWindowPunches(p);
         setShifts(sh);
         setApproval(a);
@@ -4354,23 +4473,45 @@ function TimecardsTab({
     }
   };
 
+  const pendingCritical = (cardExceptions ?? []).filter((r) => r.status === "pending" && r.severity === "critical");
+  const needsOverride = pendingCritical.length > 0 || serverAskedOverride !== "";
+
   const decideTimecard = async (status: "approved" | "changes_requested") => {
     if (!period) return;
+    // Never approve silently over pending critical exceptions.
+    if (status === "approved" && needsOverride) {
+      const problem = timeExceptionOverrideProblem(Math.max(1, pendingCritical.length), overrideNote);
+      if (problem) {
+        setError(problem);
+        return;
+      }
+    }
     setBusy(true);
     setError("");
     try {
       // What the reviewer saw: the server refuses the approval if the
       // punches changed underneath it.
       const review = timecardReview(timecardReviewPunches(windowPunches, period, { weekStartsOn }), summary);
-      const updated = await store.decideTimecard(period.id, staffId, status, note, review);
+      const updated = await store.decideTimecard(
+        period.id,
+        staffId,
+        status,
+        note,
+        review,
+        status === "approved" && needsOverride ? { exceptionOverrideNote: overrideNote } : undefined,
+      );
       setApproval(updated);
       setNoteDraft({ key: "", text: "" });
+      setOverrideDraft({ key: "", text: "" });
       setTimecardEvents(
         await store.listTimecardEvents(period.id, staffId).catch(() => timecardEvents),
       );
       onChanged();
     } catch (err) {
-      setError(errMessage(err, "Could not decide the timecard."));
+      const message = errMessage(err, "Could not decide the timecard.");
+      // The database saw critical exceptions this view could not read.
+      if (message === TIMECARD_OVERRIDE_NOTE_REQUIRED) setServerAskedOverride(message);
+      setError(message);
     } finally {
       setBusy(false);
     }
@@ -4425,6 +4566,7 @@ function TimecardsTab({
             ) : (
               <span className={statusClass("pending")}>Not submitted</span>
             )}
+            {cardExceptions && <TimecardScoreBadge rows={cardExceptions} />}
           </div>
           {variance.length > 0 && (
             <>
@@ -4562,10 +4704,22 @@ function TimecardsTab({
                     Saved on this timecard only, with your name and the time.
                   </p>
                 </div>
+                {decisionActions.canApprove && needsOverride && (
+                  <ExceptionApprovalWarning
+                    pending={pendingCritical}
+                    overrideNote={overrideNote}
+                    onOverrideNoteChange={setOverrideNote}
+                  />
+                )}
                 <div className="hub-form-actions">
                   {decisionActions.canApprove && (
                     <button className="hub-btn primary" disabled={busy} onClick={() => decideTimecard("approved")}>
-                      <Check size={16} /> {resubmitted ? "Re-approve with changes" : "Approve timecard"}
+                      <Check size={16} />{" "}
+                      {needsOverride
+                        ? "Approve anyway with override note"
+                        : resubmitted
+                          ? "Re-approve with changes"
+                          : "Approve timecard"}
                     </button>
                   )}
                   {decisionActions.canRequestChanges && (

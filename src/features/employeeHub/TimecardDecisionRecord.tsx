@@ -97,6 +97,11 @@ export function TimecardDecisionRecord({
           {noteLabel}: {approval.note}
         </p>
       )}
+      {byline && approval?.status === "approved" && approval.exceptionOverrideNote && (
+        <p className="hub-sub" data-testid="timecard-override-note">
+          Approved with critical time exceptions still waiting. Override note: {approval.exceptionOverrideNote}
+        </p>
+      )}
       {notice && (
         <div className="hub-amendment" role="status" data-testid="timecard-amendment">
           <span className="hub-status changed">Changed since approval</span>

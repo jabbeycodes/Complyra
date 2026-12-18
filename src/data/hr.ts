@@ -181,6 +181,12 @@ export interface HrTimecardApproval {
   amendmentSubmittedAt?: string | null;
   /** The reviewer's reason when they returned the changes. */
   amendmentNote?: string | null;
+  /**
+   * Time exception system: the approver's override note when the timecard
+   * was approved while critical exceptions were still pending (null when
+   * none was needed). Logged to Activity with the approver.
+   */
+  exceptionOverrideNote?: string | null;
 }
 
 /** One covered punch as it stood when the timecard was approved. */
