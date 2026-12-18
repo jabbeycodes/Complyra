@@ -74,6 +74,8 @@ export type NotificationType =
   | "hr.swap_approved"
   | "hr.swap_denied"
   | "hr.punch_exception"
+  | "hr.missed_punch_reported"
+  | "hr.missed_punch_decided"
   | "hr.overtime_alert"
   | "hr.overtime_approaching"
   | "hr.time_off_requested"
@@ -141,6 +143,8 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "hr.swap_approved",
   "hr.swap_denied",
   "hr.punch_exception",
+  "hr.missed_punch_reported",
+  "hr.missed_punch_decided",
   "hr.overtime_alert",
   "hr.overtime_approaching",
   "hr.time_off_requested",
@@ -365,6 +369,10 @@ export const NOTIFICATION_META: Record<
   "hr.swap_approved": { status: "compliant", label: "Shift swap approved" },
   "hr.swap_denied": { status: "expired", label: "Shift swap denied" },
   "hr.punch_exception": { status: "pending", label: "Punch flagged for review" },
+  // Time exception system: written by the database (report routed to the
+  // house's manager as an action item; the decision back to the employee).
+  "hr.missed_punch_reported": { status: "pending", label: "Missed punch to review" },
+  "hr.missed_punch_decided": { status: "pending", label: "Missed punch decided" },
   "hr.overtime_alert": { status: "late", label: "Overtime" },
   "hr.overtime_approaching": { status: "expiring", label: "Approaching overtime" },
   "hr.time_off_requested": { status: "pending", label: "Time off requested" },

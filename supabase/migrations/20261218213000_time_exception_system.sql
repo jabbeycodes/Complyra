@@ -42,7 +42,7 @@
 --      role default and a per-person grant — the role is never what opens
 --      the surface (T478 / T451), and a granted seat is never scope-starved
 --      (no hub.view_team or house-manager-only branch is required).
---   3. public.hr_time_exception_acks (RLS on, no client write policies) +
+--   3. public.hr_time_exception_acks (RLS on, no client access at all) +
 --      public.list_time_exceptions(from, to) + public.acknowledge_time_
 --      exception(key, note) — a note is required; nobody acknowledges their
 --      own time; a reported missed punch is decided, not acknowledged.
@@ -450,18 +450,15 @@ create index if not exists hr_time_exception_acks_staff_date_idx
 create index if not exists hr_time_exception_acks_agency_date_idx
   on public.hr_time_exception_acks (agency_id, work_date);
 
+-- No client access at all (the D62 intake_drafts pattern): every privilege
+-- revoked and no permissive policy. Acknowledgments are read only through
+-- list_time_exceptions() (capability + house scope per row) and written only
+-- by acknowledge_time_exception() and the punch trigger. Exempted, with that
+-- reason, in supabase/tests/scope_policy_coverage.sql.
 alter table public.hr_time_exception_acks enable row level security;
 alter table public.hr_time_exception_acks force row level security;
-
--- Reads: queue holders, for the houses their scope covers. No client write
--- policies: acknowledge_time_exception() and the punch trigger write.
+revoke all on table public.hr_time_exception_acks from anon, authenticated;
 drop policy if exists hr_time_exception_acks_select on public.hr_time_exception_acks;
-create policy hr_time_exception_acks_select on public.hr_time_exception_acks
-for select to authenticated
-using (
-  (select private.has_time_exception_capability(agency_id))
-  and (select private.time_exception_in_scope(agency_id, site_id, staff_id))
-);
 
 -- ----------------------------------------------------------------------------
 -- 5. The queue read.
@@ -1311,5 +1308,10 @@ drop policy if exists hr_staff_permission_grants_exceptions_delete on public.hr_
 create policy hr_staff_permission_grants_exceptions_delete on public.hr_staff_permission_grants
 as restrictive for delete to authenticated
 using (permission_key <> 'timeclock.manage_exceptions');
+
+-- ----------------------------------------------------------------------------
+-- 12. Fail-closed family-viewer guard on the new table (20261206220000).
+-- ----------------------------------------------------------------------------
+select private.apply_viewer_guard_all();
 
 commit;

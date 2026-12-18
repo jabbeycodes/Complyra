@@ -60,7 +60,9 @@ function row(partial: Partial<NotificationRow>): NotificationRow {
 }
 
 test("all notification types are known contract types", () => {
-  assert.equal(NOTIFICATION_TYPES.length, 70);
+  // 72: the time exception system adds hr.missed_punch_reported and
+  // hr.missed_punch_decided (written by the database, never by the browser).
+  assert.equal(NOTIFICATION_TYPES.length, 72);
   for (const t of NOTIFICATION_TYPES) {
     assert.ok(isNotificationType(t), t);
   }
