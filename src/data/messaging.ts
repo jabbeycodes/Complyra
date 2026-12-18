@@ -28,10 +28,22 @@ export const MESSAGE_PREVIEW_MAX = 140;
 
 export type MessageKind = "user" | "system";
 
+/**
+ * "direct": a conversation staff start themselves (participants chosen by
+ * the creator). "site_group": D67 — the one staff group per program site,
+ * named after the site, created and kept in sync by the system (membership
+ * follows home house + house assignments; nobody adds or removes by hand).
+ */
+export type MessageThreadKind = "direct" | "site_group";
+
 /** Stored thread row (local store shape; the hosted API maps snake_case to this). */
 export interface MessageThreadRow {
   id: string;
   agencyId: string;
+  /** Absent on rows stored before D67 — read as "direct". */
+  kind?: MessageThreadKind;
+  /** The program site a site group belongs to (null for direct threads). */
+  siteId?: string | null;
   subject: string;
   individualId: string | null;
   createdBy: string;
@@ -83,6 +95,8 @@ export interface MessageView {
 export interface MessageThreadView {
   id: string;
   agencyId: string;
+  kind: MessageThreadKind;
+  siteId: string | null;
   subject: string;
   /** Subject when set, otherwise the other participants' names. */
   title: string;
@@ -255,6 +269,8 @@ export function assembleThreadView(input: ThreadAssemblyInput): MessageThreadVie
   return {
     id: thread.id,
     agencyId: thread.agencyId,
+    kind: thread.kind ?? "direct",
+    siteId: thread.siteId ?? null,
     subject: thread.subject,
     title: threadTitle(thread.subject, participantViews, selfUserId),
     individualId: thread.individualId,
@@ -289,4 +305,134 @@ export function assembleMessageViews(
     body: row.body,
     createdAt: row.createdAt,
   }));
+}
+
+/** T2: the one sentence a failed conversation start shows (detail is logged). */
+export const CONVERSATION_START_FAILED = "Couldn't start that conversation. Please try again.";
+
+/** Site groups manage their own membership (D67); nobody adds by hand. */
+export const SITE_GROUP_MANAGED_MESSAGE =
+  "House groups follow house assignments. To add someone, give them an assignment to this house.";
+
+export function isSiteGroup(thread: { kind?: MessageThreadKind | null }): boolean {
+  return thread.kind === "site_group";
+}
+
+/** Why someone is in a house group (mirrors private.site_group_reason). */
+export type SiteGroupReason = "home" | "assignment" | "oversight";
+
+/**
+ * Roles whose oversight scope covers every site in their agency (T489, D66
+ * Therap parity: oversight counts as site staff). Mirrors the role branch of
+ * private.can_read_site for the PM/HM oversight the ruling names; a house
+ * manager's oversight is their home house plus assignments, which the rule
+ * already counts.
+ */
+export const SITE_OVERSIGHT_ROLE_KEYS: readonly string[] = ["program_manager"];
+
+type SiteGroupRuleInput = {
+  site: { id: string; agencyId: string };
+  memberships: Array<{
+    agencyId: string;
+    userId: string;
+    siteId: string | null;
+    expiresOn: string | null;
+    /** Agency role key (falls back to `role`). Needed for oversight. */
+    roleKey?: string | null;
+    role?: string | null;
+  }>;
+  assignments: Array<{
+    agencyId: string;
+    userId: string;
+    individualId: string | null;
+    siteId: string | null;
+    startsOn: string;
+    endsOn: string | null;
+  }>;
+  /** Central-day ISO date (YYYY-MM-DD). */
+  today: string;
+  /** Profile active + role can use messaging (auditors never). */
+  isEligible: (userId: string) => boolean;
+};
+
+/**
+ * D67 + T489 — the site staff-group membership rule (TS mirror of
+ * private.site_group_reason / site_group_member in 20261218100000). A
+ * person belongs to a site's group when their membership in the site's
+ * agency is current, their role can use messaging, and:
+ *   - the site is their HOME house, or
+ *   - they hold a current HOUSE-LEVEL assignment to it (individual_id null,
+ *     startsOn <= today <= endsOn; person-level assignments do not count), or
+ *   - they OVERSEE it: a program manager oversees every site in the agency.
+ * Returns a map of member user id → reason.
+ */
+export function siteGroupMemberReasons(input: SiteGroupRuleInput): Map<string, SiteGroupReason> {
+  const { site, today } = input;
+  const reasons = new Map<string, SiteGroupReason>();
+  for (const membership of input.memberships) {
+    if (membership.agencyId !== site.agencyId) continue;
+    if (membership.expiresOn && membership.expiresOn < today) continue;
+    if (!input.isEligible(membership.userId)) continue;
+    const roleKey = membership.roleKey ?? membership.role ?? "";
+    if (membership.siteId === site.id) {
+      reasons.set(membership.userId, "home");
+      continue;
+    }
+    const assigned = input.assignments.some(
+      (row) =>
+        row.agencyId === site.agencyId &&
+        row.userId === membership.userId &&
+        row.individualId === null &&
+        row.siteId === site.id &&
+        row.startsOn <= today &&
+        (!row.endsOn || row.endsOn >= today),
+    );
+    if (assigned) reasons.set(membership.userId, "assignment");
+    else if (SITE_OVERSIGHT_ROLE_KEYS.includes(roleKey)) reasons.set(membership.userId, "oversight");
+  }
+  return reasons;
+}
+
+export function siteGroupMemberIds(input: SiteGroupRuleInput): string[] {
+  return [...siteGroupMemberReasons(input).keys()].sort();
+}
+
+/** Activity wording for why someone joined (matches the hosted log). */
+export function siteGroupReasonLabel(reason: SiteGroupReason): string {
+  if (reason === "home") return "home house";
+  if (reason === "assignment") return "house assignment";
+  return "house oversight";
+}
+
+/**
+ * T489 — the inbox's house-group sentence, honest for every seat. It only
+ * promises a group the viewer actually has in their list; a seat that works
+ * at no house and oversees none (or whose list is still loading) is never
+ * told a group "is set up for you".
+ */
+export function houseGroupIntroText(
+  threads: ReadonlyArray<{ kind?: MessageThreadKind | null }> | null,
+): string {
+  if (threads === null) return "";
+  const groups = threads.filter((thread) => thread.kind === "site_group").length;
+  if (groups === 1) {
+    return "Your house group is set up for you and includes everyone who works at or oversees that house.";
+  }
+  if (groups > 1) {
+    return "Your house groups are set up for you. Each includes everyone who works at or oversees that house.";
+  }
+  return "No house group is in your list. House groups are set up automatically for staff who work at or oversee a house.";
+}
+
+/** The group's own description (who is in it, how they join and leave). */
+export const HOUSE_GROUP_MEMBERSHIP_NOTE =
+  "People join this group when they start working at or overseeing this house and leave when that assignment or oversight ends. New members can read earlier messages.";
+
+/** Visible notes when the system changes a site group's membership. */
+export function siteGroupJoinedBody(name: string): string {
+  return `${name} joined this house group.`;
+}
+
+export function siteGroupLeftBody(name: string): string {
+  return `${name} left this house group.`;
 }

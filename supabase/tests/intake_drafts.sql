@@ -1,4 +1,4 @@
--- D62 (20261217150000_d62_intake_drafts.sql, founder ruling 2026-12-17,
+-- D62 (20261218180000_d62_intake_drafts.sql, founder ruling 2026-12-17,
 -- closes T17): Intake drafts are a work queue, never live Individuals.
 -- A draft is unreachable by direct table reads (no client privileges or
 -- policies), is not in public.individuals (so no roster / count / score /

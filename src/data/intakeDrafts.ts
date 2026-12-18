@@ -7,7 +7,7 @@
  * RPCs), so no roster, count, score or obligation ever sees it. Only a
  * completed activation creates the live Individual — the existing create
  * path, carrying the draft's id (hosted: individuals.intake_draft_id + the
- * activation trigger in 20261217150000_d62_intake_drafts.sql).
+ * activation trigger in 20261218180000_d62_intake_drafts.sql).
  *
  * This module holds the shape and the pure rules both API halves share.
  */

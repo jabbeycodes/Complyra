@@ -13,10 +13,13 @@ import { useCallback, useEffect, useState } from "react";
 import { EyeOff, MessageSquare, Plus, Send, UserPlus } from "lucide-react";
 import { Empty } from "../../components";
 import { useData } from "../../data/DataProvider";
-import type {
-  MessageContact,
-  MessageThreadDetail,
-  MessageThreadView,
+import { plainErrorMessage } from "../../data/plainErrors";
+import {
+  HOUSE_GROUP_MEMBERSHIP_NOTE,
+  houseGroupIntroText,
+  type MessageContact,
+  type MessageThreadDetail,
+  type MessageThreadView,
 } from "../../data/messaging";
 import "./messaging.css";
 
@@ -40,6 +43,9 @@ export default function MessagesPage({
 }) {
   const { api, session, workspace } = useData();
   const [threads, setThreads] = useState<MessageThreadView[]>([]);
+  // T489: the house-group sentence waits for the list, so nobody is
+  // promised a group before we know they have one.
+  const [threadsLoaded, setThreadsLoaded] = useState(false);
   const [detail, setDetail] = useState<MessageThreadDetail | null>(null);
   const [contacts, setContacts] = useState<MessageContact[]>([]);
   const [error, setError] = useState("");
@@ -56,8 +62,9 @@ export default function MessagesPage({
   const reloadThreads = useCallback(async () => {
     try {
       setThreads(await api.listMessageThreads());
+      setThreadsLoaded(true);
     } catch (err) {
-      setError((err as Error).message);
+      setError(plainErrorMessage(err, "Couldn't load your conversations. Please try again."));
     }
   }, [api]);
 
@@ -82,7 +89,7 @@ export default function MessagesPage({
         await api.markThreadRead(threadId);
         await reloadThreads();
       } catch (err) {
-        setError((err as Error).message);
+        setError(plainErrorMessage(err, "Couldn't open that conversation. Please try again."));
       }
     },
     [api, reloadThreads],
@@ -101,7 +108,7 @@ export default function MessagesPage({
     try {
       await action();
     } catch (err) {
-      setError((err as Error).message);
+      setError(plainErrorMessage(err, "That didn't go through. Please try again."));
     } finally {
       setBusy(false);
     }
@@ -154,7 +161,8 @@ export default function MessagesPage({
     });
   }
 
-  const addableContacts = detail
+  const detailIsGroup = detail?.kind === "site_group";
+  const addableContacts = detail && !detailIsGroup
     ? contacts.filter(
         (contact) =>
           !detail.participants.some((row) => row.userId === contact.userId),
@@ -169,6 +177,11 @@ export default function MessagesPage({
         conversation can read it. Messages cannot be edited or deleted after
         they are sent.
       </p>
+      {threadsLoaded && (
+        <p className="stack-help" data-testid="house-group-intro">
+          {houseGroupIntroText(threads)}
+        </p>
+      )}
       {error && (
         <p role="alert" className="form-error">
           {error}
@@ -281,8 +294,14 @@ export default function MessagesPage({
               aria-current={detail?.id === thread.id ? "true" : undefined}
             >
               <h3>{thread.title}</h3>
-              <p>{thread.lastMessagePreview}</p>
+              <p>
+                {thread.lastMessagePreview ||
+                  (thread.kind === "site_group" ? "No messages yet." : "")}
+              </p>
               <span className="message-thread-meta">
+                {thread.kind === "site_group" && (
+                  <span className="message-group-label">House group</span>
+                )}
                 <span>{timeLabel(thread.lastMessageAt)}</span>
                 {thread.individualName && (
                   <span>About {thread.individualName}</span>
@@ -300,12 +319,23 @@ export default function MessagesPage({
         {detail && (
           <article className="message-view" aria-labelledby="thread-heading">
             <h2 id="thread-heading">{detail.title}</h2>
-            <p className="message-participants">
-              With{" "}
-              {detail.participants
-                .map((row) => row.fullName)
-                .join(", ")}
-            </p>
+            {detailIsGroup ? (
+              <>
+                <p className="message-participants">
+                  <span className="message-group-label">House group</span>{" "}
+                  Everyone who works at or oversees {detail.title}:{" "}
+                  {detail.participants.map((row) => row.fullName).join(", ")}
+                </p>
+                <p className="stack-help">{HOUSE_GROUP_MEMBERSHIP_NOTE}</p>
+              </>
+            ) : (
+              <p className="message-participants">
+                With{" "}
+                {detail.participants
+                  .map((row) => row.fullName)
+                  .join(", ")}
+              </p>
+            )}
             <div className="message-toolbar">
               {detail.individualId && onOpenIndividual && (
                 <button

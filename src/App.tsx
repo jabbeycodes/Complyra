@@ -5,9 +5,10 @@ import { centralTodayIso } from "./data/menuRecords";
 import Consents from "./features/consents/Consents";
 import ConsentsWorkspace from "./features/consents/ConsentsWorkspace";
 import { useConsentRegister } from "./features/consents/useConsentRegister";
+import { canViewIndividualReadiness, useIndividualReadiness } from "./features/readiness/useIndividualReadiness";
+import { IndividualReadinessCompact } from "./features/readiness/IndividualReadinessSummary";
 import {
   consentRequirementItems,
-  consentTalliesFromItems,
   type ConsentScoreInput,
 } from "./features/overview/consentCompliance";
 import { watchLayout } from "./narrowLayout";
@@ -135,12 +136,13 @@ import AgencyLogoSettings, { AgencyMark } from "./features/AgencyLogoSettings";
 import ProfileSignatureSection from "./features/signatures/ProfileSignatureSection";
 import SignatureSettingsSection from "./features/signatures/SignatureSettingsSection";
 import HousePhoneClockSettings from "./features/settings/HousePhoneClockSettings";
+import { seesHousePhoneClock } from "./data/housePhoneClock";
 import { DeleteAccountSection } from "./features/settings/DeleteAccountSection";
 import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
 import PipelineGrantsControl from "./features/roles/PipelineGrantsControl";
-import { INTAKE_GRANT_KEYS, PROTECTED_VALUE_GRANT_KEYS, STAFF_ASSIGNMENT_GRANT_KEYS } from "./data/ispConfiguration";
+import { INTAKE_GRANT_KEYS, PAYROLL_GRANT_KEYS, PROTECTED_VALUE_GRANT_KEYS, STAFF_ASSIGNMENT_GRANT_KEYS, TIMECLOCK_GRANT_KEYS } from "./data/ispConfiguration";
 import {
   canReviewDocuments,
 } from "./features/documents/documents";
@@ -203,7 +205,7 @@ import { useData } from "./data/DataProvider";
 import FamilyView from "./features/family/FamilyView";
 import { furthestReminderDay } from "./data/rules";
 import { useOperatingRules } from "./features/employeeHub/useOvertimeLines";
-import { placementsAtSites } from "./data/siteCapacity";
+import { individualsInScope } from "./data/siteCapacity";
 import { individualsAtSite, packetsVisibleTo, personalQueue, requirementsVisibleTo, sitesVisibleTo, staffVisibleTo } from "./data/dashboard";
 import StaffAssignmentsControl from "./features/roles/StaffAssignmentsControl";
 import { canResetSampleWorkspace } from "./data/workspaceReset";
@@ -332,6 +334,8 @@ function WorkspaceApp() {
   // workspace gate). Until it is ready, composites withhold their
   // consent-inclusive verdicts rather than present partial figures.
   const consentRegisterState = useConsentRegister();
+  // D63: the one Individual readiness computation, shared with every surface.
+  const readinessOf = useIndividualReadiness();
   // T171: start on the page the address names, so the visibility gate
   // below judges the requested page instead of a placeholder Overview.
   const [page, setPage] = useState(() => initialPageForHash(window.location.hash));
@@ -767,9 +771,8 @@ function WorkspaceApp() {
     // Same scope as the lists: only people and sites this user can see.
     const visibleSites = sitesVisibleTo(session, workspace.sites, workspace.staff, workspace.assignmentSiteIds);
     if (pendingRoute.page === "Individual chart") {
-      const match = workspace.individuals.find(
-        (p) => p.id === pendingRoute.individualId && visibleSites.some((row) => row.name === p.site),
-      );
+      const match = individualsInScope(workspace.individuals, visibleSites, workspace.assignedIndividualIds)
+        .find((p) => p.id === pendingRoute.individualId);
       if (match && pageVisible(session, "Individual chart")) {
         setPerson(match.name);
         setChartSection(pendingRoute.anchor ?? null);
@@ -928,7 +931,9 @@ function WorkspaceApp() {
   // T179: Individuals in scope are the PLACEMENTS at the visible sites
   // (siteId first, name only for rows without one) — the same rule every
   // site count reads, so a site card and the People list cannot disagree.
-  const individuals = placementsAtSites(workspace.individuals, sites);
+  // D68 retest: plus anyone a person-level assignment opens — their house
+  // is deliberately not a visible site, so placement alone would drop them.
+  const individuals = individualsInScope(workspace.individuals, sites, workspace.assignedIndividualIds);
   // Wave 6 item 4: the Staff directory follows the same site scoping as
   // every other staff list (staffVisibleTo) — a house manager sees the
   // staff of her homes, not the whole agency.
@@ -989,12 +994,17 @@ function WorkspaceApp() {
   // mode and every other role do not render it (or its Settings section).
   const canResetWorkspace = canResetSampleWorkspace(session, usingHostedBackend);
   const visibleSiteNames = new Set(sites.map((row) => row.name));
+  // D68 retest: an assigned person's own requirements show without their house.
+  const assignedIndividualIds = new Set(workspace.assignedIndividualIds ?? []);
   // DSP-ASSIGNED-SCOPE: a DSP's Requirements surface (list, category
   // pages, search, counts) holds only requirements they own — see
   // requirementsVisibleTo. Other roles keep the site-scoped list.
+  // D68 retest: an Individual's requirement follows the Individual even
+  // when their house is not in visibleSiteNames (person-only assignment).
   const visibleRequirements = requirementsVisibleTo(
     session,
-    data.requirements.filter((r) => visibleSiteNames.has(r.site)),
+    data.requirements.filter((r) =>
+      visibleSiteNames.has(r.site) || (r.individualId != null && assignedIndividualIds.has(r.individualId))),
   );
   // DSP-ASSIGNED-SCOPE: the Acknowledgments page and its nav badge
   // show a DSP only sheets carrying their own signature row.
@@ -1928,26 +1938,16 @@ function WorkspaceApp() {
                   <div className="people-grid">
                     {visibleIndividuals
                       .map((p) => {
-                        // Consent currency counts toward this person's
-                        // readiness (founder decision, 2026-11-02): the
-                        // scored consent items join the person's pool.
-                        // While the register is unknown the card withholds
-                        // its verdict rather than present a partial one.
-                        const personConsentItems =
-                          consentScore.kind === "ready"
-                            ? consentScore.items.filter(
-                                (r) => r.person === p.name,
-                              )
-                            : [];
-                        const consentUnknown = consentScore.kind === "unknown";
-                        const personConsent =
-                          consentTalliesFromItems(personConsentItems);
-                        const pm = metrics([
-                          ...data.requirements.filter(
-                            (r) => r.person === p.name,
-                          ),
-                          ...personConsentItems,
-                        ]);
+                        // D63 (founder decision 2026-12-17, closes T18):
+                        // ONE readiness score per Individual — the fixed
+                        // required set, "x of y" with the missing items
+                        // named. Same computation as the chart and the
+                        // dashboard (useIndividualReadiness). The register
+                        // tasks below are counted, never a second percent.
+                        const readiness = readinessOf(p.id);
+                        const registerOverdue = metrics(
+                          data.requirements.filter((r) => r.person === p.name),
+                        ).overdue;
                         const renewals =
                           session && canSeeRenewals(session.roleKey)
                             ? (
@@ -1990,55 +1990,14 @@ function WorkspaceApp() {
                                 )}
                               </ul>
                             )}
-                            {p.onboardingReadiness !== undefined && (
-                              <div className="person-card-progress">
-                                <span>Onboarding readiness</span>
-                                <strong>{p.onboardingReadiness}%</strong>
-                              </div>
+                            {session && canViewIndividualReadiness(session.roleKey) && (
+                              <IndividualReadinessCompact readiness={readiness} />
                             )}
-                            <div className="person-card-progress">
-                              <span>{consentScore.kind === "excluded" ? "Requirement compliance" : "Requirements and consents"}</span>
-                              <strong>
-                                {consentUnknown ? "—" : `${pm.score}%`}
-                              </strong>
-                            </div>
-                            <div className="progress-track">
-                              <span
-                                style={{
-                                  width: `${consentUnknown ? 0 : pm.score}%`,
-                                }}
-                              />
-                            </div>
-                            {personConsent.total > 0 && (
-                              <p className="stack-help">
-                                Consents: {personConsent.current} of{" "}
-                                {personConsent.total} current
-                                {personConsent.notCurrent > 0
-                                  ? ` · ${personConsent.notCurrent} not current`
-                                  : ""}
+                            {registerOverdue > 0 && (
+                              <p className="stack-help overdue-text">
+                                {registerOverdue} register task{registerOverdue === 1 ? "" : "s"} overdue
                               </p>
                             )}
-                            <div className="person-card-bottom">
-                              <span>
-                                {consentUnknown
-                                  ? "Counts pending"
-                                  : `${pm.total} ${personConsent.total > 0 ? "tracked items" : "requirements"}`}
-                              </span>
-                              {consentUnknown ? (
-                                <span>
-                                  Consent records still loading — readiness
-                                  is not final.
-                                </span>
-                              ) : pm.overdue ? (
-                                <span className="overdue-text">
-                                  {pm.overdue} need attention
-                                </span>
-                              ) : (
-                                <span className="positive">
-                                  <Check size={13} /> On track
-                                </span>
-                              )}
-                            </div>
                           </button>
                         );
                       })}
@@ -2389,6 +2348,42 @@ function WorkspaceApp() {
                                 roleKey={member.roleKey}
                                 onChanged={notify}
                                 keys={STAFF_ASSIGNMENT_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Payroll</h3>
+                              <p className="cell-sub">
+                                HR and administrators hold these by default. Grant any of them to anyone else here.
+                                Every grant and revoke is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-payroll`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={PAYROLL_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Time clock</h3>
+                              <p className="cell-sub">
+                                HR and administrators hold these by default. Grant either of them to anyone else
+                                here. Every grant and revoke is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-timeclock`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={TIMECLOCK_GRANT_KEYS}
                                 showHistory={false}
                               />
                             </section>
@@ -2992,17 +2987,20 @@ function WorkspaceApp() {
                     signatures: <SignatureSettingsSection onSaved={notify} />,
                     homes: (
                       <>
-                        <div className="settings-row">
-                          <span>
-                            <strong>Shift times and home facts</strong>
-                            <small>{programSiteCountLabel(sites.length)}</small>
-                            <small>Set on each home’s own page. Agency rules apply to every home.</small>
-                          </span>
-                          <button className="button" onClick={() => navigate("Sites & programs")}>
-                            Open homes
-                          </button>
-                        </div>
-                        <HousePhoneClockSettings onSaved={notify} />
+                        {["administrator", "program_manager", "house_manager"].includes(session.roleKey) && (
+                          <div className="settings-row">
+                            <span>
+                              <strong>Shift times and home facts</strong>
+                              <small>{programSiteCountLabel(sites.length)}</small>
+                              <small>Set on each home’s own page. Agency rules apply to every home.</small>
+                            </span>
+                            <button className="button" onClick={() => navigate("Sites & programs")}>
+                              Open homes
+                            </button>
+                          </div>
+                        )}
+                        {/* D64 ripple: offered only to holders of timeclock.manage_remote_punch. */}
+                        {seesHousePhoneClock(session) && <HousePhoneClockSettings onSaved={notify} />}
                       </>
                     ),
                     personal: (

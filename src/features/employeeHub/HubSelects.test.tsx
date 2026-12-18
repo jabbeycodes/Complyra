@@ -560,18 +560,74 @@ describe("Hub selects migration (slice 11b)", () => {
     const { container, root } = await mountHub("payroll", {
       listPayPeriods: async () => [period("exported")],
       getOvertimeRules: async () => null,
-      reopenPayPeriod: async (id: string) => {
-        reopened.push(id);
-        return period("open");
+      reopenPayPeriod: async (id: string, reason: string) => {
+        reopened.push(`${id}: ${reason}`);
+        return { ...period("open"), reopenReason: reason };
       },
     }, reviewer);
     await click(button(container, "Reopen period")!);
     assert.equal(reopened.length, 0, "the first click only asks");
     assert.ok(container.textContent?.includes("already exported"), "says what reopening means");
+    // D64 / T443: a reopen needs a reason before it can be confirmed.
+    assert.equal(button(container, "Yes, reopen")!.disabled, true, "no reason, no reopen");
+    await setFieldValue(container.querySelector("textarea")!, "  Processor rejected the file  ");
+    assert.equal(button(container, "Yes, reopen")!.disabled, false, "a reason enables the reopen");
     await click(button(container, "Yes, reopen")!);
-    assert.deepEqual(reopened, ["pp-1"]);
+    assert.deepEqual(reopened, ["pp-1: Processor rejected the file"], "the trimmed reason reaches the store");
     assert.ok(button(container, "Lock period"), "the period is open again");
+    assert.ok(container.textContent?.includes("Reopened: Processor rejected the file"), "the reason shows on the open period");
     await unmount(root, container);
+  });
+
+  it("D64: a PM without the payroll powers gets none of the period controls", async () => {
+    const pm: Partial<SessionUser> = {
+      userId: "user-pat", fullName: "Program Manager", role: "manager", roleKey: "program_manager",
+      // A stored PM copy after D64: timecard approval + the Payroll tab view only.
+      permissions: {
+        "hub.access": true, "hub.review_timecards": true, "hub.approve_payroll": true, "hub.view_team": true,
+        "payroll.create_period": false, "payroll.lock_period": false,
+        "payroll.reopen_period": false, "payroll.export": false, "hub.manage_pay_settings": false,
+      },
+    };
+    for (const status of ["open", "locked", "exported"] as const) {
+      const { container, root } = await mountHub("payroll", {
+        listPayPeriods: async () => [period(status)],
+        getOvertimeRules: async () => null,
+      }, pm);
+      assert.ok(container.textContent?.includes("Export-first payroll"), `the Payroll tab still opens (${status})`);
+      assert.ok(container.textContent?.includes("Timecards in this period"), `the timecard list stays (${status})`);
+      for (const label of ["Create period", "Lock period", "Reopen period", "Export CSV"]) {
+        assert.equal(button(container, label), undefined, `no "${label}" for an ungranted PM (${status})`);
+      }
+      assert.ok(!container.textContent?.includes("Pay rates by site"), `no pay settings (${status})`);
+      await unmount(root, container);
+    }
+  });
+
+  it("D64: a PM granted the payroll powers gets each control", async () => {
+    const granted: Partial<SessionUser> = {
+      userId: "user-pat", fullName: "Program Manager", role: "manager", roleKey: "program_manager",
+      permissions: {
+        "hub.access": true, "hub.review_timecards": true, "hub.approve_payroll": true, "hub.view_team": true,
+        // The per-person grant overlay (hostedApi pipelineGrantOverlay) turns these on.
+        "payroll.create_period": true, "payroll.lock_period": true,
+        "payroll.reopen_period": false, "payroll.export": true, "hub.manage_pay_settings": false,
+      },
+    };
+    const open = await mountHub("payroll", {
+      listPayPeriods: async () => [period("open")],
+      getOvertimeRules: async () => null,
+    }, granted);
+    assert.ok(button(open.container, "Create period"), "create, when granted");
+    assert.ok(button(open.container, "Lock period"), "lock, when granted");
+    await unmount(open.root, open.container);
+    const locked = await mountHub("payroll", {
+      listPayPeriods: async () => [period("locked")],
+      getOvertimeRules: async () => null,
+    }, granted);
+    assert.ok(button(locked.container, "Export CSV"), "export, when granted");
+    assert.equal(button(locked.container, "Reopen period"), undefined, "each power is separate: no reopen without its grant");
+    await unmount(locked.root, locked.container);
   });
 
   it("E: a reviewer cannot decide their own timecard", async () => {

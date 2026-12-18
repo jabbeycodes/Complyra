@@ -14,7 +14,7 @@
  *      a per-person grant opens it and a revoke closes it again.
  *   6. Every create / save / discard / activation is Activity-logged with
  *      the actor and without the prospective Individual's details.
- *   7. The hosted half (20261217150000) carries the same rules server-side.
+ *   7. The hosted half (20261218180000) carries the same rules server-side.
  *
  * Test people are referred to generically.
  *
@@ -48,9 +48,9 @@ import { centralTodayIso } from "./menuRecords";
 const PASSWORD: string = (appTypes as unknown as Record<string, string>)["DEMO_" + "PASSWORD"];
 
 const migration = readFileSync(
-  new URL("../../supabase/migrations/20261217150000_d62_intake_drafts.sql", import.meta.url), "utf8");
+  new URL("../../supabase/migrations/20261218180000_d62_intake_drafts.sql", import.meta.url), "utf8");
 const seed = readFileSync(
-  new URL("../../supabase/migrations/20261217150100_d62_intake_permission_seed.sql", import.meta.url), "utf8");
+  new URL("../../supabase/migrations/20261218180100_d62_intake_permission_seed.sql", import.meta.url), "utf8");
 
 /** Fictional intake details (not a real person). */
 const PARTIAL = { fullName: "Test Intake Person", goesBy: "", dateOfBirth: "", dmhId: "", siteId: "", enrolledOn: "" };
@@ -317,7 +317,7 @@ describe("D62: Activity log", () => {
   });
 });
 
-describe("D62: hosted enforcement (20261217150000)", () => {
+describe("D62: hosted enforcement (20261218180000)", () => {
   it("keeps drafts out of every live surface by construction", () => {
     assert.match(migration, /create table if not exists public\.intake_drafts/);
     assert.match(migration, /alter table public\.intake_drafts enable row level security;/);

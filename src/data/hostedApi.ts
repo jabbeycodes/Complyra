@@ -1,5 +1,6 @@
 import {
   canChangeHousePhoneClock,
+  PHONE_CLOCK_REFUSED_MESSAGE,
   seesHousePhoneClock,
   type HousePhoneClock,
 } from "./housePhoneClock";
@@ -17,6 +18,7 @@ import {
   type QaAuditorGrant,
 } from "./qaAuditorGrant";
 import { notifyReadinessChanged } from "./readinessSignal";
+import { isRawErrorText } from "./plainErrors";
 import { agencyIdentityFromRow, normalizeAgencyIdentity, type AgencyIdentity } from "./agencyIdentity";
 import { parseRequirementScorecard } from "./scorecard";
 import { assertChartPdf } from "./documentLimits";
@@ -250,10 +252,13 @@ import {
   withBackfillMarker,
 } from "./mileage";
 import {
+  CONVERSATION_START_FAILED,
+  SITE_GROUP_MANAGED_MESSAGE,
   assembleMessageViews,
   assembleThreadView,
   firstUnreadMessageId,
   isMessagingRole,
+  isSiteGroup,
   messageDedupeKey,
   messagePreview,
   sortThreads,
@@ -308,6 +313,8 @@ import {
 import { activityLogScope, filterActivityRows, isPersonGrantableKey } from "./activityAccess";
 import {
   checkAddStaffAssignment,
+  staffAssignmentActivityDetail,
+  staffAssignmentActivityIndividualIds,
   type AddStaffAssignmentInput,
   type StaffAssignmentOptions,
   type StaffAssignmentView,
@@ -395,7 +402,8 @@ import {
   type PlanStackView,
   type ProviderContact,
 } from "./planStack";
-import { onboardingReadiness } from "./onboardingReadiness";
+import { validateReadinessExclusion, withReadinessExclusion, withoutReadinessExclusion } from "./readinessExclusions";
+import { assertReadinessItemKey } from "./individualReadiness";
 import {
   allLinesInitialed,
   canEditDiagnoses,
@@ -774,6 +782,25 @@ function throwIf(error: { message: string } | null | undefined, fallback: string
 }
 
 /**
+ * Messaging (T2): never surface database text. Only refusals the messaging
+ * RPCs raise themselves as plain sentences (errcode P0001) pass through;
+ * anything else — RLS, constraint, network — shows the caller's plain
+ * fallback and logs the detail for support.
+ */
+function throwMessagingIf(
+  error: { message?: string; code?: string } | null | undefined,
+  fallback: string,
+) {
+  if (!error) return;
+  const message = error.message ?? "";
+  if (error.code === "P0001" && message && !isRawErrorText(message)) {
+    throw new Error(message);
+  }
+  console.error("[messaging]", fallback, error);
+  throw new Error(fallback);
+}
+
+/**
  * The correct_med_dose_mark RPC raises DOSE_MARK_CONFLICT (errcode
  * P0001) when its compare-and-set matches zero rows — another corrector
  * wrote first. PostgREST surfaces the exception text in `message` and
@@ -800,11 +827,21 @@ function asRole(value: string): AppRole {
   return "dsp";
 }
 
-function hostedActivity(event: Record<string, unknown>): Activity {
+function hostedActivity(
+  event: Record<string, unknown>,
+  nameOf: (individualId: string) => string | null = () => null,
+): Activity {
   return {
     id: event.id as string,
     text: String(event.action).replaceAll(".", " "),
-    detail: (event.detail as string) ?? "",
+    // D68 retest: assignment entries read without dates and name the
+    // Individual for a viewer who may read them (staffAssignmentActivityDetail).
+    detail: staffAssignmentActivityDetail(
+      String(event.action),
+      (event.detail as string) ?? "",
+      event.metadata as Record<string, unknown> | null | undefined,
+      nameOf,
+    ),
     time: event.created_at as string,
     kind: activityKind(String(event.action)),
   };
@@ -2341,9 +2378,12 @@ export class HostedApi implements ComplyraApi {
     return {
       id: row.id as string,
       agencyId: row.agency_id as string,
+      kind: row.kind === "site_group" ? "site_group" : "direct",
+      siteId: (row.site_id as string | null) ?? null,
       subject: (row.subject as string) ?? "",
       individualId: (row.individual_id as string | null) ?? null,
-      createdBy: row.created_by as string,
+      // Site groups are created by the system (no creating staff member).
+      createdBy: (row.created_by as string | null) ?? "",
       createdAt: row.created_at as string,
       lastMessageAt: row.last_message_at as string,
     };
@@ -2390,9 +2430,9 @@ export class HostedApi implements ComplyraApi {
         .eq("agency_id", session.agencyId).in("thread_id", threadIds)
         .order("created_at", { ascending: true }),
     ]);
-    throwIf(threadsRes.error, "Could not load conversations.");
-    throwIf(partsRes.error, "Could not load conversations.");
-    throwIf(msgsRes.error, "Could not load messages.");
+    throwMessagingIf(threadsRes.error, "Could not load conversations.");
+    throwMessagingIf(partsRes.error, "Could not load conversations.");
+    throwMessagingIf(msgsRes.error, "Could not load messages.");
     return {
       threads: (threadsRes.data ?? []).map((row) =>
         this.messageThreadFromRow(row as Record<string, unknown>)),
@@ -2526,7 +2566,7 @@ export class HostedApi implements ComplyraApi {
       .eq("thread_id", threadId)
       .eq("user_id", session.userId)
       .maybeSingle();
-    throwIf(error, "Could not load the conversation.");
+    throwMessagingIf(error, "Could not load the conversation.");
     return data ? this.messageParticipantFromRow(data as Record<string, unknown>) : null;
   }
 
@@ -2539,7 +2579,7 @@ export class HostedApi implements ComplyraApi {
       .eq("id", threadId)
       .eq("agency_id", session.agencyId)
       .maybeSingle();
-    throwIf(error, "Could not load the conversation.");
+    throwMessagingIf(error, "Could not load the conversation.");
     if (!data) throw new Error("Conversation not found.");
     return {
       thread: this.messageThreadFromRow(data as Record<string, unknown>),
@@ -2564,7 +2604,7 @@ export class HostedApi implements ComplyraApi {
       this.client.from("memberships").select("*").eq("agency_id", session.agencyId),
       this.client.from("agency_roles").select("*").eq("agency_id", session.agencyId),
     ]);
-    throwIf(membershipsRes.error, "Could not load staff.");
+    throwMessagingIf(membershipsRes.error, "Could not load staff.");
     const rolePermissions = new Map<string, Record<string, boolean>>();
     for (const row of rolesRes.data ?? []) {
       const record = row as { template_key: string; permissions: Record<string, boolean> };
@@ -2648,7 +2688,7 @@ export class HostedApi implements ComplyraApi {
       .select("thread_id")
       .eq("agency_id", session.agencyId)
       .eq("user_id", session.userId);
-    throwIf(error, "Could not load conversations.");
+    throwMessagingIf(error, "Could not load conversations.");
     const threadIds = (data ?? []).map((row) => (row as { thread_id: string }).thread_id);
     const bundle = await this.messageBundle(session, threadIds);
     const people = await this.messagePeople(
@@ -2734,61 +2774,43 @@ export class HostedApi implements ComplyraApi {
     if (input.individualId) {
       individualId = (await this.assertIndividualReadable(session, input.individualId)).id;
     }
-    const { data: threadData, error: threadError } = await this.client
-      .from("message_threads")
-      .insert({
-        agency_id: session.agencyId,
-        subject,
-        individual_id: individualId,
-        created_by: session.userId,
-      })
-      .select("*")
-      .single();
-    throwIf(threadError, "Could not start the conversation.");
-    const thread = this.messageThreadFromRow(threadData as Record<string, unknown>);
-    const participantRows = [
+    // T2: one RLS-checked RPC (20261217220000). The old path inserted the
+    // thread with insert().select() — INSERT ... RETURNING — which the
+    // participants-only SELECT policy always refused for a brand-new thread.
+    const { data: threadId, error: createError } = await this.client.rpc(
+      "create_message_thread",
       {
-        thread_id: thread.id,
-        agency_id: session.agencyId,
-        user_id: session.userId,
-        added_by: null,
-        last_read_at: thread.createdAt,
+        p_agency_id: session.agencyId,
+        p_recipient_ids: recipientIds,
+        p_subject: subject,
+        p_body: body,
+        p_individual_id: individualId,
       },
-      ...recipientIds.map((userId) => ({
-        thread_id: thread.id,
-        agency_id: session.agencyId,
-        user_id: userId,
-        added_by: session.userId,
-        last_read_at: null,
-      })),
-    ];
-    const { error: partsError } = await this.client
-      .from("message_participants")
-      .insert(participantRows);
-    throwIf(partsError, "Could not start the conversation.");
-    const { data: messageData, error: messageError } = await this.client
-      .from("messages")
-      .insert({
-        thread_id: thread.id,
-        agency_id: session.agencyId,
-        sender_id: session.userId,
-        kind: "user",
-        body,
-      })
-      .select("*")
-      .single();
-    throwIf(messageError, "Could not send the first message.");
-    const message = this.messageFromRow(messageData as Record<string, unknown>);
-    const bundle = await this.messageBundle(session, [thread.id]);
-    await this.notifyMessageRecipients(
-      session,
-      thread,
-      bundle.participants,
-      bundle.messages,
-      message,
-      recipientIds,
     );
-    return thread.id;
+    throwMessagingIf(createError, CONVERSATION_START_FAILED);
+    if (typeof threadId !== "string" || !threadId) {
+      throw new Error(CONVERSATION_START_FAILED);
+    }
+    // A notification hiccup after a successful create must never report the
+    // create as failed: the conversation exists.
+    try {
+      const { thread } = await this.requireHostedParticipant(session, threadId);
+      const bundle = await this.messageBundle(session, [threadId]);
+      const message = bundle.messages.find((row) => row.kind === "user");
+      if (message) {
+        await this.notifyMessageRecipients(
+          session,
+          thread,
+          bundle.participants,
+          bundle.messages,
+          message,
+          recipientIds,
+        );
+      }
+    } catch (err) {
+      console.error("[messaging] conversation started; notifying recipients failed", err);
+    }
+    return threadId;
   }
 
   async sendMessage(threadId: string, body: string) {
@@ -2807,14 +2829,14 @@ export class HostedApi implements ComplyraApi {
       })
       .select("*")
       .single();
-    throwIf(error, "Could not send the message.");
+    throwMessagingIf(error, "Could not send the message.");
     const message = this.messageFromRow(data as Record<string, unknown>);
     const { error: readError } = await this.client
       .from("message_participants")
       .update({ last_read_at: message.createdAt, hidden_at: null })
       .eq("thread_id", thread.id)
       .eq("user_id", session.userId);
-    throwIf(readError, "Could not update the conversation.");
+    throwMessagingIf(readError, "Could not update the conversation.");
     const bundle = await this.messageBundle(session, [thread.id]);
     await this.notifyMessageRecipients(
       session,
@@ -2852,13 +2874,14 @@ export class HostedApi implements ComplyraApi {
       .update({ last_read_at: latest.created_at })
       .eq("thread_id", threadId)
       .eq("user_id", session.userId);
-    throwIf(error, "Could not mark the conversation read.");
+    throwMessagingIf(error, "Could not mark the conversation read.");
   }
 
   async addThreadParticipant(threadId: string, userId: string) {
     const session = await this.requireSession();
     this.assertMessaging(session);
     const { thread } = await this.requireHostedParticipant(session, threadId);
+    if (isSiteGroup(thread)) throw new Error(SITE_GROUP_MANAGED_MESSAGE);
     const existing = await this.client
       .from("message_participants")
       .select("user_id")
@@ -2878,7 +2901,7 @@ export class HostedApi implements ComplyraApi {
       user_id: userId,
       added_by: session.userId,
     });
-    throwIf(error, "Could not add that staff member.");
+    throwMessagingIf(error, "Could not add that staff member.");
     // The DB trigger writes the visible "added" system note; it also bumps
     // the thread's last activity. Notify only the person who was added.
     const bundle = await this.messageBundle(session, [thread.id]);
@@ -2904,7 +2927,7 @@ export class HostedApi implements ComplyraApi {
       .update({ hidden_at: new Date().toISOString() })
       .eq("thread_id", threadId)
       .eq("user_id", session.userId);
-    throwIf(error, "Could not hide the conversation.");
+    throwMessagingIf(error, "Could not hide the conversation.");
   }
 
   async listIndividualMessageThreads(individualId: string) {
@@ -2920,7 +2943,7 @@ export class HostedApi implements ComplyraApi {
       .select("id")
       .eq("agency_id", session.agencyId)
       .eq("individual_id", individualId);
-    throwIf(error, "Could not load conversations.");
+    throwMessagingIf(error, "Could not load conversations.");
     const threadIds = (data ?? []).map((row) => (row as { id: string }).id);
     const bundle = await this.messageBundle(session, threadIds);
     const mine = new Set(
@@ -3400,7 +3423,23 @@ export class HostedApi implements ComplyraApi {
     if (query.text !== undefined && terms.length === 0) return [];
     const { data, error } = await this.activityRows(session.agencyId, query, terms);
     throwIf(error, query.text ? "Could not search the Activity log." : "Could not load the Activity log.");
-    return this.readableActivity(data ?? [], scope, session);
+    return this.readableActivity(data ?? [], scope, session, await this.activityIndividualNames(data ?? []));
+  }
+
+  /**
+   * D68 retest: names for the Individuals person-level assignment entries
+   * refer to, read through the caller's own RLS (individuals_select →
+   * private.can_read_individual) — an Individual the caller may not read
+   * simply has no name here. A failed lookup only means no names.
+   */
+  private async activityIndividualNames(
+    rows: readonly Record<string, unknown>[],
+  ): Promise<Map<string, string>> {
+    const ids = staffAssignmentActivityIndividualIds(rows);
+    if (ids.length === 0) return new Map();
+    const { data, error } = await this.client.from("individuals").select("id, full_name").in("id", ids);
+    if (error) return new Map();
+    return new Map((data ?? []).map((row) => [row.id as string, row.full_name as string]));
   }
 
   /**
@@ -3435,13 +3474,15 @@ export class HostedApi implements ComplyraApi {
     rows: readonly Record<string, unknown>[],
     scope: ReturnType<typeof activityLogScope>,
     session: SessionUser,
+    individualNames: ReadonlyMap<string, string> = new Map(),
   ): Activity[] {
     if (scope === "own") return [];
+    const nameOf = (id: string) => individualNames.get(id) ?? null;
     return filterActivityRows(
       rows.map((event) => ({ ...event, action: String(event.action) })),
       scope,
       session.userId,
-    ).map(hostedActivity);
+    ).map((event) => hostedActivity(event, nameOf));
   }
 
   async loadWorkspace(session: SessionUser): Promise<WorkspaceView> {
@@ -3561,6 +3602,20 @@ export class HostedApi implements ComplyraApi {
     const individuals = canViewPeople
       ? (individualsRes.data ?? []).map(mapIndividual)
       : [];
+    // D68 retest: a person-level assignee reads one Individual but not their
+    // house (sites_select stays closed, so no site filter entry). The house
+    // NAME still labels that person — read through a definer RPC that only
+    // answers for houses of Individuals the caller may read.
+    const visibleSiteIds = new Set(sites.map((site) => site.id));
+    const individualSiteLabels = new Map<string, string>();
+    if (individuals.some((person) => person.siteId && !visibleSiteIds.has(person.siteId))) {
+      const { data: labelRows, error: labelError } = await this.client.rpc("readable_individual_site_names");
+      if (!labelError) {
+        for (const row of (labelRows ?? []) as { id: string; name: string }[]) {
+          individualSiteLabels.set(row.id, row.name);
+        }
+      }
+    }
     const profiles = (profilesRes.data ?? []).map(mapProfile);
     const memberships = membershipsRes.data ?? [];
     const documents = canViewPeople
@@ -3694,15 +3749,6 @@ export class HostedApi implements ComplyraApi {
           }),
         )
       : [];
-    const ispGoals = canViewPeople && canConfigureIspTasks(session.roleKey)
-      ? await this.client.from("isp_programs").select("individual_id")
-          .eq("agency_id", agencyId).neq("status", "superseded").neq("status", "discarded")
-      : null;
-    const peopleWithGoals = new Set((ispGoals?.data ?? []).map((row) => row.individual_id));
-    const peopleWithPcsp = new Set(versions.flatMap((version) => {
-      const document = documentById[version.documentId];
-      return document?.kind === "pcsp" && version.status !== "archived" ? [document.individualId] : [];
-    }));
     const monthly = {
       equipment: (equipmentRes.data ?? []).map(mapAdaptiveEquipment),
       equipmentLogs: (equipmentLogsRes.data ?? []).map(mapEquipmentMonthLog),
@@ -3744,23 +3790,35 @@ export class HostedApi implements ComplyraApi {
     // and (ends_on null or >= today), mirroring the assignment branch of
     // private.can_read_site). RLS already scoped assignmentsRes to rows
     // this caller may read; filter to their own rows here.
+    // D68 retest (access scope): HOUSE-level rows only. A person-level row
+    // opens one Individual, never their house (no site filter entry).
     const assignmentToday = todayIso();
-    const individualSiteById = Object.fromEntries(
-      (individualsRes.data ?? []).map((row) => [row.id as string, row.site_id as string]),
-    );
     const assignmentSiteIds = [...new Set(
       ((assignmentsRes.data ?? []) as Record<string, unknown>[])
         .filter((row) => row.user_id === session.userId &&
+          !row.individual_id &&
           (row.starts_on as string) <= assignmentToday &&
           (!row.ends_on || (row.ends_on as string) >= assignmentToday))
-        .map((row) => (row.site_id as string | null) ??
-          (row.individual_id ? individualSiteById[row.individual_id as string] ?? null : null))
+        .map((row) => row.site_id as string | null)
         .filter((id): id is string => Boolean(id)),
+    )];
+    // D68 retest: the people a person-level row opens (their house stays out
+    // of `sites`); only those the caller's RLS actually returned.
+    const readableIndividualIds = new Set(individuals.map((person) => person.id));
+    const assignedIndividualIds = [...new Set(
+      ((assignmentsRes.data ?? []) as Record<string, unknown>[])
+        .filter((row) => row.user_id === session.userId &&
+          Boolean(row.individual_id) &&
+          (row.starts_on as string) <= assignmentToday &&
+          (!row.ends_on || (row.ends_on as string) >= assignmentToday))
+        .map((row) => row.individual_id as string)
+        .filter((id) => readableIndividualIds.has(id)),
     )];
 
     return {
       session,
       assignmentSiteIds,
+      assignedIndividualIds,
       sites: sites.map((site, i) => ({
         id: site.id,
         name: site.name,
@@ -3779,7 +3837,7 @@ export class HostedApi implements ComplyraApi {
         return {
           id: person.id,
           name: person.fullName,
-          site: site?.name ?? "Unknown site",
+          site: site?.name ?? individualSiteLabels.get(person.siteId) ?? "Unknown site",
           siteId: person.siteId,
           dateOfBirth: person.dateOfBirth,
           manager: managerBySite[person.siteId] ?? fallbackManager,
@@ -3789,9 +3847,6 @@ export class HostedApi implements ComplyraApi {
             .join(""),
           color: colors[i % 4],
           profile: individualProfiles.get(person.id) ?? null,
-          onboardingReadiness: ispGoals && !ispGoals.error
-            ? onboardingReadiness(peopleWithPcsp.has(person.id), peopleWithGoals.has(person.id), individualProfiles.get(person.id) ?? null)
-            : undefined,
           photoUrl: photos.get(person.id)?.url ?? null,
           photoTakenOn: photos.get(person.id)?.takenOn ?? null,
         };
@@ -3839,7 +3894,8 @@ export class HostedApi implements ComplyraApi {
           person: row.individualId
             ? (individualById[row.individualId]?.fullName ?? "Unknown")
             : "Site-wide",
-          site: siteById[row.siteId]?.name ?? "Unknown site",
+          individualId: row.individualId,
+          site: siteById[row.siteId]?.name ?? individualSiteLabels.get(row.siteId) ?? "Unknown site",
           category: row.category,
           owner: owner?.fullName ?? "Unassigned",
           role: roleLabel(asRole((ownerMembership?.role as string) ?? "dsp"), owner?.jobTitle),
@@ -3864,7 +3920,7 @@ export class HostedApi implements ComplyraApi {
             id: version.id,
             name: document.title,
             person: individual.fullName,
-            site: siteById[individual.siteId]?.name ?? "Unknown site",
+            site: siteById[individual.siteId]?.name ?? individualSiteLabels.get(individual.siteId) ?? "Unknown site",
             version: version.versionLabel,
             effective: version.effectiveOn,
             status: reviewStatusLabel(version.status),
@@ -3872,13 +3928,21 @@ export class HostedApi implements ComplyraApi {
           } satisfies Plan,
         ];
       }),
-      activity: this.readableActivity(auditRes.data ?? [], activityScope, session),
+      // The workspace's individuals are already the caller's RLS-scoped set.
+      activity: this.readableActivity(auditRes.data ?? [], activityScope, session,
+        new Map(individuals.map((person) => [person.id, person.fullName]))),
       packets: packets.flatMap((packet) => {
         const individual = individualById[packet.individualId];
         const version = versionById[packet.documentVersionId];
         const document = version ? documentById[version.documentId] : undefined;
-        const site = individual ? siteById[individual.siteId] : undefined;
-        if (!individual || !version || !document || !site) return [];
+        if (!individual || !version || !document) return [];
+        const site: SiteRecord = siteById[individual.siteId] ?? {
+          id: individual.siteId,
+          agencyId: individual.agencyId,
+          programId: "",
+          name: individualSiteLabels.get(individual.siteId) ?? "Unknown site",
+          address: "",
+        };
         const packetRows = rows
           .filter((row) => row.packetId === packet.id)
           .sort((a, b) => {
@@ -4240,13 +4304,16 @@ export class HostedApi implements ComplyraApi {
       .eq("id", individualId)
       .single();
     throwIf(error, "Individual not found.");
+    // D68: assignments are on/off — one row per staffer + person (unique
+    // index), no dates (the database guard sets the internal start).
+    // Assigning someone who already has this person is a no-op.
     const { error: assignError } = await this.client.from("staff_assignments").insert({
       agency_id: session.agencyId,
       user_id: userId,
       individual_id: individualId,
       site_id: individual!.site_id,
-      starts_on: centralTodayIso(),
     });
+    if (assignError?.code === "23505") return;
     throwIf(assignError, "Could not assign that staff member.");
     const { data: packets } = await this.client
       .from("acknowledgment_packets")
@@ -4448,6 +4515,46 @@ export class HostedApi implements ComplyraApi {
       { onConflict: "individual_id" },
     );
     throwIf(profileError, "Could not save the contacts.");
+  }
+
+  /** D63 — Not applicable (with a reason) for one readiness item, or clear it. Only that field is written. */
+  async setReadinessExclusion(individualId: string, itemKey: string, reason: string | null) {
+    const session = await this.requireSession();
+    if (!canEditCover(session.roleKey)) {
+      throw new Error("Only a PM or administrator can mark a required item not applicable.");
+    }
+    // Shape check only: the trigger private.guard_readiness_exclusions
+    // (20261217230000) is the authority — it refuses a non-PM/admin seat, a
+    // missing reason and an unknown key, stamps who and when, and writes the
+    // Activity log entry.
+    assertReadinessItemKey(itemKey, null);
+    if (reason !== null) validateReadinessExclusion({ itemKey, reason });
+    const { data: person, error: personError } = await this.client
+      .from("individuals")
+      .select("*")
+      .eq("id", individualId)
+      .single();
+    throwIf(personError, "Individual not found.");
+    const record = mapIndividual(person!);
+    const { data: profileRow } = await this.client
+      .from("individual_profiles")
+      .select("profile")
+      .eq("individual_id", record.id)
+      .maybeSingle();
+    const current = normalizeProfile(record, profileRow?.profile ?? null);
+    current.readinessExclusions =
+      reason === null
+        ? withoutReadinessExclusion(current.readinessExclusions ?? [], itemKey)
+        : withReadinessExclusion(current.readinessExclusions ?? [], { itemKey, reason }, { userId: session.userId, name: session.fullName });
+    const { error: profileError } = await this.client.from("individual_profiles").upsert(
+      {
+        agency_id: session.agencyId,
+        individual_id: record.id,
+        profile: current,
+      },
+      { onConflict: "individual_id" },
+    );
+    throwIf(profileError, "Could not save the not-applicable reason.");
   }
 
   /** Issue #81 — narrowly scoped diagnosis update; only the diagnosis field is written. */
@@ -7152,11 +7259,9 @@ export class HostedApi implements ComplyraApi {
   async listHousePhoneClock(): Promise<HousePhoneClock[]> {
     const session = await this.requireSession();
     if (!seesHousePhoneClock(session)) return [];
-    const { data, error } = await this.client
-      .from("sites")
-      .select("id, name, phone_clock_enabled")
-      .eq("agency_id", session.agencyId)
-      .order("name");
+    const { data, error } = await this.client.rpc("list_site_phone_clock", {
+      p_agency_id: session.agencyId,
+    });
     throwIf(error, "Could not load the homes.");
     return ((data ?? []) as Record<string, unknown>[]).map((row) => ({
       siteId: row.id as string,
@@ -7169,13 +7274,10 @@ export class HostedApi implements ComplyraApi {
   async setHousePhoneClock(siteId: string, enabled: boolean) {
     const session = await this.requireSession();
     if (!canChangeHousePhoneClock(session, siteId)) {
-      throw new Error(
-        session.roleKey === "house_manager"
-          ? "House managers can change their own home only."
-          : "Only an administrator or a manager can change phone clock-in.",
-      );
+      throw new Error(PHONE_CLOCK_REFUSED_MESSAGE);
     }
-    // The database checks the role again and writes the audit row.
+    // The database checks timeclock.manage_remote_punch again (role default
+    // or per-person grant) and writes the audit row.
     const { error } = await this.client.rpc("set_site_phone_clock", {
       p_site_id: siteId,
       p_enabled: enabled,
@@ -7575,7 +7677,7 @@ export class HostedApi implements ComplyraApi {
     const session = await this.requireSession();
     // D62: the live Individual is created by an intake.activate holder only.
     // UI-side mirror; the restrictive individuals INSERT policy and the
-    // draft-activation trigger (20261217150000) are the enforcement.
+    // draft-activation trigger (20261218180000) are the enforcement.
     if (!hasPermission(session, "intake.activate")) {
       throw new Error("You do not have permission to activate an Individual.");
     }
@@ -18128,9 +18230,10 @@ export class HostedApi implements ComplyraApi {
     throwIf(error, "Could not change access.");
   }
 
-  /* T454 — staff assignment management (20261217100000). The RPCs re-check
+  /* T454 / D68 — staff assignment management, on/off
+     (20261218140000_d68_assignment_on_off). The RPCs re-check
      private.can_manage_staff_assignments(); the client guard only avoids a
-     pointless round trip. */
+     pointless round trip. No dates are sent or read. */
 
   async listStaffAssignments(userId: string): Promise<StaffAssignmentView[]> {
     const session = await this.requireSession();
@@ -18152,25 +18255,23 @@ export class HostedApi implements ComplyraApi {
   async addStaffAssignment(input: AddStaffAssignmentInput): Promise<StaffAssignmentView> {
     const session = await this.requireSession();
     this.requirePermission(session, "members.manage_assignments");
-    checkAddStaffAssignment(input, centralTodayIso());
+    checkAddStaffAssignment(input);
     const { data, error } = await this.client.rpc("add_staff_assignment", {
       p_user_id: input.userId,
       p_site_id: input.siteId || null,
       p_individual_id: input.individualId || null,
-      p_starts_on: input.startsOn || null,
     });
     throwIf(error, "Could not add that assignment.");
     return mapStaffAssignmentView((data ?? {}) as Record<string, unknown>);
   }
 
-  async endStaffAssignment(assignmentId: string, endsOn?: string | null): Promise<StaffAssignmentView> {
+  async removeStaffAssignment(assignmentId: string): Promise<StaffAssignmentView> {
     const session = await this.requireSession();
     this.requirePermission(session, "members.manage_assignments");
-    const { data, error } = await this.client.rpc("end_staff_assignment", {
+    const { data, error } = await this.client.rpc("remove_staff_assignment", {
       p_assignment_id: assignmentId,
-      p_ends_on: endsOn || null,
     });
-    throwIf(error, "Could not end that assignment.");
+    throwIf(error, "Could not remove that assignment.");
     return mapStaffAssignmentView((data ?? {}) as Record<string, unknown>);
   }
 
@@ -18617,7 +18718,7 @@ function mapIspReadiness(row: Record<string, unknown>): IspReadiness {
 }
 
 /** ISP workflow P1: active pipeline grants → a permission overlay. */
-/** T454: one list_staff_assignments / add / end row in the app shape. */
+/** T454 / D68: one list_staff_assignments / add / remove row in the app shape (no dates). */
 export function mapStaffAssignmentView(row: Record<string, unknown>): StaffAssignmentView {
   const text = (value: unknown) => (value === null || value === undefined || value === "" ? null : String(value));
   return {
@@ -18629,8 +18730,6 @@ export function mapStaffAssignmentView(row: Record<string, unknown>): StaffAssig
     siteName: text(row.site_name),
     individualId: text(row.individual_id),
     individualName: text(row.individual_name),
-    startsOn: String(row.starts_on ?? "").slice(0, 10),
-    endsOn: row.ends_on ? String(row.ends_on).slice(0, 10) : null,
     createdAt: String(row.created_at ?? ""),
   };
 }

@@ -1,64 +1,43 @@
 /**
- * T454 — "Extra houses and people" on the staff record (Manage access).
+ * T454 / D68 — "Extra houses and people" on the staff record (Manage access).
  *
  * The home house (Role and home, above) stays exactly as it is: a single
- * pick that REPLACES. This list is ADDITIVE, the way Therap keeps a staff
- * member's program assignments: each row is one extra house or one person,
- * with a start date and an end date (or no end date). Adding never touches
- * the home house or another row; removing is end-dating, so the history
- * stays. Every add and end is logged to the Activity log by the backend
- * (staff_assignment.added / staff_assignment.ended) and shown below from the
- * Activity reader itself (api.listActivity — no second store).
+ * pick that REPLACES. This list is ADDITIVE: each row is one extra house or
+ * one person the staff member has on top of their home.
  *
- * Enforcement is the database (add_staff_assignment / end_staff_assignment /
- * list_staff_assignments, members.manage_assignments); this is the surface.
+ * D68 (Josh, 2026-12-18): "I don't want start dates or last dates anywhere."
+ * An assignment is ON or OFF — there is no start date, no last day and no
+ * "ended" list. Add turns one on now; Remove turns it off now (it grants
+ * nothing from that moment). Who added or removed it, and when, is the
+ * Activity log (staff_assignment.added / staff_assignment.removed, naming
+ * the actor), shown below from the Activity reader itself (api.listActivity
+ * — no second store). D68 retest: the history shows no start / last-day
+ * wording (older entries included) and names the Individual on person
+ * entries for a viewer who may read that Individual
+ * (staffAssignmentActivityDetail).
+ *
+ * Enforcement is the database (add_staff_assignment / remove_staff_assignment
+ * / list_staff_assignments, members.manage_assignments); this is the surface.
  *
  * T478: the House and Person pickers read their choices from the data layer
  * (api.listStaffAssignmentOptions → list_staff_assignment_options, the same
  * permission gate as the writes) — the agency's houses and people this
- * staffer may be assigned to. They never read the viewer's own workspace,
- * which RLS scopes to the viewer's houses and left a granted single-house
- * manager with an empty House list.
+ * staffer may be assigned to, never the viewer's own RLS-scoped workspace.
  */
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { CheckCircle2, Clock, Home, MinusCircle, Plus } from "lucide-react";
+import { Home, Plus } from "lucide-react";
 import { useData } from "../../data/DataProvider";
-import { todayStamp } from "../../data/status";
 import type { Activity } from "../../domain";
 import {
   STAFF_ASSIGNMENT_ACTIONS,
-  canEndStaffAssignment,
-  shiftDate,
+  staffAssignmentActivityDetail,
   staffAssignmentPlace,
-  staffAssignmentStatus,
   type StaffAssignmentOptions,
-  type StaffAssignmentStatus,
   type StaffAssignmentView,
 } from "../../data/staffAssignments";
 
-const STATUS_TEXT: Record<StaffAssignmentStatus, string> = {
-  current: "Current",
-  upcoming: "Starts later",
-  ended: "Ended",
-};
-
-function StatusMark({ status }: { status: StaffAssignmentStatus }) {
-  const Icon = status === "current" ? CheckCircle2 : status === "upcoming" ? Clock : MinusCircle;
-  return (
-    <span className={`staff-assignment-status is-${status}`}>
-      <Icon size={16} aria-hidden /> {STATUS_TEXT[status]}
-    </span>
-  );
-}
-
-function longDate(day: string) {
-  return new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", {
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-}
+/** Every history entry is a staff_assignment.* entry (the query asks for those only). */
+const HISTORY_ACTION = "staff_assignment.history";
 
 export default function StaffAssignmentsControl({
   userId,
@@ -72,7 +51,6 @@ export default function StaffAssignmentsControl({
   onChanged: (message: string) => void;
 }) {
   const { api, session, refresh } = useData();
-  const today = todayStamp();
   const [rows, setRows] = useState<StaffAssignmentView[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [options, setOptions] = useState<StaffAssignmentOptions | null>(null);
@@ -82,9 +60,7 @@ export default function StaffAssignmentsControl({
   const [kind, setKind] = useState<"house" | "person">("house");
   const [siteId, setSiteId] = useState("");
   const [individualId, setIndividualId] = useState("");
-  const [startsOn, setStartsOn] = useState(today);
-  const [endingId, setEndingId] = useState<string | null>(null);
-  const [endsOn, setEndsOn] = useState(today);
+  const [removingId, setRemovingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -129,8 +105,7 @@ export default function StaffAssignmentsControl({
 
   const houses = options?.houses ?? [];
   const people = options?.people ?? [];
-  const open = (rows ?? []).filter((row) => staffAssignmentStatus(row, today) !== "ended");
-  const past = (rows ?? []).filter((row) => staffAssignmentStatus(row, today) === "ended");
+  const current = rows ?? [];
 
   async function afterChange(message: string) {
     await load();
@@ -148,11 +123,9 @@ export default function StaffAssignmentsControl({
         userId,
         siteId: kind === "house" ? siteId || null : null,
         individualId: kind === "person" ? individualId || null : null,
-        startsOn,
       });
       setSiteId("");
       setIndividualId("");
-      setStartsOn(today);
       await afterChange(`${staffAssignmentPlace(row)} added for ${name}.`);
     } catch (err) {
       setError((err as Error).message || "Could not add that assignment.");
@@ -161,72 +134,52 @@ export default function StaffAssignmentsControl({
     }
   }
 
-  async function end(row: StaffAssignmentView) {
+  async function remove(row: StaffAssignmentView) {
     setBusy(true);
     setError("");
     try {
-      const ended = await api.endStaffAssignment(row.id, endsOn);
-      setEndingId(null);
-      await afterChange(
-        `${staffAssignmentPlace(ended)} ends for ${name}. Last day: ${longDate(ended.endsOn ?? endsOn)}.`,
-      );
+      const removed = await api.removeStaffAssignment(row.id);
+      setRemovingId(null);
+      await afterChange(`${staffAssignmentPlace(removed)} removed from ${name}'s assignments.`);
     } catch (err) {
-      setError((err as Error).message || "Could not end that assignment.");
+      setError((err as Error).message || "Could not remove that assignment.");
     } finally {
       setBusy(false);
     }
   }
 
   function renderRow(row: StaffAssignmentView) {
-    const status = staffAssignmentStatus(row, today);
-    const ending = endingId === row.id;
-    const minLast = [shiftDate(today, -1), shiftDate(row.startsOn, -1)].sort().pop()!;
+    const confirming = removingId === row.id;
     return (
       <li key={row.id} className="staff-assignment-row">
         <div className="staff-assignment-main">
-          <StatusMark status={status} />
           <strong>{staffAssignmentPlace(row)}</strong>
-          <span className="cell-sub">
-            {row.kind === "house" ? "Whole house" : "One person"} · From {longDate(row.startsOn)} ·{" "}
-            {row.endsOn ? `Last day ${longDate(row.endsOn)}` : "No end date"}
-          </span>
+          <span className="cell-sub">{row.kind === "house" ? "Whole house" : "One person"}</span>
         </div>
-        {canEndStaffAssignment(row, today) && !ending && (
+        {!confirming && (
           <button
             type="button"
             className="button"
             disabled={busy}
-            aria-label={`End assignment: ${staffAssignmentPlace(row)}`}
+            aria-label={`Remove assignment: ${staffAssignmentPlace(row)}`}
             onClick={() => {
-              setEndingId(row.id);
-              setEndsOn(today);
+              setRemovingId(row.id);
               setError("");
             }}
           >
-            End assignment
+            Remove
           </button>
         )}
-        {ending && (
+        {confirming && (
           <div className="staff-assignment-end">
-            <label>
-              <span>Last day</span>
-              <input
-                type="date"
-                value={endsOn}
-                min={minLast}
-                onChange={(e) => setEndsOn(e.target.value)}
-                required
-              />
-            </label>
             <p className="cell-sub">
-              {name} keeps this through the end of the last day. To stop it right away, pick yesterday. The
-              assignment stays on record as ended.
+              {name} loses this right away. The change is recorded in the Activity log.
             </p>
             <div className="staff-assignment-actions">
-              <button type="button" className="button primary" disabled={busy} onClick={() => void end(row)}>
-                {busy ? "Saving…" : "End assignment"}
+              <button type="button" className="button primary" disabled={busy} onClick={() => void remove(row)}>
+                {busy ? "Saving…" : "Remove assignment"}
               </button>
-              <button type="button" className="button" disabled={busy} onClick={() => setEndingId(null)}>
+              <button type="button" className="button" disabled={busy} onClick={() => setRemovingId(null)}>
                 Keep it
               </button>
             </div>
@@ -252,20 +205,12 @@ export default function StaffAssignmentsControl({
       ) : (
         rows !== null && (
           <>
-            {open.length === 0 ? (
+            {current.length === 0 ? (
               <p className="cell-sub">No extra houses or people yet.</p>
             ) : (
-              <ul className="staff-assignment-list" aria-label={`Current assignments for ${name}`}>
-                {open.map(renderRow)}
+              <ul className="staff-assignment-list" aria-label={`Assignments for ${name}`}>
+                {current.map(renderRow)}
               </ul>
-            )}
-            {past.length > 0 && (
-              <>
-                <h4 className="staff-assignment-subhead">Ended assignments</h4>
-                <ul className="staff-assignment-list" aria-label={`Ended assignments for ${name}`}>
-                  {past.map(renderRow)}
-                </ul>
-              </>
             )}
           </>
         )
@@ -330,10 +275,6 @@ export default function StaffAssignmentsControl({
             )}
           </label>
         )}
-        <label>
-          <span>Start date</span>
-          <input type="date" value={startsOn} max={today} onChange={(e) => setStartsOn(e.target.value)} required />
-        </label>
         <button className="button primary" type="submit" disabled={busy}>
           <Plus size={16} aria-hidden /> {busy ? "Saving…" : "Add assignment"}
         </button>
@@ -356,7 +297,12 @@ export default function StaffAssignmentsControl({
           <ul aria-labelledby={`assignment-history-${userId}`}>
             {history.map((entry) => (
               <li key={entry.id}>
-                <span>{entry.detail}</span>{" "}
+                {/* D68 retest: never a start / last-day phrase, even on
+                    entries written before D68. The data layer already
+                    cleans these (and names the Individual for a reader who
+                    may see them); this keeps the dialog date-free whatever
+                    the source. Actor and timestamp are shown as recorded. */}
+                <span>{staffAssignmentActivityDetail(HISTORY_ACTION, entry.detail, null, () => null)}</span>{" "}
                 <time className="cell-sub" dateTime={entry.time}>
                   {new Date(entry.time).toLocaleString("en-US", {
                     month: "short",

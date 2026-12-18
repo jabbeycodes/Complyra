@@ -18,7 +18,9 @@ insert into scope_exempt values
   ('hr_kiosk_tokens', 'Stores token hashes only; staff need the site list to use a kiosk.'),
   ('lateness_events', 'Staff points; readable only by the staff member and their performance chain. Not a care record.'),
   ('hr_shifts',       'Staff schedule, visible agency-wide by design for swaps and open shifts. Not a care record.'),
-  ('rule_values',     'Agency rule settings, not care records.');
+  ('rule_values',     'Agency rule settings, not care records.'),
+  ('intake_drafts', 'D62: pre-admission Intake drafts, not care records. No client access at all (every privilege revoked, no permissive policy); read and written only through the security-definer intake RPCs, which apply private.can_read_site to a draft''s site.'),
+  ('staff_assignment_history', 'D68: removed staff assignments. No client access at all (every privilege revoked, no permissive policy); written only by the staff_assignments archive trigger. People see assignment history through the Activity log.');
 
 -- Functions that bound rows to a site, an Individual, or the caller.
 create temp view scope_gaps as

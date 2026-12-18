@@ -4,32 +4,54 @@ import { todayStamp } from "./status";
 import type { IndividualRecord, SessionUser, StaffAssignment } from "./types";
 
 /**
- * Does an ACTIVE staff assignment place this user at `siteId` — a site
- * assignment there, or an assignment to an Individual who lives there?
+ * Does an ACTIVE HOUSE assignment place this user at `siteId`?
  * Active = startsOn <= today and (endsOn null or >= today), mirroring
  * the staff_assignments branch of private.can_read_site.
+ *
+ * D68 retest (access scope): only a HOUSE-level row (no individualId)
+ * places someone at a house. A person-level row covers that one
+ * Individual (assignmentCoversIndividual) and never the rest of the
+ * house — not its roster, its site filter, its group or its delegations.
+ * `individuals` is kept for call-site compatibility; it is no longer read.
  */
 export function assignmentCoversSite(
   who: Pick<SessionUser, "userId" | "agencyId">,
   siteId: string,
   assignments: StaffAssignment[],
-  individuals: Pick<IndividualRecord, "id" | "siteId">[] = [],
+  _individuals: Pick<IndividualRecord, "id" | "siteId">[] = [],
   today = todayStamp(),
 ): boolean {
-  const siteOfAssigned = (id: string | null) =>
-    id ? individuals.find((row) => row.id === id)?.siteId ?? null : null;
   return assignments.some((a) => a.agencyId === who.agencyId &&
     a.userId === who.userId &&
+    !a.individualId &&
     a.startsOn <= today &&
     (!a.endsOn || a.endsOn >= today) &&
-    (a.siteId ?? siteOfAssigned(a.individualId)) === siteId);
+    a.siteId === siteId);
+}
+
+/**
+ * D68 retest: does an ACTIVE PERSON-level assignment name this one
+ * Individual? Mirrors the person branch of private.can_read_individual.
+ */
+export function assignmentCoversIndividual(
+  who: Pick<SessionUser, "userId" | "agencyId">,
+  individualId: string,
+  assignments: StaffAssignment[],
+  today = todayStamp(),
+): boolean {
+  return assignments.some((a) => a.agencyId === who.agencyId &&
+    a.userId === who.userId &&
+    a.individualId === individualId &&
+    a.startsOn <= today &&
+    (!a.endsOn || a.endsOn >= today));
 }
 
 /**
  * Site scope for MANAGE actions (delegation creation is the first
  * caller): the viewer's membership home site, an agency-wide role, or —
- * for dsp/nurse/house_manager — a site an active staff assignment
- * places them at. Mirrors private.can_read_site. Deliberately NOT
+ * for dsp/nurse/house_manager — a house an active HOUSE-level staff
+ * assignment places them at (D68 retest: never a person-level row).
+ * Mirrors private.can_read_site. Deliberately NOT
  * canReadIndividual: manage actions gate on their own permission keys,
  * not individuals.view, and a NULL membership site never implies
  * coverage on its own.
@@ -48,8 +70,9 @@ export function canActAtSite(
 
 /**
  * The DSP scope rule over one Individual (the DSP branch of
- * canReadIndividual): the DSP's membership home site, or a started
- * assignment to the Individual or to their site. DSP access
+ * canReadIndividual): the DSP's membership home site, a started
+ * person-level assignment to this Individual, or a started house-level
+ * assignment to their house. DSP access
  * deliberately ignores assignment endsOn (see canReadIndividual).
  * Used to validate delegation recipients: a recipient must be a DSP
  * this rule covers for the delegation's Individual.
@@ -66,13 +89,13 @@ export function dspScopeCoversIndividual(
   // even before any staff_assignments row exists (mirrors the membership
   // branch of private.dsp_works_at_site).
   if (member.siteId && member.siteId === person.siteId) return true;
-  const siteOfIndividual = (id: string | null) =>
-    id ? individuals.find((row) => row.id === id)?.siteId ?? null : null;
+  // D68 retest: a person-level row covers only its own Individual; only a
+  // house-level row covers the house's other Individuals.
   return assignments.some((a) => a.agencyId === member.agencyId &&
     a.userId === member.userId &&
     a.startsOn <= today &&
     (a.individualId === person.id ||
-      (a.siteId ?? siteOfIndividual(a.individualId)) === person.siteId));
+      (!a.individualId && a.siteId === person.siteId)));
 }
 
 /**
@@ -96,14 +119,14 @@ export function dspRecipientCoversIndividual(
   // Membership home: a DSP whose membership names this site works there
   // now, even before any staff_assignments row exists.
   if (member.siteId && member.siteId === person.siteId) return true;
-  const siteOfIndividual = (id: string | null) =>
-    id ? individuals.find((row) => row.id === id)?.siteId ?? null : null;
+  // D68 retest: a person-level row makes them eligible for that one
+  // Individual only, never for the house's other Individuals.
   return assignments.some((a) => a.agencyId === member.agencyId &&
     a.userId === member.userId &&
     a.startsOn <= today &&
     (!a.endsOn || a.endsOn >= today) &&
     (a.individualId === person.id ||
-      (a.siteId ?? siteOfIndividual(a.individualId)) === person.siteId));
+      (!a.individualId && a.siteId === person.siteId)));
 }
 
 /**
@@ -169,9 +192,10 @@ export function correctiveActionInScope(
 
 /**
  * Care records require both a permission and a current assignment/scope.
- * DSPs see every Individual at any program site where they have been
- * assigned (a site assignment, or one Individual there) or whose site is
- * the home site named on their membership, because staff cover
+ * DSPs see every Individual at a house they work at (their membership
+ * home, or a house-level assignment) — plus, D68 retest, exactly the one
+ * Individual a person-level assignment names (never that person's
+ * housemates), because staff cover
  * each other's Individuals during a shift, e.g. when the second staff member
  * leaves early. Access does not end when the DSP is reassigned, so they can
  * always go back and correct their own notes and MAR entries; it ends only
@@ -200,7 +224,10 @@ export function canReadIndividual(
     // relies on it). Mirrors the staff_assignments branch of
     // private.can_read_site.
     if (session.roleKey !== "nurse" && session.roleKey !== "house_manager") return false;
-    return assignmentCoversSite(session, person.siteId, assignments, individuals, today);
+    // D68 retest: a house row covers the house; a person row covers only
+    // that Individual (mirrors private.can_read_individual's person branch).
+    return assignmentCoversSite(session, person.siteId, assignments, individuals, today) ||
+      assignmentCoversIndividual(session, person.id, assignments, today);
   }
   return dspScopeCoversIndividual(session, person, assignments, individuals, today);
 }

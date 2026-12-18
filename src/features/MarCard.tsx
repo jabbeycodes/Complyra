@@ -13,7 +13,6 @@ import { useData } from "../data/DataProvider";
 import { canLogDoseException } from "../data/chart";
 import { MED_ADMIN_CLEARANCE_MESSAGE } from "../data/medClearance";
 import { useMedAdminLockState } from "./medAdminLock";
-import MedConsentWarningGate from "./consents/MedConsentWarning";
 import MarMonthGrid from "./MarMonthGrid";
 import { MarViewSwitch, type MarView } from "./MarViewSwitch";
 import "./marMonth.css";
@@ -317,10 +316,9 @@ export default function MarCard({
         <p className="muted mar-lock-note">{medLock.message ?? `${MED_ADMIN_CLEARANCE_MESSAGE}.`}</p>
       )}
 
-      {/* Founder decision 2026-11-11: an expired/missing/revoked
-          medication consent warns loudly here and never blocks a
-          mark. Renders nothing while the register loads. */}
-      <MedConsentWarningGate individualId={individualId} />
+      {/* D65 (founder, 2026-12-17): no medication-consent banner on the
+          MAR, and consent state never blocks a mark. Consent gaps stay
+          on the chart and compliance surfaces. Absence is the design. */}
 
       {/* Day navigation, mirroring the phone MAR: page by day, with a
           one-tap return to today whenever another day is on screen. */}

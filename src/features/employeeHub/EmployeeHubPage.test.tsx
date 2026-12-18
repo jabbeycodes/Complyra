@@ -762,9 +762,20 @@ describe("EmployeeHubShell", () => {
   it("gates the Kiosk tab on its permAny permissions, not on having no perm", () => {
     // Regression (role audit 2026-10-30, M2): the manager-tab filter's
     // leading "!t.perm ||" clause offered the permAny-only Kiosk tab to
-    // every role. PM holds hub.manage_staffing, so the tab shows; the DSP
-    // holds neither kiosk permission, so it must not.
-    assert.ok(render(pmSession).includes("Kiosk"), "kiosk tab for PM (hub.manage_staffing)");
+    // every role. D64 ripple (2026-12-18): the tab opens on
+    // timeclock.manage_kiosk_credentials or hub.manage_pay_settings (HR +
+    // administrator by default) — a default PM holds neither any more, a PM
+    // granted the kiosk credentials does, and the DSP never does.
+    assert.ok(!render(pmSession).includes(">Kiosk<"), "kiosk tab hidden for a default PM");
+    const grantedPm = makeSession({
+      userId: "user-pat",
+      fullName: "Pat Morgan",
+      role: "manager",
+      roleKey: "program_manager",
+      jobTitle: "Program Manager",
+      permissions: { ...PM_PERMISSIONS, "timeclock.manage_kiosk_credentials": true },
+    });
+    assert.ok(render(grantedPm).includes("Kiosk"), "kiosk tab for a PM granted the kiosk credentials");
     assert.ok(!render(dspSession).includes("Kiosk"), "kiosk tab hidden for DSP");
   });
 

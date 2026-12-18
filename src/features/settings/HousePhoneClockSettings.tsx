@@ -5,9 +5,10 @@ import "./settings.css";
 
 /**
  * Settings → Homes: per-house "Clock in and out from the phone" switch.
- * On by default. Admins and PMs change any home; a house manager only
- * their own (the API and the database check again). The kiosk is never
- * affected, and each change is audited.
+ * On by default. Offered only to holders of timeclock.manage_remote_punch
+ * (D64 ripple: HR + administrator by default, grantable per person); the
+ * API and the database check again. The kiosk is never affected, and each
+ * change is audited.
  */
 export default function HousePhoneClockSettings({
   onSaved,

@@ -241,6 +241,13 @@ export interface BinderDocumentUploadInput {
  *   in/out/break_in/break_out/transfer. There is no photo_data_url column:
  *   photo capture was cut from the kiosk path entirely.
  *
+ * D59 (migration 20261217233000_d59_no_break_punches): there are no breaks.
+ * break_in / break_out stay in the kind CHECK so historical rows remain
+ * valid and readable, but trigger hr_punches_0_no_new_break refuses a NEW
+ * break punch (or turning a punch into one) from every writer, and
+ * submit_kiosk_punch accepts in / out / transfer only. A historical break
+ * may still have its time corrected with its kind unchanged.
+ *
  * T262 (migration 20261213200000_kiosk_derived_credential): the kiosk
  * credential is DERIVED — employee number (T261) + the last 4 of the SSN
  * (T263's completed cover sheet, or HR's entry on the staff record). RPC
@@ -294,8 +301,20 @@ export interface BinderDocumentUploadInput {
  * server-side as 'kiosk_pin' — the input carries NO method and NO photo
  * (photo capture was cut from the kiosk path entirely).
  */
-/** Punch kinds a manager may add or set by hand. */
+/**
+ * Punch kinds the manager add/edit RPCs accept. D59: only "in" / "out" may be
+ * ADDED or set; "break_in" / "break_out" are accepted only when editing the
+ * time of a historical break punch whose kind stays the same.
+ */
 export type ManagerPunchKind = "in" | "out" | "break_in" | "break_out";
+
+/** D59: mirrors hr_punches_0_no_new_break / submit_kiosk_punch, word for word. */
+export const NO_BREAK_PUNCH_MESSAGE = "There are no break punches. Clock in, clock out, or transfer instead.";
+
+/** A break kind — historical only (D59): readable, never newly written. */
+export function isBreakPunchKind(kind: string | null | undefined): kind is "break_in" | "break_out" {
+  return kind === "break_in" || kind === "break_out";
+}
 
 export interface ManagerPunchInput {
   staffId: string;
@@ -308,14 +327,25 @@ export interface ManagerPunchInput {
 
 const MANAGER_PUNCH_KINDS: ReadonlySet<string> = new Set(["in", "out", "break_in", "break_out"]);
 
-/** Same checks as private.assert_manager_punch_input, before the round trip. */
-export function validateManagerPunch(input: {
-  kind: string;
-  punchedAt: string;
-  reason: string;
-}): void {
+/**
+ * Same checks as private.assert_manager_punch_input plus the D59 rule
+ * (hr_punches_0_no_new_break), before the round trip. existingKind is the
+ * punch's current kind when editing: a break kind passes only when it is
+ * unchanged (correcting a historical break's time).
+ */
+export function validateManagerPunch(
+  input: {
+    kind: string;
+    punchedAt: string;
+    reason: string;
+  },
+  existingKind?: string | null,
+): void {
   if (!MANAGER_PUNCH_KINDS.has(input.kind)) {
-    throw new Error("Pick clock in, clock out, break start, or break end.");
+    throw new Error("Pick clock in or clock out.");
+  }
+  if (isBreakPunchKind(input.kind) && input.kind !== existingKind) {
+    throw new Error(NO_BREAK_PUNCH_MESSAGE);
   }
   const at = Date.parse(input.punchedAt);
   if (!input.punchedAt || Number.isNaN(at)) throw new Error("Pick the punch time.");
@@ -476,7 +506,12 @@ export interface HrStore {
   createPayPeriod(startsOn: string, endsOn: string): Promise<HrPayPeriod>;
   lockPayPeriod(id: string): Promise<HrPayPeriod>;
   markPayPeriodExported(id: string): Promise<HrPayPeriod>;
-  reopenPayPeriod(id: string): Promise<HrPayPeriod>;
+  /**
+   * D64 / T443: reopen a locked or exported period. The reason is required
+   * (the database refuses a reopen without one) and is written to the
+   * Activity log with the actor. Needs payroll.reopen_period.
+   */
+  reopenPayPeriod(id: string, reason: string): Promise<HrPayPeriod>;
   getTimecardApproval(periodId: string, staffId: string): Promise<HrTimecardApproval | null>;
   /** Every visible timecard approval row in one pay period (Payroll tab). */
   listTimecardApprovals(periodId: string): Promise<HrTimecardApproval[]>;
@@ -928,6 +963,9 @@ function mapPeriod(r: Record<string, unknown>): HrPayPeriod {
     status: r.status as HrPayPeriod["status"],
     lockedBy: r.locked_by == null ? null : String(r.locked_by),
     lockedAt: r.locked_at == null ? null : String(r.locked_at),
+    reopenReason: r.reopen_reason == null ? null : String(r.reopen_reason),
+    reopenedBy: r.reopened_by == null ? null : String(r.reopened_by),
+    reopenedAt: r.reopened_at == null ? null : String(r.reopened_at),
   };
 }
 
@@ -1624,15 +1662,16 @@ export function guardKioskPunchState(
   state: Pick<KioskPunchState, "clockedIn" | "sinceIso" | "onBreak">,
   kind: HrPunch["kind"],
 ): void {
+  // D59: there are no breaks; submit_kiosk_punch refuses them too.
+  if (isBreakPunchKind(kind)) throw new Error(NO_BREAK_PUNCH_MESSAGE);
   if (kind === "in") {
     if (state.clockedIn) {
       const since = state.sinceIso ? ` since ${kioskStartLabel(state.sinceIso)}` : "";
       throw new Error(`Already clocked in${since} — clock out first.`);
     }
-  } else if (kind === "out" || kind === "transfer" || kind === "break_in") {
-    if (!state.clockedIn) throw new Error("No open clock-in to close.");
-  } else if (!state.onBreak) {
-    throw new Error("No open break to end.");
+  } else if (!state.clockedIn) {
+    // "out" / "transfer": a clock-out also closes a historical open break.
+    throw new Error("No open clock-in to close.");
   }
 }
 
@@ -1803,7 +1842,9 @@ export class SupabaseHrStore implements HrStore {
       .from("staff_assignments")
       .select("site_id")
       .eq("agency_id", this.agencyId)
-      .eq("user_id", this.userId);
+      .eq("user_id", this.userId)
+      // D68 retest: only house-level rows place someone at a house.
+      .is("individual_id", null);
     const directory: StaffSiteRef[] = rows.map((r) => ({
       id: String(r.user_id),
       siteId: r.site_id == null ? null : String(r.site_id),
@@ -2035,7 +2076,19 @@ export class SupabaseHrStore implements HrStore {
     punchId: string,
     change: { kind: ManagerPunchKind; punchedAt: string; reason: string },
   ): Promise<HrPunch> {
-    validateManagerPunch(change);
+    // D59: a break kind is only a time fix on a historical break; read the
+    // punch's current kind so the plain refusal comes before the round trip
+    // (the database refuses it either way).
+    let existingKind: string | null = null;
+    if (isBreakPunchKind(change.kind)) {
+      const { data: current } = await this.client
+        .from("hr_punches")
+        .select("kind")
+        .eq("id", punchId)
+        .maybeSingle();
+      existingKind = (current as { kind?: string } | null)?.kind ?? null;
+    }
+    validateManagerPunch(change, existingKind);
     const { data, error } = await this.client.rpc("edit_punch", {
       p_punch_id: punchId,
       p_kind: change.kind,
@@ -2120,14 +2173,20 @@ export class SupabaseHrStore implements HrStore {
     return mapPeriod(data as Record<string, unknown>);
   }
 
-  private async setPeriodStatus(id: string, status: HrPayPeriod["status"]): Promise<HrPayPeriod> {
+  /**
+   * D64: one status write. The database's pay-period guard
+   * (private.guard_hr_pay_period) checks the specific permission for the
+   * transition, stamps who and when, and logs it — so the client sends only
+   * the new status (and, on a reopen, the reason).
+   */
+  private async setPeriodStatus(
+    id: string,
+    status: HrPayPeriod["status"],
+    reopenReason?: string,
+  ): Promise<HrPayPeriod> {
     const { data, error } = await this.client
       .from("hr_pay_periods")
-      .update({
-        status,
-        locked_by: status === "open" ? null : this.userId,
-        locked_at: status === "open" ? null : nowIso(),
-      })
+      .update(status === "open" ? { status, reopen_reason: reopenReason ?? null } : { status })
       .eq("id", id)
       .eq("agency_id", this.agencyId)
       .select()
@@ -2144,8 +2203,10 @@ export class SupabaseHrStore implements HrStore {
     return this.setPeriodStatus(id, "exported");
   }
 
-  async reopenPayPeriod(id: string): Promise<HrPayPeriod> {
-    return this.setPeriodStatus(id, "open");
+  async reopenPayPeriod(id: string, reason: string): Promise<HrPayPeriod> {
+    const why = reason.trim();
+    if (!why) throw new Error("Say why this pay period is being reopened.");
+    return this.setPeriodStatus(id, "open", why);
   }
 
   async getTimecardApproval(
@@ -6133,10 +6194,11 @@ class LocalHrStore implements HrStore {
     punchId: string,
     change: { kind: ManagerPunchKind; punchedAt: string; reason: string },
   ): Promise<HrPunch> {
-    validateManagerPunch(change);
     return this.mutate((b) => {
       const punch = b.punches.find((p) => p.id === punchId && p.agencyId === this.agencyId);
       if (!punch) throw new Error("Punch not found.");
+      // D59: a break kind passes only unchanged (hr_punches_0_no_new_break).
+      validateManagerPunch(change, punch.kind);
       if (punch.staffId === this.userId) throw new Error("Someone else must change your own time.");
       this.assertTimeOpen(b, punch.staffId, punch.punchedAt);
       this.assertTimeOpen(b, punch.staffId, change.punchedAt);
@@ -6236,13 +6298,33 @@ class LocalHrStore implements HrStore {
     });
   }
 
-  private setPeriodStatus(id: string, status: HrPayPeriod["status"]): HrPayPeriod {
+  /** Mirrors private.guard_hr_pay_period's transition rules (D64). */
+  private setPeriodStatus(id: string, status: HrPayPeriod["status"], reopenReason?: string): HrPayPeriod {
     return this.mutate((b) => {
       const p = b.periods.find((x) => x.id === id);
       if (!p) throw new Error("Pay period not found.");
+      if (status === "exported" && p.status === "open") {
+        throw new Error("Lock the pay period before exporting it.");
+      }
+      if (status === "locked" && p.status === "exported") {
+        throw new Error("An exported pay period can only be reopened.");
+      }
+      if (status === "open" && p.status !== "open") {
+        const why = (reopenReason ?? "").trim();
+        if (!why) throw new Error("Say why this pay period is being reopened.");
+        p.reopenReason = why;
+        p.reopenedBy = this.userId;
+        p.reopenedAt = nowIso();
+        p.lockedBy = null;
+        p.lockedAt = null;
+      } else if (status !== "open") {
+        p.lockedBy = this.userId;
+        p.lockedAt = nowIso();
+        p.reopenReason = null;
+        p.reopenedBy = null;
+        p.reopenedAt = null;
+      }
       p.status = status;
-      p.lockedBy = status === "open" ? null : this.userId;
-      p.lockedAt = status === "open" ? null : nowIso();
       return p;
     });
   }
@@ -6255,8 +6337,8 @@ class LocalHrStore implements HrStore {
     return this.setPeriodStatus(id, "exported");
   }
 
-  async reopenPayPeriod(id: string): Promise<HrPayPeriod> {
-    return this.setPeriodStatus(id, "open");
+  async reopenPayPeriod(id: string, reason: string): Promise<HrPayPeriod> {
+    return this.setPeriodStatus(id, "open", reason);
   }
 
   async getTimecardApproval(

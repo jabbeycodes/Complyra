@@ -15,15 +15,37 @@ import type { HrMissedPunchReport, HrPunch } from "../../data/hr";
 import type { HrStore, ManagerPunchKind } from "../../data/hrStore";
 import type { SessionUser } from "../../data/types";
 
+/** D59: there are no breaks — a manager adds or sets clock in / clock out only. */
 const KIND_OPTIONS: Array<{ value: ManagerPunchKind; label: string }> = [
   { value: "in", label: "Clock in" },
   { value: "out", label: "Clock out" },
-  { value: "break_in", label: "Break start" },
-  { value: "break_out", label: "Break end" },
 ];
 
+/** Labels for every stored kind, including historical break punches. */
+const KIND_LABELS: Record<HrPunch["kind"], string> = {
+  in: "Clock in",
+  out: "Clock out",
+  break_in: "Break start",
+  break_out: "Break end",
+  transfer: "Transfer",
+};
+
 export function punchKindLabel(kind: HrPunch["kind"]): string {
-  return KIND_OPTIONS.find((o) => o.value === kind)?.label ?? "Transfer";
+  return KIND_LABELS[kind] ?? "Transfer";
+}
+
+/**
+ * The kind picker for a form. Editing a historical break punch keeps its own
+ * kind as an option (so only its time is corrected); no other path offers a
+ * break kind — the database refuses a new one (hr_punches_0_no_new_break).
+ */
+export function managerKindOptions(
+  editingKind: HrPunch["kind"] | null,
+): Array<{ value: ManagerPunchKind; label: string }> {
+  if (editingKind === "break_in" || editingKind === "break_out") {
+    return [...KIND_OPTIONS, { value: editingKind, label: `${KIND_LABELS[editingKind]} (keep)` }];
+  }
+  return KIND_OPTIONS;
 }
 
 function errMessage(err: unknown, fallback: string): string {
@@ -205,6 +227,8 @@ export function ManagerPunchPanel({
   // editingId: a punch id, "new" for the add form, or null.
   const [editingId, setEditingId] = useState<string | null>(null);
   const [kind, setKind] = useState<ManagerPunchKind>("in");
+  // The stored kind of the punch being edited (null for the add form).
+  const [editingKind, setEditingKind] = useState<HrPunch["kind"] | null>(null);
   const [at, setAt] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -217,6 +241,7 @@ export function ManagerPunchPanel({
 
   const startAdd = () => {
     setEditingId("new");
+    setEditingKind(null);
     setKind("in");
     setAt("");
     setReason("");
@@ -225,6 +250,7 @@ export function ManagerPunchPanel({
 
   const startEdit = (p: HrPunch) => {
     setEditingId(p.id);
+    setEditingKind(p.kind);
     setKind(p.kind === "transfer" ? "in" : p.kind);
     setAt(isoToLocalInput(p.punchedAt));
     setReason("");
@@ -300,7 +326,7 @@ export function ManagerPunchPanel({
               <AppSelect
                 value={kind}
                 onChange={(next) => setKind(next as ManagerPunchKind)}
-                options={KIND_OPTIONS}
+                options={managerKindOptions(editingId === "new" ? null : editingKind)}
               />
             </label>
             <label>

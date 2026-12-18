@@ -24,7 +24,7 @@
 --      grantable, never role-locked):
 --        intake.save_draft — save / resume / discard a draft
 --        intake.activate   — create the live Individual from a completed intake
---      Defaults (seed refresh 20261217150100): administrator, program manager,
+--      Defaults (seed refresh 20261218180100): administrator, program manager,
 --      house manager, nurse — exactly the seats that already ran Intake.
 --      Per-person grant / revoke through set_pipeline_permission_grant()
 --      (roles.manage, logged). private.can_save_intake_draft() and
@@ -142,6 +142,9 @@ create index if not exists intake_drafts_agency_status_idx
 alter table public.intake_drafts enable row level security;
 -- No client policies and no table privileges: the RPCs are the only door.
 revoke all on table public.intake_drafts from anon, authenticated;
+-- Family-viewer accounts never reach a draft (the restrictive guard every RLS
+-- table carries; family_viewer_access.sql checks it).
+select private.apply_viewer_guard('public.intake_drafts');
 
 -- ----------------------------------------------------------------------------
 -- 3. The link from a live Individual to the draft it was activated from.
@@ -447,9 +450,11 @@ with check ((select private.can_activate_intake(agency_id)));
 
 -- ----------------------------------------------------------------------------
 -- 8. The per-person grant path carries the two intake keys. Bodies are the
---    20261217100000_staff_assignment_management.sql definitions with the keys
---    added to each grantable-key list (and their labels); nothing else
---    changes.
+--    20261218020000_d64_ripple_timeclock_permissions.sql definitions (latest
+--    on main: PCSP pipeline + T425 + T454 + D64 payroll + D64 ripple time
+--    clock keys) with the two intake keys added to each grantable-key list
+--    (and their labels); nothing else changes. Any later migration that
+--    re-creates these three functions must carry the intake keys.
 -- ----------------------------------------------------------------------------
 
 create or replace function private.pipeline_permission_label(p_key text)
@@ -463,6 +468,13 @@ as $$
     when 'isp.configure' then 'Edit and publish ISP data'
     when 'hr.reveal_cover_sheet_values' then 'Reveal full cover sheet values (SSN, date of birth, license)'
     when 'members.manage_assignments' then 'Add or end staff house and person assignments'
+    when 'payroll.create_period' then 'Create pay periods'
+    when 'payroll.lock_period' then 'Lock pay periods'
+    when 'payroll.reopen_period' then 'Reopen locked or exported pay periods'
+    when 'payroll.export' then 'Export payroll'
+    when 'hub.manage_pay_settings' then 'Edit pay settings and pay rates'
+    when 'timeclock.manage_kiosk_credentials' then 'Pair house kiosks (kiosk tokens)'
+    when 'timeclock.manage_remote_punch' then 'Turn phone clock-in on or off for homes'
     when 'intake.save_draft' then 'Save, resume and discard Intake drafts'
     when 'intake.activate' then 'Activate a completed intake as a live Individual'
     else p_key
@@ -488,6 +500,9 @@ begin
   if p_permission_key is null
      or p_permission_key <> all (array['documents.upload', 'documents.review', 'isp.configure',
        'hr.reveal_cover_sheet_values', 'members.manage_assignments',
+       'payroll.create_period', 'payroll.lock_period', 'payroll.reopen_period',
+       'payroll.export', 'hub.manage_pay_settings',
+       'timeclock.manage_kiosk_credentials', 'timeclock.manage_remote_punch',
        'intake.save_draft', 'intake.activate']) then
     raise exception 'That permission cannot be granted here.';
   end if;
@@ -582,6 +597,9 @@ begin
     where g.agency_id = v_agency_id
       and g.permission_key = any (array['documents.upload', 'documents.review', 'isp.configure',
         'hr.reveal_cover_sheet_values', 'members.manage_assignments',
+        'payroll.create_period', 'payroll.lock_period', 'payroll.reopen_period',
+        'payroll.export', 'hub.manage_pay_settings',
+        'timeclock.manage_kiosk_credentials', 'timeclock.manage_remote_punch',
        'intake.save_draft', 'intake.activate'])
   ), '[]'::jsonb);
 end;

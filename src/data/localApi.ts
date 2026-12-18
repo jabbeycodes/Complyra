@@ -1,5 +1,6 @@
 import {
   canChangeHousePhoneClock,
+  PHONE_CLOCK_REFUSED_MESSAGE,
   seesHousePhoneClock,
   type HousePhoneClock,
 } from "./housePhoneClock";
@@ -105,9 +106,15 @@ import {
   type SaveConsultationFormInput,
 } from "./consultationForms";
 import {
+  SITE_GROUP_MANAGED_MESSAGE,
   assembleMessageViews,
   assembleThreadView,
   firstUnreadMessageId,
+  isSiteGroup,
+  siteGroupJoinedBody,
+  siteGroupLeftBody,
+  siteGroupMemberReasons,
+  siteGroupReasonLabel,
   messageDedupeKey,
   messagePreview,
   sortThreads,
@@ -263,7 +270,7 @@ import {
 import { assertSiteHasCapacity, countIndividualsAtSite } from "./siteCapacity";
 import {
   checkAddStaffAssignment,
-  checkEndStaffAssignment,
+  staffAssignmentActivityDetail,
   type AddStaffAssignmentInput,
   type StaffAssignmentOptions,
   type StaffAssignmentView,
@@ -414,7 +421,8 @@ import {
   type PlanStackView,
   type ProviderContact,
 } from "./planStack";
-import { onboardingReadiness } from "./onboardingReadiness";
+import { withReadinessExclusion, withoutReadinessExclusion } from "./readinessExclusions";
+import { assertReadinessItemKey, readinessItemLabel } from "./individualReadiness";
 import {
   ACKNOWLEDGING_ROLE_KEYS,
   ISP_SCALES,
@@ -971,6 +979,16 @@ export interface ComplyraApi {
   updateIndividualDiagnosis(
     individualId: string,
     diagnosis: string,
+  ): Promise<void>;
+  /**
+   * D63 — mark one required readiness item Not applicable for an
+   * Individual, with a recorded reason (refused without one), or clear it
+   * (`reason: null`) so the item counts again. PM / administrator only.
+   */
+  setReadinessExclusion(
+    individualId: string,
+    itemKey: string,
+    reason: string | null,
   ): Promise<void>;
   /**
    * Issue #80 — ISP program + shift-note data for one Individual's chart.
@@ -2391,8 +2409,9 @@ export interface ComplyraApi {
     granted: boolean,
   ): Promise<void>;
   /**
-   * T454 — one staff member's house / person assignments, newest first
-   * (members.manage_assignments, role default or per-person grant).
+   * T454 / D68 — one staff member's CURRENT house / person assignments,
+   * newest first (members.manage_assignments, role default or per-person
+   * grant). Assignments are on/off: no dates.
    */
   listStaffAssignments(userId: string): Promise<import("./staffAssignments").StaffAssignmentView[]>;
   /**
@@ -2402,17 +2421,19 @@ export interface ComplyraApi {
    */
   listStaffAssignmentOptions(userId: string): Promise<import("./staffAssignments").StaffAssignmentOptions>;
   /**
-   * T454 — add one house OR person assignment alongside the existing ones.
-   * Never touches the membership home or other rows. Logged.
+   * T454 / D68 — turn one house OR person assignment on, alongside the
+   * existing ones. No start date. Never touches the membership home or other
+   * rows. Logged (names the actor).
    */
   addStaffAssignment(
     input: import("./staffAssignments").AddStaffAssignmentInput,
   ): Promise<import("./staffAssignments").StaffAssignmentView>;
-  /** T454 — end-date one assignment (its last day; default today). Never deletes. Logged. */
-  endStaffAssignment(
-    assignmentId: string,
-    endsOn?: string | null,
-  ): Promise<import("./staffAssignments").StaffAssignmentView>;
+  /**
+   * D68 — turn one assignment off, now. It leaves the current list (kept in
+   * assignment history) and grants nothing from that moment. Logged (names
+   * the actor). Returns the assignment as it was.
+   */
+  removeStaffAssignment(assignmentId: string): Promise<import("./staffAssignments").StaffAssignmentView>;
 }
 
 /**
@@ -2444,13 +2465,20 @@ export interface WorkspaceView {
   session: SessionUser;
   sites: WorkspaceSite[];
   /**
-   * Pass 3 (simulation Phase D): the SESSION user's active assignment
-   * site ids — site assignments directly, plus the site of any Individual
-   * they are assigned to (active = startsOn <= today and (endsOn null or
+   * Pass 3 (simulation Phase D): the SESSION user's active HOUSE-level
+   * assignment site ids (D68 retest: a person-level row never adds its
+   * Individual's house) (active = startsOn <= today and (endsOn null or
    * >= today), mirroring private.can_read_site's assignment branch).
    * Feeds sitesVisibleTo so assignment-only homes appear in site lists.
    */
   assignmentSiteIds: string[];
+  /**
+   * D68 retest: the Individuals the SESSION user reads through an active
+   * PERSON-level assignment (mirrors private.holds_person_assignment).
+   * Their house is not in `sites`, so site-scoped views add these people
+   * by id (individualsInScope) — the person shows; the house does not.
+   */
+  assignedIndividualIds?: string[];
   individuals: {
     id: string;
     name: string;
@@ -2461,7 +2489,6 @@ export interface WorkspaceView {
     initials: string;
     color: string;
     profile: IndividualProfile | null;
-    onboardingReadiness?: number;
     photoUrl?: string | null;
     photoTakenOn?: string | null;
   }[];
@@ -2700,6 +2727,74 @@ async function readFile(path: string): Promise<Blob | null> {
   });
 }
 
+/**
+ * D68: mirror migration 20261218140000 for persisted local stores.
+ * Ended rows (endsOn < today) and duplicate current rows move to
+ * staffAssignmentHistory and leave db.assignments; remaining current rows
+ * have endsOn cleared and any future startsOn clamped to today.
+ */
+export function normalizeLocalAssignments(
+  db: LocalDatabase,
+  today = centralTodayIso(),
+): boolean {
+  const rows = db.assignments ?? [];
+  const history = (db.staffAssignmentHistory ??= []);
+  const seenHistory = new Set(history.map((h) => h.id));
+  const seenCurrent = new Set<string>();
+  const kept: StaffAssignment[] = [];
+  let changed = false;
+
+  const archive = (
+    row: StaffAssignment,
+    reason: "migrated_ended" | "migrated_duplicate",
+  ) => {
+    if (seenHistory.has(row.id)) return;
+    seenHistory.add(row.id);
+    history.push({
+      id: row.id,
+      agencyId: row.agencyId,
+      userId: row.userId,
+      individualId: row.individualId,
+      siteId: row.siteId,
+      removedAt: new Date().toISOString(),
+      removedBy: null,
+      reason,
+    });
+  };
+
+  for (const row of rows) {
+    if (row.endsOn && row.endsOn < today) {
+      archive(row, "migrated_ended");
+      changed = true;
+      continue;
+    }
+    const target = row.individualId
+      ? `person:${row.individualId}`
+      : `house:${row.siteId ?? ""}`;
+    const key = `${row.agencyId}:${row.userId}:${target}`;
+    if (seenCurrent.has(key)) {
+      archive(row, "migrated_duplicate");
+      changed = true;
+      continue;
+    }
+    seenCurrent.add(key);
+    if (row.endsOn !== null) {
+      row.endsOn = null;
+      changed = true;
+    }
+    if (!row.startsOn || row.startsOn > today) {
+      row.startsOn = today;
+      changed = true;
+    }
+    kept.push(row);
+  }
+
+  if (changed) {
+    db.assignments = kept;
+  }
+  return changed;
+}
+
 async function hydrate() {
   if (hydrated) return;
   hydrated = true;
@@ -2772,6 +2867,8 @@ async function hydrate() {
       browserStore.db.behaviorPlans = browserStore.db.behaviorPlans ?? [];
       browserStore.db.behaviorEntries = browserStore.db.behaviorEntries ?? [];
       browserStore.db.healthTrackEntries = browserStore.db.healthTrackEntries ?? [];
+      browserStore.db.staffAssignmentHistory = browserStore.db.staffAssignmentHistory ?? [];
+      const assignmentsNormalized = normalizeLocalAssignments(browserStore.db);
       seedDemoLogoPath(browserStore);
       for (const item of browserStore.db.obligations) {
         item.delegatingRnUserId = item.delegatingRnUserId ?? null;
@@ -2784,6 +2881,9 @@ async function hydrate() {
       }
       for (const row of browserStore.db.clinicalRenewals) {
         row.fileId = row.fileId ?? null;
+      }
+      if (assignmentsNormalized) {
+        void persistMeta(browserStore);
       }
     }
   } catch {
@@ -3604,6 +3704,7 @@ function mapRequirement(store: MemoryStore, row: RequirementRecord): Requirement
     id: row.id,
     title: row.title,
     person: personName(store, row.individualId),
+    individualId: row.individualId,
     site: siteName(store, row.siteId),
     category: row.category,
     owner: ownerName(store, row.ownerUserId),
@@ -3824,9 +3925,10 @@ function siteTrainingRoster(store: MemoryStore, person: IndividualRecord) {
       assignment.startsOn <= today &&
       (!assignment.endsOn || assignment.endsOn >= today);
     if (!active) continue;
+    // D68 retest: a person-level row is that Individual only.
     if (
       assignment.individualId === person.id ||
-      assignment.siteId === person.siteId
+      (!assignment.individualId && assignment.siteId === person.siteId)
     ) {
       ids.add(assignment.userId);
     }
@@ -4161,11 +4263,16 @@ function packetDetail(store: MemoryStore, packet: AcknowledgmentPacket): PacketD
   return { packet, individual, site, version, document, rows };
 }
 
-function localActivity(event: { id: string; action: string; detail: string; createdAt: string }): Activity {
+function localActivity(
+  event: { id: string; action: string; detail: string; createdAt: string; metadata?: Record<string, unknown> },
+  nameOf: (individualId: string) => string | null = () => null,
+): Activity {
   return {
     id: event.id,
     text: event.action.replaceAll(".", " "),
-    detail: event.detail,
+    // D68 retest: no date wording on assignment entries; the Individual is
+    // named only for a viewer who may read them (mirrors hostedActivity).
+    detail: staffAssignmentActivityDetail(event.action, event.detail, event.metadata, nameOf),
     time: event.createdAt,
     kind:
       event.action.includes("complete") || event.action.includes("signed")
@@ -4179,6 +4286,16 @@ function localActivity(event: { id: string; action: string; detail: string; crea
 }
 
 /** The Activity-log entries a session may read (the workspace's own rule). */
+/** Mirrors the hosted RLS-scoped name lookup: a name only for a readable Individual. */
+function readableIndividualName(store: MemoryStore, session: SessionUser) {
+  return (individualId: string) => {
+    const person = store.db.individuals.find((row) => row.id === individualId && row.agencyId === session.agencyId);
+    return person && canReadIndividual(session, person, store.db.assignments, store.db.individuals)
+      ? person.fullName
+      : null;
+  };
+}
+
 function readableAudit(store: MemoryStore, session: SessionUser) {
   const canReadAudit = hasPermission(session, "audit.read") && isAgencyWideViewer(session);
   return filterActivityRows(
@@ -4201,17 +4318,28 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
   const canViewPeople = hasPermission(session, "individuals.view");
   const canReadAudit = hasPermission(session, "audit.read") && isAgencyWideViewer(session);
   const today = todayIso();
+  // D68 retest (access scope): only HOUSE-level rows add a house. A
+  // person-level row opens that one Individual (canReadIndividual) and
+  // never their house — no house in the site filter, no house roster.
+  // Mirrors private.can_read_site.
   const assignmentSiteIds = [...new Set(
     store.db.assignments
       .filter((row) => row.agencyId === session.agencyId &&
         row.userId === session.userId &&
+        !row.individualId &&
         row.startsOn <= today &&
         (!row.endsOn || row.endsOn >= today))
-      .map((row) => row.siteId ??
-        (row.individualId
-          ? store.db.individuals.find((person) => person.id === row.individualId)?.siteId ?? null
-          : null))
+      .map((row) => row.siteId)
       .filter((id): id is string => Boolean(id)),
+  )];
+  const assignedIndividualIds = [...new Set(
+    store.db.assignments
+      .filter((row) => row.agencyId === session.agencyId &&
+        row.userId === session.userId &&
+        row.individualId &&
+        row.startsOn <= today &&
+        (!row.endsOn || row.endsOn >= today))
+      .map((row) => row.individualId as string),
   )];
   // A site-scoped viewer's workspace sites are their membership home
   // PLUS any home an active staff assignment places them at — parity
@@ -4229,9 +4357,12 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
   const siteIds = new Set(sites.map((row) => row.id));
   const memberships = store.db.memberships.filter((row) => row.agencyId === session.agencyId &&
     (isAgencyWideViewer(session) || row.userId === session.userId || (row.siteId && siteIds.has(row.siteId))));
+  // Mirrors requirements_select: an Individual's requirement follows the
+  // Individual (a person-level assignee reads it without the house); a
+  // house requirement follows the house.
   const allRequirements = store.db.requirements.filter(
     (row) => row.agencyId === session.agencyId && canViewPeople &&
-      siteIds.has(row.siteId) && (!row.individualId || personIds.has(row.individualId)),
+      (row.individualId ? personIds.has(row.individualId) : siteIds.has(row.siteId)),
   );
   const scorecard = metrics((session.roleKey === "hr"
     ? store.db.requirements.filter((row) => row.agencyId === session.agencyId)
@@ -4288,14 +4419,15 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
     individuals: individuals.map((person, i) => {
       const site = sites.find((s) => s.id === person.siteId)!;
       const profile = normalizeProfile(person, person.profile);
-      const pcspFiled = store.db.documents.some((doc) => doc.individualId === person.id && doc.kind === "pcsp" &&
-        versions.some((version) => version.documentId === doc.id && version.status !== "archived"));
-      const ispGoalRecorded = store.db.ispPrograms.some((program) =>
-        program.individualId === person.id && program.status !== "superseded" && program.status !== "discarded");
       return {
         id: person.id,
         name: person.fullName,
-        site: site?.name ?? "Unknown site",
+        // A person-level assignee reads this Individual without their house
+        // (not in `sites`): the house name still labels the person (mirrors
+        // hosted readable_individual_site_names).
+        site: site?.name ??
+          store.db.sites.find((s) => s.id === person.siteId && s.agencyId === session.agencyId)?.name ??
+          "Unknown site",
         siteId: person.siteId,
         dateOfBirth: person.dateOfBirth,
         manager: managerBySite[person.siteId] ?? fallbackManager,
@@ -4305,9 +4437,6 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
           .join(""),
         color: colors[i % 4],
         profile,
-        onboardingReadiness: canConfigureIspTasks(session.roleKey)
-          ? onboardingReadiness(pcspFiled, ispGoalRecorded, profile)
-          : undefined,
         photoUrl: null,
         photoTakenOn: null,
       };
@@ -4344,7 +4473,7 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
     }),
     requirements: requirements.map((row) => mapRequirement(store, row)),
     plans: versions.map((version) => mapPlan(store, version)),
-    activity: audit.map(localActivity),
+    activity: audit.map((event) => localActivity(event, readableIndividualName(store, session))),
     packets: packets.map((packet) => packetDetail(store, packet)),
     planStacks: individuals.map((person) =>
       mapPlanStack(store, session, person, orderReminderDays),
@@ -4377,6 +4506,7 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
       )))),
     branding: { logoUrl: null },
     assignmentSiteIds,
+    assignedIndividualIds: assignedIndividualIds.filter((id) => personIds.has(id)),
   };
 }
 
@@ -5188,6 +5318,132 @@ export class LocalApi implements ComplyraApi {
     return { thread, participant };
   }
 
+  /**
+   * D67 — one staff group per program site, membership by rule (mirror of
+   * the hosted triggers + hourly reconcile in 20261217220000). The local
+   * store has no triggers, so every messaging call re-syncs the signed-in
+   * agency first; joins and leaves are Activity-logged as system changes.
+   * Returns true when anything changed (the caller persists).
+   */
+  private syncLocalSiteGroups(agencyId: string): boolean {
+    const db = this.ensureMessaging();
+    const today = todayIso();
+    let changed = false;
+    const audit = (
+      action: string,
+      thread: import("./messaging").MessageThreadRow,
+      detail: string,
+      metadata: Record<string, unknown>,
+    ) => {
+      db.audit.unshift({
+        id: crypto.randomUUID(),
+        agencyId,
+        actorId: null,
+        action,
+        targetType: "message_thread",
+        targetId: thread.id,
+        detail,
+        createdAt: new Date().toISOString(),
+        metadata: { ...metadata, thread_id: thread.id, site_id: thread.siteId, actor: "system", source: "local_sync" },
+      });
+    };
+    const isEligible = (userId: string) => {
+      const profile = db.profiles.find((row) => row.id === userId);
+      return Boolean(profile && !profile.deletedAt) && this.messagingEligible(userId, agencyId);
+    };
+    for (const site of db.sites.filter((row) => row.agencyId === agencyId)) {
+      let thread = db.messageThreads!.find(
+        (row) => isSiteGroup(row) && row.siteId === site.id,
+      );
+      const name = site.name.trim().slice(0, 120);
+      let fresh = false;
+      if (!thread) {
+        const now = this.messageNow();
+        thread = {
+          id: crypto.randomUUID(),
+          agencyId,
+          kind: "site_group",
+          siteId: site.id,
+          subject: name,
+          individualId: null,
+          createdBy: "",
+          createdAt: now,
+          lastMessageAt: now,
+        };
+        db.messageThreads!.push(thread);
+        fresh = true;
+        changed = true;
+        audit("message_group.created", thread,
+          `Staff group "${name}" was created automatically for the house.`, {});
+      } else if (thread.subject !== name) {
+        audit("message_group.renamed", thread,
+          `Staff group "${thread.subject}" was renamed to "${name}" when the house was renamed.`,
+          { previous_name: thread.subject, name });
+        thread.subject = name;
+        changed = true;
+      }
+      const reasons = siteGroupMemberReasons({
+        site,
+        memberships: db.memberships,
+        assignments: db.assignments,
+        today,
+        isEligible,
+      });
+      const want = new Set(reasons.keys());
+      const have = this.threadParticipants(thread.id);
+      for (const userId of want) {
+        if (have.some((row) => row.userId === userId)) continue;
+        const staff = this.staffName(userId);
+        db.messageParticipants!.push({
+          threadId: thread.id,
+          agencyId,
+          userId,
+          addedBy: null,
+          addedAt: this.messageNow(),
+          lastReadAt: null,
+          hiddenAt: null,
+        });
+        if (!fresh) this.pushSystemNote(thread, siteGroupJoinedBody(staff));
+        const reason = reasons.get(userId)!;
+        audit("message_group.member_joined", thread,
+          `${staff} joined the staff group "${thread.subject}" (${siteGroupReasonLabel(reason)}).`,
+          { user_id: userId, reason });
+        changed = true;
+      }
+      for (const row of have) {
+        if (want.has(row.userId)) continue;
+        const staff = this.staffName(row.userId);
+        db.messageParticipants = db.messageParticipants!.filter(
+          (item) => !(item.threadId === thread!.id && item.userId === row.userId),
+        );
+        this.pushSystemNote(thread, siteGroupLeftBody(staff));
+        audit("message_group.member_left", thread,
+          `${staff} left the staff group "${thread.subject}".`, { user_id: row.userId });
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  private pushSystemNote(thread: import("./messaging").MessageThreadRow, body: string) {
+    const note: import("./messaging").MessageRow = {
+      id: crypto.randomUUID(),
+      threadId: thread.id,
+      agencyId: thread.agencyId,
+      senderId: null,
+      kind: "system",
+      body,
+      createdAt: this.messageNow(),
+    };
+    this.store.db.messages!.push(note);
+    thread.lastMessageAt = note.createdAt;
+  }
+
+  /** Sync site groups for the signed-in agency; persist when anything moved. */
+  private async syncMessagingForSession(session: SessionUser) {
+    if (this.syncLocalSiteGroups(session.agencyId)) await persistMeta(this.store);
+  }
+
   private assembleLocalThread(
     thread: import("./messaging").MessageThreadRow,
     session: SessionUser,
@@ -5284,6 +5540,7 @@ export class LocalApi implements ComplyraApi {
     const session = assertSession(this.store);
     if (!canUseMessaging(session)) return [];
     this.ensureMessaging();
+    await this.syncMessagingForSession(session);
     const mine = (this.store.db.messageParticipants ?? []).filter(
       (row) => row.agencyId === session.agencyId && row.userId === session.userId,
     );
@@ -5303,6 +5560,7 @@ export class LocalApi implements ComplyraApi {
     const session = assertSession(this.store);
     assertMessaging(session);
     this.ensureMessaging();
+    await this.syncMessagingForSession(session);
     const { thread } = this.requireParticipant(threadId, session);
     const view = this.assembleLocalThread(thread, session);
     return {
@@ -5387,6 +5645,7 @@ export class LocalApi implements ComplyraApi {
     const session = assertSession(this.store);
     assertMessaging(session);
     this.ensureMessaging();
+    await this.syncMessagingForSession(session);
     const db = this.store.db;
     const { thread, participant } = this.requireParticipant(threadId, session);
     const message: import("./messaging").MessageRow = {
@@ -5420,6 +5679,7 @@ export class LocalApi implements ComplyraApi {
     const session = assertSession(this.store);
     assertMessaging(session);
     this.ensureMessaging();
+    await this.syncMessagingForSession(session);
     const { participant } = this.requireParticipant(threadId, session);
     const messages = this.threadMessages(threadId);
     if (messages.length) {
@@ -5432,8 +5692,10 @@ export class LocalApi implements ComplyraApi {
     const session = assertSession(this.store);
     assertMessaging(session);
     this.ensureMessaging();
+    await this.syncMessagingForSession(session);
     const db = this.store.db;
     const { thread } = this.requireParticipant(threadId, session);
+    if (isSiteGroup(thread)) throw new Error(SITE_GROUP_MANAGED_MESSAGE);
     if (userId === session.userId || this.participantRow(threadId, userId)) {
       throw new Error("That staff member is already in this conversation.");
     }
@@ -5469,6 +5731,7 @@ export class LocalApi implements ComplyraApi {
     const session = assertSession(this.store);
     assertMessaging(session);
     this.ensureMessaging();
+    await this.syncMessagingForSession(session);
     const { participant } = this.requireParticipant(threadId, session);
     participant.hiddenAt = this.messageNow();
     await persistMeta(this.store);
@@ -5478,6 +5741,7 @@ export class LocalApi implements ComplyraApi {
     const session = assertSession(this.store);
     if (!canUseMessaging(session)) return [];
     this.ensureMessaging();
+    await this.syncMessagingForSession(session);
     try {
       accessibleIndividual(this.store, session, individualId);
     } catch {
@@ -5598,14 +5862,33 @@ export class LocalApi implements ComplyraApi {
     this.store.db.memberships = this.store.db.memberships.filter(
       (m) => m.userId !== session.userId,
     );
+    const removedAt = new Date().toISOString();
+    const history = (this.store.db.staffAssignmentHistory ??= []);
+    const seenHistory = new Set(history.map((h) => h.id));
+    const keptAssignments: StaffAssignment[] = [];
     for (const assignment of this.store.db.assignments) {
-      if (assignment.userId === session.userId && (!assignment.endsOn || assignment.endsOn > today)) {
-        assignment.endsOn = today;
+      if (assignment.userId === session.userId) {
+        if (!seenHistory.has(assignment.id)) {
+          seenHistory.add(assignment.id);
+          history.push({
+            id: assignment.id,
+            agencyId: assignment.agencyId,
+            userId: assignment.userId,
+            individualId: assignment.individualId,
+            siteId: assignment.siteId,
+            removedAt,
+            removedBy: session.userId,
+            reason: "account_deleted",
+          });
+        }
+      } else {
+        keptAssignments.push(assignment);
       }
     }
+    this.store.db.assignments = keptAssignments;
     profile.email = `deleted-${profile.id}@deleted.invalid`;
     profile.username = "";
-    profile.deletedAt = new Date().toISOString();
+    profile.deletedAt = removedAt;
     await this.signOut();
   }
 
@@ -6436,7 +6719,7 @@ export class LocalApi implements ComplyraApi {
       .filter((row) => activityMatchesQuery(row, query, terms))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, query.limit ?? ACTIVITY_LATEST_LIMIT)
-      .map(localActivity);
+      .map((event) => localActivity(event, readableIndividualName(this.store, session)));
   }
 
   async loadWorkspace(session: SessionUser) {
@@ -6728,13 +7011,23 @@ export class LocalApi implements ComplyraApi {
     const individual = this.store.db.individuals.find((p) => p.id === individualId);
     if (!individual) throw new Error("Individual not found.");
     accessibleIndividual(this.store, session, individual.id);
+    const today = centralTodayIso();
+    normalizeLocalAssignments(this.store.db, today);
+    // D68: one row per staffer + person (on/off) — assigning again is a no-op.
+    if (
+      this.store.db.assignments.some(
+        (a) => a.agencyId === session.agencyId && a.userId === userId && a.individualId === individualId,
+      )
+    ) {
+      return;
+    }
     this.store.db.assignments.push({
       id: crypto.randomUUID(),
       agencyId: session.agencyId,
       userId,
       individualId,
       siteId: individual.siteId,
-      startsOn: centralTodayIso(),
+      startsOn: today,
       endsOn: null,
     });
     for (const packet of this.store.db.packets.filter(
@@ -6884,6 +7177,40 @@ export class LocalApi implements ComplyraApi {
     const profile = normalizeProfile(person, person.profile);
     profile.diagnosis = diagnosis.trim();
     person.profile = profile;
+    await persistMeta(this.store);
+  }
+
+  /** D63 — Not applicable (with a reason) for one readiness item, or clear it. */
+  async setReadinessExclusion(individualId: string, itemKey: string, reason: string | null) {
+    const session = assertSession(this.store);
+    if (!canEditCover(session.roleKey)) {
+      throw new Error("Only a PM or administrator can mark a required item not applicable.");
+    }
+    const consentTypes = this.store.db.consentTypes?.[session.agencyId] ?? DEFAULT_CONSENT_TYPES;
+    assertReadinessItemKey(itemKey, consentTypes.filter((type) => type.required).map((type) => type.id));
+    const person = accessibleIndividual(this.store, session, individualId);
+    const profile = normalizeProfile(person, person.profile);
+    const key = itemKey.trim();
+    const previous = (profile.readinessExclusions ?? []).find((row) => row.itemKey === key) ?? null;
+    if (reason === null && !previous) return;
+    profile.readinessExclusions =
+      reason === null
+        ? withoutReadinessExclusion(profile.readinessExclusions ?? [], key)
+        : withReadinessExclusion(profile.readinessExclusions ?? [], { itemKey: key, reason }, { userId: session.userId, name: session.fullName });
+    person.profile = profile;
+    // Mirrors private.guard_readiness_exclusions (20261217230000): every
+    // add, change and clear is in the Activity log with the actor and reason.
+    const label = readinessItemLabel(key, consentTypes);
+    const metadata = { individual_id: person.id, item_key: key, reason: reason?.trim() ?? null, previous_reason: previous?.reason ?? null };
+    if (reason === null) {
+      log(this.store, session, "readiness.exclusion_cleared",
+        `${session.fullName} counted ${label} again in ${person.fullName}'s chart readiness (the not-applicable reason was: ${previous!.reason}).`,
+        "individual", person.id, metadata);
+    } else {
+      log(this.store, session, "readiness.exclusion_marked",
+        `${session.fullName} marked ${label} not applicable for ${person.fullName}'s chart readiness. Reason: ${reason.trim()}${previous ? ` (was: ${previous.reason})` : ""}`,
+        "individual", person.id, metadata);
+    }
     await persistMeta(this.store);
   }
 
@@ -8717,9 +9044,10 @@ export class LocalApi implements ComplyraApi {
       });
     }
     // Project the order's dose times onto the MAR schedule (med_inventory).
-    // T119: the schedule starts at the NEXT DUE DOSE on the agency clock —
-    // times already passed today are never back-filled (the hosted twin is
-    // the database trigger on the draft -> active flip).
+    // T490 / D66: the schedule starts on the ORDER'S START DATE (earliest
+    // dose time that day, agency clock) — a dose due today is recordable
+    // today and a back-dated start surfaces the doses in between (the
+    // hosted twin is the database trigger on the draft -> active flip).
     if (medicationId) {
       const doseTimes = fields.kind === "scheduled" ? fields.doseTimes : [];
       const first = firstDueDose({ doseTimes, now: new Date(now), startDate: order.startDate });
@@ -10286,11 +10614,7 @@ export class LocalApi implements ComplyraApi {
     );
     if (!site) throw new Error("Home not found.");
     if (!canChangeHousePhoneClock(session, site.id)) {
-      throw new Error(
-        session.roleKey === "house_manager"
-          ? "House managers can change their own home only."
-          : "Only an administrator or a manager can change phone clock-in.",
-      );
+      throw new Error(PHONE_CLOCK_REFUSED_MESSAGE);
     }
     if ((site.phoneClockEnabled !== false) === enabled) return;
     site.phoneClockEnabled = enabled;
@@ -10633,7 +10957,7 @@ export class LocalApi implements ComplyraApi {
     const session = assertSession(this.store);
     // D62: creating the live Individual is the intake.activate capability
     // (role default or per-person grant) — mirrors the restrictive
-    // individuals INSERT policy in 20261217150000.
+    // individuals INSERT policy in 20261218180000.
     if (!hasPermission(session, "intake.activate")) {
       throw new Error("You do not have permission to activate an Individual.");
     }
@@ -10758,7 +11082,7 @@ export class LocalApi implements ComplyraApi {
   }
 
   // ===== D62: Intake drafts (mirrors save_intake_draft / list_intake_drafts /
-  // discard_intake_draft in 20261217150000). Drafts never enter
+  // discard_intake_draft in 20261218180000). Drafts never enter
   // db.individuals, so no roster, count, score or obligation sees them.
   private intakeDraftVisible(session: SessionUser, row: LocalIntakeDraftRow) {
     return (
@@ -16823,7 +17147,7 @@ export class LocalApi implements ComplyraApi {
     );
     // Active staff_assignments also count as a shared assignment.
     for (const a of db.assignments) {
-      if (a.userId === userA && a.siteId && activeAsg(a)) {
+      if (a.userId === userA && !a.individualId && a.siteId && activeAsg(a)) {
         sitesA.add(a.siteId);
       }
     }
@@ -16838,7 +17162,7 @@ export class LocalApi implements ComplyraApi {
       ) ||
       db.assignments.some(
         (a) =>
-          a.userId === userB && a.siteId && sitesA.has(a.siteId) && activeAsg(a),
+          a.userId === userB && !a.individualId && a.siteId && sitesA.has(a.siteId) && activeAsg(a),
       )
     );
   }
@@ -17650,6 +17974,7 @@ export class LocalApi implements ComplyraApi {
         if (
           a.agencyId === session.agencyId &&
           a.userId === userId &&
+          !a.individualId &&
           a.siteId &&
           activeAsg(a)
         ) {
@@ -17739,7 +18064,7 @@ export class LocalApi implements ComplyraApi {
     }
     // Counterparts placed by active staff_assignments (role from membership).
     for (const a of db.assignments) {
-      if (a.agencyId === session.agencyId && a.siteId && activeAsg(a)) {
+      if (a.agencyId === session.agencyId && !a.individualId && a.siteId && activeAsg(a)) {
         consider(a.userId);
       }
     }
@@ -20566,8 +20891,9 @@ export class LocalApi implements ComplyraApi {
   }
 
   /* ---------------------------------------------------------------- */
-  /* T454 — staff assignment management. Mirrors list_staff_assignments */
-  /* / add_staff_assignment / end_staff_assignment (20261217100000).    */
+  /* T454 / D68 — staff assignment management, on/off. Mirrors          */
+  /* list_staff_assignments / add_staff_assignment /                     */
+  /* remove_staff_assignment (20261218140000_d68_assignment_on_off).     */
   /* ---------------------------------------------------------------- */
 
   /** The agency of a current member the caller shares, after the capability check. */
@@ -20584,6 +20910,7 @@ export class LocalApi implements ComplyraApi {
     if (!hasPermission(session, "members.manage_assignments")) {
       throw new Error("You don't have permission to manage assignments.");
     }
+    normalizeLocalAssignments(this.store.db, today);
     return { session, member, today };
   }
 
@@ -20607,8 +20934,6 @@ export class LocalApi implements ComplyraApi {
       siteName: site?.name ?? null,
       individualId: row.individualId,
       individualName: readable ? person!.fullName : null,
-      startsOn: row.startsOn,
-      endsOn: row.endsOn,
       createdAt: "",
     };
   }
@@ -20618,18 +20943,15 @@ export class LocalApi implements ComplyraApi {
     return this.store.db.assignments
       .map((row, index) => ({ row, index }))
       .filter(({ row }) => row.agencyId === session.agencyId && row.userId === userId)
-      .sort((a, b) => b.row.startsOn.localeCompare(a.row.startsOn) || b.index - a.index)
+      .sort((a, b) => b.index - a.index)
       .map(({ row }) => this.assignmentView(session, row));
   }
 
-  /** Mirrors list_staff_assignment_options (20261217130000). */
+  /** Mirrors list_staff_assignment_options (20261218140000). */
   async listStaffAssignmentOptions(userId: string): Promise<StaffAssignmentOptions> {
-    const { session, member, today } = this.assignmentScope(userId);
+    const { session, member } = this.assignmentScope(userId);
     const current = this.store.db.assignments.filter(
-      (a) =>
-        a.agencyId === session.agencyId &&
-        a.userId === userId &&
-        (!a.endsOn || a.endsOn >= today),
+      (a) => a.agencyId === session.agencyId && a.userId === userId,
     );
     const sites = this.store.db.sites.filter((s) => s.agencyId === session.agencyId);
     const byName = <T extends { name: string; id: string }>(a: T, b: T) =>
@@ -20653,12 +20975,9 @@ export class LocalApi implements ComplyraApi {
 
   async addStaffAssignment(input: AddStaffAssignmentInput): Promise<StaffAssignmentView> {
     const { session, member, today } = this.assignmentScope(input.userId);
-    const startsOn = checkAddStaffAssignment(input, today);
+    checkAddStaffAssignment(input);
     const mine = this.store.db.assignments.filter(
-      (a) =>
-        a.agencyId === session.agencyId &&
-        a.userId === input.userId &&
-        (!a.endsOn || a.endsOn >= today),
+      (a) => a.agencyId === session.agencyId && a.userId === input.userId,
     );
     let siteId: string;
     let individualId: string | null = null;
@@ -20667,7 +20986,7 @@ export class LocalApi implements ComplyraApi {
       if (!site) throw new Error("House not found.");
       if (member.siteId === site.id) throw new Error("This house is already their home house.");
       if (mine.some((a) => !a.individualId && a.siteId === site.id)) {
-        throw new Error("They already have a current assignment to this house.");
+        throw new Error("They already have this house.");
       }
       siteId = site.id;
     } else {
@@ -20676,7 +20995,7 @@ export class LocalApi implements ComplyraApi {
       );
       if (!person) throw new Error("Person not found.");
       if (mine.some((a) => a.individualId === person.id)) {
-        throw new Error("They already have a current assignment to this person.");
+        throw new Error("They already have this person.");
       }
       siteId = person.siteId;
       individualId = person.id;
@@ -20687,7 +21006,8 @@ export class LocalApi implements ComplyraApi {
       userId: input.userId,
       individualId,
       siteId,
-      startsOn,
+      // Internal only (the access mirrors read it): on from today.
+      startsOn: today,
       endsOn: null,
     };
     this.store.db.assignments.push(row);
@@ -20698,8 +21018,8 @@ export class LocalApi implements ComplyraApi {
       session,
       "staff_assignment.added",
       individualId
-        ? `${session.fullName} added an assignment for ${staffName}: one person at house "${siteName}", starting ${startsOn}, no end date.`
-        : `${session.fullName} added an assignment for ${staffName}: house "${siteName}", starting ${startsOn}, no end date.`,
+        ? `${session.fullName} added one person at house "${siteName}" to ${staffName}'s assignments.`
+        : `${session.fullName} added house "${siteName}" to ${staffName}'s assignments.`,
       "profile",
       input.userId,
       {
@@ -20708,33 +21028,43 @@ export class LocalApi implements ComplyraApi {
         kind: individualId ? "person" : "house",
         site_id: row.siteId,
         individual_id: row.individualId,
-        starts_on: row.startsOn,
-        ends_on: row.endsOn,
       },
     );
     await persistMeta(this.store);
     return this.assignmentView(session, row);
   }
 
-  async endStaffAssignment(assignmentId: string, endsOn?: string | null): Promise<StaffAssignmentView> {
+  async removeStaffAssignment(assignmentId: string): Promise<StaffAssignmentView> {
     const session = assertSession(this.store);
-    const row = this.store.db.assignments.find(
+    const index = this.store.db.assignments.findIndex(
       (a) => a.id === assignmentId && a.agencyId === session.agencyId,
     );
-    if (!row) throw new Error("Assignment not found.");
+    if (index < 0) throw new Error("Assignment not found.");
     if (!hasPermission(session, "members.manage_assignments")) {
       throw new Error("You don't have permission to manage assignments.");
     }
-    const last = checkEndStaffAssignment(row, endsOn, centralTodayIso());
-    row.endsOn = last;
+    const row = this.store.db.assignments[index];
     const view = this.assignmentView(session, row);
+    // Off now: the row leaves the current list, so the access mirrors, the
+    // delegation checks and the house-group sync stop counting it at once.
+    this.store.db.assignments.splice(index, 1);
+    (this.store.db.staffAssignmentHistory ??= []).push({
+      id: row.id,
+      agencyId: row.agencyId,
+      userId: row.userId,
+      individualId: row.individualId,
+      siteId: row.siteId,
+      removedAt: new Date().toISOString(),
+      removedBy: session.userId,
+      reason: "removed",
+    });
     log(
       this.store,
       session,
-      "staff_assignment.ended",
-      `${session.fullName} ended an assignment for ${ownerName(this.store, row.userId)}: ${
-        row.individualId ? "one person at house" : "house"
-      } "${view.siteName ?? "a house"}", last day ${last}.`,
+      "staff_assignment.removed",
+      `${session.fullName} removed ${row.individualId ? "one person at house" : "house"} "${
+        view.siteName ?? "a house"
+      }" from ${ownerName(this.store, row.userId)}'s assignments.`,
       "profile",
       row.userId,
       {
@@ -20743,8 +21073,6 @@ export class LocalApi implements ComplyraApi {
         kind: view.kind,
         site_id: row.siteId,
         individual_id: row.individualId,
-        starts_on: row.startsOn,
-        ends_on: row.endsOn,
       },
     );
     await persistMeta(this.store);
