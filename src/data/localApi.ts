@@ -263,6 +263,7 @@ import {
 import { assertSiteHasCapacity, countIndividualsAtSite } from "./siteCapacity";
 import {
   checkAddStaffAssignment,
+  staffAssignmentActivityDetail,
   type AddStaffAssignmentInput,
   type StaffAssignmentOptions,
   type StaffAssignmentView,
@@ -2443,9 +2444,9 @@ export interface WorkspaceView {
   session: SessionUser;
   sites: WorkspaceSite[];
   /**
-   * Pass 3 (simulation Phase D): the SESSION user's active assignment
-   * site ids — site assignments directly, plus the site of any Individual
-   * they are assigned to (active = startsOn <= today and (endsOn null or
+   * Pass 3 (simulation Phase D): the SESSION user's active HOUSE-level
+   * assignment site ids (D68 retest: a person-level row never adds its
+   * Individual's house) (active = startsOn <= today and (endsOn null or
    * >= today), mirroring private.can_read_site's assignment branch).
    * Feeds sitesVisibleTo so assignment-only homes appear in site lists.
    */
@@ -3895,9 +3896,10 @@ function siteTrainingRoster(store: MemoryStore, person: IndividualRecord) {
       assignment.startsOn <= today &&
       (!assignment.endsOn || assignment.endsOn >= today);
     if (!active) continue;
+    // D68 retest: a person-level row is that Individual only.
     if (
       assignment.individualId === person.id ||
-      assignment.siteId === person.siteId
+      (!assignment.individualId && assignment.siteId === person.siteId)
     ) {
       ids.add(assignment.userId);
     }
@@ -4232,11 +4234,16 @@ function packetDetail(store: MemoryStore, packet: AcknowledgmentPacket): PacketD
   return { packet, individual, site, version, document, rows };
 }
 
-function localActivity(event: { id: string; action: string; detail: string; createdAt: string }): Activity {
+function localActivity(
+  event: { id: string; action: string; detail: string; createdAt: string; metadata?: Record<string, unknown> },
+  nameOf: (individualId: string) => string | null = () => null,
+): Activity {
   return {
     id: event.id,
     text: event.action.replaceAll(".", " "),
-    detail: event.detail,
+    // D68 retest: no date wording on assignment entries; the Individual is
+    // named only for a viewer who may read them (mirrors hostedActivity).
+    detail: staffAssignmentActivityDetail(event.action, event.detail, event.metadata, nameOf),
     time: event.createdAt,
     kind:
       event.action.includes("complete") || event.action.includes("signed")
@@ -4250,6 +4257,16 @@ function localActivity(event: { id: string; action: string; detail: string; crea
 }
 
 /** The Activity-log entries a session may read (the workspace's own rule). */
+/** Mirrors the hosted RLS-scoped name lookup: a name only for a readable Individual. */
+function readableIndividualName(store: MemoryStore, session: SessionUser) {
+  return (individualId: string) => {
+    const person = store.db.individuals.find((row) => row.id === individualId && row.agencyId === session.agencyId);
+    return person && canReadIndividual(session, person, store.db.assignments, store.db.individuals)
+      ? person.fullName
+      : null;
+  };
+}
+
 function readableAudit(store: MemoryStore, session: SessionUser) {
   const canReadAudit = hasPermission(session, "audit.read") && isAgencyWideViewer(session);
   return filterActivityRows(
@@ -4272,16 +4289,18 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
   const canViewPeople = hasPermission(session, "individuals.view");
   const canReadAudit = hasPermission(session, "audit.read") && isAgencyWideViewer(session);
   const today = todayIso();
+  // D68 retest (access scope): only HOUSE-level rows add a house. A
+  // person-level row opens that one Individual (canReadIndividual) and
+  // never their house — no house in the site filter, no house roster.
+  // Mirrors private.can_read_site.
   const assignmentSiteIds = [...new Set(
     store.db.assignments
       .filter((row) => row.agencyId === session.agencyId &&
         row.userId === session.userId &&
+        !row.individualId &&
         row.startsOn <= today &&
         (!row.endsOn || row.endsOn >= today))
-      .map((row) => row.siteId ??
-        (row.individualId
-          ? store.db.individuals.find((person) => person.id === row.individualId)?.siteId ?? null
-          : null))
+      .map((row) => row.siteId)
       .filter((id): id is string => Boolean(id)),
   )];
   // A site-scoped viewer's workspace sites are their membership home
@@ -4300,9 +4319,12 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
   const siteIds = new Set(sites.map((row) => row.id));
   const memberships = store.db.memberships.filter((row) => row.agencyId === session.agencyId &&
     (isAgencyWideViewer(session) || row.userId === session.userId || (row.siteId && siteIds.has(row.siteId))));
+  // Mirrors requirements_select: an Individual's requirement follows the
+  // Individual (a person-level assignee reads it without the house); a
+  // house requirement follows the house.
   const allRequirements = store.db.requirements.filter(
     (row) => row.agencyId === session.agencyId && canViewPeople &&
-      siteIds.has(row.siteId) && (!row.individualId || personIds.has(row.individualId)),
+      (row.individualId ? personIds.has(row.individualId) : siteIds.has(row.siteId)),
   );
   const scorecard = metrics((session.roleKey === "hr"
     ? store.db.requirements.filter((row) => row.agencyId === session.agencyId)
@@ -4362,7 +4384,12 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
       return {
         id: person.id,
         name: person.fullName,
-        site: site?.name ?? "Unknown site",
+        // A person-level assignee reads this Individual without their house
+        // (not in `sites`): the house name still labels the person (mirrors
+        // hosted readable_individual_site_names).
+        site: site?.name ??
+          store.db.sites.find((s) => s.id === person.siteId && s.agencyId === session.agencyId)?.name ??
+          "Unknown site",
         siteId: person.siteId,
         dateOfBirth: person.dateOfBirth,
         manager: managerBySite[person.siteId] ?? fallbackManager,
@@ -4408,7 +4435,7 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
     }),
     requirements: requirements.map((row) => mapRequirement(store, row)),
     plans: versions.map((version) => mapPlan(store, version)),
-    activity: audit.map(localActivity),
+    activity: audit.map((event) => localActivity(event, readableIndividualName(store, session))),
     packets: packets.map((packet) => packetDetail(store, packet)),
     planStacks: individuals.map((person) =>
       mapPlanStack(store, session, person, orderReminderDays),
@@ -6653,7 +6680,7 @@ export class LocalApi implements ComplyraApi {
       .filter((row) => activityMatchesQuery(row, query, terms))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, query.limit ?? ACTIVITY_LATEST_LIMIT)
-      .map(localActivity);
+      .map((event) => localActivity(event, readableIndividualName(this.store, session)));
   }
 
   async loadWorkspace(session: SessionUser) {
@@ -16936,7 +16963,7 @@ export class LocalApi implements ComplyraApi {
     );
     // Active staff_assignments also count as a shared assignment.
     for (const a of db.assignments) {
-      if (a.userId === userA && a.siteId && activeAsg(a)) {
+      if (a.userId === userA && !a.individualId && a.siteId && activeAsg(a)) {
         sitesA.add(a.siteId);
       }
     }
@@ -16951,7 +16978,7 @@ export class LocalApi implements ComplyraApi {
       ) ||
       db.assignments.some(
         (a) =>
-          a.userId === userB && a.siteId && sitesA.has(a.siteId) && activeAsg(a),
+          a.userId === userB && !a.individualId && a.siteId && sitesA.has(a.siteId) && activeAsg(a),
       )
     );
   }
@@ -17763,6 +17790,7 @@ export class LocalApi implements ComplyraApi {
         if (
           a.agencyId === session.agencyId &&
           a.userId === userId &&
+          !a.individualId &&
           a.siteId &&
           activeAsg(a)
         ) {
@@ -17852,7 +17880,7 @@ export class LocalApi implements ComplyraApi {
     }
     // Counterparts placed by active staff_assignments (role from membership).
     for (const a of db.assignments) {
-      if (a.agencyId === session.agencyId && a.siteId && activeAsg(a)) {
+      if (a.agencyId === session.agencyId && !a.individualId && a.siteId && activeAsg(a)) {
         consider(a.userId);
       }
     }

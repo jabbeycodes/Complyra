@@ -79,7 +79,13 @@ describe("StaffAssignmentsControl", () => {
     ],
   };
 
-  async function mount(rows: StaffAssignmentView[], options: StaffAssignmentOptions = OPTIONS) {
+  type HistoryEntry = { id: string; detail: string; time: string };
+  const HISTORY: HistoryEntry[] = [
+    { id: "e1", detail: 'A Test Manager added house "Willow House" to Test Staffer\'s assignments.', time: "2026-11-02T15:00:00Z" },
+    { id: "e2", detail: 'A Test Manager removed house "Birch House" from Test Staffer\'s assignments.', time: "2026-11-03T15:00:00Z" },
+  ];
+
+  async function mount(rows: StaffAssignmentView[], options: StaffAssignmentOptions = OPTIONS, history: HistoryEntry[] = HISTORY) {
     const calls: { add: AddStaffAssignmentInput[]; remove: unknown[][]; options: string[] } = { add: [], remove: [], options: [] };
     const messages: string[] = [];
     let current = [...rows];
@@ -107,10 +113,7 @@ describe("StaffAssignmentsControl", () => {
         current = current.filter((r) => r.id !== args[0]);
         return gone;
       },
-      listActivity: async () => [
-        { id: "e1", detail: 'A Test Manager added house "Willow House" to Test Staffer\'s assignments.', time: "2026-11-02T15:00:00Z" },
-        { id: "e2", detail: 'A Test Manager removed house "Birch House" from Test Staffer\'s assignments.', time: "2026-11-03T15:00:00Z" },
-      ],
+      listActivity: async () => history,
     };
     const value = {
       api, session,
@@ -188,6 +191,27 @@ describe("StaffAssignmentsControl", () => {
     assert.match(text, /A Test Manager added house "Willow House" to Test Staffer's assignments\./);
     assert.match(text, /A Test Manager removed house "Birch House" from Test Staffer's assignments\./);
     assert.equal(view.container.querySelectorAll(".pipeline-grant-history time").length, 2, "Activity timestamps stay");
+    await view.unmount();
+  });
+
+  it("D68 retest: legacy Change history entries render with no start / last-day wording; actor and timestamp stay", async () => {
+    const view = await mount([row({})], OPTIONS, [
+      { id: "l1", detail: 'A Test Manager ended an assignment for Test Staffer: house "Willow House", last day 2026-12-16.', time: "2026-12-16T15:00:00Z" },
+      { id: "l2", detail: 'A Test Manager added an assignment for Test Staffer: one person at house "Birch House", starting 2026-12-01, no end date.', time: "2026-12-01T15:00:00Z" },
+      { id: "l3", detail: 'Assignment ended for Test Staffer: house "Willow House", last day 2026-11-30.', time: "2026-11-30T15:00:00Z" },
+      { id: "l4", detail: 'Assignment added for Test Staffer: house "Willow House", starting 2026-11-01, no end date.', time: "2026-11-01T15:00:00Z" },
+    ]);
+    const history = view.container.querySelector(".pipeline-grant-history")!;
+    const items = [...history.querySelectorAll("li > span")].map((el) => el.textContent);
+    assert.deepEqual(items, [
+      'A Test Manager ended an assignment for Test Staffer: house "Willow House".',
+      'A Test Manager added an assignment for Test Staffer: one person at house "Birch House".',
+      'Assignment ended for Test Staffer: house "Willow House".',
+      'Assignment added for Test Staffer: house "Willow House".',
+    ]);
+    assert.doesNotMatch(history.textContent ?? "", /last day|starting|no end date|\d{4}-\d{2}-\d{2}/i,
+      "no start / last-day wording and no ISO dates in the change history");
+    assert.equal(history.querySelectorAll("time").length, 4, "each entry keeps its recorded timestamp");
     await view.unmount();
   });
 

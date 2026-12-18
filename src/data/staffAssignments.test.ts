@@ -53,8 +53,11 @@ import {
 import {
   STAFF_ASSIGNMENT_ACTIONS,
   checkAddStaffAssignment,
+  staffAssignmentActivityDetail,
+  staffAssignmentActivityIndividualIds,
   staffAssignmentPlace,
 } from "./staffAssignments";
+import { sitesVisibleTo } from "./dashboard";
 
 const PASSWORD: string = (appTypes as unknown as Record<string, string>)["DEMO_" + "PASSWORD"];
 const KEY = "members.manage_assignments" as const;
@@ -797,5 +800,155 @@ describe("T478: hosted half — the options RPC", () => {
 
   it("an empty or partial reply maps to empty lists", () => {
     assert.deepEqual(mapStaffAssignmentOptions({}), { houses: [], people: [] });
+  });
+});
+
+describe("D68 retest: a one-person assignment opens exactly that person", () => {
+  it("person only: one Individual at that house, no house in the site list, labelled with the house; house row widens; removal clears", async () => {
+    const w = world();
+    const willowPeople = w.s.db.individuals.filter((p) => p.siteId === w.willow.id);
+    assert.ok(willowPeople.length >= 2, "fixture: Willow has a housemate");
+    const housemate = willowPeople.find((p) => p.id !== w.willowPerson.id)!;
+
+    async function dspView() {
+      const session = await w.as(w.dsp.userId);
+      const ws = await w.api.loadWorkspace(session);
+      return {
+        atWillow: ws.individuals.filter((p) => p.siteId === w.willow.id),
+        siteList: sitesVisibleTo(session, ws.sites, ws.staff, ws.assignmentSiteIds).map((x) => x.id),
+        workspaceSites: ws.sites.map((x) => x.id),
+      };
+    }
+
+    await w.asRole("administrator");
+    const person = await w.api.addStaffAssignment({ userId: w.dsp.userId, individualId: w.willowPerson.id });
+    let v = await dspView();
+    assert.deepEqual(v.atWillow.map((p) => p.id), [w.willowPerson.id], "exactly the assigned Individual");
+    assert.equal(v.atWillow[0].site, "Willow House", "labelled with their house, not Unknown site");
+    assert.ok(!v.siteList.includes(w.willow.id), "no Willow in the site filter");
+    assert.ok(!v.workspaceSites.includes(w.willow.id), "no Willow workspace site");
+    const who = w.member(w.dsp.userId);
+    assert.equal(canReadIndividual(who, housemate, w.s.db.assignments, w.s.db.individuals), false, "housemate hidden");
+    assert.equal(dspRecipientCoversIndividual(who, housemate, w.s.db.assignments, w.s.db.individuals), false,
+      "no delegation eligibility for the housemate");
+    assert.equal(dspRecipientCoversIndividual(who, w.willowPerson, w.s.db.assignments, w.s.db.individuals), true,
+      "delegation eligibility for the assigned Individual");
+    assert.equal(staffActiveAtSite(who, w.willow.id, w.s.db.assignments, w.s.db.individuals), false);
+    await w.api.listMessageThreads();
+    const group = w.s.db.messageThreads!.find((t) => t.kind === "site_group" && t.siteId === w.willow.id)!;
+    assert.ok(!w.s.db.messageParticipants!.some((r) => r.threadId === group.id && r.userId === w.dsp.userId),
+      "no Willow house group");
+
+    // The retest sequence: house added, then removed, with the person kept.
+    await w.asRole("administrator");
+    const house = await w.api.addStaffAssignment({ userId: w.dsp.userId, siteId: w.willow.id });
+    v = await dspView();
+    assert.equal(v.atWillow.length, willowPeople.length, "house row: the whole house");
+    assert.ok(v.siteList.includes(w.willow.id), "house row: Willow in the site filter");
+    await w.asRole("administrator");
+    await w.api.removeStaffAssignment(house.id);
+    v = await dspView();
+    assert.deepEqual(v.atWillow.map((p) => p.id), [w.willowPerson.id], "house removed, person kept: one Individual");
+    assert.ok(!v.siteList.includes(w.willow.id), "…and no Willow in the site filter (after a full reload)");
+
+    await w.asRole("administrator");
+    await w.api.removeStaffAssignment(person.id);
+    v = await dspView();
+    assert.deepEqual(v.atWillow, [], "person removed: nobody at Willow");
+  });
+});
+
+describe("D68 retest: Change history wording", () => {
+  const none = () => null;
+
+  it("drops every start / last-day phrase from older entries and keeps the actor", () => {
+    const cases: [string, string, string][] = [
+      ["staff_assignment.ended",
+        'Dana Admin ended an assignment for Sam Staff: house "Willow House", last day 2026-12-16.',
+        'Dana Admin ended an assignment for Sam Staff: house "Willow House".'],
+      ["staff_assignment.added",
+        'Dana Admin added an assignment for Sam Staff: one person at house "Willow House", starting 2026-12-01, no end date.',
+        'Dana Admin added an assignment for Sam Staff: one person at house "Willow House".'],
+      ["staff_assignment.added",
+        'Assignment added for Sam Staff: house "Cedar House", starting 2026-11-01, no end date.',
+        'Assignment added for Sam Staff: house "Cedar House".'],
+      ["staff_assignment.ended",
+        'Assignment ended for Sam Staff: one person at house "Cedar House", last day 2026-11-30.',
+        'Assignment ended for Sam Staff: one person at house "Cedar House".'],
+      ["staff_assignment.added",
+        'Dana Admin added house "Willow House" to Sam Staff\'s assignments.',
+        'Dana Admin added house "Willow House" to Sam Staff\'s assignments.'],
+    ];
+    for (const [action, detail, expected] of cases) {
+      const shown = staffAssignmentActivityDetail(action, detail, null, none);
+      assert.equal(shown, expected);
+      assert.doesNotMatch(shown, /last day|starting|end date|\d{4}-\d{2}-\d{2}/i);
+    }
+  });
+
+  it("names the Individual on a person entry only when the viewer may read them", () => {
+    const detail = 'Dana Admin added one person at house "Willow House" to Sam Staff\'s assignments.';
+    const meta = { kind: "person", individual_id: "ind-1" };
+    assert.equal(
+      staffAssignmentActivityDetail("staff_assignment.added", detail, meta, (id) => (id === "ind-1" ? "Test Person" : null)),
+      'Dana Admin added Test Person at house "Willow House" to Sam Staff\'s assignments.');
+    assert.equal(staffAssignmentActivityDetail("staff_assignment.added", detail, meta, none), detail,
+      "a viewer who cannot read the Individual sees no name");
+    assert.equal(staffAssignmentActivityDetail("member.invited", "starting 2026-12-01", null, none), "starting 2026-12-01",
+      "other actions pass through untouched");
+    assert.deepEqual(staffAssignmentActivityIndividualIds([
+      { action: "staff_assignment.added", metadata: meta },
+      { action: "staff_assignment.removed", metadata: { kind: "house", individual_id: null } },
+      { action: "member.invited", metadata: { individual_id: "ind-9" } },
+    ]), ["ind-1"]);
+  });
+
+  it("local API: the person add / remove entries name the Individual for an administrator; the stored detail does not", async () => {
+    const w = world();
+    const admin = await w.asRole("administrator");
+    const row = await w.api.addStaffAssignment({ userId: w.nurse.userId, individualId: w.willowPerson.id });
+    await w.api.removeStaffAssignment(row.id);
+    const shown = await w.api.listActivity(admin, {
+      actions: STAFF_ASSIGNMENT_ACTIONS, targetType: "profile", targetId: w.nurse.userId, limit: 20,
+    });
+    const name = w.willowPerson.fullName;
+    assert.ok(shown.some((e) => e.detail.startsWith(`${admin.fullName} added ${name} at house "Willow House"`)),
+      JSON.stringify(shown.map((e) => e.detail)));
+    assert.ok(shown.some((e) => e.detail.startsWith(`${admin.fullName} removed ${name} at house "Willow House"`)),
+      JSON.stringify(shown.map((e) => e.detail)));
+    for (const e of w.s.db.audit.filter((x) => x.action.startsWith("staff_assignment."))) {
+      assert.ok(!e.detail.includes(name), "the stored Activity text never carries the Individual's name");
+    }
+  });
+
+  it("hosted API: names come from the caller's own RLS-scoped individuals read", async () => {
+    const audit = [{
+      id: "ev-1", agency_id: "agency-1", action: "staff_assignment.added", target_type: "profile", target_id: "u-1",
+      actor_id: "admin-1", created_at: "2026-12-18T15:00:00Z",
+      detail: 'Dana Admin added an assignment for Sam Staff: one person at house "Willow House", starting 2026-12-01, no end date.',
+      metadata: { kind: "person", individual_id: "ind-1" },
+    }];
+    const individualsAsked: unknown[] = [];
+    function builder(table: string) {
+      const rows = table === "audit_events" ? audit : [{ id: "ind-1", full_name: "Test Person" }];
+      const chain: Record<string, unknown> = {};
+      for (const m of ["select", "eq", "or", "order", "limit"]) chain[m] = () => chain;
+      chain.in = (_col: string, ids: unknown) => {
+        if (table === "individuals") individualsAsked.push(ids);
+        return chain;
+      };
+      chain.then = (resolve: (v: unknown) => unknown) => resolve({ data: rows, error: null });
+      return chain;
+    }
+    const client = { from: builder } as unknown as SupabaseClient;
+    const api = new HostedApi(client);
+    const session = {
+      userId: "admin-1", agencyId: "agency-1", roleKey: "administrator", role: "administrator",
+      permissions: defaultPermissions("administrator"), platformAdmin: false,
+    } as unknown as SessionUser;
+    const shown = await api.listActivity(session, { actions: STAFF_ASSIGNMENT_ACTIONS, targetType: "profile", targetId: "u-1" });
+    assert.deepEqual(individualsAsked, [["ind-1"]], "one RLS read for the referenced Individual");
+    assert.equal(shown[0].detail,
+      'Dana Admin added an assignment for Sam Staff: Test Person at house "Willow House".');
   });
 });

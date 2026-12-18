@@ -11,7 +11,10 @@
  * nothing from that moment). Who added or removed it, and when, is the
  * Activity log (staff_assignment.added / staff_assignment.removed, naming
  * the actor), shown below from the Activity reader itself (api.listActivity
- * — no second store).
+ * — no second store). D68 retest: the history shows no start / last-day
+ * wording (older entries included) and names the Individual on person
+ * entries for a viewer who may read that Individual
+ * (staffAssignmentActivityDetail).
  *
  * Enforcement is the database (add_staff_assignment / remove_staff_assignment
  * / list_staff_assignments, members.manage_assignments); this is the surface.
@@ -27,10 +30,14 @@ import { useData } from "../../data/DataProvider";
 import type { Activity } from "../../domain";
 import {
   STAFF_ASSIGNMENT_ACTIONS,
+  staffAssignmentActivityDetail,
   staffAssignmentPlace,
   type StaffAssignmentOptions,
   type StaffAssignmentView,
 } from "../../data/staffAssignments";
+
+/** Every history entry is a staff_assignment.* entry (the query asks for those only). */
+const HISTORY_ACTION = "staff_assignment.history";
 
 export default function StaffAssignmentsControl({
   userId,
@@ -290,7 +297,12 @@ export default function StaffAssignmentsControl({
           <ul aria-labelledby={`assignment-history-${userId}`}>
             {history.map((entry) => (
               <li key={entry.id}>
-                <span>{entry.detail}</span>{" "}
+                {/* D68 retest: never a start / last-day phrase, even on
+                    entries written before D68. The data layer already
+                    cleans these (and names the Individual for a reader who
+                    may see them); this keeps the dialog date-free whatever
+                    the source. Actor and timestamp are shown as recorded. */}
+                <span>{staffAssignmentActivityDetail(HISTORY_ACTION, entry.detail, null, () => null)}</span>{" "}
                 <time className="cell-sub" dateTime={entry.time}>
                   {new Date(entry.time).toLocaleString("en-US", {
                     month: "short",
