@@ -88,7 +88,10 @@ export default function AddIndividualForm({
   );
   // D62: the draft this form is editing (set after the first Save draft).
   const [draftId, setDraftId] = useState<string | null>(draft?.id ?? null);
-  const [draftVersion, setDraftVersion] = useState<number | null>(draft?.version ?? null);
+  // The draft version this form is showing (exact server string). Saves and
+  // activation send it back so a stale copy never overwrites or scrubs a
+  // newer save.
+  const [draftVersion, setDraftVersion] = useState<string | null>(draft?.updatedAt ?? null);
   const [draftNote, setDraftNote] = useState("");
   const mayDraft = Boolean(session && canSaveIntakeDraft(session));
   const mayActivate = Boolean(session && canActivateIntake(session));
@@ -166,11 +169,11 @@ export default function AddIndividualForm({
     try {
       const saved = await api.saveIntakeDraft({
         id: draftId,
-        expectedVersion: draftId ? draftVersion ?? undefined : undefined,
         fields: draftFields,
+        expectedUpdatedAt: draftVersion,
       });
       setDraftId(saved.id);
-      setDraftVersion(saved.version);
+      setDraftVersion(saved.updatedAt);
       setDraftNote(
         "Draft saved. It is not on any roster yet. A photo or PCSP file is not kept in a draft; add it when you activate.",
       );
@@ -225,7 +228,7 @@ export default function AddIndividualForm({
             pageCount: Number(pageCount) || 1,
             effectiveOn,
             intakeDraftId: draftId ?? undefined,
-            intakeDraftVersion: draftId ? draftVersion ?? undefined : undefined,
+            intakeDraftUpdatedAt: draftId ? draftVersion ?? undefined : undefined,
           });
           if (existing && file) {
             await api.uploadDocument({

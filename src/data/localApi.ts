@@ -1471,18 +1471,25 @@ export interface ComplyraApi {
      * on success it is marked activated (one draft, one Individual).
      */
     intakeDraftId?: string;
-    intakeDraftVersion?: number;
+    /**
+     * D62: the draft version (its updatedAt) the form was showing. Activation
+     * is refused if the draft was saved again since, so an old copy never
+     * scrubs a newer save.
+     */
+    intakeDraftUpdatedAt?: string;
   }): Promise<{ id: string; name: string }>;
   /** D62: Intake drafts the signed-in person may see, newest first. */
   listIntakeDrafts(): Promise<IntakeDraft[]>;
   /**
    * D62: save a new draft (no id) or save changes to one. Partial details
-   * are allowed; nothing here creates or touches a live Individual.
+   * are allowed; nothing here creates or touches a live Individual. Saving
+   * changes needs expectedUpdatedAt (the version that was loaded); a save
+   * over a newer save is refused rather than silently overwriting it.
    */
   saveIntakeDraft(input: {
     id?: string | null;
-    expectedVersion?: number;
     fields: Partial<IntakeDraftFields>;
+    expectedUpdatedAt?: string | null;
   }): Promise<IntakeDraft>;
   /** D62: discard a draft (its details are removed; the Activity entry stays). */
   discardIntakeDraft(id: string): Promise<void>;
@@ -10958,7 +10965,7 @@ export class LocalApi implements ComplyraApi {
     effectiveOn?: string;
     enrolledOn?: string;
     intakeDraftId?: string;
-    intakeDraftVersion?: number;
+    intakeDraftUpdatedAt?: string;
   }) {
     const session = assertSession(this.store);
     // D62: creating the live Individual is the intake.activate capability
@@ -10973,30 +10980,21 @@ export class LocalApi implements ComplyraApi {
     }
     const draft = input.intakeDraftId
       ? (this.store.db.intakeDrafts ?? []).find(
-          (row) =>
-            row.id === input.intakeDraftId &&
-            row.agencyId === session.agencyId &&
-            (!row.siteId ||
-              canActAtSite(session, row.siteId, this.store.db.assignments, this.store.db.individuals)),
+          (row) => row.id === input.intakeDraftId && row.agencyId === session.agencyId,
         )
       : undefined;
-    if (input.intakeDraftId && !draft) throw new Error("That intake draft was not found.");
-    if (draft && draft.status !== "draft") throw new Error("That intake draft was already activated.");
+    // Same reach as save / list / discard (mirrors the activation trigger).
     if (
-      draft?.siteId &&
-      session.roleKey === "house_manager" &&
-      session.siteId &&
-      session.siteId !== draft.siteId
+      input.intakeDraftId &&
+      (!draft ||
+        (draft.siteId &&
+          !canActAtSite(session, draft.siteId, this.store.db.assignments, this.store.db.individuals)))
     ) {
-      throw new Error("House managers can add individuals to their own site.");
+      throw new Error("That intake draft was not found.");
     }
-    if (draft) {
-      const currentVersion = draft.version ?? 1;
-      if (input.intakeDraftVersion == null || currentVersion !== input.intakeDraftVersion) {
-        throw new Error(
-          "This intake draft was updated by someone else. Refresh the drafts list and resume it before activating.",
-        );
-      }
+    if (draft && draft.status !== "draft") throw new Error("That intake draft was already activated.");
+    if (draft && input.intakeDraftUpdatedAt !== draft.updatedAt) {
+      throw new Error("Someone else saved this intake draft after you opened it. Reopen it from Intake drafts to see the latest, then activate.");
     }
     const fullName = input.fullName.trim();
     if (!fullName) throw new Error("Enter the individual’s legal name.");
@@ -11063,7 +11061,6 @@ export class LocalApi implements ComplyraApi {
       Object.assign(draft, {
         status: "activated" as const,
         fields: normalizeIntakeDraftFields({}),
-        version: (draft.version ?? 1) + 1,
         activatedIndividualId: person.id,
         activatedBy: session.userId,
         activatedAt: now,
@@ -11129,7 +11126,6 @@ export class LocalApi implements ComplyraApi {
       siteId: row.siteId,
       siteName: (row.siteId && this.store.db.sites.find((s) => s.id === row.siteId)?.name) || "",
       fields: { ...row.fields },
-      version: row.version ?? 1,
       startedBy: row.startedBy,
       startedByName: name(row.startedBy),
       startedAt: row.startedAt,
@@ -11152,8 +11148,8 @@ export class LocalApi implements ComplyraApi {
 
   async saveIntakeDraft(input: {
     id?: string | null;
-    expectedVersion?: number;
     fields: Partial<IntakeDraftFields>;
+    expectedUpdatedAt?: string | null;
   }): Promise<IntakeDraft> {
     const session = assertSession(this.store);
     if (!hasPermission(session, "intake.save_draft")) {
@@ -11180,7 +11176,6 @@ export class LocalApi implements ComplyraApi {
         siteId: fields.siteId || null,
         fields,
         status: "draft",
-        version: 1,
         startedBy: session.userId,
         startedAt: now,
         updatedBy: session.userId,
@@ -11198,19 +11193,14 @@ export class LocalApi implements ComplyraApi {
       if (!found) {
         throw new Error("That intake draft was not found. It may have been activated or discarded.");
       }
-      const currentVersion = found.version ?? 1;
-      if (input.expectedVersion == null || currentVersion !== input.expectedVersion) {
-        throw new Error(
-          "This intake draft was updated by someone else. Refresh the drafts list and resume it to see the latest details.",
-        );
+      if (!input.expectedUpdatedAt || input.expectedUpdatedAt !== found.updatedAt) {
+        throw new Error("Someone else saved this intake draft after you opened it. Reopen it from Intake drafts to see the latest, then make your changes.");
       }
-      Object.assign(found, {
-        fields,
-        siteId: fields.siteId || null,
-        version: currentVersion + 1,
-        updatedBy: session.userId,
-        updatedAt: now,
-      });
+      // A strictly newer version even within the same millisecond, so the
+      // concurrency check above can always tell two saves apart.
+      const version =
+        now > found.updatedAt ? now : new Date(Date.parse(found.updatedAt) + 1).toISOString();
+      Object.assign(found, { fields, siteId: fields.siteId || null, updatedBy: session.userId, updatedAt: version });
       row = found;
       log(this.store, session, "intake_draft.updated",
         `${session.fullName} saved changes to an intake draft.`, "intake_draft", row.id,

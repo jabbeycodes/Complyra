@@ -29,14 +29,21 @@
 --      Per-person grant / revoke through set_pipeline_permission_grant()
 --      (roles.manage, logged). private.can_save_intake_draft() and
 --      private.can_activate_intake() read the role default AND the grant.
---   3. RPCs: save_intake_draft(draft | null, fields) — partial data allowed,
---      no required-field wall (at least one detail; dates must be real dates;
---      a chosen site must be one the caller can reach); list_intake_drafts();
+--   3. RPCs: save_intake_draft(draft | null, fields, expected_updated_at) —
+--      partial data allowed, no required-field wall (at least one detail;
+--      dates must be real dates; a chosen site must be one the caller can
+--      reach). Saving changes to an existing draft is optimistic-concurrency
+--      checked: the caller passes the updated_at it loaded, and a save over a
+--      newer save is refused (no silent overwrite). list_intake_drafts();
 --      discard_intake_draft(draft).
 --   4. Activation = the EXISTING create-Individual insert, carrying
 --      individuals.intake_draft_id (unique). A BEFORE INSERT trigger locks the
---      draft row, refuses a missing / foreign / already-activated draft or an
---      ungranted caller, marks the draft activated and logs it — all inside
+--      draft row, refuses a missing / foreign / already-activated draft, a
+--      draft at a site the caller cannot reach (same scope as save / list /
+--      discard), an ungranted caller, or a STALE activation (the insert's
+--      individuals.intake_draft_updated_at must equal the draft's current
+--      updated_at, so nobody activates from an old copy and scrubs a newer
+--      save), marks the draft activated and logs it — all inside
 --      the insert's transaction. The unique column plus the row lock mean one
 --      draft can never yield two Individuals.
 --   5. individuals INSERT now also requires intake.activate (RESTRICTIVE
@@ -122,7 +129,6 @@ create table if not exists public.intake_drafts (
   site_id uuid references public.sites (id) on delete set null,
   fields jsonb not null default '{}'::jsonb,
   status text not null default 'draft',
-  version integer not null default 1,
   started_by uuid references public.profiles (id) on delete set null,
   started_at timestamptz not null default now(),
   updated_by uuid references public.profiles (id) on delete set null,
@@ -140,9 +146,6 @@ create table if not exists public.intake_drafts (
 create index if not exists intake_drafts_agency_status_idx
   on public.intake_drafts (agency_id, status, updated_at desc);
 
-alter table public.intake_drafts
-  add column if not exists version integer not null default 1;
-
 alter table public.intake_drafts enable row level security;
 -- No client policies and no table privileges: the RPCs are the only door.
 revoke all on table public.intake_drafts from anon, authenticated;
@@ -155,10 +158,14 @@ select private.apply_viewer_guard('public.intake_drafts');
 -- ----------------------------------------------------------------------------
 
 alter table public.individuals
-  add column if not exists intake_draft_id uuid references public.intake_drafts (id) on delete set null,
-  add column if not exists intake_draft_version integer;
+  add column if not exists intake_draft_id uuid references public.intake_drafts (id) on delete set null;
 create unique index if not exists individuals_intake_draft_id_key
   on public.individuals (intake_draft_id) where intake_draft_id is not null;
+-- The draft version (its updated_at) the activator was looking at. The
+-- activation trigger refuses the insert unless it matches the draft's current
+-- version; kept afterwards as provenance and never rewritten.
+alter table public.individuals
+  add column if not exists intake_draft_updated_at timestamptz;
 
 -- ----------------------------------------------------------------------------
 -- 4. Field normalisation and the JSON shape the client reads.
@@ -204,7 +211,6 @@ as $$
     'site_name', coalesce((select s.name from public.sites s where s.id = p_draft.site_id), ''),
     'fields', p_draft.fields,
     'status', p_draft.status,
-    'version', p_draft.version,
     'started_by', p_draft.started_by,
     'started_by_name', coalesce((select p.full_name from public.profiles p where p.id = p_draft.started_by), ''),
     'started_at', p_draft.started_at,
@@ -239,7 +245,7 @@ drop function if exists public.save_intake_draft(uuid, jsonb);
 create or replace function public.save_intake_draft(
   p_draft_id uuid,
   p_fields jsonb,
-  p_expected_version integer default null
+  p_expected_updated_at timestamptz default null
 )
 returns jsonb
 language plpgsql
@@ -310,11 +316,14 @@ begin
     if v_row.id is null then
       raise exception 'That intake draft was not found. It may have been activated or discarded.';
     end if;
-    if p_expected_version is null or v_row.version <> p_expected_version then
-      raise exception 'This intake draft was updated by someone else. Refresh the drafts list and resume it to see the latest details.';
+    -- Optimistic concurrency: only save over the version the caller loaded.
+    if p_expected_updated_at is null or v_row.updated_at <> p_expected_updated_at then
+      raise exception 'Someone else saved this intake draft after you opened it. Reopen it from Intake drafts to see the latest, then make your changes.';
     end if;
     update public.intake_drafts
-    set fields = v_fields, site_id = v_site_id, version = v_row.version + 1, updated_by = auth.uid(), updated_at = now()
+    -- clock_timestamp(), not now(): two saves in one transaction must still
+    -- get different versions.
+    set fields = v_fields, site_id = v_site_id, updated_by = auth.uid(), updated_at = clock_timestamp()
     where id = v_row.id
     returning * into v_row;
     insert into public.audit_events (agency_id, actor_id, action, target_type, target_id, detail, metadata)
@@ -326,8 +335,8 @@ begin
   return private.intake_draft_json(v_row);
 end;
 $$;
-revoke all on function public.save_intake_draft(uuid, jsonb, integer) from public, anon;
-grant execute on function public.save_intake_draft(uuid, jsonb, integer) to authenticated;
+revoke all on function public.save_intake_draft(uuid, jsonb, timestamptz) from public, anon;
+grant execute on function public.save_intake_draft(uuid, jsonb, timestamptz) to authenticated;
 
 create or replace function public.list_intake_drafts()
 returns jsonb
@@ -412,18 +421,23 @@ begin
        and new.intake_draft_id is distinct from old.intake_draft_id then
       raise exception 'An Individual''s intake draft link cannot be changed.';
     end if;
+    if new.intake_draft_updated_at is not null
+       and new.intake_draft_updated_at is distinct from old.intake_draft_updated_at then
+      raise exception 'An Individual''s intake draft link cannot be changed.';
+    end if;
     return new;
   end if;
   if new.intake_draft_id is null then
-    new.intake_draft_version := null;
     return new;
   end if;
   select * into v_draft from public.intake_drafts where id = new.intake_draft_id for update;
-  if v_draft.id is null
-     or v_draft.agency_id <> new.agency_id
-     or (auth.uid() is not null
-         and v_draft.site_id is not null
-         and not private.can_read_site(new.agency_id, v_draft.site_id)) then
+  if v_draft.id is null or v_draft.agency_id <> new.agency_id then
+    raise exception 'That intake draft was not found.';
+  end if;
+  -- Same reach as save / list / discard: a draft filed at a site the caller
+  -- cannot read is not theirs to consume (and does not reveal itself).
+  if auth.uid() is not null and v_draft.site_id is not null
+     and not private.can_read_site(new.agency_id, v_draft.site_id) then
     raise exception 'That intake draft was not found.';
   end if;
   if v_draft.status <> 'draft' then
@@ -432,27 +446,16 @@ begin
   if auth.uid() is not null and not private.can_activate_intake(new.agency_id) then
     raise exception 'You do not have permission to activate an Individual.';
   end if;
+  -- Activate only from the version the activator was looking at: a newer
+  -- save by someone else must not be scrubbed by an activation from an old
+  -- copy.
   if auth.uid() is not null
-     and exists (
-       select 1 from public.memberships m
-       where m.user_id = auth.uid()
-         and m.agency_id = new.agency_id
-         and m.role_key = 'house_manager'
-         and m.site_id is not null
-         and (m.expires_on is null or m.expires_on >= (now() at time zone 'America/Chicago')::date)
-         and (m.site_id <> new.site_id
-              or (v_draft.site_id is not null and m.site_id <> v_draft.site_id))
-     ) then
-    raise exception 'House managers can add individuals to their own site.';
-  end if;
-  if (auth.uid() is not null and new.intake_draft_version is null)
-     or (new.intake_draft_version is not null and v_draft.version <> new.intake_draft_version) then
-    raise exception 'This intake draft was updated by someone else. Refresh the drafts list and resume it before activating.';
+     and new.intake_draft_updated_at is distinct from v_draft.updated_at then
+    raise exception 'Someone else saved this intake draft after you opened it. Reopen it from Intake drafts to see the latest, then activate.';
   end if;
   update public.intake_drafts
   set status = 'activated',
       fields = '{}'::jsonb,
-      version = v_draft.version + 1,
       activated_individual_id = new.id,
       activated_by = auth.uid(),
       activated_at = now(),
@@ -472,7 +475,7 @@ revoke all on function private.individuals_intake_draft_activation() from public
 
 drop trigger if exists individuals_intake_draft_activation on public.individuals;
 create trigger individuals_intake_draft_activation
-before insert or update of intake_draft_id on public.individuals
+before insert or update of intake_draft_id, intake_draft_updated_at on public.individuals
 for each row execute function private.individuals_intake_draft_activation();
 
 -- ----------------------------------------------------------------------------

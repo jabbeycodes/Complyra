@@ -155,13 +155,12 @@ describe("D62: pure draft rules", () => {
 
   it("maps the hosted RPC row", () => {
     const d = mapIntakeDraft({
-      id: "d1", agency_id: "a", site_id: null, site_name: "", status: "draft", version: 3,
+      id: "d1", agency_id: "a", site_id: null, site_name: "", status: "draft",
       fields: { fullName: " X ", extra: "dropped" }, started_by: "u", started_by_name: "Starter",
       started_at: "2026-12-17T10:00:00Z", updated_by: "u", updated_by_name: "Starter", updated_at: "2026-12-17T10:00:00Z",
     });
     assert.equal(d.fields.fullName, "X");
     assert.equal((d.fields as unknown as Record<string, unknown>).extra, undefined);
-    assert.equal(d.version, 3);
     assert.equal(d.startedByName, "Starter");
   });
 });
@@ -193,74 +192,31 @@ describe("D62: a draft is not a live Individual (local API)", () => {
 
     await w.asRole("house_manager");
     const updated = await w.api.saveIntakeDraft({
-      id: first.id,
-      expectedVersion: listed!.version,
-      fields: { ...listed!.fields, dmhId: "DMH-0" },
+      id: first.id, fields: { ...listed!.fields, dmhId: "DMH-0" }, expectedUpdatedAt: listed!.updatedAt,
     });
     assert.equal(updated.id, first.id);
-    assert.equal(updated.version, first.version + 1);
     assert.equal(updated.fields.dmhId, "DMH-0");
     assert.equal(w.s.db.intakeDrafts!.length, 1, "no second row");
     assert.equal(updated.startedBy, pm.userId, "the starter is kept");
   });
 
-  it("rejects stale draft saves and stale activations instead of overwriting newer edits", async () => {
+  it("a save from a stale copy is refused instead of overwriting a newer save", async () => {
     const w = world();
-    const house = await w.emptyHouse();
     await w.asRole("program_manager");
-    const v1 = await w.api.saveIntakeDraft({ fields: { ...PARTIAL, siteId: house } });
-    assert.equal(v1.version, 1);
-
-    // Another staff member saves a newer revision.
-    await w.asRole("administrator");
-    const v2 = await w.api.saveIntakeDraft({
-      id: v1.id,
-      expectedVersion: v1.version,
-      fields: { ...v1.fields, goesBy: "Newer Name", dmhId: "DMH-99" },
-    });
-    assert.equal(v2.version, 2);
-
-    // A stale save using v1 is rejected and preserves v2's fields.
-    await w.asRole("program_manager");
+    const first = await w.api.saveIntakeDraft({ fields: { ...PARTIAL } });
+    // Two people resume the same version; one saves first.
+    await w.api.saveIntakeDraft({ id: first.id, fields: { ...PARTIAL, dmhId: "DMH-NEW" }, expectedUpdatedAt: first.updatedAt });
+    await w.asRole("house_manager");
     await assert.rejects(
-      w.api.saveIntakeDraft({
-        id: v1.id,
-        expectedVersion: v1.version,
-        fields: { ...v1.fields, goesBy: "Stale Name" },
-      }),
-      /updated by someone else/,
+      w.api.saveIntakeDraft({ id: first.id, fields: { ...PARTIAL, goesBy: "Old copy" }, expectedUpdatedAt: first.updatedAt }),
+      /Someone else saved this intake draft/,
     );
-    const [afterStaleSave] = await w.api.listIntakeDrafts();
-    assert.equal(afterStaleSave!.version, 2);
-    assert.equal(afterStaleSave!.fields.goesBy, "Newer Name");
-    assert.equal(afterStaleSave!.fields.dmhId, "DMH-99");
-
-    // A stale activation using v1 is rejected, creates no Individual, and keeps the draft intact.
-    const countBefore = w.s.db.individuals.length;
     await assert.rejects(
-      w.api.createIndividual({
-        fullName: PARTIAL.fullName,
-        dateOfBirth: "1990-04-02",
-        siteId: house,
-        intakeDraftId: v1.id,
-        intakeDraftVersion: v1.version,
-      }),
-      /updated by someone else/,
+      w.api.saveIntakeDraft({ id: first.id, fields: { ...PARTIAL } }),
+      /Someone else saved this intake draft/, "saving changes needs the loaded version",
     );
-    assert.equal(w.s.db.individuals.length, countBefore);
-    const [stillOpen] = await w.api.listIntakeDrafts();
-    assert.equal(stillOpen!.version, 2);
-    assert.equal(stillOpen!.fields.goesBy, "Newer Name");
-
-    // Activating with the current version succeeds.
-    await w.api.createIndividual({
-      fullName: PARTIAL.fullName,
-      dateOfBirth: "1990-04-02",
-      siteId: house,
-      intakeDraftId: v2.id,
-      intakeDraftVersion: v2.version,
-    });
-    assert.equal(w.s.db.individuals.length, countBefore + 1);
+    const [listed] = await w.api.listIntakeDrafts();
+    assert.equal(listed!.fields.dmhId, "DMH-NEW", "the newer save is intact");
   });
 
   it("discard removes the draft and its details", async () => {
@@ -285,7 +241,7 @@ describe("D62: a draft is not a live Individual (local API)", () => {
       dateOfBirth: "1990-04-02",
       siteId: house,
       intakeDraftId: draft.id,
-      intakeDraftVersion: draft.version,
+      intakeDraftUpdatedAt: draft.updatedAt,
     });
     assert.equal(w.s.db.individuals.length, countBefore + 1);
     assert.equal(w.s.db.individuals.filter((p) => p.fullName === PARTIAL.fullName).length, 1);
@@ -297,75 +253,64 @@ describe("D62: a draft is not a live Individual (local API)", () => {
 
     await assert.rejects(
       w.api.createIndividual({
-        fullName: "Another Test Person",
-        dateOfBirth: "1991-01-01",
-        siteId: house,
-        intakeDraftId: draft.id,
-        intakeDraftVersion: draft.version,
+        fullName: "Another Test Person", dateOfBirth: "1991-01-01", siteId: house, intakeDraftId: draft.id,
       }),
       /already activated/,
     );
     assert.equal(w.s.db.individuals.length, countBefore + 1, "the second attempt created nothing");
     await assert.rejects(
-      w.api.saveIntakeDraft({ id: draft.id, expectedVersion: draft.version, fields: { ...PARTIAL } }),
-      /not found/,
-      "an activated draft cannot be edited back into the queue",
-    );
+      w.api.saveIntakeDraft({ id: draft.id, fields: { ...PARTIAL }, expectedUpdatedAt: row.updatedAt }),
+      /not found/, "an activated draft cannot be edited back into the queue");
   });
 
-  it("refuses activating a draft scoped to another site", async () => {
+  it("activation from a stale copy is refused and scrubs nothing", async () => {
     const w = world();
-    const otherHouse = await w.emptyHouse();
+    const house = await w.emptyHouse();
     await w.asRole("program_manager");
-    const otherDraft = await w.api.saveIntakeDraft({
-      fields: { ...PARTIAL, siteId: otherHouse },
+    const draft = await w.api.saveIntakeDraft({ fields: { ...PARTIAL, siteId: house } });
+    const newer = await w.api.saveIntakeDraft({
+      id: draft.id, fields: { ...PARTIAL, siteId: house, dmhId: "DMH-NEW" }, expectedUpdatedAt: draft.updatedAt,
     });
-
-    // A house manager scoped to their own site cannot consume another site's draft.
-    const hm = await w.asRole("house_manager");
-    const hmSiteId = hm.siteId!;
     const countBefore = w.s.db.individuals.length;
-    await assert.rejects(
-      w.api.createIndividual({
-        fullName: PARTIAL.fullName,
-        dateOfBirth: "1990-04-02",
-        siteId: hmSiteId,
-        intakeDraftId: otherDraft.id,
-        intakeDraftVersion: otherDraft.version,
-      }),
-      /not found/,
-    );
-    assert.equal(w.s.db.individuals.length, countBefore);
-    const row = w.s.db.intakeDrafts!.find((d) => d.id === otherDraft.id)!;
-    assert.equal(row.status, "draft", "the other site's draft is untouched");
-    assert.equal(row.fields.fullName, PARTIAL.fullName, "the other site's draft details are not scrubbed");
-
-    // Even with an active house assignment at the other site (making the draft readable),
-    // a house manager still cannot activate that house's draft into their own site.
-    w.s.db.assignments.push({
-      id: "assign-hm-other-house",
-      agencyId: w.agencyId,
-      userId: hm.userId,
-      individualId: null,
-      siteId: otherHouse,
-      startsOn: centralTodayIso(),
-      endsOn: null,
+    for (const version of [draft.updatedAt, undefined]) {
+      await assert.rejects(
+        w.api.createIndividual({
+          fullName: PARTIAL.fullName, dateOfBirth: "1990-04-02", siteId: house,
+          intakeDraftId: draft.id, intakeDraftUpdatedAt: version,
+        }),
+        /Someone else saved this intake draft/,
+      );
+    }
+    assert.equal(w.s.db.individuals.length, countBefore, "no Individual from the old copy");
+    const row = w.s.db.intakeDrafts!.find((d) => d.id === draft.id)!;
+    assert.equal(row.status, "draft");
+    assert.equal(row.fields.dmhId, "DMH-NEW", "the newer save was not scrubbed");
+    await w.api.createIndividual({
+      fullName: PARTIAL.fullName, dateOfBirth: "1990-04-02", siteId: house,
+      intakeDraftId: draft.id, intakeDraftUpdatedAt: newer.updatedAt,
     });
-    const visibleDrafts = await w.api.listIntakeDrafts();
-    assert.ok(visibleDrafts.some((d) => d.id === otherDraft.id), "assigned house's draft is readable");
+    assert.equal(w.s.db.individuals.length, countBefore + 1, "the current version activates");
+  });
+
+  it("a draft at a site the activator cannot reach cannot be consumed", async () => {
+    const w = world();
+    const hm = w.member("house_manager");
+    const otherSite = w.s.db.sites.find(
+      (x) => x.agencyId === w.agencyId && x.id !== hm.siteId && x.id !== w.site.id,
+    ) ?? w.s.db.sites.find((x) => x.agencyId === w.agencyId && x.id !== hm.siteId)!;
+    await w.asRole("administrator");
+    const draft = await w.api.saveIntakeDraft({ fields: { ...PARTIAL, siteId: otherSite.id } });
+    await w.as(hm.userId);
+    const count = w.s.db.individuals.length;
     await assert.rejects(
       w.api.createIndividual({
-        fullName: PARTIAL.fullName,
-        dateOfBirth: "1990-04-02",
-        siteId: hmSiteId,
-        intakeDraftId: otherDraft.id,
-        intakeDraftVersion: otherDraft.version,
+        fullName: PARTIAL.fullName, dateOfBirth: "1990-04-02", siteId: hm.siteId!,
+        intakeDraftId: draft.id, intakeDraftUpdatedAt: draft.updatedAt,
       }),
-      /own site/,
+      /That intake draft was not found/,
     );
-    assert.equal(w.s.db.individuals.length, countBefore);
-    assert.equal(row.status, "draft", "the assigned house's draft is still untouched");
-    assert.equal(row.fields.fullName, PARTIAL.fullName, "the assigned house's draft details are still not scrubbed");
+    assert.equal(w.s.db.individuals.length, count);
+    assert.equal(w.s.db.intakeDrafts!.find((d) => d.id === draft.id)!.status, "draft", "the draft is untouched");
   });
 });
 
@@ -423,15 +368,12 @@ describe("D62: Activity log", () => {
     const house = await w.emptyHouse();
     const pm = await w.asRole("program_manager");
     const a = await w.api.saveIntakeDraft({ fields: { ...PARTIAL } });
-    const a2 = await w.api.saveIntakeDraft({ id: a.id, expectedVersion: a.version, fields: { ...PARTIAL, goesBy: "Test" } });
+    const a2 = await w.api.saveIntakeDraft({ id: a.id, fields: { ...PARTIAL, goesBy: "Test" }, expectedUpdatedAt: a.updatedAt });
     const b = await w.api.saveIntakeDraft({ fields: { ...PARTIAL, fullName: "Second Test Person" } });
     await w.api.discardIntakeDraft(b.id);
     const created = await w.api.createIndividual({
-      fullName: PARTIAL.fullName,
-      dateOfBirth: "1990-04-02",
-      siteId: house,
-      intakeDraftId: a2.id,
-      intakeDraftVersion: a2.version,
+      fullName: PARTIAL.fullName, dateOfBirth: "1990-04-02", siteId: house, intakeDraftId: a.id,
+      intakeDraftUpdatedAt: a2.updatedAt,
     });
     const rows = w.s.db.audit.filter((r) => (INTAKE_DRAFT_ACTIONS as readonly string[]).includes(r.action));
     assert.deepEqual(rows.map((r) => r.action).reverse(), [
@@ -468,15 +410,17 @@ describe("D62: hosted enforcement (20261218180000)", () => {
     assert.match(migration, /insert into public\.audit_events \(agency_id, actor_id,/);
   });
 
-  it("activation is one-to-one, locked, site-scoped, version-checked, permission-checked and restrictive", () => {
+  it("activation is one-to-one, locked, permission-checked and restrictive", () => {
     assert.match(migration, /create unique index if not exists individuals_intake_draft_id_key/);
     assert.match(migration, /for update;\s+if v_draft\.id is null/);
-    assert.match(migration, /and v_draft\.site_id is not null\s+and not private\.can_read_site\(new\.agency_id, v_draft\.site_id\)/);
-    assert.match(migration, /m\.role_key = 'house_manager'[\s\S]*?v_draft\.site_id is not null and m\.site_id <> v_draft\.site_id/);
     assert.match(migration, /if v_draft\.status <> 'draft' then\s+raise exception 'That intake draft was already activated\.'/);
-    assert.match(migration, /v_row\.version <> p_expected_version/);
-    assert.match(migration, /v_draft\.version <> new\.intake_draft_version/);
     assert.match(migration, /create policy individuals_insert_intake_activate on public\.individuals\s+as restrictive for insert to authenticated/);
-    assert.match(migration, /before insert or update of intake_draft_id on public\.individuals/);
+    assert.match(migration, /before insert or update of intake_draft_id, intake_draft_updated_at on public\.individuals/);
+  });
+
+  it("activation checks site reach and the draft version; saves are version-checked", () => {
+    assert.match(migration, /not private\.can_read_site\(new\.agency_id, v_draft\.site_id\) then\s+raise exception 'That intake draft was not found\.'/);
+    assert.match(migration, /new\.intake_draft_updated_at is distinct from v_draft\.updated_at then/);
+    assert.match(migration, /p_expected_updated_at is null or v_row\.updated_at <> p_expected_updated_at then/);
   });
 });

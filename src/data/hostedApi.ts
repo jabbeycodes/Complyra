@@ -7673,7 +7673,7 @@ export class HostedApi implements ComplyraApi {
     effectiveOn?: string;
     enrolledOn?: string;
     intakeDraftId?: string;
-    intakeDraftVersion?: number;
+    intakeDraftUpdatedAt?: string;
   }): Promise<{ id: string; name: string }> {
     const session = await this.requireSession();
     // D62: the live Individual is created by an intake.activate holder only.
@@ -7728,12 +7728,12 @@ export class HostedApi implements ComplyraApi {
         date_of_birth: input.dateOfBirth,
         // D62: the activation trigger locks this draft, refuses a used or
         // foreign one, marks it activated and logs it — in this insert.
+        // intake_draft_updated_at is the version the form showed; the trigger
+        // refuses a stale one (passed through as the exact server string).
         ...(input.intakeDraftId
           ? {
               intake_draft_id: input.intakeDraftId,
-              ...(input.intakeDraftVersion != null
-                ? { intake_draft_version: input.intakeDraftVersion }
-                : {}),
+              intake_draft_updated_at: input.intakeDraftUpdatedAt ?? null,
             }
           : {}),
       })
@@ -7795,8 +7795,8 @@ export class HostedApi implements ComplyraApi {
 
   async saveIntakeDraft(input: {
     id?: string | null;
-    expectedVersion?: number;
     fields: Partial<IntakeDraftFields>;
+    expectedUpdatedAt?: string | null;
   }): Promise<IntakeDraft> {
     const session = await this.requireSession();
     this.requirePermission(session, "intake.save_draft");
@@ -7804,7 +7804,7 @@ export class HostedApi implements ComplyraApi {
     const { data, error } = await this.client.rpc("save_intake_draft", {
       p_draft_id: input.id ?? null,
       p_fields: fields,
-      p_expected_version: input.expectedVersion ?? null,
+      p_expected_updated_at: input.id ? input.expectedUpdatedAt ?? null : null,
     });
     throwIf(error, "Could not save the intake draft.");
     return mapIntakeDraft((data ?? {}) as Record<string, unknown>);
