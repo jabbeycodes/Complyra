@@ -106,6 +106,21 @@ import {
   rollPayPeriodsForward,
 } from "./hr";
 import {
+  buildTimeExceptions,
+  deriveTimeExceptions,
+  isTimeExceptionKind,
+  missedPunchDenyNeedsNote,
+  timeExceptionOverrideProblem,
+  MISSED_PUNCH_DENY_NOTE_REQUIRED,
+  TIME_EXCEPTION_ACK_NOTE_REQUIRED,
+  TIME_EXCEPTION_NOT_PENDING,
+  TIME_EXCEPTION_OWN_ACK,
+  TIME_EXCEPTION_REPORT_NOT_ACKABLE,
+  type DerivedTimeException,
+  type TimeException,
+  type TimeExceptionAck,
+} from "./timeExceptions";
+import {
   DEFAULT_BINDER_TEMPLATE,
   binderTemplateForRole,
   cloneBinderTemplate,
@@ -539,7 +554,25 @@ export interface HrStore {
     status: "approved" | "changes_requested",
     note?: string,
     review?: TimecardReview,
+    /**
+     * Time exception system: approving a timecard while critical exceptions
+     * are still pending needs an explicit override note. The database
+     * refuses the approval without one (private.gate_timecard_exceptions)
+     * and logs the note to Activity with the approver.
+     */
+    opts?: { exceptionOverrideNote?: string | null },
   ): Promise<HrTimecardApproval>;
+  /*
+   * Time exception system (20261218213000). Optional on the interface so the
+   * many partial test doubles keep compiling; both real stores implement
+   * them. listTimeExceptions returns every exception in the Central
+   * work-date window [from, to] that the viewer's scope covers (house
+   * assignment scope — the roster rule), with status and history.
+   * acknowledgeTimeException records a note against one pending exception
+   * (never your own; a reported missed punch is decided, not acknowledged).
+   */
+  listTimeExceptions?(range: { from: string; to: string }): Promise<TimeException[]>;
+  acknowledgeTimeException?(exceptionKey: string, note: string): Promise<TimeExceptionAck>;
   /* HR documents */
   listDocuments(): Promise<HrDocument[]>;
   createDocument(input: HrDocumentInput): Promise<HrDocument>;
@@ -997,7 +1030,82 @@ function mapApproval(r: Record<string, unknown>): HrTimecardApproval {
     amendmentOpenedAt: r.amendment_opened_at == null ? null : String(r.amendment_opened_at),
     amendmentSubmittedAt: r.amendment_submitted_at == null ? null : String(r.amendment_submitted_at),
     amendmentNote: r.amendment_note == null ? null : String(r.amendment_note),
+    exceptionOverrideNote:
+      r.exception_override_note == null ? null : String(r.exception_override_note),
   };
+}
+
+function mapTimeExceptionAck(r: Record<string, unknown>): TimeExceptionAck {
+  return {
+    id: String(r.id),
+    agencyId: String(r.agency_id ?? ""),
+    exceptionKey: String(r.exception_key),
+    kind: (isTimeExceptionKind(r.kind) ? r.kind : "missed_out"),
+    staffId: String(r.staff_id),
+    siteId: r.site_id == null ? null : String(r.site_id),
+    workDate: String(r.work_date ?? "").slice(0, 10),
+    note: String(r.note ?? ""),
+    acknowledgedBy: String(r.acknowledged_by ?? ""),
+    acknowledgedByName: r.acknowledged_by_name == null ? null : String(r.acknowledged_by_name),
+    acknowledgedAt: String(r.acknowledged_at ?? ""),
+    resolvedAt: r.resolved_at == null ? null : String(r.resolved_at),
+    resolvedBy: r.resolved_by == null ? null : String(r.resolved_by),
+    resolvedByName: r.resolved_by_name == null ? null : String(r.resolved_by_name),
+    resolutionNote: r.resolution_note == null ? null : String(r.resolution_note),
+  };
+}
+
+function mapDerivedTimeException(r: Record<string, unknown>): DerivedTimeException | null {
+  if (!isTimeExceptionKind(r.kind)) return null;
+  const num = (v: unknown) => (v == null ? null : Number(v));
+  const str = (v: unknown) => (v == null ? null : String(v));
+  return {
+    key: String(r.key),
+    kind: r.kind,
+    severity: r.severity === "critical" ? "critical" : "non_critical",
+    staffId: String(r.staff_id),
+    siteId: str(r.site_id),
+    workDate: String(r.work_date ?? "").slice(0, 10),
+    at: String(r.at),
+    punchId: str(r.punch_id),
+    reportId: str(r.report_id),
+    punchAt: str(r.punch_at),
+    shiftStartsAt: str(r.shift_starts_at),
+    shiftEndsAt: str(r.shift_ends_at),
+    workedMinutes: num(r.worked_minutes),
+    scheduledMinutes: num(r.scheduled_minutes),
+  };
+}
+
+/**
+ * list_time_exceptions payload → queue rows. The RPC returns the pieces
+ * (derived rows, acknowledgments, reports — each already scope-filtered) plus
+ * display names; the statuses come from the one shared rule.
+ */
+function timeExceptionsFromPayload(
+  payload: Record<string, unknown>,
+  range: { from: string; to: string },
+): TimeException[] {
+  const list = (v: unknown) => (Array.isArray(v) ? (v as Record<string, unknown>[]) : []);
+  const names = (payload.names ?? {}) as Record<string, string>;
+  const siteNames = (payload.site_names ?? {}) as Record<string, string>;
+  const derived = list(payload.derived)
+    .map(mapDerivedTimeException)
+    .filter((d): d is DerivedTimeException => d !== null);
+  const acks = list(payload.acks).map(mapTimeExceptionAck);
+  const reports = list(payload.reports).map(mapMissedReport);
+  return buildTimeExceptions({
+    derived,
+    acks,
+    reports,
+    from: range.from,
+    to: range.to,
+    nameOf: (id) => (id ? names[id] ?? null : null),
+  }).map((row) => ({
+    ...row,
+    staffName: names[row.staffId] ?? null,
+    siteName: row.siteId ? siteNames[row.siteId] ?? null : null,
+  }));
 }
 
 function mapDocument(r: Record<string, unknown>): HrDocument {
@@ -2294,9 +2402,16 @@ export class SupabaseHrStore implements HrStore {
     status: "approved" | "changes_requested",
     note?: string,
     review?: TimecardReview,
+    opts?: { exceptionOverrideNote?: string | null },
   ): Promise<HrTimecardApproval> {
     const existing = await this.getTimecardApproval(periodId, staffId);
     const trimmed = note?.trim() ? note.trim() : null;
+    // Time exception system: the override note rides the approval write; the
+    // database gate decides whether one is needed and logs it.
+    const override =
+      status === "approved" && opts?.exceptionOverrideNote?.trim()
+        ? { exception_override_note: opts.exceptionOverrideNote.trim() }
+        : {};
     // The approval records what the reviewer saw; the server verifies the
     // punch set and freezes it (20261209150000).
     const frozen = (r: TimecardReview | undefined) => {
@@ -2316,7 +2431,7 @@ export class SupabaseHrStore implements HrStore {
       if (status === "changes_requested" && !trimmed) throw new Error(TIMECARD_RETURN_NEEDS_REASON);
       const patch =
         status === "approved"
-          ? { amendment_status: null, note: trimmed, ...frozen(review) }
+          ? { amendment_status: null, note: trimmed, ...frozen(review), ...override }
           : { amendment_status: "open", amendment_note: trimmed };
       const { data, error } = await this.client
         .from("hr_timecard_approvals")
@@ -2332,7 +2447,7 @@ export class SupabaseHrStore implements HrStore {
       decided_by: this.userId,
       decided_at: nowIso(),
       note: trimmed,
-      ...(status === "approved" ? frozen(review) : {}),
+      ...(status === "approved" ? { ...frozen(review), ...override } : {}),
     };
     if (existing) {
       const { data, error } = await this.client
@@ -4537,6 +4652,9 @@ export class SupabaseHrStore implements HrStore {
     approve: boolean,
     note?: string,
   ): Promise<HrMissedPunchReport> {
+    // Time exception system: a denial needs a note the employee can read
+    // (the database refuses one without it too).
+    if (missedPunchDenyNeedsNote(approve, note)) throw new Error(MISSED_PUNCH_DENY_NOTE_REQUIRED);
     // One transaction in the database: the punches, their correction records
     // and the decision all save, or none do.
     const { data, error } = await this.client.rpc("decide_missed_punch_report", {
@@ -4546,6 +4664,28 @@ export class SupabaseHrStore implements HrStore {
     });
     throwIf(error, "Could not decide the missed-punch report");
     return mapMissedReport(data as Record<string, unknown>);
+  }
+
+  async listTimeExceptions(range: { from: string; to: string }): Promise<TimeException[]> {
+    // Derived server-side (private.derive_time_exceptions) for exactly the
+    // houses the caller's scope covers; the statuses are joined here by the
+    // one shared rule (buildTimeExceptions).
+    const { data, error } = await this.client.rpc("list_time_exceptions", {
+      p_from: range.from,
+      p_to: range.to,
+    });
+    throwIf(error, "Could not load time exceptions");
+    return timeExceptionsFromPayload((data ?? {}) as Record<string, unknown>, range);
+  }
+
+  async acknowledgeTimeException(exceptionKey: string, note: string): Promise<TimeExceptionAck> {
+    if (!note.trim()) throw new Error(TIME_EXCEPTION_ACK_NOTE_REQUIRED);
+    const { data, error } = await this.client.rpc("acknowledge_time_exception", {
+      p_key: exceptionKey,
+      p_note: note.trim(),
+    });
+    throwIf(error, "Could not acknowledge the exception");
+    return mapTimeExceptionAck(data as Record<string, unknown>);
   }
 
   async getPunchRules(): Promise<HrPunchRules> {
@@ -4658,6 +4798,8 @@ interface LocalBucket {
   /** Display-name hints for the local kiosk (test seed only; not a DB column). */
   kioskDisplayNames?: Record<string, string>;
   missedReports: HrMissedPunchReport[];
+  /** Time exception system: stored acknowledgments (mirrors hr_time_exception_acks). */
+  timeExceptionAcks: TimeExceptionAck[];
   punchRules: HrPunchRules | null;
   /** True once the kiosk test seed has been written (tests only). */
   kioskTestSeeded?: boolean;
@@ -4775,6 +4917,7 @@ function emptyBucket(): LocalBucket {
     clockPasses: [],
     kioskAudit: [],
     missedReports: [],
+    timeExceptionAcks: [],
     punchRules: null,
     remoteGrants: [],
     evidence: {},
@@ -5692,6 +5835,7 @@ class LocalHrStore implements HrStore {
         if (!Array.isArray(bucket.clockPasses)) bucket.clockPasses = [];
         if (!Array.isArray(bucket.kioskAudit)) bucket.kioskAudit = [];
         if (!Array.isArray(bucket.missedReports)) bucket.missedReports = [];
+        if (!Array.isArray(bucket.timeExceptionAcks)) bucket.timeExceptionAcks = [];
         if (bucket.punchRules === undefined) bucket.punchRules = null;
         // Buckets written before remote-punch grants existed have no grants array.
         if (!Array.isArray(bucket.remoteGrants)) bucket.remoteGrants = [];
@@ -6479,8 +6623,23 @@ class LocalHrStore implements HrStore {
     status: "approved" | "changes_requested",
     note?: string,
     review?: TimecardReview,
+    opts?: { exceptionOverrideNote?: string | null },
   ): Promise<HrTimecardApproval> {
     if (staffId === this.userId) throw new Error("Someone else must decide your own timecard.");
+    // Time exception system: never approve silently over pending critical
+    // exceptions (the database gate's local mirror).
+    let overrideNote: string | null = null;
+    if (status === "approved") {
+      const period = this.load().periods.find((p) => p.id === periodId);
+      if (period) {
+        const rows = (await this.listTimeExceptions({ from: period.startsOn, to: period.endsOn }))
+          .filter((r) => r.staffId === staffId);
+        const pendingCritical = rows.filter((r) => r.status === "pending" && r.severity === "critical").length;
+        const problem = timeExceptionOverrideProblem(pendingCritical, opts?.exceptionOverrideNote);
+        if (problem) throw new Error(problem);
+        if (pendingCritical > 0) overrideNote = opts!.exceptionOverrideNote!.trim();
+      }
+    }
     return this.mutate((b) => {
       let approval = b.approvals.find(
         (a) => a.payPeriodId === periodId && a.staffId === staffId,
@@ -6514,6 +6673,7 @@ class LocalHrStore implements HrStore {
           amendmentOpenedAt: null,
           amendmentSubmittedAt: null,
           amendmentNote: null,
+          exceptionOverrideNote: overrideNote,
         });
         this.recordTimecardEvent(b, approval, "reapproved", at);
         return { ...approval };
@@ -6528,13 +6688,19 @@ class LocalHrStore implements HrStore {
           decidedBy: this.userId,
           decidedAt: at,
           note: trimmed,
+          exceptionOverrideNote: status === "approved" ? overrideNote : null,
         };
         if (status === "approved") this.freezeApproval(b, approval, review);
         b.approvals.push(approval);
       } else {
         const next: HrTimecardApproval = { ...approval, status };
         if (status === "approved") this.freezeApproval(b, next, review);
-        Object.assign(approval, next, { decidedBy: this.userId, decidedAt: at, note: trimmed });
+        Object.assign(approval, next, {
+          decidedBy: this.userId,
+          decidedAt: at,
+          note: trimmed,
+          exceptionOverrideNote: status === "approved" ? overrideNote : null,
+        });
       }
       this.recordTimecardEvent(b, approval, status, at);
       return { ...approval };
@@ -8628,6 +8794,7 @@ class LocalHrStore implements HrStore {
     approve: boolean,
     note?: string,
   ): Promise<HrMissedPunchReport> {
+    if (missedPunchDenyNeedsNote(approve, note)) throw new Error(MISSED_PUNCH_DENY_NOTE_REQUIRED);
     const reviewNote = note?.trim() ? note.trim() : null;
     return this.mutate((b) => {
       const report = b.missedReports.find(
@@ -8688,6 +8855,105 @@ class LocalHrStore implements HrStore {
       report.reviewedAt = decidedAt;
       report.reviewNote = reviewNote;
       return report;
+    });
+  }
+
+  /**
+   * Local mirror of the time-exception scope (private.time_exception_in_scope):
+   * agency-wide seats see every house; everyone else sees their home house
+   * and their house-level assignments. A row with no house follows the
+   * employee's home house.
+   */
+  private timeExceptionScope(): ((siteId: string | null, staffId: string) => boolean) {
+    const role = this.swapScope?.roleKey ?? this.actorRoleKey ?? "";
+    if (["administrator", "compliance_admin", "degreed_professional_manager", "program_manager", "hr"].includes(role)) {
+      return () => true;
+    }
+    if (!this.swapScope) return () => true;
+    const sites = new Set<string>([
+      ...(this.swapScope.siteId ? [this.swapScope.siteId] : []),
+      ...(this.swapScope.assignmentSiteIds ?? []),
+    ]);
+    const home = new Map(this.swapScope.staffDirectory.map((s) => [s.id, s.siteId ?? null]));
+    return (siteId, staffId) => {
+      const site = siteId ?? home.get(staffId) ?? null;
+      return site !== null && sites.has(site);
+    };
+  }
+
+  private deriveLocalTimeExceptions(range: { from: string; to: string }): DerivedTimeException[] {
+    const b = this.load();
+    return deriveTimeExceptions({
+      punches: b.punches.filter((p) => p.agencyId === this.agencyId || !p.agencyId),
+      shifts: this.agencyShifts(),
+      reports: b.missedReports.filter((r) => r.agencyId === this.agencyId),
+      graceMinutes: b.punchRules?.graceMinutes ?? null,
+      nowIso: nowIso(),
+      from: range.from,
+      to: range.to,
+    });
+  }
+
+  async listTimeExceptions(range: { from: string; to: string }): Promise<TimeException[]> {
+    const inScope = this.timeExceptionScope();
+    const derived = this.deriveLocalTimeExceptions(range).filter((d) => inScope(d.siteId, d.staffId));
+    const keys = new Set(derived.map((d) => d.key));
+    const b = this.load();
+    // An acknowledged exception the data no longer produces was fixed:
+    // stamp its resolution once (the hosted punch trigger's local mirror).
+    const unresolved = b.timeExceptionAcks.filter(
+      (a) => a.resolvedAt === null && !keys.has(a.exceptionKey) && a.workDate >= range.from && a.workDate <= range.to,
+    );
+    if (unresolved.length > 0) {
+      this.mutate((bucket) => {
+        for (const a of bucket.timeExceptionAcks) {
+          if (unresolved.some((u) => u.id === a.id)) {
+            a.resolvedAt = nowIso();
+            a.resolvedBy = null;
+            a.resolutionNote = "The punch was fixed.";
+          }
+        }
+        return null;
+      });
+    }
+    const acks = this.load().timeExceptionAcks.filter((a) => inScope(a.siteId, a.staffId));
+    const reports = b.missedReports.filter((r) => r.agencyId === this.agencyId && inScope(r.siteId, r.staffId));
+    return buildTimeExceptions({ derived, acks, reports, from: range.from, to: range.to });
+  }
+
+  async acknowledgeTimeException(exceptionKey: string, note: string): Promise<TimeExceptionAck> {
+    const trimmed = note.trim();
+    if (!trimmed) throw new Error(TIME_EXCEPTION_ACK_NOTE_REQUIRED);
+    if (exceptionKey.startsWith("report:")) throw new Error(TIME_EXCEPTION_REPORT_NOT_ACKABLE);
+    // Search a generous window: the key names the punch, not the day.
+    const today = nowIso().slice(0, 10);
+    const from = addDaysToStamp(today, -400);
+    const inScope = this.timeExceptionScope();
+    const match = this.deriveLocalTimeExceptions({ from, to: addDaysToStamp(today, 1) })
+      .find((d) => d.key === exceptionKey);
+    if (!match || !inScope(match.siteId, match.staffId)) throw new Error(TIME_EXCEPTION_NOT_PENDING);
+    if (match.staffId === this.userId) throw new Error(TIME_EXCEPTION_OWN_ACK);
+    return this.mutate((b) => {
+      if (b.timeExceptionAcks.some((a) => a.exceptionKey === exceptionKey)) {
+        throw new Error(TIME_EXCEPTION_NOT_PENDING);
+      }
+      const ack: TimeExceptionAck = {
+        id: newId(),
+        agencyId: this.agencyId,
+        exceptionKey,
+        kind: match.kind,
+        staffId: match.staffId,
+        siteId: match.siteId,
+        workDate: match.workDate,
+        note: trimmed,
+        acknowledgedBy: this.userId,
+        acknowledgedAt: nowIso(),
+        resolvedAt: null,
+        resolvedBy: null,
+        resolutionNote: null,
+      };
+      b.timeExceptionAcks.push(ack);
+      return ack;
     });
   }
 
@@ -8778,6 +9044,12 @@ export function withReadinessSignal<T extends object>(store: T): T {
  * Build the HR store for this session. Hosted when Supabase env is present,
  * localStorage-backed otherwise.
  */
+function addDaysToStamp(stamp: string, days: number): string {
+  const d = new Date(`${stamp}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
 export function createHrStore(opts: {
   agencyId: string;
   userId: string;

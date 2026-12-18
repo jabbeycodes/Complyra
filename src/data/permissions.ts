@@ -174,6 +174,18 @@ export const PERMISSION_KEYS = [
   // any agency can switch it on for another role in Roles & Access. Read live
   // by public.unlock_staff_sign_in (20261218200000); every unlock is logged.
   "members.unlock_sign_in",
+  // Time exception system (2026-12-18, Paycor study build #1/#2): work the
+  // time exception queue — see the critical / non-critical exceptions for
+  // the houses in the holder's scope (house assignment scope, the roster's
+  // rule), acknowledge one with a note, and see each employee's timecard
+  // score. The seats that already review timecards hold it by default
+  // (administrator, HR, PM, HM); grantable to / revocable from any one staff
+  // member by an administrator (Manage access; set_pipeline_permission_grant,
+  // logged). Read live by public.list_time_exceptions /
+  // acknowledge_time_exception (private.has_time_exception_capability,
+  // 20261218213000). Adds no payroll power (D64): deciding a missed-punch
+  // report and approving timecards stay on hub.review_timecards.
+  "timeclock.manage_exceptions",
 ] as const;
 
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
@@ -272,6 +284,9 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "hub.review_timecards",
       "hub.approve_time_off",
       "hub.view_team",
+      // Time exception system (2026-12-18): the exception queue for their
+      // home(s) — the seat that already reviews the home's timecards.
+      "timeclock.manage_exceptions",
       // HR-STAFFING (2026-09-16): recurring staffing patterns for their home.
       "hub.manage_staffing",
       // MESSAGING: staff-to-staff internal messaging.
@@ -348,6 +363,10 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "hub.view_team",
       "hub.approve_payroll",
       "hub.manage_documents",
+      // Time exception system (2026-12-18): the exception queue for the
+      // houses the PM oversees (agency-wide, the roster's rule). Time, not
+      // money: D64's payroll powers are unchanged.
+      "timeclock.manage_exceptions",
       // HR-STAFFING (2026-09-16): recurring staffing patterns agency-wide.
       "hub.manage_staffing",
       // MESSAGING: staff-to-staff internal messaging.
@@ -503,6 +522,9 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       // phone clock-in switch.
       "timeclock.manage_kiosk_credentials",
       "timeclock.manage_remote_punch",
+      // Time exception system (2026-12-18): HR owns time like Paycor — the
+      // exception queue agency-wide.
+      "timeclock.manage_exceptions",
       // MESSAGING: HR is an operational staff role for internal messaging
       // (messaging is staff communication, not a care-record surface).
       "messages.use",
@@ -680,6 +702,8 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   "intake.activate": "Activate a completed intake as a live Individual",
   // T495
   "members.unlock_sign_in": "Unlock a staff member's sign-in after too many failed tries (every unlock is logged)",
+  // Time exception system
+  "timeclock.manage_exceptions": "Work the time exception queue (see exceptions for your houses, acknowledge them with a note; every acknowledgment is logged)",
 };
 
 /**

@@ -199,6 +199,10 @@ export const PIPELINE_GRANTABLE_KEYS = [
   // and private.can_activate_intake().
   "intake.save_draft",
   "intake.activate",
+  // Time exception system (2026-12-18): same per-person grant path;
+  // administrator / HR / PM / HM hold it by role default; the database reads
+  // it in private.has_time_exception_capability() (20261218213000).
+  "timeclock.manage_exceptions",
 ] as const;
 export type PipelineGrantableKey = (typeof PIPELINE_GRANTABLE_KEYS)[number];
 
@@ -238,6 +242,11 @@ export const TIMECLOCK_GRANT_KEYS = [
 export const INTAKE_GRANT_KEYS = [
   "intake.save_draft",
   "intake.activate",
+] as const satisfies readonly PipelineGrantableKey[];
+
+/** Time exception system: the exception-queue key (the Manage access "Time exceptions" grant). */
+export const TIME_EXCEPTION_GRANT_KEYS = [
+  "timeclock.manage_exceptions",
 ] as const satisfies readonly PipelineGrantableKey[];
 
 export const PIPELINE_GRANT_LABELS: Record<PipelineGrantableKey, { title: string; help: string }> = {
@@ -296,6 +305,10 @@ export const PIPELINE_GRANT_LABELS: Record<PipelineGrantableKey, { title: string
   "intake.activate": {
     title: "Activate an Individual",
     help: "Turn a completed intake into a live Individual on a program site. Every activation is logged.",
+  },
+  "timeclock.manage_exceptions": {
+    title: "Work the time exception queue",
+    help: "See missed punches and other time exceptions for the houses this person already works in, and acknowledge them with a note. Every acknowledgment is logged.",
   },
 };
 

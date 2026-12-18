@@ -70,9 +70,13 @@ select lives_ok($$select request_punch_correction('e5100000-0000-0000-0000-00000
 select is((select staff_id from hr_punch_corrections where reason='Flagged'), 'd5100000-0000-0000-0000-000000000001'::uuid, 'as a request on that person''s time');
 select is((select (approve_punch_as_is('e5100000-0000-0000-0000-000000000021','Looked right')).status), 'approved', 'HR approves a punch as-is');
 select is((select punched_at from hr_punches where id='e5100000-0000-0000-0000-000000000021'), '2026-09-14T12:45:00Z'::timestamptz, 'and the punch does not change');
+-- Time exception system (20261218213000): the Sep 14 clock-in plus the
+-- approved missed punch's Sep 15 clock-in leave a double clock-in — a pending
+-- critical exception — so the approval carries an explicit override note.
 select lives_ok($$update hr_timecard_approvals set status='approved', approved_minutes=0,
   approved_punch_ids=(select array_agg(id) from hr_punches where staff_id='d5100000-0000-0000-0000-000000000001'
-    and punched_at >= '2026-09-13T05:00:00Z' and punched_at < '2026-09-27T05:00:00Z')
+    and punched_at >= '2026-09-13T05:00:00Z' and punched_at < '2026-09-27T05:00:00Z'),
+  exception_override_note='Double clock-in checked against the house log'
   where id='e5100000-0000-0000-0000-000000000011'$$, 'HR approves a timecard (naming the punches reviewed)');
 select is((select decided_by from hr_timecard_approvals where id='e5100000-0000-0000-0000-000000000011'), 'd5100000-0000-0000-0000-000000000003'::uuid, 'The server records who decided');
 -- T136: approved time is no longer refused or absorbed — a change becomes an
