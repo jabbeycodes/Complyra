@@ -30,6 +30,7 @@ import type {
   SafetyLine,
 } from "./monthlyChecks";
 import type { SiteReview, SiteReviewLine } from "./siteReview";
+import { normalizeReadinessExclusions } from "./readinessExclusions";
 
 type Row = Record<string, unknown>;
 
@@ -543,5 +544,14 @@ export function profileFromRow(
     enrolledOn: typeof stored.enrolledOn === "string" ? stored.enrolledOn : "",
     allergies: Array.isArray(stored.allergies) ? stored.allergies : [],
     allergiesStamp: stored.allergiesStamp ?? null,
+    // T521: the D63 Not-applicable records. Dropping them here meant the
+    // readiness score never saw an N/A the server had stored.
+    readinessExclusions: normalizeReadinessExclusions(stored.readinessExclusions),
+    // T520: admission details captured once at intake (data/admission.ts).
+    medicaidNumber: typeof stored.medicaidNumber === "string" ? stored.medicaidNumber : "",
+    fundingSource: typeof stored.fundingSource === "string" ? stored.fundingSource : "",
+    mobility: typeof stored.mobility === "string" ? stored.mobility : "",
+    communication: typeof stored.communication === "string" ? stored.communication : "",
+    risks: typeof stored.risks === "string" ? stored.risks : "",
   };
 }

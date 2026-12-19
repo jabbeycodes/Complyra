@@ -423,6 +423,25 @@ export default function ChartOverview({
         </div>
       )}
 
+      {/* 3b. Day-one care needs (T520): captured at intake, edited on the cover page. */}
+      <h3 className="overview-subhead" id="chart-care-needs">Care needs</h3>
+      <dl className="overview-care-needs">
+        {(
+          [
+            ["Mobility", profile.mobility],
+            ["Communication", profile.communication],
+            ["Known risks", profile.risks],
+          ] as const
+        ).map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd className={value?.trim() ? undefined : "overview-muted"}>
+              {value?.trim() ? value.trim() : "Not recorded"}
+            </dd>
+          </div>
+        ))}
+      </dl>
+
       {/* 4. Medication list */}
       <h3 className="overview-subhead">Medications</h3>
       {stack.medications.length === 0 ? (

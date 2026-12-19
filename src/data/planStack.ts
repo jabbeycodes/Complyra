@@ -365,6 +365,24 @@ export function normalizeProfile(
   };
 }
 
+/**
+ * The profile a cover-page save writes (T520/T521). The edited cover is laid
+ * over the STORED profile, so a field the editor never loaded (or a newer
+ * key) is kept rather than wiped, and the Not-applicable records always
+ * come from what is stored: they change only through setReadinessExclusion,
+ * never as a side effect of saving the cover page from a stale screen.
+ */
+export function coverProfileForSave(
+  person: IndividualRecord,
+  stored: Partial<IndividualProfile> | Record<string, unknown> | null | undefined,
+  edited: IndividualProfile,
+): IndividualProfile {
+  const base = (stored && typeof stored === "object" ? stored : {}) as Partial<IndividualProfile>;
+  const merged = normalizeProfile(person, { ...base, ...edited });
+  merged.readinessExclusions = normalizeReadinessExclusions(base.readinessExclusions);
+  return merged;
+}
+
 export function normalizeAllergies(value: unknown): Allergy[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {

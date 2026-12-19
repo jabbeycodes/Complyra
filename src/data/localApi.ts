@@ -422,6 +422,7 @@ import {
   normalizeAllergies,
   normalizeGuardianContacts,
   normalizeProfile,
+  coverProfileForSave,
   normalizeProviderContacts,
   isObligationActive,
   proposeFromPcsp,
@@ -7252,7 +7253,8 @@ export class LocalApi implements ComplyraApi {
     const person = this.store.db.individuals.find((p) => p.id === individualId);
     if (!person) throw new Error("Individual not found.");
     accessibleIndividual(this.store, session, person.id);
-    person.profile = normalizeProfile(person, profile);
+    // T521: N/A records are kept from the stored profile (setReadinessExclusion owns them).
+    person.profile = coverProfileForSave(person, person.profile ?? null, profile);
     if (profile.legalName.trim()) person.fullName = profile.legalName.trim();
     await persistMeta(this.store);
   }

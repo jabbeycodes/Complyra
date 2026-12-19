@@ -24,6 +24,7 @@ import {
   type ObligationView,
 } from "../data/planStack";
 import type { TrainingRowView } from "../data/chart";
+import { ADMISSION_LONG_MAX } from "../data/admission";
 import SignaturePad from "./SignaturePad";
 import PhysicianOrdersList from "./medicationOrders/PhysicianOrdersList";
 import TrainingSignCard from "./TrainingSignCard";
@@ -204,11 +205,62 @@ export default function AssignedDocsPanel({
             </label>
           ))}
         </div>
+        <h3 className="section-label" id="chart-admission-care">
+          Admission care details
+        </h3>
+        <p className="stack-help">
+          Captured once at intake. Staff see mobility, communication and
+          known risks on the Overview; a PM or administrator keeps them
+          current here.
+        </p>
+        <div className="cover-grid">
+          {(
+            [
+              ["fundingSource", "Funding source"],
+              ["medicaidNumber", "Medicaid number"],
+            ] as const
+          ).map(([key, label]) => (
+            <label key={key}>
+              {label}
+              <input
+                value={activeProfile[key] ?? ""}
+                disabled={!editCover}
+                onChange={(e) =>
+                  setProfile({ ...activeProfile, [key]: e.target.value })
+                }
+              />
+            </label>
+          ))}
+          {(
+            [
+              ["mobility", "Mobility"],
+              ["communication", "Communication"],
+              ["risks", "Known risks"],
+            ] as const
+          ).map(([key, label]) => (
+            <label key={key}>
+              {label}
+              <textarea
+                rows={2}
+                maxLength={ADMISSION_LONG_MAX}
+                value={activeProfile[key] ?? ""}
+                disabled={!editCover}
+                onChange={(e) =>
+                  setProfile({ ...activeProfile, [key]: e.target.value })
+                }
+              />
+            </label>
+          ))}
+        </div>
         {editCover && (
           <button
             className="button"
             onClick={() =>
-              run(() => api.updateIndividualProfile(individualId, activeProfile))
+              run(async () => {
+                await api.updateIndividualProfile(individualId, activeProfile);
+                // Re-read what is stored (not the local draft) after a save.
+                setProfile(null);
+              })
             }
           >
             Save cover page
