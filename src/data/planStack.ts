@@ -483,13 +483,20 @@ export function coverFieldList(keys: (keyof IndividualProfile)[]) {
  */
 export class CoverSaveConflictError extends Error {
   readonly fields: (keyof IndividualProfile)[];
-  constructor(fields: (keyof IndividualProfile)[]) {
+  /**
+   * T527: the cover page on file, as read for this refused save. "Show the
+   * latest" paints it straight away (never the stale copy the editor was
+   * opened from) while the rest of the chart reloads.
+   */
+  readonly latest?: IndividualProfile;
+  constructor(fields: (keyof IndividualProfile)[], latest?: IndividualProfile) {
     super(
       `Not saved: someone else changed ${coverFieldList(fields)} after you opened this cover page. ` +
         "Their change is kept. Show the latest, then make your change again.",
     );
     this.name = "CoverSaveConflictError";
     this.fields = fields;
+    this.latest = latest;
   }
 }
 

@@ -30,6 +30,21 @@ export interface DataContextValue {
 /** Exported so component tests can stub the data layer (jsdom harnesses). */
 export const DataContext = createContext<DataContextValue | null>(null);
 
+/**
+ * T527: a reload that returns the same signed-in session keeps the SAME
+ * object. Dozens of hooks re-read (and show "loading") when the session
+ * object changes; a fresh-but-identical copy on every refresh made each
+ * reload blank the consent register, readiness and other sections, which
+ * collapsed the page and threw the reader back to the top of the chart.
+ */
+export function stableSession(
+  previous: SessionUser | null,
+  next: SessionUser | null,
+): SessionUser | null {
+  if (!previous || !next) return next;
+  return JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
+}
+
 function asErrorMessage(err: unknown, fallback: string) {
   return err instanceof Error && err.message ? err.message : fallback;
 }
@@ -78,7 +93,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     try {
       const active = nextSession === undefined ? await api.getSession() : nextSession;
       if (request !== requestId.current) return;
-      setSession(active);
+      setSession((previous) => stableSession(previous, active));
       if (!active || active.mustChangePassword || (!active.platformAdmin && active.agencyStatus !== "active")) {
         setWorkspace(null);
         return;
