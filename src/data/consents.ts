@@ -49,16 +49,49 @@ export interface ConsentRevocation {
     revokedByName: string;
     reason: string;
 }
+export interface ConsentRegisterPerson {
+    id: string;
+    agencyId: string;
+    siteId: string;
+    fullName: string;
+}
 export interface ConsentRegister {
     types: ConsentType[];
     records: ConsentRecord[];
     revocations: ConsentRevocation[];
-    individuals: {
-        id: string;
-        agencyId: string;
-        siteId: string;
-        fullName: string;
-    }[];
+    /**
+     * ACTIVE people only. Every gap, count, alert, score and worklist reads
+     * this list, so a discharged person can never drive one (T533).
+     */
+    individuals: ConsentRegisterPerson[];
+    /**
+     * T533: discharged people the viewer may still read (agency-wide readers
+     * and holders of individuals.discharge). Their records stay in `records`
+     * so the read-only archived chart shows its consent history, but they are
+     * never counted: nothing reads this list except that chart.
+     */
+    dischargedIndividuals?: ConsentRegisterPerson[];
+}
+/**
+ * T533: split readable people into the active register list and the
+ * discharged archive (mirrors the workspace split in loadWorkspace).
+ */
+export function splitConsentPeople<T extends { status?: string | null }>(people: readonly T[]): {
+    active: T[];
+    discharged: T[];
+} {
+    return {
+        active: people.filter(p => p.status !== 'discharged'),
+        discharged: people.filter(p => p.status === 'discharged'),
+    };
+}
+/**
+ * T533: the register person for one chart. Active first; a discharged
+ * person's archived chart falls back to the archive list (read-only).
+ */
+export function consentRegisterPerson(register: ConsentRegister, individualId: string): ConsentRegisterPerson | undefined {
+    return register.individuals.find(p => p.id === individualId)
+        ?? register.dischargedIndividuals?.find(p => p.id === individualId);
 }
 /**
  * DSP-ASSIGNED-SCOPE (founder ruling, 2026-10-31: "DSPs only see what
@@ -74,10 +107,11 @@ export function scopeConsentRegister(
     individualIds: ReadonlySet<string>,
 ): ConsentRegister {
     const individuals = register.individuals.filter(p => individualIds.has(p.id));
+    const dischargedIndividuals = (register.dischargedIndividuals ?? []).filter(p => individualIds.has(p.id));
     const records = register.records.filter(r => individualIds.has(r.individualId));
     const recordIds = new Set(records.map(r => r.id));
     const revocations = register.revocations.filter(v => recordIds.has(v.consentId));
-    return { ...register, individuals, records, revocations };
+    return { ...register, individuals, dischargedIndividuals, records, revocations };
 }
 export type ConsentStatus = 'Draft' | 'Scheduled' | 'Active' | 'Expiring soon' | 'Declined' | 'Expired' | 'Revoked' | 'Superseded' | 'Missing';
 /** A recorded answer that refuses permission: "No", or "No media permission". */

@@ -47,7 +47,7 @@ import {
   type RelationshipKind,
   type ViewerHome,
 } from "./familyAccess";
-import { DEFAULT_CONSENT_TYPES, assertConsentRole, canConfigureConsentTypes, canManageConsents, canSeeConsents, consentAlertPairs, isStaleConsentNotification, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
+import { DEFAULT_CONSENT_TYPES, assertConsentRole, canConfigureConsentTypes, canManageConsents, canSeeConsents, consentAlertPairs, isStaleConsentNotification, splitConsentPeople, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
 import type { CareAction, CareScreeningData } from "./careScreening";
 import { recheckQaItemForScoring } from "./qaAudit";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -2323,15 +2323,21 @@ export class HostedApi implements ComplyraApi {
         const session = await this.requireSession();
         assertConsentRole(session);
         const [people, config, consents, revoked] = await Promise.all([
-            this.client.from('individuals').select('id,agency_id,site_id,full_name').eq('agency_id', session.agencyId),
+            this.client.from('individuals').select('id,agency_id,site_id,full_name,status').eq('agency_id', session.agencyId),
             this.client.from('consent_type_settings').select('types').eq('agency_id', session.agencyId).maybeSingle(),
             this.client.from('individual_consents').select('*').eq('agency_id', session.agencyId),
             this.client.from('consent_revocations').select('*').eq('agency_id', session.agencyId),
         ]);
         for (const result of [people, config, consents, revoked])
             throwIf(result.error, 'Could not load consents.');
+        // T533: discharged people leave every consent count, gap, alert and
+        // score; their records stay readable on the archived chart only.
+        const toPerson = (p: { id: string; agency_id: string; site_id: string; full_name: string }) =>
+            ({ id: p.id, agencyId: p.agency_id, siteId: p.site_id, fullName: p.full_name });
+        const split = splitConsentPeople((people.data ?? []) as { id: string; agency_id: string; site_id: string; full_name: string; status?: string | null }[]);
         return { types: config.data?.types ?? structuredClone(DEFAULT_CONSENT_TYPES),
-            individuals: (people.data ?? []).map(p => ({ id: p.id, agencyId: p.agency_id, siteId: p.site_id, fullName: p.full_name })),
+            individuals: split.active.map(toPerson),
+            dischargedIndividuals: split.discharged.map(toPerson),
             records: (consents.data ?? []).map(r => ({ ...r.details, id: r.id, agencyId: r.agency_id, individualId: r.individual_id, typeId: r.type_id,
                 supersedesId: r.supersedes_id, createdBy: r.created_by, createdAt: r.created_at, activatedBy: r.activated_by, activatedAt: r.activated_at })),
             revocations: (revoked.data ?? []).map(r => ({ consentId: r.consent_id, revokedOn: r.revoked_on, reason: r.reason, revokedBy: r.revoked_by, revokedByName: r.revoked_by_name })) };
@@ -2408,8 +2414,10 @@ export class HostedApi implements ComplyraApi {
       // pass through save/activate above). Best-effort per Individual,
       // mirroring how the reminder sweep retires stale missing-note
       // notices after queueing its own.
+      // T533: active people only (a discharged person's notices are retired
+      // at discharge, and the sweep raises none for them).
       const { data: people } = await this.client.from("individuals")
-        .select("id").eq("agency_id", session.agencyId);
+        .select("id").eq("agency_id", session.agencyId).eq("status", "active");
       for (const person of people ?? [])
         await this.retireStaleConsentNotices(session, (person as { id: string }).id);
     }
@@ -2501,8 +2509,12 @@ export class HostedApi implements ComplyraApi {
       const register = await this.getConsents();
       const livePairs = consentAlertPairs(register);
       const packets = await this.listConsentPackets().catch(() => [] as ConsentPacket[]);
+      // T533: a discharged person's packet is no longer chased.
+      const activeIds = new Set(register.individuals.map((person) => person.id));
       const outstandingPacketIds = new Set(
-        packets.filter((packet) => packetOutstanding(packet)).map((packet) => packet.id),
+        packets
+          .filter((packet) => packetOutstanding(packet) && activeIds.has(packet.individualId))
+          .map((packet) => packet.id),
       );
       return rows.filter(
         (row) =>
@@ -8195,7 +8207,9 @@ export class HostedApi implements ComplyraApi {
         .from("individuals")
         .select("id", { count: "exact", head: true })
         .eq("agency_id", session.agencyId)
-        .eq("site_id", siteId);
+        .eq("site_id", siteId)
+        // T533: a discharged person holds no place at the house.
+        .eq("status", "active");
       throwIf(countError, "Could not check this site’s Individual limit.");
       return count ?? 0;
     }
@@ -14775,7 +14789,9 @@ export class HostedApi implements ComplyraApi {
       .from("individuals")
       .select("id")
       .eq("agency_id", session.agencyId)
-      .eq("site_id", siteId);
+      .eq("site_id", siteId)
+      // T533: a discharged person's medicines are not the house's supply.
+      .eq("status", "active");
     throwIf(peopleError, "Could not load individuals.");
     // PR #261: the site tally classifies by the on-hand countdown, so
     // dose marks load per person (from their oldest count baseline
@@ -15076,7 +15092,9 @@ export class HostedApi implements ComplyraApi {
       .from("individuals")
       .select("id, full_name")
       .eq("agency_id", session.agencyId)
-      .eq("site_id", siteId);
+      .eq("site_id", siteId)
+      // T533: nothing is due for a discharged person (their chart is read-only).
+      .eq("status", "active");
     throwIf(peopleError, "Could not load the due-items list.");
     const people = ((peopleRows ?? []) as Array<{ id: string; full_name: string }>).map(
       (row) => ({ id: String(row.id), name: String(row.full_name ?? "") }),
@@ -15287,7 +15305,9 @@ export class HostedApi implements ComplyraApi {
       .from("individuals")
       .select("id, full_name")
       .eq("agency_id", session.agencyId)
-      .eq("site_id", siteId);
+      .eq("site_id", siteId)
+      // T533: no notes can be filed for a discharged person, so none are owed.
+      .eq("status", "active");
     throwIf(peopleError, "Could not load shift accountability.");
     const people = ((peopleRows ?? []) as Array<{ id: string; full_name: string }>).map(
       (row) => ({ id: String(row.id), name: String(row.full_name ?? "") }),
@@ -15522,7 +15542,9 @@ export class HostedApi implements ComplyraApi {
       .from("individuals")
       .select("id, full_name")
       .eq("agency_id", session.agencyId)
-      .eq("site_id", siteId);
+      .eq("site_id", siteId)
+      // T533: alone-time windows are for people living at the house.
+      .eq("status", "active");
     throwIf(peopleError, "Could not load alone-time windows.");
     const names = new Map(
       ((peopleRows ?? []) as Array<{ id: string; full_name: string }>).map((p) => [
@@ -15901,7 +15923,7 @@ export class HostedApi implements ComplyraApi {
     const [indRes, siteRes] = await Promise.all([
       this.client
         .from("individuals")
-        .select("id,full_name,site_id")
+        .select("id,full_name,site_id,status")
         .eq("agency_id", agencyId),
       this.client.from("sites").select("id,name").eq("agency_id", agencyId),
     ]);
@@ -15914,12 +15936,15 @@ export class HostedApi implements ComplyraApi {
     const personName = new Map<string, string>();
     const personSite = new Map<string, string>();
     const personSiteId = new Map<string, string>();
+    // T533: people whose orders still need attention (not discharged).
+    const activeIds = new Set<string>();
     for (const row of (indRes.data ?? []) as Record<string, unknown>[]) {
+      if (row.status !== "discharged") activeIds.add(String(row.id));
       personName.set(String(row.id), String(row.full_name ?? ""));
       personSite.set(String(row.id), siteName.get(String(row.site_id)) ?? "");
       if (row.site_id) personSiteId.set(String(row.id), String(row.site_id));
     }
-    return { personName, personSite, personSiteId };
+    return { personName, personSite, personSiteId, activeIds };
   }
 
   private async reconciliationView(
@@ -15975,10 +16000,14 @@ export class HostedApi implements ComplyraApi {
       .eq("agency_id", session.agencyId)
       .in("status", ["draft", "active"]);
     throwIf(error, "Could not load medication orders.");
-    const { personName, personSite, personSiteId } = await this.orderNameMaps(session.agencyId);
+    const { personName, personSite, personSiteId, activeIds } = await this.orderNameMaps(session.agencyId);
     const views: MedicationOrderView[] = (
       (data ?? []) as Record<string, unknown>[]
-    ).map((row) => {
+    )
+      // T533: a discharged person's orders leave the worklist (and its
+      // review reminders); they stay on the archived chart.
+      .filter((row) => activeIds.has(String(row.individual_id)))
+      .map((row) => {
       const order = mapMedicationOrder(row);
       return {
         ...order,
@@ -16783,8 +16812,13 @@ export class HostedApi implements ComplyraApi {
         : { data: [] };
       const individualIds = [...new Set((medRows ?? []).map((row) => String(row.individual_id)))];
       const { data: people } = individualIds.length
-        ? await this.client.from("individuals").select("id, site_id").in("id", individualIds)
+        ? await this.client.from("individuals").select("id, site_id, status").in("id", individualIds)
         : { data: [] };
+      // T533: no PRN follow-up is chased for a discharged person (their
+      // MAR is closed, so it could never be recorded).
+      const dischargedPeople = new Set((people ?? [])
+        .filter((row) => (row as { status?: string | null }).status === "discharged")
+        .map((row) => String(row.id)));
       const siteByPerson = new Map((people ?? []).map((row) => [String(row.id), row.site_id ? String(row.site_id) : null]));
       const medById = new Map((medRows ?? []).map((row) => [String(row.id), row]));
       const reminderNotices = operatingReminderNotices({
@@ -16795,7 +16829,7 @@ export class HostedApi implements ComplyraApi {
         sites,
         prnFollowups: [...latestGiven].flatMap(([medicationId, given]) => {
           const med = medById.get(medicationId);
-          if (!med) return [];
+          if (!med || dischargedPeople.has(String(med.individual_id))) return [];
           const homeId = siteByPerson.get(String(med.individual_id)) ?? null;
           return [{
             medicationId,
