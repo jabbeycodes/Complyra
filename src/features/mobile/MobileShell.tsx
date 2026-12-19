@@ -74,6 +74,7 @@ import MobileReports from "./MobileReports";
 import MobileQaReview from "./MobileQaReview";
 import MobileIsp from "./MobileIsp";
 import MobilePeopleList from "./MobilePeopleList";
+import MobileDischargedList from "./MobileDischargedList";
 import "./mobile.css";
 import { roleDashboardKind } from "../../data/dashboard";
 import { PLACEMENTS_NOT_IN_ACCESS, canReadPlacements } from "../../data/siteCapacity";
@@ -278,6 +279,17 @@ export default function MobileShell({
           )
         : [],
     [workspace.individuals, scopedSite],
+  );
+  // T538: discharged people whose last home is this one (archive readers only;
+  // the workspace carries none for anyone else).
+  const dischargedPeople = useMemo(
+    () =>
+      scopedSite
+        ? (workspace.dischargedIndividuals ?? []).filter(
+            (person) => person.siteId === scopedSite.id,
+          )
+        : [],
+    [workspace.dischargedIndividuals, scopedSite],
   );
 
   // Returning to the home view bumps the tracking refresh key exactly
@@ -1043,21 +1055,28 @@ export default function MobileShell({
         )}
 
         {view === "people" && (
-          <MobilePeopleList
-            people={people}
-            onPick={(person) => nav.openPersonChart(person.name)}
-            emptyText="No Individuals at this home."
-            showCount
-            statusFor={(person) => {
-              const [h, m] = centralNowHhmm().split(":").map(Number);
-              return personMedStatus({
-                passes: tracking.passes,
-                personId: person.id,
-                nowMinutes: h * 60 + m,
-                windowAfterMinutes: operatingRules.medWindowAfterMinutes,
-              });
-            }}
-          />
+          <>
+            <MobilePeopleList
+              people={people}
+              onPick={(person) => nav.openPersonChart(person.name)}
+              emptyText="No Individuals at this home."
+              showCount
+              statusFor={(person) => {
+                const [h, m] = centralNowHhmm().split(":").map(Number);
+                return personMedStatus({
+                  passes: tracking.passes,
+                  personId: person.id,
+                  nowMinutes: h * 60 + m,
+                  windowAfterMinutes: operatingRules.medWindowAfterMinutes,
+                });
+              }}
+            />
+            {/* T538: the discharged people of this home, read-only charts. */}
+            <MobileDischargedList
+              people={dischargedPeople}
+              onPick={(person) => nav.openPersonChart(person.name)}
+            />
+          </>
         )}
 
         {view === "notifications" && (

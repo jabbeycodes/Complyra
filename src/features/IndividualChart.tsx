@@ -31,6 +31,7 @@ import {
   Home,
   RotateCcw,
   FileText,
+  History,
   Pill,
   Printer,
   ShieldAlert,
@@ -142,7 +143,9 @@ import {
 import { MoveHouseDialog } from "./transfer/MoveHouseDialog";
 import { DischargeDialog } from "./discharge/DischargeDialog";
 import { ReadmitDialog } from "./discharge/ReadmitDialog";
+import { DischargeHistoryList } from "./discharge/DischargeHistoryList";
 import type { DischargeHistoryRow } from "../data/individualDischarge";
+import { canReadDischarged } from "../data/access";
 import { orderExpiryBoardLabel } from "../data/medicationOrders";
 import type { MedicationOrder } from "../data/types";
 import MenuSection from "./MenuSection";
@@ -335,15 +338,23 @@ export default function IndividualChart({
   const [readmitOpen, setReadmitOpen] = useState(false);
   const [statusChanged, setStatusChanged] = useState(false);
   const [dischargeHistory, setDischargeHistory] = useState<DischargeHistoryRow[]>([]);
+  // T536: the history is read on the active chart too (a re-admitted person
+  // keeps their discharge history), for archive readers only — the same rule
+  // as the archived view (private.can_read_discharged).
+  const readsDischargeHistory = Boolean(session && canReadDischarged(session));
   useEffect(() => {
-    if (!archived) return;
+    if (!readsDischargeHistory) {
+      // No new array (no re-render) when there was nothing to clear.
+      setDischargeHistory((rows) => (rows.length === 0 ? rows : []));
+      return;
+    }
     let live = true;
     api.listDischargeHistory(individualId).then(
       (rows) => { if (live) setDischargeHistory(rows); },
       () => { if (live) setDischargeHistory([]); },
     );
     return () => { live = false; };
-  }, [api, individualId, archived, workspace]);
+  }, [api, individualId, readsDischargeHistory, workspace]);
   useEffect(() => {
     if (movedAway && workspace && !workspace.individuals.some((item) => item.id === individualId)) {
       onBack();
@@ -629,19 +640,22 @@ export default function IndividualChart({
           {dischargeHistory.length > 1 && (
             <details className="chart-archived-history">
               <summary>Discharge and re-admission history ({dischargeHistory.length})</summary>
-              <ul>
-                {dischargeHistory.map((row) => (
-                  <li key={row.id}>
-                    {row.kind === "discharged"
-                      ? `Discharged from ${row.siteName || "a house"}${row.reasonLabel ? ` — ${row.reasonLabel}` : ""}`
-                      : `Re-admitted to ${row.siteName || "a house"}`}
-                    {/* D68: no discharge / re-admission date on screen; status, reason and who only. */}
-                    {row.actedByName ? ` (by ${row.actedByName})` : ""}
-                  </li>
-                ))}
-              </ul>
+              {/* D68: no discharge / re-admission date on screen; status, reason, house, who and the note only. */}
+              <DischargeHistoryList rows={dischargeHistory} />
             </details>
           )}
+        </section>
+      )}
+      {/* T536: after a re-admission the discharge history stays on the chart,
+          for archive readers only. Collapsed so the active chart stays the page. */}
+      {!archived && dischargeHistory.length > 0 && (
+        <section className="chart-discharge-history" aria-label="Discharge history">
+          <details className="chart-archived-history">
+            <summary>
+              <History size={18} aria-hidden="true" /> Discharge and re-admission history ({dischargeHistory.length})
+            </summary>
+            <DischargeHistoryList rows={dischargeHistory} />
+          </details>
         </section>
       )}
       {moveOpen && (

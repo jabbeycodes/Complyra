@@ -241,7 +241,11 @@ export function MoveHouseDialog({
         {step === "done" && result && (
           <>
             <p className="move-house-done" role="status">
-              <CheckCircle2 size={24} aria-hidden="true" /> {personName} now lives at <strong>{result.toSiteName}</strong>.
+              <CheckCircle2 size={24} aria-hidden="true" />
+              {/* T538: one text run, so the flex gap never lands before the period. */}
+              <span>
+                {personName} now lives at <strong>{result.toSiteName}</strong>.
+              </span>
             </p>
             <p className="move-house-help">The move is saved in the Activity log with your name and the reason.</p>
             <div className="move-house-actions">
