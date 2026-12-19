@@ -21,11 +21,13 @@ export function siteIndividualCap(agencyCode: string) {
     : PRODUCTION_SITE_INDIVIDUAL_CAP;
 }
 
-export function countIndividualsAtSite<T extends { siteId?: string | null }>(
+export function countIndividualsAtSite<T extends { siteId?: string | null; status?: string | null }>(
   people: T[],
   siteId: string,
 ) {
-  return people.filter((person) => person.siteId === siteId).length;
+  // T456: a discharged person keeps their last house as history but holds
+  // no seat (mirrors private.site_active_people).
+  return people.filter((person) => person.siteId === siteId && person.status !== "discharged").length;
 }
 
 /* ------------------------------------------------------------------ */

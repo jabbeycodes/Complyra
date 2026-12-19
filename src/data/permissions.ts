@@ -195,6 +195,15 @@ export const PERMISSION_KEYS = [
   // public.transfer_individual (private.can_transfer_individual,
   // 20261219200000).
   "individuals.transfer",
+  // T456 (2026-12-19): discharge an Individual (they leave the active lists
+  // and house counts; their house seat frees; MAR, notes and other care
+  // records stop; the chart is kept read-only for audit) and re-admit them
+  // to a house with room. Administrator + PM by default; grantable to /
+  // revocable from any one staff member by an administrator (Manage access;
+  // set_pipeline_permission_grant, logged). Read live by
+  // public.discharge_individual / public.readmit_individual
+  // (private.can_discharge_individual, 20261219230000).
+  "individuals.discharge",
 ] as const;
 
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
@@ -326,6 +335,8 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "individuals.view",
       // T455: the program manager places people across the homes they oversee.
       "individuals.transfer",
+      // T456: and discharges / re-admits them.
+      "individuals.discharge",
       "documents.view",
       "documents.upload",
       // PCSP-EXTRACTION: review/approve AI-extracted items.
@@ -717,6 +728,8 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   "timeclock.manage_exceptions": "Work the time exception queue (see exceptions for your houses, acknowledge them with a note; every acknowledgment is logged)",
   // T455
   "individuals.transfer": "Move an Individual to another house (their records go with them; every move is logged with a reason)",
+  // T456
+  "individuals.discharge": "Discharge an Individual and re-admit them later (the chart is kept read-only; every discharge is logged with a reason)",
 };
 
 /**
@@ -972,6 +985,19 @@ export function canTransferIndividual(session: {
   role?: string;
 }) {
   return hasPermission(session, "individuals.transfer");
+}
+
+/**
+ * T456 — may this person discharge or re-admit an Individual? Capability
+ * check (role default or a per-person grant), never a role name. UI and
+ * client guard only: public.discharge_individual / public.readmit_individual
+ * (20261219230000) are the enforcement of record.
+ */
+export function canDischargeIndividual(session: {
+  permissions?: Partial<PermissionMap>;
+  role?: string;
+}) {
+  return hasPermission(session, "individuals.discharge");
 }
 
 export function canCreateIndividual(roleKey: string) {

@@ -25,8 +25,11 @@ import type {
 } from "../data/types";
 import {
   ArrowLeft,
+  Archive,
   Download,
+  DoorOpen,
   Home,
+  RotateCcw,
   FileText,
   Pill,
   Printer,
@@ -134,8 +137,12 @@ import {
   canViewMedicationOrders,
   canViewPersonalSpending,
   canTransferIndividual,
+  canDischargeIndividual,
 } from "../data/permissions";
 import { MoveHouseDialog } from "./transfer/MoveHouseDialog";
+import { DischargeDialog } from "./discharge/DischargeDialog";
+import { ReadmitDialog } from "./discharge/ReadmitDialog";
+import type { DischargeHistoryRow } from "../data/individualDischarge";
 import { orderExpiryBoardLabel } from "../data/medicationOrders";
 import type { MedicationOrder } from "../data/types";
 import MenuSection from "./MenuSection";
@@ -170,8 +177,13 @@ export default function IndividualChart({
   initialSection?: string | null;
 }) {
   const { api, session, workspace, refresh } = useData();
-  const stack = workspace?.planStacks.find((item) => item.individualId === individualId);
-  const person = workspace?.individuals.find((item) => item.id === individualId);
+  // T456: a discharged person's chart opens from the archive, read-only.
+  const dischargedPerson = workspace?.dischargedIndividuals?.find((item) => item.id === individualId);
+  const archived = Boolean(dischargedPerson);
+  const stack =
+    workspace?.planStacks.find((item) => item.individualId === individualId) ??
+    workspace?.dischargedPlanStacks?.find((item) => item.individualId === individualId);
+  const person = workspace?.individuals.find((item) => item.id === individualId) ?? dischargedPerson;
   const [error, setError] = useState("");
   const [followup, setFollowup] = useState<Record<string, { indication: string; result: string }>>({});
   // LIFEPATH-P3: which delegation's form detail is open (template toggle lives there).
@@ -316,6 +328,22 @@ export default function IndividualChart({
   // chart goes back rather than showing an empty page.
   const [moveOpen, setMoveOpen] = useState(false);
   const [movedAway, setMovedAway] = useState(false);
+  // T456: Discharge / Re-admit. The chart stays open after either; the
+  // workspace refresh moves the person between the active list and the
+  // archive, and the page re-renders read-only (or editable) in place.
+  const [dischargeOpen, setDischargeOpen] = useState(false);
+  const [readmitOpen, setReadmitOpen] = useState(false);
+  const [statusChanged, setStatusChanged] = useState(false);
+  const [dischargeHistory, setDischargeHistory] = useState<DischargeHistoryRow[]>([]);
+  useEffect(() => {
+    if (!archived) return;
+    let live = true;
+    api.listDischargeHistory(individualId).then(
+      (rows) => { if (live) setDischargeHistory(rows); },
+      () => { if (live) setDischargeHistory([]); },
+    );
+    return () => { live = false; };
+  }, [api, individualId, archived, workspace]);
   useEffect(() => {
     if (movedAway && workspace && !workspace.individuals.some((item) => item.id === individualId)) {
       onBack();
@@ -545,12 +573,77 @@ export default function IndividualChart({
           <ArrowLeft size={16} /> {backLabel}
         </button>
         <PersonalFundsGlance individualId={individualId} />
-        {canTransferIndividual(session) && (
+        {/* D70: discharge is the usual lifecycle step, a move between houses is rare. */}
+        {!archived && canDischargeIndividual(session) && (
+          <button type="button" className="button chart-move-house" onClick={() => setDischargeOpen(true)}>
+            <DoorOpen size={18} aria-hidden="true" /> Discharge
+          </button>
+        )}
+        {!archived && canTransferIndividual(session) && (
           <button type="button" className="button chart-move-house" onClick={() => setMoveOpen(true)}>
             <Home size={18} aria-hidden="true" /> Move to another house
           </button>
         )}
+        {archived && canDischargeIndividual(session) && (
+          <button type="button" className="button primary chart-move-house" onClick={() => setReadmitOpen(true)}>
+            <RotateCcw size={18} aria-hidden="true" /> Re-admit
+          </button>
+        )}
       </PageHeading>
+      {dischargeOpen && (
+        <DischargeDialog
+          individualId={individualId}
+          personName={person.name}
+          onDischarged={() => setStatusChanged(true)}
+          onClose={() => {
+            setDischargeOpen(false);
+            if (statusChanged) void refresh().catch(() => undefined);
+          }}
+        />
+      )}
+      {readmitOpen && (
+        <ReadmitDialog
+          individualId={individualId}
+          personName={person.name}
+          onReadmitted={() => setStatusChanged(true)}
+          onClose={() => {
+            setReadmitOpen(false);
+            if (statusChanged) void refresh().catch(() => undefined);
+          }}
+        />
+      )}
+      {archived && dischargedPerson && (
+        <section className="chart-archived-banner" role="status" aria-label="Discharged">
+          <p className="chart-archived-title">
+            <Archive size={22} aria-hidden="true" /> <strong>Discharged — read-only</strong>
+          </p>
+          <p>
+            {dischargedPerson.reasonLabel ? `Reason: ${dischargedPerson.reasonLabel}. ` : ""}
+            Last lived at {dischargedPerson.site}.
+            {dischargedPerson.dischargedByName ? ` Discharged by ${dischargedPerson.dischargedByName}.` : ""}
+          </p>
+          {dischargedPerson.note && <p>Note: {dischargedPerson.note}</p>}
+          <p className="chart-archived-help">
+            The whole chart is kept for audit. Nothing new can be recorded until this person is re-admitted.
+          </p>
+          {dischargeHistory.length > 1 && (
+            <details className="chart-archived-history">
+              <summary>Discharge and re-admission history ({dischargeHistory.length})</summary>
+              <ul>
+                {dischargeHistory.map((row) => (
+                  <li key={row.id}>
+                    {row.kind === "discharged"
+                      ? `Discharged from ${row.siteName || "a house"}${row.reasonLabel ? ` — ${row.reasonLabel}` : ""}`
+                      : `Re-admitted to ${row.siteName || "a house"}`}
+                    {/* D68: no discharge / re-admission date on screen; status, reason and who only. */}
+                    {row.actedByName ? ` (by ${row.actedByName})` : ""}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </section>
+      )}
       {moveOpen && (
         <MoveHouseDialog
           individualId={individualId}
@@ -572,6 +665,12 @@ export default function IndividualChart({
       <MedConsentWarningGate individualId={individualId} />
 
       <ChartSectionNav rootRef={chartRootRef} />
+
+      {/* T456: a discharged person's chart reads in full but every control
+          below is switched off (fieldset disabled); the database refuses
+          the writes as well. */}
+      <fieldset className="chart-archive-body" disabled={archived}>
+      <legend className="sr-only">{archived ? "Discharged person's chart, read-only" : "Chart"}</legend>
 
       {showOverview && workspace && (
         <ChartOverview
@@ -1339,6 +1438,7 @@ export default function IndividualChart({
         hideIdentity
         hideRenewals
       />
+      </fieldset>
     </div>
   );
 }
