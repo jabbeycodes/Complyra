@@ -785,6 +785,12 @@ function throwIf(error: { message: string } | null | undefined, fallback: string
   if (error) throw new Error(error.message || fallback);
 }
 
+/** A PostgREST "column not found" (a column whose migration is not applied yet). */
+function isMissingColumn(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  return error.code === "PGRST204" || error.code === "42703" || /could not find the '.*' column/i.test(error.message ?? "");
+}
+
 /** A PostgREST "function not found" (an RPC whose migration is not applied yet). */
 function isMissingRpc(error: { code?: string; message?: string } | null | undefined): boolean {
   if (!error) return false;
@@ -7776,30 +7782,42 @@ export class HostedApi implements ComplyraApi {
     }
     const enrolledOn = input.enrolledOn?.trim() || todayIso();
     assertCalendarDate(enrolledOn, "Enter a valid enrollment date.");
-    const { data: person, error: personError } = await this.client
+    const baseRow = {
+      agency_id: session.agencyId,
+      site_id: site.id,
+      full_name: fullName,
+      date_of_birth: input.dateOfBirth,
+      // D62: the activation trigger locks this draft, refuses a used or
+      // foreign one, marks it activated and logs it — in this insert.
+      // intake_draft_updated_at is the version the form showed; the trigger
+      // refuses a stale one (passed through as the exact server string).
+      ...(input.intakeDraftId
+        ? {
+            intake_draft_id: input.intakeDraftId,
+            intake_draft_updated_at: input.intakeDraftUpdatedAt ?? null,
+          }
+        : {}),
+    };
+    // Admission upgrade: the duplicate gate reads these (sent only when set).
+    const gateColumns = {
+      ...(input.dmhId?.trim() ? { admission_dmh_id: input.dmhId.trim() } : {}),
+      ...(duplicateReason ? { duplicate_confirmed_reason: duplicateReason } : {}),
+    };
+    let { data: person, error: personError } = await this.client
       .from("individuals")
-      .insert({
-        agency_id: session.agencyId,
-        site_id: site.id,
-        full_name: fullName,
-        date_of_birth: input.dateOfBirth,
-        // D62: the activation trigger locks this draft, refuses a used or
-        // foreign one, marks it activated and logs it — in this insert.
-        // intake_draft_updated_at is the version the form showed; the trigger
-        // refuses a stale one (passed through as the exact server string).
-        ...(input.intakeDraftId
-          ? {
-              intake_draft_id: input.intakeDraftId,
-              intake_draft_updated_at: input.intakeDraftUpdatedAt ?? null,
-            }
-          : {}),
-        // Admission upgrade: the duplicate gate reads these (sent only when
-        // set, so an unmigrated database still takes a plain admission).
-        ...(input.dmhId?.trim() ? { admission_dmh_id: input.dmhId.trim() } : {}),
-        ...(duplicateReason ? { duplicate_confirmed_reason: duplicateReason } : {}),
-      })
+      .insert({ ...baseRow, ...gateColumns })
       .select("*")
       .single();
+    // Before 20261219120000 is applied the gate columns do not exist yet
+    // (PostgREST PGRST204). The admission still goes through; there is no
+    // gate to read them until the migration lands.
+    if (personError && Object.keys(gateColumns).length > 0 && isMissingColumn(personError)) {
+      ({ data: person, error: personError } = await this.client
+        .from("individuals")
+        .insert(baseRow)
+        .select("*")
+        .single());
+    }
     if (personError && isPossibleDuplicateMessage(personError.message ?? "")) {
       throw new PossibleDuplicateError(
         await this.checkIndividualDuplicates({ fullName, dateOfBirth: input.dateOfBirth, dmhId: input.dmhId }).catch(() => []),
