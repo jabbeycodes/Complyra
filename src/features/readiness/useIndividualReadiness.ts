@@ -14,6 +14,7 @@ import { useData } from "../../data/DataProvider";
 import { canSeeConsents } from "../../data/consents";
 import { individualReadinessFrom, type IndividualReadiness } from "../../data/individualReadiness";
 import { canSeeRenewals } from "../../data/planStack";
+import { trainingAtCurrentHouse } from "../../data/individualTransfer";
 import type { RightsPacket } from "../../data/rightsPackets";
 import { useConsentRegister } from "../consents/useConsentRegister";
 
@@ -67,7 +68,12 @@ export function useIndividualReadiness(version = 0): IndividualReadinessOf {
         exclusions: stack?.profile?.readinessExclusions ?? [],
         // Admission setup essentials read the same profile + plan stack.
         setup: stack?.profile && renewalsVisible
-          ? { profile: stack.profile, staffTraining: stack.staffTraining ?? [] }
+          ? {
+              profile: stack.profile,
+              // T455: only staff at the person's current house count, so the
+              // item recomputes for the new house after a move.
+              staffTraining: trainingAtCurrentHouse(stack.staffTraining ?? [], stack.currentHouseStaffIds),
+            }
           : null,
       });
     },

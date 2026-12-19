@@ -10391,3 +10391,92 @@ button.qa-row:hover {
 }
 .access-notice p { margin: 0; max-width: 70ch; line-height: 1.5; }
 .access-notice .button { min-height: var(--tap-min); padding-inline: 20px; }
+
+/* T455: Move to another house (MoveHouseDialog). House tokens only; every
+ * control is at least 48px tall; status is an icon plus words, never colour
+ * alone. */
+.move-house { display: grid; gap: 16px; font-size: 1.0625rem; color: var(--color-ink); }
+.move-house-lead,
+.move-house-done,
+.move-house-alert { display: flex; align-items: center; gap: 10px; margin: 0; }
+.move-house-lead { color: var(--color-ink); }
+.move-house-done { font-size: 1.1875rem; font-family: var(--font-display); color: var(--color-status-good); }
+.move-house-done strong { color: var(--color-ink); }
+.move-house-alert {
+  align-items: flex-start;
+  padding: 12px 14px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-chip);
+  background: var(--color-status-missing-bg);
+  color: var(--color-status-missing);
+  font-weight: 600;
+}
+.move-house-note,
+.move-house-help { margin: 0; color: var(--color-ink-2); }
+.move-house-help { font-size: 0.9375rem; }
+.move-house-sites { display: grid; gap: 10px; margin: 0; padding: 0; border: 0; }
+.move-house-sites legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+.move-house-site {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  min-height: 64px;
+  padding: 12px 16px;
+  border: 2px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-paper-3);
+  cursor: pointer;
+}
+.move-house-site input[type="radio"] { width: 24px; height: 24px; margin: 0; accent-color: var(--color-moss-deep); flex: none; }
+.move-house-site.is-selected { border-color: var(--color-moss-deep); background: var(--color-status-good-bg); }
+.move-house-site.is-full { cursor: not-allowed; background: var(--color-paper-2); }
+.move-house-site:focus-within { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+.move-house-site-main { display: grid; gap: 2px; flex: 1 1 200px; min-width: 0; color: var(--color-ink-2); }
+.move-house-site-main strong { font-family: var(--font-display); font-size: 1.125rem; color: var(--color-ink); }
+.move-house-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  font-weight: 700;
+  font-size: 0.9375rem;
+}
+.move-house-status.is-open { color: var(--color-status-good); background: var(--color-status-good-bg); }
+.move-house-status.is-full { color: var(--color-status-missing); background: var(--color-status-missing-bg); }
+.move-house-reason { display: grid; gap: 6px; font-weight: 700; }
+.move-house-reason textarea {
+  min-height: 96px;
+  padding: 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-chip);
+  background: var(--color-paper-3);
+  font: inherit;
+  font-weight: 400;
+  color: var(--color-ink);
+}
+.move-house-route {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+}
+.move-house-section { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--color-line); border-radius: var(--radius-card); background: var(--color-paper-3); }
+.move-house-section h3 { margin: 0; font-family: var(--font-display); font-size: 1.0625rem; }
+.move-house-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.move-house-list li { display: flex; align-items: flex-start; gap: 10px; }
+.move-house-list svg { flex: none; margin-top: 2px; color: var(--color-moss-deep); }
+.move-house-reason-echo { margin: 0; }
+.move-house-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; }
+.move-house-actions .button,
+.chart-move-house { min-height: 48px; padding-inline: 20px; border-radius: 10px; }

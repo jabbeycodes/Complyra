@@ -149,6 +149,7 @@ import {
   canConfigureIspTasks,
   canConfigureIspData,
   canCreateIndividual,
+  canTransferIndividual,
   canCreateSite,
   canEnterShiftNotes,
   canRecordLifeEvents,
@@ -288,6 +289,16 @@ import {
   staffActiveAtSite,
 } from "./access";
 import { assertSiteHasCapacity, countIndividualsAtSite } from "./siteCapacity";
+import {
+  cleanTransferReason,
+  currentHouseStaffIds,
+  houseFullMessage,
+  transferReasonProblem,
+  transferSiteOption,
+  type TransferInput,
+  type TransferPreview,
+  type TransferResult,
+} from "./individualTransfer";
 import {
   checkAddStaffAssignment,
   staffAssignmentActivityDetail,
@@ -1564,10 +1575,19 @@ export interface ComplyraApi {
   /** D62: discard a draft (its details are removed; the Activity entry stays). */
   discardIntakeDraft(id: string): Promise<void>;
   /**
-   * Move an Individual onto another program site. Same cap as Intake —
-   * a full house cannot take the transfer.
+   * T455: what the "Move to another house" screen shows before anything
+   * changes — every other house (count / cap / full / staff) and counts of
+   * what goes with the person and what stays (public.preview_individual_transfer).
    */
-  reassignIndividualToSite(individualId: string, siteId: string): Promise<void>;
+  previewIndividualTransfer(individualId: string): Promise<TransferPreview>;
+  /**
+   * T455: move an Individual to another house in one step
+   * (public.transfer_individual): capacity checked, a reason required, the
+   * person's house-stamped records re-stamped, access following the new
+   * house at once, and an Activity entry naming actor / from / to / reason.
+   * No dates (D68).
+   */
+  transferIndividual(input: TransferInput): Promise<TransferResult>;
   createAppointment(
     input: AppointmentDraft & { individualId: string },
   ): Promise<{ id: string }>;
@@ -4165,6 +4185,12 @@ function mapPlanStack(
       .filter((row) => row.individualId === person.id)
       .filter((row) => canSeeRenewals(session.roleKey) || row.staffUserId === session.userId)
       .map((checklist) => ({ checklist, status: trainingStatus(checklist) })),
+    currentHouseStaffIds: currentHouseStaffIds(
+      person,
+      store.db.memberships.filter((row) => row.agencyId === person.agencyId),
+      store.db.assignments.filter((row) => row.agencyId === person.agencyId),
+      todayIso(),
+    ),
     myTraining: (() => {
       const checklist = store.db.trainingChecklists.find(
         (row) =>
@@ -11572,39 +11598,155 @@ export class LocalApi implements ComplyraApi {
     await persistMeta(this.store);
   }
 
-  async reassignIndividualToSite(individualId: string, siteId: string) {
+  /** T455: mirror of public.transfer_individual's caller checks. */
+  private transferPersonForCaller(session: SessionUser, individualId: string) {
+    const person = this.store.db.individuals.find(
+      (row) => row.id === individualId && row.agencyId === session.agencyId,
+    );
+    if (!person) throw new Error("That person was not found in your access.");
+    if (!canTransferIndividual(session)) {
+      throw new Error("You don't have permission to move people between houses.");
+    }
+    if (!canReadIndividual(session, person, this.store.db.assignments, this.store.db.individuals)) {
+      throw new Error("That person was not found in your access.");
+    }
+    return person;
+  }
+
+  /** T455: staff who work at a house (home house or house-level assignment). */
+  private houseStaffCount(agencyId: string, siteId: string) {
+    const today = todayIso();
+    const active = new Set(
+      this.store.db.memberships
+        .filter((m) => m.agencyId === agencyId && (!m.expiresOn || m.expiresOn >= today))
+        .map((m) => m.userId),
+    );
+    const ids = new Set<string>();
+    for (const m of this.store.db.memberships) {
+      if (m.agencyId === agencyId && m.siteId === siteId && active.has(m.userId)) ids.add(m.userId);
+    }
+    for (const a of this.store.db.assignments) {
+      if (a.agencyId === agencyId && a.siteId === siteId && !a.individualId && active.has(a.userId)) {
+        ids.add(a.userId);
+      }
+    }
+    return ids.size;
+  }
+
+  async previewIndividualTransfer(individualId: string): Promise<TransferPreview> {
     const session = assertSession(this.store);
-    if (!canCreateIndividual(session.roleKey)) {
-      throw new Error("Only a PM, nurse, or house manager can move an Individual.");
-    }
-    const person = accessibleIndividual(this.store, session, individualId);
-    const site = this.store.db.sites.find(
-      (row) => row.id === siteId && row.agencyId === session.agencyId,
-    );
-    if (!site) throw new Error("Choose a program site.");
-    if (session.roleKey === "house_manager" && session.siteId && session.siteId !== site.id) {
-      throw new Error("House managers can move individuals to their own site.");
-    }
-    if (person.siteId === site.id) return;
-    const currentCount = countIndividualsAtSite(
-      this.store.db.individuals.filter((row) => row.id !== person.id),
-      site.id,
-    );
-    assertSiteHasCapacity({
-      siteName: site.name,
+    const person = this.transferPersonForCaller(session, individualId);
+    const db = this.store.db;
+    const from = db.sites.find((row) => row.id === person.siteId);
+    const mine = <T extends { individualId?: string | null }>(rows: readonly T[] | undefined) =>
+      (rows ?? []).filter((row) => row.individualId === person.id);
+    return {
+      individualId: person.id,
+      fromSiteId: person.siteId,
+      fromSiteName: from?.name ?? "",
+      sites: db.sites
+        .filter((row) => row.agencyId === person.agencyId && row.id !== person.siteId)
+        .map((site) =>
+          transferSiteOption({
+            id: site.id,
+            name: site.name,
+            people: countIndividualsAtSite(
+              db.individuals.filter((row) => row.agencyId === person.agencyId),
+              site.id,
+            ),
+            staff: this.houseStaffCount(person.agencyId, site.id),
+            agencyCode: session.agencyCode,
+          }),
+        )
+        .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
+      moves: {
+        medications: mine(db.medications).length,
+        consents: new Set(mine(db.consents).map((row) => row.typeId)).size,
+        documents: mine(db.documentUploads).length + mine(db.chartFiles).length,
+        lifeEvents: mine(db.lifeEvents).filter((row) => row.voidedAt === null).length,
+        openItems:
+          mine(db.gerReports).filter(
+            (row) =>
+              ["draft", "submitted", "returned"].includes(row.status) ||
+              ["unaddressed", "in_progress"].includes(row.resolutionStatus),
+          ).length + mine(db.requirements).filter((row) => row.status !== "Compliant").length,
+      },
+      stays: {
+        personAssignments: db.assignments.filter((row) => row.individualId === person.id).length,
+        delegations: mine(db.individualDelegationAssignments).filter((row) => row.status === "assigned").length,
+      },
+    };
+  }
+
+  async transferIndividual(input: TransferInput): Promise<TransferResult> {
+    const session = assertSession(this.store);
+    const person = this.transferPersonForCaller(session, input.individualId);
+    const reasonProblem = transferReasonProblem(input.reason);
+    if (reasonProblem) throw new Error(reasonProblem);
+    const reason = cleanTransferReason(input.reason);
+    const db = this.store.db;
+    const to = db.sites.find((row) => row.id === input.toSiteId && row.agencyId === person.agencyId);
+    if (!to) throw new Error("Choose a house in your agency.");
+    if (to.id === person.siteId) throw new Error(`This person already lives at ${to.name}.`);
+    const from = db.sites.find((row) => row.id === person.siteId) ?? null;
+    const option = transferSiteOption({
+      id: to.id,
+      name: to.name,
+      people: countIndividualsAtSite(db.individuals.filter((row) => row.agencyId === person.agencyId), to.id),
+      staff: 0,
       agencyCode: session.agencyCode,
-      currentCount,
     });
-    person.siteId = site.id;
+    if (option.full) throw new Error(houseFullMessage(to.name, option.people, option.cap));
+
+    // One synchronous step (the local store's "transaction").
+    person.siteId = to.id;
+    let requirements = 0;
+    let documentUploads = 0;
+    let lifeEvents = 0;
+    for (const row of db.requirements) {
+      if (row.individualId === person.id && row.siteId !== to.id) { row.siteId = to.id; requirements += 1; }
+    }
+    for (const row of db.documentUploads) {
+      if (row.individualId === person.id && row.siteId !== to.id) { row.siteId = to.id; documentUploads += 1; }
+    }
+    for (const row of db.lifeEvents ?? []) {
+      if (row.individualId === person.id && row.siteId !== to.id) { row.siteId = to.id; lifeEvents += 1; }
+    }
+    const moved = { requirements, documentUploads, lifeEvents, ispPrograms: 0 };
+    const transferId = crypto.randomUUID();
     log(
       this.store,
       session,
-      "individual.reassigned",
-      `${person.fullName} moved to ${site.name}`,
+      "individual.transferred",
+      `${session.fullName} moved a person from ${from?.name ?? "their house"} to ${to.name}. Reason: ${reason}`,
       "individual",
       person.id,
+      {
+        transfer_id: transferId,
+        from_site_id: from?.id ?? null,
+        from_site_name: from?.name ?? "",
+        to_site_id: to.id,
+        to_site_name: to.name,
+        reason,
+        moved: {
+          requirements,
+          document_uploads: documentUploads,
+          life_events: lifeEvents,
+          isp_programs: 0,
+        },
+      },
     );
     await persistMeta(this.store);
+    return {
+      transferId,
+      individualId: person.id,
+      fromSiteId: from?.id ?? "",
+      fromSiteName: from?.name ?? "",
+      toSiteId: to.id,
+      toSiteName: to.name,
+      reason,
+      moved,
+    };
   }
 
   async createAppointment(input: AppointmentDraft & { individualId: string }) {

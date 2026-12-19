@@ -26,6 +26,7 @@ import type {
 import {
   ArrowLeft,
   Download,
+  Home,
   FileText,
   Pill,
   Printer,
@@ -132,7 +133,9 @@ import {
   canSeeMenuEntries,
   canViewMedicationOrders,
   canViewPersonalSpending,
+  canTransferIndividual,
 } from "../data/permissions";
+import { MoveHouseDialog } from "./transfer/MoveHouseDialog";
 import { orderExpiryBoardLabel } from "../data/medicationOrders";
 import type { MedicationOrder } from "../data/types";
 import MenuSection from "./MenuSection";
@@ -300,6 +303,17 @@ export default function IndividualChart({
     const retry = window.setTimeout(() => scrollToSectionId(initialSection), 300);
     return () => window.clearTimeout(retry);
   }, [initialSection, individualId, stack, person]);
+
+  // T455: "Move to another house". After a move the chart reloads; if the
+  // viewer no longer reads this person (their old house lost access), the
+  // chart goes back rather than showing an empty page.
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [movedAway, setMovedAway] = useState(false);
+  useEffect(() => {
+    if (movedAway && workspace && !workspace.individuals.some((item) => item.id === individualId)) {
+      onBack();
+    }
+  }, [movedAway, workspace, individualId, onBack]);
 
   if (!session || !stack || !person) return null;
 
@@ -524,7 +538,23 @@ export default function IndividualChart({
           <ArrowLeft size={16} /> {backLabel}
         </button>
         <PersonalFundsGlance individualId={individualId} />
+        {canTransferIndividual(session) && (
+          <button type="button" className="button chart-move-house" onClick={() => setMoveOpen(true)}>
+            <Home size={18} aria-hidden="true" /> Move to another house
+          </button>
+        )}
       </PageHeading>
+      {moveOpen && (
+        <MoveHouseDialog
+          individualId={individualId}
+          personName={person.name}
+          onMoved={() => setMovedAway(true)}
+          onClose={() => {
+            setMoveOpen(false);
+            if (movedAway) void refresh().catch(() => undefined);
+          }}
+        />
+      )}
 
       {error && <p className="form-error">{error}</p>}
 

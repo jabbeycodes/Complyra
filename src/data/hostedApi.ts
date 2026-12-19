@@ -227,6 +227,16 @@ import {
 import { addDaysIso, centralTodayIso } from "./menuRecords";
 import { assertSiteHasCapacity } from "./siteCapacity";
 import {
+  cleanTransferReason,
+  currentHouseStaffIds,
+  transferReasonProblem,
+  type HouseStaffAssignment,
+  type HouseStaffMembership,
+  type TransferInput,
+  type TransferPreview,
+  type TransferResult,
+} from "./individualTransfer";
+import {
   appointmentChangeDetail,
   assertConsultationUpload,
   canCompleteAppointments,
@@ -288,6 +298,7 @@ import {
   canConfigureIspTasks,
   canConfigureIspData,
   canCreateIndividual,
+  canTransferIndividual,
   canEnterShiftNotes,
   canRecordLifeEvents,
   canGrantRole,
@@ -789,6 +800,58 @@ const ASSETS_BUCKET = "agency-assets";
 const PHOTOS_BUCKET = "individual-photos";
 /** Long enough for a shift; a reload signs new links. */
 const PHOTO_LINK_SECONDS = 8 * 60 * 60;
+
+/** T455: public.preview_individual_transfer → TransferPreview. */
+export function mapTransferPreview(row: Record<string, unknown>): TransferPreview {
+  const num = (value: unknown) => Number(value ?? 0) || 0;
+  const moves = (row.moves ?? {}) as Record<string, unknown>;
+  const stays = (row.stays ?? {}) as Record<string, unknown>;
+  return {
+    individualId: String(row.individual_id ?? ""),
+    fromSiteId: String(row.from_site_id ?? ""),
+    fromSiteName: String(row.from_site_name ?? ""),
+    sites: ((row.sites ?? []) as Record<string, unknown>[]).map((site) => ({
+      id: String(site.id),
+      name: String(site.name ?? ""),
+      people: num(site.people),
+      cap: num(site.cap),
+      full: Boolean(site.full),
+      staff: num(site.staff),
+    })),
+    moves: {
+      medications: num(moves.medications),
+      consents: num(moves.consents),
+      documents: num(moves.documents),
+      lifeEvents: num(moves.life_events),
+      openItems: num(moves.open_items),
+    },
+    stays: {
+      personAssignments: num(stays.person_assignments),
+      delegations: num(stays.delegations),
+    },
+  };
+}
+
+/** T455: public.transfer_individual → TransferResult. */
+export function mapTransferResult(row: Record<string, unknown>): TransferResult {
+  const num = (value: unknown) => Number(value ?? 0) || 0;
+  const moved = (row.moved ?? {}) as Record<string, unknown>;
+  return {
+    transferId: String(row.transfer_id ?? ""),
+    individualId: String(row.individual_id ?? ""),
+    fromSiteId: String(row.from_site_id ?? ""),
+    fromSiteName: String(row.from_site_name ?? ""),
+    toSiteId: String(row.to_site_id ?? ""),
+    toSiteName: String(row.to_site_name ?? ""),
+    reason: String(row.reason ?? ""),
+    moved: {
+      requirements: num(moved.requirements),
+      documentUploads: num(moved.document_uploads),
+      lifeEvents: num(moved.life_events),
+      ispPrograms: num(moved.isp_programs),
+    },
+  };
+}
 
 function throwIf(error: { message: string } | null | undefined, fallback: string) {
   if (error) throw new Error(error.message || fallback);
@@ -3800,6 +3863,20 @@ export class HostedApi implements ComplyraApi {
               | null) ?? null,
         }))
       : [];
+    // T455: who works at each house now (readiness counts only their
+    // training sheets, so it follows a person to a new house).
+    const houseStaff = {
+      memberships: (memberships as Record<string, unknown>[]).map((row) => ({
+        userId: String(row.user_id),
+        siteId: (row.site_id as string | null) ?? null,
+        expiresOn: (row.expires_on as string | null) ?? null,
+      })),
+      assignments: ((assignmentsRes.data ?? []) as Record<string, unknown>[]).map((row) => ({
+        userId: String(row.user_id),
+        siteId: (row.site_id as string | null) ?? null,
+        individualId: (row.individual_id as string | null) ?? null,
+      })),
+    };
     const planStacks = canViewPeople
       ? individuals.map((person) =>
           this.hostedPlanStack(session, person, {
@@ -3823,6 +3900,7 @@ export class HostedApi implements ComplyraApi {
             appointments: appointmentRows.map(mapAppointment),
             checklists: (checklistsRes.data ?? []).map(mapTrainingChecklist),
             versionLabelById,
+            houseStaff,
           }),
         )
       : [];
@@ -8060,50 +8138,42 @@ export class HostedApi implements ComplyraApi {
     throwIf(error, "Could not discard the intake draft.");
   }
 
-  async reassignIndividualToSite(individualId: string, siteId: string) {
+  /**
+   * T455: the "Move to another house" preview. UI-side permission mirror;
+   * public.preview_individual_transfer is the enforcement of record.
+   */
+  async previewIndividualTransfer(individualId: string): Promise<TransferPreview> {
     const session = await this.requireSession();
-    if (!canCreateIndividual(session.roleKey)) {
-      throw new Error("Only a PM, nurse, or house manager can move an Individual.");
+    if (!canTransferIndividual(session)) {
+      throw new Error("You don't have permission to move people between houses.");
     }
-    const { data: personRow, error: personError } = await this.client
-      .from("individuals")
-      .select("*")
-      .eq("id", individualId)
-      .eq("agency_id", session.agencyId)
-      .maybeSingle();
-    throwIf(personError, "Individual not found.");
-    if (!personRow) throw new Error("Individual not found or outside your assigned access.");
-    const person = mapIndividual(personRow);
-    const site = await this.siteRecord(siteId);
-    if (!site || site.agencyId !== session.agencyId) throw new Error("Choose a program site.");
-    if (session.roleKey === "house_manager" && session.siteId && session.siteId !== site.id) {
-      throw new Error("House managers can move individuals to their own site.");
-    }
-    if (person.siteId === site.id) return;
-    const { count: rosterCount, error: rosterCountError } = await this.client
-      .from("individuals")
-      .select("id", { count: "exact", head: true })
-      .eq("agency_id", session.agencyId)
-      .eq("site_id", site.id)
-      .neq("id", person.id);
-    throwIf(rosterCountError, "Could not check this site’s Individual limit.");
-    assertSiteHasCapacity({
-      siteName: site.name,
-      agencyCode: session.agencyCode,
-      currentCount: rosterCount ?? 0,
+    const { data, error } = await this.client.rpc("preview_individual_transfer", {
+      p_individual_id: individualId,
     });
-    const { error: moveError } = await this.client
-      .from("individuals")
-      .update({ site_id: site.id })
-      .eq("id", person.id);
-    throwIf(moveError, "Could not move this Individual.");
-    await this.audit(
-      session,
-      "individual.reassigned",
-      `${person.fullName} moved to ${site.name}`,
-      "individual",
-      person.id,
-    );
+    throwIf(error, "Could not load the houses this person can move to.");
+    return mapTransferPreview((data ?? {}) as Record<string, unknown>);
+  }
+
+  /**
+   * T455: move an Individual to another house — one database transaction
+   * (public.transfer_individual): capacity under a lock, reason required,
+   * records re-stamped, Activity entry. The database's plain refusal (house
+   * full, no permission, reason too short) is passed through as written.
+   */
+  async transferIndividual(input: TransferInput): Promise<TransferResult> {
+    const session = await this.requireSession();
+    if (!canTransferIndividual(session)) {
+      throw new Error("You don't have permission to move people between houses.");
+    }
+    const reasonProblem = transferReasonProblem(input.reason);
+    if (reasonProblem) throw new Error(reasonProblem);
+    const { data, error } = await this.client.rpc("transfer_individual", {
+      p_individual_id: input.individualId,
+      p_to_site_id: input.toSiteId,
+      p_reason: cleanTransferReason(input.reason),
+    });
+    throwIf(error, "Could not move this person.");
+    return mapTransferResult((data ?? {}) as Record<string, unknown>);
   }
 
   async createAppointment(input: AppointmentDraft & { individualId: string }) {
@@ -8747,6 +8817,8 @@ export class HostedApi implements ComplyraApi {
       checklists: TrainingChecklist[];
       versionLabelById: Map<string, string | null>;
       orderReminderDays?: number[];
+      /** T455: memberships + assignments for the current-house staff list. */
+      houseStaff?: { memberships: HouseStaffMembership[]; assignments: HouseStaffAssignment[] };
     },
   ): PlanStackView {
     const items = input.obligations.filter((item) => item.individualId === person.id);
@@ -8821,6 +8893,9 @@ export class HostedApi implements ComplyraApi {
       staffTraining: checklistRows
         .filter((row) => canSeeRenewals(session.roleKey) || row.staffUserId === session.userId)
         .map((checklist) => ({ checklist, status: trainingStatus(checklist) })),
+      currentHouseStaffIds: input.houseStaff
+        ? currentHouseStaffIds(person, input.houseStaff.memberships, input.houseStaff.assignments, todayIso())
+        : undefined,
       myTraining: myChecklist
         ? { checklist: myChecklist, status: trainingStatus(myChecklist) }
         : null,
