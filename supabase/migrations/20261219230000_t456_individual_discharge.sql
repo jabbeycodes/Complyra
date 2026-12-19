@@ -28,7 +28,9 @@
 --      staff (DSP, house manager, nurse at the house) stop seeing the person
 --      at once. Because every care table's restrictive policy reads
 --      can_read_individual, the whole chart follows this one rule.
---   4. Writes stop. A BEFORE trigger on every care table refuses any insert,
+--   4. Writes stop. A BEFORE trigger on every table with an individual_id
+--      column (read from the catalog; exemptions listed with a reason in
+--      private.discharge_write_guard_exemptions, pinned by pgTAP) refuses any insert,
 --      update or delete for a discharged person by a signed-in caller —
 --      including writes made inside other security-definer RPCs, because the
 --      caller is still 'authenticated'. Event reports (ger_reports) refuse new
@@ -43,15 +45,16 @@
 --      Status flips; person-level staff assignments are turned off (archived
 --      in staff_assignment_history with reason 'discharged'); nurse
 --      delegation assignments are ended; a history row goes to
---      public.individual_discharges; Activity gets 'individual.discharged'
---      naming the actor, the house and the reason — never the person.
+--      public.individual_discharges (which alone keeps the free-text note);
+--      Activity gets 'individual.discharged' naming the actor, the house and
+--      the reason — never the person, never the note.
 --   7. public.preview_individual_readmission(person) +
 --      public.readmit_individual(person, house, note): the re-admit path,
 --      re-using the admission / transfer machinery — the same capacity rule
 --      (private.individual_site_cap) under a lock on the house row, the same
 --      house re-stamp of the person's house-scoped rows as a move
 --      (T455 flag + guards), and the same plain "is full" refusal.
---      Activity 'individual.readmitted'. Staff assignments are not restored;
+--      Activity 'individual.readmitted' (actor + house; no note). Staff assignments are not restored;
 --      the house's staff see the person again through the house.
 --   8. Capacity and readiness recompute: transfer preview / move,
 --      site_individual_count and agency_scorecard count active people only;
@@ -335,43 +338,103 @@ end;
 $$;
 revoke all on function private.guard_discharged_care_write() from public, anon, authenticated;
 
-do $$
+-- Which tables the guard covers is read from the catalog, not typed out: every
+-- public table with an individual_id column gets the trigger unless it sits on
+-- the exemption list below, each with its reason. pgTAP
+-- (supabase/tests/individual_discharge.sql) fails if any table with an
+-- individual_id column is neither guarded nor exempt, so a future table (or a
+-- typo here) fails CI loudly instead of drifting unguarded. A migration that
+-- adds a care table with individual_id must either re-run
+-- private.apply_discharge_write_guard() or add the table here with a reason.
+create or replace function private.discharge_write_guard_exemptions()
+returns table (table_name text, mode text, reason text)
+language sql
+immutable
+as $$
+  values
+    -- Insert-only guard: no NEW report for a discharged person; a report about
+    -- something that happened before the discharge can still be reviewed and
+    -- closed.
+    ('ger_reports', 'insert_only',
+     'Event reports: new reports refused; pre-discharge reports must still be reviewed and closed.'),
+    -- Lifecycle records written by discharge / re-admit / transfer themselves.
+    ('individual_discharges', 'exempt',
+     'Written only by discharge_individual / readmit_individual (no client write policy); the discharge row is written for a discharged person by design.'),
+    ('individual_transfers', 'exempt',
+     'Written only by transfer_individual (no client write policy); a discharged person cannot be moved (transfer_person_for_caller refuses).'),
+    -- Append-only history written by triggers / RPCs on a guarded parent
+    -- table; clients can only select them. The parent''s guard already refuses
+    -- the write that would produce a history row.
+    ('staff_assignment_history', 'exempt',
+     'Archive of removed assignments, written by the staff_assignments delete trigger, including during the discharge itself; no client access.'),
+    ('behavior_entry_history', 'exempt', 'Correction history of behavior_entries (guarded); trigger-written, select-only.'),
+    ('health_track_entry_history', 'exempt', 'Correction history of health_track_entries (guarded); trigger-written, select-only.'),
+    ('med_dose_mark_history', 'exempt', 'Correction history of med_dose_marks (guarded); trigger-written, select-only.'),
+    ('menu_entry_history', 'exempt', 'Correction history of menu_entries (guarded); trigger-written, select-only.'),
+    ('shift_note_history', 'exempt', 'Correction history of shift_notes (guarded); trigger-written, select-only.'),
+    ('consent_packet_audit', 'exempt', 'Audit trail of consent_packets (guarded); RPC-written, select-only.'),
+    -- Staff-side and house-side records that name a person but belong to the
+    -- staff member, the house or the audit. They must keep working after the
+    -- person leaves (end a pattern, waive training, void a purchase, score an
+    -- audit item). Batch writers that create them skip discharged people.
+    ('hr_staffing_patterns', 'exempt',
+     'HR staffing pattern of a staff member; HR must still end or edit a pattern that named a person who has left.'),
+    ('training_requirements', 'exempt',
+     'Staff training line; must still be waived or completed after the person leaves. Generators skip discharged people.'),
+    ('training_checklists', 'exempt',
+     'Staff sign-off record for person-specific training; the staff member''s training history, not the person''s chart.'),
+    ('house_card_entries', 'exempt',
+     'House money ledger (site-scoped); past purchases attributed to the person must still be voided or corrected. The person picker lists active people only.'),
+    ('message_threads', 'exempt',
+     'Internal messaging; every reply touches the thread row. Readers are already limited by can_read_individual.'),
+    ('qa_audit_items', 'exempt',
+     'QA audit of the record; auditors read the archive and must still score, dispute and resolve items about a discharged person.')
+$$;
+revoke all on function private.discharge_write_guard_exemptions() from public, anon;
+grant execute on function private.discharge_write_guard_exemptions() to authenticated;
+
+create or replace function private.apply_discharge_write_guard()
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
 declare
   v_table text;
-  v_all text[] := array[
-    'acknowledgment_packets', 'adaptive_equipment', 'alone_time_windows',
-    'appointment_consultations', 'appointments', 'behavior_entries', 'behavior_plans',
-    'chart_files', 'clinical_renewals', 'consent_packet_evidence', 'consent_packets',
-    'consent_revocations', 'document_uploads', 'documents', 'health_track_entries',
-    'individual_care_plans', 'individual_consents', 'individual_delegation_assignments',
-    'individual_health_screenings', 'individual_photos', 'individual_physician_orders',
-    'individual_profiles', 'individual_relationships', 'isp_programs', 'life_events',
-    'med_dose_exceptions', 'med_dose_marks', 'med_inventory', 'medication_orders',
-    'medication_reconciliations', 'medications', 'menu_entries', 'obligations',
-    'personal_spending_entries', 'personal_spending_month_closes',
-    'physician_order_requests', 'requirement_definitions', 'rights_packet_evidence',
-    'rights_packets', 'shift_notes', 'staff_assignments'
-  ];
+  v_count integer := 0;
 begin
-  foreach v_table in array v_all loop
-    if exists (
-      select 1 from information_schema.columns
-      where table_schema = 'public' and table_name = v_table and column_name = 'individual_id'
-    ) then
-      execute format('drop trigger if exists zz_discharged_read_only on public.%I', v_table);
-      execute format(
-        'create trigger zz_discharged_read_only before insert or update or delete on public.%I '
-        'for each row execute function private.guard_discharged_care_write()', v_table);
-    end if;
+  for v_table in
+    select c.relname
+    from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+    join pg_attribute a on a.attrelid = c.oid and a.attname = 'individual_id' and not a.attisdropped
+    where n.nspname = 'public' and c.relkind in ('r', 'p') and not c.relispartition
+      and c.relname not in (select e.table_name from private.discharge_write_guard_exemptions() e)
+    order by c.relname
+  loop
+    execute format('drop trigger if exists zz_discharged_read_only on public.%I', v_table);
+    execute format(
+      'create trigger zz_discharged_read_only before insert or update or delete on public.%I '
+      'for each row execute function private.guard_discharged_care_write()', v_table);
+    v_count := v_count + 1;
   end loop;
-  -- Event reports: no NEW report for a discharged person; an existing report
-  -- (something that happened before the discharge) can still be reviewed and
-  -- closed.
-  drop trigger if exists zz_discharged_read_only on public.ger_reports;
-  create trigger zz_discharged_read_only
-  before insert on public.ger_reports
-  for each row execute function private.guard_discharged_care_write();
-end $$;
+
+  for v_table in
+    select e.table_name from private.discharge_write_guard_exemptions() e
+    where e.mode = 'insert_only' and to_regclass('public.' || e.table_name) is not null
+  loop
+    execute format('drop trigger if exists zz_discharged_read_only on public.%I', v_table);
+    execute format(
+      'create trigger zz_discharged_read_only before insert on public.%I '
+      'for each row execute function private.guard_discharged_care_write()', v_table);
+    v_count := v_count + 1;
+  end loop;
+  return v_count;
+end;
+$$;
+revoke all on function private.apply_discharge_write_guard() from public, anon, authenticated;
+
+select private.apply_discharge_write_guard();
 
 -- ----------------------------------------------------------------------------
 -- 7. The person the caller may discharge / re-admit.
@@ -579,16 +642,17 @@ begin
 
   insert into public.audit_events (agency_id, actor_id, action, target_type, target_id, detail, metadata)
   values (v_person.agency_id, auth.uid(), 'individual.discharged', 'individual', v_person.id,
-    format('%s discharged a person from %s. Reason: %s%s',
-      coalesce(v_actor_name, 'A staff member'), coalesce(v_site.name, 'their house'), v_label,
-      case when v_note <> '' then '. Note: ' || v_note else '' end),
+    -- Actor, house and reason only. The free-text note stays on the
+    -- individual_discharges row (archive readers only): HR reads Activity, and
+    -- a note can name the person or where they went.
+    format('%s discharged a person from %s. Reason: %s',
+      coalesce(v_actor_name, 'A staff member'), coalesce(v_site.name, 'their house'), v_label),
     jsonb_build_object(
       'discharge_id', v_id,
       'site_id', v_site.id,
       'site_name', coalesce(v_site.name, ''),
       'reason_key', p_reason_key,
       'reason', v_label,
-      'note', v_note,
       'closed', v_closed));
 
   return jsonb_build_object(
@@ -746,13 +810,13 @@ begin
 
   insert into public.audit_events (agency_id, actor_id, action, target_type, target_id, detail, metadata)
   values (v_person.agency_id, auth.uid(), 'individual.readmitted', 'individual', v_person.id,
-    format('%s re-admitted a person to %s. Note: %s',
-      coalesce(v_actor_name, 'A staff member'), v_to.name, v_note),
+    -- Actor and house only; the note stays on the individual_discharges row.
+    format('%s re-admitted a person to %s.',
+      coalesce(v_actor_name, 'A staff member'), v_to.name),
     jsonb_build_object(
       'discharge_id', v_id,
       'site_id', v_to.id,
       'site_name', v_to.name,
-      'note', v_note,
       'moved', v_closed));
 
   return jsonb_build_object(
@@ -1241,7 +1305,227 @@ as restrictive for delete to authenticated
 using (permission_key <> 'individuals.discharge');
 
 -- ----------------------------------------------------------------------------
--- 13. Fail-closed family-viewer guard on the new table (20261206220000).
+-- 13. Batch / service-role writers skip discharged people.
+--     The write guard lets non-'authenticated' callers through (cron sweeps,
+--     edge functions on the service role), so each per-person batch writer
+--     filters active people itself instead of aborting on the guard or
+--     writing past it. Bodies are the latest definitions on main with only
+--     the T456 lines added:
+--       private.sweep_consents          (20261104120000) active people only
+--       private.sweep_packet_alerts     (20261120120000) active people only
+--       private.sweep_physician_orders  (20261201180000) active people only
+--       public.read_consent_packet_token (20261027180000) refuses a
+--         discharged person's packet; complete_consent_packet_token reads
+--         through it, so the e-sign link can neither open nor sign.
+--     Unchanged on purpose: sweep_delegation_ack_overdue only reads
+--     delegations with status 'assigned' (the discharge ends them);
+--     sweep_event_deadlines keeps reminding about open event reports, which
+--     must still be closed after a discharge. The client per-load setup
+--     (clinical renewals, training checklists, equipment month logs) and the
+--     sweep-operating-reminders / select-weekly-winners edge functions filter
+--     active people in TypeScript.
+-- ----------------------------------------------------------------------------
+
+create or replace function private.sweep_consents(p_agency_id uuid,p_scoped boolean) returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare g record; target record; alert text; entity text; key text;
+  today date := (now() at time zone 'America/Chicago')::date;
+begin
+ for g in
+  select i.id individual_id,i.full_name,i.site_id,t.value typ,c.id consent_id,c.state
+  from public.individuals i
+  cross join lateral jsonb_array_elements(private.consent_types(i.agency_id)) t(value)
+  left join lateral (
+    select c0.id,case
+      when c0.activated_at is null then 'Draft'
+      when exists(select 1 from public.consent_revocations r where r.consent_id=c0.id and r.revoked_on<=today) then 'Revoked'
+      when exists(select 1 from public.individual_consents n where n.supersedes_id=c0.id and n.activated_at is not null and (n.details->>'effectiveOn')::date<=today) then 'Superseded'
+      when (c0.details->>'effectiveOn')::date>today then 'Scheduled'
+      when (c0.details->>'reviewOn')::date<today then 'Expired'
+      when (c0.details->>'reviewOn')::date<=today+30 then 'Expiring soon'
+      else 'Active' end state
+    from public.individual_consents c0
+    where c0.agency_id=i.agency_id and c0.individual_id=i.id and c0.type_id=t.value->>'id'
+    order by
+      case when private.consent_current(c0.id) then 0
+           when c0.activated_at is not null then 1
+           else 2 end,
+      case when private.consent_current(c0.id) then (c0.details->>'effectiveOn')::date end desc nulls last,
+      c0.created_at desc limit 1
+  ) c on true
+  where i.agency_id=p_agency_id and t.value->'required'='true'::jsonb
+    and i.status='active'  -- T456: no consent alerts for a discharged person
+    and (not p_scoped or private.can_read_individual(i.agency_id,i.id))
+    and coalesce(c.state,'Missing')<>'Active'
+ loop
+  alert:=case when g.state='Expiring soon' then 'expiring' else 'missing' end;
+  entity:=coalesce(g.consent_id::text,g.individual_id::text||':'||(g.typ->>'id'));
+  for target in
+    select distinct m.user_id,null::text role_key,m.user_id::text target_key
+      from public.memberships m join public.profiles p on p.id=m.user_id
+      where m.agency_id=p_agency_id and m.role_key='house_manager'
+      and (m.site_id is null or m.site_id=g.site_id) and (m.expires_on is null or m.expires_on>=today)
+    union all select null::uuid,'program_manager','role:program_manager'
+    union all select null::uuid,'administrator','role:administrator'
+    union all select null::uuid,'nurse','role:nurse' where g.typ->'medication'='true'::jsonb
+  loop
+   key:='consent.'||alert||':'||entity||':'||target.target_key;
+   -- Retire this gap's unread sibling alerts for this recipient: the
+   -- person:type incarnation and the consent-id incarnation of the same
+   -- gap (either alert flavor). Read rows are never deleted.
+   delete from public.notifications n
+   where n.agency_id=p_agency_id
+     and n.type in ('consent.missing','consent.expiring')
+     and n.entity_type='consent'
+     and (n.entity_id=entity or n.entity_id=g.individual_id::text||':'||(g.typ->>'id'))
+     and n.user_id is not distinct from target.user_id
+     and n.role_key is not distinct from target.role_key
+     and n.dedupe_key is distinct from key
+     and (case when n.user_id is not null then n.read_at is null
+               else not exists(select 1 from public.notification_reads r where r.notification_id=n.id) end);
+   insert into public.notifications(agency_id,user_id,role_key,type,title,body,deep_link,entity_type,entity_id,dedupe_key)
+   values(p_agency_id,target.user_id,target.role_key,'consent.'||alert,
+     case when alert='expiring' then 'Consent expiring soon' else 'Consent needs attention' end,
+     g.full_name||': '||(g.typ->>'label')||' — '||coalesce(g.state,'Missing')||'.',
+     '/consents','consent',entity,key)
+   on conflict do nothing;
+  end loop;
+ end loop;
+end;
+$$;
+
+create or replace function private.sweep_packet_alerts(p_agency_id uuid,p_scoped boolean) returns void
+language plpgsql security definer set search_path=public,pg_temp as $$
+declare p record;t record;
+begin
+ for p in select cp.*,i.site_id from public.consent_packets cp join public.individuals i on i.id=cp.individual_id where cp.agency_id=p_agency_id and i.status='active' and cp.status='sent' and cp.sent_at+make_interval(days=>cp.outstanding_after_days)<=now() and (not p_scoped or private.can_read_individual(cp.agency_id,cp.individual_id)) loop
+  for t in select distinct m.user_id,null::text role_key,m.user_id::text target from public.memberships m where m.agency_id=p_agency_id and m.role_key='house_manager' and (m.site_id is null or m.site_id=p.site_id) and (m.expires_on is null or m.expires_on>=(now() at time zone 'America/Chicago')::date)
+   union all select null::uuid,'program_manager','program_manager'
+   union all select null::uuid,'administrator','administrator'
+   union all select null::uuid,'nurse','nurse' loop
+   insert into public.notifications(agency_id,user_id,role_key,type,title,body,deep_link,entity_type,entity_id,dedupe_key)
+   values(p_agency_id,t.user_id,t.role_key,'consent.packet_outstanding','Outstanding consent packet',(p.snapshot->>'individualName')||': consent packet remains unsigned.','/consents','consent_packet',p.id::text,'consent.packet_outstanding:'||p.id::text||':'||t.target) on conflict do nothing;
+  end loop;
+ end loop;
+end;
+$$;
+
+create or replace function private.sweep_physician_orders(
+  p_agency_id uuid,
+  p_today date default null
+)
+returns integer
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_today date := coalesce(p_today, (now() at time zone 'America/Chicago')::date);
+  v_thresholds jsonb := private.rule_value(p_agency_id, null, 'expirations.order_reminder_days');
+  v_followup integer := greatest(1, coalesce(
+    private.rule_number(p_agency_id, null, 'expirations.order_signature_followup_days'), 14)::integer);
+  v_row record;
+  v_days integer;
+  v_band integer;
+  v_waited integer;
+  v_count integer := 0;
+begin
+  -- Due soon / overdue, one renewal per Individual.
+  for v_row in
+    select r.id, r.next_due_on, i.id as individual_id, i.full_name, i.site_id
+    from public.clinical_renewals r
+    join public.individuals i on i.id = r.individual_id and i.agency_id = r.agency_id
+      and i.status = 'active'  -- T456
+    where r.agency_id = p_agency_id
+      and r.kind = 'physician_orders'
+  loop
+    v_days := v_row.next_due_on - v_today;
+    if v_days < 0 then
+      perform private.notify_permission_holders(
+        p_agency_id, v_row.site_id, 'documents.review',
+        'physician_order.overdue',
+        'Physician orders overdue',
+        v_row.full_name || ': annual physician orders were due ' ||
+          to_char(v_row.next_due_on, 'Mon FMDD, YYYY') ||
+          '. Prepare the renewal letter from the chart.',
+        '/plans/' || v_row.individual_id::text || '#annuals-heading',
+        'clinical_renewal', v_row.id::text,
+        'physician_order.overdue:' || v_row.id::text || ':' || v_row.next_due_on::text);
+      v_count := v_count + 1;
+    else
+      v_band := private.reminder_band(v_days, v_thresholds);
+      if v_band is not null then
+        perform private.notify_permission_holders(
+          p_agency_id, v_row.site_id, 'documents.review',
+          'physician_order.due_soon',
+          'Physician orders due soon',
+          v_row.full_name || ': annual physician orders are due ' ||
+            to_char(v_row.next_due_on, 'Mon FMDD, YYYY') ||
+            case when v_days = 0 then ' (today)' else ' (in ' || v_days || ' days)' end ||
+            '. Prepare the renewal letter from the chart.',
+          '/plans/' || v_row.individual_id::text || '#annuals-heading',
+          'clinical_renewal', v_row.id::text,
+          'physician_order.due_soon:' || v_row.id::text || ':' || v_row.next_due_on::text || ':' || v_band);
+        v_count := v_count + 1;
+      end if;
+    end if;
+  end loop;
+
+  -- Printed letters whose signed copy has not come back.
+  for v_row in
+    select q.id, q.printed_at, i.id as individual_id, i.full_name, i.site_id
+    from public.physician_order_requests q
+    join public.individuals i on i.id = q.individual_id and i.agency_id = q.agency_id
+      and i.status = 'active'  -- T456
+    where q.agency_id = p_agency_id
+      and q.status = 'awaiting_signature'
+      and q.printed_at is not null
+  loop
+    v_waited := v_today - (v_row.printed_at at time zone 'America/Chicago')::date;
+    if v_waited >= v_followup then
+      perform private.notify_permission_holders(
+        p_agency_id, v_row.site_id, 'documents.review',
+        'physician_order.signature_pending',
+        'Signed physician orders not back',
+        v_row.full_name || ': the renewal letter was printed ' || v_waited ||
+          ' days ago and the signed copy has not been uploaded.',
+        '/plans/' || v_row.individual_id::text || '#annuals-heading',
+        'physician_order_request', v_row.id::text,
+        -- One notice per follow-up period while the letter stays unsigned.
+        'physician_order.signature_pending:' || v_row.id::text || ':' || (v_waited / v_followup));
+      v_count := v_count + 1;
+    end if;
+  end loop;
+
+  return v_count;
+end;
+$$;
+
+create or replace function public.read_consent_packet_token(p_token text,p_open boolean default true) returns jsonb
+language plpgsql security definer set search_path=public,pg_temp as $$
+declare p public.consent_packets;t private.consent_packet_tokens;
+begin
+ if p_token is null or p_token !~ '^[0-9a-f]{64}$' then raise exception 'Signing link is unavailable or expired.' using errcode='42501'; end if;
+ select * into t from private.consent_packet_tokens where token_hash=encode(extensions.digest(p_token,'sha256'),'hex');
+ if t.packet_id is null or t.expires_at<=now() then raise exception 'Signing link is unavailable or expired.' using errcode='42501'; end if;
+ select * into p from public.consent_packets where id=t.packet_id for update;
+ select * into t from private.consent_packet_tokens where packet_id=p.id and token_hash=encode(extensions.digest(p_token,'sha256'),'hex') for update;
+ if t.packet_id is null or t.expires_at<=now() then raise exception 'Signing link is unavailable or expired.' using errcode='42501'; end if;
+ if p.status<>'sent' or p.signed_at is not null then raise exception 'Signing link is unavailable or expired.' using errcode='42501'; end if;
+ -- T456: the service-role signing path writes past the discharge guard, so it
+ -- refuses here: a discharged person's packet can no longer be opened or signed
+ -- (complete_consent_packet_token reads through this first).
+ if private.individual_is_discharged(p.individual_id) then raise exception 'Signing link is unavailable or expired.' using errcode='42501'; end if;
+ if p_open then
+  update public.consent_packets set opened_at=coalesce(opened_at,now()) where id=p.id returning * into p;
+  perform private.packet_audit(p,'opened');
+ end if;
+ return jsonb_build_object('id',p.id,'snapshot',p.snapshot);
+end;
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 14. Fail-closed family-viewer guard on the new table (20261206220000).
 -- ----------------------------------------------------------------------------
 select private.apply_viewer_guard_all();
 

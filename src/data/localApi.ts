@@ -2587,11 +2587,13 @@ export type WorkspaceSite = {
 /** T456: a discharged person in the archive list. */
 export type DischargedIndividualView = WorkspaceView["individuals"][number] & {
   status: "discharged";
-  /** Latest discharge (from the history), when the viewer reads it. */
+  /**
+   * Latest discharge (from the history), when the viewer reads it. No date
+   * (D68): the archive shows status, reason and who, never when.
+   */
   reasonLabel: string;
   note: string;
   dischargedByName: string;
-  dischargedAt: string | null;
 };
 
 export interface WorkspaceView {
@@ -3991,7 +3993,8 @@ function ensureClinicalRenewals(store: MemoryStore) {
   const existing = new Set(
     store.db.clinicalRenewals.map((row) => `${row.individualId}:${row.kind}`),
   );
-  for (const person of store.db.individuals) {
+  // T456: no renewal rows are added or re-anchored for a discharged person.
+  for (const person of store.db.individuals.filter((row) => !isDischarged(row))) {
     for (const row of defaultRenewals(person.agencyId, person.id, person.profile?.enrolledOn || centralTodayIso())) {
       if (!existing.has(`${row.individualId}:${row.kind}`)) {
         store.db.clinicalRenewals.push(row);
@@ -4082,7 +4085,8 @@ function siteTrainingRoster(store: MemoryStore, person: IndividualRecord) {
 
 function ensureTrainingChecklists(store: MemoryStore) {
   ensurePlanCollections(store);
-  for (const person of store.db.individuals) {
+  // T456: no new checklists (and no merged lines) for a discharged person.
+  for (const person of store.db.individuals.filter((row) => !isDischarged(row))) {
     const pcsp = store.db.obligations.find(
       (item) =>
         item.individualId === person.id &&
@@ -4604,7 +4608,6 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
         reasonLabel: last?.reasonLabel ?? "",
         note: last?.note ?? "",
         dischargedByName: last?.actedByName ?? "",
-        dischargedAt: last?.createdAt ?? null,
       };
     }),
     dischargedPlanStacks: dischargedPeople.map((person) =>
@@ -11955,11 +11958,13 @@ export class LocalApi implements ComplyraApi {
       actedByName: session.fullName,
       createdAt: now,
     });
+    // Activity gets actor, house and reason only; the note stays on the
+    // discharge history row (archive readers), never in the shared log.
     log(
       this.store,
       session,
       "individual.discharged",
-      `${session.fullName} discharged a person from ${site?.name ?? "their house"}. Reason: ${reason}${note ? `. Note: ${note}` : ""}`,
+      `${session.fullName} discharged a person from ${site?.name ?? "their house"}. Reason: ${reason}`,
       "individual",
       person.id,
       {
@@ -11968,7 +11973,6 @@ export class LocalApi implements ComplyraApi {
         site_name: site?.name ?? "",
         reason_key: input.reasonKey,
         reason,
-        note,
         closed: {
           person_assignments: closed.personAssignments,
           delegations: closed.delegations,
@@ -12064,10 +12068,10 @@ export class LocalApi implements ComplyraApi {
       this.store,
       session,
       "individual.readmitted",
-      `${session.fullName} re-admitted a person to ${to.name}. Note: ${note}`,
+      `${session.fullName} re-admitted a person to ${to.name}.`,
       "individual",
       person.id,
-      { discharge_id: dischargeId, site_id: to.id, site_name: to.name, note },
+      { discharge_id: dischargeId, site_id: to.id, site_name: to.name },
     );
     await persistMeta(this.store);
     return { dischargeId, individualId: person.id, siteId: to.id, siteName: to.name, note };
@@ -18924,9 +18928,10 @@ export class LocalApi implements ComplyraApi {
         ) {
           monthlyOnTime += 1;
         }
+        // T456: a discharged person's equipment is not the house's to check.
         const siteEquipment = db.adaptiveEquipment.filter((e) =>
           db.individuals.some(
-            (i) => i.id === e.individualId && i.siteId === siteId,
+            (i) => i.id === e.individualId && i.siteId === siteId && !isDischarged(i),
           ),
         );
         if (siteEquipment.length > 0) {

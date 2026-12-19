@@ -14,7 +14,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(33);
+select plan(51);
 
 insert into agencies (id, name, agency_code, state_code, status) values
  ('a4560000-0000-0000-0000-000000000001', 'Discharge test agency', 'DISCTEST-MO', 'MO', 'active');
@@ -116,8 +116,12 @@ select is((select reason_label || ' | ' || note || ' | ' || site_name || ' | ' |
   'Moved to another provider | Moving closer to family | Home A | d4560000-0000-0000-0000-000000000001',
   'The history row keeps reason, note, house and actor');
 select is((select detail from audit_events where action = 'individual.discharged' and target_id = 'e4560000-0000-0000-0000-000000000001'),
-  'Test Administrator discharged a person from Home A. Reason: Moved to another provider. Note: Moving closer to family',
-  'The Activity entry names the actor, the house and the reason');
+  'Test Administrator discharged a person from Home A. Reason: Moved to another provider',
+  'The Activity entry names the actor, the house and the reason, and not the note');
+select is((select count(*)::integer from audit_events where action = 'individual.discharged'
+           and target_id = 'e4560000-0000-0000-0000-000000000001'
+           and (metadata ? 'note' or metadata::text like '%closer to family%' or detail like '%closer to family%')), 0,
+  'The free-text note stays on the discharge record, out of Activity detail and metadata');
 select is((select count(*)::integer from audit_events where action = 'individual.discharged'
            and target_id = 'e4560000-0000-0000-0000-000000000001' and detail like '%Discharge Test Person%'), 0,
   'The Activity entry never names the person');
@@ -167,6 +171,106 @@ select lives_ok($$ select readmit_individual('e4560000-0000-0000-0000-0000000000
 select is((select status || ' | ' || site_id::text from individuals where id = 'e4560000-0000-0000-0000-000000000001'),
   'active | c4560000-0000-0000-0000-000000000002', 'Active again at Home B, with their requirement re-stamped')
 ;
+reset role;
+select is((select detail from audit_events where action = 'individual.readmitted' and target_id = 'e4560000-0000-0000-0000-000000000001'),
+  'Test Administrator re-admitted a person to Home B.',
+  'The re-admission Activity entry names the actor and the house only');
+select is((select count(*)::integer from audit_events where action = 'individual.readmitted'
+           and target_id = 'e4560000-0000-0000-0000-000000000001'
+           and (metadata ? 'note' or metadata::text like '%hospital%' or detail like '%hospital%')), 0,
+  'The re-admission note stays on the history row, out of Activity');
+select is((select note from individual_discharges where individual_id = 'e4560000-0000-0000-0000-000000000001' and kind = 'readmitted'),
+  'Back from the hospital', 'The re-admission note is kept on the history row');
+
+-- ------------------------------------------------------- guard coverage --
+-- Every public table with an individual_id column carries the full
+-- zz_discharged_read_only guard (BEFORE, row, insert + update + delete), or is
+-- on private.discharge_write_guard_exemptions() with a reason. A new table
+-- with individual_id fails here until it is guarded or exempted.
+select is_empty($$
+  select c.relname::text
+  from pg_class c
+  join pg_namespace n on n.oid = c.relnamespace
+  join pg_attribute a on a.attrelid = c.oid and a.attname = 'individual_id' and not a.attisdropped
+  where n.nspname = 'public' and c.relkind in ('r', 'p') and not c.relispartition
+    and c.relname not in (select e.table_name from private.discharge_write_guard_exemptions() e)
+    and not exists (
+      select 1 from pg_trigger t
+      where t.tgrelid = c.oid and t.tgname = 'zz_discharged_read_only' and not t.tgisinternal
+        and t.tgfoid = 'private.guard_discharged_care_write()'::regprocedure
+        and (t.tgtype & 2) = 2 and (t.tgtype & 1) = 1 and (t.tgtype & 28) = 28)
+  order by 1
+$$, 'Every table with an individual_id column is write-guarded for discharged people or exempt with a reason');
+select is_empty($$
+  select e.table_name from private.discharge_write_guard_exemptions() e
+  where e.mode = 'insert_only' and not exists (
+    select 1 from pg_trigger t
+    where t.tgrelid = to_regclass('public.' || e.table_name) and t.tgname = 'zz_discharged_read_only'
+      and t.tgfoid = 'private.guard_discharged_care_write()'::regprocedure
+      and (t.tgtype & 2) = 2 and (t.tgtype & 4) = 4)
+$$, 'Insert-only exemptions (event reports) still refuse new rows for a discharged person');
+select is_empty($$
+  select e.table_name from private.discharge_write_guard_exemptions() e
+  where e.mode not in ('exempt', 'insert_only') or length(btrim(e.reason)) < 20
+     or not exists (
+       select 1 from pg_attribute a
+       where a.attrelid = to_regclass('public.' || e.table_name) and a.attname = 'individual_id' and not a.attisdropped)
+$$, 'Every exemption names a real table with an individual_id column and gives a reason (no stale entries)');
+select is_empty($$
+  select e.table_name from private.discharge_write_guard_exemptions() e
+  where e.mode = 'exempt' and exists (
+    select 1 from pg_trigger t
+    where t.tgrelid = to_regclass('public.' || e.table_name) and t.tgname = 'zz_discharged_read_only')
+$$, 'Exempt tables carry no guard trigger, so the list says exactly what is unguarded');
+
+-- A table the old fixed list missed is now guarded (acknowledgment packet
+-- submissions): a staff member cannot submit a packet for a discharged person.
+-- (Inserted as the owner so only the guard, not RLS, can refuse; the claims
+-- still say a signed-in administrator, which is what the guard checks.)
+select pg_temp.as_user('d4560000-0000-0000-0000-000000000001');
+set local role authenticated;
+select lives_ok($$ select discharge_individual('e4560000-0000-0000-0000-000000000002', 'chose_to_leave', '') $$,
+  'A second person is discharged');
+reset role;
+select throws_ok($$ insert into packet_submissions (agency_id, individual_id, user_id) values
+  ('a4560000-0000-0000-0000-000000000001', 'e4560000-0000-0000-0000-000000000002', 'd4560000-0000-0000-0000-000000000001') $$,
+  '42501', 'This person has been discharged. Their chart is read-only.',
+  'Catalog-derived guard covers packet_submissions (not on the old fixed list)');
+
+-- ------------------------------------------------------- per-person grant --
+-- The same hr_staff_permission_grants row the hosted session reads
+-- (hostedApi.lifecycleGrants.test.ts) opens the RPC for a house manager.
+select pg_temp.as_user('d4560000-0000-0000-0000-000000000001');
+set local role authenticated;
+select lives_ok($$ select set_pipeline_permission_grant('d4560000-0000-0000-0000-000000000002', 'individuals.discharge', true) $$,
+  'An administrator grants a house manager individuals.discharge');
+select pg_temp.as_user('d4560000-0000-0000-0000-000000000002');
+select is((select count(*)::integer from hr_staff_permission_grants
+           where staff_id = 'd4560000-0000-0000-0000-000000000002' and permission_key = 'individuals.discharge' and revoked_at is null), 1,
+  'The house manager reads their own grant (what the hosted session loads)');
+select is((preview_individual_discharge('e4560000-0000-0000-0000-000000000003')->>'individual_id'),
+  'e4560000-0000-0000-0000-000000000003', 'With the grant the house manager can open a discharge');
+select pg_temp.as_user('d4560000-0000-0000-0000-000000000001');
+select lives_ok($$ select set_pipeline_permission_grant('d4560000-0000-0000-0000-000000000002', 'individuals.discharge', false) $$,
+  'The administrator revokes it');
+select pg_temp.as_user('d4560000-0000-0000-0000-000000000002');
+select throws_ok($$ select preview_individual_discharge('e4560000-0000-0000-0000-000000000003') $$,
+  '42501', 'You don''t have permission to discharge or re-admit people.', 'Revoked, the house manager is refused again');
+
+-- ------------------------------------------------------- batch writers ----
+-- The daily consent sweep runs as the owner (cron), past the write guard, so
+-- it skips discharged people itself: the person discharged above gets no
+-- "consent needs attention" notices; an active person at the same house does.
+reset role;
+select set_config('request.jwt.claims', '', true);
+select lives_ok($$ select private.sweep_consents('a4560000-0000-0000-0000-000000000001', false) $$,
+  'The consent sweep runs');
+select is((select count(*)::integer from notifications
+           where agency_id = 'a4560000-0000-0000-0000-000000000001' and body like 'Second Test Person:%'), 0,
+  'No consent notices for a discharged person');
+select ok((select count(*) from notifications
+           where agency_id = 'a4560000-0000-0000-0000-000000000001' and body like 'Third Test Person:%') > 0,
+  'An active person still gets them');
 
 select * from finish();
 rollback;

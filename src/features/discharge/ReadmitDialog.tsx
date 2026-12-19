@@ -154,7 +154,7 @@ export function ReadmitDialog({
               />
             </label>
             <p id={noteHelpId} className="move-house-help">
-              Required. A few words are enough. This goes in the Activity log. Staff assignments to this person are
+              Required. A few words are enough. Kept with the re-admission on this person's chart; the Activity log records only who re-admitted them and the house. Staff assignments to this person are
               not turned back on; the house's staff see them again right away.
             </p>
             <div className="move-house-actions">
@@ -175,7 +175,7 @@ export function ReadmitDialog({
               <CheckCircle2 size={24} aria-hidden="true" /> {personName} is active again at{" "}
               <strong>{result.siteName}</strong>.
             </p>
-            <p className="move-house-help">The re-admission is saved in the Activity log with your name and the note.</p>
+            <p className="move-house-help">The re-admission is saved on this person's chart with your note. The Activity log shows your name and the house.</p>
             <div className="move-house-actions">
               <button type="button" className="button primary" onClick={onClose}>
                 Done

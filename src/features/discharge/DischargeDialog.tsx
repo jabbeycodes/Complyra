@@ -144,7 +144,7 @@ export function DischargeDialog({
               />
             </label>
             <p id={noteHelpId} className="move-house-help">
-              Where they are going, or anything the next reader should know. This goes in the Activity log.
+              Kept with the discharge on this person's chart, which only archive readers can open. It is not shown in the Activity log.
             </p>
             <div className="move-house-actions">
               <button type="button" className="button" onClick={onClose}>

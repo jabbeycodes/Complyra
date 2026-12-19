@@ -573,14 +573,15 @@ export default function IndividualChart({
           <ArrowLeft size={16} /> {backLabel}
         </button>
         <PersonalFundsGlance individualId={individualId} />
-        {!archived && canTransferIndividual(session) && (
-          <button type="button" className="button chart-move-house" onClick={() => setMoveOpen(true)}>
-            <Home size={18} aria-hidden="true" /> Move to another house
-          </button>
-        )}
+        {/* D70: discharge is the usual lifecycle step, a move between houses is rare. */}
         {!archived && canDischargeIndividual(session) && (
           <button type="button" className="button chart-move-house" onClick={() => setDischargeOpen(true)}>
             <DoorOpen size={18} aria-hidden="true" /> Discharge
+          </button>
+        )}
+        {!archived && canTransferIndividual(session) && (
+          <button type="button" className="button chart-move-house" onClick={() => setMoveOpen(true)}>
+            <Home size={18} aria-hidden="true" /> Move to another house
           </button>
         )}
         {archived && canDischargeIndividual(session) && (
@@ -634,7 +635,8 @@ export default function IndividualChart({
                     {row.kind === "discharged"
                       ? `Discharged from ${row.siteName || "a house"}${row.reasonLabel ? ` — ${row.reasonLabel}` : ""}`
                       : `Re-admitted to ${row.siteName || "a house"}`}
-                    {row.actedByName ? ` (by ${row.actedByName}, ${formatDate(row.createdAt.slice(0, 10))})` : ""}
+                    {/* D68: no discharge / re-admission date on screen; status, reason and who only. */}
+                    {row.actedByName ? ` (by ${row.actedByName})` : ""}
                   </li>
                 ))}
               </ul>

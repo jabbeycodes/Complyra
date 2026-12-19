@@ -3894,7 +3894,12 @@ export class HostedApi implements ComplyraApi {
         sites,
         individuals,
         individualProfiles,
-        equipment: (equipmentRes.data ?? []).map(mapAdaptiveEquipment),
+        // T456: active people only — no month logs for a discharged
+        // person's equipment (renewals and checklists already use the
+        // active list above).
+        equipment: (equipmentRes.data ?? [])
+          .map(mapAdaptiveEquipment)
+          .filter((item) => !dischargedIds.has(item.individualId)),
       });
       const [renewalsFresh, checklistsFresh, equipmentLogsFresh, drillsFresh, safetyFresh, reviewsFresh] =
         await Promise.all([
@@ -4117,7 +4122,6 @@ export class HostedApi implements ComplyraApi {
           reasonLabel: String(last?.reason_label ?? ""),
           note: String(last?.note ?? ""),
           dischargedByName: String(last?.acted_by_name ?? ""),
-          dischargedAt: (last?.created_at as string | undefined) ?? null,
         };
       }),
       dischargedPlanStacks,

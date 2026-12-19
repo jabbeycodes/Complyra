@@ -192,9 +192,13 @@ test("T456: a discharge is one step — status, assignments off, Activity — an
   assert.equal(entry.targetId, person.id);
   assert.match(
     entry.detail,
-    new RegExp(`discharged a person from ${siteName}\\. Reason: Moved to another provider\\. Note: Moving closer to family`),
+    new RegExp(`discharged a person from ${siteName}\\. Reason: Moved to another provider$`),
   );
   assert.ok(!entry.detail.includes(person.name), "the Activity line never names the person");
+  assert.ok(!entry.detail.includes("closer to family"), "the free-text note never reaches Activity");
+  assert.ok(!JSON.stringify(entry.metadata ?? {}).includes("closer to family"), "nor its metadata");
+  const noteHistory = await local.listDischargeHistory(person.id);
+  assert.equal(noteHistory[0].note, "Moving closer to family", "the note stays on the discharge record");
 
   const after = await local.loadWorkspace(admin);
   assert.ok(!after.individuals.some((row) => row.id === person.id), "gone from the active list");
@@ -264,8 +268,10 @@ test("T456: re-admission checks capacity and brings the person back to a house w
   }
   const entry = store.db.audit.find((item) => item.action === "individual.readmitted");
   assert.ok(entry);
-  assert.match(entry.detail, /re-admitted a person to Birch House\. Note: Back from the hospital/);
+  assert.match(entry.detail, /re-admitted a person to Birch House\.$/);
   assert.ok(!entry.detail.includes(person.name));
+  assert.ok(!entry.detail.includes("hospital"), "the re-admit note never reaches Activity");
+  assert.ok(!JSON.stringify(entry.metadata ?? {}).includes("hospital"), "nor its metadata");
 
   const after = await local.loadWorkspace(admin);
   assert.ok(after.individuals.some((item) => item.id === person.id), "active again");
@@ -289,4 +295,37 @@ test("T456: an administrator's per-person grant lets a house manager discharge; 
   await local.setPipelinePermissionGrant(hmId, "individuals.discharge", false);
   await local.signIn(login(DEMO_HM_USERNAME));
   await assert.rejects(() => local.previewIndividualDischarge(person.id), /permission to discharge/);
+});
+
+test("T456: the per-load setup adds no renewals, checklists, equipment or month logs for a discharged person", async () => {
+  const local = api();
+  const store = storeOf(local);
+  const admin = await local.signIn(login(DEMO_ADMIN_USERNAME));
+  const person = (await local.loadWorkspace(admin)).individuals[0];
+  await local.dischargeIndividual({ individualId: person.id, reasonKey: "chose_to_leave", note: "" });
+
+  // Clear what the setup would (re)create, plus give them active equipment
+  // and an adaptive-equipment plan line, then load again.
+  store.db.clinicalRenewals = store.db.clinicalRenewals.filter((row) => row.individualId !== person.id);
+  store.db.trainingChecklists = store.db.trainingChecklists.filter((row) => row.individualId !== person.id);
+  const equipmentId = crypto.randomUUID();
+  store.db.adaptiveEquipment.push({
+    id: equipmentId,
+    agencyId: admin.agencyId,
+    individualId: person.id,
+    name: "Test walker",
+    source: "manual",
+    active: true,
+  });
+  store.db.equipmentMonthLogs = store.db.equipmentMonthLogs.filter((log) => log.equipmentId !== equipmentId);
+  const equipmentBefore = store.db.adaptiveEquipment.filter((row) => row.individualId === person.id).length;
+
+  const after = await local.loadWorkspace(admin);
+  assert.equal(store.db.clinicalRenewals.filter((row) => row.individualId === person.id).length, 0, "no renewal rows");
+  assert.equal(store.db.trainingChecklists.filter((row) => row.individualId === person.id).length, 0, "no checklists");
+  assert.equal(store.db.adaptiveEquipment.filter((row) => row.individualId === person.id).length, equipmentBefore, "no equipment from plans");
+  assert.equal(store.db.equipmentMonthLogs.filter((log) => log.equipmentId === equipmentId).length, 0, "no month log");
+  // The active people still get theirs.
+  const other = after.individuals[0];
+  assert.ok(store.db.clinicalRenewals.some((row) => row.individualId === other.id), "active people keep their renewals");
 });
