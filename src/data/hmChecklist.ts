@@ -293,7 +293,10 @@ export function applyItemAnswer(
 export interface TrainingReadiness {
   staffId: string;
   staffName: string;
-  /** True when the staff member is signed off on ALL of their trainings. */
+  /**
+   * True when the staff member is signed off on ALL of their trainings.
+   * D55: sign-offs only — training hours never feed item 21.
+   */
   fullySignedOff: boolean;
 }
 

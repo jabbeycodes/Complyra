@@ -72,11 +72,11 @@ test("an administrator sees every house with the desktop Overview's numbers", ()
   const rows = bandHouseRows(session("administrator"), SITES, STAFF, ITEMS)!;
   assert.equal(rows.length, 2);
   const willow = rows.find((r) => r.siteName === "Willow House")!;
-  // Same expectations the desktop houseCompliance tests pin: 3 active
-  // (review excluded from the base), 2 compliant → 67%, 1 overdue.
-  assert.equal(willow.total, 3);
+  // Same expectations the desktop houseCompliance tests pin: 4 items
+  // (pending review in the base, Phase 7), 2 compliant → 50%, 1 overdue.
+  assert.equal(willow.total, 4);
   assert.equal(willow.done, 2);
-  assert.equal(willow.score, 67);
+  assert.equal(willow.score, 50);
   assert.equal(willow.overdue, 1);
   const cedar = rows.find((r) => r.siteName === "Cedar House")!;
   assert.equal(cedar.score, 50);

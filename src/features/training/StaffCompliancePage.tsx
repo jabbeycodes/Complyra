@@ -14,7 +14,7 @@ import { fromRequirementStatus } from "../../data/complianceStatus";
 import { useData } from "../../data/DataProvider";
 import { centralTodayIso } from "../../data/menuRecords";
 import StaffCertificatesModal from "../certificates/StaffCertificatesModal";
-import { canViewTrainingRoster, hasPermission } from "../../data/permissions";
+import { canViewTrainingRoster, canWaiveTrainingHours, hasPermission } from "../../data/permissions";
 import { SignatureField } from "../signatures/SignatureField";
 import ReauthSheet from "../signatures/ReauthSheet";
 import { saveAndInitialTrainingLine } from "./trainingLineSigning";
@@ -56,9 +56,11 @@ import { formatHours, individualResources } from "./inHomeTemplate";
 import { routeHash } from "../../navigation/routes";
 import AssignTrainingModal from "./AssignTrainingModal";
 import InHomeSheetPanel from "./InHomeSheetPanel";
+import TrainingHoursWaiverPanel from "./TrainingHoursWaiverPanel";
+import CourseCatalogPanel from "./CourseCatalogPanel";
+import ProfileCourseCompletions from "./ProfileCourseCompletions";
 import { chartChecklistProgress, summarizeSheets } from "./inHomeSheet";
 import ChartChecklistList from "./ChartChecklistList";
-import { DEFAULT_TRAINING_HOUR_RULES } from "./gate";
 import type {
   AdoptedSignature,
   SignatureEvent,
@@ -137,7 +139,10 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
   // training still requires hr.view_staff itself (canManage).
   // Who sees the roster panels: staff viewers, training overseers (HM),
   // and the auditor read path (AUDITOR-NAV, wave 7U).
-  const canRoster = canViewRoster || isHm;
+  // D41: training.waive_hours holders (the RN) keep roster access to read
+  // waiver history; the roster's population is still trainingRosterEntries.
+  const canWaive = session ? canWaiveTrainingHours(session) : false;
+  const canRoster = canViewRoster || isHm || canWaive;
 
   async function loadRows() {
     setRowsFailed(false);
@@ -170,7 +175,7 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
     if (!session) return;
     if (
       trainingLandingMode({
-        canViewStaff: canViewTrainingRoster(session),
+        canViewStaff: canViewTrainingRoster(session) || canWaiveTrainingHours(session),
         roleKey: session.roleKey,
       }) === "roster"
     ) {
@@ -237,6 +242,18 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
         )}
       </PageHeading>
       {error && <p className="form-error">{error}</p>}
+
+      {/* T269: the course catalog — completions record training hours. A
+          completion reloads the open profile and the roster so the recorded
+          hours update at once (D55: hours never change clearance). */}
+      <CourseCatalogPanel
+        onSaved={onSaved}
+        onChanged={async () => {
+          await refresh();
+          if (selected) await loadProfile(selected);
+          if (canRoster) await loadRows();
+        }}
+      />
 
       {canRoster && roster.kind === "loading" && (
         <section className="panel" aria-label="Staff training status">
@@ -553,7 +570,6 @@ function ProfilePanel({
     (siteId) => siteNames[siteId] ?? "Program site",
     centralTodayIso(),
   );
-  const rules = profile.hourRules ?? DEFAULT_TRAINING_HOUR_RULES;
   const chartChecklists = profile.chartChecklists ?? [];
   const chartItems = chartChecklistProgress(chartChecklists);
   const chartSigned = chartChecklists.some((row) => row.staffSignedAt || row.hmSignedAt);
@@ -698,8 +714,8 @@ function ProfilePanel({
         <div className="readiness-banner">
           <strong>Cleared for in-ratio work</strong>
           <p>
-            {profile.hoursTotal.toFixed(1)} training hours · {profile.hoursWithHm.toFixed(1)} with the
-            house manager · all lines complete · checklist countersigned.
+            All lines complete · checklist countersigned. {profile.hoursTotal.toFixed(1)} training
+            hours recorded ({profile.hoursWithHm.toFixed(1)} with the house manager).
           </p>
         </div>
       )}
@@ -707,15 +723,11 @@ function ProfilePanel({
       <dl className="stat-row">
         <div>
           <dt>Training hours</dt>
-          <dd>
-            {formatHours(profile.hoursTotal)} / {formatHours(rules.minHours)}
-          </dd>
+          <dd>{formatHours(profile.hoursTotal)} recorded</dd>
         </div>
         <div>
           <dt>Hours with HM</dt>
-          <dd>
-            {formatHours(profile.hoursWithHm)} / {formatHours(rules.minHmHours)}
-          </dd>
+          <dd>{formatHours(profile.hoursWithHm)} recorded</dd>
         </div>
         <div>
           <dt>Lines</dt>
@@ -740,6 +752,10 @@ function ProfilePanel({
         {profile.individualNames.length > 0 &&
           ` · Individuals: ${profile.individualNames.map((p) => p.fullName).join(", ")}`}
       </p>
+
+      <ProfileCourseCompletions profile={profile} busy={busy} run={run} />
+
+      <TrainingHoursWaiverPanel profile={profile} />
 
       {sheets.map((sheet) => (
         <InHomeSheetPanel

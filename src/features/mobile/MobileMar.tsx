@@ -27,10 +27,8 @@ import {
 import { hhmmToMinutes } from "../../data/dueItems";
 import { deliveryHistoryLabel } from "../../data/medInventory";
 import { MED_ADMIN_CLEARANCE_MESSAGE } from "../../data/medClearance";
-import { canSeeConsents, type ConsentRegister } from "../../data/consents";
-import { MedConsentWarning } from "../consents/MedConsentWarning";
 import { AppSelect } from "../../components/AppSelect";
-import { useMedAdminLock } from "../medAdminLock";
+import { useMedAdminLockState } from "../medAdminLock";
 import { formatPillCount, medCountdown, type MedCountdown } from "./medcount";
 import MobilePeopleList, { PersonAvatar } from "./MobilePeopleList";
 import type { WorkspaceIndividual } from "./types";
@@ -56,6 +54,7 @@ import MarMonthGrid from "../MarMonthGrid";
 import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 import "./marPhone.css";
 import "../marMonth.css";
+import MedicationScriptLink from "../medicationOrders/MedicationScriptLink";
 
 type MarTab = "scheduled" | "prn" | "other" | "month";
 type RecordChoice = MedDoseMarkStatus | DoseExceptionKind;
@@ -706,26 +705,9 @@ export default function MobileMar({
   const [countsUnavailable, setCountsUnavailable] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  // Founder decision 2026-11-11: the phone MAR carries the same
-  // loud, non-blocking medication-consent warning as the chart.
-  // The register is agency-wide, so it loads once per mount; an
-  // excluded role never requests it, and a failed read leaves it
-  // null — no banner rather than a guessed verdict.
-  const [consentRegister, setConsentRegister] =
-    useState<ConsentRegister | null>(null);
-  useEffect(() => {
-    if (!canSeeConsents(session.roleKey)) return;
-    let live = true;
-    api
-      .getConsents()
-      .then((register) => {
-        if (live) setConsentRegister(register);
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [api, session.roleKey]);
+  // D65 (founder, 2026-12-17): the phone MAR shows no medication-
+  // consent banner and never loads the consent register; consent
+  // state never blocks a dose. Gaps stay on chart/compliance surfaces.
 
   const person = people.find((row) => row.id === personId) ?? null;
   // The agency's med-pass window places each pass on the timeline.
@@ -733,7 +715,9 @@ export default function MobileMar({
   const nowMinutes = hhmmToMinutes(centralNowHhmm());
   // Clearance gate: an uncleared DSP keeps the MAR view but cannot open
   // the dose/exception forms or the PRN log (the APIs refuse them too).
-  const medLocked = useMedAdminLock(api, session);
+  // The lock reason names what still gates (D55: never training hours).
+  const medLock = useMedAdminLockState(api, session);
+  const medLocked = medLock.locked;
   const canMark = canLogDoseException(session.roleKey) && !medLocked;
   const canPrn = canLogPrnDose(session.roleKey) && !medLocked;
   const canReset = canRecordDelivery(session.roleKey);
@@ -797,8 +781,8 @@ export default function MobileMar({
   }, [inventory, marksRange, todayIso]);
 
   const passes = useMemo(
-    () => groupPasses(inventory, marks),
-    [inventory, marks],
+    () => groupPasses(inventory, marks, dateIso),
+    [inventory, marks, dateIso],
   );
   const activePass = passes.find((pass) => pass.doseTime === passTime) ?? null;
   const ringReady =
@@ -860,11 +844,6 @@ export default function MobileMar({
         ‹ All Individuals
       </button>
       <PersonHeader person={person} onOpenChart={onOpenChart} />
-      <MedConsentWarning
-        register={consentRegister}
-        individualId={person.id}
-        roleKey={session.roleKey}
-      />
       <SegmentedControl
         className="msh-mar-segments"
         aria-label="Medication views"
@@ -1082,13 +1061,19 @@ export default function MobileMar({
                       />
                     )
                   )}
+                  {/* D61: the medication's script (share sheet in the app). */}
+                  <MedicationScriptLink
+                    compact
+                    fileId={med.inventory.prescriptionFileId}
+                    medicationName={med.inventory.medicationName}
+                  />
                 </div>
               );
             })}
           </div>
           {medLocked ? (
             <p className="msh-section-note">
-              {MED_ADMIN_CLEARANCE_MESSAGE}.
+              {medLock.message ?? `${MED_ADMIN_CLEARANCE_MESSAGE}.`}
             </p>
           ) : (
             !canMark && (
@@ -1155,7 +1140,7 @@ export default function MobileMar({
         <div className="msh-list">
           {medLocked && (
             <p className="msh-section-note">
-              {MED_ADMIN_CLEARANCE_MESSAGE}.
+              {medLock.message ?? `${MED_ADMIN_CLEARANCE_MESSAGE}.`}
             </p>
           )}
           {prnMeds.length === 0 && (
@@ -1188,6 +1173,11 @@ export default function MobileMar({
                 </button>
               )}
               </div>
+              <MedicationScriptLink
+                compact
+                fileId={item.prescriptionFileId}
+                medicationName={item.medicationName}
+              />
               {countsUnavailable ? (
                 <CountUnavailable onRetry={() => void reload()} />
               ) : (

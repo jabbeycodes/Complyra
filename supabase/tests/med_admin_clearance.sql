@@ -44,7 +44,7 @@ insert into medications(id,agency_id,individual_id,name,kind,pills_per_day,remai
  ('f7200000-0000-0000-0000-000000000002','a7000000-0000-0000-0000-000000000001','e7000000-0000-0000-0000-000000000001','Prn Med','prn',0,10,current_date);
 
 -- Uncleared DSP: one completed line at 4 hours and no countersignature —
--- short on hours AND unsigned, so not cleared.
+-- unsigned, so not cleared (D55: the hours themselves never gate).
 insert into training_requirements(id,agency_id,user_id,topic_id,site_id,source,status) values
  ('f7300000-0000-0000-0000-000000000001','a7000000-0000-0000-0000-000000000001','d7000000-0000-0000-0000-000000000002','chk-1-01','c7000000-0000-0000-0000-000000000001','checklist','complete');
 insert into training_signoffs(agency_id,requirement_id,initials,signed_on,trainer_name,hours_total,hours_with_hm) values
@@ -80,7 +80,7 @@ select is(private.med_admin_cleared('a7000000-0000-0000-0000-000000000001','d700
   'a DSP with 22 signed hours (10 with HM) and both signatures is cleared');
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7000000-0000-0000-0000-000000000002"}',true);
 select is(private.med_admin_cleared('a7000000-0000-0000-0000-000000000001','d7000000-0000-0000-0000-000000000002'), false,
-  'a DSP short on hours with no countersignature is not cleared');
+  'a DSP with no countersignature is not cleared');
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7000000-0000-0000-0000-000000000004"}',true);
 select is(private.med_admin_cleared('a7000000-0000-0000-0000-000000000001','d7000000-0000-0000-0000-000000000004'), false,
   'a DSP with no training record at all is not cleared');

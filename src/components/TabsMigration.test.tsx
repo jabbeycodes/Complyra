@@ -468,19 +468,30 @@ describe("Tabs migration (slice 7)", () => {
     );
     assert.ok(editButton, "edit button present");
     await click(editButton!);
+    // T167: an empty chart opens the editor with NO rows (no seeded row);
+    // add one explicitly to make a draft.
+    const addButton = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.includes("Add allergen"),
+    );
+    assert.ok(addButton, "allergy form mounted");
+    await click(addButton!);
     const allergen = container.querySelector(
       ".allergy-row input",
     ) as HTMLInputElement;
-    assert.ok(allergen, "allergy form mounted");
+    assert.ok(allergen, "added row present");
     await type(allergen, "Peanuts");
     assert.equal(allergen.value, "Peanuts");
     await click(container.querySelector("#health-tab-appointments")!);
     await click(container.querySelector("#health-tab-overview")!);
-    const remounted = container.querySelector(
-      ".allergy-row input",
-    ) as HTMLInputElement;
-    assert.ok(remounted, "still in editing mode — HealthCard state survived");
-    assert.equal(remounted.value, "", "draft rows reset on remount — as before");
+    assert.ok(
+      container.querySelector('form[aria-label="Edit allergies"]'),
+      "still in editing mode — HealthCard state survived",
+    );
+    assert.equal(
+      container.querySelectorAll(".allergy-row").length,
+      0,
+      "draft rows reset on remount to exactly the recorded (none) — as before",
+    );
     await unmount(root, container);
   });
 

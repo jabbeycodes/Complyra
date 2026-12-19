@@ -41,6 +41,9 @@ export function planStatus(
   if (program.status === "superseded") {
     return { selectable: false, text: "Superseded by a newer plan" };
   }
+  if (program.status === "discarded") {
+    return { selectable: false, text: "Discarded draft" };
+  }
   const starts = program.effectiveOn.slice(0, 10);
   const ends = program.expiresOn.slice(0, 10);
   if (todayIso < starts) {

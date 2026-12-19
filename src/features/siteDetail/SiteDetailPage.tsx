@@ -1,4 +1,4 @@
-import { requirementPopulation } from "../overview/requirementPopulation";
+import { housePool } from "../overview/houseCompliance";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import SiteTrainingReadiness from "../training/SiteTrainingReadiness";
@@ -24,9 +24,9 @@ import StatusMixDonut from "../../components/StatusMixDonut";
 import { useData } from "../../data/DataProvider";
 import { can, pageVisible } from "../../data/status";
 import { canAccessSite, individualsAtSite } from "../../data/dashboard";
+import { PLACEMENTS_NOT_IN_ACCESS, canReadPlacements } from "../../data/siteCapacity";
 import { canEnterShiftNotes } from "../../data/permissions";
 import { shiftClockFromFacts, shiftScheduleSummary, type SiteDueItem, type SiteDueItemsResult } from "../../data/dueItems";
-import { metrics } from "../../domain";
 import { QA_SECTIONS, type QaAudit } from "../../data/qaAudit";
 import {
   SERVICE_TYPE_LABELS,
@@ -90,6 +90,9 @@ import {
   personInsight,
 } from "../dashboards/workItems";
 import "./siteDetail.css";
+import { useScoreSet } from "../scores/useScoreSet";
+import { ScoreCardRow } from "../scores/ScoreCards";
+import HowScoredLink from "../scoresGuide/HowScoredLink";
 
 interface SiteDetailPageProps {
   siteId: string;
@@ -197,6 +200,11 @@ export default function SiteDetailPage({
   const [qaError, setQaError] = useState(false);
   const [qaProgress, setQaProgress] = useState("");
   const [qaVersion, setQaVersion] = useState(0);
+  // Two compliance scores + the QA grade (founder spec, 2026-12-07): the
+  // shared score model for this one house. qaVersion re-reads the QA
+  // audit after a score or dispute decision, so the grade updates here.
+  const siteScoreIds = useMemo(() => [siteId], [siteId]);
+  const scoreSet = useScoreSet(siteScoreIds, qaVersion);
   const [overviewError, setOverviewError] = useState("");
   const [checklists, setChecklists] = useState<HmWeeklyChecklist[] | null>(null);
   const [delegations, setDelegations] = useState<SiteDelegationActivation[] | null>(null);
@@ -226,6 +234,9 @@ export default function SiteDetailPage({
     () => individualsAtSite(workspace?.individuals ?? [], site),
     [workspace, site],
   );
+  // T179: without Individual-record access the list is empty because it
+  // cannot be read, not because nobody is placed — say so.
+  const placementsReadable = canReadPlacements(session);
   /** Issue #78: "Site facts" keeps only actionable facts (Water is dropped). */
   const factRows = useMemo(() => {
     if (!site) return [];
@@ -468,16 +479,17 @@ export default function SiteDetailPage({
   const heroQaStatus = openQa
     ? openQa.status === "in_progress" ? qaProgress || "In progress" : "Draft"
     : latestQaPct ?? (qaError ? "Unavailable" : qaReviews ? "None" : "Loading…");
-  const siteRequirements = [
-    ...(workspace.requirements ?? []).filter((r) => r.site === siteName),
-    ...(consentScore.kind === "ready"
-      ? consentScore.items.filter((r) => r.site === siteName)
-      : []),
-  ];
-  const siteReqMetrics = metrics(siteRequirements);
-  const consentUnknown = consentScore.kind === "unknown";
+  // T43: the hero sits above every tab, so it is the house's one score on
+  // this page. It reads the shared house pool (housePool) — the same one
+  // the Overview house donuts and site cards read — so the number and its
+  // basis match theirs. While consents load, it shows a loading state.
+  const { items: siteRequirements, population: sitePopulation } = housePool(
+    siteName,
+    workspace.requirements ?? [],
+    consentScore,
+  );
+  const consentUnknown = !sitePopulation.final;
   const siteConsentTallies = consentTalliesFromItems(siteRequirements);
-  const sitePopulation = requirementPopulation(siteRequirements, true, consentUnknown);
   // Hero insight indicators (founder redesign, 2026-12-07): one chip per
   // Individual — overdue / due soon / on track — read from the SAME pool
   // the house score reads (requirements + scored consents) plus the
@@ -622,9 +634,7 @@ export default function SiteDetailPage({
                   ? "Unavailable"
                   : loadingDue
                     ? "Loading"
-                : consentUnknown
-                  ? "Checking consents"
-                  : sitePopulation.status
+                : sitePopulation.status
             }
           />
         </div>
@@ -633,38 +643,35 @@ export default function SiteDetailPage({
           <StatusMixDonut
             items={siteRequirements}
             includesConsents={sitePopulation.includesConsents}
+            pending={sitePopulation.final ? undefined : sitePopulation.status}
           />
           <div className="site-hero-scores site-hero-kpis" aria-label={`${site.name} status`}>
-            <div className="site-hero-score">
+            <div className="site-hero-score" aria-busy={sitePopulation.load === "loading"}>
               <strong>
-                {consentUnknown ? (
-                  "—"
-                ) : siteReqMetrics.total ? (
+                {sitePopulation.assessed ? (
                   <>
-                    {siteReqMetrics.score}
+                    {sitePopulation.score}
                     <small>%</small>
                   </>
                 ) : (
                   sitePopulation.scoreText
                 )}
               </strong>
-              <span>{sitePopulation.includesConsents ? "Requirements and consents" : "Requirement register only"}</span>
+              <span>{sitePopulation.final ? sitePopulation.scopeName : "Compliance score"}</span>
               <div className="progress-track" aria-hidden="true">
                 <span
                   style={{
-                    width: `${consentUnknown || !siteReqMetrics.total ? 0 : siteReqMetrics.score}%`,
+                    width: `${sitePopulation.assessed ? sitePopulation.score : 0}%`,
                   }}
                 />
               </div>
-              {consentUnknown && (
-                <p className="stack-help">
-                  Consent records are still loading — this score does not
-                  include consents yet.
-                </p>
+              {sitePopulation.basis && (
+                <p className="stack-help">{sitePopulation.basis}</p>
               )}
+              <HowScoredLink section="house" />
             </div>
             <div className="site-hero-stat">
-              <strong>{siteIndividuals.length}</strong>
+              <strong>{placementsReadable ? siteIndividuals.length : "Not in your access"}</strong>
               <span>Individuals</span>
             </div>
             {siteConsentTallies.total > 0 && (
@@ -680,7 +687,7 @@ export default function SiteDetailPage({
               <span>Staff</span>
             </div>
             <div className="site-hero-stat">
-              <strong>{openRequirements.length}</strong>
+              <strong>{consentUnknown ? sitePopulation.scoreText : openRequirements.length}</strong>
               <span>Open</span>
             </div>
             <div className="site-hero-stat">
@@ -708,7 +715,9 @@ export default function SiteDetailPage({
         )}
         <div className="site-hero-people" aria-label="Individuals in this house">
           {siteIndividuals.length === 0 ? (
-            <p className="site-hero-empty">No one is placed at this home yet.</p>
+            <p className="site-hero-empty">
+              {placementsReadable ? "No one is placed at this home yet." : `${PLACEMENTS_NOT_IN_ACCESS}.`}
+            </p>
           ) : (
             siteIndividuals.map((p) => {
               const insight = heroInsights?.get(p.id) ?? null;
@@ -737,6 +746,19 @@ export default function SiteDetailPage({
           )}
         </div>
       </header>
+      {scoreSet && (
+        <section className="panel site-scores" aria-label={`${site.name} compliance scores`}>
+          <div className="panel-heading">
+            <div>
+              <h2>Compliance scores</h2>
+              <p className="cell-sub">
+                Agency expectations, what a DMH surveyor checks, and the latest QA audit grade for this house.
+              </p>
+            </div>
+          </div>
+          <ScoreCardRow set={scoreSet} filter={{ siteIds: [siteId] }} />
+        </section>
+      )}
 
       <Tabs
         value={activeTab}
@@ -911,6 +933,7 @@ export default function SiteDetailPage({
             {latestQaPct != null && (
               <div className="panel qa-review-badge">
                 <h2>QA Review score</h2>
+                <HowScoredLink section="qa-audit" />
                 <div className="site-kpi-grid">
                   <div>
                     <strong>{latestQaPct}%</strong>
@@ -1046,8 +1069,12 @@ export default function SiteDetailPage({
             {siteIndividuals.length === 0 && (
               <Empty
                 mark="none"
-                title="No individuals"
-                text="No one is placed at this home yet."
+                title={placementsReadable ? "No individuals" : PLACEMENTS_NOT_IN_ACCESS}
+                text={
+                  placementsReadable
+                    ? "No one is placed at this home yet."
+                    : "Your role does not include Individual records, so who is placed here is not shown. This is not a placement count."
+                }
               />
             )}
             {siteIndividuals.map((p) => (

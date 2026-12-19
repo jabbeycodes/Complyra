@@ -3,6 +3,7 @@ import { jsPDF } from "jspdf";
 import {
   QA_ITEMS,
   QA_ITEM_MAP,
+  QA_RESULT_LABELS,
   QA_SECTIONS,
   qaFileName,
   qaPeriodLabel,
@@ -118,16 +119,7 @@ export function buildQaAuditPdf(input: {
           y += 14;
         }
       }
-      const resultLabel =
-        item.result === "yes"
-          ? "Yes"
-          : item.result === "no"
-            ? "No"
-            : item.result === "na"
-              ? "N/A"
-              : item.result === "skipped"
-                ? "Skipped"
-                : "—";
+      const resultLabel = item.result ? QA_RESULT_LABELS[item.result] : "—";
       const sourceLabel = item.locked ? "System-verified" : "Auditor";
       const lines = doc.splitTextToSize(
         `${resultLabel} · ${sourceLabel} — ${def.text}`,

@@ -30,7 +30,8 @@ import type {
   ChartTrainingChecklistView,
   StaffTrainingProfile,
   TrainingCountersignature,
-  TrainingHourRules,
+  TrainingCourseCompletion,
+  TrainingHoursWaiver,
   TrainingRequirementView,
   TrainingSectionNumber,
   TrainingSession,
@@ -39,9 +40,10 @@ import type {
   TrainingSheetSnapshot,
   TrainingSignoff,
 } from "../../data/types";
-import { DEFAULT_TRAINING_HOUR_RULES, evaluateInRatioGate, sumHours } from "./gate";
-import { IN_HOME_SECTIONS, hourRuleText } from "./inHomeTemplate";
+import { evaluateInRatioGate, sumHours } from "./gate";
+import { IN_HOME_SECTIONS } from "./inHomeTemplate";
 import { TRAINING_TOPIC_BY_ID } from "./topics";
+import { completionHours } from "./courseCatalog";
 
 /* ------------------------------------------------------------------ */
 /* Shared profile computation                                          */
@@ -57,9 +59,12 @@ export interface ProfileInputs {
   sessions?: TrainingSession[];
   returns?: TrainingSheetReturn[];
   records?: TrainingSheetRecord[];
-  hourRules?: TrainingHourRules;
   /** The staff member's chart checklists (see chartChecklistViews). */
   chartChecklists?: ChartTrainingChecklistView[];
+  /** D41: every hours waiver recorded for this staff member (history only since D55). */
+  hoursWaivers?: TrainingHoursWaiver[];
+  /** T269: catalog course completions (voided ones are kept, not counted). */
+  courseCompletions?: TrainingCourseCompletion[];
 }
 
 /**
@@ -143,9 +148,11 @@ export function sessionHours(sessions: readonly TrainingSession[] | undefined): 
 }
 
 export function buildTrainingProfile(input: ProfileInputs): StaffTrainingProfile {
-  const rules = input.hourRules ?? DEFAULT_TRAINING_HOUR_RULES;
   const { requirements, countersignatures } = input;
   const chartChecklists = input.chartChecklists ?? [];
+  const hoursWaivers = input.hoursWaivers ?? [];
+  const courseCompletions = input.courseCompletions ?? [];
+  const courseHours = completionHours(courseCompletions);
   // The gate's countersignature rule is per ENGINE site (unchanged); the
   // site list shown on the profile also names chart checklist homes.
   const siteIds = [...new Set(requirements.map((row) => row.siteId).filter(Boolean))] as string[];
@@ -180,23 +187,22 @@ export function buildTrainingProfile(input: ProfileInputs): StaffTrainingProfile
     if (!counter?.staffSignedAt) staffCountersigned = false;
     if (!counter?.hmSignedAt) hmCountersigned = false;
   }
-  const gate = evaluateInRatioGate(
-    {
-      signoffs: signoffs.map((row) => ({
-        hoursTotal: row.hoursTotal,
-        hoursWithHm: row.hoursWithHm,
-        na: row.na,
-      })),
-      requiredTotal: required,
-      completeCount: complete,
-      pendingCount: pending,
-      overdueCount: overdue,
-      staffCountersigned,
-      hmCountersigned,
-      sessionHours: sessionHours(input.sessions),
-    },
-    rules,
-  );
+  // D55: hours are summed for display; they never enter the verdict.
+  const gate = evaluateInRatioGate({
+    signoffs: signoffs.map((row) => ({
+      hoursTotal: row.hoursTotal,
+      hoursWithHm: row.hoursWithHm,
+      na: row.na,
+    })),
+    requiredTotal: required,
+    completeCount: complete,
+    pendingCount: pending,
+    overdueCount: overdue,
+    staffCountersigned,
+    hmCountersigned,
+    sessionHours: sessionHours(input.sessions),
+    courseHours,
+  });
   const reasons = [...gate.reasons];
   if (requirements.length === 0) {
     // The gate reason stays exactly as before (rosters and tests key on it);
@@ -222,8 +228,10 @@ export function buildTrainingProfile(input: ProfileInputs): StaffTrainingProfile
     sessions: input.sessions ?? [],
     returns: input.returns ?? [],
     records: input.records ?? [],
-    hourRules: rules,
     chartChecklists,
+    hoursWaivers,
+    courseCompletions,
+    courseHours,
   };
 }
 
@@ -280,9 +288,11 @@ export interface InHomeSheetSummary {
   missingIndividualAcks: number;
   /** N/A entries the staff member proposed that the House Manager has not approved yet. */
   naAwaitingReview: number;
+  /** This site's line + session hours (what the sheet's frozen record shows). */
   hoursTotal: number;
   hoursWithHm: number;
-  hourRules: TrainingHourRules;
+  /** T269: the staff member's catalog course hours (recorded; D55: never a readiness input). */
+  courseHours: { hoursTotal: number; hoursWithHm: number };
   sessions: TrainingSession[];
   firstTrainingDate: string | null;
   lastTrainingDate: string | null;
@@ -338,7 +348,6 @@ export function summarizeSheet(
   siteName: string,
   today: string,
 ): InHomeSheetSummary {
-  const rules = profile.hourRules ?? DEFAULT_TRAINING_HOUR_RULES;
   const lines = profile.requirements.filter((row) => row.siteId === siteId);
   const sessions = (profile.sessions ?? []).filter((row) => row.siteId === siteId);
   const chartChecklists = (profile.chartChecklists ?? []).filter((row) => row.siteId === siteId);
@@ -414,12 +423,10 @@ export function summarizeSheet(
       `${missingIndividualAcks} individualized acknowledgment${missingIndividualAcks === 1 ? "" : "s"} missing`,
     );
   }
-  if (hoursTotal < rules.minHours) {
-    reasons.push(`Training hours: ${hoursTotal.toFixed(1)} of ${rules.minHours} required`);
-  }
-  if (hoursWithHm < rules.minHmHours) {
-    reasons.push(`Hours with the House Manager: ${hoursWithHm.toFixed(1)} of ${rules.minHmHours} required`);
-  }
+  // D55: hours (site, session and catalog course) are recorded and shown;
+  // they are never a readiness reason. T269: course hours are the staff
+  // member's, not one site's, so every sheet carries them for display.
+  const courseHours = profile.courseHours ?? { hoursTotal: 0, hoursWithHm: 0 };
   if (!staffSignedAt) reasons.push("Employee signature missing");
   if (!hmSignedAt) reasons.push("House Manager signature missing");
   return {
@@ -439,7 +446,7 @@ export function summarizeSheet(
     naAwaitingReview,
     hoursTotal,
     hoursWithHm,
-    hourRules: rules,
+    courseHours,
     sessions,
     firstTrainingDate: dates[0] ?? null,
     lastTrainingDate: dates[dates.length - 1] ?? null,
@@ -488,7 +495,6 @@ export function profileSiteNameOf(profile: StaffTrainingProfile): (siteId: strin
 export type PipelineBucket =
   | "awaiting_training"
   | "in_progress"
-  | "hours_short"
   | "missing_individual"
   | "awaiting_hm"
   | "returned"
@@ -497,14 +503,13 @@ export type PipelineBucket =
 export const PIPELINE_LABEL: Record<PipelineBucket, string> = {
   awaiting_training: "Awaiting in-home training",
   in_progress: "Training in progress",
-  hours_short: "Outstanding training hours",
   missing_individual: "Missing individualized acknowledgments",
   awaiting_hm: "Awaiting House Manager approval",
   returned: "Returned for correction",
   approved: "Completed & signed",
 };
 
-/** Buckets a sheet belongs in (a sheet can be in several, e.g. in progress AND hours short). */
+/** Buckets a sheet belongs in (a sheet can be in several, e.g. in progress AND missing acknowledgments). */
 export function pipelineBuckets(sheet: InHomeSheetSummary): PipelineBucket[] {
   const out: PipelineBucket[] = [];
   if (sheet.status === "approved") out.push("approved");
@@ -512,7 +517,6 @@ export function pipelineBuckets(sheet: InHomeSheetSummary): PipelineBucket[] {
   if (sheet.status === "in_progress" || sheet.status === "ready_to_sign") out.push("in_progress");
   if (sheet.status === "returned") out.push("returned");
   if (sheet.status === "submitted") out.push("awaiting_hm");
-  if (sheet.status !== "approved" && sheet.hoursTotal < sheet.hourRules.minHours) out.push("hours_short");
   if (sheet.missingIndividualAcks > 0) out.push("missing_individual");
   return out;
 }
@@ -547,7 +551,8 @@ export function buildSheetSnapshot(input: {
     individuals,
     templateVersion: input.templateVersion,
     acknowledgmentText: input.acknowledgmentText,
-    hourRuleText: hourRuleText(sheet.hourRules),
+    // D55: no hours rule is stated on new records (frozen older records keep theirs).
+    hourRuleText: "",
     firstTrainingDate: sheet.firstTrainingDate,
     lastTrainingDate: sheet.lastTrainingDate,
     hoursTotal: round1(sheet.hoursTotal),

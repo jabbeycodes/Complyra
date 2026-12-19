@@ -1,6 +1,6 @@
 import type { ObligationItem, ObligationView } from "./planStack";
 
-export type ChartFileKind = "renewal" | "discontinue" | "training" | "other";
+export type ChartFileKind = "renewal" | "discontinue" | "training" | "other" | "prescription";
 
 export interface ChartFile {
   id: string;
@@ -51,6 +51,12 @@ export interface Medication {
    * predate the orders layer.
    */
   sourceOrderId?: string | null;
+  /**
+   * D61: the prescription (script) of the order this medication derives
+   * from, kept in step by the database. Caseload staff open it from the
+   * med board and MAR. Null for medications with no script on file.
+   */
+  prescriptionFileId?: string | null;
 }
 
 export interface MedicationDelivery {

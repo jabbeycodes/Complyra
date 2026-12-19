@@ -1,6 +1,8 @@
 import Consents from "./consents/Consents";
 import MedConsentWarningGate from "./consents/MedConsentWarning";
 import CareScreeningSection from "./CareScreeningSection";
+import { canViewIndividualReadiness, useIndividualReadiness } from "./readiness/useIndividualReadiness";
+import { IndividualReadinessPanel } from "./readiness/IndividualReadinessSummary";
 import { useCallback, useEffect, useRef, useState } from "react";
 import ChartSectionNav from "./ChartSectionNav";
 import "./chartRefresh.css";
@@ -23,7 +25,11 @@ import type {
 } from "../data/types";
 import {
   ArrowLeft,
+  Archive,
   Download,
+  DoorOpen,
+  Home,
+  RotateCcw,
   FileText,
   Pill,
   Printer,
@@ -65,6 +71,7 @@ import {
 } from "../data/appointments";
 import { openPrintable } from "../data/openFile";
 import {
+  canEditCover,
   canSeeRenewals,
   canToggleDelegation,
   canRemoveRenewalFile,
@@ -81,7 +88,7 @@ import {
   type DelegationStatus,
 } from "../data/delegationStatus";
 import { MED_ADMIN_CLEARANCE_MESSAGE } from "../data/medClearance";
-import { useMedAdminLock } from "./medAdminLock";
+import { useMedAdminLockState } from "./medAdminLock";
 import AssignedDocsPanel from "./AssignedDocsPanel";
 import PhysicianOrdersList from "./medicationOrders/PhysicianOrdersList";
 import IntakeStatus from "./documents/IntakeStatus";
@@ -95,6 +102,7 @@ import MonthlyEquipmentCard from "./MonthlyEquipmentCard";
 import AloneTimeCard from "./AloneTimeCard";
 import MarCard from "./MarCard";
 import MedicationOrdersCard from "./medicationOrders/MedicationOrdersCard";
+import MedicationScriptLink from "./medicationOrders/MedicationScriptLink";
 import ReconciliationCard from "./medicationOrders/ReconciliationCard";
 import ChartMessagesCard from "./messaging/ChartMessagesCard";
 import TrainingSignCard from "./TrainingSignCard";
@@ -117,15 +125,24 @@ import MedInventoryCard from "./medInventory/MedInventoryCard";
 // Issue #80: ISP / PCSP task config + shift-note entry.
 import IspConfigSection from "./isp/IspConfigSection";
 import ShiftNoteSection from "./isp/ShiftNoteSection";
+import IspDataEntry from "./isp/IspDataEntry";
 import { useIspData } from "./isp/useIspData";
 import {
+  canConfigureIspData,
   canConfigureIspTasks,
   canEnterShiftNotes,
+  hasPermission,
   canSeeShiftNotes,
   canSeeMenuEntries,
   canViewMedicationOrders,
   canViewPersonalSpending,
+  canTransferIndividual,
+  canDischargeIndividual,
 } from "../data/permissions";
+import { MoveHouseDialog } from "./transfer/MoveHouseDialog";
+import { DischargeDialog } from "./discharge/DischargeDialog";
+import { ReadmitDialog } from "./discharge/ReadmitDialog";
+import type { DischargeHistoryRow } from "../data/individualDischarge";
 import { orderExpiryBoardLabel } from "../data/medicationOrders";
 import type { MedicationOrder } from "../data/types";
 import MenuSection from "./MenuSection";
@@ -160,8 +177,13 @@ export default function IndividualChart({
   initialSection?: string | null;
 }) {
   const { api, session, workspace, refresh } = useData();
-  const stack = workspace?.planStacks.find((item) => item.individualId === individualId);
-  const person = workspace?.individuals.find((item) => item.id === individualId);
+  // T456: a discharged person's chart opens from the archive, read-only.
+  const dischargedPerson = workspace?.dischargedIndividuals?.find((item) => item.id === individualId);
+  const archived = Boolean(dischargedPerson);
+  const stack =
+    workspace?.planStacks.find((item) => item.individualId === individualId) ??
+    workspace?.dischargedPlanStacks?.find((item) => item.individualId === individualId);
+  const person = workspace?.individuals.find((item) => item.id === individualId) ?? dischargedPerson;
   const [error, setError] = useState("");
   const [followup, setFollowup] = useState<Record<string, { indication: string; result: string }>>({});
   // LIFEPATH-P3: which delegation's form detail is open (template toggle lives there).
@@ -172,7 +194,13 @@ export default function IndividualChart({
   // Clearance gate: an uncleared DSP keeps the chart but loses the PRN
   // administration forms (MAR marks live in MarCard, which self-gates;
   // the APIs refuse these writes too).
-  const medLocked = useMedAdminLock(api, session);
+  // The lock reason names what still gates (D55: never training hours).
+  const medLock = useMedAdminLockState(api, session);
+  const medLocked = medLock.locked;
+  // D63: the one Individual readiness computation (same as the roster and
+  // the dashboard). Shown to roles that can read every source it counts.
+  const readinessOf = useIndividualReadiness();
+  const showReadiness = session !== null && canViewIndividualReadiness(session.roleKey);
 
   // Med cluster: the board's headline count is the countdown figure (the
   // same baseline-and-burn-down number the mobile MAR shows), and the PRN
@@ -263,9 +291,16 @@ export default function IndividualChart({
     await Promise.all([inventory, history]);
   }, [api, individualId, medsEnabled]);
 
+  // A new Individual starts from "loading"; a workspace reload (T527)
+  // re-reads in place so the board keeps its height and the page does not
+  // jump while the fresh figures load.
+  const medLoadedFor = useRef<typeof loadMedData | null>(null);
   useEffect(() => {
-    setMedViewsLoad("loading");
-    setMedMarksLoad("loading");
+    if (medLoadedFor.current !== loadMedData) {
+      medLoadedFor.current = loadMedData;
+      setMedViewsLoad("loading");
+      setMedMarksLoad("loading");
+    }
     void loadMedData();
     return () => {
       // Unmount or a new Individual: any in-flight load is now stale.
@@ -287,6 +322,33 @@ export default function IndividualChart({
     const retry = window.setTimeout(() => scrollToSectionId(initialSection), 300);
     return () => window.clearTimeout(retry);
   }, [initialSection, individualId, stack, person]);
+
+  // T455: "Move to another house". After a move the chart reloads; if the
+  // viewer no longer reads this person (their old house lost access), the
+  // chart goes back rather than showing an empty page.
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [movedAway, setMovedAway] = useState(false);
+  // T456: Discharge / Re-admit. The chart stays open after either; the
+  // workspace refresh moves the person between the active list and the
+  // archive, and the page re-renders read-only (or editable) in place.
+  const [dischargeOpen, setDischargeOpen] = useState(false);
+  const [readmitOpen, setReadmitOpen] = useState(false);
+  const [statusChanged, setStatusChanged] = useState(false);
+  const [dischargeHistory, setDischargeHistory] = useState<DischargeHistoryRow[]>([]);
+  useEffect(() => {
+    if (!archived) return;
+    let live = true;
+    api.listDischargeHistory(individualId).then(
+      (rows) => { if (live) setDischargeHistory(rows); },
+      () => { if (live) setDischargeHistory([]); },
+    );
+    return () => { live = false; };
+  }, [api, individualId, archived, workspace]);
+  useEffect(() => {
+    if (movedAway && workspace && !workspace.individuals.some((item) => item.id === individualId)) {
+      onBack();
+    }
+  }, [movedAway, workspace, individualId, onBack]);
 
   if (!session || !stack || !person) return null;
 
@@ -511,7 +573,88 @@ export default function IndividualChart({
           <ArrowLeft size={16} /> {backLabel}
         </button>
         <PersonalFundsGlance individualId={individualId} />
+        {/* D70: discharge is the usual lifecycle step, a move between houses is rare. */}
+        {!archived && canDischargeIndividual(session) && (
+          <button type="button" className="button chart-move-house" onClick={() => setDischargeOpen(true)}>
+            <DoorOpen size={18} aria-hidden="true" /> Discharge
+          </button>
+        )}
+        {!archived && canTransferIndividual(session) && (
+          <button type="button" className="button chart-move-house" onClick={() => setMoveOpen(true)}>
+            <Home size={18} aria-hidden="true" /> Move to another house
+          </button>
+        )}
+        {archived && canDischargeIndividual(session) && (
+          <button type="button" className="button primary chart-move-house" onClick={() => setReadmitOpen(true)}>
+            <RotateCcw size={18} aria-hidden="true" /> Re-admit
+          </button>
+        )}
       </PageHeading>
+      {dischargeOpen && (
+        <DischargeDialog
+          individualId={individualId}
+          personName={person.name}
+          onDischarged={() => setStatusChanged(true)}
+          onClose={() => {
+            setDischargeOpen(false);
+            if (statusChanged) void refresh().catch(() => undefined);
+          }}
+        />
+      )}
+      {readmitOpen && (
+        <ReadmitDialog
+          individualId={individualId}
+          personName={person.name}
+          onReadmitted={() => setStatusChanged(true)}
+          onClose={() => {
+            setReadmitOpen(false);
+            if (statusChanged) void refresh().catch(() => undefined);
+          }}
+        />
+      )}
+      {archived && dischargedPerson && (
+        <section className="chart-archived-banner" role="status" aria-label="Discharged">
+          <p className="chart-archived-title">
+            <Archive size={22} aria-hidden="true" /> <strong>Discharged — read-only</strong>
+          </p>
+          <p>
+            {dischargedPerson.reasonLabel ? `Reason: ${dischargedPerson.reasonLabel}. ` : ""}
+            Last lived at {dischargedPerson.site}.
+            {dischargedPerson.dischargedByName ? ` Discharged by ${dischargedPerson.dischargedByName}.` : ""}
+          </p>
+          {dischargedPerson.note && <p>Note: {dischargedPerson.note}</p>}
+          <p className="chart-archived-help">
+            The whole chart is kept for audit. Nothing new can be recorded until this person is re-admitted.
+          </p>
+          {dischargeHistory.length > 1 && (
+            <details className="chart-archived-history">
+              <summary>Discharge and re-admission history ({dischargeHistory.length})</summary>
+              <ul>
+                {dischargeHistory.map((row) => (
+                  <li key={row.id}>
+                    {row.kind === "discharged"
+                      ? `Discharged from ${row.siteName || "a house"}${row.reasonLabel ? ` — ${row.reasonLabel}` : ""}`
+                      : `Re-admitted to ${row.siteName || "a house"}`}
+                    {/* D68: no discharge / re-admission date on screen; status, reason and who only. */}
+                    {row.actedByName ? ` (by ${row.actedByName})` : ""}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </section>
+      )}
+      {moveOpen && (
+        <MoveHouseDialog
+          individualId={individualId}
+          personName={person.name}
+          onMoved={() => setMovedAway(true)}
+          onClose={() => {
+            setMoveOpen(false);
+            if (movedAway) void refresh().catch(() => undefined);
+          }}
+        />
+      )}
 
       {error && <p className="form-error">{error}</p>}
 
@@ -522,6 +665,12 @@ export default function IndividualChart({
       <MedConsentWarningGate individualId={individualId} />
 
       <ChartSectionNav rootRef={chartRootRef} />
+
+      {/* T456: a discharged person's chart reads in full but every control
+          below is switched off (fieldset disabled); the database refuses
+          the writes as well. */}
+      <fieldset className="chart-archive-body" disabled={archived}>
+      <legend className="sr-only">{archived ? "Discharged person's chart, read-only" : "Chart"}</legend>
 
       {showOverview && workspace && (
         <ChartOverview
@@ -550,6 +699,19 @@ export default function IndividualChart({
       )}
 
       <div className="chart-grid">
+        {showReadiness && (
+          <IndividualReadinessPanel
+            readiness={readinessOf(individualId)}
+            canExclude={canEditCover(chartSession.roleKey)}
+            onExclude={async (itemKey, reason) => {
+              // Resolves only once the stored row is read back (T524). A
+              // reload hiccup afterwards never turns a confirmed save into an
+              // error, and never ends the session (T525).
+              await api.setReadinessExclusion(individualId, itemKey, reason);
+              await refresh().catch(() => undefined);
+            }}
+          />
+        )}
         <CareScreeningSection key={individualId} individualId={individualId} />
         {stack.carePlan && (
           <section className="chart-widget" aria-labelledby="care-plan-heading">
@@ -596,8 +758,21 @@ export default function IndividualChart({
             api={api}
             runIsp={runIsp}
             pcspSeedTitles={pcspSeedTitles}
+            canDiscard={canConfigureIspData(chartSession)}
           />
         )}
+
+        {/* T134: ISP data configuration from the PCSP (P1). Gated on the
+            session's effective isp.configure (role default OR an active
+            per-person grant) — deliberately outside the role-only widget
+            gate, since a grant may be given to a DSP. Renders nothing for
+            a non-holder; the database re-checks every call. */}
+        <IspDataEntry
+          api={api}
+          session={chartSession}
+          individualId={individualId}
+          onConfigurationChanged={() => void isp.reload()}
+        />
 
         {widgets && (
           <section className="chart-widget" aria-labelledby="delegations-heading">
@@ -649,7 +824,7 @@ export default function IndividualChart({
         )}
 
         {showAnnuals && (
-          <section className="chart-widget" aria-labelledby="annuals-heading">
+          <section className="chart-widget" id="chart-annuals" aria-labelledby="annuals-heading">
             <h2 id="annuals-heading">Upcoming clinical renewals</h2>
             <p className="stack-help">
               Date completed plus days until the exam expires. Uploading a file
@@ -797,7 +972,7 @@ export default function IndividualChart({
           </div>
         )}
 
-        <MedicationOrdersCard individualId={individualId} />
+        <MedicationOrdersCard individualId={individualId} allergies={profile.allergies} />
         <ReconciliationCard
           individualId={individualId}
           individualName={person.name}
@@ -806,7 +981,7 @@ export default function IndividualChart({
         {/* THERAP-CORE-GAPS-1: health trackers + behavior supports. Both
             sections self-gate on the session (auditors read-only, HR out). */}
         <HealthTrackSection individualId={individualId} individualName={person.name} />
-        <BehaviorSection individualId={individualId} individualName={person.name} />
+        <BehaviorSection individualId={individualId} />
 
         {showMeds && (
           <section className="chart-widget" id="chart-meds" aria-labelledby="meds-heading">
@@ -926,6 +1101,12 @@ export default function IndividualChart({
                     {orderExpiryNote} — a prescriber review is needed.
                   </p>
                 )}
+                {/* D61: the Therap-style script link, for everyone who
+                    sees this board (caseload staff, DSPs included). */}
+                <MedicationScriptLink
+                  fileId={med.prescriptionFileId}
+                  medicationName={med.name}
+                />
                 {canRecordDelivery(session.roleKey) && (
                   <DeliveryForm
                     defaultRemaining={prefill}
@@ -945,7 +1126,7 @@ export default function IndividualChart({
                   />
                 )}
                 {med.kind === "prn" && canLogPrnDose(session.roleKey) && medLocked && (
-                  <p className="muted">{MED_ADMIN_CLEARANCE_MESSAGE}.</p>
+                  <p className="muted">{medLock.message ?? `${MED_ADMIN_CLEARANCE_MESSAGE}.`}</p>
                 )}
                 {med.kind === "prn" && canLogPrnDose(session.roleKey) && !medLocked && (
                   <div className="stack">
@@ -1150,7 +1331,7 @@ export default function IndividualChart({
           onOpenThread={onOpenMessageThread}
         />
 
-        <section className="chart-widget" aria-labelledby="staff-heading">
+        <section className="chart-widget" id="chart-staff" aria-labelledby="staff-heading">
           <h2 id="staff-heading">Assigned staff</h2>
           <p className="stack-help">
             Every staff member assigned to this home gets an in-home training
@@ -1201,6 +1382,9 @@ export default function IndividualChart({
             roleKey={chartSession.roleKey}
             canEnter={enterShiftNotes}
             canConfigure={configureIsp}
+            canViewReadiness={
+              canConfigureIspData(chartSession) || hasPermission(chartSession, "acknowledgments.manage")
+            }
             shiftClock={shiftClockFromFacts(
               workspace?.sites.find((site) => site.id === chartPerson.siteId) ?? {
                 dayShiftStart: "06:00",
@@ -1254,6 +1438,7 @@ export default function IndividualChart({
         hideIdentity
         hideRenewals
       />
+      </fieldset>
     </div>
   );
 }

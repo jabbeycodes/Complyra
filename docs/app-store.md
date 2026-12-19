@@ -1,8 +1,8 @@
 # Getting Complyrer onto the Apple App Store
 
-Status as of Dec 4, 2026. Read this with [docs/mobile.md](./mobile.md), which explains the Capacitor shell.
+Status: refreshed onto current main for the first TestFlight build. Read this with [docs/mobile.md](./mobile.md), which explains the Capacitor shell.
 
-Complyrer ships to iPhone and iPad as the **same Vite + React app inside a Capacitor shell**. No rewrite. Apple reviews the native binary, so the work below is about the shell, the store listing, and the handful of Apple rules that a web app does not normally have to think about.
+Complyrer ships to iPhone (iPhone only for now, `TARGETED_DEVICE_FAMILY = 1`) as the **same Vite + React app inside a Capacitor shell**. No rewrite. Apple reviews the native binary, so the work below is about the shell, the store listing, and the handful of Apple rules that a web app does not normally have to think about.
 
 ---
 
@@ -11,12 +11,12 @@ Complyrer ships to iPhone and iPad as the **same Vite + React app inside a Capac
 | # | Gap | Why Apple cares | Status | Who |
 |---|---|---|---|---|
 | 1 | **In-app account deletion** | Guideline 5.1.1(v): an app that lets people create an account must let them start deleting it inside the app. The login screen has **Set up an agency**, which creates an account. Before main's 3b62d27, deletion was only "ask your administrator or email privacy@complyrer.com". | **Built on main** (3b62d27): Settings → Your account → Delete my account deletes the account immediately (§2) | Done; deploy the migration and `delete-account` function before review |
-| 2 | **Reviewer demo account on the hosted backend** | Guideline 2.1: App Review must be able to sign in. Store builds hide the Evergreen demo button (see §5), so the reviewer needs a provider code, username and password in the review notes, pointing at fictional data on the hosted Supabase project. | **Script ready on this branch**: `npm run seed:app-review` makes an `app.reviewer` administrator in Evergreen with a password you choose (§4a) | Josh runs it |
+| 2 | **Reviewer demo account on the hosted backend** | Guideline 2.1: App Review must be able to sign in. Store builds hide the printed Evergreen demo password (see §5), so the reviewer needs a provider code, username and password in the review notes, pointing at fictional data on the hosted Supabase project. | **Script ready on this branch**: `npm run seed:app-review` makes an `app.reviewer` administrator in Evergreen with a password you choose (§4a) | Josh runs it |
 | 3 | **Third-party AI disclosure** | Guideline 5.1.2(i) (Nov 2025): the app must say clearly when personal data goes to a third-party AI and get explicit permission first. PCSP extraction sends documents to Gemini through Google Vertex AI. The agency-level switch `ai_processing_enabled` (default off) is the permission; before this branch the privacy policy did not name Google or AI processing. | **Drafted on this branch**: the policy now lists Google Cloud (Vertex AI), what is sent, when, and that it is off by default | Josh confirms the wording |
-| 4 | **Files and printing inside the app** | Downloads used `<a download>` and printing used a hidden iframe. Neither works in the iOS WebView, so every PDF and CSV export would silently do nothing, which reads as a broken app (2.1). | **Fixed on this branch**: exports open the iOS share sheet (Save to Files, Print, Mail, AirDrop) | Done, verify on device |
-| 5 | **Shared demo password on the login screen** | docs/mobile.md: production builds must not show the Evergreen password. | **Fixed on this branch**: hidden in store builds, unchanged on the website | Done |
-| 6 | **Legal links in the app** | `/privacy`, `/terms`, `/security` are relative and are not in the app bundle, so in the app they bounced back to login. Apple requires a working privacy policy link in the app. | **Fixed on this branch**: absolute https://complyrer.com links in store builds | Done, confirm the pages are live |
-| 7 | **Apple account setup, iOS project and Info.plist** | `ios/` does not exist yet. Camera capture (PhotoEditor) and photo picking need usage strings or the app crashes (5.1.1). Developer account exists; bundle ID and app record still to create. | Account done; rest needs a Mac | Josh, §4 |
+| 4 | **Files and printing inside the app** | Downloads used `<a download>` and printing used a hidden iframe. Neither works in the iOS WebView, so every PDF and CSV export would silently do nothing, which reads as a broken app (2.1). | **Built on main** (`src/mobile/nativeFiles.ts`, `downloadBlob`/`printBlob` route to it in the app). This branch moves the last two screens that called `jsPDF.save()` directly (acknowledgment sheet, QA audit PDF) onto `downloadBlob`, so they open the iOS share sheet (Save to Files, Print, Mail, AirDrop) | Done, verify on device |
+| 5 | **Shared demo password on the login screen** | docs/mobile.md: production builds must not show the Evergreen password. | **Fixed on this branch**: the printed demo credentials are hidden in store builds (`showsDemoAccess()`), unchanged on the website. Main already removed the "Explore the interactive demo" button everywhere | Done |
+| 6 | **Legal links in the app** | `/privacy`, `/terms`, `/security` are relative and are not in the app bundle, so in the app they bounced back to login. Apple requires a working privacy policy link in the app. | **Built on main** (`src/auth/loginLinks.ts` + `src/mobile/externalLink.ts`): absolute https://secure.complyrer.com links, opened in the in-app browser | Done, confirm the pages are live |
+| 7 | **Apple account setup, iOS project and Info.plist** | Camera capture (PhotoEditor) and photo picking need usage strings or the app crashes (5.1.1). | **Built on main**: `ios/` project (`com.complyrer.app`, iOS 15+, iPhone only), camera/photo strings and `ITSAppUsesNonExemptEncryption` in Info.plist, app-level `PrivacyInfo.xcprivacy`. Bundle ID registration and the app record still need the Apple account | Josh, §4 |
 | 8 | **Minimum functionality (4.2)** | Apple rejects apps that feel like a website in a frame. Complyrer is a deep workflow app, which helps. Ship the **bundled `dist/` build**, not the live-URL mode, for the first review. | Plan below | Josh |
 | 9 | **window.print() screens** | House Card, MAR month, mileage, personal spending, performance call `window.print()`. WKWebView may ignore it. | Check on a device; if it fails, switch them to a PDF + share sheet | Later |
 | 10 | **Blob links opened in a new window** | Certificates, binder files, PCSP files use `window.open(blobUrl)` / `target="_blank"`. These may not open in the app. | Check on a device; same fix as #4 if needed | Later |
@@ -70,27 +70,18 @@ You already have an Apple Developer account, so enrollment is done. What's left 
 4. **Optional: an App Store Connect API key** for the AI workflow in §3. Users and Access → Integrations → App Store Connect API → generate a key with the **App Manager** role. Download the `.p8` once, keep it on your Mac (never in git or a chat), and note the Key ID and Issuer ID. Only do this after step 3, since the key has nothing to manage before the app record exists.
 5. In the repo, on your Mac:
    ```sh
-   npm install
-   npx cap add ios
+   npm install                # ios/ is already in the repo; no `cap add ios`
    npm run mobile:sync        # bundled build, the one to submit first
    npm run mobile:ios         # opens Xcode
    ```
 6. In Xcode → target **App**:
    - Signing & Capabilities: choose your developer team and turn on automatic signing. Xcode makes the certificate and provisioning profile.
-   - Deployment target: iOS 15 or later (Capacitor 8 minimum).
-   - Devices: iPhone and iPad (the UI is responsive). Choose iPhone only if you don't want to make iPad screenshots.
-   - App icon: drop the 1024 × 1024 PNG into `Assets.xcassets/AppIcon`.
-7. Add to `ios/App/App/Info.plist`:
-   ```xml
-   <key>NSCameraUsageDescription</key>
-   <string>Complyrer uses the camera to photograph documents and profile pictures you choose to add to a record.</string>
-   <key>NSPhotoLibraryUsageDescription</key>
-   <string>Complyrer opens your photo library so you can attach a picture you choose to a record.</string>
-   <key>ITSAppUsesNonExemptEncryption</key>
-   <false/>
-   ```
-   The last key answers the export-compliance question (the app only uses standard HTTPS).
-8. Privacy manifest: Capacitor 8 and the official Filesystem and Share plugins ship their own. After archiving, open **Product → Archive → Generate Privacy Report** and confirm nothing is missing.
+   - Deployment target: iOS 15 (already set; Capacitor 8 minimum).
+   - Devices: iPhone only (already set on main), so no iPad screenshots.
+   - App icon: already in `Assets.xcassets/AppIcon` (single 1024 × 1024 universal icon from `npm run mobile:icons`). The App Store takes its icon from the build.
+   - Version and build: `MARKETING_VERSION` 1.0, `CURRENT_PROJECT_VERSION` 1. Raise the build number for every upload to TestFlight.
+7. `ios/App/App/Info.plist` already has `NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription` and `ITSAppUsesNonExemptEncryption` = false (built on main). Nothing to add.
+8. Privacy manifest: the app's own `ios/App/App/PrivacyInfo.xcprivacy` is on main (no tracking; UserDefaults `CA92.1` and file timestamp `C617.1` reasons, which cover the Filesystem plugin). Capacitor 8 and the official plugins also ship their own. After archiving, open **Product → Archive → Generate Privacy Report** and confirm nothing is missing.
 9. **Product → Archive → Distribute → App Store Connect**, then test through **TestFlight** on a real iPhone before submitting. Internal testers (people on your App Store Connect team) need no Beta App Review.
 10. **App Privacy, age rating, review notes and screenshots** in the app record (§6 and §7), then **Add for Review**. That last press is the submission.
 
@@ -110,17 +101,17 @@ It creates (or resets) `app.reviewer` as an administrator in the fictional **Eve
 
 ---
 
-## 5. What this branch changes
+## 5. What this branch changes (on top of main)
 
-- `src/mobile/native.ts`: `publicSiteUrl()` and `showsDemoAccess()` helpers.
-- `src/mobile/nativeFiles.ts` + `src/data/openFile.ts`: in the store app, every download and print goes to the iOS share sheet. The website is unchanged.
-- Four screens that bypassed the shared helper (audit register CSV, Employee Hub exports, acknowledgment sheet PDF, QA audit PDF) now use it.
-- `src/auth/LoginScreen.tsx`: demo button and demo password hidden in store builds; legal links absolute there.
-- `package.json`: adds `@capacitor/filesystem` and `@capacitor/share` (8.x, matching core).
+- `src/mobile/native.ts`: `showsDemoAccess()`, false inside the store app.
+- `src/auth/LoginScreen.tsx`: the printed demo credentials block is hidden in store builds. Everything else on the sign-in screen is main's.
+- `src/features/AcknowledgmentSheet.tsx`, `src/features/qa/QaAuditDetail.tsx`: PDFs go through `downloadBlob`, so the store app opens the share sheet instead of a `jsPDF.save()` that does nothing in WKWebView.
 - `.gitignore`: ignores `*.p8` App Store Connect keys.
 - `scripts/create-app-review-user.ts` (`npm run seed:app-review`): the App Review sign-in (§4a).
 - `scripts/write-marketing-legal.mjs` + `marketing/privacy/index.html`: the privacy policy names Google Cloud (Vertex AI) for AI document reading and the in-app deletion path.
-- Account deletion (§2): built on main (3b62d27), not on this branch; see above.
+- `store/AppIcon-1024.png`: reference copy of the listing icon for App Store Connect and design work. The icon Apple shows comes from the build's `AppIcon` set.
+- `tests/marketing.spec.ts`: stops the no-JavaScript homepage test racing smooth scroll.
+- Already on main and not repeated here: account deletion (§2), privacy manifest, iPhone-only target, Info.plist keys, share-sheet file routing, absolute legal links.
 
 ---
 
@@ -172,8 +163,8 @@ Spelling: the README and films use **Complyrer**; the homepage title uses **Comp
 - **Content rights**: answer "No, it doesn't contain, show or access third-party content".
 - **Sign-in required**: yes. Add the reviewer login from §4a under App Review Information, plus your own name, phone and email as the review contact.
 - **Age rating answers**: None for every violence, sexual content, profanity, horror, alcohol or drug, gambling and contest question. Unrestricted web access: No. Advertising: No. Messaging between users: No (shift notes and comments are records, not chat). **Medical or treatment information**: answer Infrequent. The app shows medication schedules and health records for the people agencies serve. It's record keeping, not medical advice, but Infrequent is the honest answer and may raise the age rating. That's fine for a business app used by adult staff.
-- **iPad**: Capacitor builds run on iPad by default. Keep iPad on and upload the 13-inch set, or switch the target to iPhone only in Xcode (§4, step 6) and skip that set.
-- **App icon**: `store/AppIcon-1024.png` is the hexagon check mark on paper `#E8DCC8`, 1024 × 1024, square corners, no transparency. Drop it into `Assets.xcassets/AppIcon` in Xcode.
+- **iPad**: the target is iPhone only, so no 13-inch set is needed.
+- **App icon**: the hexagon check mark on paper `#E8DCC8`, 1024 × 1024, square corners, no transparency, already in `Assets.xcassets/AppIcon`. `store/AppIcon-1024.png` is a reference copy.
 
 ### Review notes template
 
@@ -187,9 +178,8 @@ Spelling: the README and films use **Complyrer**; the homepage title uses **Comp
 
 | Asset | Spec | Notes |
 |---|---|---|
-| App icon | 1024 × 1024 PNG, no transparency, no rounded corners | Done: `store/AppIcon-1024.png`, hexagon check mark on paper `#E8DCC8` |
+| App icon | 1024 × 1024 PNG, no transparency, no rounded corners | Done: in the build's `AppIcon` set; reference copy `store/AppIcon-1024.png` |
 | iPhone screenshots | 6.9" display: 1320 × 2868 portrait, 3 to 10 images | Apple scales these to smaller iPhones |
-| iPad screenshots | 13" display: 2064 × 2752 portrait | Only if the app supports iPad |
 | Splash screen | Paper `#E8DCC8` background with the lockup | Optional but helps 4.2 |
 | App preview video | Optional, 15 to 30 s | Could be cut from the product film |
 

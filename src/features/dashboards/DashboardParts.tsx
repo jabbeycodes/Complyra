@@ -75,8 +75,8 @@ export function FilterBar({
   /** Names in scope, offered as the person search suggestions. */
   people: string[];
   types: WorkType[];
-  /** Live count of open items the lists show. */
-  shown: number;
+  /** Live count of open items the lists show; null while sources load (no figure). */
+  shown: number | null;
 }) {
   const listId = useId();
   const set = (patch: Partial<DashboardFilterState>) => onChange({ ...filters, ...patch });
@@ -178,9 +178,13 @@ export function FilterBar({
       </div>
       <div className="dash-filter-foot">
         <p aria-live="polite">
-          {active
-            ? `${active} filter${active === 1 ? "" : "s"} on · ${shown} open item${shown === 1 ? "" : "s"} shown`
-            : `${shown} open item${shown === 1 ? "" : "s"} across your caseload`}
+          {shown === null
+            ? active
+              ? `${active} filter${active === 1 ? "" : "s"} on · loading — counts appear once every source is in`
+              : "Loading — counts appear once every source is in"
+            : active
+              ? `${active} filter${active === 1 ? "" : "s"} on · ${shown} open item${shown === 1 ? "" : "s"} shown`
+              : `${shown} open item${shown === 1 ? "" : "s"} across your caseload`}
         </p>
         <button
           type="button"

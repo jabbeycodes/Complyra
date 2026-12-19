@@ -30,7 +30,6 @@ export interface SiteTrainingStaffRow {
 const TILE_ORDER: PipelineBucket[] = [
   "awaiting_training",
   "in_progress",
-  "hours_short",
   "missing_individual",
   "awaiting_hm",
   "returned",

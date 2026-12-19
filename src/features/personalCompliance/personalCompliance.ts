@@ -15,6 +15,16 @@
 
 import type { ReadinessResult } from "../../data/hr";
 
+/**
+ * The one empty-state sentence for a genuinely empty assigned-requirements
+ * population (no readiness requirement AND no required New Hire Binder
+ * item applies). Every personal-compliance surface keys it off the SAME
+ * population its list and donut count (T189/T193), so it can never sit
+ * beside a non-empty list.
+ */
+export const NO_ITEMS_ASSIGNED_TEXT =
+  "No readiness requirement or New Hire Binder item is assigned to your role yet, so readiness is not assessed.";
+
 /** Roles that see the house compliance donuts on the Overview. */
 export const HOUSE_DONUT_ROLES = new Set([
   "house_manager",
@@ -22,7 +32,7 @@ export const HOUSE_DONUT_ROLES = new Set([
   "administrator",
 ]);
 
-export interface PersonalComplianceSummary {
+export interface PersonalComplianceSummary<T extends ReadinessResult = ReadinessResult> {
   total: number;
   /** Items fully current (status "complete"). */
   current: number;
@@ -37,7 +47,7 @@ export interface PersonalComplianceSummary {
    * first; an item with no due date — nothing on file — sorts first inside
    * its group), then due-soon (earliest due first).
    */
-  attention: ReadinessResult[];
+  attention: T[];
 }
 
 const STATUS_RANK: Record<ReadinessResult["status"], number> = {
@@ -46,9 +56,9 @@ const STATUS_RANK: Record<ReadinessResult["status"], number> = {
   complete: 2,
 };
 
-export function summarizePersonalCompliance(
-  items: ReadinessResult[],
-): PersonalComplianceSummary {
+export function summarizePersonalCompliance<T extends ReadinessResult>(
+  items: T[],
+): PersonalComplianceSummary<T> {
   const current = items.filter((i) => i.status === "complete").length;
   const dueSoon = items.filter((i) => i.status === "due_soon").length;
   const missingOrExpired = items.filter(
@@ -160,6 +170,78 @@ export function teamReadinessCounts(
 ): TeamReadinessCounts {
   const ready = verdicts.filter((v) => v.verdict === "ready").length;
   return { ready, notReady: verdicts.length - ready };
+}
+
+/**
+ * T169 (partner QA, 2026-12-10): the ONE "needs attention" count for a
+ * staff population, read from the readiness verdicts.
+ *
+ * Team Compliance used to count "need attention" from the requirement
+ * roll-up alone (a missing/expired or due-soon requirement row) while the
+ * NOT READY count came from the verdict — which also reads the New Hire
+ * Binder and the "not assessed" rule. The header could say "9 staff
+ * members need attention" beside "17 of 17 NOT READY", with nothing on
+ * screen explaining the 9. Now both numbers come from the same verdicts
+ * over the same staff:
+ *
+ *  - notReady: verdict NOT READY (any unmet requirement or binder item,
+ *    or nothing assessed yet);
+ *  - dueSoon: verdict READY, but a readiness requirement is due soon;
+ *  - needAttention = notReady + dueSoon — every staff member HR has
+ *    something to do for, and never more than `total`.
+ *
+ * `assessed` counts staff whose verdict has loaded; a staff member with
+ * no verdict yet is in none of the buckets.
+ */
+export interface TeamAttention {
+  total: number;
+  assessed: number;
+  ready: number;
+  notReady: number;
+  dueSoon: number;
+  needAttention: number;
+}
+
+export function teamAttention(
+  staffIds: readonly string[],
+  byStaff: ReadonlyMap<
+    string,
+    { verdict: "ready" | "not_ready"; requirements: ReadonlyArray<{ status: ReadinessResult["status"] }> }
+  >,
+): TeamAttention {
+  let assessed = 0;
+  let notReady = 0;
+  let dueSoon = 0;
+  for (const id of new Set(staffIds)) {
+    const verdict = byStaff.get(id);
+    if (!verdict) continue;
+    assessed += 1;
+    if (verdict.verdict === "not_ready") notReady += 1;
+    else if (verdict.requirements.some((r) => r.status === "due_soon")) dueSoon += 1;
+  }
+  return {
+    total: new Set(staffIds).size,
+    assessed,
+    ready: assessed - notReady,
+    notReady,
+    dueSoon,
+    needAttention: notReady + dueSoon,
+  };
+}
+
+/**
+ * The plain-language line for a TeamAttention count — the same words on
+ * Team Compliance and the Overview's house cards. Says what "need
+ * attention" counts, so the number always has a visible basis.
+ */
+export function teamAttentionText(a: TeamAttention): string {
+  const lead = `${a.notReady} of ${a.total} NOT READY to work`;
+  const dueSoon = a.dueSoon > 0 ? ` · ${a.dueSoon} READY with a requirement due soon` : "";
+  const attention =
+    a.needAttention === 0
+      ? "Nobody needs attention."
+      : `${a.needAttention} of ${a.total} need${a.needAttention === 1 ? "s" : ""} attention (NOT READY, or READY with a requirement due soon).`;
+  return `${lead}${dueSoon}. ${attention}`;
 }
 
 /** "Jan 5, 2027" — same rendering the Employee Hub uses for due dates. */

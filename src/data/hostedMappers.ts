@@ -30,6 +30,7 @@ import type {
   SafetyLine,
 } from "./monthlyChecks";
 import type { SiteReview, SiteReviewLine } from "./siteReview";
+import { normalizeReadinessExclusions } from "./readinessExclusions";
 
 type Row = Record<string, unknown>;
 
@@ -308,6 +309,7 @@ export function mapMedication(row: Row): Medication {
     lastDeliveryOn: isoDate(row.last_delivery_on),
     lastCountdownOn: isoDate(row.last_countdown_on),
     sourceOrderId: strOrNull(row.source_order_id),
+    prescriptionFileId: strOrNull(row.prescription_file_id),
   };
 }
 
@@ -337,6 +339,18 @@ export function mapMedicationOrder(row: Row): MedicationOrder {
     discontinuedByName: str(row.discontinued_by_name),
     discontinuedAt: isoDateTime(row.discontinued_at),
     discontinueReason: str(row.discontinue_reason),
+    allergyOverrideReason: str(row.allergy_override_reason),
+    allergyOverrideBy: strOrNull(row.allergy_override_by),
+    allergyOverrideByName: str(row.allergy_override_by_name),
+    allergyOverrideAt: isoDateTime(row.allergy_override_at),
+    allergyOverrideAllergens: stringArray(row.allergy_override_allergens),
+    discardedBy: strOrNull(row.discarded_by),
+    discardedByName: str(row.discarded_by_name),
+    discardedAt: isoDateTime(row.discarded_at),
+    discardReason: str(row.discard_reason),
+    prescriptionFileId: strOrNull(row.prescription_file_id),
+    source: row.source === "pcsp" ? "pcsp" : "manual",
+    sourceItemId: strOrNull(row.source_item_id),
     createdAt: isoDateTime(row.created_at) ?? "",
     updatedAt: isoDateTime(row.updated_at) ?? "",
   };
@@ -530,5 +544,14 @@ export function profileFromRow(
     enrolledOn: typeof stored.enrolledOn === "string" ? stored.enrolledOn : "",
     allergies: Array.isArray(stored.allergies) ? stored.allergies : [],
     allergiesStamp: stored.allergiesStamp ?? null,
+    // T521: the D63 Not-applicable records. Dropping them here meant the
+    // readiness score never saw an N/A the server had stored.
+    readinessExclusions: normalizeReadinessExclusions(stored.readinessExclusions),
+    // T520: admission details captured once at intake (data/admission.ts).
+    medicaidNumber: typeof stored.medicaidNumber === "string" ? stored.medicaidNumber : "",
+    fundingSource: typeof stored.fundingSource === "string" ? stored.fundingSource : "",
+    mobility: typeof stored.mobility === "string" ? stored.mobility : "",
+    communication: typeof stored.communication === "string" ? stored.communication : "",
+    risks: typeof stored.risks === "string" ? stored.risks : "",
   };
 }

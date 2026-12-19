@@ -50,10 +50,18 @@ test("house manager Overview has no coverage board and is scoped to their home",
   expect(options.map((o) => o.trim())).toEqual(["All sites", "Willow House"]);
 
   // Every number on the page is their home's: Willow House's combined
-  // population — 11 requirements + 18 consents = 29 active requirements
-  // and consents — not the agency-wide 58.
-  await expect(page.getByText("29 active requirements and consents").first()).toBeVisible();
-  await expect(page.getByText("58 active requirements and consents")).toHaveCount(0);
+  // population — 12 requirements (1 awaiting review) + 18 consents = 30
+  // requirements and consents — not the agency-wide 60. T44 (Phase 7
+  // denominator call): pending-review items count in the denominator as
+  // not yet complete, so the pool is 30 (was 29 "active" before #422),
+  // and the score's basis says so in plain words.
+  await expect(
+    page.getByText("30 requirements and consents", { exact: true }).first(),
+  ).toBeVisible();
+  await expect(
+    page.getByText("19 of 30 requirements and consents complete (63%). 1 waiting for review counts as not yet complete.").first(),
+  ).toBeVisible();
+  await expect(page.getByText(/\b60 requirements and consents/)).toHaveCount(0);
 
   // The program-site card row is just their home.
   const grid = page.locator(".site-score-grid");

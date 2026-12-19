@@ -6,6 +6,11 @@
  * always followed). Home and More always render — Home is the shell
  * itself, and More carries whatever tiles the pill does not.
  *
+ * Dashboard (founder order, 2026-12-09): the roles that have a Dashboard
+ * page (PR #430 — roleDashboardKind) get it as its own tab, next to Home.
+ * It is a page of the platform, not a shell view, so the caller says
+ * whether the role can open it; roles without one keep the four-item dock.
+ *
  * There is deliberately no "Meds" destination (founder directive,
  * 2026-10-31: medications live UNDER Health on mobile). Health is the
  * single door for health + medications; it rides the tile grid and the
@@ -13,7 +18,7 @@
  */
 import type { MobileTile, MobileTileId } from "./tiles";
 
-export type BottomNavId = "home" | "tasks" | "people" | "more";
+export type BottomNavId = "home" | "dashboard" | "tasks" | "people" | "more";
 
 export interface BottomNavItem {
   id: BottomNavId;
@@ -28,12 +33,18 @@ const PILL_TILES: Partial<Record<BottomNavId, MobileTileId>> = {
 
 /**
  * Pill destinations for this user, in display order:
- * Home · Tasks · People · More — minus any destination whose tile the
- * role cannot use. Never more than four; Home and More always render.
+ * Home · Dashboard · Tasks · People · More — minus any destination the
+ * role cannot use. Never more than five; Home and More always render.
+ * `dashboard` is whether the role can open the Dashboard page
+ * (pageVisible(session, "Dashboard")).
  */
-export function bottomNavItems(tiles: MobileTile[]): BottomNavItem[] {
+export function bottomNavItems(
+  tiles: MobileTile[],
+  { dashboard = false }: { dashboard?: boolean } = {},
+): BottomNavItem[] {
   const ids = new Set(tiles.map((tile) => tile.id));
   const items: BottomNavItem[] = [{ id: "home", label: "Home" }];
+  if (dashboard) items.push({ id: "dashboard", label: "Dashboard" });
   if (ids.has("myTasks")) items.push({ id: "tasks", label: "Tasks" });
   if (ids.has("individuals")) items.push({ id: "people", label: "People" });
   items.push({ id: "more", label: "More" });

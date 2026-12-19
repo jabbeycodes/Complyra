@@ -21,7 +21,7 @@ import type { Requirement } from "../../domain";
 import type { ConsentScoreInput } from "../overview/consentCompliance";
 import { siteOperationalDue } from "../siteDetail/siteOperationalDue";
 import { canSeeSiteChecklists, canSeeSiteDrills } from "../siteDetail/siteTabs";
-import { useTeamComplianceBySiteState } from "../overview/teamCompliance";
+import { useTeamComplianceBySiteState, type TeamHouseReadiness } from "../overview/teamCompliance";
 import {
   eventWorkItems,
   houseCheckItems,
@@ -76,6 +76,10 @@ export interface DashboardData {
   staff: { id: string; name: string; siteId: string | null; roleKey: string; supervisorId?: string | null }[];
   /** READY / NOT READY per staff member in scope (once loaded). */
   readinessOf: (userId: string) => string | null;
+  /** Per-house team readiness (the compliance scores' house rows). */
+  teamBySite: ReadonlyMap<string, TeamHouseReadiness>;
+  /** Team readiness load: no team figure until "ready". */
+  teamState: "loading" | "ready" | "failed";
 }
 
 export function useDashboardData(input: {
@@ -222,5 +226,7 @@ export function useDashboardData(input: {
       const v = team.byStaff.get(userId);
       return v ? (v.verdict === "ready" ? "READY" : "NOT READY") : null;
     },
+    teamBySite: team.bySite,
+    teamState: !wantsStaff ? "ready" : !team.loaded ? "loading" : team.failed ? "failed" : "ready",
   };
 }

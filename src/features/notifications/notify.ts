@@ -74,6 +74,8 @@ export type NotificationType =
   | "hr.swap_approved"
   | "hr.swap_denied"
   | "hr.punch_exception"
+  | "hr.missed_punch_reported"
+  | "hr.missed_punch_decided"
   | "hr.overtime_alert"
   | "hr.overtime_approaching"
   | "hr.time_off_requested"
@@ -84,7 +86,9 @@ export type NotificationType =
   | "hr.open_shift_picked_up"
   | "hr.open_shift_approved"
   | "hr.open_shift_denied"
-  | "candidate.submitted";
+  | "candidate.submitted"
+  | "cover_sheet.manager_requested"
+  | "cover_sheet.completed";
 
 export const NOTIFICATION_TYPES: NotificationType[] = [
   "password_reset",
@@ -139,6 +143,8 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "hr.swap_approved",
   "hr.swap_denied",
   "hr.punch_exception",
+  "hr.missed_punch_reported",
+  "hr.missed_punch_decided",
   "hr.overtime_alert",
   "hr.overtime_approaching",
   "hr.time_off_requested",
@@ -150,6 +156,8 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "hr.open_shift_approved",
   "hr.open_shift_denied",
   "candidate.submitted",
+  "cover_sheet.manager_requested",
+  "cover_sheet.completed",
 ];
 
 export function isNotificationType(value: unknown): value is NotificationType {
@@ -361,6 +369,10 @@ export const NOTIFICATION_META: Record<
   "hr.swap_approved": { status: "compliant", label: "Shift swap approved" },
   "hr.swap_denied": { status: "expired", label: "Shift swap denied" },
   "hr.punch_exception": { status: "pending", label: "Punch flagged for review" },
+  // Time exception system: written by the database (report routed to the
+  // house's manager as an action item; the decision back to the employee).
+  "hr.missed_punch_reported": { status: "pending", label: "Missed punch to review" },
+  "hr.missed_punch_decided": { status: "pending", label: "Missed punch decided" },
   "hr.overtime_alert": { status: "late", label: "Overtime" },
   "hr.overtime_approaching": { status: "expiring", label: "Approaching overtime" },
   "hr.time_off_requested": { status: "pending", label: "Time off requested" },
@@ -381,6 +393,8 @@ export const NOTIFICATION_META: Record<
   "delegation.published": { status: "pending", label: "Delegation training published" },
   "delegation.ack_overdue": { status: "late", label: "Delegation acknowledgment overdue" },
   "candidate.submitted": { status: "pending", label: "Candidate application received" },
+  "cover_sheet.manager_requested": { status: "pending", label: "Cover sheet waiting for your section" },
+  "cover_sheet.completed": { status: "compliant", label: "Applicant cover sheet complete" },
 };
 
 export function metaForType(type: NotificationType) {

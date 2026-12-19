@@ -21,7 +21,7 @@ import {
   scheduledRateOutlook,
 } from "../../data/medInventory";
 import { MED_ADMIN_CLEARANCE_MESSAGE } from "../../data/medClearance";
-import { useMedAdminLock } from "../medAdminLock";
+import { useMedAdminLockState } from "../medAdminLock";
 import type {
   DoseExceptionKind,
   MedDoseMark,
@@ -61,9 +61,14 @@ export default function MedInventoryCard({ individualId }: { individualId: strin
     occurredOn: string;
   }>({ kind: "refused", pills: "", reason: "", occurredOn: todayIso() });
 
+  // A new Individual starts from "Loading forecast…"; a workspace reload
+  // (T527) keeps the forecast on screen until the fresh read lands.
+  useEffect(() => {
+    setViews(null);
+  }, [api, individualId]);
+
   useEffect(() => {
     let live = true;
-    setViews(null);
     api
       .getMedInventory(individualId)
       .then((rows) => {
@@ -79,7 +84,9 @@ export default function MedInventoryCard({ individualId }: { individualId: strin
 
   // Clearance gate: an uncleared DSP keeps the forecast but loses the
   // dose-exception action (the API refuses it too).
-  const medLocked = useMedAdminLock(api, session);
+  // The lock reason names what still gates (D55: never training hours).
+  const medLock = useMedAdminLockState(api, session);
+  const medLocked = medLock.locked;
   // The on-hand headline: the countdown (newest count baseline minus
   // the doses actually recorded Given since) is the figure the MAR and
   // the chart board headline, so the forecast leads with it too — and it
@@ -312,7 +319,7 @@ export default function MedInventoryCard({ individualId }: { individualId: strin
               )}
               {medLocked && roleCanLogException && (
                 <span className="stack-help">
-                  {MED_ADMIN_CLEARANCE_MESSAGE}.
+                  {medLock.message ?? `${MED_ADMIN_CLEARANCE_MESSAGE}.`}
                 </span>
               )}
               {canLogException && (

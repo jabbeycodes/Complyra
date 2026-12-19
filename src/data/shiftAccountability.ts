@@ -73,6 +73,7 @@ import {
 } from "./dueItems";
 import { addDaysIso, MEAL_SLOT_LABELS, type MealSlot } from "./menuRecords";
 import type { HmWeeklyChecklist } from "./types";
+import { scheduledDoseTimesOn } from "./doseSchedule";
 
 export const ACCOUNTABILITY_TIME_ZONE = "America/Chicago";
 
@@ -233,7 +234,8 @@ export function medicationAccountabilityItems(input: {
   const items: AccountabilityDueItem[] = [];
   for (const date of input.dates) {
     for (const dose of input.scheduledDoses) {
-      for (const time of dose.doseTimes) {
+      // T119: nothing is owed before an activated order's first dose.
+      for (const time of scheduledDoseTimesOn(dose.doseTimes, dose, date)) {
         const [h, m] = time.split(":").map(Number);
         items.push({
           id: `acc-med:${date}:${dose.medicationId}:${time}`,

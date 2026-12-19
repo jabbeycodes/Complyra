@@ -12,15 +12,20 @@
  * Layout (one column on a phone; a container-query grid on wider screens):
  *  1. Filters (house, house manager, person, status, item type, window).
  *  2. KPI tiles — each narrows the named lists.
- *  3. Role picture — PM/admin: house managers and their houses; HM: their
+ *  3. Compliance scores (ComplianceScoresPanel — Agency, DMH and QA from
+ *     the one score model, #433/#434) for administrators, program managers
+ *     and house managers. It is the page's ONE house-score section: it
+ *     replaced the former House compliance donuts (their register + consent
+ *     percent is counted in the DMH score; their team-readiness line rides
+ *     on each house row). It follows the filters below and drills by
+ *     writing back to them — house → one house → one Individual.
+ *  4. Role picture — PM/admin: house managers and their houses; HM: their
  *     houses with every Individual's indicator.
- *  4. Charts — status donut, due timeline, houses compared, work by type,
+ *  5. Charts — status donut, due timeline, houses compared, work by type,
  *     completion trend (only where history exists).
- *  5. Named lists ranked by urgency — overdue or missing, due soon, coming
+ *  6. Named lists ranked by urgency — overdue or missing, due soon, coming
  *     up — plus the people to follow up.
- *  6. House scores (HouseComplianceDonuts — the one house-score component,
- *     so the number matches every other surface) and the verified #423 /
- *     #424 role tiles for house managers and nurses.
+ *  7. The verified #423 / #424 role tiles for house managers and nurses.
  *
  * Every number comes from ONE filtered pool (useDashboardData →
  * applyFilters), so a tile, the chart segment and the list it opens agree.
@@ -32,9 +37,9 @@ import { roleDashboardKind } from "../../data/dashboard";
 import { todayIso } from "../../data/chart";
 import type { Requirement } from "../../domain";
 import { CONSENT_SCORE_EXCLUDED, type ConsentScoreInput } from "../overview/consentCompliance";
-import HouseComplianceDonuts from "../overview/HouseComplianceDonuts";
 import HouseManagerHome from "../roleHome/HouseManagerHome";
 import NurseHome from "../roleHome/NurseHome";
+import ComplianceScoresPanel from "../scores/ComplianceScoresPanel";
 import HouseRoster, { rosterInsights } from "./HouseRoster";
 import {
   EMPTY_FILTERS,
@@ -210,7 +215,7 @@ export default function RoleDashboardPage({
         managers={managers}
         people={peopleNames}
         types={ROLE_TYPES[kind]}
-        shown={loading ? 0 : counts.open}
+        shown={loading ? null : counts.open}
       />
 
       {data.failed.length > 0 && (
@@ -226,6 +231,19 @@ export default function RoleDashboardPage({
         loading={loading}
         onPick={pickStatuses}
         onPeople={() => document.getElementById("dash-people")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+      />
+
+      <ComplianceScoresPanel
+        sites={sites}
+        focusSiteIds={focusSites.map((s) => s.id)}
+        person={filters.person}
+        onFocusHouse={(siteId) =>
+          setFilters({ ...filters, houseId: siteId, person: "", ...(siteId ? {} : { managerId: null }) })
+        }
+        onFocusPerson={(name) => setFilters({ ...filters, person: name })}
+        onOpenHouse={onOpenHouse}
+        onOpenPerson={(name) => onOpenPerson(name)}
+        team={{ bySite: data.teamBySite, state: data.teamState }}
       />
 
       {showManagers && (
@@ -375,15 +393,6 @@ export default function RoleDashboardPage({
         />
       </div>
 
-      {kind !== "nurse" && (
-        <HouseComplianceDonuts
-          sites={focusSites}
-          allItems={register}
-          focusSite={filters.houseId ? (sites.find((s) => s.id === filters.houseId)?.name ?? "All sites") : "All sites"}
-          onSite={(name) => setFilters({ ...filters, houseId: sites.find((s) => s.name === name)?.id ?? null })}
-          consentScore={consentScore}
-        />
-      )}
       <HouseManagerHome
         sites={focusSites}
         onNavigate={(page) => onNavigate(page)}

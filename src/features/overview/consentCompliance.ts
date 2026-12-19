@@ -49,7 +49,12 @@ import type { Requirement, Status } from "../../domain";
 
 export type ConsentScoreInput =
   | { kind: "excluded" }
-  | { kind: "unknown" }
+  /**
+   * The register is not in hand. `reason` says why, so a surface can
+   * say "loading" while it loads and "unavailable" when it failed —
+   * never "still loading" forever after an error. Absent means loading.
+   */
+  | { kind: "unknown"; reason?: "loading" | "error" }
   | { kind: "ready"; items: Requirement[] };
 
 export const CONSENT_SCORE_EXCLUDED: ConsentScoreInput = { kind: "excluded" };

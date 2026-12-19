@@ -39,3 +39,27 @@ test("the phone header leads with the agency and keeps Complyrer small", async (
   expect(logoBox!.height).toBeGreaterThan(mark!.height);
   await expect(brand.getByText("Evergreen Care", { exact: true })).toHaveCount(0);
 });
+
+// Founder correction (2026-12-09, chrome rollout): the lockup sits at the
+// band's scale — no taller than the bell and avatar glyph row — and the
+// logo blends into the band with no box or edge of its own. Bell and
+// avatar stay 48px targets.
+test("the phone header lockup sits at the band's scale and blends in", async ({ page }) => {
+  await toShellHome(page);
+  const header = page.locator(".msh-header");
+  const brand = header.locator(".msh-brand");
+  const bell = await header.locator(".msh-bell").boundingBox();
+  const avatar = await header.locator(".msh-avatar-button").boundingBox();
+  expect(bell!.height).toBeGreaterThanOrEqual(48);
+  expect(bell!.width).toBeGreaterThanOrEqual(48);
+  expect(avatar!.height).toBeGreaterThanOrEqual(48);
+  expect(avatar!.width).toBeGreaterThanOrEqual(48);
+  const lockup = await brand.boundingBox();
+  expect(lockup!.height).toBeLessThanOrEqual(32);
+  const logo = brand.locator(".agency-mark");
+  const paint = await logo.evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { bg: s.backgroundColor, border: s.borderTopWidth, shadow: s.boxShadow };
+  });
+  expect(paint).toEqual({ bg: "rgba(0, 0, 0, 0)", border: "0px", shadow: "none" });
+});

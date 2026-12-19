@@ -41,6 +41,7 @@ export default function PlatformBottomNav({
           permissions: session.permissions,
           canPage: (page) => pageVisible(session, page),
         }),
+        { dashboard: pageVisible(session, "Dashboard") },
       ),
     [session],
   );

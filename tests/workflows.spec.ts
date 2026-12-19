@@ -232,7 +232,9 @@ test("site scope updates readiness and mobile navigation remains usable", async 
   await expect(band).toContainText("Willow House");
   // Consent currency counts in the house scores (founder decision
   // 2026-11-02, PR #248), so Willow's total includes its consent items.
-  await expect(band).toContainText("19 of 29");
+  // T44 (Phase 7 denominator call): its 1 pending-review item counts in
+  // the denominator as not yet complete — 19 of 30, and the band says so.
+  await expect(band).toContainText("19 of 30 requirements and consents complete · 1 awaiting review");
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
@@ -356,8 +358,8 @@ test("an administrator can open role templates and invite HR without care record
 test("an agency can set itself up with a state agency code", async ({
   page,
 }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Set up an agency" }).click();
+  // T14a: setup is not offered on the sign-in screen; it has its own address.
+  await page.goto("/#/setup");
   await page.getByLabel("Agency name").fill("Maplewood Homes");
   await page.getByLabel("Home state").selectOption("MO");
   await page.getByLabel("Short name for the provider code").fill("maplewood");
@@ -410,8 +412,8 @@ test("an agency can set itself up with a state agency code", async ({
 });
 
 test("a new administrator can skip the logo step, and it stays skipped", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Set up an agency" }).click();
+  // T14a: setup is not offered on the sign-in screen; it has its own address.
+  await page.goto("/#/setup");
   await page.getByLabel("Agency name").fill("Birch Homes");
   await page.getByLabel("Short name for the provider code").fill("birch");
   await page.getByLabel("First administrator name").fill("Lee Moss");

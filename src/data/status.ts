@@ -3,7 +3,6 @@ import type { Status } from "../domain";
 import type { SessionUser } from "./types";
 import {
   ROLE_TEMPLATE_BY_KEY,
-  canCreateIndividual,
   canReadAsAuditor,
   canSeeShiftNotes,
   canViewStaffAsProgramManager,
@@ -68,7 +67,8 @@ export function pageVisible(session: SessionUser, page: string) {
   // Role dashboards (2026-12-07): a separate page beside the Overview, for
   // the roles that have one (roleDashboardKind).
   if (page === "Dashboard") return roleDashboardKind(session) !== null;
-  if (page === "Settings" || page === "Sites & programs" || page === "Help") {
+  // The scores guide explains every score to every role (2026-12-10).
+  if (page === "Settings" || page === "Sites & programs" || page === "Help" || page === "Scores guide") {
     return true;
   }
   // Site detail is a drill-down, not a nav destination: always "visible" as a
@@ -77,7 +77,11 @@ export function pageVisible(session: SessionUser, page: string) {
   if (page === "Site detail") {
     return true;
   }
-  if (page === "Intake") return canCreateIndividual(session.roleKey);
+  // D62: Intake is the intake.save_draft / intake.activate capabilities
+  // (role default or per-person grant) — not a role list.
+  if (page === "Intake") {
+    return hasPermission(session, "intake.save_draft") || hasPermission(session, "intake.activate");
+  }
   if (page === "Individuals" || page === "Requirements" || page === "Individual chart") {
     return can(session, "individuals.view");
   }
@@ -120,7 +124,14 @@ export function pageVisible(session: SessionUser, page: string) {
     // all (nav hidden and direct navigation refused, like every other
     // pageVisible gate).
     if (session.roleKey === "dsp") return false;
-    return can(session, "audit.read") || can(session, "individuals.view");
+    // PAYROLL-INTEGRITY (T110): activity.read opens the workforce slice of
+    // the log (HR by default; grantable per person). The rows themselves
+    // are filtered by the audit_events select policies, not by this gate.
+    return (
+      can(session, "audit.read") ||
+      can(session, "individuals.view") ||
+      can(session, "activity.read")
+    );
   }
   // HR-ROLES (2026-09-13): editing role templates is roles.manage, separate
   // from assigning roles to people (members.assign_roles).

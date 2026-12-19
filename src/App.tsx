@@ -1,17 +1,19 @@
 import TrainingTemplateSettings from "./features/training/TrainingTemplateSettings";
 import AgencyIdentitySettings from "./features/settings/AgencyIdentityFields";
 import PublicConsentSigning from "./features/consents/PublicConsentSigning";
+import { consentSigningRoute } from "./data/consentSigningLink";
 import { centralTodayIso } from "./data/menuRecords";
 import Consents from "./features/consents/Consents";
 import ConsentsWorkspace from "./features/consents/ConsentsWorkspace";
 import { useConsentRegister } from "./features/consents/useConsentRegister";
+import { canViewIndividualReadiness, useIndividualReadiness } from "./features/readiness/useIndividualReadiness";
+import { IndividualReadinessCompact } from "./features/readiness/IndividualReadinessSummary";
 import {
   consentRequirementItems,
-  consentTalliesFromItems,
   type ConsentScoreInput,
 } from "./features/overview/consentCompliance";
 import { watchLayout } from "./narrowLayout";
-import { Fragment, lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   LayoutDashboard,
   Users,
@@ -64,14 +66,14 @@ import Dashboard from "./Dashboard";
 import MobileShell, { type ShellView } from "./features/mobile/MobileShell";
 import PlatformBottomNav from "./features/mobile/PlatformBottomNav";
 import type { BottomNavId } from "./features/mobile/bottomNav";
-import { desktopTargetFor, opensPageFromPhone } from "./features/mobile/desktopSwitch";
+import { desktopTargetFor, opensPageFromPhone, restoredShellView } from "./features/mobile/desktopSwitch";
 import "./features/mobile/mobile.css";
 import GlobalSearch from "./components/GlobalSearch";
 import NotificationBell from "./features/notifications/NotificationBell";
 import NotificationsPanel from "./features/notifications/NotificationsPanel";
 import { useWorkspaceNotifications } from "./features/notifications/useWorkspaceNotifications";
 import { notificationDestination } from "./features/notifications/notify";
-import { breadcrumbTrail, chartBackLabel, isStandaloneHash, parseRouteHash, routeHash, type Route } from "./navigation/routes";
+import { arrivalLinkHash, breadcrumbTrail, chartBackLabel, initialPageForHash, isStandaloneHash, OPENED_OVER_SHELL_KEY, parseRouteHash, routeHash, type Route } from "./navigation/routes";
 import {
   Avatar,
   Badge,
@@ -102,7 +104,7 @@ import {
 import { siteFilterForCreatedRecord } from "./data/siteFilterReveal";
 import AuthEntry from "./auth/AuthEntry";
 import SetPasswordScreen from "./auth/SetPasswordScreen";
-import { canResetStaffPassword } from "./data/passwordRecovery";
+import { canResetStaffPassword, setPasswordRoute } from "./data/passwordRecovery";
 import { ComplyRerWordmark } from "./brand/ComplyrerBrand";
 import AgencyLogoStep from "./auth/AgencyLogoStep";
 import { logoStepSkipped, needsLogoStep, rememberLogoStepSkipped } from "./auth/logoStep";
@@ -110,9 +112,11 @@ import ChangePasswordScreen from "./auth/ChangePasswordScreen";
 import PendingAgencyScreen from "./auth/PendingAgencyScreen";
 import AcknowledgmentSheet from "./features/AcknowledgmentSheet";
 import AddIndividualForm from "./features/AddIndividualForm";
+import IntakeWorkspace from "./features/intake/IntakeWorkspace";
 import AddSiteForm from "./features/AddSiteForm";
 import { CHART_DOCUMENT_MAX_BYTES, CHART_DOCUMENT_MAX_LABEL, CHART_DOCUMENT_TOO_LARGE } from "./data/documentLimits";
 import IndividualChart from "./features/IndividualChart";
+import { DischargedList } from "./features/discharge/DischargedList";
 import {
   defaultOverviewSiteFilter,
   overviewSnapshotLabel,
@@ -134,10 +138,13 @@ import AgencyLogoSettings, { AgencyMark } from "./features/AgencyLogoSettings";
 import ProfileSignatureSection from "./features/signatures/ProfileSignatureSection";
 import SignatureSettingsSection from "./features/signatures/SignatureSettingsSection";
 import HousePhoneClockSettings from "./features/settings/HousePhoneClockSettings";
+import { seesHousePhoneClock } from "./data/housePhoneClock";
 import { DeleteAccountSection } from "./features/settings/DeleteAccountSection";
 import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
+import PipelineGrantsControl from "./features/roles/PipelineGrantsControl";
+import { DISCHARGE_GRANT_KEYS, INTAKE_GRANT_KEYS, PAYROLL_GRANT_KEYS, PROTECTED_VALUE_GRANT_KEYS, STAFF_ASSIGNMENT_GRANT_KEYS, TIME_EXCEPTION_GRANT_KEYS, TIMECLOCK_GRANT_KEYS, TRANSFER_GRANT_KEYS } from "./data/ispConfiguration";
 import {
   canReviewDocuments,
 } from "./features/documents/documents";
@@ -152,8 +159,11 @@ import StaffCompliancePage from "./features/training/StaffCompliancePage";
 import DelegationsPage from "./features/delegations/DelegationsPage";
 const QaAuditsPage = lazy(() => import("./features/qa/QaAuditsPage"));
 const RoleDashboardPage = lazy(() => import("./features/dashboards/RoleDashboardPage"));
+const ScoresGuidePage = lazy(() => import("./features/scoresGuide/ScoresGuidePage"));
 // LIFEPATH-P4-IMPORT (certificates)
-import { Award } from "lucide-react";
+import { Award, ShieldAlert } from "lucide-react";
+import { chartAccessNotice, siteAccessNotice, type AccessNotice } from "./features/access/accessNotice";
+import { ActivityLog } from "./features/ActivityLog";
 import CertificateManager from "./features/certificates/CertificateManager";
 const CommandCenter = lazy(() => import("./components/CommandCenter"));
 import StaffCertificatesModal from "./features/certificates/StaffCertificatesModal";
@@ -183,6 +193,8 @@ import SiteDetailPage from "./features/siteDetail/SiteDetailPage";
 import SitesList, { programSiteCountLabel } from "./features/sites/SitesList";
 import InactivityGuard from "./security/InactivityGuard";
 import HelpPage from "./features/help/HelpPage";
+import QaAuditorGrantControl from "./features/QaAuditorGrantControl";
+import { canManageQaAuditorGrants } from "./data/qaAuditorGrant";
 import AssignRoleControl from "./features/AssignRoleControl";
 import InviteMemberForm from "./features/InviteMemberForm";
 import OperatorHome from "./features/operator/OperatorHome";
@@ -191,13 +203,16 @@ import OperatorSettings from "./features/operator/OperatorSettings";
 import OperatorBottomNav from "./features/operator/OperatorBottomNav";
 import { OPERATOR_NAV } from "./features/operator/operatorNav";
 import ResetPasswordControl from "./features/ResetPasswordControl";
+import SignInLockControl from "./features/SignInLockControl";
+import { canUnlockSignIn } from "./data/signInLockout";
 import RolesAccessPage from "./features/RolesAccessPage";
 import { useData } from "./data/DataProvider";
 import FamilyView from "./features/family/FamilyView";
 import { furthestReminderDay } from "./data/rules";
 import { useOperatingRules } from "./features/employeeHub/useOvertimeLines";
+import { individualsInScope } from "./data/siteCapacity";
 import { individualsAtSite, packetsVisibleTo, personalQueue, requirementsVisibleTo, sitesVisibleTo, staffVisibleTo } from "./data/dashboard";
-import { canCreateIndividual } from "./data/permissions";
+import StaffAssignmentsControl from "./features/roles/StaffAssignmentsControl";
 import { canResetSampleWorkspace } from "./data/workspaceReset";
 import { can, defaultLandingPage, pageVisible, roleLabel } from "./data/status";
 import { REQUIREMENT_STATUS_TABS, matchesStatusTab } from "./data/statusTabs";
@@ -274,16 +289,28 @@ export default function App() {
     const current = session?.userId ?? null;
     if (signedInUserId.current && !current) {
       const currentHash = window.location.hash;
-      if (currentHash && !currentHash.startsWith(KIOSK_HASH_PREFIX) &&
-          !currentHash.startsWith("#/set-password/")) {
+      // T499: no standalone token page (consent signing, set-password,
+      // kiosk, activation links) is ever cleared when a staff session ends —
+      // a signer mid-packet on a shared device stays on their page.
+      if (currentHash && !isStandaloneHash(currentHash)) {
         window.history.replaceState(null, "", window.location.pathname + window.location.search);
         setHash("");
       }
     }
     signedInUserId.current = current;
   }, [session?.userId]);
-  const token = /^#\/set-password\/([0-9a-f]{64})$/.exec(hash)?.[1];
-  if (token) return <SetPasswordScreen key={token} token={token} />;
+  // T495: every set-password address opens the set-password page — a
+  // cut-short or malformed token gets a plain explanation there, never the
+  // bare Sign in page.
+  const recovery = setPasswordRoute(hash);
+  if (recovery) return <SetPasswordScreen key={hash} token={recovery.token} />;
+  // T499: every consent-signing address opens the signing page, outside the
+  // session-keyed workspace, so a staff sign-in or sign-out in the same tab
+  // can neither reroute the signer nor wipe what they have entered. A
+  // cut-short or malformed link gets a plain explanation there, never the
+  // staff Sign in page.
+  const consentRoute = consentSigningRoute(hash);
+  if (consentRoute) return <PublicConsentSigning key={consentRoute.token} route={consentRoute} />;
   return <WorkspaceApp key={session?.userId ?? "signed-out"} />;
 }
 
@@ -302,13 +329,34 @@ function WorkspaceApp() {
     usingHostedBackend,
   } = useData();
   const operating = useOperatingRules(session);
+  // Activity-log search asks the server (the page itself lists only the
+  // newest entries). Stable per api/session so the search effect settles.
+  const activitySearch = useMemo(
+    () =>
+      api?.searchActivity && session
+        ? (text: string) => api.searchActivity!(session, text)
+        : undefined,
+    [api, session],
+  );
+  // T148: the page reads its own latest entries (same shared reader).
+  const activityLoad = useMemo(
+    () =>
+      api?.listActivity && session
+        ? () => api.listActivity!(session)
+        : undefined,
+    [api, session],
+  );
   // CONSENT SCORE (founder decision, 2026-11-02): the consent register
   // feeds the compliance scores below; its state is adapted to a
   // ConsentScoreInput once the visible sites are known (after the
   // workspace gate). Until it is ready, composites withhold their
   // consent-inclusive verdicts rather than present partial figures.
   const consentRegisterState = useConsentRegister();
-  const [page, setPage] = useState("Overview");
+  // D63: the one Individual readiness computation, shared with every surface.
+  const readinessOf = useIndividualReadiness();
+  // T171: start on the page the address names, so the visibility gate
+  // below judges the requested page instead of a placeholder Overview.
+  const [page, setPage] = useState(() => initialPageForHash(window.location.hash));
   // PCSP-DOCUMENTS-MOUNT (2026-11-12): the upload card hands a finished
   // extraction to the review page through this selection; null shows the
   // review queue itself.
@@ -321,7 +369,11 @@ function WorkspaceApp() {
   const [messageFocus, setMessageFocus] = useState<string | null>(null);
   // PERSONAL-COMPLIANCE: deep-link into the Employee Hub's My Compliance
   // tab from the dashboards' personal compliance card/strip.
-  const [hubFocusTab, setHubFocusTab] = useState<string | null>(null);
+  // T171 tab leg: a reload or a link naming a hub tab (#/hub/payroll)
+  // opens on that tab; the hub writes its tab back into the address.
+  const [hubFocusTab, setHubFocusTab] = useState<string | null>(
+    () => parseRouteHash(window.location.hash)?.hubTab ?? null,
+  );
   // SETTINGS-DISCOVERY: a hub deep-link may also name a subview inside
   // the tab (the Binder Board's "templates" view, where the binder
   // template editor lives). Set only by the Settings discovery links,
@@ -358,6 +410,8 @@ function WorkspaceApp() {
   const [siteReturnPage, setSiteReturnPage] = useState<string | null>(null);
   // NAV-AUDIT: a chart/site address waiting for the workspace to load.
   const [pendingRoute, setPendingRoute] = useState<Route | null>(null);
+  // Admission upgrade: why an address did not open (never a silent redirect).
+  const [accessNotice, setAccessNotice] = useState<AccessNotice | null>(null);
   // Where a chart's Back button returns: the page (and site) it was opened from.
   const [chartReturn, setChartReturn] = useState<{ page: string; siteId: string | null } | null>(null);
   const [reportSitePreset, setReportSitePreset] = useState<string | null>(null);
@@ -431,8 +485,29 @@ function WorkspaceApp() {
   const [shellStart, setShellStart] = useState<{
     view: ShellView;
     sheet: boolean;
-  }>({ view: "home", sheet: false });
+  }>(() => ({
+    // T171 shell leg: a reload comes back to the shell screen it left
+    // (kept in the reloaded entry's history.state, see restoredShellView).
+    view: (restoredShellView(window.history.state) as ShellView | null) ?? "home",
+    sheet: false,
+  }));
+  // The restored screen is a one-time start: once the shell has rendered
+  // with it, later returns to the shell start from their own intent (the
+  // Home return, the bottom nav, the view switch) exactly as before.
+  const shellRestorePending = useRef(shellStart.view !== "home");
+  const shellRendered = mobileActive && !!session && !!workspace;
+  useEffect(() => {
+    if (!shellRendered || !shellRestorePending.current) return;
+    shellRestorePending.current = false;
+    setShellStart((current) => ({ ...current, view: "home" }));
+  }, [shellRendered]);
   const goShellDestination = (id: BottomNavId) => {
+    // The Dashboard tab opens the Dashboard page itself (PR #430) — it is
+    // a platform page, so the pill stays on the page layout.
+    if (id === "dashboard") {
+      navigate("Dashboard");
+      return;
+    }
     setShellStart({
       view:
         id === "tasks"
@@ -442,6 +517,7 @@ function WorkspaceApp() {
             : "home",
       sheet: id === "more",
     });
+    giveAddressToShell();
     if (viewMode === "desktop") pickViewMode("mobile");
     else setForceDesktop(false);
   };
@@ -570,19 +646,65 @@ function WorkspaceApp() {
   // A link that names a page, opened at phone width (on arrival or while
   // the shell is up), opens that page under the top bar's "Home" return
   // instead of stopping on the shell's home picker.
-  // A reload is not a link: the shell keeps the page's old address while
-  // it is up, so a reload there must come back to the shell.
-  const arrivalHash = useRef(
-    (performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined)
-      ?.type === "reload"
-      ? ""
-      : window.location.hash,
-  );
+  // T171: the shell keeps a desktop page's old address while it is up (the
+  // window went narrow over it), so a plain reload there comes back to the
+  // shell. A reload of a page OPENED OVER the shell (#/hub from a tile) is
+  // read as a link, so it comes back to that page. The tab remembers which
+  // case it is in (OPENED_OVER_SHELL_KEY, kept in step with returnToShell
+  // below). Read once on the first render, before any effect clears it.
+  const arrivalHash = useRef<string | null>(null);
+  if (arrivalHash.current === null) {
+    let openedOverShell = false;
+    try {
+      openedOverShell = window.sessionStorage.getItem(OPENED_OVER_SHELL_KEY) === "1";
+    } catch {
+      // Storage unavailable — a reload comes back to the shell.
+    }
+    arrivalHash.current = arrivalLinkHash(
+      window.location.hash,
+      (performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined)?.type,
+      openedOverShell,
+    );
+  }
+  // Cleared only when a page over the shell actually closes (true → false),
+  // never on mount: WorkspaceApp remounts when the session is restored
+  // (it is keyed on the user), and a mount-time clear would wipe the
+  // marker before the restored instance reads it.
+  const wasReturnToShell = useRef(returnToShell);
+  useEffect(() => {
+    const closed = wasReturnToShell.current && !returnToShell;
+    wasReturnToShell.current = returnToShell;
+    try {
+      if (returnToShell) window.sessionStorage.setItem(OPENED_OVER_SHELL_KEY, "1");
+      else if (closed) window.sessionStorage.removeItem(OPENED_OVER_SHELL_KEY);
+    } catch {
+      // Storage unavailable — reloads fall back to the shell.
+    }
+  }, [returnToShell]);
+  // An explicit return to the shell (the top bar's Home, the bottom nav)
+  // gives the address back to the shell: the shell stands in for the
+  // landing page (opensPageFromPhone keeps the landing page in the shell),
+  // so the address names what is on screen and a reload stays on the
+  // shell. This is deliberately NOT tied to the layout flipping to the
+  // shell: a desktop window that goes narrow for a moment (a resize, a
+  // rotated tablet, a full-page screenshot) must come back to the page
+  // and address it had, such as an open chart.
+  const giveAddressToShell = () => {
+    if (!session) return;
+    const landing = defaultLandingPage(session);
+    setPage(landing);
+    const shellHash = routeHash({ page: landing });
+    if (window.location.hash !== shellHash) {
+      window.history.replaceState(window.history.state, "", shellHash);
+    }
+  };
   useEffect(() => {
     if (!session) return;
-    const openFromPhone = (hash: string) => {
+    // true: the address opened a page over the shell; false: it stays in
+    // the shell; null: not at phone width.
+    const openFromPhone = (hash: string): boolean | null => {
       const phone = viewMode === "mobile" || (viewMode === "auto" && narrowViewport);
-      if (!phone) return;
+      if (!phone) return null;
       const route = parseRouteHash(hash);
       if (
         opensPageFromPhone({
@@ -592,13 +714,25 @@ function WorkspaceApp() {
         })
       ) {
         setForceDesktop(true);
+        return true;
       }
+      return false;
     };
     if (arrivalHash.current) {
-      openFromPhone(arrivalHash.current);
+      if (openFromPhone(arrivalHash.current) === false) {
+        // The arrival address stays in the shell, so no page is open over
+        // it; drop a marker left behind (e.g. by a sign-out).
+        try {
+          window.sessionStorage.removeItem(OPENED_OVER_SHELL_KEY);
+        } catch {
+          // Storage unavailable — nothing to clear.
+        }
+      }
       arrivalHash.current = "";
     }
-    const onHashChange = () => openFromPhone(window.location.hash);
+    const onHashChange = () => {
+      openFromPhone(window.location.hash);
+    };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, [session, viewMode, narrowViewport]);
@@ -633,6 +767,7 @@ function WorkspaceApp() {
       setChartSection(null);
       setDetailSiteId(null);
       setPage(route.page);
+      if (route.hubTab) setHubFocusTab(route.hubTab);
       // Old label bookmarks and notification paths settle on the page's slug.
       const canonical = routeHash(route);
       if (!route.anchor && window.location.hash !== canonical) {
@@ -656,9 +791,10 @@ function WorkspaceApp() {
     // Same scope as the lists: only people and sites this user can see.
     const visibleSites = sitesVisibleTo(session, workspace.sites, workspace.staff, workspace.assignmentSiteIds);
     if (pendingRoute.page === "Individual chart") {
-      const match = workspace.individuals.find(
-        (p) => p.id === pendingRoute.individualId && visibleSites.some((row) => row.name === p.site),
-      );
+      const match = individualsInScope(workspace.individuals, visibleSites, workspace.assignedIndividualIds)
+        .find((p) => p.id === pendingRoute.individualId) ??
+        // T456: an archived (discharged) chart the viewer may read.
+        workspace.dischargedIndividuals?.find((p) => p.id === pendingRoute.individualId);
       if (match && pageVisible(session, "Individual chart")) {
         setPerson(match.name);
         setChartSection(pendingRoute.anchor ?? null);
@@ -666,6 +802,7 @@ function WorkspaceApp() {
         setPage("Individual chart");
       } else {
         const fallback = pageVisible(session, "Individuals") ? "Individuals" : defaultLandingPage(session);
+        setAccessNotice(chartAccessNotice(session.roleKey, fallback, pageVisible(session, "Individual chart")));
         setPage(fallback);
         window.history.replaceState(null, "", routeHash({ page: fallback }));
       }
@@ -677,6 +814,7 @@ function WorkspaceApp() {
       setDetailSiteId(siteMatch.id);
       setPage("Site detail");
     } else {
+      setAccessNotice(siteAccessNotice(session.roleKey, "Sites & programs"));
       setPage("Sites & programs");
       window.history.replaceState(null, "", routeHash({ page: "Sites & programs" }));
     }
@@ -725,8 +863,6 @@ function WorkspaceApp() {
   if (kioskToken !== null) {
     return <KioskClockPage token={kioskToken} />;
   }
-  const consentToken = /^#\/consent-sign\/([0-9a-f]{64})$/.exec(kioskHash)?.[1];
-  if (consentToken) return <PublicConsentSigning token={consentToken} />;
   if (loading) {
     if (loadStalled) {
       return (
@@ -810,10 +946,16 @@ function WorkspaceApp() {
         }
       : consentRegisterState.kind === "excluded"
         ? { kind: "excluded" }
-        : { kind: "unknown" };
-  const individuals = workspace.individuals.filter((person) =>
-    sites.some((row) => row.name === person.site),
-  );
+        : {
+            kind: "unknown",
+            reason: consentRegisterState.kind === "error" ? "error" : "loading",
+          };
+  // T179: Individuals in scope are the PLACEMENTS at the visible sites
+  // (siteId first, name only for rows without one) — the same rule every
+  // site count reads, so a site card and the People list cannot disagree.
+  // D68 retest: plus anyone a person-level assignment opens — their house
+  // is deliberately not a visible site, so placement alone would drop them.
+  const individuals = individualsInScope(workspace.individuals, sites, workspace.assignedIndividualIds);
   // Wave 6 item 4: the Staff directory follows the same site scoping as
   // every other staff list (staffVisibleTo) — a house manager sees the
   // staff of her homes, not the whole agency.
@@ -850,29 +992,43 @@ function WorkspaceApp() {
   const canManage = can(session, "requirements.approve");
   const canUpload = can(session, "documents.upload");
   const canAddSite = can(session, "sites.create");
-  const canAddPerson = canCreateIndividual(session.roleKey);
+  // D62: Add an individual opens Intake — saving a draft or activating,
+  // each its own grantable capability.
+  const canAddPerson = can(session, "intake.activate") || can(session, "intake.save_draft");
   const canInvite = can(session, "members.invite");
   // LIFEPATH-P4 (certificates): who may open the staff certificates section.
   const canViewCerts =
     can(session, "hr.view_staff") || can(session, "certificates.manage");
   const canAssign = can(session, "members.assign_roles");
+  // ISP workflow P1: per-person grants of the PCSP pipeline permissions.
+  const canManagePipelineGrants = can(session, "roles.manage");
+  // T454: the additive house / person assignment list (role default or a
+  // per-person grant; the RPCs re-check).
+  const canManageAssignments = can(session, "members.manage_assignments");
   // HR-ROLES (2026-09-13): the Roles & access page edits role templates —
   // HR can assign roles to people but cannot redefine the roles themselves.
   const canManageRoles = can(session, "roles.manage");
   const canCompleteWork = can(session, "requirements.complete");
   const canExportAudit = can(session, "audit.export");
   const canResetPassword = canResetStaffPassword(session.roleKey);
+  // T495: clear a staff member's sign-in lockout (members.unlock_sign_in).
+  const canUnlockSignInHere = canUnlockSignIn(session.permissions);
   // Wave 7N (batches 76/78): the sample-workspace reset is destructive
   // and workspace-level — administrator + local/demo mode only; hosted
   // mode and every other role do not render it (or its Settings section).
   const canResetWorkspace = canResetSampleWorkspace(session, usingHostedBackend);
   const visibleSiteNames = new Set(sites.map((row) => row.name));
+  // D68 retest: an assigned person's own requirements show without their house.
+  const assignedIndividualIds = new Set(workspace.assignedIndividualIds ?? []);
   // DSP-ASSIGNED-SCOPE: a DSP's Requirements surface (list, category
   // pages, search, counts) holds only requirements they own — see
   // requirementsVisibleTo. Other roles keep the site-scoped list.
+  // D68 retest: an Individual's requirement follows the Individual even
+  // when their house is not in visibleSiteNames (person-only assignment).
   const visibleRequirements = requirementsVisibleTo(
     session,
-    data.requirements.filter((r) => visibleSiteNames.has(r.site)),
+    data.requirements.filter((r) =>
+      visibleSiteNames.has(r.site) || (r.individualId != null && assignedIndividualIds.has(r.individualId))),
   );
   // DSP-ASSIGNED-SCOPE: the Acknowledgments page and its nav badge
   // show a DSP only sheets carrying their own signature row.
@@ -969,6 +1125,15 @@ function WorkspaceApp() {
   // and Forward buttons move between pages instead of leaving the app.
   function pushRoute(hash: string) {
     if (window.location.hash === hash) return;
+    // T171 tab leg: the hub keeps its tab in the address (#/hub/payroll).
+    // Opening the hub while it is open is not a new page; its tab (and a
+    // focus intent beside this call) settle the address in place.
+    if (
+      parseRouteHash(hash)?.page === "Employee Hub" &&
+      parseRouteHash(window.location.hash)?.page === "Employee Hub"
+    ) {
+      return;
+    }
     window.history.pushState(null, "", hash);
   }
   // PCSP-DOCUMENTS-MOUNT (2026-11-12): upload completion hands off to the
@@ -1032,7 +1197,8 @@ function WorkspaceApp() {
     setPage("Individual chart");
     setQuery("");
     setMobileOpen(false);
-    const id = individuals.find((p) => p.name === name)?.id;
+    const id = individuals.find((p) => p.name === name)?.id ??
+      workspace?.dischargedIndividuals?.find((p) => p.name === name)?.id;
     if (id) pushRoute(routeHash({ page: "Individual chart", individualId: id }));
     if (!sectionId) window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -1385,7 +1551,9 @@ function WorkspaceApp() {
           onClick={() => navigate(session.platformAdmin ? "Platform" : "Overview")}
           aria-label="Complyrer home"
         >
-          <ComplyRerWordmark size={33} />
+          {/* At the scale of the 48px nav rows below it (chrome rollout,
+              2026-12-09) — chrome.css section 9. */}
+          <ComplyRerWordmark size={28} />
         </button>
         <button className="agency-picker" onClick={() => setModal("agency")}>
           <AgencyMark name={session.agencyName} logoUrl={workspace.branding.logoUrl} />
@@ -1516,6 +1684,7 @@ function WorkspaceApp() {
                 aria-label="Back to mobile home"
                 onClick={() => {
                   setShellStart({ view: "home", sheet: false });
+                  giveAddressToShell();
                   setForceDesktop(false);
                 }}
               >
@@ -1607,6 +1776,19 @@ function WorkspaceApp() {
           </div>
         </header>
         <main>
+          {accessNotice && accessNotice.page === page && (
+            <section className="access-notice" role="alert" aria-labelledby="access-notice-title">
+              <div>
+                <h2 id="access-notice-title">
+                  <ShieldAlert size={18} aria-hidden="true" /> {accessNotice.title}
+                </h2>
+                <p>{accessNotice.message}</p>
+              </div>
+              <button type="button" className="button" onClick={() => setAccessNotice(null)}>
+                Got it
+              </button>
+            </section>
+          )}
           <Suspense fallback={<BrandLoader variant="compact" status="Loading workspace page…" />}>
           {page === "Overview" ? (
             <Dashboard
@@ -1657,6 +1839,24 @@ function WorkspaceApp() {
                       </button>
                     )}
                   </PageHeading>
+                  {page === "Requirements" && (
+                    // T172: this register is requirements on Individuals'
+                    // records and sites — not the viewer's own readiness.
+                    // Say which population it holds and where the other
+                    // lives, so "All requirements 0" never reads as a
+                    // verdict on the viewer's own (assigned) requirements.
+                    <p className="stack-help requirements-scope-note">
+                      {session.roleKey === "dsp"
+                        ? "Requirements on Individuals' records that are assigned to you."
+                        : "Requirements on Individuals' records and program sites in your scope."}{" "}
+                      Your own readiness requirements (certifications, trainings,
+                      New Hire Binder) are counted in{" "}
+                      <button type="button" className="text-button" onClick={openMyCompliance}>
+                        My Compliance
+                      </button>
+                      .
+                    </p>
+                  )}
                   {/* One status control: the tabs. They cover every status
                       (Overdue includes Expired) and show their counts, so the
                       separate status dropdown is gone. The Review queue holds
@@ -1776,26 +1976,16 @@ function WorkspaceApp() {
                   <div className="people-grid">
                     {visibleIndividuals
                       .map((p) => {
-                        // Consent currency counts toward this person's
-                        // readiness (founder decision, 2026-11-02): the
-                        // scored consent items join the person's pool.
-                        // While the register is unknown the card withholds
-                        // its verdict rather than present a partial one.
-                        const personConsentItems =
-                          consentScore.kind === "ready"
-                            ? consentScore.items.filter(
-                                (r) => r.person === p.name,
-                              )
-                            : [];
-                        const consentUnknown = consentScore.kind === "unknown";
-                        const personConsent =
-                          consentTalliesFromItems(personConsentItems);
-                        const pm = metrics([
-                          ...data.requirements.filter(
-                            (r) => r.person === p.name,
-                          ),
-                          ...personConsentItems,
-                        ]);
+                        // D63 (founder decision 2026-12-17, closes T18):
+                        // ONE readiness score per Individual — the fixed
+                        // required set, "x of y" with the missing items
+                        // named. Same computation as the chart and the
+                        // dashboard (useIndividualReadiness). The register
+                        // tasks below are counted, never a second percent.
+                        const readiness = readinessOf(p.id);
+                        const registerOverdue = metrics(
+                          data.requirements.filter((r) => r.person === p.name),
+                        ).overdue;
                         const renewals =
                           session && canSeeRenewals(session.roleKey)
                             ? (
@@ -1838,77 +2028,40 @@ function WorkspaceApp() {
                                 )}
                               </ul>
                             )}
-                            {p.onboardingReadiness !== undefined && (
-                              <div className="person-card-progress">
-                                <span>Onboarding readiness</span>
-                                <strong>{p.onboardingReadiness}%</strong>
-                              </div>
+                            {session && canViewIndividualReadiness(session.roleKey) && (
+                              <IndividualReadinessCompact readiness={readiness} />
                             )}
-                            <div className="person-card-progress">
-                              <span>{consentScore.kind === "excluded" ? "Requirement compliance" : "Requirements and consents"}</span>
-                              <strong>
-                                {consentUnknown ? "—" : `${pm.score}%`}
-                              </strong>
-                            </div>
-                            <div className="progress-track">
-                              <span
-                                style={{
-                                  width: `${consentUnknown ? 0 : pm.score}%`,
-                                }}
-                              />
-                            </div>
-                            {personConsent.total > 0 && (
-                              <p className="stack-help">
-                                Consents: {personConsent.current} of{" "}
-                                {personConsent.total} current
-                                {personConsent.notCurrent > 0
-                                  ? ` · ${personConsent.notCurrent} not current`
-                                  : ""}
+                            {registerOverdue > 0 && (
+                              <p className="stack-help overdue-text">
+                                {registerOverdue} register task{registerOverdue === 1 ? "" : "s"} overdue
                               </p>
                             )}
-                            <div className="person-card-bottom">
-                              <span>
-                                {pm.total}{" "}
-                                {personConsent.total > 0
-                                  ? "tracked items"
-                                  : "requirements"}
-                              </span>
-                              {consentUnknown ? (
-                                <span>
-                                  Consent records still loading — readiness
-                                  is not final.
-                                </span>
-                              ) : pm.overdue ? (
-                                <span className="overdue-text">
-                                  {pm.overdue} need attention
-                                </span>
-                              ) : (
-                                <span className="positive">
-                                  <Check size={13} /> On track
-                                </span>
-                              )}
-                            </div>
                           </button>
                         );
                       })}
                   </div>
                   )}
+                  {/* T456: discharged people, read-only charts. */}
+                  <DischargedList
+                    people={workspace.dischargedIndividuals ?? []}
+                    query={query}
+                    onOpen={(name) => openPersonChart(name)}
+                  />
                 </>
               )}
               {page === "Intake" && (
                 <>
                   <PageHeading
                     title="Intake"
-                    description="Intake creates an Individual and places them on a program site."
+                    description="Intake creates an Individual and places them on a program site. Save a draft when details are still missing."
                   />
-                  <section className="panel intake-panel">
-                    <AddIndividualForm
-                      onCreated={(name, _uploaded, siteName, followUp) => {
-                        revealCreatedSite(siteName);
-                        finishIntake(name, siteName, followUp);
-                      }}
-                    />
-                  </section>
+                  {/* D62: Intake drafts list + the intake form. */}
+                  <IntakeWorkspace
+                    onCreated={(name, _uploaded, siteName, followUp) => {
+                      revealCreatedSite(siteName);
+                      finishIntake(name, siteName, followUp);
+                    }}
+                  />
                 </>
               )}
               {page === "Consents" && <ConsentsWorkspace />}
@@ -1918,7 +2071,9 @@ function WorkspaceApp() {
               {page === "Individual chart" && person && (
                 <IndividualChart
                   individualId={
-                    individuals.find((p) => p.name === person)?.id ?? ""
+                    individuals.find((p) => p.name === person)?.id ??
+                    workspace.dischargedIndividuals?.find((p) => p.name === person)?.id ??
+                    ""
                   }
                   initialSection={chartSection}
                   onBack={closePersonChart}
@@ -1977,6 +2132,7 @@ function WorkspaceApp() {
                     sites={sites}
                     individuals={individuals}
                     requirements={data.requirements}
+                    consentScore={consentScore}
                     siteReviews={workspace.siteReviews}
                     siteFilter={site}
                     onSiteFilter={setSite}
@@ -2044,7 +2200,7 @@ function WorkspaceApp() {
                             <th>Open requirements</th>
                             {/* LIFEPATH-P4 (certificates) */}
                             {canViewCerts && <th>Certificates</th>}
-                            {(canAssign || canResetPassword) && <th>Access</th>}
+                            {(canAssign || canResetPassword || canUnlockSignInHere || canManagePipelineGrants || canManageAssignments) && <th>Access</th>}
                             <th />
                           </tr>
                         </thead>
@@ -2113,7 +2269,7 @@ function WorkspaceApp() {
                                     )}
                                   </td>
                                 )}
-                                {(canAssign || canResetPassword) && (
+                                {(canAssign || canResetPassword || canUnlockSignInHere || canManagePipelineGrants || canManageAssignments) && (
                                   <td>
                                     <button
                                       type="button"
@@ -2172,6 +2328,209 @@ function WorkspaceApp() {
                                 siteId={member.siteId}
                                 expiresOn={member.expiresOn}
                                 onAssigned={notify}
+                              />
+                            </section>
+                          )}
+                          {canManageAssignments && (
+                            <section>
+                              <h3>Extra houses and people</h3>
+                              <p className="cell-sub">
+                                Give {member.name} more houses or people to work with, alongside their home house.
+                                Every change is logged.
+                              </p>
+                              <StaffAssignmentsControl
+                                key={`${member.id}-assignments`}
+                                userId={member.id}
+                                name={member.name}
+                                homeSiteName={member.siteId ? member.site : ""}
+                                onChanged={notify}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>PCSP pipeline permissions</h3>
+                              <p className="cell-sub">
+                                Grant these to anyone, whatever their role. Every change is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={member.id}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Protected cover sheet values</h3>
+                              <p className="cell-sub">
+                                Full SSN, date of birth and driver’s license number. HR holds this by default; grant it to
+                                anyone else here. Every grant, revoke and reveal is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-protected`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={PROTECTED_VALUE_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Who can manage houses and people</h3>
+                              <p className="cell-sub">
+                                Administrators hold this by default; grant it to anyone else here. Every grant and
+                                revoke is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-assignment-grant`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={STAFF_ASSIGNMENT_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Payroll</h3>
+                              <p className="cell-sub">
+                                HR and administrators hold these by default. Grant any of them to anyone else here.
+                                Every grant and revoke is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-payroll`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={PAYROLL_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Time clock</h3>
+                              <p className="cell-sub">
+                                HR and administrators hold these by default. Grant either of them to anyone else
+                                here. Every grant and revoke is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-timeclock`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={TIMECLOCK_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Intake</h3>
+                              <p className="cell-sub">
+                                Saving intake drafts and activating Individuals. Administrators, program managers,
+                                house managers and nurses hold these by default; grant them to anyone else here.
+                                Every grant and revoke is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-intake-grant`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={INTAKE_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Time exceptions</h3>
+                              <p className="cell-sub">
+                                The exception queue for missed punches and other time problems. Administrators, HR,
+                                program managers and house managers hold it by default; grant it to anyone else here.
+                                They see only the houses they already work in. Every grant and revoke is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-time-exceptions`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={TIME_EXCEPTION_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {/* T528 / T534: the move and discharge keys are
+                              grantable per person (set_pipeline_permission_grant
+                              carries both); without these sections they could
+                              only be switched for a whole role. */}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Moving people between houses</h3>
+                              <p className="cell-sub">
+                                Administrators and program managers hold this by default; grant it to anyone else
+                                here. Every grant, revoke and move is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-transfer-grant`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={TRANSFER_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Discharging people</h3>
+                              <p className="cell-sub">
+                                Administrators and program managers hold this by default; grant it to anyone else
+                                here. Holders can also read discharged people’s charts. Every grant, revoke and
+                                discharge is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-discharge-grant`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={DISCHARGE_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {canManageQaAuditorGrants(session) && (
+                            <section>
+                              <h3>QA auditor</h3>
+                              <QaAuditorGrantControl
+                                userId={member.id}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                              />
+                            </section>
+                          )}
+                          {canUnlockSignInHere && (
+                            <section>
+                              <h3>Sign-in</h3>
+                              <SignInLockControl
+                                key={`${member.id}-sign-in`}
+                                userId={member.id}
+                                name={member.name}
+                                onUnlocked={notify}
                               />
                             </section>
                           )}
@@ -2553,38 +2912,11 @@ function WorkspaceApp() {
               {page === "Activity log" && (
                 <>
                   <PageHeading title="Activity" />
-                  <section className="panel timeline-panel">
-                    {data.activity.length === 0 && (
-                      <Empty title="No activity yet" text="Completed work, documents and alerts appear here." mark="quiet" />
-                    )}
-                    {data.activity.map((a) => (
-                      <div className="timeline-row" key={a.id}>
-                        <span
-                          className={`activity-icon ${a.kind === "complete" ? "green" : a.kind === "alert" ? "red" : "purple"}`}
-                        >
-                          {a.kind === "complete" ? (
-                            <Check size={17} />
-                          ) : a.kind === "alert" ? (
-                            <CircleAlert size={17} />
-                          ) : (
-                            <FileText size={17} />
-                          )}
-                        </span>
-                        <div>
-                          <h3>{a.text}</h3>
-                          <p>{a.detail}</p>
-                        </div>
-                        <time>
-                          {new Date(a.time).toLocaleString("en-US", {
-                            month: "short",
-                            day: "numeric",
-                            hour: "numeric",
-                            minute: "2-digit",
-                          })}
-                        </time>
-                      </div>
-                    ))}
-                  </section>
+                  <ActivityLog
+                    activity={data.activity}
+                    search={activitySearch}
+                    load={activityLoad}
+                  />
                   <p className="quiet-note">
                     Every entry here is written to your agency&apos;s server
                     audit trail the moment the work happens — who did it, what
@@ -2646,6 +2978,17 @@ function WorkspaceApp() {
                   onFocusHandled={() => {
                     setHubFocusTab(null);
                     setHubFocusSubview(null);
+                  }}
+                  onTabChange={(tab) => {
+                    // T171 tab leg: the address names the open tab, so a
+                    // reload (desktop or over the phone shell) comes back
+                    // to it. Replaced, not pushed: switching tabs is not a
+                    // page change, so Back still leaves the hub as before.
+                    if (parseRouteHash(window.location.hash)?.page !== "Employee Hub") return;
+                    const next = routeHash({ page: "Employee Hub", hubTab: tab ?? undefined });
+                    if (window.location.hash !== next) {
+                      window.history.replaceState(window.history.state, "", next);
+                    }
                   }}
                 />
               )}
@@ -2761,17 +3104,20 @@ function WorkspaceApp() {
                     signatures: <SignatureSettingsSection onSaved={notify} />,
                     homes: (
                       <>
-                        <div className="settings-row">
-                          <span>
-                            <strong>Shift times and home facts</strong>
-                            <small>{programSiteCountLabel(sites.length)}</small>
-                            <small>Set on each home’s own page. Agency rules apply to every home.</small>
-                          </span>
-                          <button className="button" onClick={() => navigate("Sites & programs")}>
-                            Open homes
-                          </button>
-                        </div>
-                        <HousePhoneClockSettings onSaved={notify} />
+                        {["administrator", "program_manager", "house_manager"].includes(session.roleKey) && (
+                          <div className="settings-row">
+                            <span>
+                              <strong>Shift times and home facts</strong>
+                              <small>{programSiteCountLabel(sites.length)}</small>
+                              <small>Set on each home’s own page. Agency rules apply to every home.</small>
+                            </span>
+                            <button className="button" onClick={() => navigate("Sites & programs")}>
+                              Open homes
+                            </button>
+                          </div>
+                        )}
+                        {/* D64 ripple: offered only to holders of timeclock.manage_remote_punch. */}
+                        {seesHousePhoneClock(session) && <HousePhoneClockSettings onSaved={notify} />}
                       </>
                     ),
                     personal: (
@@ -2837,6 +3183,9 @@ function WorkspaceApp() {
                   demoMode={demoMode}
                   onRestartTour={() => setTourOpen(true)}
                 />
+              )}
+              {page === "Scores guide" && session && (
+                <ScoresGuidePage onBack={() => navigate("Employee Hub")} />
               )}
             </>
           )}
@@ -3389,7 +3738,7 @@ function WorkspaceApp() {
                 return;
               }
               if (target.page === "Employee Hub") {
-                const hubSection = /^\/hub\/(candidates|binder|documents)$/.exec(link)?.[1];
+                const hubSection = /^\/hub\/(candidates|binder|documents|cover-sheets)$/.exec(link)?.[1];
                 if (hubSection) setHubFocusTab(hubSection);
               }
               navigate(target.page);
@@ -3577,7 +3926,9 @@ function WorkspaceApp() {
                 ? "people"
                 : page === "Overview"
                   ? "home"
-                  : null
+                  : page === "Dashboard"
+                    ? "dashboard"
+                    : null
             }
             onDestination={goShellDestination}
           />

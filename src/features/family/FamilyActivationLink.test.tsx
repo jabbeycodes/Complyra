@@ -11,7 +11,7 @@
  *   • a used / expired link dead-ends when it is OPENED (F8-3).
  * Test people are generic.
  */
-import { after, before, describe, it } from "node:test";
+import { after, afterEach, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import type { ReactNode } from "react";
@@ -76,7 +76,18 @@ describe("family activation link (QA run 2 regression)", () => {
     activation = await import("./PublicFamilyActivation");
     PublicFamilyActivation = activation.default;
     familyAccess = await import("../../data/familyAccess");
+    // The waits below poll the real condition (findBy*); RTL's default
+    // 1 s ceiling is what failed under the full parallel suite — the
+    // Copy link test took 1.4 s to see "Copied" on a CPU-starved runner.
+    // Node runs each test file in its own process, so this stays local.
+    rtl.configure({ asyncUtilTimeout: 5000 });
   });
+
+  // Each test also unmounts as its last line, but a failed assertion
+  // skipped that and left its card mounted: the next test then clicked
+  // the leftover card's "New link" (wired to the previous fake API) and
+  // found two "New link" buttons — one timing miss became three failures.
+  afterEach(() => rtl.cleanup());
 
   after(() => {
     rtl.cleanup();

@@ -1,0 +1,84 @@
+/**
+ * ISP workflow P1 — the HM readiness view for one published ISP data
+ * configuration: who has acknowledged the plan and tasks, who has not, and
+ * what still blocks their data entry. Status is always icon + text.
+ * Delegation / training blockers join this list in ISP phase 3.
+ */
+import { useEffect, useState } from "react";
+import { AlertTriangle, CheckCircle2, Clock3 } from "lucide-react";
+import { formatDate } from "../../components";
+import type { IspReadiness } from "../../data/ispConfiguration";
+import type { ComplyraApi } from "../../data/localApi";
+
+export default function IspReadinessPanel({
+  api,
+  programId,
+  version = 0,
+}: {
+  api: Pick<ComplyraApi, "getIspReadiness">;
+  programId: string;
+  version?: number;
+}) {
+  const [readiness, setReadiness] = useState<IspReadiness | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    setError("");
+    api
+      .getIspReadiness(programId)
+      .then((next) => {
+        if (!cancelled) setReadiness(next);
+      })
+      .catch((err: Error) => {
+        if (!cancelled) setError(err.message ?? "Could not load readiness.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, programId, version]);
+
+  return (
+    <div className="isp-readiness" role="region" aria-labelledby={`isp-readiness-${programId}`}>
+      <h3 id={`isp-readiness-${programId}`}>Staff readiness</h3>
+      {error && (
+        <p className="doc-error" role="alert">
+          <AlertTriangle size={16} aria-hidden /> {error}
+        </p>
+      )}
+      {readiness && (
+        <>
+          <p className="isp-readiness-summary">
+            {readiness.acknowledgedCount} acknowledged · {readiness.pendingCount} still pending
+          </p>
+          {readiness.blocking.map((reason) => (
+            <p key={reason} className="doc-hint">
+              <AlertTriangle size={14} aria-hidden /> {reason}
+            </p>
+          ))}
+          {readiness.rows.length === 0 ? (
+            <p className="doc-hint">No staff are assigned to this Individual&apos;s house yet.</p>
+          ) : (
+            <ul className="isp-readiness-list">
+              {readiness.rows.map((row) => (
+                <li key={row.userId} data-state={row.state}>
+                  {row.state === "acknowledged" ? (
+                    <CheckCircle2 size={16} aria-hidden />
+                  ) : (
+                    <Clock3 size={16} aria-hidden />
+                  )}
+                  <span className="isp-readiness-name">{row.name}</span>
+                  <span className="isp-readiness-state">
+                    {row.state === "acknowledged"
+                      ? `Acknowledged ${row.acknowledgedAt ? formatDate(row.acknowledgedAt.slice(0, 10)) : ""} — data entry open`
+                      : `Pending — ${row.blocking.join(" ")}`}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

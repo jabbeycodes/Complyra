@@ -26,7 +26,11 @@ export function settingsSections(session: SessionUser): SettingsSection[] {
     [settingsDiscoveryLinks(session).some((l) => l.area === "hr"),
       section("hr", "HR, scheduling and pay", "Overtime pay, time off and the clock", "Whole agency")],
     [true, section("signatures", "Signatures", "How staff may sign", "Whole agency")],
-    [["administrator", "program_manager", "house_manager"].includes(session.roleKey),
+    // D64 ripple: the phone clock-in switches live here, so a holder of
+    // timeclock.manage_remote_punch (HR by default, or anyone granted it)
+    // sees Homes too.
+    [["administrator", "program_manager", "house_manager"].includes(session.roleKey)
+      || hasPermission(session, "timeclock.manage_remote_punch"),
       section("homes", "Homes", "Shift times and home facts", "Per site")],
     [true, section("personal", "Your account", "Your signature and profile", "Only you")],
   ];

@@ -143,5 +143,6 @@ export function houseSliceTotal(slices: HouseSlice[]): number {
  * ring that would claim a score out of nothing.
  */
 export function houseHasDonut(row: HouseComplianceRow): boolean {
-  return row.total + row.review > 0;
+  // `total` already counts pending-review items (one pool, Phase 7).
+  return row.total > 0;
 }

@@ -30,6 +30,21 @@ export interface DataContextValue {
 /** Exported so component tests can stub the data layer (jsdom harnesses). */
 export const DataContext = createContext<DataContextValue | null>(null);
 
+/**
+ * T527: a reload that returns the same signed-in session keeps the SAME
+ * object. Dozens of hooks re-read (and show "loading") when the session
+ * object changes; a fresh-but-identical copy on every refresh made each
+ * reload blank the consent register, readiness and other sections, which
+ * collapsed the page and threw the reader back to the top of the chart.
+ */
+export function stableSession(
+  previous: SessionUser | null,
+  next: SessionUser | null,
+): SessionUser | null {
+  if (!previous || !next) return next;
+  return JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
+}
+
 function asErrorMessage(err: unknown, fallback: string) {
   return err instanceof Error && err.message ? err.message : fallback;
 }
@@ -44,6 +59,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [loadStalled, setLoadStalled] = useState(false);
   const [error, setError] = useState("");
   const requestId = useRef(0);
+  // T525: the workspace currently on screen, so a failed reload after a save
+  // keeps it instead of blanking the app (the caller shows the error).
+  const workspaceRef = useRef<WorkspaceView | null>(null);
+  workspaceRef.current = workspace;
   const watchdog = useRef<LoadStallWatchdog | null>(null);
   if (!watchdog.current) {
     watchdog.current = new LoadStallWatchdog(setLoadStalled);
@@ -74,7 +93,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     try {
       const active = nextSession === undefined ? await api.getSession() : nextSession;
       if (request !== requestId.current) return;
-      setSession(active);
+      setSession((previous) => stableSession(previous, active));
       if (!active || active.mustChangePassword || (!active.platformAdmin && active.agencyStatus !== "active")) {
         setWorkspace(null);
         return;
@@ -85,8 +104,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setError("");
     } catch (err) {
       if (request !== requestId.current) return;
-      setWorkspace(null);
-      setError(asErrorMessage(err, "Could not load the workspace."));
+      // A reload that fails (a dropped connection while re-checking the
+      // session, a slow query) never ends the session or hides the loaded
+      // workspace: the caller reports it and the next reload retries.
+      if (!workspaceRef.current) {
+        setWorkspace(null);
+        setError(asErrorMessage(err, "Could not load the workspace."));
+      }
       throw err;
     }
   }

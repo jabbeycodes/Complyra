@@ -365,19 +365,22 @@ test("mobile ISP data: the entries list is the shift-notes record", async ({
     localStorage.setItem("complyra-v2-meta", JSON.stringify(meta));
   });
   await page.reload();
+  // T171 shell leg: a reload comes back to the shell screen it left (ISP
+  // Data), unless the home picker has to ask for a home first.
   const picker = page.getByText("Select your home");
   try {
     await picker.waitFor({ timeout: 15_000 });
     await pickCedarHouse(page);
+    await page.getByRole("button", { name: /ISP Data/ }).first().click();
   } catch {
-    await expect(
-      page.getByRole("heading", { name: "Today at Cedar House" }),
-    ).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator(".msh-subheader strong")).toHaveText(
+      "ISP Data",
+      { timeout: 30_000 },
+    );
   }
 
   // The per-person entries list is capped: 4 seeded + 31 backlog = 35
   // records, exactly 30 rows shown.
-  await page.getByRole("button", { name: /ISP Data/ }).first().click();
   await page.getByRole("button", { name: /Ellis Hart/ }).click();
   await page
     .getByRole("button", { name: /2026 ISP — Daily living supports/ })

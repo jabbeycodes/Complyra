@@ -10,6 +10,7 @@ import {
   DEMO_NURSE_USERNAME,
 } from "./seed";
 import { DEMO_PASSWORD, LOGIN_FAILED_MESSAGE, LOGIN_NO_MEMBERSHIP_MESSAGE } from "./types";
+import { SIGN_IN_LOCKED_MESSAGE } from "./signInLockout";
 import { defaultPermissions } from "./permissions";
 import { buildAcknowledgmentPdf } from "../pdf/acknowledgmentPdf";
 import { todayIso } from "./chart";
@@ -409,6 +410,103 @@ test("staff password reset requires Admin or HR, confirmation and a reason", asy
   assert.equal(staff.mustChangePassword, false);
 });
 
+test("T495: reset links are checked on open without being used up; exact token completes signed out", async () => {
+  const api = new LocalApi(store());
+  const admin = await api.signIn(adminLogin());
+  const dsp = (await api.loadWorkspace(admin)).staff.find((row) => row.username === DEMO_DSP_USERNAME)!;
+  const { link } = await api.resetMemberPassword(dsp.id, "Forgot password", true);
+  const token = link.split("/").at(-1)!;
+  assert.equal(token.length, 64, "machine-exact token");
+  await api.signOut();
+  assert.equal(await api.checkPasswordRecovery(token), "ready");
+  assert.equal(await api.checkPasswordRecovery(token), "ready", "checking does not use the link up");
+  assert.equal(await api.checkPasswordRecovery(token.slice(0, 56)), "unavailable");
+  assert.equal(await api.checkPasswordRecovery("0".repeat(64)), "unavailable");
+  assert.equal(await api.redeemPasswordRecovery(token, "FreshChoice!8"), admin.fullName);
+  assert.equal(await api.checkPasswordRecovery(token), "unavailable", "a used link is dead");
+  const dspLogin = { agencyCode: DEMO_AGENCY_CODE, username: DEMO_DSP_USERNAME, password: DEMO_PASSWORD };
+  await assert.rejects(() => api.signIn(dspLogin), /not recognized/, "the old password stays invalid");
+  assert.equal((await api.signIn({ ...dspLogin, password: "FreshChoice!8" })).userId, dsp.id);
+});
+
+test("T495: an expired reset link is refused on open and on submit", async () => {
+  const api = new LocalApi(store());
+  const admin = await api.signIn(adminLogin());
+  const dsp = (await api.loadWorkspace(admin)).staff.find((row) => row.username === DEMO_DSP_USERNAME)!;
+  const { link } = await api.resetMemberPassword(dsp.id, "Forgot password", true);
+  const token = link.split("/").at(-1)!;
+  await api.signOut();
+  const realNow = Date.now;
+  try {
+    Date.now = () => realNow() + 61 * 60_000;
+    assert.equal(await api.checkPasswordRecovery(token), "unavailable");
+    await assert.rejects(() => api.redeemPasswordRecovery(token, "TooLate!9"), /expired/);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("T495: 5 failed sign-ins lock the account (kiosk standard); an administrator's unlock restores it, logged", async () => {
+  const api = new LocalApi(store());
+  const dspLogin = { agencyCode: DEMO_AGENCY_CODE, username: DEMO_DSP_USERNAME, password: DEMO_PASSWORD };
+  const messages: string[] = [];
+  for (let n = 1; n <= 5; n += 1) {
+    await api.signIn({ ...dspLogin, password: `wrong-${n}` }).catch((err: Error) => messages.push(err.message));
+  }
+  assert.equal(messages.length, 5);
+  assert.equal(messages[0], LOGIN_FAILED_MESSAGE);
+  assert.equal(messages[1], LOGIN_FAILED_MESSAGE);
+  assert.match(messages[2], /2 more tries before sign-in is paused for 15 minutes/);
+  assert.match(messages[3], /1 more try before sign-in is paused/);
+  assert.equal(messages[4], SIGN_IN_LOCKED_MESSAGE);
+  await assert.rejects(() => api.signIn(dspLogin), (err: Error) => err.message === SIGN_IN_LOCKED_MESSAGE,
+    "even the right password is refused while locked");
+
+  // A Program Manager does not hold members.unlock_sign_in by default.
+  const admin = await api.signIn(adminLogin());
+  const dsp = (await api.loadWorkspace(admin)).staff.find((row) => row.username === DEMO_DSP_USERNAME)!;
+  const locked = await api.getStaffSignInLock(dsp.id);
+  assert.equal(locked.locked, true);
+  assert.equal(locked.recentFailures, 5);
+  assert.ok(locked.lockedUntil && Date.parse(locked.lockedUntil) > Date.now() + 14 * 60_000);
+  await api.inviteMember({ fullName: "PM user", username: "programmanager", tempPassword: "TempPass!1", roleKey: "program_manager" });
+  await api.signOut();
+  await api.signIn({ ...dspLogin, username: "programmanager", password: "TempPass!1" });
+  await api.changePassword("TempPass!1", "ProgramOwn!2");
+  await assert.rejects(() => api.unlockStaffSignIn(dsp.id), /permission/);
+  await assert.rejects(() => api.getStaffSignInLock(dsp.id), /permission/);
+  await api.signOut();
+
+  await api.signIn(adminLogin());
+  await api.unlockStaffSignIn(dsp.id);
+  assert.deepEqual(await api.getStaffSignInLock(dsp.id), { locked: false, lockedUntil: null, recentFailures: 0 });
+  const entry = (await api.listActivity!(admin)).find((row) => row.text === "member sign_in_unlocked");
+  assert.ok(entry, "the unlock is in the Activity log");
+  assert.equal(entry.detail, `${admin.fullName} unlocked sign-in for ${dsp.name}.`, "names the actor and the person");
+  await api.signOut();
+  assert.equal((await api.signIn(dspLogin)).userId, dsp.id, "the right password works again");
+});
+
+test("T495: the lock lifts on its own after 15 minutes, and a success clears the count", async () => {
+  const api = new LocalApi(store());
+  const dspLogin = { agencyCode: DEMO_AGENCY_CODE, username: DEMO_DSP_USERNAME, password: DEMO_PASSWORD };
+  for (let n = 1; n <= 5; n += 1) await api.signIn({ ...dspLogin, password: "nope" }).catch(() => {});
+  await assert.rejects(() => api.signIn(dspLogin), /Too many/);
+  const realNow = Date.now;
+  try {
+    Date.now = () => realNow() + 15 * 60_000 + 1000;
+    assert.ok(await api.signIn(dspLogin));
+  } finally {
+    Date.now = realNow;
+  }
+  await api.signOut();
+  for (let n = 1; n <= 4; n += 1) await api.signIn({ ...dspLogin, password: "nope" }).catch(() => {});
+  assert.ok(await api.signIn(dspLogin), "4 misses then the right password still signs in");
+  await api.signOut();
+  await assert.rejects(() => api.signIn({ ...dspLogin, password: "nope" }), (err: Error) => err.message === LOGIN_FAILED_MESSAGE,
+    "the success reset the count: no warning on the next miss");
+});
+
 test("a PM/admin can add a site and a person by hand or from a PCSP", async () => {
   const api = new LocalApi(store());
   const session = await api.signIn(adminLogin());
@@ -468,7 +566,8 @@ test("a DSP cannot add a site or an individual", async () => {
         dateOfBirth: "1990-01-01",
         siteId: workspace.sites[0].id,
       }),
-    /house manager/,
+    // D62: creating a live Individual is the intake.activate capability.
+    /permission to activate an Individual/,
   );
 });
 
@@ -575,7 +674,7 @@ test("production sites hard-cap at 3 Individuals", async () => {
   );
 });
 
-test("reassign onto a full demo house is blocked; empty house accepts the transfer", async () => {
+test("T455: a move onto a full demo house is refused plainly; an empty house accepts it", async () => {
   const api = new LocalApi(store());
   const session = await api.signIn(adminLogin());
   const workspace = await api.loadWorkspace(session);
@@ -583,15 +682,15 @@ test("reassign onto a full demo house is blocked; empty house accepts the transf
   const willow = workspace.sites.find((row) => row.name === "Willow House")!;
   const willowPerson = workspace.individuals.find((row) => row.siteId === willow.id)!;
   await assert.rejects(
-    () => api.reassignIndividualToSite(willowPerson.id, cedar.id),
-    /This site already has 2 Individuals \(max 2\)/,
+    () => api.transferIndividual({ individualId: willowPerson.id, toSiteId: cedar.id, reason: "Closer to family" }),
+    /Cedar House is full\. 2 of 2 places are taken\. Choose another house\./,
   );
   const empty = await api.createSite({
     name: "Birch House",
     address: "4 Birch Street",
     programName: "Residential services",
   });
-  await api.reassignIndividualToSite(willowPerson.id, empty.id);
+  await api.transferIndividual({ individualId: willowPerson.id, toSiteId: empty.id, reason: "Closer to family" });
   const after = await api.loadWorkspace(session);
   assert.equal(
     after.individuals.find((row) => row.id === willowPerson.id)?.siteId,

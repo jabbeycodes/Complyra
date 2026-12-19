@@ -727,3 +727,11 @@
     width: 100%;
   }
 }
+
+/* Compliance scores (Agency / DMH / QA) under the hero. */
+.site-scores {
+  padding-bottom: 20px;
+}
+.site-scores .score-card-row {
+  padding: 0 var(--panel-inline);
+}

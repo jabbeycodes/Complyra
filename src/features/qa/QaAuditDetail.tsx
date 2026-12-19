@@ -12,6 +12,7 @@ import {
   Flag,
   History,
   LockKeyhole,
+  FileText,
   Minus,
   X,
 } from "lucide-react";
@@ -33,7 +34,10 @@ import {
   qaPeriodLabel,
   qaUndecidedItems,
   scoreQaAudit,
-  QA_MAX_PHOTO_BYTES,
+  QA_EVIDENCE_ACCEPT,
+  QA_RESULT_LABELS,
+  isQaEvidenceImage,
+  qaEvidenceFileProblem,
   type QaAudit,
   type QaAuditItemState,
   type QaItemResult,
@@ -42,20 +46,19 @@ import {
 import { buildQaAuditPdf, qaFileName } from "../../pdf/qaAuditPdf";
 import { agencyStateCode, siteLocationFrom } from "../../data/siteAddress";
 import { asQaBlockedError } from "./qaApiShim";
+import HowScoredLink from "../scoresGuide/HowScoredLink";
 
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error("Could not read that photo."));
+    reader.onerror = () => reject(new Error("Could not read that file."));
     reader.readAsDataURL(file);
   });
 }
 
 const RESULT_LABEL: Record<Exclude<QaItemResult, null>, string> = {
-  yes: "Yes",
-  no: "No",
-  na: "N/A",
+  ...QA_RESULT_LABELS,
   skipped: "Skip",
 };
 
@@ -104,12 +107,9 @@ function ItemCard({
     if (!files) return;
     const next: QaPhotoInput[] = [];
     for (const file of Array.from(files)) {
-      if (!file.type.startsWith("image/")) {
-        setPhotoError("Only image files can be attached as evidence.");
-        continue;
-      }
-      if (file.size > QA_MAX_PHOTO_BYTES) {
-        setPhotoError("Each photo must be 2 MB or smaller.");
+      const problem = qaEvidenceFileProblem(file);
+      if (problem) {
+        setPhotoError(problem);
         continue;
       }
       next.push({
@@ -203,11 +203,18 @@ function ItemCard({
             <p>{item.disputeNote}</p>
             {item.disputePhotos.length > 0 && (
               <div className="qa-photos">
-                {item.disputePhotos.map((p) => (
-                  <a key={p.id} href={p.dataUrl} target="_blank" rel="noreferrer">
-                    <img src={p.dataUrl} alt={p.name || "Dispute photo evidence"} />
-                  </a>
-                ))}
+                {item.disputePhotos.map((p) =>
+                  isQaEvidenceImage(p) ? (
+                    <a key={p.id} href={p.dataUrl} target="_blank" rel="noreferrer">
+                      <img src={p.dataUrl} alt={p.name || "Dispute picture evidence"} />
+                    </a>
+                  ) : (
+                    <a key={p.id} className="qa-evidence-file" href={p.dataUrl} download={p.name || "evidence"}>
+                      <FileText size={18} aria-hidden="true" />
+                      <span>{p.name || "Evidence file"}</span>
+                    </a>
+                  ),
+                )}
               </div>
             )}
           </div>
@@ -250,10 +257,10 @@ function ItemCard({
                 />
               </label>
               <label className="qa-photo-label">
-                <Camera size={16} /> Add photo evidence (required, up to 6)
+                <Camera size={16} /> Add a picture or file as evidence (required, up to 6)
                 <input
                   type="file"
-                  accept="image/*"
+                  accept={QA_EVIDENCE_ACCEPT}
                   multiple
                   onChange={(e) => void addPhotos(e.target.files)}
                 />
@@ -263,7 +270,14 @@ function ItemCard({
                 <div className="qa-photos">
                   {photos.map((p) => (
                     <span key={p.id} className="qa-photo-thumb">
-                      <img src={p.dataUrl} alt={p.name} />
+                      {isQaEvidenceImage(p) ? (
+                        <img src={p.dataUrl} alt={p.name} />
+                      ) : (
+                        <span className="qa-evidence-file">
+                          <FileText size={18} aria-hidden="true" />
+                          <span>{p.name}</span>
+                        </span>
+                      )}
                       <button
                         type="button"
                         aria-label={`Remove ${p.name}`}
@@ -635,6 +649,7 @@ export default function QaAuditDetail({
           <strong>{undecided.length}</strong>
         </div>
       </div>
+      <HowScoredLink section="qa-audit" />
 
       {!loading && audit.status !== "finalized" && (
         <p className="muted">In progress: this score covers assessed items only. {undecided.length} item{undecided.length === 1 ? "" : "s"} still need a decision or dispute resolution.</p>

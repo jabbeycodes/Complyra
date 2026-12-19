@@ -34,7 +34,6 @@ import {
 import {
   DEFAULT_ACKNOWLEDGMENT_TEXT,
   formatHours,
-  hourRuleText,
   individualResources,
 } from "./inHomeTemplate";
 import ChartChecklistList from "./ChartChecklistList";
@@ -143,10 +142,7 @@ export default function InHomeSheetPanel({
       <div className="inhome-sheet-head">
         <div>
           <h3>In-home training · {sheet.siteName}</h3>
-          <p className="muted">
-            {hourRuleText(sheet.hourRules)}
-            {sheet.dueOn && !locked ? ` Due ${formatDate(sheet.dueOn)}.` : ""}
-          </p>
+          {sheet.dueOn && !locked && <p className="muted">Due {formatDate(sheet.dueOn)}.</p>}
         </div>
         <div className="inhome-sheet-actions">
           {sheetBadge(sheet)}
@@ -175,15 +171,11 @@ export default function InHomeSheetPanel({
         </div>
         <div>
           <dt>Training hours</dt>
-          <dd>
-            {formatHours(sheet.hoursTotal)} / {formatHours(sheet.hourRules.minHours)}
-          </dd>
+          <dd>{formatHours(sheet.hoursTotal)} recorded</dd>
         </div>
         <div>
           <dt>With House Manager</dt>
-          <dd>
-            {formatHours(sheet.hoursWithHm)} / {formatHours(sheet.hourRules.minHmHours)}
-          </dd>
+          <dd>{formatHours(sheet.hoursWithHm)} recorded</dd>
         </div>
         <div>
           <dt>Trained</dt>

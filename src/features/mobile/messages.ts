@@ -58,6 +58,8 @@ export function addableContacts(
   contacts: MessageContact[],
   detail: MessageThreadDetail,
 ): MessageContact[] {
+  // D67: a house group's members follow house assignments; nobody is added by hand.
+  if (detail.kind === "site_group") return [];
   return contacts.filter(
     (contact) =>
       !detail.participants.some((row) => row.userId === contact.userId),

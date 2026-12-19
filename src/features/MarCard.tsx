@@ -12,8 +12,7 @@ import { Avatar, Empty } from "../components";
 import { useData } from "../data/DataProvider";
 import { canLogDoseException } from "../data/chart";
 import { MED_ADMIN_CLEARANCE_MESSAGE } from "../data/medClearance";
-import { useMedAdminLock } from "./medAdminLock";
-import MedConsentWarningGate from "./consents/MedConsentWarning";
+import { useMedAdminLockState } from "./medAdminLock";
 import MarMonthGrid from "./MarMonthGrid";
 import { MarViewSwitch, type MarView } from "./MarViewSwitch";
 import "./marMonth.css";
@@ -24,6 +23,8 @@ import {
   shiftIsoDate,
 } from "./mobile/mar";
 import { formatClock, hhmmToMinutes } from "../data/dueItems";
+import { doseSlotScheduled } from "../data/doseSchedule";
+import MedicationScriptLink from "./medicationOrders/MedicationScriptLink";
 import {
   medOnHand,
   onHandDaysLeftLabel,
@@ -102,7 +103,9 @@ export default function MarCard({
     reason: string;
   } | null>(null);
   // Clearance gate: an uncleared DSP sees the record but no mark buttons.
-  const medLocked = useMedAdminLock(api, session);
+  // The lock reason names what still gates (D55: never training hours).
+  const medLock = useMedAdminLockState(api, session);
+  const medLocked = medLock.locked;
   // Wave 4C: the same on-hand countdown the phone MAR shows under each
   // med — newest count baseline minus doses recorded Given since — so
   // the chart MAR reads one figure with the board and the forecast. The
@@ -165,6 +168,10 @@ export default function MarCard({
     for (const v of views ?? []) {
       if (v.kind !== "scheduled") continue;
       for (const t of v.doseTimes) {
+        // T119: a slot before an activated order's first dose is not on
+        // the schedule unless someone recorded a mark against it anyway.
+        const marked = marks.some((m) => m.medicationId === v.medicationId && m.doseTime === t);
+        if (!marked && !doseSlotScheduled(v, dateIso, t)) continue;
         rows.push({
           medicationId: v.medicationId,
           medName: v.medicationName,
@@ -175,7 +182,7 @@ export default function MarCard({
       }
     }
     return rows.sort((a, b) => a.minutes - b.minutes);
-  }, [views]);
+  }, [views, marks, dateIso]);
 
   // Exceptions (refused / held / wasted) recorded on the viewed day —
   // the phone MAR's "Other" list, filtered the same way.
@@ -307,13 +314,12 @@ export default function MarCard({
       </p>
 
       {medLocked && roleCanMark && (
-        <p className="muted mar-lock-note">{MED_ADMIN_CLEARANCE_MESSAGE}.</p>
+        <p className="muted mar-lock-note">{medLock.message ?? `${MED_ADMIN_CLEARANCE_MESSAGE}.`}</p>
       )}
 
-      {/* Founder decision 2026-11-11: an expired/missing/revoked
-          medication consent warns loudly here and never blocks a
-          mark. Renders nothing while the register loads. */}
-      <MedConsentWarningGate individualId={individualId} />
+      {/* D65 (founder, 2026-12-17): no medication-consent banner on the
+          MAR, and consent state never blocks a mark. Consent gaps stay
+          on the chart and compliance surfaces. Absence is the design. */}
 
       {/* Day navigation, mirroring the phone MAR: page by day, with a
           one-tap return to today whenever another day is on screen. */}
@@ -418,6 +424,15 @@ export default function MarCard({
                   ) : (
                     <p className="muted mar-status mar-status-open">Not marked</p>
                   )}
+                  {/* D61: the medication's script, one tap from the MAR row. */}
+                  <MedicationScriptLink
+                    compact
+                    fileId={
+                      (views ?? []).find((view) => view.medicationId === dose.medicationId)
+                        ?.prescriptionFileId
+                    }
+                    medicationName={dose.medName}
+                  />
                   {latePrompt?.key === key && (
                     <form
                       className="stack"

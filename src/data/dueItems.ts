@@ -26,6 +26,7 @@
  * Alone time does NOT exempt meds.
  */
 
+import { scheduledDoseTimesOn, type DoseScheduleStart } from "./doseSchedule";
 import type {
   AloneTimeWindow,
   MedDoseMark,
@@ -780,7 +781,7 @@ export function computeShiftNoteDueItems(
 
 // ─────────────────────────── Unmarked-meds detector ───────────────────────────
 
-export interface ScheduledDose {
+export interface ScheduledDose extends DoseScheduleStart {
   individualId: string;
   individualName: string;
   medicationId: string;
@@ -826,7 +827,8 @@ export function computeMedDueItems(input: MedDetectorInput): MedDueItem[] {
   const after = input.windowAfterMinutes ?? 60;
   const items: MedDueItem[] = [];
   for (const dose of input.scheduledDoses) {
-    for (const time of dose.doseTimes) {
+    // T119: slots before an activated order's first dose are not scheduled.
+    for (const time of scheduledDoseTimesOn(dose.doseTimes, dose, day)) {
       const t = hhmmToMinutes(time);
       const marked = input.marks.some(
         (m) =>

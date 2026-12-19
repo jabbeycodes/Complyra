@@ -382,7 +382,7 @@ export default function ChartOverview({
       )}
 
       {/* 3. Diagnoses */}
-      <h3 className="overview-subhead">Diagnoses</h3>
+      <h3 className="overview-subhead" id="chart-diagnoses">Diagnoses</h3>
       {editingDiagnosis ? (
         <div className="overview-editor">
           <label className="overview-diagnosis-label">
@@ -423,6 +423,25 @@ export default function ChartOverview({
         </div>
       )}
 
+      {/* 3b. Day-one care needs (T520): captured at intake, edited on the cover page. */}
+      <h3 className="overview-subhead" id="chart-care-needs">Care needs</h3>
+      <dl className="overview-care-needs">
+        {(
+          [
+            ["Mobility", profile.mobility],
+            ["Communication", profile.communication],
+            ["Known risks", profile.risks],
+          ] as const
+        ).map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd className={value?.trim() ? undefined : "overview-muted"}>
+              {value?.trim() ? value.trim() : "Not recorded"}
+            </dd>
+          </div>
+        ))}
+      </dl>
+
       {/* 4. Medication list */}
       <h3 className="overview-subhead">Medications</h3>
       {stack.medications.length === 0 ? (
@@ -447,7 +466,7 @@ export default function ChartOverview({
       </a>
 
       {/* 5. Contacts */}
-      <h3 className="overview-subhead">Contacts</h3>
+      <h3 className="overview-subhead" id="chart-contacts">Contacts</h3>
 
       <p className="overview-group-label">Agency contacts</p>
       {managers.length === 0 && administrators.length === 0 ? (
@@ -508,7 +527,7 @@ export default function ChartOverview({
       )}
 
       <div className="overview-group-head">
-        <p className="overview-group-label">Providers</p>
+        <p className="overview-group-label" id="chart-providers">Providers</p>
         {canEditContacts && profile.providerContacts.length > 0 ? (
           <button type="button" className="button" onClick={() => openEditor("provider", null)}>
             <Plus size={16} aria-hidden="true" /> Add provider

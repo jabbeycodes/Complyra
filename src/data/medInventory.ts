@@ -202,10 +202,13 @@ export function projectMedInventory(input: ProjectMedInventoryInput): MedInvento
     individualId: med.individualId,
     medicationId: med.id,
     medicationName: med.name,
+    prescriptionFileId: med.prescriptionFileId ?? null,
     strength: med.strength,
     kind: med.kind,
     dosesPerDay,
     doseTimes: input.inventory?.doseTimes ?? [],
+    firstDoseDate: input.inventory?.firstDoseDate ?? null,
+    firstDoseTime: input.inventory?.firstDoseTime ?? null,
     quantityOnDelivery: deliveryQty,
     deliveredOn: anchorDate.slice(0, 10),
     // The countdown baseline's date: the newest delivery/count row wins;

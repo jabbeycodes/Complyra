@@ -16,6 +16,7 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 export default function StatusMixDonut({
   items,
   includesConsents = false,
+  pending,
 }: {
   items: Requirement[];
   /**
@@ -27,8 +28,38 @@ export default function StatusMixDonut({
    * requirements-only wording byte-identical.
    */
   includesConsents?: boolean;
+  /**
+   * T43 honest load: when the pool behind this donut is not fully loaded
+   * (or failed), pass a short state word ("Loading", "Unavailable"). The
+   * donut then draws only its empty track with that word in the centre
+   * and no counts, so a partial pool is never drawn as the population.
+   */
+  pending?: string;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
+  if (pending) {
+    return (
+      <figure
+        className="status-mix"
+        role="status"
+        aria-busy={pending === "Loading"}
+        aria-label={`Status mix: ${pending.toLowerCase()}. No counts are shown until every record is in.`}
+      >
+        <svg
+          className="status-mix-chart"
+          viewBox="0 0 96 96"
+          width="180"
+          height="180"
+          aria-hidden="true"
+        >
+          <circle cx="48" cy="48" r={RADIUS} fill="none" stroke="#e8dcc8" strokeWidth="14" />
+          <text x="48" y="53" textAnchor="middle" className="status-mix-total-label">
+            {pending}
+          </text>
+        </svg>
+      </figure>
+    );
+  }
   const selectedRows = selected ? items.filter(item => selected === "compliant" ? item.status === "Compliant" : selected === "dueSoon" ? item.status === "Due soon" : selected === "overdue" ? ["Overdue", "Expired"].includes(item.status) : selected === "review" ? item.status === "Pending review" : item.status === "Upcoming") : [];
   const mix = statusMix(items);
   const rows = SLICES.map((slice) => ({

@@ -213,3 +213,27 @@ td .inhome-resource-links {
 .training-template-form > .button {
   justify-self: start;
 }
+
+/* D41: training-hours waiver */
+.gate-waived {
+  color: #6b5a1e;
+}
+.inhome-waiver {
+  margin: 0 0 14px;
+}
+.inhome-waiver-active {
+  background: #fff4dc;
+  border: 1px solid #e6cf9a;
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+.inhome-waiver-active p {
+  margin: 6px 0;
+}
+.inhome-waiver-history {
+  margin-top: 8px;
+}
+.inhome-waiver-history ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}

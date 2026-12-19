@@ -22,6 +22,7 @@ import type {
   RequirementRecord,
   SiteRecord,
   StaffAssignment,
+  StaffAssignmentHistoryRecord,
   StaffCertificate,
   MedDoseException,
 } from "./types";
@@ -69,7 +70,7 @@ import {
 } from "../delegation/delegation";
 import type { CorrectiveAction } from "./correctiveActions";
 import type { GerReport } from "./ger";
-import type { BehaviorEntry, BehaviorEntryHistory, BehaviorPlan } from "./behavior";
+import type { BehaviorPlan } from "./behavior";
 import type { HealthTrackEntry, HealthTrackEntryHistory } from "./healthTrack";
 import type { ScoreSnapshot } from "./complianceScore";
 import { applyAgencyDemo } from "./demoShowcase";
@@ -90,7 +91,28 @@ export function emailFor(name: string) {
   return `${name.toLowerCase().replaceAll(" ", ".")}@evergreen.example`;
 }
 
+/** T456: one discharge or re-admission (local mirror of public.individual_discharges). */
+export interface LocalDischargeRow {
+  id: string;
+  agencyId: string;
+  individualId: string;
+  kind: "discharged" | "readmitted";
+  reasonKey: string | null;
+  reasonLabel: string;
+  note: string;
+  siteId: string | null;
+  siteName: string;
+  actedBy: string;
+  actedByName: string;
+  createdAt: string;
+}
+
 export interface LocalDatabase {
+  // T456: discharge / re-admission history (mirror of public.individual_discharges).
+  individualDischarges?: LocalDischargeRow[];
+  // QA AUDITOR GRANT (2026-12-07): per-person qa.audit grants an
+  // administrator gives (mirror of hr_staff_permission_grants 'qa.audit').
+  qaAuditorGrants?: import("./qaAuditorGrant").QaAuditorGrant[];
   // PHASE 8 FAMILY ACCESS (demo store): relationship records with read-only
   // access, pending activation links (token hashes only), and the signed-in
   // viewer, kept apart from staff sessions.
@@ -114,6 +136,8 @@ export interface LocalDatabase {
   rightsPacketEvidence?: Record<string, import('./consentPackets').PacketEvidence>;
   careScreening?: import("./careScreening").CareScreeningData;
   individualPhotos?: import("./individualPhotos").IndividualPhoto[];
+  /** D62: Intake drafts — a work queue, never live Individuals. */
+  intakeDrafts?: import("./intakeDrafts").LocalIntakeDraftRow[];
   agencies: Agency[];
   programs: Program[];
   sites: SiteRecord[];
@@ -125,9 +149,13 @@ export interface LocalDatabase {
     email: string;
     password: string;
     reset?: { hash: string; expiresAt: number; requestedBy: string };
+    /** T495: failed sign-in times (ms), pruned to the lockout window. */
+    signInFailures?: number[];
   }[];
   individuals: IndividualRecord[];
   assignments: StaffAssignment[];
+  /** D68: removed (turned-off) assignments; created on first removal. */
+  staffAssignmentHistory?: StaffAssignmentHistoryRecord[];
   documents: DocumentRecord[];
   versions: DocumentVersion[];
   requirements: RequirementRecord[];
@@ -163,8 +191,6 @@ export interface LocalDatabase {
   // all created through use after go-live.
   gerReports: GerReport[];
   behaviorPlans: BehaviorPlan[];
-  behaviorEntries: BehaviorEntry[];
-  behaviorEntryHistory: BehaviorEntryHistory[];
   healthTrackEntries: HealthTrackEntry[];
   healthTrackEntryHistory: HealthTrackEntryHistory[];
   // AUDIT-READINESS: compliance score snapshots for the trend chart.
@@ -214,6 +240,11 @@ export interface LocalDatabase {
   ispProgramTasks: import("./shiftNotes").IspProgramTask[];
   shiftNotes: import("./shiftNotes").ShiftNote[];
   shiftNoteScores: import("./shiftNotes").ShiftNoteTaskScore[];
+  // ISP WORKFLOW P1: staff acknowledgements of a published ISP Data
+  // configuration, and per-person grants of the pipeline permissions
+  // (mirrors hr_staff_permission_grants). Optional so older saves load.
+  ispAcknowledgements?: import("./ispConfiguration").IspAcknowledgement[];
+  staffPermissionGrants?: import("./ispConfiguration").StaffPermissionGrant[];
   // MENU RECORDS: per-Individual food entries. Optional so workspaces saved
   // before menu records existed still load (the API defaults it to []).
   menuEntries?: import("./menuRecords").MenuEntry[];
@@ -879,8 +910,6 @@ export function createEvergreenSeed(): LocalDatabase {
     // THERAP-CORE-GAPS-1: filed and recorded through use after go-live.
     gerReports: [],
     behaviorPlans: [],
-    behaviorEntries: [],
-    behaviorEntryHistory: [],
     healthTrackEntries: [],
     healthTrackEntryHistory: [],
     // AUDIT-READINESS: score snapshots accumulate as the command center runs.

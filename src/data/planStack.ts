@@ -1,6 +1,7 @@
 import type { Appointment } from "./appointments";
 import type { DelegationForm, IndividualRecord, SessionUser } from "./types";
 import { centralTodayIso } from "./menuRecords";
+import { normalizeReadinessExclusions, type ReadinessExclusion } from "./readinessExclusions";
 
 export type ObligationKind =
   | "pcsp"
@@ -38,6 +39,12 @@ export interface ProviderContact {
   email: string;
   address: string;
   notes: string;
+  /** ISP workflow P1: the provider's practice / organization, when the plan gives one. */
+  organization?: string;
+  /** ISP workflow P1: "pcsp" when placed from an accepted PCSP proposal. */
+  source?: "pcsp" | "manual";
+  /** ISP workflow P1: the accepted proposal that placed this contact. */
+  sourceItemId?: string;
 }
 
 export type SexCode = "" | "M" | "F" | "X";
@@ -87,6 +94,20 @@ export interface IndividualProfile {
   /** Structured allergy list for the consultation packet (Health H1). */
   allergies: Allergy[];
   allergiesStamp: AllergiesStamp | null;
+  /**
+   * D63: required readiness items marked Not applicable for this
+   * Individual, each with its recorded reason. Reasonless rows are
+   * dropped on read (normalizeReadinessExclusions).
+   */
+  readinessExclusions?: ReadinessExclusion[];
+  /** Admission upgrade: captured once at intake (data/admission.ts). */
+  medicaidNumber?: string;
+  /** Who pays for services (waiver, county, private pay…), as entered at intake. */
+  fundingSource?: string;
+  mobility?: string;
+  communication?: string;
+  /** Known risks staff must know on day one (falls, choking, elopement…). */
+  risks?: string;
 }
 
 export interface ObligationItem {
@@ -183,6 +204,13 @@ export interface PlanStackView {
   carePlan: import("./chart").CarePlanView | null;
   medications: import("./chart").MedicationView[];
   staffTraining: import("./chart").TrainingRowView[];
+  /**
+   * T455: staff who work with this person at the house they live in NOW
+   * (home house, house-level or person-level assignment). Readiness counts
+   * only their training sheets, so it recomputes for a new house after a
+   * move. Absent on legacy builders (then every row counts).
+   */
+  currentHouseStaffIds?: string[];
   myTraining: import("./chart").TrainingRowView | null;
   mySubmissionAt: string | null;
   canSubmit: boolean;
@@ -298,6 +326,7 @@ const SURVEY_PROFILE_DEFAULTS = {
   enrolledOn: "",
   allergies: [] as Allergy[],
   allergiesStamp: null as AllergiesStamp | null,
+  readinessExclusions: [] as ReadinessExclusion[],
 };
 
 export function emptyProfile(person: IndividualRecord): IndividualProfile {
@@ -339,7 +368,146 @@ export function normalizeProfile(
     enrolledOn: profile?.enrolledOn ?? "",
     allergies: normalizeAllergies(profile?.allergies),
     allergiesStamp: normalizeAllergiesStamp(profile?.allergiesStamp),
+    readinessExclusions: normalizeReadinessExclusions(profile?.readinessExclusions),
   };
+}
+
+/**
+ * The profile a cover-page save writes (T520/T521). The edited cover is laid
+ * over the STORED profile, so a field the editor never loaded (or a newer
+ * key) is kept rather than wiped, and the Not-applicable records always
+ * come from what is stored: they change only through setReadinessExclusion,
+ * never as a side effect of saving the cover page from a stale screen.
+ */
+export function coverProfileForSave(
+  person: IndividualRecord,
+  stored: Partial<IndividualProfile> | Record<string, unknown> | null | undefined,
+  edited: IndividualProfile,
+): IndividualProfile {
+  const base = (stored && typeof stored === "object" ? stored : {}) as Partial<IndividualProfile>;
+  const merged = normalizeProfile(person, { ...base, ...edited });
+  merged.readinessExclusions = normalizeReadinessExclusions(base.readinessExclusions);
+  return merged;
+}
+
+/** Plain-language names for the cover-page fields, for save messages. */
+export const COVER_FIELD_LABELS: Partial<Record<keyof IndividualProfile, string>> = {
+  legalName: "Legal name",
+  goesBy: "Goes by",
+  dmhId: "DMH ID",
+  diagnosis: "Primary diagnosis",
+  waiver: "Waiver",
+  address: "Address",
+  phone: "Phone",
+  language: "Language",
+  implementationStart: "Implementation start",
+  implementationEnd: "Implementation end",
+  serviceCoordinator: "Service coordinator",
+  sex: "Sex",
+  medicaidStatus: "DMH / Medicaid / waiver",
+  specializedDiet: "Physician-ordered / specialized diet",
+  specializedMedical: "Specialized medical needs",
+  behaviorSupports: "Restrictions / BSP",
+  dailyActivities: "Scheduled daily activities",
+  visitHours: "Hours available for visits",
+  fundingSource: "Funding source",
+  medicaidNumber: "Medicaid number",
+  mobility: "Mobility",
+  communication: "Communication",
+  risks: "Known risks",
+  guardians: "Guardians and contacts",
+  providerContacts: "Provider contacts",
+  allergies: "Allergies",
+  enrolledOn: "Enrolled on",
+};
+
+function sameValue(a: unknown, b: unknown) {
+  return JSON.stringify(a ?? "") === JSON.stringify(b ?? "");
+}
+
+/**
+ * T524: the fields this cover-page save actually changes — the edited form
+ * compared with the copy it was opened from. Only these are written, so a
+ * field someone else saved meanwhile is never put back to the old value
+ * just because this screen still showed it. N/A records are never part of
+ * a cover save (setReadinessExclusion owns them).
+ */
+export function coverPatch(
+  edited: IndividualProfile,
+  baseline: IndividualProfile,
+): Partial<IndividualProfile> {
+  const patch: Record<string, unknown> = {};
+  const keys = new Set([...Object.keys(edited), ...Object.keys(baseline)]);
+  for (const key of keys) {
+    if (key === "readinessExclusions") continue;
+    const next = (edited as unknown as Record<string, unknown>)[key];
+    const before = (baseline as unknown as Record<string, unknown>)[key];
+    if (!sameValue(next, before)) patch[key] = next;
+  }
+  return patch as Partial<IndividualProfile>;
+}
+
+/**
+ * T524: fields this save changes that someone else also changed (to a
+ * different value) since the editor was opened. Saving over them would
+ * silently undo the other person's work, so the save is refused instead.
+ */
+export function coverConflicts(
+  stored: IndividualProfile,
+  baseline: IndividualProfile,
+  patch: Partial<IndividualProfile>,
+): (keyof IndividualProfile)[] {
+  return (Object.keys(patch) as (keyof IndividualProfile)[]).filter(
+    (key) => !sameValue(stored[key], baseline[key]) && !sameValue(stored[key], patch[key]),
+  );
+}
+
+/** T524: patch keys whose stored value does not match what was saved (read-back check). */
+export function coverMismatches(
+  readBack: IndividualProfile,
+  intended: IndividualProfile,
+  patch: Partial<IndividualProfile>,
+): (keyof IndividualProfile)[] {
+  return (Object.keys(patch) as (keyof IndividualProfile)[]).filter(
+    (key) => !sameValue(readBack[key], intended[key]),
+  );
+}
+
+export function coverFieldList(keys: (keyof IndividualProfile)[]) {
+  return keys.map((key) => COVER_FIELD_LABELS[key] ?? String(key)).join(", ");
+}
+
+/**
+ * T524: someone else saved the same cover-page field after this screen was
+ * opened. Nothing was written; the message names the fields.
+ */
+export class CoverSaveConflictError extends Error {
+  readonly fields: (keyof IndividualProfile)[];
+  /**
+   * T527: the cover page on file, as read for this refused save. "Show the
+   * latest" paints it straight away (never the stale copy the editor was
+   * opened from) while the rest of the chart reloads.
+   */
+  readonly latest?: IndividualProfile;
+  constructor(fields: (keyof IndividualProfile)[], latest?: IndividualProfile) {
+    super(
+      `Not saved: someone else changed ${coverFieldList(fields)} after you opened this cover page. ` +
+        "Their change is kept. Show the latest, then make your change again.",
+    );
+    this.name = "CoverSaveConflictError";
+    this.fields = fields;
+    this.latest = latest;
+  }
+}
+
+/** Options for a cover-page save (T524). */
+export interface CoverSaveOptions {
+  /**
+   * The profile the editor was opened from. When given, only the fields
+   * that differ from it are written, and the save is refused if someone
+   * else changed one of those fields in the meantime.
+   */
+  baseline?: IndividualProfile;
 }
 
 export function normalizeAllergies(value: unknown): Allergy[] {
@@ -396,6 +564,14 @@ export function normalizeProviderContacts(value: unknown): ProviderContact[] {
         email: typeof row.email === "string" ? row.email.trim() : "",
         address: typeof row.address === "string" ? row.address.trim() : "",
         notes: typeof row.notes === "string" ? row.notes.trim() : "",
+        // Provenance survives a later contact edit (ISP workflow P1).
+        ...(typeof row.organization === "string" && row.organization.trim()
+          ? { organization: row.organization.trim() }
+          : {}),
+        ...(row.source === "pcsp" ? { source: "pcsp" as const } : {}),
+        ...(typeof row.sourceItemId === "string" && row.sourceItemId
+          ? { sourceItemId: row.sourceItemId }
+          : {}),
       },
     ];
   });
@@ -433,6 +609,21 @@ export function allergiesChangeDetail(before: Allergy[], after: Allergy[]) {
   const to = formatAllergiesLabel(after) || "(none)";
   if (from === to) return "Allergies unchanged";
   return `Allergies: ${from} → ${to}`;
+}
+
+/**
+ * T167: the rows the allergy editor opens with — exactly the recorded
+ * allergies (normalized copies), and NOTHING when none are recorded. The
+ * editor must never hold a row the chart does not show; a pre-seeded row
+ * read as an Active allergy and could be saved as one.
+ */
+export function allergyEditorRows(recorded: Allergy[] | null | undefined): Allergy[] {
+  return normalizeAllergies(recorded).map((row) => ({ ...row }));
+}
+
+/** T167: true when saving `after` would record nothing new over `before`. */
+export function allergiesUnchanged(before: Allergy[], after: Allergy[]) {
+  return formatAllergiesLabel(before) === formatAllergiesLabel(after);
 }
 
 export function nextAllergiesStamp(
