@@ -11,7 +11,9 @@ import {
   type IntakeDraftFields,
 } from "./intakeDrafts";
 import {
+  cleanPersonName,
   DUPLICATE_REASON_MIN,
+  intakeDuplicateCheckable,
   isPossibleDuplicateMessage,
   mapDuplicateMatch,
   PossibleDuplicateError,
@@ -7756,7 +7758,8 @@ export class HostedApi implements ComplyraApi {
       this.requirePermission(session, "documents.upload");
       assertChartPdf(input.file);
     }
-    const fullName = input.fullName.trim();
+    // T523: plain spaces (the individuals_clean_full_name trigger does the same).
+    const fullName = cleanPersonName(input.fullName);
     if (!fullName) throw new Error("Enter the individual’s legal name.");
     assertCalendarDate(input.dateOfBirth, "Enter a valid date of birth.");
     if (input.dateOfBirth > todayIso()) throw new Error("Date of birth cannot be in the future.");
@@ -7925,15 +7928,42 @@ export class HostedApi implements ComplyraApi {
     id?: string | null;
     fields: Partial<IntakeDraftFields>;
     expectedUpdatedAt?: string | null;
+    duplicateConfirmation?: string;
   }): Promise<IntakeDraft> {
     const session = await this.requireSession();
     this.requirePermission(session, "intake.save_draft");
     const fields = normalizeIntakeDraftFields(input.fields as Record<string, unknown>);
-    const { data, error } = await this.client.rpc("save_intake_draft", {
+    // T522: save_intake_draft (20261219150000) runs the duplicate gate; the
+    // reason is sent only when given, so a save still works against a
+    // database where that migration is not applied yet.
+    const duplicateReason = input.duplicateConfirmation?.trim() ?? "";
+    if (duplicateReason && duplicateReason.length < DUPLICATE_REASON_MIN) {
+      throw new Error("Say how you know this is a different person (at least 5 characters).");
+    }
+    const args = {
       p_draft_id: input.id ?? null,
       p_fields: fields,
       p_expected_updated_at: input.id ? input.expectedUpdatedAt ?? null : null,
-    });
+    };
+    let { data, error } = await this.client.rpc(
+      "save_intake_draft",
+      duplicateReason ? { ...args, p_duplicate_confirmation: duplicateReason } : args,
+    );
+    if (error && duplicateReason && isMissingRpc(error)) {
+      // Pre-migration database: no server gate to confirm against yet.
+      ({ data, error } = await this.client.rpc("save_intake_draft", args));
+    }
+    if (error && isPossibleDuplicateMessage(error.message ?? "")) {
+      throw new PossibleDuplicateError(
+        intakeDuplicateCheckable(fields)
+          ? await this.checkIndividualDuplicates({
+              fullName: fields.fullName,
+              dateOfBirth: fields.dateOfBirth,
+              dmhId: fields.dmhId,
+            }).catch(() => [])
+          : [],
+      );
+    }
     throwIf(error, "Could not save the intake draft.");
     return mapIntakeDraft((data ?? {}) as Record<string, unknown>);
   }
