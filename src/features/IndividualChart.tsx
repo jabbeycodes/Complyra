@@ -291,9 +291,16 @@ export default function IndividualChart({
     await Promise.all([inventory, history]);
   }, [api, individualId, medsEnabled]);
 
+  // A new Individual starts from "loading"; a workspace reload (T527)
+  // re-reads in place so the board keeps its height and the page does not
+  // jump while the fresh figures load.
+  const medLoadedFor = useRef<typeof loadMedData | null>(null);
   useEffect(() => {
-    setMedViewsLoad("loading");
-    setMedMarksLoad("loading");
+    if (medLoadedFor.current !== loadMedData) {
+      medLoadedFor.current = loadMedData;
+      setMedViewsLoad("loading");
+      setMedMarksLoad("loading");
+    }
     void loadMedData();
     return () => {
       // Unmount or a new Individual: any in-flight load is now stale.

@@ -4746,7 +4746,7 @@ export class HostedApi implements ComplyraApi {
       if (options.baseline) {
         const stored = normalizeProfile(record, profileFromRow(record, storedRow ?? null));
         const conflicts = coverConflicts(stored, options.baseline, patch);
-        if (conflicts.length) throw new CoverSaveConflictError(conflicts);
+        if (conflicts.length) throw new CoverSaveConflictError(conflicts, stored);
       }
       const normalized = coverProfileForSave(record, storedRow?.profile ?? null, patch as IndividualProfile);
       let written: { profile: unknown; updated_at: string } | null = null;

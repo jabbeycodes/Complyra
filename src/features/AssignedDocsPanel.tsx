@@ -66,7 +66,15 @@ export default function AssignedDocsPanel({
   // same field is refused instead of silently overwritten.
   const [coverBaseline, setCoverBaseline] = useState<IndividualProfile | null>(null);
   const [coverSaving, setCoverSaving] = useState(false);
-  const [coverStatus, setCoverStatus] = useState<{ tone: "ok" | "error"; text: string; stale?: boolean } | null>(null);
+  const [coverStatus, setCoverStatus] = useState<{
+    tone: "ok" | "error" | "pending";
+    text: string;
+    stale?: boolean;
+    /** T527: the cover page on file, as read for a refused save. */
+    latest?: IndividualProfile;
+  } | null>(null);
+  // T527: "Show the latest" is reloading; the fields hold still meanwhile.
+  const [coverReloading, setCoverReloading] = useState(false);
   const [discontinueId, setDiscontinueId] = useState<string | null>(null);
   const [discontinueTitle, setDiscontinueTitle] = useState("");
   const [discontinueFile, setDiscontinueFile] = useState<File | undefined>();
@@ -95,11 +103,39 @@ export default function AssignedDocsPanel({
     setProfile(next);
   }
 
-  function showLatestCover() {
-    setProfile(null);
-    setCoverBaseline(null);
-    setCoverStatus(null);
-    void refresh().catch(() => undefined);
+  /**
+   * T527: show what is on file now, in place. The copy the editor was opened
+   * from is stale (that is why the save was refused), so it is never shown:
+   * the fields first show the stored copy read for the refused save, then
+   * the freshly reloaded one. Nothing is unmounted, so the reader stays
+   * where they are on the chart.
+   */
+  async function showLatestCover() {
+    const latest = coverStatus?.latest;
+    if (latest) {
+      setProfile(latest);
+      setCoverBaseline(latest);
+    }
+    setCoverReloading(true);
+    setCoverStatus({ tone: "pending", text: "Loading the latest cover page…" });
+    try {
+      await refresh();
+      // The reloaded workspace carries the current cover page.
+      setProfile(null);
+      setCoverBaseline(null);
+      setCoverStatus({ tone: "ok", text: "Showing the latest cover page on file. Make your change again if it is still needed." });
+    } catch {
+      setCoverStatus(
+        latest
+          ? {
+              tone: "error",
+              text: "The rest of the chart could not reload. The cover page shows what was on file when your save was refused.",
+            }
+          : { tone: "error", text: "Could not load the latest cover page. Try again.", stale: true },
+      );
+    } finally {
+      setCoverReloading(false);
+    }
   }
 
   async function saveCover() {
@@ -133,6 +169,7 @@ export default function AssignedDocsPanel({
         tone: "error",
         text: (err as Error).message || "Not saved. Try again.",
         stale: err instanceof CoverSaveConflictError,
+        latest: err instanceof CoverSaveConflictError ? err.latest : undefined,
       });
       if (err instanceof ChartChangeIncompleteError) await refresh().catch(() => undefined);
     } finally {
@@ -190,7 +227,7 @@ export default function AssignedDocsPanel({
               {label}
               <input
                 value={activeProfile[key]}
-                disabled={!canEditCoverPage}
+                disabled={!canEditCoverPage || coverReloading}
                 onChange={(e) =>
                   editCover({ ...activeProfile, [key]: e.target.value })
                 }
@@ -208,7 +245,7 @@ export default function AssignedDocsPanel({
             Sex
             <select
               aria-label="Sex"
-              disabled={!canEditCoverPage}
+              disabled={!canEditCoverPage || coverReloading}
               value={activeProfile.sex}
               onChange={(e) =>
                 editCover({
@@ -227,7 +264,7 @@ export default function AssignedDocsPanel({
             DMH / Medicaid / waiver
             <select
               aria-label="Medicaid status"
-              disabled={!canEditCoverPage}
+              disabled={!canEditCoverPage || coverReloading}
               value={activeProfile.medicaidStatus}
               onChange={(e) =>
                 editCover({
@@ -256,7 +293,7 @@ export default function AssignedDocsPanel({
               {label}
               <input
                 value={activeProfile[key]}
-                disabled={!canEditCoverPage}
+                disabled={!canEditCoverPage || coverReloading}
                 onChange={(e) =>
                   editCover({ ...activeProfile, [key]: e.target.value })
                 }
@@ -283,7 +320,7 @@ export default function AssignedDocsPanel({
               {label}
               <input
                 value={activeProfile[key] ?? ""}
-                disabled={!canEditCoverPage}
+                disabled={!canEditCoverPage || coverReloading}
                 onChange={(e) =>
                   editCover({ ...activeProfile, [key]: e.target.value })
                 }
@@ -303,7 +340,7 @@ export default function AssignedDocsPanel({
                 rows={2}
                 maxLength={ADMISSION_LONG_MAX}
                 value={activeProfile[key] ?? ""}
-                disabled={!canEditCoverPage}
+                disabled={!canEditCoverPage || coverReloading}
                 onChange={(e) =>
                   editCover({ ...activeProfile, [key]: e.target.value })
                 }
@@ -316,7 +353,7 @@ export default function AssignedDocsPanel({
             <button
               type="button"
               className="button"
-              disabled={coverSaving}
+              disabled={coverSaving || coverReloading}
               aria-busy={coverSaving || undefined}
               onClick={() => void saveCover()}
             >
@@ -327,13 +364,18 @@ export default function AssignedDocsPanel({
                 <Check size={16} aria-hidden="true" /> {coverStatus.text}
               </p>
             )}
+            {coverStatus?.tone === "pending" && (
+              <p className="stack-help cover-save-note" role="status" aria-busy="true">
+                {coverStatus.text}
+              </p>
+            )}
             {coverStatus?.tone === "error" && (
               <p className="form-error cover-save-note" role="alert">
                 {coverStatus.text}
               </p>
             )}
             {coverStatus?.stale && (
-              <button type="button" className="button ghost small" onClick={showLatestCover}>
+              <button type="button" className="button ghost small" onClick={() => void showLatestCover()}>
                 Show the latest
               </button>
             )}
