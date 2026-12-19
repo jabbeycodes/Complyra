@@ -719,8 +719,10 @@ import {
   buildReconciliationChecklist,
   compareOrderExpiry,
   daysUntilReview,
+  assertPrescriptionUpload,
   isReconciliationTrigger,
   medicationStaysOnMar,
+  missingScriptMessage,
   orderExpiry,
   projectOrderToMedication,
   validateOrderInput,
@@ -6237,7 +6239,7 @@ export class HostedApi implements ComplyraApi {
   }
 
   async getChartFile(input: {
-    type: "renewal" | "discontinue" | "training" | "version" | "consultation";
+    type: "renewal" | "discontinue" | "training" | "version" | "consultation" | "prescription";
     id: string;
   }): Promise<{ blob: Blob; name: string } | null> {
     const session = await this.requireSession();
@@ -6320,6 +6322,16 @@ export class HostedApi implements ComplyraApi {
     const file = mapChartFile(fileRow);
     if (input.type === "consultation" && !canSeeAppointments(session.roleKey)) {
       throw new Error("You cannot view Health records.");
+    }
+    // D61: a medication's script opens for anyone who sees the medication
+    // board / MAR; the row and the stored object were only readable at all
+    // because chart_files_select / care_plan_docs_storage_select passed
+    // private.can_read_individual (the caseload).
+    if (input.type === "prescription") {
+      if (!canSeeMeds(session.roleKey)) {
+        throw new Error("You cannot view medication scripts.");
+      }
+      if (file.kind !== "prescription") return null;
     }
     const { data: blob, error: downloadError } = await this.client.storage
       .from(CHART_BUCKET)
@@ -8203,7 +8215,7 @@ export class HostedApi implements ComplyraApi {
   private async saveChartFile(
     session: SessionUser,
     individualId: string,
-    kind: "renewal" | "discontinue" | "other",
+    kind: "renewal" | "discontinue" | "other" | "prescription",
     file: File,
   ): Promise<string> {
     return (await this.saveChartFileRecord(session, individualId, kind, file)).id;
@@ -8217,13 +8229,21 @@ export class HostedApi implements ComplyraApi {
   private async saveChartFileRecord(
     session: SessionUser,
     individualId: string,
-    kind: "renewal" | "discontinue" | "other",
+    kind: "renewal" | "discontinue" | "other" | "prescription",
     file: File,
     link?: { renewalId: string; evidenceKind: string; title?: string | null },
   ): Promise<{ id: string; storagePath: string }> {
     const fileId = crypto.randomUUID();
     const storagePath = `${session.agencyId}/${individualId}/chart/${fileId}/${file.name}`;
-    const mime = file.type || (kind === "other" ? "application/octet-stream" : "application/pdf");
+    const mime =
+      file.type ||
+      (kind === "other"
+        ? "application/octet-stream"
+        : kind === "prescription" && !/\.pdf$/i.test(file.name)
+          ? /\.png$/i.test(file.name)
+            ? "image/png"
+            : "image/jpeg"
+          : "application/pdf");
     const { error: uploadError } = await this.client.storage
       .from(CHART_BUCKET)
       .upload(storagePath, file, { contentType: mime, upsert: false });
@@ -15521,9 +15541,11 @@ export class HostedApi implements ComplyraApi {
   ): Promise<MedicationOrder> {
     const session = await this.requireSession();
     if (!canManageMedicationOrders(session.roleKey)) {
-      throw new Error("Only a nurse or Program Manager creates medication orders.");
+      throw new Error("Only an RN can add a medication order.");
     }
     const draft = validateOrderInput(input);
+    const scriptFile = input.prescriptionFile ?? null;
+    if (scriptFile) assertPrescriptionUpload(scriptFile);
     // T94 entry gate: a medication matching an active chart allergy is not
     // saved until the person entering it has seen the warning.
     const conflicts = await this.orderAllergyConflicts(
@@ -15534,6 +15556,11 @@ export class HostedApi implements ComplyraApi {
     if (conflicts.length > 0 && !input.allergyWarningAcknowledged) {
       throw new AllergyConflictError("entry", conflicts);
     }
+    // D61: the script is filed on the chart first so the order row can
+    // point at it; if the order then fails, the filed script is removed.
+    const script = scriptFile
+      ? await this.saveChartFileRecord(session, input.individualId, "prescription", scriptFile)
+      : null;
     const { data, error } = await this.client
       .from("medication_orders")
       .insert({
@@ -15552,11 +15579,24 @@ export class HostedApi implements ComplyraApi {
         status: "draft",
         created_by: session.userId,
         created_by_name: session.fullName,
+        prescription_file_id: script?.id ?? null,
       })
       .select("*")
       .single();
+    if (error && script) {
+      await this.discardFiledScript(session, script);
+    }
     throwIf(error, "Could not create the medication order.");
     const order = mapMedicationOrder(data as Record<string, unknown>);
+    if (script && scriptFile) {
+      await this.audit(
+        session,
+        "medication.prescription_uploaded",
+        `${session.fullName} uploaded the prescription (script) for ${draft.medicationName}: ${scriptFile.name}`,
+        "medication_order",
+        order.id,
+      );
+    }
     await this.audit(
       session,
       "medication.order_created",
@@ -15582,7 +15622,7 @@ export class HostedApi implements ComplyraApi {
   ): Promise<MedicationOrder> {
     const { session, order } = await this.medOrderOrThrow(orderId);
     if (!canManageMedicationOrders(session.roleKey)) {
-      throw new Error("Only a nurse or Program Manager edits medication orders.");
+      throw new Error("Only an RN can edit a medication order.");
     }
     if (order.status !== "draft") {
       throw new Error("Only a draft order can be edited. Discontinue and reorder instead.");
@@ -15646,10 +15686,15 @@ export class HostedApi implements ComplyraApi {
   ): Promise<MedicationOrder> {
     const { session, order } = await this.medOrderOrThrow(orderId);
     if (!canManageMedicationOrders(session.roleKey)) {
-      throw new Error("Only a nurse or Program Manager activates medication orders.");
+      throw new Error("Only an RN can activate a medication order.");
     }
     if (order.status !== "draft") {
       throw new Error("Only a draft order can be activated.");
+    }
+    // D61: no script, no activation — refused before any MAR write. The
+    // database trigger refuses the same flip.
+    if (!order.prescriptionFileId) {
+      throw new Error(missingScriptMessage(order.medicationName));
     }
     // T94 activation gate: re-read the chart's allergies NOW and refuse a
     // matching order without an override reason — before any MAR write.
@@ -15814,7 +15859,7 @@ export class HostedApi implements ComplyraApi {
   async discardMedicationOrder(orderId: string, reason?: string): Promise<MedicationOrder> {
     const { session, order } = await this.medOrderOrThrow(orderId);
     if (!canManageMedicationOrders(session.roleKey)) {
-      throw new Error("Only a nurse or Program Manager discards medication orders.");
+      throw new Error("Only an RN can discard a medication order.");
     }
     if (order.status !== "draft") {
       throw new Error("Only a draft order can be discarded. Discontinue an active order instead.");
@@ -15854,7 +15899,7 @@ export class HostedApi implements ComplyraApi {
   ): Promise<MedicationOrder> {
     const { session, order } = await this.medOrderOrThrow(orderId);
     if (!canManageMedicationOrders(session.roleKey)) {
-      throw new Error("Only a nurse or Program Manager discontinues medication orders.");
+      throw new Error("Only an RN can discontinue a medication order.");
     }
     if (order.status !== "active") {
       throw new Error("Only an active order can be discontinued.");
@@ -15894,6 +15939,65 @@ export class HostedApi implements ComplyraApi {
       discontinued.id,
     );
     return discontinued;
+  }
+
+  /**
+   * D61: attach (or replace) the prescription (script) on a draft or active
+   * order. The RN only. The file is filed on the chart as a "prescription"
+   * chart file; the order points at it, and on an active order the database
+   * carries the new script onto the MAR medication. Earlier scripts stay on
+   * file as history.
+   */
+  async attachMedicationOrderScript(orderId: string, file: File): Promise<MedicationOrder> {
+    const { session, order } = await this.medOrderOrThrow(orderId);
+    if (!canManageMedicationOrders(session.roleKey)) {
+      throw new Error("Only an RN can upload a medication order's script.");
+    }
+    if (order.status !== "draft" && order.status !== "active") {
+      throw new Error("A script can only be attached to a draft or active order.");
+    }
+    assertPrescriptionUpload(file);
+    const script = await this.saveChartFileRecord(session, order.individualId, "prescription", file);
+    const { data, error } = await this.client
+      .from("medication_orders")
+      .update({ prescription_file_id: script.id })
+      .eq("id", orderId)
+      .eq("agency_id", session.agencyId)
+      .select("*")
+      .maybeSingle();
+    if (error || !data) {
+      await this.discardFiledScript(session, script);
+      throwIf(error, "Could not attach the script to the order.");
+      throw new Error("Could not attach the script to the order.");
+    }
+    const updated = mapMedicationOrder(data as Record<string, unknown>);
+    await this.audit(
+      session,
+      order.prescriptionFileId
+        ? "medication.prescription_replaced"
+        : "medication.prescription_uploaded",
+      `${session.fullName} ${order.prescriptionFileId ? "replaced" : "uploaded"} the prescription (script) for ${order.medicationName}: ${file.name}`,
+      "medication_order",
+      orderId,
+    );
+    return updated;
+  }
+
+  /** D61: undo a script filed for an order write that then failed. */
+  private async discardFiledScript(
+    session: SessionUser,
+    script: { id: string; storagePath: string },
+  ) {
+    try {
+      await this.client.from("chart_files").delete().eq("id", script.id);
+      await this.removeChartObject(script.storagePath);
+    } catch (cleanupError) {
+      await this.recordChartFileCleanupPending(
+        session,
+        script,
+        (cleanupError as Error).message,
+      ).catch(() => undefined);
+    }
   }
 
   async listReconciliations(

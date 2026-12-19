@@ -54,6 +54,7 @@ import MarMonthGrid from "../MarMonthGrid";
 import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 import "./marPhone.css";
 import "../marMonth.css";
+import MedicationScriptLink from "../medicationOrders/MedicationScriptLink";
 
 type MarTab = "scheduled" | "prn" | "other" | "month";
 type RecordChoice = MedDoseMarkStatus | DoseExceptionKind;
@@ -1060,6 +1061,12 @@ export default function MobileMar({
                       />
                     )
                   )}
+                  {/* D61: the medication's script (share sheet in the app). */}
+                  <MedicationScriptLink
+                    compact
+                    fileId={med.inventory.prescriptionFileId}
+                    medicationName={med.inventory.medicationName}
+                  />
                 </div>
               );
             })}
@@ -1166,6 +1173,11 @@ export default function MobileMar({
                 </button>
               )}
               </div>
+              <MedicationScriptLink
+                compact
+                fileId={item.prescriptionFileId}
+                medicationName={item.medicationName}
+              />
               {countsUnavailable ? (
                 <CountUnavailable onRetry={() => void reload()} />
               ) : (

@@ -6014,6 +6014,44 @@ th {
   margin-top: 2px;
   color: var(--clay);
 }
+/* D61: per-medication prescription (script) link — icon + words. */
+.med-script-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 6px 0;
+}
+.med-script-label,
+.med-script-missing {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.med-script-missing {
+  font-weight: 500;
+  color: var(--muted);
+}
+.med-script-line svg {
+  flex: none;
+}
+.med-script-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.med-script-needed {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 6px 0;
+}
+.med-script-needed svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--clay);
+}
 .clinical-renewals {
   display: grid;
   gap: 10px;

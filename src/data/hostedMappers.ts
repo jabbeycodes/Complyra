@@ -308,6 +308,7 @@ export function mapMedication(row: Row): Medication {
     lastDeliveryOn: isoDate(row.last_delivery_on),
     lastCountdownOn: isoDate(row.last_countdown_on),
     sourceOrderId: strOrNull(row.source_order_id),
+    prescriptionFileId: strOrNull(row.prescription_file_id),
   };
 }
 
@@ -346,6 +347,9 @@ export function mapMedicationOrder(row: Row): MedicationOrder {
     discardedByName: str(row.discarded_by_name),
     discardedAt: isoDateTime(row.discarded_at),
     discardReason: str(row.discard_reason),
+    prescriptionFileId: strOrNull(row.prescription_file_id),
+    source: row.source === "pcsp" ? "pcsp" : "manual",
+    sourceItemId: strOrNull(row.source_item_id),
     createdAt: isoDateTime(row.created_at) ?? "",
     updatedAt: isoDateTime(row.updated_at) ?? "",
   };

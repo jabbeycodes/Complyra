@@ -98,6 +98,7 @@ import MonthlyEquipmentCard from "./MonthlyEquipmentCard";
 import AloneTimeCard from "./AloneTimeCard";
 import MarCard from "./MarCard";
 import MedicationOrdersCard from "./medicationOrders/MedicationOrdersCard";
+import MedicationScriptLink from "./medicationOrders/MedicationScriptLink";
 import ReconciliationCard from "./medicationOrders/ReconciliationCard";
 import ChartMessagesCard from "./messaging/ChartMessagesCard";
 import TrainingSignCard from "./TrainingSignCard";
@@ -961,6 +962,12 @@ export default function IndividualChart({
                     {orderExpiryNote} — a prescriber review is needed.
                   </p>
                 )}
+                {/* D61: the Therap-style script link, for everyone who
+                    sees this board (caseload staff, DSPs included). */}
+                <MedicationScriptLink
+                  fileId={med.prescriptionFileId}
+                  medicationName={med.name}
+                />
                 {canRecordDelivery(session.roleKey) && (
                   <DeliveryForm
                     defaultRemaining={prefill}

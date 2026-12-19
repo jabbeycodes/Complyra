@@ -28,6 +28,40 @@ export const ORDER_REVIEW_LEAD_DAYS = 14;
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
+/** D61: largest prescription (script) upload, matching the care-plan-docs bucket limit. */
+export const PRESCRIPTION_MAX_BYTES = 10 * 1024 * 1024;
+const PRESCRIPTION_NAME_RE = /\.(pdf|png|jpe?g)$/i;
+const PRESCRIPTION_MIME = new Set(["application/pdf", "image/png", "image/jpeg"]);
+
+/**
+ * D61: the script must be a PDF, or a photo / scan of the paper
+ * prescription (PNG or JPG), no bigger than 10 MB. Throws a plain-words
+ * message otherwise.
+ */
+export function assertPrescriptionUpload(file: File) {
+  const mime = (file.type || "").toLowerCase();
+  if (!(PRESCRIPTION_MIME.has(mime) || (!mime && PRESCRIPTION_NAME_RE.test(file.name)))) {
+    throw new Error("Upload the prescription (script) as a PDF, PNG, or JPG.");
+  }
+  if (file.size > PRESCRIPTION_MAX_BYTES) {
+    throw new Error("The prescription (script) file is larger than 10 MB. Upload a smaller scan.");
+  }
+}
+
+/**
+ * D61: the refusal shown when an order without a script is activated —
+ * names what is missing in plain words. The database trigger raises the
+ * same sentence.
+ */
+export function missingScriptMessage(medicationName: string) {
+  return `This order cannot be activated yet: the prescription (script) for ${medicationName} has not been uploaded. Upload the script, then activate.`;
+}
+
+/** D61: is this order still waiting for its prescription (script)? */
+export function orderNeedsScript(order: Pick<MedicationOrder, "prescriptionFileId">) {
+  return !order.prescriptionFileId;
+}
+
 export interface ValidatedOrderDraft {
   medicationName: string;
   dose: string;

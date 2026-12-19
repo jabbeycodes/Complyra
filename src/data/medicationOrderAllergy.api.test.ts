@@ -12,6 +12,10 @@ import { DEMO_PASSWORD, type CreateMedicationOrderInput } from "./types";
 import { isAllergyConflictError } from "./medicationAllergy";
 import type { Allergy } from "./planStack";
 
+/** D61: a prescription (script) on file, so activation is not refused for a missing script. */
+const testScript = () => new File(["%PDF-1.4"], "script.pdf", { type: "application/pdf" });
+
+
 async function setup() {
   const store = new MemoryStore(structuredClone(createEvergreenSeed()));
   const api = new LocalApi(store);
@@ -42,6 +46,7 @@ function orderInput(individualId: string, medicationName: string): CreateMedicat
     scheduleTimes: ["08:00", "20:00"],
     prescriberName: "Dr. Prescriber",
     reason: "Infection",
+    prescriptionFile: testScript(),
   };
 }
 
@@ -66,6 +71,7 @@ test("entry: a drug matching an active allergy is warned and not saved until ack
   assert.equal(before.filter((o) => o.medicationName === "Amoxicillin").length, 0, "nothing saved");
 
   const draft = await api.createMedicationOrder({
+    prescriptionFile: testScript(),
     ...orderInput(person.id, "Amoxicillin"),
     allergyWarningAcknowledged: true,
   });
@@ -77,6 +83,7 @@ test("activation: refused without an override; succeeds with a reason, which is 
   const { store, api, person } = await setup();
   await api.updateIndividualAllergies(person.id, [ANTIBIOTIC_ALLERGY]);
   const draft = await api.createMedicationOrder({
+    prescriptionFile: testScript(),
     ...orderInput(person.id, "Amoxicillin"),
     allergyWarningAcknowledged: true,
   });
@@ -143,6 +150,7 @@ test("discard: a draft can be discarded, never reaches the MAR, and the discard 
   const { store, api, person } = await setup();
   await api.updateIndividualAllergies(person.id, [ANTIBIOTIC_ALLERGY]);
   const draft = await api.createMedicationOrder({
+    prescriptionFile: testScript(),
     ...orderInput(person.id, "Amoxicillin"),
     allergyWarningAcknowledged: true,
   });
