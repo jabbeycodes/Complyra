@@ -2,7 +2,7 @@ import Packets from "./Packets";
 import RightsPackets from "./RightsPackets";
 import { useEffect, useRef, useState } from 'react';
 import { useData } from '../../data/DataProvider';
-import { canConfigureConsentTypes, canManageConsents, canSeeConsents, consentDisplayText, consentOutcomeLabel, consentGaps, consentStatus, consentStatusFor, scopeConsentRegister, type ConsentDraft, type ConsentRegister, type ConsentType } from '../../data/consents';
+import { canConfigureConsentTypes, canManageConsents, canSeeConsents, consentDisplayText, consentOutcomeLabel, consentGaps, consentRegisterPerson, consentStatus, consentStatusFor, scopeConsentRegister, type ConsentDraft, type ConsentRegister, type ConsentType } from '../../data/consents';
 import { consentDeclinedText, consentProblemsText, individualConsentStanding } from '../overview/consentCompliance';
 import { todayStamp } from '../../data/status';
 import { formatDateLong } from '../../components';
@@ -39,7 +39,7 @@ export function consentVersionNumbers(register: ConsentRegister) {
     return numbers;
 }
 function printSummary(register: ConsentRegister, individualId: string, brand: ReportBrand) {
-    const person = register.individuals.find(p => p.id === individualId);
+    const person = consentRegisterPerson(register, individualId);
     const versionNumbers = consentVersionNumbers(register);
     const { doc: pdf, margin, y: titleBottom } = startBrandedDoc(`Consent summary: ${person?.fullName ?? 'Individual'}`, brand);
     let y = titleBottom;
@@ -152,7 +152,11 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
         setEditId(undefined);
         setDraft({ individualId: personId, typeId, covers: prior?.covers ?? '', giver: prior?.giver ?? 'individual', giverName: prior?.giverName ?? '', relationship: prior?.relationship ?? 'Self', signedOn: '', effectiveOn: todayStamp(), reviewOn: '', supersedesId: prior?.id ?? null, outcome: prior?.outcome });
     }
-    const people = data?.individuals.filter(p => (!individualId || p.id === individualId) && (!site || p.siteId === site)) ?? [];
+    // T533: the register page lists active people only; a discharged
+    // person's archived chart (individualId) still reads their history.
+    const people = (individualId
+        ? [data && consentRegisterPerson(data, individualId)].filter((p): p is NonNullable<typeof p> => Boolean(p))
+        : data?.individuals.filter(p => !site || p.siteId === site)) ?? [];
     const versionNumbers = data ? consentVersionNumbers(data) : new Map<string, number>();
     const staffName = (userId: string) => workspace?.staff.find(s => s.id === userId)?.name ?? (userId === session?.userId ? session?.fullName : undefined) ?? 'A team member';
     const standingFor = (personId: string) => {

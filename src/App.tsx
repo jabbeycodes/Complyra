@@ -144,7 +144,7 @@ import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
 import PipelineGrantsControl from "./features/roles/PipelineGrantsControl";
-import { INTAKE_GRANT_KEYS, PAYROLL_GRANT_KEYS, PROTECTED_VALUE_GRANT_KEYS, STAFF_ASSIGNMENT_GRANT_KEYS, TIME_EXCEPTION_GRANT_KEYS, TIMECLOCK_GRANT_KEYS } from "./data/ispConfiguration";
+import { DISCHARGE_GRANT_KEYS, INTAKE_GRANT_KEYS, PAYROLL_GRANT_KEYS, PROTECTED_VALUE_GRANT_KEYS, STAFF_ASSIGNMENT_GRANT_KEYS, TIME_EXCEPTION_GRANT_KEYS, TIMECLOCK_GRANT_KEYS, TRANSFER_GRANT_KEYS } from "./data/ispConfiguration";
 import {
   canReviewDocuments,
 } from "./features/documents/documents";
@@ -2467,6 +2467,47 @@ function WorkspaceApp() {
                                 roleKey={member.roleKey}
                                 onChanged={notify}
                                 keys={TIME_EXCEPTION_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {/* T528 / T534: the move and discharge keys are
+                              grantable per person (set_pipeline_permission_grant
+                              carries both); without these sections they could
+                              only be switched for a whole role. */}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Moving people between houses</h3>
+                              <p className="cell-sub">
+                                Administrators and program managers hold this by default; grant it to anyone else
+                                here. Every grant, revoke and move is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-transfer-grant`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={TRANSFER_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Discharging people</h3>
+                              <p className="cell-sub">
+                                Administrators and program managers hold this by default; grant it to anyone else
+                                here. Holders can also read discharged people’s charts. Every grant, revoke and
+                                discharge is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-discharge-grant`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={DISCHARGE_GRANT_KEYS}
                                 showHistory={false}
                               />
                             </section>

@@ -36,7 +36,9 @@ export default function CareScreeningAttention({
       title: `${t.name}: ${status}`,
       date: s.due_on
     }] : [];
-  })].filter(n => !siteId || workspace?.individuals.some(p => p.id === n.person && p.siteId === siteId)) : [];
+    // T533: active people only (workspace.individuals never holds a
+    // discharged person), whether or not a house is chosen.
+  })].filter(n => workspace?.individuals.some(p => p.id === n.person && (!siteId || p.siteId === siteId))) : [];
   return <section className="panel care-records" aria-label="Care reviews and screenings"><h2>Care reviews and screenings</h2>{error ? <p role="alert">{error}</p> : !data ? <p role="status">Loading care deadlines…</p> : !notices.length ? <p>No care reviews or screenings need attention.</p> : <ul>{notices.map(n => {
         const person = workspace?.individuals.find(p => p.id === n.person);
         return <li key={n.id}><button className="button" disabled={!person} onClick={() => person && onOpenPerson(person.name)}>{person?.name ?? 'Individual'} — {n.title} — due {n.date}</button></li>;

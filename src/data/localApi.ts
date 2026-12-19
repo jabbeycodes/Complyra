@@ -27,7 +27,7 @@ import {
 import { normalizeAgencyIdentity, type AgencyIdentity } from "./agencyIdentity";
 import { buildConsentPacketPdf } from '../pdf/consentPacketPdf';
 import { PACKET_ITEMS, PACKET_SECTIONS, PACKET_COPY_VERSION, itemSignature, packetSignedOn, HEALTH_SCOPE, newPacketToken, tokenHash, assertPacketDates, assertPacketTypes, validatePacketSubmission, packetSignerDate, packetFile, packetOutstanding, type ConsentPacket, type PacketCreateInput, type PacketPublicView, type PacketEvidence, type PacketChoices, type PacketSignature } from './consentPackets';
-import { DEFAULT_CONSENT_TYPES, consentOnFile, assertSingleConsentActivation, consentDraftFields, assertConsentRole, canConfigureConsentTypes, canManageConsents, consentAlertEntityIds, consentAlertPairs, consentAlerts, consentStatus, isConsentInForce, isStaleConsentNotification, validateConsentDraft, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
+import { DEFAULT_CONSENT_TYPES, consentOnFile, assertSingleConsentActivation, consentDraftFields, assertConsentRole, canConfigureConsentTypes, canManageConsents, consentAlertEntityIds, consentAlertPairs, consentAlerts, consentStatus, isConsentInForce, isStaleConsentNotification, splitConsentPeople, validateConsentDraft, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, rightsPacketAlerts, rightsTrackingFor, validateRightsCompletion, validateRightsPacketStart, type RightsPacket, type RightsPacketCompletion } from "./rightsPackets";
 import { emptyCareData, canViewCare, canViewScreening, canManageCare, canApproveCare, canAcknowledgeCare, validateCareDraft, validateScreening, overdueCare, screeningStatus, type CareAction, type CareScreeningData } from "./careScreening";
 import { recheckQaItemForScoring } from "./qaAudit";
@@ -295,6 +295,8 @@ import {
   dischargeReasonLabel,
   dischargeReasonProblem,
   isDischarged,
+  isNoticeAboutDischargedPerson,
+  rowIdsForPerson,
   readmitNoteProblem,
   readmitSiteOption,
   type DischargeHistoryRow,
@@ -5094,7 +5096,11 @@ export class LocalApi implements ComplyraApi {
         const allRecords = (db.consents ?? []).filter(r => r.agencyId === session.agencyId && ids.has(r.individualId));
         const revocations = (db.consentRevocations ?? []).filter(r => allRecords.some(c => c.id === r.consentId));
         const records = session.roleKey === 'dsp' ? allRecords.filter(r => isConsentInForce(consentStatus(r, allRecords, revocations))) : allRecords;
-        return structuredClone({ types: db.consentTypes?.[session.agencyId] ?? DEFAULT_CONSENT_TYPES, individuals, records,
+        // T533: discharged people leave every consent count, gap, alert and
+        // score; their records stay readable on the archived chart only.
+        const split = splitConsentPeople(individuals);
+        return structuredClone({ types: db.consentTypes?.[session.agencyId] ?? DEFAULT_CONSENT_TYPES,
+            individuals: split.active, dischargedIndividuals: split.discharged, records,
             revocations: session.roleKey === 'dsp' ? [] : revocations });
     }
     private consentForWrite(id: string) {
@@ -5187,10 +5193,12 @@ export class LocalApi implements ComplyraApi {
         for (const packet of await this.listConsentPackets()) {
             if (!packetOutstanding(packet))
                 continue;
-            outstandingPacketIds.add(packet.id);
+            // T533: register.individuals is active people only, so a
+            // discharged person's packet is neither chased nor kept live.
             const person = register.individuals.find(p => p.id === packet.individualId);
             if (!person)
                 continue;
+            outstandingPacketIds.add(packet.id);
             const pseudo: ConsentRegister = { ...register, individuals: [person], types: [{ id: 'packet', label: 'Outstanding consent packet', required: true, medication: true }], records: [], revocations: [] };
             for (const alert of consentAlerts(pseudo, this.store.db.memberships))
                 this.pushRecognitionNotification({ ...alert, type: 'consent.packet_outstanding', entityType: 'consent_packet', entityId: packet.id, dedupeKey: `consent.packet_outstanding:${packet.id}:${alert.userId ?? alert.roleKey}` });
@@ -8410,8 +8418,9 @@ export class LocalApi implements ComplyraApi {
     if (!canAccessSite(session, siteId)) {
       throw new Error("Site not found or outside your assigned access.");
     }
+    // T533: active people only (a discharged person holds no place here).
     const people = this.store.db.individuals.filter(
-      (row) => row.siteId === siteId && row.agencyId === session.agencyId,
+      (row) => row.siteId === siteId && row.agencyId === session.agencyId && !isDischarged(row),
     );
     const rules = this.agencyOperatingRules();
     // Yesterday and the dose clock are Central, the same day the closed-app
@@ -8502,8 +8511,9 @@ export class LocalApi implements ComplyraApi {
     if (!canAccessSite(session, siteId)) {
       throw new Error("Site not found or outside your assigned access.");
     }
+    // T533: active people only (a discharged person holds no place here).
     const people = this.store.db.individuals.filter(
-      (row) => row.siteId === siteId && row.agencyId === session.agencyId,
+      (row) => row.siteId === siteId && row.agencyId === session.agencyId && !isDischarged(row),
     );
     const peopleRefs = people.map((p) => ({ id: p.id, name: p.fullName }));
     const peopleIds = new Set(people.map((p) => p.id));
@@ -8650,7 +8660,8 @@ export class LocalApi implements ComplyraApi {
     }
     const names = new Map(
       this.store.db.individuals
-        .filter((p) => p.siteId === siteId && p.agencyId === session.agencyId)
+        // T533: active people only.
+        .filter((p) => p.siteId === siteId && p.agencyId === session.agencyId && !isDischarged(p))
         .map((p) => [p.id, p.fullName]),
     );
     return this.aloneTimeRows()
@@ -9082,6 +9093,8 @@ export class LocalApi implements ComplyraApi {
         .filter(
           (person) =>
             person.agencyId === session.agencyId &&
+            // T533: a discharged person's orders leave the worklist.
+            !isDischarged(person) &&
             canReadIndividual(
               session,
               person,
@@ -11958,6 +11971,13 @@ export class LocalApi implements ComplyraApi {
       actedByName: session.fullName,
       createdAt: now,
     });
+    // T533: the person's unread notices stop counting (badges, bell
+    // worklists); read ones stay as history. Event reports are exempt.
+    const relatedIds = rowIdsForPerson(db, person.id);
+    for (const row of db.notifications ?? []) {
+      if (row.agencyId === person.agencyId && !row.readAt &&
+          isNoticeAboutDischargedPerson(row, person.id, relatedIds)) row.readAt = now;
+    }
     // Activity gets actor, house and reason only; the note stays on the
     // discharge history row (archive readers), never in the shared log.
     log(
@@ -16142,8 +16162,9 @@ export class LocalApi implements ComplyraApi {
       (row) => row.id === siteId && row.agencyId === session.agencyId,
     );
     if (!site) throw new Error("Site not found.");
+    // T533: active people only (a discharged person holds no place here).
     const people = this.store.db.individuals.filter(
-      (row) => row.siteId === siteId && row.agencyId === session.agencyId,
+      (row) => row.siteId === siteId && row.agencyId === session.agencyId && !isDischarged(row),
     );
     // PR #261: the site tally classifies by the on-hand countdown, so
     // dose marks load per person (from their oldest count baseline
@@ -22063,6 +22084,8 @@ export class LocalApi implements ComplyraApi {
     const followup = Math.max(1, this.rulesForAgency(session.agencyId).orderSignatureFollowupDays);
     return this.store.db.physicianOrderRequests!
       .filter((r) => r.agencyId === session.agencyId && r.status === "awaiting_signature" && r.printedAt)
+      // T533: no follow-up is owed for a discharged person's letter.
+      .filter((r) => !isDischarged(this.store.db.individuals.find((p) => p.id === r.individualId)))
       .filter((r) => {
         try {
           accessibleIndividual(this.store, session, r.individualId);

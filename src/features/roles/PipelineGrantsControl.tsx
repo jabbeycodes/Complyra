@@ -41,13 +41,20 @@ export default function PipelineGrantsControl({
   /** The per-person change history; shown once per person (the first section). */
   showHistory?: boolean;
 }) {
-  const { api, session } = useData();
+  const { api, session, workspace } = useData();
   const [grants, setGrants] = useState<StaffPermissionGrant[] | null>(null);
   const [history, setHistory] = useState<Activity[] | null>(null);
   const [historyError, setHistoryError] = useState("");
   const [busyKey, setBusyKey] = useState<PipelineGrantableKey | null>(null);
   const [error, setError] = useState("");
-  const rolePermissions = ROLE_TEMPLATES.find((t) => t.key === roleKey)?.permissions;
+  // T534: "Included with this role" reads the agency's own role settings
+  // (Roles & Access, what private.has_permission() reads), falling back to
+  // the template only before they load. Reading the template alone showed a
+  // key the agency had switched off for the role as included, and locked
+  // the per-person grant.
+  const rolePermissions =
+    workspace?.roles?.find((r) => r.key === roleKey)?.permissions ??
+    ROLE_TEMPLATES.find((t) => t.key === roleKey)?.permissions;
   const canReadHistory = showHistory && Boolean(api.listActivity && session);
 
   const loadHistory = useCallback(async () => {

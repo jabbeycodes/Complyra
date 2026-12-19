@@ -52,7 +52,11 @@ export default function Packets({ individualId, attentionOnly = false, siteId, o
     } }
     if (!visible)
         return null;
-    const shown = packets.filter(p => (!individualId || p.individualId === individualId) && (!siteId || workspace?.individuals.some(i => i.id === p.individualId && i.siteId === siteId)) && (!attentionOnly || packetOutstanding(p)));
+    // T533: outside one chart, only active people's packets are listed or
+    // counted (workspace.individuals holds active people only); a discharged
+    // person's packets stay on their archived chart.
+    const activeIds = new Set((workspace?.individuals ?? []).map(i => i.id));
+    const shown = packets.filter(p => (individualId ? p.individualId === individualId : activeIds.has(p.individualId)) && (!siteId || workspace?.individuals.some(i => i.id === p.individualId && i.siteId === siteId)) && (!attentionOnly || packetOutstanding(p)));
     if (attentionOnly)
         return manage && shown.length > 0 ? <section className="consents"><h2>Outstanding consent packets</h2><ul>{shown.map(p => <li key={p.id}><a href="#/consents">{p.snapshot.individualName}: {packetStatus(p)} — unsigned since {p.sentAt?.slice(0, 10)}</a></li>)}</ul></section> : null;
     const fmt = (iso: string | null) => iso ? formatConsentTimestamp(iso) : '—';

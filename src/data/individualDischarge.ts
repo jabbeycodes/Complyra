@@ -201,3 +201,51 @@ export function readmitSiteOption(input: {
 export function activeIndividuals<T extends { status?: string | null }>(people: readonly T[]): T[] {
   return people.filter((person) => !isDischarged(person));
 }
+
+/**
+ * T533: notices about a discharged person stop counting. At discharge the
+ * person's UNREAD notices (badge counts, bell worklists) are retired; read
+ * notices stay as history. Event-report notices are exempt: a report about
+ * something that happened before the discharge must still be reviewed and
+ * closed (T456).
+ *
+ * A notice is "about" the person when its entity is the person (or a
+ * `person:…` key such as a missing-consent gap), any row tied to the person
+ * (a consent, packet, medicine, order, renewal, care plan, …), or it links
+ * into the person's chart. Mirrors private.retire_discharged_person_notices
+ * (20261220090000); a pgTAP file pins the hosted half.
+ */
+export const DISCHARGE_NOTICE_EXEMPT_ENTITY_TYPES: readonly string[] = ["ger_report", "incident"];
+
+export function isNoticeAboutDischargedPerson(
+  row: { type: string; entityType?: string | null; entityId?: string | null; deepLink?: string | null },
+  personId: string,
+  relatedEntityIds: ReadonlySet<string>,
+): boolean {
+  if (row.type.startsWith("ger.")) return false;
+  if (row.entityType && DISCHARGE_NOTICE_EXEMPT_ENTITY_TYPES.includes(row.entityType)) return false;
+  const entityId = row.entityId ?? "";
+  if (entityId && (entityId === personId || entityId.startsWith(`${personId}:`) || relatedEntityIds.has(entityId))) {
+    return true;
+  }
+  return Boolean(row.deepLink && row.deepLink.includes(`/plans/${personId}`));
+}
+
+/**
+ * Ids of every local row tied to one person (any collection whose rows carry
+ * `individualId`): the local mirror of the catalog scan the hosted retire
+ * function does over tables with an individual_id column.
+ */
+export function rowIdsForPerson(db: object, personId: string): Set<string> {
+  const ids = new Set<string>();
+  for (const value of Object.values(db)) {
+    if (!Array.isArray(value)) continue;
+    for (const row of value as unknown[]) {
+      if (row && typeof row === "object") {
+        const record = row as { id?: unknown; individualId?: unknown };
+        if (record.individualId === personId && typeof record.id === "string") ids.add(record.id);
+      }
+    }
+  }
+  return ids;
+}
