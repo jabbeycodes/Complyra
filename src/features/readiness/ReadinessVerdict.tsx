@@ -91,7 +91,7 @@ export function ReadinessVerdictBlock({
   if (error) {
     return (
       <span className="readiness-verdict-note" role="alert">
-        Readiness could not be checked: {error}
+        {`Readiness could not be checked: ${error}`}
       </span>
     );
   }

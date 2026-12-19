@@ -427,6 +427,10 @@ import {
   normalizeGuardianContacts,
   normalizeProfile,
   coverProfileForSave,
+  coverConflicts,
+  coverPatch,
+  CoverSaveConflictError,
+  type CoverSaveOptions,
   normalizeProviderContacts,
   isObligationActive,
   proposeFromPcsp,
@@ -981,10 +985,18 @@ export interface ComplyraApi {
     signatureName: string,
     signatureMark: string,
   ): Promise<void>;
+  /**
+   * Save the cover page. With `options.baseline` (the copy the editor was
+   * opened from) only the changed fields are written and the save is
+   * refused with CoverSaveConflictError if someone else changed one of them
+   * meanwhile (T524). Resolves with the profile as stored after the save,
+   * read back from the server — never the local draft.
+   */
   updateIndividualProfile(
     individualId: string,
     profile: IndividualProfile,
-  ): Promise<void>;
+    options?: CoverSaveOptions,
+  ): Promise<IndividualProfile>;
   /**
    * Issue #81 — narrowly scoped contact update. Only guardians (personal
    * contacts) and provider contacts are written; the rest of the profile is
@@ -7256,7 +7268,7 @@ export class LocalApi implements ComplyraApi {
     await persistMeta(this.store);
   }
 
-  async updateIndividualProfile(individualId: string, profile: IndividualProfile) {
+  async updateIndividualProfile(individualId: string, profile: IndividualProfile, options: CoverSaveOptions = {}) {
     const session = assertSession(this.store);
     if (!canEditCover(session.roleKey)) {
       throw new Error("Only a PM or administrator can edit cover-page fields.");
@@ -7264,10 +7276,17 @@ export class LocalApi implements ComplyraApi {
     const person = this.store.db.individuals.find((p) => p.id === individualId);
     if (!person) throw new Error("Individual not found.");
     accessibleIndividual(this.store, session, person.id);
+    // T524: write only what this editor changed, and never over a newer save.
+    const patch = options.baseline ? coverPatch(profile, options.baseline) : profile;
+    if (options.baseline) {
+      const conflicts = coverConflicts(normalizeProfile(person, person.profile ?? null), options.baseline, patch);
+      if (conflicts.length) throw new CoverSaveConflictError(conflicts);
+    }
     // T521: N/A records are kept from the stored profile (setReadinessExclusion owns them).
-    person.profile = coverProfileForSave(person, person.profile ?? null, profile);
-    if (profile.legalName.trim()) person.fullName = profile.legalName.trim();
+    person.profile = coverProfileForSave(person, person.profile ?? null, patch as IndividualProfile);
+    if ("legalName" in patch && person.profile.legalName.trim()) person.fullName = person.profile.legalName.trim();
     await persistMeta(this.store);
+    return normalizeProfile(person, person.profile);
   }
 
   async updateIndividualContacts(

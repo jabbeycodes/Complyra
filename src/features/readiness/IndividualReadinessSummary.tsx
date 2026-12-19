@@ -28,13 +28,32 @@ function ReadinessBadge({ readiness }: { readiness: IndividualReadiness }) {
   const tone = readinessTone(readiness);
   return (
     <span className={`badge individual-readiness-badge ${TONE_BADGE[tone.tone]}`} data-tone={tone.tone}>
-      <span aria-hidden="true">{tone.icon}</span> {tone.label}
+      <span aria-hidden="true">{tone.icon}</span>
+      {` ${tone.label}`}
     </span>
   );
 }
 
 function itemText(item: ReadinessItem) {
   return `${item.label} — ${item.detail}`;
+}
+
+/*
+ * T526: each sentence after the bold label is built as ONE string, so it is
+ * one text node. Split JSX pieces ("— Reason: " + {reason}, "approved by X"
+ * + " on DATE") left the spaces at node edges, and readers that trim each
+ * node (assistive tech, text extraction, copy tools) ran the words
+ * together: "Donovanon", "Reason:QA", "exam —Missing:".
+ */
+export function missingLine(item: ReadinessItem): string {
+  return ` — ${item.state === "overdue" ? "Overdue" : "Missing"}: ${item.detail}`;
+}
+
+export function excludedLine(item: ReadinessItem): string {
+  const exclusion = item.exclusion!;
+  const by = exclusion.recordedByName ? ` · approved by ${exclusion.recordedByName}` : "";
+  const on = exclusion.recordedAt ? ` on ${exclusion.recordedAt.slice(0, 10)}` : "";
+  return ` — Reason: ${exclusion.reason}${by}${on}`;
 }
 
 const DUE = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
@@ -50,10 +69,10 @@ function ItemMeta({ item }: { item: ReadinessItem }) {
   const due = dueText(item.dueOn);
   return (
     <span className="individual-readiness-meta">
-      <span>Owner: {item.owner}</span>
-      {due && <span>{item.state === "overdue" ? "Was due" : "Due"} {due}</span>}
+      <span>{`Owner: ${item.owner}`}</span>
+      {due && <span>{`${item.state === "overdue" ? "Was due" : "Due"} ${due}`}</span>}
       <a href={`#${item.anchor}`} onClick={sectionClickHandler(item.anchor)} className="individual-readiness-go">
-        Go to it<span className="sr-only">: {item.label}</span>
+        Go to it<span className="sr-only">{`: ${item.label}`}</span>
       </a>
     </span>
   );
@@ -87,8 +106,9 @@ export function IndividualReadinessCompact({
         </div>
         <ReadinessBadge readiness={readiness} />
         <p className="stack-help">
-          All {readiness.excluded.length} required items are marked not applicable:{" "}
-          {readiness.excluded.map((item) => `${item.label} (${item.exclusion!.reason})`).join("; ")}
+          {`All ${readiness.excluded.length} required items are marked not applicable: ${readiness.excluded
+            .map((item) => `${item.label} (${item.exclusion!.reason})`)
+            .join("; ")}`}
         </p>
       </div>
     );
@@ -99,9 +119,7 @@ export function IndividualReadinessCompact({
     <div className="individual-readiness is-compact" data-readiness="ready" title={readiness.summary}>
       <div className="person-card-progress">
         <span>Chart readiness</span>
-        <strong>
-          {readiness.countText} · {readiness.percent}%
-        </strong>
+        <strong>{`${readiness.countText} · ${readiness.percent}%`}</strong>
       </div>
       <div className="progress-track" aria-hidden="true">
         <span style={{ width: `${readiness.percent}%` }} />
@@ -114,12 +132,12 @@ export function IndividualReadinessCompact({
               {itemText(item)}
             </li>
           ))}
-          {hidden > 0 && <li className="readiness-reasons-more">+{hidden} more</li>}
+          {hidden > 0 && <li className="readiness-reasons-more">{`+${hidden} more`}</li>}
         </ul>
       )}
       {readiness.excluded.length > 0 && (
         <p className="stack-help">
-          Not applicable: {readiness.excluded.map((item) => `${item.label} (${item.exclusion!.reason})`).join("; ")}
+          {`Not applicable: ${readiness.excluded.map((item) => `${item.label} (${item.exclusion!.reason})`).join("; ")}`}
         </p>
       )}
     </div>
@@ -154,16 +172,20 @@ export function IndividualReadinessPanel({
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [saved, setSaved] = useState("");
 
-  async function save(itemKey: string, value: string | null) {
+  async function save(item: ReadinessItem, value: string | null) {
     setBusy(true);
     setError("");
+    setSaved("");
     try {
-      await onExclude(itemKey, value);
+      // onExclude resolves only after the server confirmed the stored row.
+      await onExclude(item.key, value);
       setEditing(null);
       setReason("");
+      setSaved(value === null ? `Saved. ${item.label} counts again.` : `Saved. ${item.label} is marked not applicable.`);
     } catch (err) {
-      setError((err as Error).message);
+      setError((err as Error).message || "Not saved. Try again.");
     } finally {
       setBusy(false);
     }
@@ -178,14 +200,15 @@ export function IndividualReadinessPanel({
         <>
           {isAllExcluded(readiness) ? (
             <p className="individual-readiness-figure" data-readiness="all-excluded">
-              <strong>{readiness.countText}</strong> — all {readiness.excluded.length} required items are marked not
-              applicable, so there is no score.{" "}
+              <strong>{readiness.countText}</strong>
+              {` — all ${readiness.excluded.length} required items are marked not applicable, so there is no score. `}
               <ReadinessBadge readiness={readiness} />
             </p>
           ) : (
             <>
               <p className="individual-readiness-figure">
-                <strong>{readiness.countText}</strong> required items complete ({readiness.percent}%){" "}
+                <strong>{readiness.countText}</strong>
+                {` required items complete (${readiness.percent}%) `}
                 <ReadinessBadge readiness={readiness} />
               </p>
               <div className="progress-track" aria-hidden="true">
@@ -201,19 +224,21 @@ export function IndividualReadinessPanel({
             only with a reason. Training hours are never part of this score.
           </p>
           {error && <p className="form-error" role="alert">{error}</p>}
+          {saved && !error && <p className="signed-flag" role="status">{saved}</p>}
           {readiness.missing.length > 0 && (
             <>
-              <h3>Missing or overdue ({readiness.missing.length})</h3>
+              <h3>{`Missing or overdue (${readiness.missing.length})`}</h3>
               <ul className="individual-readiness-list" aria-label="Missing required items">
                 {readiness.missing.map((item) => (
                   <li key={item.key} data-item={item.key} data-state={item.state}>
                     <span>
                       <span aria-hidden="true">{item.state === "overdue" ? "✕ " : "! "}</span>
-                      <strong>{item.label}</strong> — {item.state === "overdue" ? "Overdue" : "Missing"}: {item.detail}
+                      <strong>{item.label}</strong>
+                      {missingLine(item)}
                       <ItemMeta item={item} />
                     </span>
                     {canExclude && editing !== item.key && (
-                      <button type="button" className="button ghost small" onClick={() => { setEditing(item.key); setReason(""); setError(""); }}>
+                      <button type="button" className="button ghost small" onClick={() => { setEditing(item.key); setReason(""); setError(""); setSaved(""); }}>
                         Mark not applicable
                       </button>
                     )}
@@ -222,7 +247,7 @@ export function IndividualReadinessPanel({
                         className="individual-readiness-na"
                         onSubmit={(event) => {
                           event.preventDefault();
-                          void save(item.key, reason);
+                          void save(item, reason);
                         }}
                       >
                         <label>
@@ -249,17 +274,16 @@ export function IndividualReadinessPanel({
           )}
           {readiness.excluded.length > 0 && (
             <>
-              <h3>Not applicable ({readiness.excluded.length}) — excluded from the count</h3>
+              <h3>{`Not applicable (${readiness.excluded.length}) — excluded from the count`}</h3>
               <ul className="individual-readiness-list" aria-label="Not applicable items">
                 {readiness.excluded.map((item) => (
                   <li key={item.key} data-item={item.key} data-state="excluded">
                     <span>
-                      <strong>{item.label}</strong> — Reason: {item.exclusion!.reason}
-                      {item.exclusion!.recordedByName ? ` · approved by ${item.exclusion!.recordedByName}` : ""}
-                      {item.exclusion!.recordedAt ? ` on ${item.exclusion!.recordedAt.slice(0, 10)}` : ""}
+                      <strong>{item.label}</strong>
+                      {excludedLine(item)}
                     </span>
                     {canExclude && (
-                      <button type="button" className="button ghost small" disabled={busy} onClick={() => void save(item.key, null)}>
+                      <button type="button" className="button ghost small" disabled={busy} onClick={() => void save(item, null)}>
                         Count again
                       </button>
                     )}

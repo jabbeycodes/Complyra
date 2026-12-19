@@ -568,8 +568,11 @@ export default function IndividualChart({
             readiness={readinessOf(individualId)}
             canExclude={canEditCover(chartSession.roleKey)}
             onExclude={async (itemKey, reason) => {
+              // Resolves only once the stored row is read back (T524). A
+              // reload hiccup afterwards never turns a confirmed save into an
+              // error, and never ends the session (T525).
               await api.setReadinessExclusion(individualId, itemKey, reason);
-              await refresh();
+              await refresh().catch(() => undefined);
             }}
           />
         )}

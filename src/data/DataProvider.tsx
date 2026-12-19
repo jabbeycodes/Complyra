@@ -44,6 +44,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [loadStalled, setLoadStalled] = useState(false);
   const [error, setError] = useState("");
   const requestId = useRef(0);
+  // T525: the workspace currently on screen, so a failed reload after a save
+  // keeps it instead of blanking the app (the caller shows the error).
+  const workspaceRef = useRef<WorkspaceView | null>(null);
+  workspaceRef.current = workspace;
   const watchdog = useRef<LoadStallWatchdog | null>(null);
   if (!watchdog.current) {
     watchdog.current = new LoadStallWatchdog(setLoadStalled);
@@ -85,8 +89,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setError("");
     } catch (err) {
       if (request !== requestId.current) return;
-      setWorkspace(null);
-      setError(asErrorMessage(err, "Could not load the workspace."));
+      // A reload that fails (a dropped connection while re-checking the
+      // session, a slow query) never ends the session or hides the loaded
+      // workspace: the caller reports it and the next reload retries.
+      if (!workspaceRef.current) {
+        setWorkspace(null);
+        setError(asErrorMessage(err, "Could not load the workspace."));
+      }
       throw err;
     }
   }

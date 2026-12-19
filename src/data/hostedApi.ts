@@ -400,6 +400,12 @@ import {
   normalizeGuardianContacts,
   normalizeProfile,
   coverProfileForSave,
+  coverConflicts,
+  coverFieldList,
+  coverMismatches,
+  coverPatch,
+  CoverSaveConflictError,
+  type CoverSaveOptions,
   normalizeProviderContacts,
   renewalStatus,
   requiredForSigning,
@@ -415,7 +421,7 @@ import {
   type PlanStackView,
   type ProviderContact,
 } from "./planStack";
-import { validateReadinessExclusion, withReadinessExclusion, withoutReadinessExclusion } from "./readinessExclusions";
+import { normalizeReadinessExclusions, validateReadinessExclusion, withReadinessExclusion, withoutReadinessExclusion } from "./readinessExclusions";
 import { assertReadinessItemKey } from "./individualReadiness";
 import {
   allLinesInitialed,
@@ -3060,8 +3066,17 @@ export class HostedApi implements ComplyraApi {
   }
 
   private async lookUpSession() {
-    const { data } = await this.client.auth.getUser();
-    if (!data.user) return null;
+    const { data, error } = await this.client.auth.getUser();
+    if (!data?.user) {
+      // T525: only a definite "no session" (401/403, missing session) counts
+      // as signed out. A dropped connection or a server hiccup while checking
+      // is an error the caller can retry; reading it as null showed the
+      // sign-in screen to someone whose session was fine.
+      if (isTransientAuthError(error)) {
+        throw new Error("Could not reach the server to check your sign-in. Your session is still open; try again.");
+      }
+      return null;
+    }
     return this.sessionFromUser(data.user.id, data.user.email ?? "");
   }
 
@@ -3099,7 +3114,14 @@ export class HostedApi implements ComplyraApi {
   async signOut() {
     // 13 CSR 65-3.050: track user log-out before the session is destroyed.
     await this.logSignatureAudit({ action: "logout" });
-    await this.client.auth.signOut();
+    // T525: end THIS device's session only. supabase-js defaults to the
+    // global scope, which revokes every session the account holds, so a
+    // sign-out (or the 15-minute inactivity logoff) on one device ended the
+    // person's session on every other device mid-task: watchSessionLoss
+    // there found its session revoked and dropped to the sign-in screen
+    // right after a save. "local" still revokes this session on the server.
+    // Other flows that must end every session keep their own server calls.
+    await this.client.auth.signOut({ scope: "local" });
     this.forgetSession();
   }
 
@@ -4502,7 +4524,7 @@ export class HostedApi implements ComplyraApi {
 
   // ---- Individual chart (plan stack) ----
 
-  async updateIndividualProfile(individualId: string, profile: IndividualProfile) {
+  async updateIndividualProfile(individualId: string, profile: IndividualProfile, options: CoverSaveOptions = {}) {
     const session = await this.requireSession();
     if (!canEditCover(session.roleKey)) {
       throw new Error("Only a PM or administrator can edit cover-page fields.");
@@ -4514,28 +4536,75 @@ export class HostedApi implements ComplyraApi {
       .single();
     throwIf(personError, "Individual not found.");
     const record = mapIndividual(person!);
-    const { data: storedRow } = await this.client
-      .from("individual_profiles")
-      .select("profile")
-      .eq("individual_id", record.id)
-      .maybeSingle();
-    const normalized = coverProfileForSave(record, storedRow?.profile ?? null, profile);
-    const { error: profileError } = await this.client.from("individual_profiles").upsert(
-      {
-        agency_id: session.agencyId,
-        individual_id: record.id,
-        profile: normalized,
-      },
-      { onConflict: "individual_id" },
-    );
-    throwIf(profileError, "Could not save the cover page.");
-    if (normalized.legalName.trim()) {
-      const { error: nameError } = await this.client
-        .from("individuals")
-        .update({ full_name: normalized.legalName.trim() })
-        .eq("id", record.id);
-      throwIf(nameError, "Cover page saved, but the legal name could not be updated.");
+    // T524: write only the fields this editor changed (never the whole stale
+    // form), refuse to save over someone else's newer change to the same
+    // field, write with a compare-and-set on updated_at so a save that lands
+    // in between is never overwritten, and read the stored row back.
+    const patch: Partial<IndividualProfile> = options.baseline ? coverPatch(profile, options.baseline) : profile;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const { data: storedRow, error: readError } = await this.client
+        .from("individual_profiles")
+        .select("profile, updated_at")
+        .eq("individual_id", record.id)
+        .maybeSingle();
+      // A failed read must not be mistaken for "no profile yet" (that would
+      // write the cover over a blank).
+      throwIf(readError, "Not saved: the cover page on file could not be read. Try again.");
+      if (options.baseline) {
+        const stored = normalizeProfile(record, profileFromRow(record, storedRow ?? null));
+        const conflicts = coverConflicts(stored, options.baseline, patch);
+        if (conflicts.length) throw new CoverSaveConflictError(conflicts);
+      }
+      const normalized = coverProfileForSave(record, storedRow?.profile ?? null, patch as IndividualProfile);
+      let written: { profile: unknown; updated_at: string } | null = null;
+      if (storedRow) {
+        const { data, error } = await this.client
+          .from("individual_profiles")
+          .update({ profile: normalized })
+          .eq("individual_id", record.id)
+          .eq("updated_at", storedRow.updated_at)
+          .select("profile, updated_at")
+          .maybeSingle();
+        throwIf(error, "Could not save the cover page.");
+        written = data;
+      } else {
+        const { data, error } = await this.client
+          .from("individual_profiles")
+          .insert({ agency_id: session.agencyId, individual_id: record.id, profile: normalized })
+          .select("profile, updated_at")
+          .maybeSingle();
+        // Created by someone else a moment ago: go round again as an update.
+        if (error?.code === "23505") continue;
+        throwIf(error, "Could not save the cover page.");
+        written = data;
+      }
+      // No row back: another save landed between the read and the write
+      // (go round again against it), or row-level security filtered the
+      // write to nothing. Either way nothing of ours was stored.
+      if (!written) continue;
+      const readBack = normalizeProfile(record, profileFromRow(record, written as Record<string, unknown>));
+      const mismatched = coverMismatches(readBack, normalizeProfile(record, normalized), patch);
+      if (mismatched.length) {
+        throw new Error(
+          `Not saved: ${coverFieldList(mismatched)} did not match what is on file after saving. Show the latest and try again.`,
+        );
+      }
+      const legalName = readBack.legalName.trim();
+      if (legalName && legalName !== record.fullName && (!options.baseline || "legalName" in patch)) {
+        const { data: renamed, error: nameError } = await this.client
+          .from("individuals")
+          .update({ full_name: legalName })
+          .eq("id", record.id)
+          .select("id");
+        if (nameError || !renamed?.length) {
+          throw new ChartChangeIncompleteError("Cover page saved, but the legal name could not be updated.");
+        }
+      }
+      return readBack;
     }
+    throw new Error(
+      "Not saved: the cover page on file kept changing or could not be updated with your access. Show the latest and try again.",
+    );
   }
 
   /**
@@ -4606,15 +4675,31 @@ export class HostedApi implements ComplyraApi {
       reason === null
         ? withoutReadinessExclusion(current.readinessExclusions ?? [], itemKey)
         : withReadinessExclusion(current.readinessExclusions ?? [], { itemKey, reason }, { userId: session.userId, name: session.fullName });
-    const { error: profileError } = await this.client.from("individual_profiles").upsert(
-      {
-        agency_id: session.agencyId,
-        individual_id: record.id,
-        profile: current,
-      },
-      { onConflict: "individual_id" },
-    );
+    const { data: written, error: profileError } = await this.client
+      .from("individual_profiles")
+      .upsert(
+        {
+          agency_id: session.agencyId,
+          individual_id: record.id,
+          profile: current,
+        },
+        { onConflict: "individual_id" },
+      )
+      .select("profile")
+      .maybeSingle();
     throwIf(profileError, "Could not save the not-applicable reason.");
+    // T524: confirm from the stored row, never from what was sent.
+    const stored = normalizeReadinessExclusions(
+      ((written?.profile ?? null) as Partial<IndividualProfile> | null)?.readinessExclusions,
+    ).find((row) => row.itemKey === itemKey.trim());
+    const landed = reason === null ? !stored : stored?.reason === reason.trim();
+    if (!written || !landed) {
+      throw new Error(
+        reason === null
+          ? "Not saved: the item is still marked not applicable on file. Reload the chart and try again."
+          : "Not saved: the not-applicable reason is not on file after saving. Reload the chart and try again.",
+      );
+    }
   }
 
   /** Issue #81 — narrowly scoped diagnosis update; only the diagnosis field is written. */
@@ -19021,6 +19106,14 @@ function mapAckRow(row: Record<string, unknown>): AcknowledgmentRow {
 }
 
 /** The sign-in function's message for a failed attempt, safe to show. */
+/** A sign-in check that failed in transit (network, 5xx, timeout), not an ended session. */
+function isTransientAuthError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const { name, status } = error as { name?: string; status?: number };
+  if (name === "AuthRetryableFetchError") return true;
+  return typeof status === "number" && (status === 0 || status >= 500);
+}
+
 function isEndedSessionError(error: { code?: string } | null) {
   return error?.code === "PT401" || error?.code === "PGRST301";
 }
