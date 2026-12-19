@@ -194,7 +194,9 @@ import {
   ACTIVITY_LATEST_LIMIT,
   ACTIVITY_SEARCH_LIMIT,
   activityMatchesQuery,
+  activitySearchNamesPerson,
   activitySearchTerms,
+  activityWithholdsPerson,
   type ActivityQuery,
 } from "./activityQuery";
 import {
@@ -282,6 +284,7 @@ import {
 import type { ReadinessRecord, ReadinessSources } from "./readinessEvidence";
 import {
   canActAtSite,
+  canReadDischarged,
   canReadIndividual,
   assertCalendarDate,
   correctiveActionInScope,
@@ -6958,8 +6961,17 @@ export class LocalApi implements ComplyraApi {
     // The same reader rule as the workspace's list, then the shared query.
     const terms = activitySearchTerms(query.text ?? "");
     if (query.text !== undefined && terms.length === 0) return [];
+    // T535: a search that names a person (any person of the agency, as the
+    // database checks) leaves out the entries that withhold a person.
+    const withholdPeople =
+      terms.length > 0 &&
+      activitySearchNamesPerson(
+        terms,
+        this.store.db.individuals.filter((row) => row.agencyId === session.agencyId).map((row) => row.fullName),
+      );
     return readableAudit(this.store, session)
       .filter((row) => activityMatchesQuery(row, query, terms))
+      .filter((row) => !withholdPeople || !activityWithholdsPerson(row))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, query.limit ?? ACTIVITY_LATEST_LIMIT)
       .map((event) => localActivity(event, readableIndividualName(this.store, session)));
@@ -12100,6 +12112,10 @@ export class LocalApi implements ComplyraApi {
   async listDischargeHistory(individualId: string): Promise<DischargeHistoryRow[]> {
     const session = assertSession(this.store);
     accessibleIndividual(this.store, session, individualId);
+    // T536: the history (with its notes) is for archive readers only, on the
+    // archived chart and on the active chart after a re-admission — the
+    // individual_discharges_select policy (20261220100000).
+    if (!canReadDischarged(session)) return [];
     return (this.store.db.individualDischarges ?? [])
       .filter((row) => row.individualId === individualId && row.agencyId === session.agencyId)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))

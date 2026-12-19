@@ -360,6 +360,7 @@ import {
 import {
   ACTIVITY_LATEST_LIMIT,
   ACTIVITY_SEARCH_LIMIT,
+  PERSON_WITHHELD_ACTIONS,
   activitySearchTerms,
   type ActivityQuery,
 } from "./activityQuery";
@@ -3651,7 +3652,8 @@ export class HostedApi implements ComplyraApi {
     if (scope === "own") return [];
     const terms = activitySearchTerms(query.text ?? "");
     if (query.text !== undefined && terms.length === 0) return [];
-    const { data, error } = await this.activityRows(session.agencyId, query, terms);
+    const withholdPeople = terms.length > 0 && (await this.activitySearchNamesPerson(session.agencyId, terms));
+    const { data, error } = await this.activityRows(session.agencyId, query, terms, withholdPeople);
     throwIf(error, query.text ? "Could not search the Activity log." : "Could not load the Activity log.");
     return this.readableActivity(data ?? [], scope, session, await this.activityIndividualNames(data ?? []));
   }
@@ -3678,7 +3680,12 @@ export class HostedApi implements ComplyraApi {
    * appear in the action or the detail; one AND-ed or() filter per word) and a
    * target's entries (T149: a person's permission changes).
    */
-  private activityRows(agencyId: string, query: ActivityQuery, terms: readonly string[]) {
+  private activityRows(
+    agencyId: string,
+    query: ActivityQuery,
+    terms: readonly string[],
+    withholdPeople = false,
+  ) {
     let rows = this.client.from("audit_events").select("*").eq("agency_id", agencyId);
     if (query.actions) rows = rows.in("action", [...query.actions]);
     if (query.targetType !== undefined) rows = rows.eq("target_type", query.targetType);
@@ -3686,7 +3693,34 @@ export class HostedApi implements ComplyraApi {
     // Terms are letter/digit runs only (activitySearchTerms), so they can
     // carry neither filter syntax nor LIKE wildcards.
     for (const term of terms) rows = rows.or(`action.ilike.%${term}%,detail.ilike.%${term}%`);
+    // T535: a search that names a person leaves out the entries that
+    // withhold a person (private.activity_entry_withholds_person).
+    if (withholdPeople) {
+      rows = rows
+        .not("action", "in", `(${PERSON_WITHHELD_ACTIONS.map((action) => `"${action}"`).join(",")})`)
+        .or("action.not.like.staff_assignment.*,metadata->>individual_id.is.null");
+    }
     return rows.order("created_at", { ascending: false }).limit(query.limit ?? ACTIVITY_LATEST_LIMIT);
+  }
+
+  /**
+   * T535: do these search words name a person of the agency? Answered by the
+   * database (public.activity_search_names_person), which reads every person
+   * — including ones this caller may not open — and returns one boolean. If
+   * the check fails, the search fails closed: it leaves the entries that
+   * withhold a person out.
+   */
+  private async activitySearchNamesPerson(agencyId: string, terms: readonly string[]): Promise<boolean> {
+    try {
+      const { data, error } = await this.client.rpc("activity_search_names_person", {
+        p_agency_id: agencyId,
+        p_terms: [...terms],
+      });
+      if (error) return true;
+      return data !== false;
+    } catch {
+      return true;
+    }
   }
 
   private activityScope(session: SessionUser) {

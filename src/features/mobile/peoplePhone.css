@@ -109,3 +109,19 @@
   flex: none;
   color: var(--color-muted);
 }
+
+/* T538: discharged people of this home, under the active list. */
+.msh-discharged {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+}
+.msh-discharged-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+}
+.msh-person-status.msh-discharged-chip {
+  gap: 5px;
+}
