@@ -11,9 +11,16 @@
  *
  * This module holds the shape and the pure rules both API halves share.
  */
+import {
+  ADMISSION_DETAIL_KEYS,
+  admissionEssentialsMissing,
+  emptyAdmissionDetails,
+  normalizeAdmissionDetails,
+  type AdmissionDetails,
+} from "./admission";
 
-/** The intake form fields a draft may hold (all optional while a draft). */
-export interface IntakeDraftFields {
+/** The identity fields of an intake (D62). */
+export interface IntakeIdentityFields {
   fullName: string;
   goesBy: string;
   dateOfBirth: string;
@@ -22,16 +29,27 @@ export interface IntakeDraftFields {
   enrolledOn: string;
 }
 
-export const INTAKE_DRAFT_FIELD_KEYS = [
+/**
+ * The intake form fields a draft may hold (all optional while a draft):
+ * identity (D62) plus the admission details (admission upgrade).
+ */
+export interface IntakeDraftFields extends IntakeIdentityFields, AdmissionDetails {}
+
+export const INTAKE_IDENTITY_FIELD_KEYS = [
   "fullName",
   "goesBy",
   "dateOfBirth",
   "dmhId",
   "siteId",
   "enrolledOn",
+] as const satisfies readonly (keyof IntakeIdentityFields)[];
+
+export const INTAKE_DRAFT_FIELD_KEYS = [
+  ...INTAKE_IDENTITY_FIELD_KEYS,
+  ...ADMISSION_DETAIL_KEYS,
 ] as const satisfies readonly (keyof IntakeDraftFields)[];
 
-/** Mirrors private.intake_draft_fields(): the longest value a field may hold. */
+/** Mirrors private.intake_draft_fields(): the longest value an identity field may hold. */
 export const INTAKE_DRAFT_FIELD_MAX = 200;
 
 export interface IntakeDraft {
@@ -73,13 +91,21 @@ export const INTAKE_DRAFT_ACTIONS = [
 ] as const;
 
 export function emptyIntakeDraftFields(): IntakeDraftFields {
-  return { fullName: "", goesBy: "", dateOfBirth: "", dmhId: "", siteId: "", enrolledOn: "" };
+  return {
+    fullName: "",
+    goesBy: "",
+    dateOfBirth: "",
+    dmhId: "",
+    siteId: "",
+    enrolledOn: "",
+    ...emptyAdmissionDetails(),
+  };
 }
 
 /** Trim every known field and drop anything else (mirrors private.intake_draft_fields). */
 export function normalizeIntakeDraftFields(input: Partial<Record<string, unknown>>): IntakeDraftFields {
   const out = emptyIntakeDraftFields();
-  for (const key of INTAKE_DRAFT_FIELD_KEYS) {
+  for (const key of INTAKE_IDENTITY_FIELD_KEYS) {
     const raw = input[key];
     const value = typeof raw === "string" ? raw.trim() : "";
     if (value.length > INTAKE_DRAFT_FIELD_MAX) {
@@ -87,7 +113,12 @@ export function normalizeIntakeDraftFields(input: Partial<Record<string, unknown
     }
     out[key] = value;
   }
-  return out;
+  return { ...out, ...normalizeAdmissionDetails(input) };
+}
+
+/** The admission details part of a draft's fields. */
+export function admissionDetailsOf(fields: IntakeDraftFields): AdmissionDetails {
+  return Object.fromEntries(ADMISSION_DETAIL_KEYS.map((key) => [key, fields[key] ?? ""])) as unknown as AdmissionDetails;
 }
 
 export function intakeDraftHasContent(fields: IntakeDraftFields): boolean {
@@ -117,13 +148,16 @@ export function intakeDraftSaveProblem(fields: IntakeDraftFields, today: string)
 
 /**
  * What a draft still needs before it can be activated (plain labels, in form
- * order). Empty means the form is complete enough to activate.
+ * order). Empty means the form is complete enough to activate: the identity
+ * three plus the admission essentials (sex, a reachable guardian or
+ * emergency contact).
  */
 export function intakeDraftMissing(fields: IntakeDraftFields): string[] {
   const missing: string[] = [];
   if (!fields.fullName) missing.push("legal name");
   if (!fields.dateOfBirth) missing.push("date of birth");
   if (!fields.siteId) missing.push("program site");
+  missing.push(...admissionEssentialsMissing(admissionDetailsOf({ ...emptyIntakeDraftFields(), ...fields })));
   return missing;
 }
 

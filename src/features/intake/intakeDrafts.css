@@ -31,3 +31,60 @@
 .intake-resume-head p { margin: 0; }
 /* The form's secondary Save draft button sits above the primary action. */
 .intake-panel .button.full + .button.full { margin-top: 10px; }
+
+/* Admission upgrade — the intake form in plain sections, the possible-
+   duplicate check, and the activation preview list. Existing tokens only;
+   status carries an icon and words, never colour alone; 48px targets. */
+.intake-section {
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-sheet);
+  padding: 14px 16px 16px;
+  margin: 0;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.intake-section legend {
+  padding: 0 6px;
+  font-family: var(--font-display);
+  font-weight: var(--display-weight);
+  font-size: 1rem;
+  color: var(--color-ink);
+}
+.intake-section .form-help { margin: 0; }
+.intake-section select,
+.intake-section input,
+.intake-section textarea { min-height: var(--tap-min); }
+.intake-duplicates {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 2px solid var(--color-clay);
+  border-radius: var(--radius-card);
+  background: var(--color-sheet-soft);
+  color: var(--color-ink);
+}
+.intake-duplicates h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 1rem;
+  color: var(--color-ink);
+}
+.intake-duplicates p { margin: 0; }
+.intake-duplicate-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.intake-duplicate-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-chip);
+  background: var(--color-sheet);
+  overflow-wrap: anywhere;
+}
+.intake-duplicate-list .button { min-height: var(--tap-min); margin-left: auto; }
+.intake-duplicates .form-check { min-height: var(--tap-min); align-items: center; }

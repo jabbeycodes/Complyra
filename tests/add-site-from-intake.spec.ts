@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "./fixtures";
+import { confirmAdmit, fillAdmissionEssentials } from "./admission-intake";
 
 async function signIn(page: Page, username = "sarah.mitchell") {
   await page.goto("/");
@@ -35,7 +36,9 @@ test("admin creates a program site from the Add Individual form and keeps what w
   await expect(dialog.getByLabel("Program site").locator("option:checked")).toHaveText("Juniper House");
   await expect(dialog.getByLabel("Legal name")).toHaveValue("Rowan Price");
 
+  await fillAdmissionEssentials(dialog);
   await dialog.getByRole("button", { name: "Add Individual", exact: true }).click();
+  await confirmAdmit(page);
   await expect(page.getByRole("heading", { name: "Rowan Price", exact: true, level: 1 })).toBeVisible();
   await expect(page.locator(".individual-chart")).toContainText("Juniper House");
 });

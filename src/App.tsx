@@ -160,7 +160,8 @@ const QaAuditsPage = lazy(() => import("./features/qa/QaAuditsPage"));
 const RoleDashboardPage = lazy(() => import("./features/dashboards/RoleDashboardPage"));
 const ScoresGuidePage = lazy(() => import("./features/scoresGuide/ScoresGuidePage"));
 // LIFEPATH-P4-IMPORT (certificates)
-import { Award } from "lucide-react";
+import { Award, ShieldAlert } from "lucide-react";
+import { chartAccessNotice, siteAccessNotice, type AccessNotice } from "./features/access/accessNotice";
 import { ActivityLog } from "./features/ActivityLog";
 import CertificateManager from "./features/certificates/CertificateManager";
 const CommandCenter = lazy(() => import("./components/CommandCenter"));
@@ -407,6 +408,8 @@ function WorkspaceApp() {
   const [siteReturnPage, setSiteReturnPage] = useState<string | null>(null);
   // NAV-AUDIT: a chart/site address waiting for the workspace to load.
   const [pendingRoute, setPendingRoute] = useState<Route | null>(null);
+  // Admission upgrade: why an address did not open (never a silent redirect).
+  const [accessNotice, setAccessNotice] = useState<AccessNotice | null>(null);
   // Where a chart's Back button returns: the page (and site) it was opened from.
   const [chartReturn, setChartReturn] = useState<{ page: string; siteId: string | null } | null>(null);
   const [reportSitePreset, setReportSitePreset] = useState<string | null>(null);
@@ -795,6 +798,7 @@ function WorkspaceApp() {
         setPage("Individual chart");
       } else {
         const fallback = pageVisible(session, "Individuals") ? "Individuals" : defaultLandingPage(session);
+        setAccessNotice(chartAccessNotice(session.roleKey, fallback, pageVisible(session, "Individual chart")));
         setPage(fallback);
         window.history.replaceState(null, "", routeHash({ page: fallback }));
       }
@@ -806,6 +810,7 @@ function WorkspaceApp() {
       setDetailSiteId(siteMatch.id);
       setPage("Site detail");
     } else {
+      setAccessNotice(siteAccessNotice(session.roleKey, "Sites & programs"));
       setPage("Sites & programs");
       window.history.replaceState(null, "", routeHash({ page: "Sites & programs" }));
     }
@@ -1766,6 +1771,19 @@ function WorkspaceApp() {
           </div>
         </header>
         <main>
+          {accessNotice && accessNotice.page === page && (
+            <section className="access-notice" role="alert" aria-labelledby="access-notice-title">
+              <div>
+                <h2 id="access-notice-title">
+                  <ShieldAlert size={18} aria-hidden="true" /> {accessNotice.title}
+                </h2>
+                <p>{accessNotice.message}</p>
+              </div>
+              <button type="button" className="button" onClick={() => setAccessNotice(null)}>
+                Got it
+              </button>
+            </section>
+          )}
           <Suspense fallback={<BrandLoader variant="compact" status="Loading workspace page…" />}>
           {page === "Overview" ? (
             <Dashboard

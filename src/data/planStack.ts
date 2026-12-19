@@ -100,6 +100,14 @@ export interface IndividualProfile {
    * dropped on read (normalizeReadinessExclusions).
    */
   readinessExclusions?: ReadinessExclusion[];
+  /** Admission upgrade: captured once at intake (data/admission.ts). */
+  medicaidNumber?: string;
+  /** Who pays for services (waiver, county, private pay…), as entered at intake. */
+  fundingSource?: string;
+  mobility?: string;
+  communication?: string;
+  /** Known risks staff must know on day one (falls, choking, elopement…). */
+  risks?: string;
 }
 
 export interface ObligationItem {

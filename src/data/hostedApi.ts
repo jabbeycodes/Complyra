@@ -11,6 +11,15 @@ import {
   type IntakeDraftFields,
 } from "./intakeDrafts";
 import {
+  DUPLICATE_REASON_MIN,
+  isPossibleDuplicateMessage,
+  mapDuplicateMatch,
+  PossibleDuplicateError,
+  profileWithAdmission,
+  type AdmissionDetails,
+  type DuplicateMatch,
+} from "./admission";
+import {
   activeQaAuditorGrant,
   canManageQaAuditorGrants,
   qaAuditorGrantProblem,
@@ -774,6 +783,18 @@ const PHOTO_LINK_SECONDS = 8 * 60 * 60;
 
 function throwIf(error: { message: string } | null | undefined, fallback: string) {
   if (error) throw new Error(error.message || fallback);
+}
+
+/** A PostgREST "column not found" (a column whose migration is not applied yet). */
+function isMissingColumn(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  return error.code === "PGRST204" || error.code === "42703" || /could not find the '.*' column/i.test(error.message ?? "");
+}
+
+/** A PostgREST "function not found" (an RPC whose migration is not applied yet). */
+function isMissingRpc(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  return error.code === "PGRST202" || error.code === "42883" || /could not find the function/i.test(error.message ?? "");
 }
 
 /**
@@ -7715,6 +7736,8 @@ export class HostedApi implements ComplyraApi {
     enrolledOn?: string;
     intakeDraftId?: string;
     intakeDraftUpdatedAt?: string;
+    admission?: Partial<AdmissionDetails>;
+    duplicateConfirmation?: string;
   }): Promise<{ id: string; name: string }> {
     const session = await this.requireSession();
     // D62: the live Individual is created by an intake.activate holder only.
@@ -7736,62 +7759,87 @@ export class HostedApi implements ComplyraApi {
     if (session.roleKey === "house_manager" && session.siteId && session.siteId !== site.id) {
       throw new Error("House managers can add individuals to their own site.");
     }
-    const { count: rosterCount, error: rosterCountError } = await this.client
-      .from("individuals")
-      .select("id", { count: "exact", head: true })
-      .eq("agency_id", session.agencyId)
-      .eq("site_id", site.id);
-    throwIf(rosterCountError, "Could not check this site’s Individual limit.");
+    // T503: the TRUE count at the site (site_individual_count), not the
+    // RLS-filtered rows this caller happens to read.
     assertSiteHasCapacity({
       siteName: site.name,
       agencyCode: session.agencyCode,
-      currentCount: rosterCount ?? 0,
+      currentCount: await this.siteIndividualCount(site.id),
     });
-    const { data: roster } = await this.client
-      .from("individuals")
-      .select("id, full_name")
-      .eq("agency_id", session.agencyId);
-    if (
-      (roster ?? []).some(
-        (row) => String(row.full_name).toLowerCase() === fullName.toLowerCase(),
-      )
-    ) {
-      throw new Error("An Individual with that name is already on the roster. To add their PCSP, use “File for an existing Individual” in Intake.");
+    // Admission upgrade: a possible duplicate (same name + date of birth, or
+    // same DMH ID) needs an explicit "different person" reason. UI-side
+    // mirror; the individuals_admission_duplicate_guard trigger enforces it.
+    const duplicateReason = input.duplicateConfirmation?.trim() ?? "";
+    if (!duplicateReason) {
+      const matches = await this.checkIndividualDuplicates({
+        fullName,
+        dateOfBirth: input.dateOfBirth,
+        dmhId: input.dmhId,
+      });
+      if (matches.length > 0) throw new PossibleDuplicateError(matches);
+    } else if (duplicateReason.length < DUPLICATE_REASON_MIN) {
+      throw new Error("Say how you know this is a different person (at least 5 characters).");
     }
     const enrolledOn = input.enrolledOn?.trim() || todayIso();
     assertCalendarDate(enrolledOn, "Enter a valid enrollment date.");
-    const { data: person, error: personError } = await this.client
+    const baseRow = {
+      agency_id: session.agencyId,
+      site_id: site.id,
+      full_name: fullName,
+      date_of_birth: input.dateOfBirth,
+      // D62: the activation trigger locks this draft, refuses a used or
+      // foreign one, marks it activated and logs it — in this insert.
+      // intake_draft_updated_at is the version the form showed; the trigger
+      // refuses a stale one (passed through as the exact server string).
+      ...(input.intakeDraftId
+        ? {
+            intake_draft_id: input.intakeDraftId,
+            intake_draft_updated_at: input.intakeDraftUpdatedAt ?? null,
+          }
+        : {}),
+    };
+    // Admission upgrade: the duplicate gate reads these (sent only when set).
+    const gateColumns = {
+      ...(input.dmhId?.trim() ? { admission_dmh_id: input.dmhId.trim() } : {}),
+      ...(duplicateReason ? { duplicate_confirmed_reason: duplicateReason } : {}),
+    };
+    let { data: person, error: personError } = await this.client
       .from("individuals")
-      .insert({
-        agency_id: session.agencyId,
-        site_id: site.id,
-        full_name: fullName,
-        date_of_birth: input.dateOfBirth,
-        // D62: the activation trigger locks this draft, refuses a used or
-        // foreign one, marks it activated and logs it — in this insert.
-        // intake_draft_updated_at is the version the form showed; the trigger
-        // refuses a stale one (passed through as the exact server string).
-        ...(input.intakeDraftId
-          ? {
-              intake_draft_id: input.intakeDraftId,
-              intake_draft_updated_at: input.intakeDraftUpdatedAt ?? null,
-            }
-          : {}),
-      })
+      .insert({ ...baseRow, ...gateColumns })
       .select("*")
       .single();
+    // Before 20261219120000 is applied the gate columns do not exist yet
+    // (PostgREST PGRST204). The admission still goes through; there is no
+    // gate to read them until the migration lands.
+    if (personError && Object.keys(gateColumns).length > 0 && isMissingColumn(personError)) {
+      ({ data: person, error: personError } = await this.client
+        .from("individuals")
+        .insert(baseRow)
+        .select("*")
+        .single());
+    }
+    if (personError && isPossibleDuplicateMessage(personError.message ?? "")) {
+      throw new PossibleDuplicateError(
+        await this.checkIndividualDuplicates({ fullName, dateOfBirth: input.dateOfBirth, dmhId: input.dmhId }).catch(() => []),
+      );
+    }
     throwIf(personError, "Could not add that individual.");
     const record = mapIndividual(person!);
     const { error: profileError } = await this.client.from("individual_profiles").upsert(
       {
         agency_id: session.agencyId,
         individual_id: record.id,
-        profile: {
-          ...emptyProfile(record),
-          goesBy: input.goesBy?.trim() || fullName.split(" ")[0] || fullName,
-          dmhId: input.dmhId?.trim() || "",
-          enrolledOn,
-        },
+        // Admission details captured once at intake land in the profile the
+        // cover page, contacts, consents and MAR already read.
+        profile: profileWithAdmission(
+          {
+            ...emptyProfile(record),
+            goesBy: input.goesBy?.trim() || fullName.split(" ")[0] || fullName,
+            dmhId: input.dmhId?.trim() || "",
+            enrolledOn,
+          },
+          input.admission,
+        ),
       },
       { onConflict: "individual_id" },
     );
@@ -7823,6 +7871,39 @@ export class HostedApi implements ComplyraApi {
       }
     }
     return { id: record.id, name: fullName };
+  }
+
+  // ===== Admission upgrade (20261219120000).
+  async checkIndividualDuplicates(input: { fullName: string; dateOfBirth: string; dmhId?: string }): Promise<DuplicateMatch[]> {
+    await this.requireSession();
+    if (!input.fullName.trim() && !input.dmhId?.trim()) return [];
+    const { data, error } = await this.client.rpc("check_individual_duplicates", {
+      p_full_name: input.fullName.trim(),
+      p_date_of_birth: input.dateOfBirth || null,
+      p_dmh_id: input.dmhId?.trim() || null,
+    });
+    // Before the migration is applied the RPC does not exist; the insert
+    // trigger (once applied) is the enforcement either way.
+    if (error && isMissingRpc(error)) return [];
+    throwIf(error, "Could not check for duplicate Individuals.");
+    return ((data ?? []) as Record<string, unknown>[]).map(mapDuplicateMatch);
+  }
+
+  async siteIndividualCount(siteId: string): Promise<number> {
+    const session = await this.requireSession();
+    const { data, error } = await this.client.rpc("site_individual_count", { p_site_id: siteId });
+    if (error && isMissingRpc(error)) {
+      // Pre-migration fallback: the caller's readable rows (the old count).
+      const { count, error: countError } = await this.client
+        .from("individuals")
+        .select("id", { count: "exact", head: true })
+        .eq("agency_id", session.agencyId)
+        .eq("site_id", siteId);
+      throwIf(countError, "Could not check this site’s Individual limit.");
+      return count ?? 0;
+    }
+    throwIf(error, "Could not check this site’s Individual limit.");
+    return Number(data ?? 0);
   }
 
   // ===== D62: Intake drafts — the RPCs are the only door to
