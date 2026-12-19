@@ -42,6 +42,10 @@ insert into memberships(agency_id,user_id,role,role_key,site_id) values
  ('a64e0000-0000-0000-0000-000000000001','d64e0000-0000-0000-0000-000000000005','manager','house_manager','c64e0000-0000-0000-0000-000000000001');
 insert into hr_pay_periods(id,agency_id,starts_on,ends_on,status) values
  ('e64e0000-0000-0000-0000-000000000001','a64e0000-0000-0000-0000-000000000001','2026-11-01','2026-11-14','open');
+-- T459: the timecard has a worked shift (a 0.00 h timecard is never approved).
+insert into hr_punches(id,agency_id,site_id,staff_id,kind,punched_at,created_by,verification_method) values
+ ('f64e0000-0000-0000-0000-0000000000a1','a64e0000-0000-0000-0000-000000000001','c64e0000-0000-0000-0000-000000000001','d64e0000-0000-0000-0000-000000000001','in','2026-11-03T14:00:00Z','d64e0000-0000-0000-0000-000000000001','web'),
+ ('f64e0000-0000-0000-0000-0000000000a2','a64e0000-0000-0000-0000-000000000001','c64e0000-0000-0000-0000-000000000001','d64e0000-0000-0000-0000-000000000001','out','2026-11-03T22:00:00Z','d64e0000-0000-0000-0000-000000000001','web');
 insert into hr_timecard_approvals(id,pay_period_id,staff_id,status,submitted_at) values
  ('e64e0000-0000-0000-0000-000000000011','e64e0000-0000-0000-0000-000000000001','d64e0000-0000-0000-0000-000000000001','submitted',now());
 -- Home A's kiosk, paired by the service role.
@@ -71,7 +75,7 @@ select is((select (permissions->>'hub.review_timecards')::boolean from agency_ro
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d64e0000-0000-0000-0000-000000000002"}',true);
 set local role authenticated;
 -- 6. Timecard approval is untouched.
-select lives_ok($$update hr_timecard_approvals set status='approved', approved_minutes=0, approved_punch_ids='{}'
+select lives_ok($$update hr_timecard_approvals set status='approved', approved_minutes=480, approved_punch_ids='{f64e0000-0000-0000-0000-0000000000a1,f64e0000-0000-0000-0000-0000000000a2}'
   where id='e64e0000-0000-0000-0000-000000000011'$$, 'The PM still approves a timecard');
 -- 7-8. Kiosk credentials.
 select throws_ok($$insert into hr_kiosk_tokens(agency_id,site_id,label,token_hash)

@@ -594,7 +594,13 @@ describe("Hub selects migration (slice 11b)", () => {
         listPayPeriods: async () => [period(status)],
         getOvertimeRules: async () => null,
       }, pm);
-      assert.ok(container.textContent?.includes("Export-first payroll"), `the Payroll tab still opens (${status})`);
+      assert.ok(container.textContent?.includes("Pay periods and the approved hours in each."), `the Payroll tab still opens (${status})`);
+      // T531: the intro promises only what this PM can do.
+      assert.ok(
+        container.textContent?.includes("HR or an administrator sets up, locks and exports pay periods."),
+        `the intro names who runs the period (${status})`,
+      );
+      assert.ok(!container.textContent?.includes("Export-first payroll"), `no lock/export promise (${status})`);
       assert.ok(container.textContent?.includes("Timecards in this period"), `the timecard list stays (${status})`);
       for (const label of ["Create period", "Lock period", "Reopen period", "Export CSV"]) {
         assert.equal(button(container, label), undefined, `no "${label}" for an ungranted PM (${status})`);
@@ -628,6 +634,91 @@ describe("Hub selects migration (slice 11b)", () => {
     assert.ok(button(locked.container, "Export CSV"), "export, when granted");
     assert.equal(button(locked.container, "Reopen period"), undefined, "each power is separate: no reopen without its grant");
     await unmount(locked.root, locked.container);
+  });
+
+  it("T457: Payroll reports time approved in two overlapping periods, without changing it", async () => {
+    const hr: Partial<SessionUser> = {
+      ...reviewer,
+      permissions: { ...reviewer.permissions, "payroll.create_period": true, "payroll.lock_period": true, "payroll.export": true },
+    };
+    const { container, root } = await mountHub("payroll", {
+      listPayPeriods: async () => [period("open")],
+      getOvertimeRules: async () => null,
+      listTimecardDoubleApprovals: async () => [{
+        staffId: "user-alex", approvalId: "a1", payPeriodId: "pp-1", startsOn: "2026-11-01", endsOn: "2026-11-14",
+        periodStatus: "open", otherApprovalId: "a2", otherPayPeriodId: "pp-2", otherStartsOn: "2026-11-08",
+        otherEndsOn: "2026-11-21", otherPeriodStatus: "open", sharedPunches: 2,
+      }],
+    }, hr);
+    const report = container.querySelector('[data-testid="payroll-double-approvals"]');
+    assert.ok(report, "the report shows");
+    assert.ok(report.textContent?.includes("Time approved in two pay periods"));
+    assert.ok(report.textContent?.includes("Nothing was changed automatically. Pay this time in one period only."));
+    assert.ok(
+      report.textContent?.includes("Alex Rivera: Nov 1 – Nov 14, 2026 (open) and Nov 8 – Nov 21, 2026 (open) (2 punches in both)"),
+      report.textContent ?? "",
+    );
+    await unmount(root, container);
+  });
+
+  it("T457: Create period refuses overlapping dates in plain words", async () => {
+    const created: string[] = [];
+    const hr: Partial<SessionUser> = {
+      ...reviewer,
+      permissions: { ...reviewer.permissions, "payroll.create_period": true },
+    };
+    const { container, root } = await mountHub("payroll", {
+      listPayPeriods: async () => [period("open")],
+      getOvertimeRules: async () => null,
+      createPayPeriod: async (a: string, b: string) => {
+        created.push(`${a}..${b}`);
+        return { ...period("open"), id: "pp-2", startsOn: a, endsOn: b };
+      },
+    }, hr);
+    const [starts, ends] = [...container.querySelectorAll('input[type="date"]')];
+    await setFieldValue(starts, "2026-11-10");
+    await setFieldValue(ends, "2026-11-24");
+    await click(button(container, "Create period")!);
+    assert.deepEqual(created, [], "nothing is sent");
+    assert.ok(
+      container.textContent?.includes(
+        "These dates overlap the pay period Nov 1 – Nov 14, 2026 (open). Pay periods can't overlap",
+      ),
+      "the conflict is named",
+    );
+    await unmount(root, container);
+  });
+
+  it("T459 / T531: My Timecard offers no Submit on a future 0.00 h card, and says why", async () => {
+    const dsp: Partial<SessionUser> = {
+      userId: "user-alex", fullName: "Alex Rivera", role: "dsp", roleKey: "dsp",
+      permissions: { "hub.access": true },
+    };
+    const future: HrPayPeriod = { ...period("open"), startsOn: "2099-01-04", endsOn: "2099-01-17" };
+    const view = await mountHub("timecard", {
+      listPayPeriods: async () => [future],
+      getTimecardApproval: async () => null,
+    }, dsp);
+    const submit = button(view.container, "Submit for approval");
+    assert.ok(submit, "the Submit button is shown");
+    assert.equal(submit.disabled, true, "but not offered before the period starts");
+    assert.ok(view.container.textContent?.includes("This pay period hasn't started yet. It starts Jan 4, 2099."));
+    await unmount(view.root, view.container);
+
+    const current: HrPayPeriod = { ...period("open"), startsOn: "2026-11-01", endsOn: "2026-11-14" };
+    const empty = await mountHub("timecard", {
+      listPayPeriods: async () => [current],
+      getTimecardApproval: async () => null,
+    }, dsp);
+    assert.equal(button(empty.container, "Submit for approval")!.disabled, true, "no Submit at 0.00 h");
+    assert.ok(empty.container.textContent?.includes("There are no hours on this timecard to submit."));
+    await unmount(empty.root, empty.container);
+
+    // T531: no pay periods — the DSP is not told their manager creates them.
+    const none = await mountHub("timecard", { listPayPeriods: async () => [] }, dsp);
+    assert.ok(none.container.textContent?.includes("Pay periods appear here once HR or an administrator sets one up."));
+    assert.ok(!none.container.textContent?.includes("Your manager creates pay periods"));
+    await unmount(none.root, none.container);
   });
 
   it("E: a reviewer cannot decide their own timecard", async () => {

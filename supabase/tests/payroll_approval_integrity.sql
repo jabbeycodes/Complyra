@@ -27,6 +27,10 @@ insert into memberships(agency_id,user_id,role,role_key,site_id) values
  ('a9e10000-0000-0000-0000-000000000001','d9e10000-0000-0000-0000-000000000004','administrator','administrator',null);
 insert into hr_pay_periods(id,agency_id,starts_on,ends_on,status) values
  ('e9e10000-0000-0000-0000-000000000001','a9e10000-0000-0000-0000-000000000001','2026-12-04','2026-12-17','open');
+-- T459: a timecard with no hours is never approved, so person A worked a shift.
+insert into hr_punches(id,agency_id,site_id,staff_id,kind,punched_at,created_by,verification_method) values
+ ('f9e10000-0000-0000-0000-000000000001','a9e10000-0000-0000-0000-000000000001','c9e10000-0000-0000-0000-000000000001','d9e10000-0000-0000-0000-000000000001','in','2026-12-08T14:00:00Z','d9e10000-0000-0000-0000-000000000001','web'),
+ ('f9e10000-0000-0000-0000-000000000002','a9e10000-0000-0000-0000-000000000001','c9e10000-0000-0000-0000-000000000001','d9e10000-0000-0000-0000-000000000001','out','2026-12-08T22:00:00Z','d9e10000-0000-0000-0000-000000000001','web');
 -- Both people submit (as the service role here, so the trigger records the
 -- submission with the owner as the actor).
 insert into hr_timecard_approvals(id,pay_period_id,staff_id,status,submitted_at) values
@@ -45,8 +49,9 @@ select is((select count(*)::int from audit_events where action='timecard.submitt
 -- HR decides the two timecards.
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d9e10000-0000-0000-0000-000000000003"}',true);
 set local role authenticated;
--- (T136: an approval names the punches and hours reviewed — none here.)
-select lives_ok($$update hr_timecard_approvals set status='approved', note='  Hours match  ', approved_minutes=0, approved_punch_ids='{}' where id='e9e10000-0000-0000-0000-000000000011'$$, 'HR approves one timecard with a note');
+-- (T136: an approval names the punches and hours reviewed.)
+select lives_ok($$update hr_timecard_approvals set status='approved', note='  Hours match  ', approved_minutes=480,
+  approved_punch_ids='{f9e10000-0000-0000-0000-000000000001,f9e10000-0000-0000-0000-000000000002}' where id='e9e10000-0000-0000-0000-000000000011'$$, 'HR approves one timecard with a note');
 select lives_ok($$update hr_timecard_approvals set status='changes_requested', note='Missing Tuesday clock-out' where id='e9e10000-0000-0000-0000-000000000012'$$, 'HR returns the other with its own note');
 select is((select note from hr_timecard_approvals where id='e9e10000-0000-0000-0000-000000000011'), 'Hours match', 'T108: the note is stored on that timecard (trimmed)');
 select is((select note from hr_timecard_approvals where id='e9e10000-0000-0000-0000-000000000012'), 'Missing Tuesday clock-out', 'T108: the other timecard keeps its own note');

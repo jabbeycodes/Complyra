@@ -781,7 +781,9 @@ describe("EmployeeHubShell", () => {
 
   it("honours initialTab", () => {
     const html = render(pmSession, "payroll");
-    assert.ok(html.includes("Export-first payroll"), "payroll tab content");
+    assert.ok(html.includes("Pay periods and the approved hours in each."), "payroll tab content");
+    // T531 / D64: a Program Manager is not promised lock or export.
+    assert.ok(!html.includes("Export-first payroll"), "no lock/export promise for a PM");
     assert.ok(html.includes('aria-selected="true"'), "selected tab marked");
   });
 
@@ -1611,7 +1613,7 @@ describe("wave 6 item 1 — hub tabs render under admin / nurse / HR sessions", 
     });
     it(`Payroll renders for ${name}`, () => {
       const html = render(session, "payroll");
-      assert.ok(html.includes("Export-first payroll"), "payroll content");
+      assert.ok(html.includes("No payroll is processed inside Complyrer."), "payroll content");
       assert.ok(!html.includes("Cannot read properties"), "no raw TypeError");
     });
   }

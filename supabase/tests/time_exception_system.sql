@@ -180,7 +180,8 @@ select lives_ok($$update hr_timecard_approvals set status='approved', approved_m
   approved_punch_ids=(select array_agg(id) from hr_punches where staff_id='d7e00000-0000-0000-0000-000000000002'),
   exception_override_note='  Checked the kiosk log; the stray clock-out is a test punch  '
   where id='e7e00000-0000-0000-0000-000000000012'$$, 'With an override note it is approved');
-select lives_ok($$update hr_timecard_approvals set status='approved', approved_minutes=0,
+-- (T459: an approval carries the hours reviewed; 0.00 h is never approved.)
+select lives_ok($$update hr_timecard_approvals set status='approved', approved_minutes=480,
   approved_punch_ids=(select array_agg(id) from hr_punches where staff_id='d7e00000-0000-0000-0000-000000000001'),
   exception_override_note='Not needed'
   where id='e7e00000-0000-0000-0000-000000000011'$$, 'An acknowledged critical exception does not block approval');

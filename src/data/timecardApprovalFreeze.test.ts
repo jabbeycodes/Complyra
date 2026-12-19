@@ -207,6 +207,7 @@ describe("T136 — an approval covers exactly the hours that were reviewed", () 
     const period = await as(REVIEWER).createPayPeriod(today, today);
     const punch = await as(REVIEWER).addPunchForStaff({ staffId: OWNER, kind: "in", punchedAt: minutesAgo(50), reason: "Entry" });
     await as(REVIEWER).addPunchForStaff({ staffId: OWNER, kind: "out", punchedAt: minutesAgo(45), reason: "Entry" });
+    await as(OWNER).submitTimecard(period.id); // T459: decided only once submitted
     const seen = await reviewOf(as(REVIEWER), period, OWNER);
     await as(REVIEWER).decideTimecard(period.id, OWNER, "approved", undefined, seen.review);
 
@@ -227,6 +228,7 @@ describe("T136 — an approval covers exactly the hours that were reviewed", () 
     const today = todayIso();
     const period = await as(REVIEWER).createPayPeriod(today, today);
     await as(REVIEWER).addPunchForStaff({ staffId: OWNER, kind: "in", punchedAt: minutesAgo(20), reason: "Entry" });
+    await as(OWNER).submitTimecard(period.id); // T459: decided only once submitted
     const seen = await reviewOf(as(REVIEWER), period, OWNER);
     // A punch lands between loading the card and pressing Approve.
     await as(REVIEWER).addPunchForStaff({ staffId: OWNER, kind: "out", punchedAt: minutesAgo(10), reason: "Entry" });
@@ -234,7 +236,7 @@ describe("T136 — an approval covers exactly the hours that were reviewed", () 
       () => as(REVIEWER).decideTimecard(period.id, OWNER, "approved", undefined, seen.review),
       new RegExp(TIMECARD_CHANGED_WHILE_REVIEWING),
     );
-    assert.equal(timecardState(await as(REVIEWER).getTimecardApproval(period.id, OWNER)), "not_submitted");
+    assert.equal(timecardState(await as(REVIEWER).getTimecardApproval(period.id, OWNER)), "submitted");
   });
 });
 

@@ -152,6 +152,20 @@ import {
 } from "./performanceRecords";
 import { AGENCY_ID as EVERGREEN_DEMO_AGENCY_ID } from "./seed";
 import { approvedPunchSnapshot } from "./timecardApproval";
+import {
+  agencyToday,
+  doubleApprovalMessage,
+  findDoubleApproval,
+  hasPaidLeaveInPeriod,
+  listDoubleApprovals,
+  overlappingPayPeriod,
+  payPeriodOverlapMessage,
+  periodNotStartedMessage,
+  TIMECARD_NOT_SUBMITTED,
+  TIMECARD_NOTHING_TO_APPROVE,
+  TIMECARD_NOTHING_TO_SUBMIT,
+  type HrTimecardDoubleApproval,
+} from "./payrollIntegrity";
 import { summarizePayPeriod } from "./payPeriod";
 import { notifyReadinessChanged } from "./readinessSignal";
 import {
@@ -530,6 +544,12 @@ export interface HrStore {
   getTimecardApproval(periodId: string, staffId: string): Promise<HrTimecardApproval | null>;
   /** Every visible timecard approval row in one pay period (Payroll tab). */
   listTimecardApprovals(periodId: string): Promise<HrTimecardApproval[]>;
+  /**
+   * T457: approved timecards whose time is also approved in an overlapping
+   * pay period (approvals recorded before the guard). Read-only: nothing is
+   * rewritten. Optional so older test doubles still type-check.
+   */
+  listTimecardDoubleApprovals?(): Promise<HrTimecardDoubleApproval[]>;
   /**
    * T108/T109: one timecard's append-only decision history (submitted /
    * approved / changes requested, each with actor, time and note), oldest
@@ -2342,6 +2362,25 @@ export class SupabaseHrStore implements HrStore {
     throwIf(error, "Could not load timecard approvals");
     return (data ?? []).map((r) => mapApproval(r as Record<string, unknown>));
   }
+  async listTimecardDoubleApprovals(): Promise<HrTimecardDoubleApproval[]> {
+    const { data, error } = await this.client.rpc("list_timecard_double_approvals");
+    throwIf(error, "Could not check for time approved in two pay periods");
+    return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+      staffId: String(r.staff_id),
+      approvalId: String(r.approval_id),
+      payPeriodId: String(r.pay_period_id),
+      startsOn: String(r.starts_on),
+      endsOn: String(r.ends_on),
+      periodStatus: r.period_status as HrPayPeriod["status"],
+      otherApprovalId: String(r.other_approval_id),
+      otherPayPeriodId: String(r.other_pay_period_id),
+      otherStartsOn: String(r.other_starts_on),
+      otherEndsOn: String(r.other_ends_on),
+      otherPeriodStatus: r.other_period_status as HrPayPeriod["status"],
+      sharedPunches: Number(r.shared_punches ?? 0),
+    }));
+  }
+
 
   async listTimecardEvents(periodId: string, staffId: string): Promise<HrTimecardEvent[]> {
     // hr_timecard_events is written only by the server trigger on
@@ -2442,6 +2481,9 @@ export class SupabaseHrStore implements HrStore {
       throwIf(error, "Could not decide the timecard");
       return mapApproval(data as Record<string, unknown>);
     }
+    // T459: only a submitted timecard is decided (the database's state gate
+    // refuses anything else; this gives the reviewer the same words sooner).
+    if (existing?.status !== "submitted") throw new Error(TIMECARD_NOT_SUBMITTED);
     const base = {
       status,
       decided_by: this.userId,
@@ -2449,19 +2491,10 @@ export class SupabaseHrStore implements HrStore {
       note: trimmed,
       ...(status === "approved" ? { ...frozen(review), ...override } : {}),
     };
-    if (existing) {
-      const { data, error } = await this.client
-        .from("hr_timecard_approvals")
-        .update(base)
-        .eq("id", existing.id)
-        .select()
-        .single();
-      throwIf(error, "Could not decide the timecard");
-      return mapApproval(data as Record<string, unknown>);
-    }
     const { data, error } = await this.client
       .from("hr_timecard_approvals")
-      .insert({ pay_period_id: periodId, staff_id: staffId, ...base })
+      .update(base)
+      .eq("id", existing.id)
       .select()
       .single();
     throwIf(error, "Could not decide the timecard");
@@ -6428,6 +6461,10 @@ class LocalHrStore implements HrStore {
 
   async createPayPeriod(startsOn: string, endsOn: string): Promise<HrPayPeriod> {
     return this.mutate((b) => {
+      if (endsOn < startsOn) throw new Error("The end date can't be before the start date.");
+      // T457: mirrors private.guard_hr_pay_period_overlap.
+      const other = overlappingPayPeriod(b.periods, startsOn, endsOn);
+      if (other) throw new Error(payPeriodOverlapMessage(other));
       const period: HrPayPeriod = {
         id: newId(),
         agencyId: this.agencyId,
@@ -6501,6 +6538,33 @@ class LocalHrStore implements HrStore {
     return this.load()
       .approvals.filter((a) => a.payPeriodId === periodId)
       .map((a) => ({ ...a }));
+  }
+
+  async listTimecardDoubleApprovals(): Promise<HrTimecardDoubleApproval[]> {
+    const b = this.load();
+    return listDoubleApprovals(b.periods, b.approvals);
+  }
+
+  /** T459: punches whose agency day falls in the period (the server's set). */
+  private periodPunchCount(b: LocalBucket, period: HrPayPeriod, staffId: string): number {
+    return b.punches.filter((p) => {
+      if (p.staffId !== staffId) return false;
+      const day = dateKeyOf(p.punchedAt, "America/Chicago");
+      return day >= period.startsOn && day <= period.endsOn;
+    }).length;
+  }
+
+  /** T457: mirrors private.timecard_double_approval. */
+  private assertNotApprovedElsewhere(b: LocalBucket, approval: HrTimecardApproval) {
+    const hit = findDoubleApproval({
+      periods: b.periods,
+      approvals: b.approvals,
+      approvalId: approval.id,
+      periodId: approval.payPeriodId,
+      staffId: approval.staffId,
+      punchIds: approval.approvedPunchIds ?? [],
+    });
+    if (hit) throw new Error(doubleApprovalMessage(hit.period));
   }
 
   async listTimecardEvents(periodId: string, staffId: string): Promise<HrTimecardEvent[]> {
@@ -6595,6 +6659,16 @@ class LocalHrStore implements HrStore {
         this.recordTimecardEvent(b, approval, "resubmitted", at);
         return { ...approval };
       }
+      // T459: mirrors private.gate_hr_timecard_state.
+      if (period && approval?.status !== "submitted") {
+        if (period.startsOn > agencyToday()) throw new Error(periodNotStartedMessage(period.startsOn));
+        if (
+          this.periodPunchCount(b, period, this.userId) === 0 &&
+          !hasPaidLeaveInPeriod(b.timeOff, this.userId, period)
+        ) {
+          throw new Error(TIMECARD_NOTHING_TO_SUBMIT);
+        }
+      }
       const at = nowIso();
       if (approval) {
         approval.status = "submitted";
@@ -6665,6 +6739,7 @@ class LocalHrStore implements HrStore {
         }
         const next = { ...approval };
         this.freezeApproval(b, next, review);
+        this.assertNotApprovedElsewhere(b, next);
         Object.assign(approval, next, {
           decidedBy: this.userId,
           decidedAt: at,
@@ -6678,30 +6753,28 @@ class LocalHrStore implements HrStore {
         this.recordTimecardEvent(b, approval, "reapproved", at);
         return { ...approval };
       }
-      if (!approval) {
-        approval = {
-          id: newId(),
-          payPeriodId: periodId,
-          staffId,
-          status,
-          submittedAt: null,
-          decidedBy: this.userId,
-          decidedAt: at,
-          note: trimmed,
-          exceptionOverrideNote: status === "approved" ? overrideNote : null,
-        };
-        if (status === "approved") this.freezeApproval(b, approval, review);
-        b.approvals.push(approval);
-      } else {
-        const next: HrTimecardApproval = { ...approval, status };
-        if (status === "approved") this.freezeApproval(b, next, review);
-        Object.assign(approval, next, {
-          decidedBy: this.userId,
-          decidedAt: at,
-          note: trimmed,
-          exceptionOverrideNote: status === "approved" ? overrideNote : null,
-        });
+      // T459: mirrors private.gate_hr_timecard_state — no decision in a
+      // period that has not started, and only on a submitted timecard.
+      if (period && period.startsOn > agencyToday()) throw new Error(periodNotStartedMessage(period.startsOn));
+      if (approval?.status !== "submitted") throw new Error(TIMECARD_NOT_SUBMITTED);
+      const next: HrTimecardApproval = { ...approval, status };
+      if (status === "approved") {
+        this.freezeApproval(b, next, review);
+        if (
+          period &&
+          Math.round(next.approvedMinutes ?? 0) <= 0 &&
+          !hasPaidLeaveInPeriod(b.timeOff, staffId, period)
+        ) {
+          throw new Error(TIMECARD_NOTHING_TO_APPROVE);
+        }
+        this.assertNotApprovedElsewhere(b, next);
       }
+      Object.assign(approval, next, {
+        decidedBy: this.userId,
+        decidedAt: at,
+        note: trimmed,
+        exceptionOverrideNote: status === "approved" ? overrideNote : null,
+      });
       this.recordTimecardEvent(b, approval, status, at);
       return { ...approval };
     });

@@ -125,6 +125,7 @@ import {
   timecardLines,
   type TimecardLine,
   timecardDecisionActions,
+  dateKeyOf,
   timecardState,
   TIMECARD_STATE_LABEL,
 } from "../../data/hr";
@@ -134,6 +135,16 @@ import {
   timecardReviewPunches,
 } from "../../data/timecardApproval";
 import { agencyFileSlug } from "../../domain";
+import {
+  agencyToday,
+  describePayPeriod,
+  hasPaidLeaveInPeriod,
+  overlappingPayPeriod,
+  payPeriodOverlapMessage,
+  payrollIntro,
+  timecardGate,
+  type HrTimecardDoubleApproval,
+} from "../../data/payrollIntegrity";
 import { useOperatingRules, useOvertimeLines } from "./useOvertimeLines";
 import { shiftFormFromSpan, shiftSpanFromForm } from "../../data/shiftForm";
 import { addIsoDays, coverageQueryWindow, currentWeekStart, dayHeading, shiftTimeOnDate, shiftTouchesDate, weekDates } from "../coverage/coverageWeek";
@@ -1960,6 +1971,24 @@ export function TimeClockTab({
 
 /* ------------------------------- My Timecard ------------------------------- */
 
+/** T459: punches whose agency day falls in the period (the server's set). */
+function periodPunchCount(punches: readonly HrPunch[], period: Pick<HrPayPeriod, "startsOn" | "endsOn">): number {
+  return punches.filter((p) => {
+    const day = dateKeyOf(p.punchedAt, "America/Chicago");
+    return day >= period.startsOn && day <= period.endsOn;
+  }).length;
+}
+
+/**
+ * T531: who sets up pay periods, in words that match the viewer's own
+ * permissions (D64: HR and administrators by default, grantable).
+ */
+function noPayPeriodsText(session: SessionUser): string {
+  return hasPermission(session, "payroll.create_period")
+    ? "Create the first one under Payroll."
+    : "Pay periods appear here once HR or an administrator sets one up.";
+}
+
 function MyTimecardTab({
   session,
   store,
@@ -1977,6 +2006,7 @@ function MyTimecardTab({
   const [approval, setApproval] = useState<HrTimecardApproval | null>(null);
   const [timecardEvents, setTimecardEvents] = useState<HrTimecardEvent[]>([]);
   const [corrections, setCorrections] = useState<HrPunchCorrection[]>([]);
+  const [timeOff, setTimeOff] = useState<HrTimeOffRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -2013,13 +2043,17 @@ function MyTimecardTab({
       store.getTimecardApproval(period.id, session.userId),
       store.listPunchCorrections({ staffId: session.userId }),
       store.listTimecardEvents(period.id, session.userId).catch(() => [] as HrTimecardEvent[]),
+      // T459: approved paid leave counts as hours on the timecard. Additive:
+      // the database decides if this list cannot load.
+      store.listTimeOffRequests({ staffId: session.userId }).catch(() => [] as HrTimeOffRequest[]),
     ])
-      .then(([p, a, c, ev]) => {
+      .then(([p, a, c, ev, off]) => {
         if (cancelled) return;
         setWindowPunches(p);
         setApproval(a);
         setCorrections(c);
         setTimecardEvents(ev);
+        setTimeOff(off);
         setLoading(false);
       })
       .catch((err) => {
@@ -2058,6 +2092,17 @@ function MyTimecardTab({
     [approval, period, overtimeRules, weekStartsOn],
   );
   const cardState = timecardState(approval);
+  // T459: Submit only when the period has started and there are hours.
+  const gate = period
+    ? timecardGate({
+        approval,
+        period,
+        today: agencyToday(),
+        punchCount: periodPunchCount(windowPunches, period),
+        workedMinutes: summary.totalMinutes,
+        hasPaidLeave: hasPaidLeaveInPeriod(timeOff, session.userId, period),
+      })
+    : null;
 
   const submit = async () => {
     if (!period) return;
@@ -2120,7 +2165,7 @@ function MyTimecardTab({
         </label>
       </div>
       {!period ? (
-        <Empty title="No pay periods yet" text="Your manager creates pay periods under Payroll." mark="quiet" />
+        <Empty title="No pay periods yet" text={noPayPeriodsText(session)} mark="quiet" />
       ) : loading ? (
         <p>Loading timecard…</p>
       ) : (
@@ -2240,14 +2285,8 @@ function MyTimecardTab({
           <div className="hub-form-actions" style={{ marginTop: 20 }}>
             <button
               className="hub-btn primary"
-              disabled={
-                busy ||
-                !period ||
-                period.status !== "open" ||
-                cardState === "submitted" ||
-                cardState === "approved" ||
-                cardState === "resubmitted"
-              }
+              disabled={busy || !gate?.canSubmit}
+              aria-describedby={gate?.submitBlockedReason ? "timecard-submit-blocked" : undefined}
               onClick={submit}
             >
               <Check size={18} />
@@ -2261,6 +2300,11 @@ function MyTimecardTab({
                       ? "Submitted"
                       : "Submit for approval"}
             </button>
+            {gate?.submitBlockedReason && (
+              <p className="hub-sub" id="timecard-submit-blocked">
+                {gate.submitBlockedReason}
+              </p>
+            )}
           </div>
           <TimecardDecisionRecord
             approval={approval}
@@ -4336,6 +4380,8 @@ function TimecardsTab({
   // this viewer — the database gate still applies) and the override note,
   // keyed to the card like the decision note.
   const [cardExceptions, setCardExceptions] = useState<TimeException[] | null>(null);
+  // T459: approved paid leave counts as hours on the card.
+  const [cardTimeOff, setCardTimeOff] = useState<HrTimeOffRequest[]>([]);
   const [overrideDraft, setOverrideDraft] = useState<{ key: string; text: string }>({ key: "", text: "" });
   const overrideNote = overrideDraft.key === cardKey ? overrideDraft.text : "";
   const setOverrideNote = (text: string) => setOverrideDraft({ key: cardKey, text });
@@ -4393,10 +4439,12 @@ function TimecardsTab({
             .then((rows) => rows.filter((r) => r.staffId === staffId))
             .catch(() => null)
         : Promise.resolve(null),
+      store.listTimeOffRequests({ staffId }).catch(() => [] as HrTimeOffRequest[]),
     ])
-      .then(([p, sh, a, c, ev, ex]) => {
+      .then(([p, sh, a, c, ev, ex, off]) => {
         if (cancelled) return;
         setCardExceptions(ex);
+        setCardTimeOff(off);
         setServerAskedOverride("");
         setWindowPunches(p);
         setShifts(sh);
@@ -4432,7 +4480,19 @@ function TimecardsTab({
   const isOwn = staffId === session.userId;
   const exported = period?.status === "exported";
   const isApproved = approval?.status === "approved";
-  const decisionActions = timecardDecisionActions(approval);
+  // T459: decisions only on a submitted card, in a period that has started,
+  // with hours to approve. The database refuses anything else.
+  const decisionActions = period
+    ? timecardGate({
+        approval,
+        period,
+        today: agencyToday(),
+        punchCount: periodPunchCount(windowPunches, period),
+        workedMinutes: summary.totalMinutes,
+        hasPaidLeave: hasPaidLeaveInPeriod(cardTimeOff, staffId, period),
+      })
+    : { ...timecardDecisionActions(approval), decisionBlockedReason: null };
+  const canReopenPeriods = hasPermission(session, "payroll.reopen_period");
   // T136: the approved figures are the frozen record, never the live punches.
   const approvedSummary = useMemo(
     () =>
@@ -4544,7 +4604,7 @@ function TimecardsTab({
         </label>
       </div>
       {!period ? (
-        <Empty title="No pay periods yet" text="Create one under Payroll." mark="quiet" />
+        <Empty title="No pay periods yet" text={noPayPeriodsText(session)} mark="quiet" />
       ) : loading ? (
         <p>Loading timecard…</p>
       ) : (
@@ -4632,7 +4692,9 @@ function TimecardsTab({
                 isOwn
                   ? "Someone else must change your own time."
                   : period.status !== "open"
-                    ? "This pay period is closed. Reopen it under Payroll to change punches."
+                    ? canReopenPeriods
+                      ? "This pay period is closed. Reopen it under Payroll to change punches."
+                      : "This pay period is closed. HR or an administrator can reopen it if punches need to change."
                     : null
               }
               onSaved={() => {
@@ -4674,7 +4736,9 @@ function TimecardsTab({
               <p className="hub-sub">Someone else must decide your own timecard.</p>
             ) : exported ? (
               <p className="hub-sub">
-                This pay period was already sent to payroll. Reopen it under Payroll first.
+                {canReopenPeriods
+                  ? "This pay period was already sent to payroll. Reopen it under Payroll first."
+                  : "This pay period was already sent to payroll. HR or an administrator can reopen it if this timecard needs a decision."}
               </p>
             ) : cardState === "changed" ? (
               <p className="hub-sub">
@@ -4683,6 +4747,10 @@ function TimecardsTab({
               </p>
             ) : isApproved && !resubmitted ? (
               <p className="hub-sub">This timecard is approved. Approved timecards are not decided again.</p>
+            ) : !decisionActions.canApprove && !decisionActions.canRequestChanges ? (
+              <p className="hub-sub" data-testid="timecard-decision-blocked">
+                {decisionActions.decisionBlockedReason ?? "There is nothing to decide on this timecard yet."}
+              </p>
             ) : (
               <>
                 {resubmitted && (
@@ -4710,6 +4778,11 @@ function TimecardsTab({
                     overrideNote={overrideNote}
                     onOverrideNoteChange={setOverrideNote}
                   />
+                )}
+                {!decisionActions.canApprove && decisionActions.decisionBlockedReason && (
+                  <p className="hub-sub" data-testid="timecard-decision-blocked">
+                    {decisionActions.decisionBlockedReason}
+                  </p>
                 )}
                 <div className="hub-form-actions">
                   {decisionActions.canApprove && (
@@ -5003,6 +5076,7 @@ export function TeamComplianceTab({
 
 /* --------------------------------- Payroll -------------------------------- */
 
+
 function PayrollTab({
   session,
   store,
@@ -5032,6 +5106,9 @@ function PayrollTab({
   const [endsOn, setEndsOn] = useState(dayStamp(addDays(new Date(), -1)));
   const { weekStartsOn } = useOvertimeLines(session);
   const [overtimeRules, setOvertimeRules] = useState<HrOvertimeRules | null>(null);
+  // T457: time approved in two overlapping pay periods before the guard
+  // existed. Reported, never rewritten.
+  const [doubleApprovals, setDoubleApprovals] = useState<HrTimecardDoubleApproval[]>([]);
 
   const load = () => {
     setLoading(true);
@@ -5050,6 +5127,9 @@ function PayrollTab({
       .getOvertimeRules()
       .then(setOvertimeRules)
       .catch(() => setOvertimeRules(null));
+    (store.listTimecardDoubleApprovals?.() ?? Promise.resolve([]))
+      .then(setDoubleApprovals)
+      .catch(() => setDoubleApprovals([]));
   };
 
   useEffect(load, [store]);
@@ -5059,11 +5139,19 @@ function PayrollTab({
       setError("The end date can't be before the start date.");
       return;
     }
+    // T457: the database refuses an overlapping period; say so before asking.
+    const clash = overlappingPayPeriod(periods, startsOn, endsOn);
+    if (clash) {
+      setError(payPeriodOverlapMessage(clash));
+      return;
+    }
     setBusy(true);
     setError("");
     try {
       const p = await store.createPayPeriod(startsOn, endsOn);
-      setPeriods((prev) => [p, ...prev]);
+      setPeriods((prev) =>
+        [p, ...prev].sort((a, b) => (a.startsOn < b.startsOn ? 1 : a.startsOn > b.startsOn ? -1 : 0)),
+      );
     } catch (err) {
       setError(errMessage(err, "Could not create the pay period."));
     } finally {
@@ -5184,11 +5272,27 @@ function PayrollTab({
   return (
     <section className="hub-card" aria-label="Payroll">
       <h2>Payroll</h2>
-      <p className="hub-sub">
-        Export-first payroll: lock a period, then export approved timecards as CSV
-        for Paycor/ADP/Gusto import. No payroll is processed inside Complyrer.
-      </p>
+      <p className="hub-sub">{payrollIntro({ canCreatePeriod, canLockPeriod, canExportPayroll })}</p>
       {error && <div className="hub-error" role="alert">{error}</div>}
+      {doubleApprovals.length > 0 && (
+        <div className="hub-error" role="status" data-testid="payroll-double-approvals">
+          <strong>Time approved in two pay periods</strong>
+          <p>
+            These hours were approved in two pay periods that overlap, before Complyrer stopped
+            that. Nothing was changed automatically. Pay this time in one period only.
+          </p>
+          <ul>
+            {doubleApprovals.map((d) => (
+              <li key={`${d.approvalId}:${d.otherApprovalId}`}>
+                {staffName(staffList, d.staffId)}:{" "}
+                {describePayPeriod({ startsOn: d.startsOn, endsOn: d.endsOn, status: d.periodStatus })} and{" "}
+                {describePayPeriod({ startsOn: d.otherStartsOn, endsOn: d.otherEndsOn, status: d.otherPeriodStatus })}{" "}
+                ({d.sharedPunches} {d.sharedPunches === 1 ? "punch" : "punches"} in both)
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {canCreatePeriod && (
       <div className="hub-inline-form" style={{ marginBottom: 20 }}>
         <h3>New pay period</h3>
@@ -5229,8 +5333,12 @@ function PayrollTab({
                   {p.status === "exported"
                     ? "Exported"
                     : p.status === "locked"
-                      ? "Locked — ready to export"
-                      : "Open — timecards still being submitted"}
+                      ? canExportPayroll
+                        ? "Locked — ready to export"
+                        : "Locked — timecards can't change"
+                      : p.startsOn > agencyToday()
+                        ? "Not started yet"
+                        : "Open — timecards still being submitted"}
                 </span>
               </div>
               <div className="hub-row">

@@ -7,6 +7,7 @@
  *   person's card.
  * - An approved timecard shows who approved it, when, and the note — and
  *   offers neither "Approve timecard" nor "Request changes".
+ * - T459: a timecard nobody submitted offers no decision, and says why.
  *
  * Runs the real local HR store in jsdom (same harness shape as the Team
  * Schedule site-filter test in EmployeeHubPage.test.tsx).
@@ -16,19 +17,21 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { EmployeeHubShell, type HubStaffEntry } from "./EmployeeHubPage";
-import { createHrStore } from "../../data/hrStore";
+import { installSharedHrBucket, workedAndSubmitted } from "../../testSupport/sharedHrBucket";
 import type { SessionUser } from "../../data/types";
 
 const REVIEWER = "user-reviewer-ui";
 const PERSON_A = "user-person-a-ui";
 const PERSON_B = "user-person-b-ui";
 const PERSON_C = "user-person-c-ui";
+const PERSON_D = "user-person-d-ui";
 
 const staffList: HubStaffEntry[] = [
   { userId: REVIEWER, fullName: "Reviewer One", email: "r@example.invalid", roleKey: "hr", siteId: null },
   { userId: PERSON_A, fullName: "Person Alpha", email: "a@example.invalid", roleKey: "dsp", siteId: "site-1" },
   { userId: PERSON_B, fullName: "Person Bravo", email: "b@example.invalid", roleKey: "dsp", siteId: "site-1" },
   { userId: PERSON_C, fullName: "Person Charlie", email: "c@example.invalid", roleKey: "dsp", siteId: "site-1" },
+  { userId: PERSON_D, fullName: "Person Delta", email: "d@example.invalid", roleKey: "dsp", siteId: "site-1" },
 ];
 
 const session = {
@@ -160,13 +163,24 @@ function buttonLabels(container: HTMLElement): string[] {
 }
 
 describe("T108/T111 — the reviewer's Timecards tab", () => {
-  before(installDom);
-  after(removeDom);
+  let shared: ReturnType<typeof installSharedHrBucket>;
+  before(() => {
+    installDom();
+    shared = installSharedHrBucket(session.agencyId, [REVIEWER, PERSON_A, PERSON_B, PERSON_C, PERSON_D]);
+  });
+  after(() => {
+    shared.uninstall();
+    removeDom();
+  });
 
   it("keeps each timecard's note its own and offers no decision on an approved card", async () => {
-    const store = createHrStore({ agencyId: session.agencyId, userId: REVIEWER, roleKey: "hr" });
-    const period = await store.createPayPeriod("2026-12-04", "2026-12-17");
-    await store.decideTimecard(period.id, PERSON_A, "approved", "Hours match the schedule");
+    const period = await shared.as(REVIEWER).createPayPeriod("2026-12-04", "2026-12-17");
+    // T459: Alpha, Bravo and Charlie worked and submitted; Delta did not.
+    for (const staffId of [PERSON_A, PERSON_B, PERSON_C]) {
+      await workedAndSubmitted(shared.as, { reviewerId: REVIEWER, staffId, periodId: period.id, day: "2026-12-08" });
+    }
+    await shared.as(REVIEWER).decideTimecard(period.id, PERSON_A, "approved", "Hours match the schedule");
+    const store = shared.as(REVIEWER);
 
     const { createRoot } = await import("react-dom/client");
     const container = document.createElement("div");
@@ -204,11 +218,22 @@ describe("T108/T111 — the reviewer's Timecards tab", () => {
       const text = timecardCard(container).textContent ?? "";
       assert.ok(text.includes("Approved by Reviewer One"), "approver named");
       assert.ok(text.includes("Decision note: Hours match the schedule"), "the card's own note");
-      assert.ok(text.includes("Timecard history (1)"), "history listed");
+      assert.ok(text.includes("Timecard history (2)"), "history listed (submitted, approved)");
       const labels = buttonLabels(container);
       assert.ok(!labels.some((l) => l.includes("Request changes")), "no Request changes on an approved card");
       assert.ok(!labels.some((l) => l.includes("Approve timecard")), "no second approval");
       assert.equal(noteInput(container), null, "no note field on an approved card");
+
+      // T459: a card nobody submitted has no decision to make, and says so.
+      await pickStaff(container, "Person Delta");
+      const deltaLabels = buttonLabels(container);
+      assert.ok(!deltaLabels.some((l) => l.includes("Approve timecard")), "no Approve before submission");
+      assert.ok(!deltaLabels.some((l) => l.includes("Request changes")), "no Request changes before submission");
+      assert.equal(noteInput(container), null, "no decision note before submission");
+      assert.ok(
+        timecardCard(container).textContent?.includes("This timecard hasn't been submitted yet."),
+        "the reason is said in plain words",
+      );
     } finally {
       await React.act(async () => {
         root.unmount();

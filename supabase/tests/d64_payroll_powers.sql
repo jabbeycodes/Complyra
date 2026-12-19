@@ -42,6 +42,10 @@ insert into hr_pay_periods(id,agency_id,starts_on,ends_on,status) values
  ('e64d0000-0000-0000-0000-000000000001','a64d0000-0000-0000-0000-000000000001','2026-11-01','2026-11-14','open'),
  ('e64d0000-0000-0000-0000-000000000002','a64d0000-0000-0000-0000-000000000001','2026-11-15','2026-11-28','locked'),
  ('e64d0000-0000-0000-0000-000000000003','a64d0000-0000-0000-0000-000000000001','2026-10-18','2026-10-31','exported');
+-- T459: the timecard has a worked shift (a 0.00 h timecard is never approved).
+insert into hr_punches(id,agency_id,site_id,staff_id,kind,punched_at,created_by,verification_method) values
+ ('f64d0000-0000-0000-0000-0000000000a1','a64d0000-0000-0000-0000-000000000001','c64d0000-0000-0000-0000-000000000001','d64d0000-0000-0000-0000-000000000001','in','2026-11-03T14:00:00Z','d64d0000-0000-0000-0000-000000000001','web'),
+ ('f64d0000-0000-0000-0000-0000000000a2','a64d0000-0000-0000-0000-000000000001','c64d0000-0000-0000-0000-000000000001','d64d0000-0000-0000-0000-000000000001','out','2026-11-03T22:00:00Z','d64d0000-0000-0000-0000-000000000001','web');
 insert into hr_timecard_approvals(id,pay_period_id,staff_id,status,submitted_at) values
  ('e64d0000-0000-0000-0000-000000000011','e64d0000-0000-0000-0000-000000000001','d64d0000-0000-0000-0000-000000000001','submitted',now());
 insert into hr_staff_site_pay_rates(agency_id,staff_id,site_id,hourly_rate) values
@@ -68,7 +72,7 @@ select is((select count(*)::int from agency_roles
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d64d0000-0000-0000-0000-000000000002"}',true);
 set local role authenticated;
 -- 5. Timecard approval is unchanged.
-select lives_ok($$update hr_timecard_approvals set status='approved', approved_minutes=0, approved_punch_ids='{}'
+select lives_ok($$update hr_timecard_approvals set status='approved', approved_minutes=480, approved_punch_ids='{f64d0000-0000-0000-0000-0000000000a1,f64d0000-0000-0000-0000-0000000000a2}'
   where id='e64d0000-0000-0000-0000-000000000011'$$, 'The PM still approves a timecard');
 -- 6-10. Pay periods, direct table writes.
 select throws_ok($$insert into hr_pay_periods(agency_id,starts_on,ends_on,status)

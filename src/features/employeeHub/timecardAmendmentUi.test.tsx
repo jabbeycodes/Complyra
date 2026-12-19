@@ -20,6 +20,7 @@ import React from "react";
 import { EmployeeHubShell, PayPeriodTimecards, type HubStaffEntry } from "./EmployeeHubPage";
 import { ActivityLog } from "../ActivityLog";
 import { createHrStore } from "../../data/hrStore";
+import { installSharedHrBucket } from "../../testSupport/sharedHrBucket";
 import { todayIso } from "../../data/chart";
 import type { SessionUser } from "../../data/types";
 import type { Activity } from "../../domain";
@@ -193,15 +194,24 @@ function button(container: HTMLElement, label: string): HTMLButtonElement | unde
 }
 
 describe("T136 — the reviewer's Timecards tab freezes an approval", () => {
-  before(installDom);
-  after(removeDom);
+  let shared: ReturnType<typeof installSharedHrBucket>;
+  before(() => {
+    installDom();
+    shared = installSharedHrBucket(session.agencyId, [REVIEWER, PERSON_A, PERSON_B]);
+  });
+  after(() => {
+    shared.uninstall();
+    removeDom();
+  });
 
   it("approves what was reviewed; a later punch shows as changed since approval, not in the approved total", async () => {
-    const store = createHrStore({ agencyId: session.agencyId, userId: REVIEWER, roleKey: "hr" });
     const today = todayIso();
-    const period = await store.createPayPeriod(today, today);
-    await store.addPunchForStaff({ staffId: PERSON_A, kind: "in", punchedAt: minutesAgo(40), reason: "Entry" });
-    await store.addPunchForStaff({ staffId: PERSON_A, kind: "out", punchedAt: minutesAgo(37), reason: "Entry" });
+    const period = await shared.as(REVIEWER).createPayPeriod(today, today);
+    await shared.as(REVIEWER).addPunchForStaff({ staffId: PERSON_A, kind: "in", punchedAt: minutesAgo(40), reason: "Entry" });
+    await shared.as(REVIEWER).addPunchForStaff({ staffId: PERSON_A, kind: "out", punchedAt: minutesAgo(37), reason: "Entry" });
+    // T459: the owner submits before the reviewer decides.
+    await shared.as(PERSON_A).submitTimecard(period.id);
+    const store = shared.as(REVIEWER);
 
     const view = await mount(
       <EmployeeHubShell session={session} store={store} staffList={staffList} sites={[]} initialTab="timecards" />,
@@ -248,17 +258,29 @@ describe("T136 — the reviewer's Timecards tab freezes an approval", () => {
 });
 
 describe("#437 remainder — the Payroll row shows hours and the note", () => {
-  before(installDom);
-  after(removeDom);
+  let shared: ReturnType<typeof installSharedHrBucket>;
+  before(() => {
+    installDom();
+    shared = installSharedHrBucket("agency-t136-payroll", [REVIEWER, PERSON_A, PERSON_B]);
+  });
+  after(() => {
+    shared.uninstall();
+    removeDom();
+  });
 
   it("an approved timecard's row carries its approved hours, approver line, note and badge", async () => {
-    const store = createHrStore({ agencyId: "agency-t136-payroll", userId: REVIEWER, roleKey: "hr" });
     const today = todayIso();
-    const period = await store.createPayPeriod(today, today);
-    await store.addPunchForStaff({ staffId: PERSON_A, kind: "in", punchedAt: minutesAgo(70), reason: "Entry" });
-    await store.addPunchForStaff({ staffId: PERSON_A, kind: "out", punchedAt: minutesAgo(40), reason: "Entry" });
-    await store.decideTimecard(period.id, PERSON_A, "approved", "Matches the schedule");
-    await store.decideTimecard(period.id, PERSON_B, "changes_requested", "Missing a clock-out");
+    const period = await shared.as(REVIEWER).createPayPeriod(today, today);
+    await shared.as(REVIEWER).addPunchForStaff({ staffId: PERSON_A, kind: "in", punchedAt: minutesAgo(70), reason: "Entry" });
+    await shared.as(REVIEWER).addPunchForStaff({ staffId: PERSON_A, kind: "out", punchedAt: minutesAgo(40), reason: "Entry" });
+    // Bravo clocked in and never out: hours recorded, but 0.00h to approve.
+    await shared.as(REVIEWER).addPunchForStaff({ staffId: PERSON_B, kind: "in", punchedAt: minutesAgo(20), reason: "Entry" });
+    // T459: both owners submit before anyone decides.
+    await shared.as(PERSON_A).submitTimecard(period.id);
+    await shared.as(PERSON_B).submitTimecard(period.id);
+    await shared.as(REVIEWER).decideTimecard(period.id, PERSON_A, "approved", "Matches the schedule");
+    await shared.as(REVIEWER).decideTimecard(period.id, PERSON_B, "changes_requested", "Missing a clock-out");
+    const store = shared.as(REVIEWER);
 
     const view = await mount(<PayPeriodTimecards store={store} period={period} staffList={staffList} />);
     try {
@@ -373,6 +395,8 @@ describe("T136 — the owner's My Timecard after a change since approval", () =>
     const period = await reviewer().createPayPeriod(today, today);
     await reviewer().addPunchForStaff({ staffId: PERSON_A, kind: "in", punchedAt: minutesAgo(40), reason: "Entry" });
     await reviewer().addPunchForStaff({ staffId: PERSON_A, kind: "out", punchedAt: minutesAgo(37), reason: "Entry" });
+    // T459: the owner submits before the reviewer decides.
+    await createHrStore({ agencyId: agency, userId: PERSON_A, roleKey: "dsp" }).submitTimecard(period.id);
     await reviewer().decideTimecard(period.id, PERSON_A, "approved", "Hours match");
     await reviewer().addPunchForStaff({ staffId: PERSON_A, kind: "in", punchedAt: minutesAgo(30), reason: "Late entry" });
     await reviewer().addPunchForStaff({ staffId: PERSON_A, kind: "out", punchedAt: minutesAgo(27), reason: "Late entry" });
