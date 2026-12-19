@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "./fixtures";
+import { confirmAdmit, fillAdmissionEssentials } from "./admission-intake";
 
 async function signIn(page: Page, username = "sarah.mitchell") {
   await page.goto("/");
@@ -38,7 +39,9 @@ test("admin Intake adds an Individual and opens the chart", async ({ page }, tes
     "2026-09-12",
   );
   await expect(page.getByText("0 of 2 Individuals")).toBeVisible();
+  await fillAdmissionEssentials(page);
   await page.getByRole("button", { name: "Add Individual", exact: true }).click();
+  await confirmAdmit(page);
   // The chart title is the h1; the Rights packet section heading also
   // carries the person's name ("… — Rights packet: …").
   await expect(page.getByRole("heading", { name: "Casey Nguyen", exact: true, level: 1 })).toBeVisible();
