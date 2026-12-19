@@ -344,7 +344,8 @@ export default function IndividualChart({
   const readsDischargeHistory = Boolean(session && canReadDischarged(session));
   useEffect(() => {
     if (!readsDischargeHistory) {
-      setDischargeHistory([]);
+      // No new array (no re-render) when there was nothing to clear.
+      setDischargeHistory((rows) => (rows.length === 0 ? rows : []));
       return;
     }
     let live = true;
