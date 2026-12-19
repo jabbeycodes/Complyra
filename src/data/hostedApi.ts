@@ -397,6 +397,7 @@ import {
   normalizeAllergies,
   normalizeGuardianContacts,
   normalizeProfile,
+  coverProfileForSave,
   normalizeProviderContacts,
   renewalStatus,
   requiredForSigning,
@@ -4511,7 +4512,12 @@ export class HostedApi implements ComplyraApi {
       .single();
     throwIf(personError, "Individual not found.");
     const record = mapIndividual(person!);
-    const normalized = normalizeProfile(record, profile);
+    const { data: storedRow } = await this.client
+      .from("individual_profiles")
+      .select("profile")
+      .eq("individual_id", record.id)
+      .maybeSingle();
+    const normalized = coverProfileForSave(record, storedRow?.profile ?? null, profile);
     const { error: profileError } = await this.client.from("individual_profiles").upsert(
       {
         agency_id: session.agencyId,

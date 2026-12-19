@@ -6659,6 +6659,32 @@ th {
   font-size: 15px;
   color: var(--text);
 }
+/* T520: day-one care needs (mobility, communication, known risks). */
+.overview-care-needs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 8px 20px;
+  margin: 0;
+}
+.overview-care-needs > div {
+  min-width: 0;
+}
+.overview-care-needs dt {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.overview-care-needs dd {
+  margin: 2px 0 0;
+  font-size: 15px;
+  color: var(--text);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.overview-care-needs dd.overview-muted {
+  color: var(--muted);
+}
 .overview-legal-name {
   font-weight: 600;
   font-size: 17px !important;
