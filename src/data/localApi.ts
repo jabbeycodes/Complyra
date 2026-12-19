@@ -150,6 +150,7 @@ import {
   canConfigureIspData,
   canCreateIndividual,
   canTransferIndividual,
+  canDischargeIndividual,
   canCreateSite,
   canEnterShiftNotes,
   canRecordLifeEvents,
@@ -288,7 +289,23 @@ import {
   dspRecipientCoversIndividual,
   staffActiveAtSite,
 } from "./access";
-import { assertSiteHasCapacity, countIndividualsAtSite } from "./siteCapacity";
+import { assertSiteHasCapacity, countIndividualsAtSite, siteIndividualCap } from "./siteCapacity";
+import {
+  cleanDischargeNote,
+  dischargeReasonLabel,
+  dischargeReasonProblem,
+  isDischarged,
+  readmitNoteProblem,
+  readmitSiteOption,
+  type DischargeHistoryRow,
+  type DischargeInput,
+  type DischargeOpenItem,
+  type DischargePreview,
+  type DischargeResult,
+  type ReadmitInput,
+  type ReadmitPreview,
+  type ReadmitResult,
+} from "./individualDischarge";
 import {
   cleanTransferReason,
   currentHouseStaffIds,
@@ -1588,6 +1605,25 @@ export interface ComplyraApi {
    * No dates (D68).
    */
   transferIndividual(input: TransferInput): Promise<TransferResult>;
+  /**
+   * T456: what the "Discharge" screen shows before anything changes — the
+   * house seat, what stops (MAR, notes, assignments, delegations), what is
+   * kept, and the open items by name (public.preview_individual_discharge).
+   */
+  previewIndividualDischarge(individualId: string): Promise<DischargePreview>;
+  /**
+   * T456: discharge in one step (public.discharge_individual): reason from
+   * the plain list (+ note), person-level assignments off, delegations
+   * ended, chart read-only, Activity entry naming actor / house / reason.
+   * No dates (D68).
+   */
+  dischargeIndividual(input: DischargeInput): Promise<DischargeResult>;
+  /** T456: houses (count / cap / full) a discharged person can come back to. */
+  previewIndividualReadmission(individualId: string): Promise<ReadmitPreview>;
+  /** T456: re-admit to a house with room (public.readmit_individual). */
+  readmitIndividual(input: ReadmitInput): Promise<ReadmitResult>;
+  /** T456: the person's discharge / re-admission history (newest first). */
+  listDischargeHistory(individualId: string): Promise<DischargeHistoryRow[]>;
   createAppointment(
     input: AppointmentDraft & { individualId: string },
   ): Promise<{ id: string }>;
@@ -2548,6 +2584,16 @@ export type WorkspaceSite = {
   initials: string;
 } & SiteFacts;
 
+/** T456: a discharged person in the archive list. */
+export type DischargedIndividualView = WorkspaceView["individuals"][number] & {
+  status: "discharged";
+  /** Latest discharge (from the history), when the viewer reads it. */
+  reasonLabel: string;
+  note: string;
+  dischargedByName: string;
+  dischargedAt: string | null;
+};
+
 export interface WorkspaceView {
   session: SessionUser;
   sites: WorkspaceSite[];
@@ -2566,6 +2612,14 @@ export interface WorkspaceView {
    * by id (individualsInScope) — the person shows; the house does not.
    */
   assignedIndividualIds?: string[];
+  /**
+   * T456: discharged people the viewer may read (agency-wide readers and
+   * holders of individuals.discharge). Never in `individuals`, house counts,
+   * readiness or the scorecard; their charts open read-only.
+   */
+  dischargedIndividuals?: DischargedIndividualView[];
+  /** T456: plan stacks for the discharged people above (the read-only chart). */
+  dischargedPlanStacks?: PlanStackView[];
   individuals: {
     id: string;
     name: string;
@@ -4442,9 +4496,13 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
   // lists (DSP-ASSIGNED-SCOPE, 2026-10-31).
   const sites = store.db.sites.filter((row) => row.agencyId === session.agencyId &&
     (canAccessSite(session, row.id) || assignmentSiteIds.includes(row.id)));
-  const individuals = canViewPeople
+  const readablePeople = canViewPeople
     ? store.db.individuals.filter((row) => canReadIndividual(session, row, store.db.assignments, store.db.individuals))
     : [];
+  // T456: discharged people leave every active list, count and score; the
+  // viewers who may read the archive get them in dischargedIndividuals.
+  const individuals = readablePeople.filter((row) => !isDischarged(row));
+  const dischargedPeople = readablePeople.filter((row) => isDischarged(row));
   const personIds = new Set(individuals.map((row) => row.id));
   const siteIds = new Set(sites.map((row) => row.id));
   const memberships = store.db.memberships.filter((row) => row.agencyId === session.agencyId &&
@@ -4493,23 +4551,10 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
       memberOfAgencyIds: [session.agencyId],
     }).effectiveNow(session.agencyId),
   ).orderReminderDays;
-  return {
-    session,
-    sites: sites.map((site, i) => ({
-      id: site.id,
-      name: site.name,
-      address: site.address,
-      program: store.db.programs.find((p) => p.id === site.programId)?.name ?? "",
-      manager: managerBySite[site.id] ?? fallbackManager,
-      color: ["purple", "green", "peach", "blue", "pink", "green"][i % 6],
-      initials: (managerBySite[site.id] ?? fallbackManager)
-        .split(" ")
-        .map((part) => part[0])
-        .join(""),
-      ...normalizeSiteFacts(site),
-    })),
-    individuals: individuals.map((person, i) => {
-      const site = sites.find((s) => s.id === person.siteId)!;
+  // One person as the people views read them (active list and the T456
+  // discharged archive share it).
+  const personView = (person: IndividualRecord, i: number) => {
+      const site = sites.find((s) => s.id === person.siteId);
       const profile = normalizeProfile(person, person.profile);
       return {
         id: person.id,
@@ -4532,7 +4577,39 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
         photoUrl: null,
         photoTakenOn: null,
       };
+  };
+  return {
+    session,
+    sites: sites.map((site, i) => ({
+      id: site.id,
+      name: site.name,
+      address: site.address,
+      program: store.db.programs.find((p) => p.id === site.programId)?.name ?? "",
+      manager: managerBySite[site.id] ?? fallbackManager,
+      color: ["purple", "green", "peach", "blue", "pink", "green"][i % 6],
+      initials: (managerBySite[site.id] ?? fallbackManager)
+        .split(" ")
+        .map((part) => part[0])
+        .join(""),
+      ...normalizeSiteFacts(site),
+    })),
+    individuals: individuals.map((person, i) => personView(person, i)),
+    dischargedIndividuals: dischargedPeople.map((person, i): DischargedIndividualView => {
+      const last = [...(store.db.individualDischarges ?? [])]
+        .filter((row) => row.individualId === person.id && row.kind === "discharged")
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+      return {
+        ...personView(person, i),
+        status: "discharged",
+        reasonLabel: last?.reasonLabel ?? "",
+        note: last?.note ?? "",
+        dischargedByName: last?.actedByName ?? "",
+        dischargedAt: last?.createdAt ?? null,
+      };
     }),
+    dischargedPlanStacks: dischargedPeople.map((person) =>
+      mapPlanStack(store, session, person, orderReminderDays),
+    ),
     staff: memberships.map((membership) => {
       const profile = store.db.profiles.find((p) => p.id === membership.userId)!;
       const site = membership.siteId
@@ -10952,7 +11029,8 @@ export class LocalApi implements ComplyraApi {
     const review = this.store.db.siteReviews.find((row) => row.siteId === site.id);
     if (!review) throw new Error("Site review not found.");
     const facts = siteFactsFrom(site);
-    const people = this.store.db.individuals.filter((row) => row.siteId === site.id);
+    // T456: discharged people hold no place at the house.
+    const people = this.store.db.individuals.filter((row) => row.siteId === site.id && !isDischarged(row));
     const safety = siteSafetyView(
       {
         adaptiveEquipment: this.store.db.adaptiveEquipment,
@@ -11610,6 +11688,9 @@ export class LocalApi implements ComplyraApi {
     if (!canReadIndividual(session, person, this.store.db.assignments, this.store.db.individuals)) {
       throw new Error("That person was not found in your access.");
     }
+    if (isDischarged(person)) {
+      throw new Error("This person has been discharged. Re-admit them to a house instead.");
+    }
     return person;
   }
 
@@ -11747,6 +11828,265 @@ export class LocalApi implements ComplyraApi {
       reason,
       moved,
     };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* T456: discharge / re-admit (mirror of 20261219230000)               */
+  /* ------------------------------------------------------------------ */
+
+  /** T456: mirror of private.discharge_person_for_caller. */
+  private dischargePersonForCaller(session: SessionUser, individualId: string) {
+    const person = this.store.db.individuals.find(
+      (row) => row.id === individualId && row.agencyId === session.agencyId,
+    );
+    if (!person) throw new Error("That person was not found in your access.");
+    if (!canDischargeIndividual(session)) {
+      throw new Error("You don't have permission to discharge or re-admit people.");
+    }
+    if (!canReadIndividual(session, person, this.store.db.assignments, this.store.db.individuals)) {
+      throw new Error("That person was not found in your access.");
+    }
+    return person;
+  }
+
+  async previewIndividualDischarge(individualId: string): Promise<DischargePreview> {
+    const session = assertSession(this.store);
+    const person = this.dischargePersonForCaller(session, individualId);
+    if (isDischarged(person)) throw new Error("This person has already been discharged.");
+    const db = this.store.db;
+    const site = db.sites.find((row) => row.id === person.siteId);
+    const mine = <T extends { individualId?: string | null }>(rows: readonly T[] | undefined) =>
+      (rows ?? []).filter((row) => row.individualId === person.id);
+    const openItems: DischargeOpenItem[] = [
+      ...mine(db.gerReports)
+        .filter(
+          (row) =>
+            ["draft", "submitted", "returned"].includes(row.status) ||
+            ["unaddressed", "in_progress"].includes(row.resolutionStatus),
+        )
+        .map((row): DischargeOpenItem => ({
+          kind: "event_report",
+          label: `Event report: ${row.eventType || "event"} (${row.eventDate})`,
+          status: ["draft", "submitted", "returned"].includes(row.status) ? "Not reviewed yet" : "Not resolved yet",
+        })),
+      ...mine(db.requirements)
+        .filter((row) => row.status !== "Compliant")
+        .map((row): DischargeOpenItem => ({
+          kind: "requirement",
+          label: row.title,
+          status: row.status === "Pending review" ? "Waiting for review" : "Not done yet",
+        })),
+      ...(mine(db.personalSpendingEntries).length > 0
+        ? [{ kind: "personal_funds", label: "Personal funds", status: "Settle the balance and hand it over" } as DischargeOpenItem]
+        : []),
+    ].sort((a, b) => a.kind.localeCompare(b.kind) || a.label.localeCompare(b.label));
+    return {
+      individualId: person.id,
+      siteId: person.siteId,
+      siteName: site?.name ?? "",
+      sitePeople: countIndividualsAtSite(db.individuals.filter((row) => row.agencyId === person.agencyId), person.siteId),
+      siteCap: siteIndividualCap(session.agencyCode),
+      closes: {
+        medications: mine(db.medications).length,
+        personAssignments: db.assignments.filter((row) => row.individualId === person.id).length,
+        delegations: mine(db.individualDelegationAssignments).filter((row) => row.status === "assigned").length,
+      },
+      kept: {
+        documents: mine(db.documentUploads).length + mine(db.chartFiles).length,
+        notes: mine(db.shiftNotes).length,
+      },
+      openItems,
+    };
+  }
+
+  async dischargeIndividual(input: DischargeInput): Promise<DischargeResult> {
+    const session = assertSession(this.store);
+    const person = this.dischargePersonForCaller(session, input.individualId);
+    const problem = dischargeReasonProblem(input.reasonKey, input.note);
+    if (problem) throw new Error(problem);
+    if (isDischarged(person)) throw new Error("This person has already been discharged.");
+    const db = this.store.db;
+    const reason = dischargeReasonLabel(input.reasonKey)!;
+    const note = cleanDischargeNote(input.note);
+    const site = db.sites.find((row) => row.id === person.siteId) ?? null;
+    const now = new Date().toISOString();
+
+    // One synchronous step (the local store's "transaction").
+    person.status = "discharged";
+    const removed = db.assignments.filter((row) => row.agencyId === person.agencyId && row.individualId === person.id);
+    db.assignments = db.assignments.filter((row) => !removed.includes(row));
+    for (const row of removed) {
+      (db.staffAssignmentHistory ??= []).push({
+        id: row.id,
+        agencyId: row.agencyId,
+        userId: row.userId,
+        individualId: row.individualId,
+        siteId: row.siteId,
+        removedAt: now,
+        removedBy: session.userId,
+        reason: "discharged",
+      });
+    }
+    let delegations = 0;
+    for (const row of db.individualDelegationAssignments ?? []) {
+      if (row.individualId === person.id && row.status === "assigned") {
+        row.status = "ended";
+        delegations += 1;
+      }
+    }
+    const closed = {
+      personAssignments: removed.length,
+      delegations,
+      medications: db.medications.filter((row) => row.individualId === person.id).length,
+    };
+    const dischargeId = crypto.randomUUID();
+    (db.individualDischarges ??= []).push({
+      id: dischargeId,
+      agencyId: person.agencyId,
+      individualId: person.id,
+      kind: "discharged",
+      reasonKey: input.reasonKey,
+      reasonLabel: reason,
+      note,
+      siteId: site?.id ?? null,
+      siteName: site?.name ?? "",
+      actedBy: session.userId,
+      actedByName: session.fullName,
+      createdAt: now,
+    });
+    log(
+      this.store,
+      session,
+      "individual.discharged",
+      `${session.fullName} discharged a person from ${site?.name ?? "their house"}. Reason: ${reason}${note ? `. Note: ${note}` : ""}`,
+      "individual",
+      person.id,
+      {
+        discharge_id: dischargeId,
+        site_id: site?.id ?? null,
+        site_name: site?.name ?? "",
+        reason_key: input.reasonKey,
+        reason,
+        note,
+        closed: {
+          person_assignments: closed.personAssignments,
+          delegations: closed.delegations,
+          medications: closed.medications,
+        },
+      },
+    );
+    await persistMeta(this.store);
+    return {
+      dischargeId,
+      individualId: person.id,
+      siteId: site?.id ?? "",
+      siteName: site?.name ?? "",
+      reasonKey: input.reasonKey,
+      reason,
+      note,
+      closed,
+    };
+  }
+
+  async previewIndividualReadmission(individualId: string): Promise<ReadmitPreview> {
+    const session = assertSession(this.store);
+    const person = this.dischargePersonForCaller(session, individualId);
+    if (!isDischarged(person)) throw new Error("This person is already active.");
+    const db = this.store.db;
+    const agencyPeople = db.individuals.filter((row) => row.agencyId === person.agencyId);
+    return {
+      individualId: person.id,
+      lastSiteId: person.siteId,
+      lastSiteName: db.sites.find((row) => row.id === person.siteId)?.name ?? "",
+      sites: db.sites
+        .filter((row) => row.agencyId === person.agencyId)
+        .map((site) =>
+          readmitSiteOption({
+            id: site.id,
+            name: site.name,
+            people: countIndividualsAtSite(agencyPeople, site.id),
+            staff: this.houseStaffCount(person.agencyId, site.id),
+            agencyCode: session.agencyCode,
+          }),
+        )
+        .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
+    };
+  }
+
+  async readmitIndividual(input: ReadmitInput): Promise<ReadmitResult> {
+    const session = assertSession(this.store);
+    const person = this.dischargePersonForCaller(session, input.individualId);
+    const problem = readmitNoteProblem(input.note);
+    if (problem) throw new Error(problem);
+    if (!isDischarged(person)) throw new Error("This person is already active.");
+    const db = this.store.db;
+    const to = db.sites.find((row) => row.id === input.siteId && row.agencyId === person.agencyId);
+    if (!to) throw new Error("Choose a house in your agency.");
+    const option = readmitSiteOption({
+      id: to.id,
+      name: to.name,
+      people: countIndividualsAtSite(db.individuals.filter((row) => row.agencyId === person.agencyId), to.id),
+      staff: 0,
+      agencyCode: session.agencyCode,
+    });
+    if (option.full) throw new Error(houseFullMessage(to.name, option.people, option.cap));
+    const note = cleanDischargeNote(input.note);
+
+    person.status = "active";
+    person.siteId = to.id;
+    // A different house: the same re-stamp as a move (T455).
+    for (const row of db.requirements) {
+      if (row.individualId === person.id && row.siteId !== to.id) row.siteId = to.id;
+    }
+    for (const row of db.documentUploads) {
+      if (row.individualId === person.id && row.siteId !== to.id) row.siteId = to.id;
+    }
+    for (const row of db.lifeEvents ?? []) {
+      if (row.individualId === person.id && row.siteId !== to.id) row.siteId = to.id;
+    }
+    const dischargeId = crypto.randomUUID();
+    (db.individualDischarges ??= []).push({
+      id: dischargeId,
+      agencyId: person.agencyId,
+      individualId: person.id,
+      kind: "readmitted",
+      reasonKey: null,
+      reasonLabel: "",
+      note,
+      siteId: to.id,
+      siteName: to.name,
+      actedBy: session.userId,
+      actedByName: session.fullName,
+      createdAt: new Date().toISOString(),
+    });
+    log(
+      this.store,
+      session,
+      "individual.readmitted",
+      `${session.fullName} re-admitted a person to ${to.name}. Note: ${note}`,
+      "individual",
+      person.id,
+      { discharge_id: dischargeId, site_id: to.id, site_name: to.name, note },
+    );
+    await persistMeta(this.store);
+    return { dischargeId, individualId: person.id, siteId: to.id, siteName: to.name, note };
+  }
+
+  async listDischargeHistory(individualId: string): Promise<DischargeHistoryRow[]> {
+    const session = assertSession(this.store);
+    accessibleIndividual(this.store, session, individualId);
+    return (this.store.db.individualDischarges ?? [])
+      .filter((row) => row.individualId === individualId && row.agencyId === session.agencyId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((row) => ({
+        id: row.id,
+        kind: row.kind,
+        reasonLabel: row.reasonLabel,
+        note: row.note,
+        siteName: row.siteName,
+        actedByName: row.actedByName,
+        createdAt: row.createdAt,
+      }));
   }
 
   async createAppointment(input: AppointmentDraft & { individualId: string }) {

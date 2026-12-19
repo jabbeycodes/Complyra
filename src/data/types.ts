@@ -102,6 +102,11 @@ export interface IndividualRecord {
   fullName: string;
   dateOfBirth: string;
   profile?: import("./planStack").IndividualProfile;
+  /**
+   * T456: "discharged" = archived (siteId is their last house; no seat; the
+   * chart is read-only). Missing = active.
+   */
+  status?: "active" | "discharged";
 }
 
 export interface StaffAssignment {
@@ -128,7 +133,7 @@ export interface StaffAssignmentHistoryRecord {
   siteId: string | null;
   removedAt: string;
   removedBy: string | null;
-  reason: "removed" | "ended" | "account_deleted" | "migrated_ended" | "migrated_duplicate";
+  reason: "removed" | "ended" | "account_deleted" | "migrated_ended" | "migrated_duplicate" | "discharged";
 }
 
 export interface DocumentRecord {

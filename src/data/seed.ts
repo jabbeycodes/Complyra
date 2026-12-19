@@ -91,7 +91,25 @@ export function emailFor(name: string) {
   return `${name.toLowerCase().replaceAll(" ", ".")}@evergreen.example`;
 }
 
+/** T456: one discharge or re-admission (local mirror of public.individual_discharges). */
+export interface LocalDischargeRow {
+  id: string;
+  agencyId: string;
+  individualId: string;
+  kind: "discharged" | "readmitted";
+  reasonKey: string | null;
+  reasonLabel: string;
+  note: string;
+  siteId: string | null;
+  siteName: string;
+  actedBy: string;
+  actedByName: string;
+  createdAt: string;
+}
+
 export interface LocalDatabase {
+  // T456: discharge / re-admission history (mirror of public.individual_discharges).
+  individualDischarges?: LocalDischargeRow[];
   // QA AUDITOR GRANT (2026-12-07): per-person qa.audit grants an
   // administrator gives (mirror of hr_staff_permission_grants 'qa.audit').
   qaAuditorGrants?: import("./qaAuditorGrant").QaAuditorGrant[];

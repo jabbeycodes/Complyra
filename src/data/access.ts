@@ -203,14 +203,29 @@ export function correctiveActionInScope(
  * membership home site plus any site a staff assignment places them at.
  * Mirrors private.can_read_individual.
  */
+/**
+ * T456: who reads a DISCHARGED person's archived chart — agency-wide readers
+ * and holders of individuals.discharge; never house-scoped staff. Mirrors
+ * private.can_read_discharged (20261219230000).
+ */
+export function canReadDischarged(session: Pick<SessionUser, "roleKey" | "permissions" | "role">): boolean {
+  return (
+    ["administrator", "compliance_admin", "degreed_professional_manager", "program_manager", "auditor"].includes(
+      session.roleKey,
+    ) || hasPermission(session, "individuals.discharge")
+  );
+}
+
 export function canReadIndividual(
   session: SessionUser,
-  person: Pick<IndividualRecord, "id" | "agencyId" | "siteId">,
+  person: Pick<IndividualRecord, "id" | "agencyId" | "siteId" | "status">,
   assignments: StaffAssignment[],
   individuals: Pick<IndividualRecord, "id" | "siteId">[] = [],
   today = todayStamp(),
 ): boolean {
   if (person.agencyId !== session.agencyId || !hasPermission(session, "individuals.view")) return false;
+  // T456: a discharged person's archive is for agency-wide readers only.
+  if (person.status === "discharged" && !canReadDischarged(session)) return false;
   if (session.roleKey !== "dsp") {
     if (canAccessSite(session, person.siteId)) return true;
     // Assignment caseload (staff scope repair, corrected design

@@ -10480,3 +10480,59 @@ button.qa-row:hover {
 .move-house-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; }
 .move-house-actions .button,
 .chart-move-house { min-height: 48px; padding-inline: 20px; border-radius: 10px; }
+
+/* T456: Discharge / Re-admit (DischargeDialog, ReadmitDialog share the Move
+ * dialog's styles) and the archived chart. House tokens only; controls are at
+ * least 48px tall; status is an icon plus words, never colour alone. */
+.discharge-reason { min-height: 56px; }
+.discharge-open-list li span { min-width: 0; }
+.chart-archive-body { display: contents; margin: 0; padding: 0; border: 0; min-width: 0; }
+.chart-archived-banner {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 16px;
+  padding: 14px 18px;
+  border: 2px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  font-size: 1.0625rem;
+}
+.chart-archived-banner p { margin: 0; line-height: 1.5; }
+.chart-archived-title { display: flex; align-items: center; gap: 10px; font-family: var(--font-display); font-size: 1.1875rem; }
+.chart-archived-title svg { flex: none; color: var(--color-ink-2); }
+.chart-archived-help { color: var(--color-ink-2); font-size: 0.9375rem; }
+.chart-archived-history summary { min-height: 48px; display: flex; align-items: center; cursor: pointer; font-weight: 700; }
+.chart-archived-history ul { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+.discharged-list { display: grid; gap: 10px; margin-top: 16px; }
+.discharged-list-toggle { min-height: 48px; padding-inline: 20px; border-radius: 10px; }
+.discharged-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-height: 64px;
+  width: 100%;
+  padding: 12px 16px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-paper-3);
+  color: var(--color-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.discharged-row:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+.discharged-row-main { display: grid; gap: 2px; flex: 1 1 220px; min-width: 0; color: var(--color-ink-2); }
+.discharged-row-main strong { font-family: var(--font-display); font-size: 1.125rem; color: var(--color-ink); }
+.discharged-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--color-paper-2);
+  color: var(--color-ink-2);
+  font-weight: 700;
+  font-size: 0.9375rem;
+}

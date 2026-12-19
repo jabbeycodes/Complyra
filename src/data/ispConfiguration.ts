@@ -207,6 +207,10 @@ export const PIPELINE_GRANTABLE_KEYS = [
   // default; the database reads it in private.can_transfer_individual()
   // (20261219200000).
   "individuals.transfer",
+  // T456: same per-person grant path; administrator / PM hold it by role
+  // default; the database reads it in private.can_discharge_individual()
+  // (20261219230000).
+  "individuals.discharge",
 ] as const;
 export type PipelineGrantableKey = (typeof PIPELINE_GRANTABLE_KEYS)[number];
 
@@ -256,6 +260,11 @@ export const TIME_EXCEPTION_GRANT_KEYS = [
 /** T455: the move-an-Individual key (the Manage access "Moving people between houses" grant). */
 export const TRANSFER_GRANT_KEYS = [
   "individuals.transfer",
+] as const satisfies readonly PipelineGrantableKey[];
+
+/** T456: the discharge / re-admit key (the Manage access "Discharging people" grant). */
+export const DISCHARGE_GRANT_KEYS = [
+  "individuals.discharge",
 ] as const satisfies readonly PipelineGrantableKey[];
 
 export const PIPELINE_GRANT_LABELS: Record<PipelineGrantableKey, { title: string; help: string }> = {
@@ -322,6 +331,10 @@ export const PIPELINE_GRANT_LABELS: Record<PipelineGrantableKey, { title: string
   "individuals.transfer": {
     title: "Move a person to another house",
     help: "Move someone to a different house. Their chart, medicines, consents and documents go with them, and the old house loses access. Every move is logged with a reason.",
+  },
+  "individuals.discharge": {
+    title: "Discharge and re-admit people",
+    help: "Discharge someone who is leaving services. Their house place frees up, the MAR and notes stop, and their chart is kept read-only. They can be re-admitted to a house with room later. Every discharge is logged with a reason.",
   },
 };
 

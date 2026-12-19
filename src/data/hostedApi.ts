@@ -62,7 +62,7 @@ import {
   reviewStatusLabel,
   roleLabel,
 } from "./status";
-import type { ComplyraApi, QaAuditSummary, WorkspaceView } from "./localApi";
+import type { ComplyraApi, DischargedIndividualView, QaAuditSummary, WorkspaceView } from "./localApi";
 import type {
   AcknowledgmentPacket,
   AcknowledgmentRow,
@@ -227,6 +227,20 @@ import {
 import { addDaysIso, centralTodayIso } from "./menuRecords";
 import { assertSiteHasCapacity } from "./siteCapacity";
 import {
+  cleanDischargeNote,
+  dischargeReasonProblem,
+  isDischarged,
+  readmitNoteProblem,
+  type DischargeHistoryRow,
+  type DischargeInput,
+  type DischargeOpenItem,
+  type DischargePreview,
+  type DischargeResult,
+  type ReadmitInput,
+  type ReadmitPreview,
+  type ReadmitResult,
+} from "./individualDischarge";
+import {
   cleanTransferReason,
   currentHouseStaffIds,
   transferReasonProblem,
@@ -299,6 +313,7 @@ import {
   canConfigureIspData,
   canCreateIndividual,
   canTransferIndividual,
+  canDischargeIndividual,
   canEnterShiftNotes,
   canRecordLifeEvents,
   canGrantRole,
@@ -829,6 +844,69 @@ export function mapTransferPreview(row: Record<string, unknown>): TransferPrevie
       personAssignments: num(stays.person_assignments),
       delegations: num(stays.delegations),
     },
+  };
+}
+
+/** T456: public.preview_individual_discharge → DischargePreview. */
+export function mapDischargePreview(row: Record<string, unknown>): DischargePreview {
+  const num = (value: unknown) => Number(value ?? 0) || 0;
+  const closes = (row.closes ?? {}) as Record<string, unknown>;
+  const kept = (row.kept ?? {}) as Record<string, unknown>;
+  return {
+    individualId: String(row.individual_id ?? ""),
+    siteId: String(row.site_id ?? ""),
+    siteName: String(row.site_name ?? ""),
+    sitePeople: num(row.site_people),
+    siteCap: num(row.site_cap),
+    closes: {
+      medications: num(closes.medications),
+      personAssignments: num(closes.person_assignments),
+      delegations: num(closes.delegations),
+    },
+    kept: { documents: num(kept.documents), notes: num(kept.notes) },
+    openItems: ((row.open_items ?? []) as Record<string, unknown>[]).map((item) => ({
+      kind: String(item.kind ?? "requirement") as DischargeOpenItem["kind"],
+      label: String(item.label ?? ""),
+      status: String(item.status ?? ""),
+    })),
+  };
+}
+
+/** T456: public.discharge_individual → DischargeResult. */
+export function mapDischargeResult(row: Record<string, unknown>): DischargeResult {
+  const num = (value: unknown) => Number(value ?? 0) || 0;
+  const closed = (row.closed ?? {}) as Record<string, unknown>;
+  return {
+    dischargeId: String(row.discharge_id ?? ""),
+    individualId: String(row.individual_id ?? ""),
+    siteId: String(row.site_id ?? ""),
+    siteName: String(row.site_name ?? ""),
+    reasonKey: String(row.reason_key ?? ""),
+    reason: String(row.reason ?? ""),
+    note: String(row.note ?? ""),
+    closed: {
+      personAssignments: num(closed.person_assignments),
+      delegations: num(closed.delegations),
+      medications: num(closed.medications),
+    },
+  };
+}
+
+/** T456: public.preview_individual_readmission → ReadmitPreview. */
+export function mapReadmitPreview(row: Record<string, unknown>): ReadmitPreview {
+  const num = (value: unknown) => Number(value ?? 0) || 0;
+  return {
+    individualId: String(row.individual_id ?? ""),
+    lastSiteId: String(row.last_site_id ?? ""),
+    lastSiteName: String(row.last_site_name ?? ""),
+    sites: ((row.sites ?? []) as Record<string, unknown>[]).map((site) => ({
+      id: String(site.id),
+      name: String(site.name ?? ""),
+      people: num(site.people),
+      cap: num(site.cap),
+      full: Boolean(site.full),
+      staff: num(site.staff),
+    })),
   };
 }
 
@@ -3739,16 +3817,22 @@ export class HostedApi implements ComplyraApi {
     const activityScope = this.activityScope(session);
     const sites = (sitesRes.data ?? []).map(mapSite);
     const programs = programsRes.data ?? [];
-    const individuals = canViewPeople
+    const readablePeople = canViewPeople
       ? (individualsRes.data ?? []).map(mapIndividual)
       : [];
+    // T456: discharged people leave every active list, count and score. RLS
+    // returns them only to agency-wide readers and holders of
+    // individuals.discharge, who get them in dischargedIndividuals.
+    const individuals = readablePeople.filter((person) => !isDischarged(person));
+    const dischargedPeople = readablePeople.filter((person) => isDischarged(person));
+    const dischargedIds = new Set(dischargedPeople.map((person) => person.id));
     // D68 retest: a person-level assignee reads one Individual but not their
     // house (sites_select stays closed, so no site filter entry). The house
     // NAME still labels that person — read through a definer RPC that only
     // answers for houses of Individuals the caller may read.
     const visibleSiteIds = new Set(sites.map((site) => site.id));
     const individualSiteLabels = new Map<string, string>();
-    if (individuals.some((person) => person.siteId && !visibleSiteIds.has(person.siteId))) {
+    if (readablePeople.some((person) => person.siteId && !visibleSiteIds.has(person.siteId))) {
       const { data: labelRows, error: labelError } = await this.client.rpc("readable_individual_site_names");
       if (!labelError) {
         for (const row of (labelRows ?? []) as { id: string; name: string }[]) {
@@ -3765,7 +3849,9 @@ export class HostedApi implements ComplyraApi {
       ? (versionsRes.data ?? []).map(mapVersion)
       : [];
     const requirements = canViewPeople
-      ? (requirementsRes.data ?? []).map(mapRequirementRow)
+      ? (requirementsRes.data ?? [])
+          .map(mapRequirementRow)
+          .filter((row) => !row.individualId || !dischargedIds.has(row.individualId))
       : [];
     const packets = canViewPeople
       ? (packetsRes.data ?? []).map(mapPacket)
@@ -3796,8 +3882,9 @@ export class HostedApi implements ComplyraApi {
     const colors = ["purple", "green", "peach", "blue"];
 
     const individualProfiles = new Map<string, IndividualProfile>();
+    const readableById = Object.fromEntries(readablePeople.map((p) => [p.id, p]));
     for (const row of (indProfilesRes.data ?? []) as Record<string, unknown>[]) {
-      const person = individualById[row.individual_id as string];
+      const person = readableById[row.individual_id as string];
       if (person) individualProfiles.set(person.id, normalizeProfile(person, profileFromRow(person, row)));
     }
     // Idempotent per-load collection setup (monthly cycles, renewal rows,
@@ -3877,8 +3964,7 @@ export class HostedApi implements ComplyraApi {
         individualId: (row.individual_id as string | null) ?? null,
       })),
     };
-    const planStacks = canViewPeople
-      ? individuals.map((person) =>
+    const stackFor = (person: IndividualRecord) =>
           this.hostedPlanStack(session, person, {
             orderReminderDays,
             profileRow:
@@ -3901,9 +3987,10 @@ export class HostedApi implements ComplyraApi {
             checklists: (checklistsRes.data ?? []).map(mapTrainingChecklist),
             versionLabelById,
             houseStaff,
-          }),
-        )
-      : [];
+          });
+    const planStacks = canViewPeople ? individuals.map(stackFor) : [];
+    // T456: the read-only chart of a discharged person.
+    const dischargedPlanStacks = canViewPeople ? dischargedPeople.map(stackFor) : [];
     const monthly = {
       equipment: (equipmentRes.data ?? []).map(mapAdaptiveEquipment),
       equipmentLogs: (equipmentLogsRes.data ?? []).map(mapEquipmentMonthLog),
@@ -3970,24 +4057,9 @@ export class HostedApi implements ComplyraApi {
         .filter((id) => readableIndividualIds.has(id)),
     )];
 
-    return {
-      session,
-      assignmentSiteIds,
-      assignedIndividualIds,
-      sites: sites.map((site, i) => ({
-        id: site.id,
-        name: site.name,
-        address: site.address,
-        program: programById[site.programId] ?? "",
-        manager: managerBySite[site.id] ?? fallbackManager,
-        color: ["purple", "green", "peach", "blue", "pink", "green"][i % 6],
-        initials: (managerBySite[site.id] ?? fallbackManager)
-          .split(" ")
-          .map((part) => part[0])
-          .join(""),
-        ...normalizeSiteFacts(factsBySite.get(site.id)),
-      })),
-      individuals: individuals.map((person, i) => {
+    // One person as the people views read them (active list and the T456
+    // discharged archive share it).
+    const personView = (person: IndividualRecord, i: number) => {
         const site = siteById[person.siteId];
         return {
           id: person.id,
@@ -4005,7 +4077,50 @@ export class HostedApi implements ComplyraApi {
           photoUrl: photos.get(person.id)?.url ?? null,
           photoTakenOn: photos.get(person.id)?.takenOn ?? null,
         };
+    };
+    // T456: the latest discharge row per discharged person (newest first).
+    let dischargeRows: Record<string, unknown>[] = [];
+    if (dischargedPeople.length > 0) {
+      const { data: historyRows } = await this.client
+        .from("individual_discharges")
+        .select("individual_id, kind, reason_label, note, acted_by_name, created_at")
+        .eq("agency_id", agencyId)
+        .eq("kind", "discharged")
+        .in("individual_id", dischargedPeople.map((person) => person.id))
+        .order("created_at", { ascending: false });
+      dischargeRows = (historyRows ?? []) as Record<string, unknown>[];
+    }
+
+    return {
+      session,
+      assignmentSiteIds,
+      assignedIndividualIds,
+      sites: sites.map((site, i) => ({
+        id: site.id,
+        name: site.name,
+        address: site.address,
+        program: programById[site.programId] ?? "",
+        manager: managerBySite[site.id] ?? fallbackManager,
+        color: ["purple", "green", "peach", "blue", "pink", "green"][i % 6],
+        initials: (managerBySite[site.id] ?? fallbackManager)
+          .split(" ")
+          .map((part) => part[0])
+          .join(""),
+        ...normalizeSiteFacts(factsBySite.get(site.id)),
+      })),
+      individuals: individuals.map((person, i) => personView(person, i)),
+      dischargedIndividuals: dischargedPeople.map((person, i): DischargedIndividualView => {
+        const last = dischargeRows.find((row) => row.individual_id === person.id);
+        return {
+          ...personView(person, i),
+          status: "discharged",
+          reasonLabel: String(last?.reason_label ?? ""),
+          note: String(last?.note ?? ""),
+          dischargedByName: String(last?.acted_by_name ?? ""),
+          dischargedAt: (last?.created_at as string | undefined) ?? null,
+        };
       }),
+      dischargedPlanStacks,
       staff: memberships.map((membership) => {
         const profile = profileById[membership.user_id as string];
         const site = membership.site_id
@@ -5823,7 +5938,9 @@ export class HostedApi implements ComplyraApi {
       .from("individuals")
       .select("id, full_name")
       .eq("agency_id", session.agencyId)
-      .eq("site_id", siteId);
+      .eq("site_id", siteId)
+      // T456: discharged people hold no place at the house.
+      .eq("status", "active");
     throwIf(individualError, "Could not load shift notes.");
     const individualIds = (individualRows ?? []).map((row) => String(row.id));
     if (individualIds.length === 0) return [];
@@ -7591,7 +7708,9 @@ export class HostedApi implements ComplyraApi {
     const { data: personRows } = await this.client
       .from("individuals")
       .select("id, full_name")
-      .eq("site_id", site.id);
+      .eq("site_id", site.id)
+      // T456: discharged people hold no place at the house.
+      .eq("status", "active");
     const { data: safetyRow } = await this.client
       .from("home_safety_reports")
       .select("*")
@@ -7623,7 +7742,9 @@ export class HostedApi implements ComplyraApi {
     const { data: personRows } = await this.client
       .from("individuals")
       .select("*")
-      .eq("site_id", site.id);
+      .eq("site_id", site.id)
+      // T456: discharged people hold no place at the house.
+      .eq("status", "active");
     const { data: equipmentRows } = await this.client
       .from("adaptive_equipment")
       .select("*")
@@ -8174,6 +8295,98 @@ export class HostedApi implements ComplyraApi {
     });
     throwIf(error, "Could not move this person.");
     return mapTransferResult((data ?? {}) as Record<string, unknown>);
+  }
+
+  /**
+   * T456: the "Discharge" preview. UI-side permission mirror;
+   * public.preview_individual_discharge is the enforcement of record.
+   */
+  async previewIndividualDischarge(individualId: string): Promise<DischargePreview> {
+    const session = await this.requireSession();
+    if (!canDischargeIndividual(session)) {
+      throw new Error("You don't have permission to discharge or re-admit people.");
+    }
+    const { data, error } = await this.client.rpc("preview_individual_discharge", {
+      p_individual_id: individualId,
+    });
+    throwIf(error, "Could not load what a discharge would close.");
+    return mapDischargePreview((data ?? {}) as Record<string, unknown>);
+  }
+
+  /**
+   * T456: discharge in one database transaction (public.discharge_individual).
+   * The database's plain refusal is passed through as written.
+   */
+  async dischargeIndividual(input: DischargeInput): Promise<DischargeResult> {
+    const session = await this.requireSession();
+    if (!canDischargeIndividual(session)) {
+      throw new Error("You don't have permission to discharge or re-admit people.");
+    }
+    const problem = dischargeReasonProblem(input.reasonKey, input.note);
+    if (problem) throw new Error(problem);
+    const { data, error } = await this.client.rpc("discharge_individual", {
+      p_individual_id: input.individualId,
+      p_reason_key: input.reasonKey,
+      p_note: cleanDischargeNote(input.note),
+    });
+    throwIf(error, "Could not discharge this person.");
+    return mapDischargeResult((data ?? {}) as Record<string, unknown>);
+  }
+
+  async previewIndividualReadmission(individualId: string): Promise<ReadmitPreview> {
+    const session = await this.requireSession();
+    if (!canDischargeIndividual(session)) {
+      throw new Error("You don't have permission to discharge or re-admit people.");
+    }
+    const { data, error } = await this.client.rpc("preview_individual_readmission", {
+      p_individual_id: individualId,
+    });
+    throwIf(error, "Could not load the houses this person can come back to.");
+    return mapReadmitPreview((data ?? {}) as Record<string, unknown>);
+  }
+
+  /** T456: re-admit to a house with room (public.readmit_individual). */
+  async readmitIndividual(input: ReadmitInput): Promise<ReadmitResult> {
+    const session = await this.requireSession();
+    if (!canDischargeIndividual(session)) {
+      throw new Error("You don't have permission to discharge or re-admit people.");
+    }
+    const problem = readmitNoteProblem(input.note);
+    if (problem) throw new Error(problem);
+    const { data, error } = await this.client.rpc("readmit_individual", {
+      p_individual_id: input.individualId,
+      p_site_id: input.siteId,
+      p_note: cleanDischargeNote(input.note),
+    });
+    throwIf(error, "Could not re-admit this person.");
+    const row = (data ?? {}) as Record<string, unknown>;
+    return {
+      dischargeId: String(row.discharge_id ?? ""),
+      individualId: String(row.individual_id ?? ""),
+      siteId: String(row.site_id ?? ""),
+      siteName: String(row.site_name ?? ""),
+      note: String(row.note ?? ""),
+    };
+  }
+
+  /** T456: discharge / re-admission history (RLS: whoever reads the person). */
+  async listDischargeHistory(individualId: string): Promise<DischargeHistoryRow[]> {
+    await this.requireSession();
+    const { data, error } = await this.client
+      .from("individual_discharges")
+      .select("id, kind, reason_label, note, site_name, acted_by_name, created_at")
+      .eq("individual_id", individualId)
+      .order("created_at", { ascending: false });
+    throwIf(error, "Could not load the discharge history.");
+    return ((data ?? []) as Record<string, unknown>[]).map((row) => ({
+      id: String(row.id),
+      kind: row.kind === "readmitted" ? "readmitted" : "discharged",
+      reasonLabel: String(row.reason_label ?? ""),
+      note: String(row.note ?? ""),
+      siteName: String(row.site_name ?? ""),
+      actedByName: String(row.acted_by_name ?? ""),
+      createdAt: String(row.created_at ?? ""),
+    }));
   }
 
   async createAppointment(input: AppointmentDraft & { individualId: string }) {
@@ -11872,7 +12085,9 @@ export class HostedApi implements ComplyraApi {
       .from("individuals")
       .select("id, full_name")
       .eq("agency_id", session.agencyId)
-      .eq("site_id", siteId);
+      .eq("site_id", siteId)
+      // T456: discharged people hold no place at the house.
+      .eq("status", "active");
     throwIf(individualsError, "Could not load individuals for that site.");
 
     const ctx = await this.qaAutoContext(session, siteId, year, quarter);
@@ -18915,6 +19130,8 @@ function mapIndividual(row: Record<string, unknown>): IndividualRecord {
     siteId: row.site_id as string,
     fullName: row.full_name as string,
     dateOfBirth: String(row.date_of_birth).slice(0, 10),
+    // T456: a row without the column (older select lists) is active.
+    status: row.status === "discharged" ? "discharged" : "active",
   };
 }
 

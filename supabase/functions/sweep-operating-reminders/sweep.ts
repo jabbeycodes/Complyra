@@ -46,7 +46,9 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string, now =
         .from("memberships")
         .select("user_id, role_key, role, site_id, expires_on")
         .eq("agency_id", agencyId),
-      admin.from("individuals").select("id, full_name, site_id").eq("agency_id", agencyId),
+      // T456: a discharged person gets no reminders (MAR, notes and order
+      // reviews stop with the discharge).
+      admin.from("individuals").select("id, full_name, site_id").eq("agency_id", agencyId).eq("status", "active"),
       admin
         .from("audit_events")
         .select("action, target_id, actor_id, created_at")

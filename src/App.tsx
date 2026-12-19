@@ -116,6 +116,7 @@ import IntakeWorkspace from "./features/intake/IntakeWorkspace";
 import AddSiteForm from "./features/AddSiteForm";
 import { CHART_DOCUMENT_MAX_BYTES, CHART_DOCUMENT_MAX_LABEL, CHART_DOCUMENT_TOO_LARGE } from "./data/documentLimits";
 import IndividualChart from "./features/IndividualChart";
+import { DischargedList } from "./features/discharge/DischargedList";
 import {
   defaultOverviewSiteFilter,
   overviewSnapshotLabel,
@@ -790,7 +791,9 @@ function WorkspaceApp() {
     const visibleSites = sitesVisibleTo(session, workspace.sites, workspace.staff, workspace.assignmentSiteIds);
     if (pendingRoute.page === "Individual chart") {
       const match = individualsInScope(workspace.individuals, visibleSites, workspace.assignedIndividualIds)
-        .find((p) => p.id === pendingRoute.individualId);
+        .find((p) => p.id === pendingRoute.individualId) ??
+        // T456: an archived (discharged) chart the viewer may read.
+        workspace.dischargedIndividuals?.find((p) => p.id === pendingRoute.individualId);
       if (match && pageVisible(session, "Individual chart")) {
         setPerson(match.name);
         setChartSection(pendingRoute.anchor ?? null);
@@ -1193,7 +1196,8 @@ function WorkspaceApp() {
     setPage("Individual chart");
     setQuery("");
     setMobileOpen(false);
-    const id = individuals.find((p) => p.name === name)?.id;
+    const id = individuals.find((p) => p.name === name)?.id ??
+      workspace?.dischargedIndividuals?.find((p) => p.name === name)?.id;
     if (id) pushRoute(routeHash({ page: "Individual chart", individualId: id }));
     if (!sectionId) window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -2036,6 +2040,12 @@ function WorkspaceApp() {
                       })}
                   </div>
                   )}
+                  {/* T456: discharged people, read-only charts. */}
+                  <DischargedList
+                    people={workspace.dischargedIndividuals ?? []}
+                    query={query}
+                    onOpen={(name) => openPersonChart(name)}
+                  />
                 </>
               )}
               {page === "Intake" && (
@@ -2060,7 +2070,9 @@ function WorkspaceApp() {
               {page === "Individual chart" && person && (
                 <IndividualChart
                   individualId={
-                    individuals.find((p) => p.name === person)?.id ?? ""
+                    individuals.find((p) => p.name === person)?.id ??
+                    workspace.dischargedIndividuals?.find((p) => p.name === person)?.id ??
+                    ""
                   }
                   initialSection={chartSection}
                   onBack={closePersonChart}
