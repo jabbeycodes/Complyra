@@ -7305,8 +7305,9 @@ export class LocalApi implements ComplyraApi {
     // T524: write only what this editor changed, and never over a newer save.
     const patch = options.baseline ? coverPatch(profile, options.baseline) : profile;
     if (options.baseline) {
-      const conflicts = coverConflicts(normalizeProfile(person, person.profile ?? null), options.baseline, patch);
-      if (conflicts.length) throw new CoverSaveConflictError(conflicts);
+      const stored = normalizeProfile(person, person.profile ?? null);
+      const conflicts = coverConflicts(stored, options.baseline, patch);
+      if (conflicts.length) throw new CoverSaveConflictError(conflicts, stored);
     }
     // T521: N/A records are kept from the stored profile (setReadinessExclusion owns them).
     person.profile = coverProfileForSave(person, person.profile ?? null, patch as IndividualProfile);

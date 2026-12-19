@@ -41,9 +41,15 @@ export function useIndividualReadiness(version = 0): IndividualReadinessOf {
   const rightsAllowed = canReadRightsPackets(role);
   const [packets, setPackets] = useState<RightsPacket[] | null>(null);
 
+  // A different viewer starts from "not loaded". A workspace reload (T527)
+  // re-reads in place: the packets already on screen stay until the new
+  // read lands, so readiness never flashes "unavailable" mid-refresh.
+  useEffect(() => {
+    setPackets(null);
+  }, [api, session, rightsAllowed]);
+
   useEffect(() => {
     let live = true;
-    setPackets(null);
     if (!session || !rightsAllowed) return () => { live = false; };
     api.listRightsPackets().then(
       (rows) => { if (live) setPackets(Array.isArray(rows) ? rows : null); },

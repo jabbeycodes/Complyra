@@ -61,9 +61,14 @@ export default function MedInventoryCard({ individualId }: { individualId: strin
     occurredOn: string;
   }>({ kind: "refused", pills: "", reason: "", occurredOn: todayIso() });
 
+  // A new Individual starts from "Loading forecast…"; a workspace reload
+  // (T527) keeps the forecast on screen until the fresh read lands.
+  useEffect(() => {
+    setViews(null);
+  }, [api, individualId]);
+
   useEffect(() => {
     let live = true;
-    setViews(null);
     api
       .getMedInventory(individualId)
       .then((rows) => {
