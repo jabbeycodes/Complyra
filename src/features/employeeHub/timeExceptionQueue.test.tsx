@@ -20,6 +20,7 @@ import { EmployeeHubShell, type HubStaffEntry } from "./EmployeeHubPage";
 import { TimeExceptionQueue, TimecardScoreBadge } from "./TimeExceptionQueue";
 import { MISSED_PUNCH_KIND_OPTIONS, missedPunchReportFromForm } from "./PunchEntry";
 import { createHrStore, type HrStore } from "../../data/hrStore";
+import { installSharedHrBucket } from "../../testSupport/sharedHrBucket";
 import { ROLE_TEMPLATE_BY_KEY } from "../../data/permissions";
 import {
   MISSED_PUNCH_DENY_NOTE_REQUIRED,
@@ -386,31 +387,44 @@ describe("the employee missed-punch report", () => {
 
 describe("local store: approval awareness and the deny note", () => {
   it("refuses a silent approval over a pending critical exception; an override note or an acknowledgment lets it through", async () => {
-    const store = createHrStore({ agencyId: "agency-exc-store", userId: MANAGER, roleKey: "hr" });
-    const period = await store.createPayPeriod("2026-11-01", "2026-11-14");
-    // An unpaired clock-in long ago: a critical "missed clock-out".
-    await store.addPunchForStaff({ staffId: STAFF_ONE, kind: "in", punchedAt: "2026-11-03T13:00:00.000Z", reason: "Entered for the test" });
-    await store.addPunchForStaff({ staffId: STAFF_TWO, kind: "in", punchedAt: "2026-11-04T13:00:00.000Z", reason: "Entered for the test" });
-    const rows = await store.listTimeExceptions!({ from: "2026-11-01", to: "2026-11-14" });
-    assert.equal(rows.filter((r) => r.kind === "missed_out" && r.status === "pending").length, 2);
+    // Owners and the manager share one bucket: T459, each owner submits a
+    // timecard with hours before anyone decides it.
+    const shared = installSharedHrBucket("agency-exc-store", [MANAGER, STAFF_ONE, STAFF_TWO]);
+    try {
+      const store = () => shared.as(MANAGER);
+      const period = await store().createPayPeriod("2026-11-01", "2026-11-14");
+      // A worked shift each, then an unpaired clock-in: a critical "missed clock-out".
+      for (const [staffId, day] of [[STAFF_ONE, "2026-11-02"], [STAFF_TWO, "2026-11-03"]] as const) {
+        await store().addPunchForStaff({ staffId, kind: "in", punchedAt: `${day}T13:00:00.000Z`, reason: "Entered for the test" });
+        await store().addPunchForStaff({ staffId, kind: "out", punchedAt: `${day}T21:00:00.000Z`, reason: "Entered for the test" });
+      }
+      await store().addPunchForStaff({ staffId: STAFF_ONE, kind: "in", punchedAt: "2026-11-03T13:00:00.000Z", reason: "Entered for the test" });
+      await store().addPunchForStaff({ staffId: STAFF_TWO, kind: "in", punchedAt: "2026-11-04T13:00:00.000Z", reason: "Entered for the test" });
+      await shared.as(STAFF_ONE).submitTimecard(period.id);
+      await shared.as(STAFF_TWO).submitTimecard(period.id);
+      const rows = await store().listTimeExceptions!({ from: "2026-11-01", to: "2026-11-14" });
+      assert.equal(rows.filter((r) => r.kind === "missed_out" && r.status === "pending").length, 2);
 
-    await assert.rejects(store.decideTimecard(period.id, STAFF_ONE, "approved"), new RegExp(TIMECARD_OVERRIDE_NOTE_REQUIRED.slice(0, 40)));
-    const approved = await store.decideTimecard(period.id, STAFF_ONE, "approved", undefined, undefined, {
-      exceptionOverrideNote: "Checked against the house log",
-    });
-    assert.equal(approved.status, "approved");
-    assert.equal(approved.exceptionOverrideNote, "Checked against the house log");
+      await assert.rejects(store().decideTimecard(period.id, STAFF_ONE, "approved"), new RegExp(TIMECARD_OVERRIDE_NOTE_REQUIRED.slice(0, 40)));
+      const approved = await store().decideTimecard(period.id, STAFF_ONE, "approved", undefined, undefined, {
+        exceptionOverrideNote: "Checked against the house log",
+      });
+      assert.equal(approved.status, "approved");
+      assert.equal(approved.exceptionOverrideNote, "Checked against the house log");
 
-    const key = rows.find((r) => r.staffId === STAFF_TWO)!.key;
-    await assert.rejects(store.acknowledgeTimeException!(key, "  "), /Add a note/);
-    await store.acknowledgeTimeException!(key, "Left at 3 PM per the shift log");
-    const after = await store.listTimeExceptions!({ from: "2026-11-01", to: "2026-11-14" });
-    const acked = after.find((r) => r.key === key)!;
-    assert.equal(acked.status, "acknowledged");
-    assert.equal(acked.history.find((h) => h.event === "acknowledged")?.note, "Left at 3 PM per the shift log");
-    const second = await store.decideTimecard(period.id, STAFF_TWO, "approved");
-    assert.equal(second.status, "approved", "an acknowledged exception does not block");
-    assert.equal(second.exceptionOverrideNote ?? null, null);
+      const key = rows.find((r) => r.staffId === STAFF_TWO && r.kind === "missed_out")!.key;
+      await assert.rejects(store().acknowledgeTimeException!(key, "  "), /Add a note/);
+      await store().acknowledgeTimeException!(key, "Left at 3 PM per the shift log");
+      const after = await store().listTimeExceptions!({ from: "2026-11-01", to: "2026-11-14" });
+      const acked = after.find((r) => r.key === key)!;
+      assert.equal(acked.status, "acknowledged");
+      assert.equal(acked.history.find((h) => h.event === "acknowledged")?.note, "Left at 3 PM per the shift log");
+      const second = await store().decideTimecard(period.id, STAFF_TWO, "approved");
+      assert.equal(second.status, "approved", "an acknowledged exception does not block");
+      assert.equal(second.exceptionOverrideNote ?? null, null);
+    } finally {
+      shared.uninstall();
+    }
   });
 
   it("a denial needs a note", async () => {

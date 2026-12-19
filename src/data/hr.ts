@@ -238,7 +238,7 @@ export interface HrTimecardEvent {
 }
 
 /**
- * T111: which reviewer decisions a timecard still offers. An APPROVED
+ * T111 / T459: which reviewer decisions a timecard still offers. An APPROVED
  * timecard is settled: neither "Approve" (which would overwrite the
  * approver, time and note) nor "Request changes" is offered. Reopening an
  * approved timecard is a separate, recorded flow — not a reviewer decision.
@@ -253,7 +253,11 @@ export function timecardDecisionActions(
     const resubmitted = approval.amendmentStatus === "submitted";
     return { canApprove: resubmitted, canRequestChanges: resubmitted };
   }
-  return { canApprove: true, canRequestChanges: true };
+  // T459: only a submitted timecard is decided. Not submitted (no row or
+  // pending) and returned-for-changes cards wait for the owner. The hours
+  // and period-start rules sit on top (timecardGate in payrollIntegrity.ts).
+  const submitted = approval?.status === "submitted";
+  return { canApprove: submitted, canRequestChanges: submitted };
 }
 
 export const TIMECARD_ALREADY_APPROVED =

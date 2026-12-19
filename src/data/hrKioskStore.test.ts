@@ -23,6 +23,7 @@ import {
   type KioskPunchInput,
 } from "./hrStore";
 import { DEFAULT_PUNCH_RULES } from "./hr";
+import { installSharedHrBucket } from "../testSupport/sharedHrBucket";
 import { todayIso } from "./chart";
 import { zonedWallTimeMs } from "./dueItems";
 
@@ -854,8 +855,18 @@ describe("settled time stays settled, and nobody decides their own", () => {
     await period();
     const listed = await store.listPayPeriods();
     const before = listed.length;
-    await period();
+    // T457: the next period starts after this one — periods never overlap.
+    const tomorrow = new Date(`${todayStamp()}T12:00:00Z`);
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+    const next = tomorrow.toISOString().slice(0, 10);
+    await store.createPayPeriod(next, next);
     assert.equal(listed.length, before);
+  });
+
+  test("T457: an overlapping pay period is refused, naming the period it overlaps", async () => {
+    await period();
+    await assert.rejects(() => period(), /These dates overlap the pay period .*\(open\)\. Pay periods can't overlap/);
+    assert.equal((await store.listPayPeriods()).length, 1);
   });
 
   test("an approved correction changes the punch", async () => {
@@ -894,17 +905,32 @@ describe("settled time stays settled, and nobody decides their own", () => {
   });
 
   test("an approved timecard is settled (T111), and an exported one is final", async () => {
-    const p = await period();
-    await store.decideTimecard(p.id, SEED.staffId, "approved");
-    await assert.rejects(
-      () => store.decideTimecard(p.id, SEED.staffId, "changes_requested", "With a reason"),
-      /already approved/,
-    );
-    // D64: a period is locked before it is exported (the database refuses open → exported).
-    await assert.rejects(() => store.markPayPeriodExported(p.id), /Lock the pay period/);
-    await store.lockPayPeriod(p.id);
-    await store.markPayPeriodExported(p.id);
-    await assert.rejects(() => store.decideTimecard(p.id, SEED.staffId, "changes_requested", "x"), /sent to payroll/);
+    // The owner and the reviewer share one bucket: T459, the owner works and
+    // submits before anyone decides.
+    const shared = installSharedHrBucket(AGENCY, [MANAGER, SEED.staffId]);
+    try {
+      const reviewer = () => shared.as(MANAGER);
+      const p = await reviewer().createPayPeriod(todayStamp(), todayStamp());
+      await reviewer().addPunchForStaff({ staffId: SEED.staffId, kind: "in", punchedAt: todayAt(8), reason: "Shift" });
+      await reviewer().addPunchForStaff({ staffId: SEED.staffId, kind: "out", punchedAt: todayAt(12), reason: "Shift" });
+      await assert.rejects(() => reviewer().decideTimecard(p.id, SEED.staffId, "approved"), /hasn't been submitted yet/);
+      await shared.as(SEED.staffId).submitTimecard(p.id);
+      await reviewer().decideTimecard(p.id, SEED.staffId, "approved");
+      await assert.rejects(
+        () => reviewer().decideTimecard(p.id, SEED.staffId, "changes_requested", "With a reason"),
+        /already approved/,
+      );
+      // D64: a period is locked before it is exported (the database refuses open → exported).
+      await assert.rejects(() => reviewer().markPayPeriodExported(p.id), /Lock the pay period/);
+      await reviewer().lockPayPeriod(p.id);
+      await reviewer().markPayPeriodExported(p.id);
+      await assert.rejects(
+        () => reviewer().decideTimecard(p.id, SEED.staffId, "changes_requested", "x"),
+        /sent to payroll/,
+      );
+    } finally {
+      shared.uninstall();
+    }
   });
 
   test("a reviewer cannot decide their own timecard or missed punch", async () => {
