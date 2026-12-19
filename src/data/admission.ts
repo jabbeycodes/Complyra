@@ -208,10 +208,47 @@ export function isPhysicianContact(contact: Pick<ProviderContact, "role">): bool
 /* Duplicate check                                                     */
 /* ------------------------------------------------------------------ */
 
+/**
+ * T523: a person's name with plain spaces. Non-breaking and other Unicode
+ * spaces (everything `\s` matches) become one plain space; the ends are
+ * trimmed. Mirrors private.clean_person_name() (20261219150000), which the
+ * database applies to every Individual's name and to intake drafts.
+ */
+export function cleanPersonName(name: string): string {
+  return name.replace(/\s+/g, " ").trim();
+}
+
 /** Mirrors private.normalize_person_name(): case and spacing never hide a match. */
 export function normalizePersonName(name: string): string {
-  return name.trim().replace(/\s+/g, " ").toLowerCase();
+  return cleanPersonName(name).toLowerCase();
 }
+
+/**
+ * T522: the identity a draft's "different person" confirmation belongs to
+ * (mirrors private.intake_duplicate_key). Changing the name, date of birth
+ * or DMH ID changes the key, and the confirmation no longer applies.
+ */
+export function intakeDuplicateKey(fields: { fullName?: string; dateOfBirth?: string; dmhId?: string }): string {
+  return [
+    normalizePersonName(fields.fullName ?? ""),
+    (fields.dateOfBirth ?? "").trim(),
+    (fields.dmhId ?? "").trim().toLowerCase(),
+  ].join("|");
+}
+
+/**
+ * T522: whether an intake has enough identity to check for a duplicate:
+ * a legal name and a complete date of birth, or a DMH ID (same rule as
+ * save_intake_draft).
+ */
+export function intakeDuplicateCheckable(fields: { fullName?: string; dateOfBirth?: string; dmhId?: string }): boolean {
+  const name = cleanPersonName(fields.fullName ?? "");
+  const dob = (fields.dateOfBirth ?? "").trim();
+  return Boolean((name && /^\d{4}-\d{2}-\d{2}$/.test(dob)) || (fields.dmhId ?? "").trim());
+}
+
+/** T522: Activity action for a draft saved as a confirmed different person. */
+export const INTAKE_DRAFT_DUPLICATE_CONFIRMED_ACTION = "intake_draft.duplicate_confirmed";
 
 export type DuplicateMatchReason = "name_dob" | "dmh_id";
 

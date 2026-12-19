@@ -13,8 +13,12 @@ import {
 } from "./intakeDrafts";
 import { notifyReadinessChanged } from "./readinessSignal";
 import {
+  cleanPersonName,
   DUPLICATE_REASON_MIN,
   findDuplicateMatches,
+  INTAKE_DRAFT_DUPLICATE_CONFIRMED_ACTION,
+  intakeDuplicateCheckable,
+  intakeDuplicateKey,
   PossibleDuplicateError,
   profileWithAdmission,
   type AdmissionDetails,
@@ -1537,6 +1541,13 @@ export interface ComplyraApi {
     id?: string | null;
     fields: Partial<IntakeDraftFields>;
     expectedUpdatedAt?: string | null;
+    /**
+     * T522: the "this is a different person" reason when the draft names
+     * someone already in the agency (same name + date of birth, or same
+     * DMH ID). Without it such a save is refused (PossibleDuplicateError),
+     * unless this draft was already confirmed for the same identity.
+     */
+    duplicateConfirmation?: string;
   }): Promise<IntakeDraft>;
   /** D62: discard a draft (its details are removed; the Activity entry stays). */
   discardIntakeDraft(id: string): Promise<void>;
@@ -11167,7 +11178,8 @@ export class LocalApi implements ComplyraApi {
     if (draft && input.intakeDraftUpdatedAt !== draft.updatedAt) {
       throw new Error("Someone else saved this intake draft after you opened it. Reopen it from Intake drafts to see the latest, then activate.");
     }
-    const fullName = input.fullName.trim();
+    // T523: plain spaces (mirrors the individuals_clean_full_name trigger).
+    const fullName = cleanPersonName(input.fullName);
     if (!fullName) throw new Error("Enter the individual’s legal name.");
     assertCalendarDate(input.dateOfBirth, "Enter a valid date of birth.");
     if (input.dateOfBirth > todayIso()) throw new Error("Date of birth cannot be in the future.");
@@ -11255,6 +11267,11 @@ export class LocalApi implements ComplyraApi {
         activatedAt: now,
         updatedBy: session.userId,
         updatedAt: now,
+        // T522: the draft's duplicate confirmation is scrubbed too.
+        duplicateConfirmedReason: null,
+        duplicateConfirmedBy: null,
+        duplicateConfirmedAt: null,
+        duplicateConfirmedKey: null,
       });
       log(
         this.store,
@@ -11369,6 +11386,13 @@ export class LocalApi implements ComplyraApi {
       updatedBy: row.updatedBy,
       updatedByName: name(row.updatedBy),
       updatedAt: row.updatedAt,
+      duplicateConfirmation: row.duplicateConfirmedReason
+        ? {
+            reason: row.duplicateConfirmedReason,
+            confirmedByName: name(row.duplicateConfirmedBy ?? null),
+            confirmedAt: row.duplicateConfirmedAt ?? "",
+          }
+        : null,
     };
   }
 
@@ -11387,6 +11411,7 @@ export class LocalApi implements ComplyraApi {
     id?: string | null;
     fields: Partial<IntakeDraftFields>;
     expectedUpdatedAt?: string | null;
+    duplicateConfirmation?: string;
   }): Promise<IntakeDraft> {
     const session = assertSession(this.store);
     if (!hasPermission(session, "intake.save_draft")) {
@@ -11404,6 +11429,59 @@ export class LocalApi implements ComplyraApi {
       }
     }
     const drafts = (this.store.db.intakeDrafts ??= []);
+    const existing = input.id
+      ? drafts.find((d) => d.id === input.id && this.intakeDraftVisible(session, d))
+      : undefined;
+    if (input.id) {
+      if (!existing) {
+        throw new Error("That intake draft was not found. It may have been activated or discarded.");
+      }
+      if (!input.expectedUpdatedAt || input.expectedUpdatedAt !== existing.updatedAt) {
+        throw new Error("Someone else saved this intake draft after you opened it. Reopen it from Intake drafts to see the latest, then make your changes.");
+      }
+    }
+    // T522: the same duplicate gate as activation (mirrors save_intake_draft
+    // in 20261219150000) once the draft names someone.
+    const duplicates = intakeDuplicateCheckable(fields)
+      ? this.duplicateMatchesFor(session, {
+          fullName: fields.fullName,
+          dateOfBirth: fields.dateOfBirth,
+          dmhId: fields.dmhId,
+        })
+      : [];
+    const duplicateReason = input.duplicateConfirmation?.trim() ?? "";
+    let confirmation: Pick<LocalIntakeDraftRow,
+      "duplicateConfirmedReason" | "duplicateConfirmedBy" | "duplicateConfirmedAt" | "duplicateConfirmedKey"> = {
+      duplicateConfirmedReason: null,
+      duplicateConfirmedBy: null,
+      duplicateConfirmedAt: null,
+      duplicateConfirmedKey: null,
+    };
+    let newlyConfirmed = false;
+    if (duplicates.length > 0) {
+      const key = intakeDuplicateKey(fields);
+      if (duplicateReason) {
+        if (duplicateReason.length < DUPLICATE_REASON_MIN) {
+          throw new Error("Say how you know this is a different person (at least 5 characters).");
+        }
+        confirmation = {
+          duplicateConfirmedReason: duplicateReason,
+          duplicateConfirmedBy: session.userId,
+          duplicateConfirmedAt: new Date().toISOString(),
+          duplicateConfirmedKey: key,
+        };
+        newlyConfirmed = true;
+      } else if (existing?.duplicateConfirmedReason && existing.duplicateConfirmedKey === key) {
+        confirmation = {
+          duplicateConfirmedReason: existing.duplicateConfirmedReason,
+          duplicateConfirmedBy: existing.duplicateConfirmedBy ?? null,
+          duplicateConfirmedAt: existing.duplicateConfirmedAt ?? null,
+          duplicateConfirmedKey: existing.duplicateConfirmedKey,
+        };
+      } else {
+        throw new PossibleDuplicateError(duplicates);
+      }
+    }
     const now = new Date().toISOString();
     let row: LocalIntakeDraftRow;
     if (!input.id) {
@@ -11420,28 +11498,39 @@ export class LocalApi implements ComplyraApi {
         activatedIndividualId: null,
         activatedBy: null,
         activatedAt: null,
+        ...confirmation,
       };
       drafts.push(row);
       log(this.store, session, "intake_draft.created",
         `${session.fullName} started an intake draft.`, "intake_draft", row.id,
         { intake_draft_id: row.id, site_id: row.siteId });
     } else {
-      const found = drafts.find((d) => d.id === input.id && this.intakeDraftVisible(session, d));
-      if (!found) {
-        throw new Error("That intake draft was not found. It may have been activated or discarded.");
-      }
-      if (!input.expectedUpdatedAt || input.expectedUpdatedAt !== found.updatedAt) {
-        throw new Error("Someone else saved this intake draft after you opened it. Reopen it from Intake drafts to see the latest, then make your changes.");
-      }
+      const found = existing!;
       // A strictly newer version even within the same millisecond, so the
       // concurrency check above can always tell two saves apart.
       const version =
         now > found.updatedAt ? now : new Date(Date.parse(found.updatedAt) + 1).toISOString();
-      Object.assign(found, { fields, siteId: fields.siteId || null, updatedBy: session.userId, updatedAt: version });
+      Object.assign(found, {
+        fields,
+        siteId: fields.siteId || null,
+        updatedBy: session.userId,
+        updatedAt: version,
+        ...confirmation,
+      });
       row = found;
       log(this.store, session, "intake_draft.updated",
         `${session.fullName} saved changes to an intake draft.`, "intake_draft", row.id,
         { intake_draft_id: row.id, site_id: row.siteId, started_by: row.startedBy });
+    }
+    if (newlyConfirmed) {
+      log(this.store, session, INTAKE_DRAFT_DUPLICATE_CONFIRMED_ACTION,
+        `${session.fullName} saved an intake draft confirmed as a different person from ${duplicates.length} possible duplicate${duplicates.length === 1 ? "" : "s"}. Reason: ${duplicateReason}`,
+        "intake_draft", row.id,
+        {
+          intake_draft_id: row.id,
+          matches: duplicates.map((match) => ({ individual_id: match.individualId, match: match.reason })),
+          reason: duplicateReason,
+        });
     }
     await persistMeta(this.store);
     return this.intakeDraftView(row);
