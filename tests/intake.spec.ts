@@ -69,3 +69,57 @@ test("DSP does not see Intake", async ({ page }) => {
   await signIn(page, "alex.morgan");
   await expect(page.getByRole("button", { name: "Intake", exact: true })).toHaveCount(0);
 });
+
+test("filed PCSP shows its acknowledgment approval in Intake status without a reload", async ({ page }) => {
+  const individual = "Test Individual";
+  const site = "PCSP Test House";
+  await signIn(page);
+  const approver = await page.getByRole("button", { name: "Your profile" }).locator("strong").innerText();
+  const documentNavigations: string[] = [];
+  page.on("request", (request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+      documentNavigations.push(request.url());
+    }
+  });
+
+  await page.getByRole("button", { name: "Sites & programs", exact: true }).click();
+  await page.getByRole("button", { name: "Add a site" }).click();
+  const siteForm = page.getByRole("dialog", { name: "Add a program site" });
+  await siteForm.getByLabel("Site name").fill(site);
+  await siteForm.getByLabel("Address").fill("12 Poplar Lane");
+  await siteForm.getByRole("button", { name: "Create site" }).click();
+  await expect(page.getByRole("heading", { name: site, exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Intake", exact: true }).click();
+  await page.getByRole("tab", { name: /Upload a PCSP/ }).click();
+  await page.getByLabel("Legal name").fill(individual);
+  await page.getByLabel("Date of birth").fill("1990-01-01");
+  await page.getByLabel("Program site").selectOption({ label: site });
+  await page.getByLabel("Page count").fill("1");
+  await page.getByLabel("Choose PCSP PDF").setInputFiles({
+    name: "test-pcsp.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4 fictional test plan"),
+  });
+  const extractWithAi = page.getByRole("checkbox", { name: /Extract requirements with AI/ });
+  if (await extractWithAi.isVisible()) await extractWithAi.uncheck();
+  await page.getByRole("button", { name: "Add Individual and send plan for review" }).click();
+
+  const intakeStatus = page.getByRole("list", { name: "Intake status" });
+  await expect(intakeStatus).toContainText("No PCSP reviewed yet");
+
+  await page.getByRole("button", { name: /^Review queue/ }).click();
+  const acknowledgment = page.getByRole("button", { name: `Acknowledge PCSP for ${individual}`, exact: true });
+  await acknowledgment.click();
+  await page.getByRole("button", { name: "Approve & activate requirement" }).click();
+  await page.getByRole("dialog", { name: "Approve this requirement?" })
+    .getByRole("button", { name: "Approve & activate", exact: true }).click();
+  await expect(page.locator(".toast").filter({ hasText: "Requirement approved and activated." })).toBeVisible();
+  await expect(acknowledgment).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Individuals", exact: true }).click();
+  await page.getByRole("button", { name: new RegExp(individual) }).click();
+  await expect(intakeStatus).toContainText(`PCSP reviewed · Approved by ${approver} · September 12, 2026, 12:00 PM`);
+  await expect(intakeStatus).not.toContainText("No PCSP reviewed yet");
+  expect(documentNavigations).toHaveLength(0);
+});
