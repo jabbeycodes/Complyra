@@ -203,6 +203,10 @@ export const PIPELINE_GRANTABLE_KEYS = [
   // administrator / HR / PM / HM hold it by role default; the database reads
   // it in private.has_time_exception_capability() (20261218213000).
   "timeclock.manage_exceptions",
+  // T455: same per-person grant path; administrator / PM hold it by role
+  // default; the database reads it in private.can_transfer_individual()
+  // (20261219200000).
+  "individuals.transfer",
 ] as const;
 export type PipelineGrantableKey = (typeof PIPELINE_GRANTABLE_KEYS)[number];
 
@@ -247,6 +251,11 @@ export const INTAKE_GRANT_KEYS = [
 /** Time exception system: the exception-queue key (the Manage access "Time exceptions" grant). */
 export const TIME_EXCEPTION_GRANT_KEYS = [
   "timeclock.manage_exceptions",
+] as const satisfies readonly PipelineGrantableKey[];
+
+/** T455: the move-an-Individual key (the Manage access "Moving people between houses" grant). */
+export const TRANSFER_GRANT_KEYS = [
+  "individuals.transfer",
 ] as const satisfies readonly PipelineGrantableKey[];
 
 export const PIPELINE_GRANT_LABELS: Record<PipelineGrantableKey, { title: string; help: string }> = {
@@ -309,6 +318,10 @@ export const PIPELINE_GRANT_LABELS: Record<PipelineGrantableKey, { title: string
   "timeclock.manage_exceptions": {
     title: "Work the time exception queue",
     help: "See missed punches and other time exceptions for the houses this person already works in, and acknowledge them with a note. Every acknowledgment is logged.",
+  },
+  "individuals.transfer": {
+    title: "Move a person to another house",
+    help: "Move someone to a different house. Their chart, medicines, consents and documents go with them, and the old house loses access. Every move is logged with a reason.",
   },
 };
 

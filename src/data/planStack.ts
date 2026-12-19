@@ -204,6 +204,13 @@ export interface PlanStackView {
   carePlan: import("./chart").CarePlanView | null;
   medications: import("./chart").MedicationView[];
   staffTraining: import("./chart").TrainingRowView[];
+  /**
+   * T455: staff who work with this person at the house they live in NOW
+   * (home house, house-level or person-level assignment). Readiness counts
+   * only their training sheets, so it recomputes for a new house after a
+   * move. Absent on legacy builders (then every row counts).
+   */
+  currentHouseStaffIds?: string[];
   myTraining: import("./chart").TrainingRowView | null;
   mySubmissionAt: string | null;
   canSubmit: boolean;

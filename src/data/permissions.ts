@@ -186,6 +186,15 @@ export const PERMISSION_KEYS = [
   // 20261218213000). Adds no payroll power (D64): deciding a missed-punch
   // report and approving timecards stay on hub.review_timecards.
   "timeclock.manage_exceptions",
+  // T455 (2026-12-19): move an Individual to another house — chart, MAR,
+  // consents, documents and open items follow them; the old house loses
+  // access at once; capacity is checked; every move is Activity-logged with
+  // actor, from, to and reason. Administrator + PM by default; grantable to /
+  // revocable from any one staff member by an administrator (Manage access;
+  // set_pipeline_permission_grant, logged). Read live by
+  // public.transfer_individual (private.can_transfer_individual,
+  // 20261219200000).
+  "individuals.transfer",
 ] as const;
 
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
@@ -315,6 +324,8 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
     capability: "manager",
     permissions: pack([
       "individuals.view",
+      // T455: the program manager places people across the homes they oversee.
+      "individuals.transfer",
       "documents.view",
       "documents.upload",
       // PCSP-EXTRACTION: review/approve AI-extracted items.
@@ -704,6 +715,8 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   "members.unlock_sign_in": "Unlock a staff member's sign-in after too many failed tries (every unlock is logged)",
   // Time exception system
   "timeclock.manage_exceptions": "Work the time exception queue (see exceptions for your houses, acknowledge them with a note; every acknowledgment is logged)",
+  // T455
+  "individuals.transfer": "Move an Individual to another house (their records go with them; every move is logged with a reason)",
 };
 
 /**
@@ -946,6 +959,19 @@ export function canActivateIntake(session: {
   role?: string;
 }) {
   return hasPermission(session, "intake.activate");
+}
+
+/**
+ * T455 — may this person move an Individual to another house? Capability
+ * check (role default or a per-person grant, both in session.permissions),
+ * never a role name. UI and client guard only: public.transfer_individual
+ * (20261219200000) is the enforcement of record.
+ */
+export function canTransferIndividual(session: {
+  permissions?: Partial<PermissionMap>;
+  role?: string;
+}) {
+  return hasPermission(session, "individuals.transfer");
 }
 
 export function canCreateIndividual(roleKey: string) {

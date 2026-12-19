@@ -674,7 +674,7 @@ test("production sites hard-cap at 3 Individuals", async () => {
   );
 });
 
-test("reassign onto a full demo house is blocked; empty house accepts the transfer", async () => {
+test("T455: a move onto a full demo house is refused plainly; an empty house accepts it", async () => {
   const api = new LocalApi(store());
   const session = await api.signIn(adminLogin());
   const workspace = await api.loadWorkspace(session);
@@ -682,15 +682,15 @@ test("reassign onto a full demo house is blocked; empty house accepts the transf
   const willow = workspace.sites.find((row) => row.name === "Willow House")!;
   const willowPerson = workspace.individuals.find((row) => row.siteId === willow.id)!;
   await assert.rejects(
-    () => api.reassignIndividualToSite(willowPerson.id, cedar.id),
-    /This site already has 2 Individuals \(max 2\)/,
+    () => api.transferIndividual({ individualId: willowPerson.id, toSiteId: cedar.id, reason: "Closer to family" }),
+    /Cedar House is full\. 2 of 2 places are taken\. Choose another house\./,
   );
   const empty = await api.createSite({
     name: "Birch House",
     address: "4 Birch Street",
     programName: "Residential services",
   });
-  await api.reassignIndividualToSite(willowPerson.id, empty.id);
+  await api.transferIndividual({ individualId: willowPerson.id, toSiteId: empty.id, reason: "Closer to family" });
   const after = await api.loadWorkspace(session);
   assert.equal(
     after.individuals.find((row) => row.id === willowPerson.id)?.siteId,
