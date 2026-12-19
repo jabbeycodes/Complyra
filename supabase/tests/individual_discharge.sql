@@ -102,6 +102,10 @@ select lives_ok($$ select discharge_individual('e4560000-0000-0000-0000-00000000
   'An administrator discharges the person');
 select is((select status from individuals where id = 'e4560000-0000-0000-0000-000000000001'), 'discharged',
   'The person is discharged');
+-- What the discharge stored is checked as the owner: staff_assignment_history
+-- has no client access at all (scope_policy_coverage), and access itself is
+-- tested in the access section below.
+reset role;
 select is((select count(*)::integer from staff_assignments where individual_id = 'e4560000-0000-0000-0000-000000000001'), 0,
   'Person-level assignments are turned off');
 select is((select count(*)::integer from staff_assignment_history
@@ -117,6 +121,7 @@ select is((select detail from audit_events where action = 'individual.discharged
 select is((select count(*)::integer from audit_events where action = 'individual.discharged'
            and target_id = 'e4560000-0000-0000-0000-000000000001' and detail like '%Discharge Test Person%'), 0,
   'The Activity entry never names the person');
+set local role authenticated;
 select is((agency_scorecard('a4560000-0000-0000-0000-000000000001')->>'review')::integer, 0,
   'A discharged person''s requirements leave the scorecard');
 
