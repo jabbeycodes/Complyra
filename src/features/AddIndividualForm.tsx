@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { FileText, UserPlus } from "lucide-react";
+import { AlertTriangle, FileText, UserPlus } from "lucide-react";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { useData } from "../data/DataProvider";
 import { assertChartPdf, CHART_DOCUMENT_MAX_LABEL } from "../data/documentLimits";
@@ -11,12 +11,25 @@ import AddSiteForm from "./AddSiteForm";
 import { can } from "../data/status";
 import { canActivateIntake, canSaveIntakeDraft } from "../data/permissions";
 import {
+  admissionDetailsOf,
   intakeDraftHasContent,
   intakeDraftMissing,
   type IntakeDraft,
   type IntakeDraftFields,
 } from "../data/intakeDrafts";
-import { countIndividualsAtSite, siteAtCapacityMessage, siteIndividualCap } from "../data/siteCapacity";
+import {
+  DUPLICATE_REASON_MIN,
+  duplicateReasonText,
+  emptyAdmissionDetails,
+  MEDICAID_OPTIONS,
+  PossibleDuplicateError,
+  SEX_OPTIONS,
+  type AdmissionDetails,
+  type DuplicateMatch,
+} from "../data/admission";
+import { siteAtCapacityMessage, siteIndividualCap } from "../data/siteCapacity";
+import { confirmDialog } from "../components/ConfirmDialog";
+import { routeHash } from "../navigation/routes";
 import { canUploadDocuments, getDocumentsApi } from "./documents/documents";
 import { runAiDocumentUpload, type AiUploadPhase } from "./documents/aiUpload";
 import { isNoReadableTextError } from "./documents/extractText";
@@ -101,6 +114,17 @@ export default function AddIndividualForm({
   const [enrolledOn, setEnrolledOn] = useState(
     draft ? draft.fields.enrolledOn : centralTodayIso(),
   );
+  // Admission upgrade: the details captured once at intake.
+  const [details, setDetails] = useState<AdmissionDetails>(() =>
+    draft ? admissionDetailsOf({ ...draft.fields }) : emptyAdmissionDetails(),
+  );
+  const setDetail = (key: keyof AdmissionDetails) => (value: string) =>
+    setDetails((current) => ({ ...current, [key]: value }));
+  // Possible duplicates found for the current name / date of birth / DMH ID
+  // (null = not checked yet), and the "different person" confirmation.
+  const [duplicates, setDuplicates] = useState<DuplicateMatch[] | null>(null);
+  const [differentPerson, setDifferentPerson] = useState(false);
+  const [duplicateReason, setDuplicateReason] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [pageCount, setPageCount] = useState("");
   const [planEffectiveOn, setEffectiveOn] = useState("");
@@ -118,11 +142,40 @@ export default function AddIndividualForm({
     () => sites.find((site) => site.id === siteId),
     [sites, siteId],
   );
-  const occupancy = selectedSite
-    ? countIndividualsAtSite(workspace?.individuals ?? [], selectedSite.id)
-    : 0;
+  // T503: the count comes from the server for exactly the selected site
+  // (every Individual living there, not only the ones this seat reads).
+  // A result is shown only while it still belongs to the selected site, so
+  // a slow answer for the previous site can never label the new one.
+  const [siteCount, setSiteCount] = useState<{ siteId: string; count: number | null; error: string }>({
+    siteId: "",
+    count: null,
+    error: "",
+  });
+  useEffect(() => {
+    if (!selectedSite) return;
+    let live = true;
+    setSiteCount({ siteId: selectedSite.id, count: null, error: "" });
+    api.siteIndividualCount(selectedSite.id).then(
+      (count) => live && setSiteCount({ siteId: selectedSite.id, count, error: "" }),
+      (err: Error) => live && setSiteCount({ siteId: selectedSite.id, count: null, error: err.message }),
+    );
+    return () => {
+      live = false;
+    };
+    // Re-count when the roster changes (someone admitted or moved meanwhile).
+  }, [api, selectedSite, workspace?.individuals]);
+  const countForSite = selectedSite && siteCount.siteId === selectedSite.id ? siteCount : null;
+  const occupancy = countForSite?.count ?? null;
   const cap = siteIndividualCap(session?.agencyCode ?? "");
-  const atCap = Boolean(selectedSite) && occupancy >= cap;
+  const atCap = occupancy !== null && occupancy >= cap;
+  const siteStaff = (workspace?.staff ?? []).filter((member) => selectedSite && member.siteId === selectedSite.id);
+
+  // A changed name, date of birth or DMH ID needs a fresh duplicate check.
+  useEffect(() => {
+    setDuplicates(null);
+    setDifferentPerson(false);
+    setDuplicateReason("");
+  }, [fullName, dateOfBirth, dmhId]);
 
   useEffect(() => {
     const next = lockedSiteId ?? (draft ? "" : initialSiteId ?? "");
@@ -154,6 +207,7 @@ export default function AddIndividualForm({
     dmhId,
     siteId: addingSite ? "" : siteId,
     enrolledOn,
+    ...details,
   };
   const missingForActivation = intakeDraftMissing(draftFields);
 
@@ -207,9 +261,60 @@ export default function AddIndividualForm({
           setError("Create the new program site or cancel it first.");
           return;
         }
-        if (!existing && atCap) {
+        if (!existing && atCap && occupancy !== null) {
           setError(siteAtCapacityMessage(occupancy, cap));
           return;
+        }
+        if (!existing && missingForActivation.length > 0) {
+          setError(`Still needed to activate: ${missingForActivation.join(", ")}.`);
+          return;
+        }
+        let confirmation = "";
+        if (!existing) {
+          // Duplicate check before anything is created.
+          let found = duplicates;
+          if (found === null) {
+            setBusy(true);
+            try {
+              found = await api.checkIndividualDuplicates({ fullName, dateOfBirth, dmhId });
+            } catch (err) {
+              setError((err as Error).message);
+              setBusy(false);
+              return;
+            }
+            setBusy(false);
+            setDuplicates(found);
+          }
+          if (found.length > 0) {
+            if (!differentPerson || duplicateReason.trim().length < DUPLICATE_REASON_MIN) {
+              setError("Check the possible duplicate above before adding this Individual.");
+              return;
+            }
+            confirmation = duplicateReason.trim();
+          }
+          // Preview what activation does, then ask once.
+          const siteName = selectedSite?.name ?? "this site";
+          const staffNames = siteStaff.slice(0, 3).map((member) => member.name);
+          const ok = await confirmDialog({
+            title: `Admit ${fullName.trim()} to ${siteName}?`,
+            body: "This creates a live Individual. Here is what happens next:",
+            points: [
+              occupancy !== null
+                ? `${siteName} will have ${occupancy + 1} of ${cap} Individuals.`
+                : `${siteName} is limited to ${cap} Individuals.`,
+              siteStaff.length > 0
+                ? `Staff whose home is ${siteName} will see ${fullName.trim()} (${staffNames.join(", ")}${siteStaff.length > 3 ? ` and ${siteStaff.length - 3} more` : ""}), plus program managers and administrators.`
+                : `No staff have ${siteName} as their home yet. Program managers and administrators will see ${fullName.trim()}; add staff to the home or to this person from the chart.`,
+              "Nurses and direct support staff from other homes see this person only after you add them on the chart.",
+              "The chart's readiness card then lists every remaining admission item with who owns it and when it is due.",
+              ...(confirmation
+                ? ["You confirmed this is a different person from a possible duplicate. Your name and reason are recorded."]
+                : []),
+            ],
+            confirmLabel: "Admit",
+            cancelLabel: "Go back",
+          });
+          if (!ok) return;
         }
         setBusy(true);
         setError("");
@@ -229,6 +334,8 @@ export default function AddIndividualForm({
             effectiveOn,
             intakeDraftId: draftId ?? undefined,
             intakeDraftUpdatedAt: draftId ? draftVersion ?? undefined : undefined,
+            admission: details,
+            ...(confirmation ? { duplicateConfirmation: confirmation } : {}),
           });
           if (existing && file) {
             await api.uploadDocument({
@@ -282,6 +389,10 @@ export default function AddIndividualForm({
             followUp,
           );
         } catch (err) {
+          if (err instanceof PossibleDuplicateError) {
+            setDuplicates(err.matches);
+            setDifferentPerson(false);
+          }
           setError((err as Error).message);
           if (mode === "pcsp") await refresh().catch(() => undefined);
           setBusy(false);
@@ -366,97 +477,306 @@ export default function AddIndividualForm({
               )}
             </fieldset>
           )}
-          <label className="form-label">
-            Legal name
-            <input
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="e.g. Ellis Hart"
-              required
-            />
-          </label>
-          <div className="form-two">
+          <fieldset className="intake-section">
+            <legend>Who is being admitted</legend>
             <label className="form-label">
-              Goes by
+              Legal name
               <input
-                value={goesBy}
-                onChange={(e) => setGoesBy(e.target.value)}
-                placeholder="Preferred name"
-              />
-            </label>
-            <label className="form-label">
-              Date of birth
-              <input
-                type="date"
-                value={dateOfBirth}
-                onChange={(e) => setDateOfBirth(e.target.value)}
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="e.g. Ellis Hart"
                 required
               />
             </label>
-          </div>
-          <div className="form-two">
+            <div className="form-two">
+              <label className="form-label">
+                Goes by
+                <input
+                  value={goesBy}
+                  onChange={(e) => setGoesBy(e.target.value)}
+                  placeholder="Preferred name"
+                />
+              </label>
+              <label className="form-label">
+                Date of birth
+                <input
+                  type="date"
+                  value={dateOfBirth}
+                  onChange={(e) => setDateOfBirth(e.target.value)}
+                  required
+                />
+              </label>
+            </div>
+            <div className="form-two">
+              <label className="form-label">
+                Sex
+                <select value={details.sex} onChange={(e) => setDetail("sex")(e.target.value)} disabled={busy}>
+                  <option value="">Select…</option>
+                  {SEX_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="form-label">
+                DMH ID (optional)
+                <input
+                  value={dmhId}
+                  onChange={(e) => setDmhId(e.target.value)}
+                  placeholder="If known"
+                />
+              </label>
+            </div>
+            <div className="form-two">
+              <label className="form-label">
+                Medicaid
+                <select value={details.medicaidStatus} onChange={(e) => setDetail("medicaidStatus")(e.target.value)} disabled={busy}>
+                  <option value="">Not known yet</option>
+                  {MEDICAID_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="form-label">
+                Medicaid number (optional)
+                <input value={details.medicaidNumber} onChange={(e) => setDetail("medicaidNumber")(e.target.value)} />
+              </label>
+            </div>
             <label className="form-label">
-              Program site
-              <select
-                value={addingSite ? NEW_SITE_VALUE : siteId}
-                onChange={(e) => {
-                  if (e.target.value === NEW_SITE_VALUE) {
-                    setAddingSite(true);
-                    setSiteId("");
-                    return;
-                  }
+              Who pays for services (optional)
+              <input
+                value={details.fundingSource}
+                onChange={(e) => setDetail("fundingSource")(e.target.value)}
+                placeholder="e.g. DD waiver, county funds, private pay"
+              />
+            </label>
+          </fieldset>
+
+          <fieldset className="intake-section">
+            <legend>Where they will live</legend>
+            <div className="form-two">
+              <label className="form-label">
+                Program site
+                <select
+                  value={addingSite ? NEW_SITE_VALUE : siteId}
+                  onChange={(e) => {
+                    if (e.target.value === NEW_SITE_VALUE) {
+                      setAddingSite(true);
+                      setSiteId("");
+                      return;
+                    }
+                    setAddingSite(false);
+                    setSiteId(e.target.value);
+                  }}
+                  disabled={Boolean(lockedSiteId) || busy}
+                  required
+                >
+                  {!lockedSiteId && <option value="">Select a program site…</option>}
+                  {sites.map((site) => (
+                    <option key={site.id} value={site.id}>
+                      {site.name}
+                    </option>
+                  ))}
+                  {canAddSite && <option value={NEW_SITE_VALUE}>+ Add a new program site…</option>}
+                </select>
+              </label>
+              <label className="form-label">
+                Enrollment date (optional)
+                <input
+                  type="date"
+                  value={enrolledOn}
+                  onChange={(e) => setEnrolledOn(e.target.value)}
+                />
+              </label>
+            </div>
+            {addingSite && (
+              <AddSiteForm
+                embedded
+                onCancel={() => setAddingSite(false)}
+                onCreated={(_name, id) => {
                   setAddingSite(false);
-                  setSiteId(e.target.value);
+                  setSiteId(id);
                 }}
-                disabled={Boolean(lockedSiteId) || busy}
-                required
-              >
-                {!lockedSiteId && <option value="">Select a program site…</option>}
-                {sites.map((site) => (
-                  <option key={site.id} value={site.id}>
-                    {site.name}
-                  </option>
-                ))}
-                {canAddSite && <option value={NEW_SITE_VALUE}>+ Add a new program site…</option>}
-              </select>
-            </label>
+              />
+            )}
+            {selectedSite && (
+              <p className="quiet-note" role="status" aria-live="polite" data-site-count={selectedSite.id}>
+                {selectedSite.name} · {selectedSite.program || "Program site"} ·{" "}
+                {countForSite?.error
+                  ? "Could not check how many Individuals live here. The limit is still checked when you activate."
+                  : occupancy === null
+                    ? "Checking how many Individuals live here…"
+                    : `${occupancy} of ${cap} Individuals`}
+              </p>
+            )}
+            {atCap && occupancy !== null && selectedSite && (
+              <p className="inline-error" role="alert">
+                {selectedSite.name}: {siteAtCapacityMessage(occupancy, cap)}
+              </p>
+            )}
             <label className="form-label">
-              Enrollment date (optional)
-              <input
-                type="date"
-                value={enrolledOn}
-                onChange={(e) => setEnrolledOn(e.target.value)}
+              Address (optional)
+              <textarea
+                value={details.address}
+                onChange={(e) => setDetail("address")(e.target.value)}
+                rows={2}
+                placeholder="Leave blank to use the home's address"
               />
             </label>
-          </div>
-          {addingSite && (
-            <AddSiteForm
-              embedded
-              onCancel={() => setAddingSite(false)}
-              onCreated={(_name, id) => {
-                setAddingSite(false);
-                setSiteId(id);
-              }}
-            />
-          )}
-          <label className="form-label">
-            DMH ID (optional)
-            <input
-              value={dmhId}
-              onChange={(e) => setDmhId(e.target.value)}
-              placeholder="If known"
-            />
-          </label>
-          {selectedSite && (
-            <p className="quiet-note">
-              {selectedSite.name} · {selectedSite.program || "Program site"} · {occupancy} of {cap}{" "}
-              Individuals
-            </p>
-          )}
-          {atCap && (
-            <p className="inline-error" role="alert">
-              {siteAtCapacityMessage(occupancy, cap)}
-            </p>
+            <div className="form-two">
+              <label className="form-label">
+                Phone (optional)
+                <input type="tel" value={details.phone} onChange={(e) => setDetail("phone")(e.target.value)} />
+              </label>
+              <label className="form-label">
+                Main language (optional)
+                <input value={details.language} onChange={(e) => setDetail("language")(e.target.value)} placeholder="e.g. English" />
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset className="intake-section">
+            <legend>Guardian and emergency contact</legend>
+            <p className="form-help">At least one of these, with a phone number, is needed to activate.</p>
+            <div className="form-two">
+              <label className="form-label">
+                Guardian name
+                <input value={details.guardianName} onChange={(e) => setDetail("guardianName")(e.target.value)} />
+              </label>
+              <label className="form-label">
+                Guardian phone
+                <input type="tel" value={details.guardianPhone} onChange={(e) => setDetail("guardianPhone")(e.target.value)} />
+              </label>
+            </div>
+            <label className="form-label">
+              Guardian relationship (optional)
+              <input
+                value={details.guardianRelationship}
+                onChange={(e) => setDetail("guardianRelationship")(e.target.value)}
+                placeholder="e.g. Mother, public guardian"
+              />
+            </label>
+            <div className="form-two">
+              <label className="form-label">
+                Emergency contact name
+                <input value={details.emergencyName} onChange={(e) => setDetail("emergencyName")(e.target.value)} />
+              </label>
+              <label className="form-label">
+                Emergency contact phone
+                <input type="tel" value={details.emergencyPhone} onChange={(e) => setDetail("emergencyPhone")(e.target.value)} />
+              </label>
+            </div>
+            <label className="form-label">
+              Emergency contact relationship (optional)
+              <input
+                value={details.emergencyRelationship}
+                onChange={(e) => setDetail("emergencyRelationship")(e.target.value)}
+                placeholder="e.g. Brother, neighbor"
+              />
+            </label>
+          </fieldset>
+
+          <fieldset className="intake-section">
+            <legend>Doctor and pharmacy (optional)</legend>
+            <div className="form-two">
+              <label className="form-label">
+                Primary care physician
+                <input value={details.physicianName} onChange={(e) => setDetail("physicianName")(e.target.value)} />
+              </label>
+              <label className="form-label">
+                Physician phone
+                <input type="tel" value={details.physicianPhone} onChange={(e) => setDetail("physicianPhone")(e.target.value)} />
+              </label>
+            </div>
+            <div className="form-two">
+              <label className="form-label">
+                Pharmacy
+                <input value={details.pharmacyName} onChange={(e) => setDetail("pharmacyName")(e.target.value)} />
+              </label>
+              <label className="form-label">
+                Pharmacy phone
+                <input type="tel" value={details.pharmacyPhone} onChange={(e) => setDetail("pharmacyPhone")(e.target.value)} />
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset className="intake-section">
+            <legend>What staff must know on day one (optional)</legend>
+            <label className="form-label">
+              Diet
+              <textarea value={details.diet} onChange={(e) => setDetail("diet")(e.target.value)} rows={2} placeholder="e.g. Mechanical soft, no added salt" />
+            </label>
+            <label className="form-label">
+              Getting around
+              <textarea value={details.mobility} onChange={(e) => setDetail("mobility")(e.target.value)} rows={2} placeholder="e.g. Walker, needs one person to help with stairs" />
+            </label>
+            <label className="form-label">
+              How they communicate
+              <textarea value={details.communication} onChange={(e) => setDetail("communication")(e.target.value)} rows={2} placeholder="e.g. Short spoken sentences, uses picture cards" />
+            </label>
+            <label className="form-label">
+              Known risks
+              <textarea value={details.risks} onChange={(e) => setDetail("risks")(e.target.value)} rows={2} placeholder="e.g. Choking risk, fall risk, leaves the home without telling staff" />
+            </label>
+          </fieldset>
+
+          {duplicates && duplicates.length > 0 && (
+            <section className="intake-duplicates" role="alert" aria-labelledby="intake-duplicates-heading">
+              <h3 id="intake-duplicates-heading">
+                <AlertTriangle size={18} aria-hidden="true" /> Possible duplicate: check before adding
+              </h3>
+              <p>
+                {duplicates.length === 1 ? "This person" : "These people"} may already be in your agency. Open the chart to
+                compare. If this is the same person, do not add them again.
+              </p>
+              <ul className="intake-duplicate-list">
+                {duplicates.map((match, index) => (
+                  <li key={match.individualId ?? `hidden-${index}`}>
+                    {match.visible && match.individualId ? (
+                      <>
+                        <strong>{match.name}</strong>
+                        <span>
+                          {match.siteName || "No site"} · born {match.dateOfBirth} · {duplicateReasonText(match.reason)}
+                        </span>
+                        <a className="button" href={routeHash({ page: "Individual chart", individualId: match.individualId })}>
+                          Open chart
+                        </a>
+                      </>
+                    ) : (
+                      <>
+                        <strong>Someone you cannot see</strong>
+                        <span>
+                          {duplicateReasonText(match.reason)}. They live at a home outside your access; ask a program
+                          manager or administrator to check.
+                        </span>
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <label className="form-check">
+                <input
+                  type="checkbox"
+                  checked={differentPerson}
+                  onChange={(e) => setDifferentPerson(e.target.checked)}
+                />
+                <span>
+                  <strong>I checked. This is a different person.</strong>
+                </span>
+              </label>
+              {differentPerson && (
+                <label className="form-label">
+                  How do you know? (required, recorded with your name)
+                  <textarea
+                    value={duplicateReason}
+                    onChange={(e) => setDuplicateReason(e.target.value)}
+                    rows={2}
+                    minLength={DUPLICATE_REASON_MIN}
+                    required
+                    placeholder="e.g. Different parents and Social Security number on the referral"
+                  />
+                </label>
+              )}
+            </section>
           )}
         </>
       )}
@@ -549,7 +869,7 @@ export default function AddIndividualForm({
           {draftNote}
         </p>
       )}
-      {!existing && draftId && missingForActivation.length > 0 && (
+      {!existing && (draftId || fullName.trim()) && missingForActivation.length > 0 && (
         <p className="quiet-note">
           Still needed to activate: {missingForActivation.join(", ")}.
         </p>
@@ -577,6 +897,8 @@ export default function AddIndividualForm({
             ? "Extracting…"
             : existing
               ? "File PCSP for review"
+              : duplicates && duplicates.length > 0
+              ? "Confirm different person and continue"
               : runAi
               ? "Add Individual and extract requirements"
               : mode === "pcsp"

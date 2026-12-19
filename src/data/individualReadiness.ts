@@ -36,6 +36,8 @@ import { consentOnFile, isConsentInForce, type ConsentRegister } from "./consent
 import type { ClinicalRenewalKind, ClinicalRenewalView } from "./planStack";
 import { rightsPacketStatusFor, type RightsPacket, type RightsPacketStatus } from "./rightsPackets";
 import { normalizeReadinessExclusions, type ReadinessExclusion } from "./readinessExclusions";
+import type { IndividualProfile } from "./planStack";
+import { isPhysicianContact } from "./admission";
 
 export {
   EXCLUSION_REASON_MIN,
@@ -50,7 +52,7 @@ export {
 /* The fixed required set                                              */
 /* ------------------------------------------------------------------ */
 
-export type ReadinessGroup = "plan" | "rights" | "consents" | "health";
+export type ReadinessGroup = "plan" | "rights" | "consents" | "health" | "setup";
 
 /** The chart-record items every Individual must have (besides consents). */
 export const READINESS_CORE_ITEMS: ReadonlyArray<{ key: string; label: string; group: ReadinessGroup }> = [
@@ -67,8 +69,59 @@ export const READINESS_HEALTH_ITEMS: ReadonlyArray<{ kind: ClinicalRenewalKind; 
   { kind: "physician_orders", label: "Medication & equipment orders (annual)" },
 ];
 
+/**
+ * Admission upgrade (2026-12-19): the setup essentials an admitted
+ * Individual's chart must hold, counted in the same one fixed set.
+ * Personal-funds setup is not an item yet (its ledger is not loaded with
+ * the chart records the score reads; scoped as a follow-up).
+ */
+export const READINESS_SETUP_ITEMS: ReadonlyArray<{ key: string; label: string }> = [
+  { key: "setup:diagnosis", label: "Diagnoses recorded" },
+  { key: "setup:allergies", label: "Allergies recorded (or none known)" },
+  { key: "setup:contacts", label: "Guardian or emergency contact" },
+  { key: "setup:physician", label: "Physician on file" },
+  { key: "setup:staff", label: "Staff assigned with a training sheet" },
+];
+
+/**
+ * The consent type that the rights packet already answers. Rights are
+ * counted ONCE (as the rights-packet item, complete when the packet is
+ * signed or the rights acknowledgement consent is in force) — never as a
+ * second consent row.
+ */
+export const RIGHTS_CONSENT_TYPE_ID = "rights";
+
 export const consentItemKey = (typeId: string) => `consent:${typeId}`;
 export const healthItemKey = (kind: ClinicalRenewalKind) => `health:${kind}`;
+
+/** Who owns each item and where it is done (the admission command center). */
+export const READINESS_OWNERS: Record<ReadinessGroup, string> = {
+  plan: "Program manager",
+  rights: "Program manager",
+  consents: "Program manager",
+  health: "Nurse",
+  setup: "Program manager",
+};
+
+const SETUP_OWNERS: Record<string, string> = {
+  "setup:diagnosis": "Nurse",
+  "setup:allergies": "Nurse",
+  "setup:contacts": "Program manager",
+  "setup:physician": "Nurse",
+  "setup:staff": "Program manager",
+};
+
+/** The chart section (element id) where an item is completed. */
+export function readinessItemAnchor(key: string, group: ReadinessGroup): string {
+  if (key === "care-plan") return "chart-care-plans";
+  if (key === "setup:diagnosis") return "chart-diagnoses";
+  if (key === "setup:contacts") return "chart-contacts";
+  if (key === "setup:physician") return "chart-providers";
+  if (key === "setup:allergies") return "chart-appointments";
+  if (key === "setup:staff") return "chart-staff";
+  if (group === "health") return "chart-annuals";
+  return "chart-consents";
+}
 
 /* ------------------------------------------------------------------ */
 /* Inputs and result                                                   */
@@ -87,6 +140,25 @@ export interface IndividualReadinessFacts {
   carePlan: { title: string } | false | null;
   renewals: readonly Pick<ClinicalRenewalView, "kind" | "status" | "nextDueOn" | "lastUploadedOn">[] | null;
   exclusions: readonly ReadinessExclusion[];
+  /**
+   * Admission setup essentials, read from the profile and plan stack.
+   * Omitted only by older pure callers (no setup items are counted then);
+   * individualReadinessFrom always supplies them, and `null` means the
+   * source is not in hand (unknown).
+   */
+  setup?: ReadinessSetupFacts | null;
+  /** The admission date (profile.enrolledOn): the due date of items with no date of their own. */
+  admittedOn?: string;
+}
+
+export interface ReadinessSetupFacts {
+  diagnosis: boolean;
+  /** "listed": allergies on file; "none": reviewed, none known; "missing": never recorded. */
+  allergies: "listed" | "none" | "missing";
+  contacts: number;
+  physician: boolean;
+  /** Staff assigned to the home who have an in-home training sheet. */
+  staffWithTraining: number;
 }
 
 export type ReadinessItemState = "complete" | "missing" | "overdue" | "excluded";
@@ -100,6 +172,12 @@ export interface ReadinessItem {
   detail: string;
   /** Set when state is "excluded". */
   exclusion?: ReadinessExclusion;
+  /** Who completes it (role words). */
+  owner: string;
+  /** When it is due (ISO date), when known. */
+  dueOn: string;
+  /** The chart section where it is done (element id for the deep link). */
+  anchor: string;
 }
 
 export interface IndividualReadiness {
@@ -182,24 +260,83 @@ export function computeIndividualReadiness(facts: IndividualReadinessFacts): Ind
     normalizeReadinessExclusions(facts.exclusions).map((row) => [row.itemKey, row] as const),
   );
 
-  const raw: Omit<ReadinessItem, "exclusion">[] = [];
+  if (facts.setup === null) {
+    return {
+      status: "unknown",
+      completed: 0,
+      required: 0,
+      percent: null,
+      items: [],
+      missing: [],
+      excluded: [],
+      countText: "—",
+      summary: "Readiness is not available until every chart record it counts has loaded.",
+    };
+  }
+  type RawItem = Pick<ReadinessItem, "key" | "label" | "group" | "state" | "detail"> & { dueOn?: string };
+  const raw: RawItem[] = [];
   raw.push({
     key: "care-plan",
     label: READINESS_CORE_ITEMS[0].label,
     group: "plan",
     ...(facts.carePlan ? { state: "complete" as const, detail: facts.carePlan.title } : { state: "missing" as const, detail: "No care plan on the chart" }),
   });
-  raw.push({ key: "rights-packet", label: READINESS_CORE_ITEMS[1].label, group: "rights", ...rightsState(facts.rights) });
+  // Rights count once: the packet item, also complete when the rights
+  // acknowledgement consent is in force.
+  const rightsConsentType = facts.consents.types.find((type) => type.id === RIGHTS_CONSENT_TYPE_ID && type.required);
+  const rightsItem = rightsState(facts.rights);
+  // An overdue packet stays overdue (the packet is the more specific
+  // record); the consent stands in only when no packet was ever signed.
+  if (rightsItem.state === "missing" && rightsConsentType) {
+    const consent = consentState(facts.consents.statusOf(rightsConsentType.id));
+    if (consent.state === "complete") {
+      rightsItem.state = "complete";
+      rightsItem.detail = `${rightsConsentType.label}: ${consent.detail}`;
+    }
+  }
+  raw.push({ key: "rights-packet", label: READINESS_CORE_ITEMS[1].label, group: "rights", ...rightsItem });
   for (const type of facts.consents.types) {
-    if (!type.required) continue;
+    if (!type.required || type.id === RIGHTS_CONSENT_TYPE_ID) continue;
     raw.push({ key: consentItemKey(type.id), label: type.label, group: "consents", ...consentState(facts.consents.statusOf(type.id)) });
   }
   for (const def of READINESS_HEALTH_ITEMS) {
     const renewal = facts.renewals.find((row) => row.kind === def.kind);
-    raw.push({ key: healthItemKey(def.kind), label: def.label, group: "health", ...healthState(renewal) });
+    raw.push({ key: healthItemKey(def.kind), label: def.label, group: "health", ...healthState(renewal), dueOn: renewal?.nextDueOn ?? "" });
+  }
+  if (facts.setup) {
+    const setup = facts.setup;
+    const states: Record<string, { state: ReadinessItemState; detail: string }> = {
+      "setup:diagnosis": setup.diagnosis
+        ? { state: "complete", detail: "On the Overview" }
+        : { state: "missing", detail: "No diagnosis on file" },
+      "setup:allergies":
+        setup.allergies === "listed"
+          ? { state: "complete", detail: "Allergies on file" }
+          : setup.allergies === "none"
+            ? { state: "complete", detail: "Reviewed: no known allergies" }
+            : { state: "missing", detail: "Allergies never recorded" },
+      "setup:contacts": setup.contacts > 0
+        ? { state: "complete", detail: `${setup.contacts} personal contact${setup.contacts === 1 ? "" : "s"} on file` }
+        : { state: "missing", detail: "No guardian or emergency contact on file" },
+      "setup:physician": setup.physician
+        ? { state: "complete", detail: "Physician listed under Providers" }
+        : { state: "missing", detail: "No physician listed under Providers" },
+      "setup:staff": setup.staffWithTraining > 0
+        ? { state: "complete", detail: `${setup.staffWithTraining} staff with a training sheet` }
+        : { state: "missing", detail: "No staff assigned to this home with a training sheet" },
+    };
+    for (const def of READINESS_SETUP_ITEMS) {
+      raw.push({ key: def.key, label: def.label, group: "setup", ...states[def.key] });
+    }
   }
 
-  const items: ReadinessItem[] = raw.map((item) => {
+  const items: ReadinessItem[] = raw.map((rawItem) => {
+    const item: ReadinessItem = {
+      ...rawItem,
+      owner: SETUP_OWNERS[rawItem.key] ?? READINESS_OWNERS[rawItem.group],
+      dueOn: rawItem.dueOn || facts.admittedOn || "",
+      anchor: readinessItemAnchor(rawItem.key, rawItem.group),
+    };
     const exclusion = exclusionByKey.get(item.key);
     return exclusion
       ? { ...item, state: "excluded" as const, detail: `Not applicable — ${exclusion.reason}`, exclusion }
@@ -258,6 +395,11 @@ export function individualReadinessFrom(input: {
   /** The Individual's plan stack, or null when not in hand. */
   planStack: { carePlan: { title: string } | null; renewals: IndividualReadinessFacts["renewals"] } | null;
   exclusions: readonly ReadinessExclusion[] | null | undefined;
+  /**
+   * The profile and staff training the setup items read. `null` = not in
+   * hand (unknown). Omitted = legacy caller (setup not counted).
+   */
+  setup?: ReadinessSetupInput | null;
   today?: string;
 }): IndividualReadiness {
   const { individualId, register, rightsPackets, planStack, today } = input;
@@ -277,7 +419,27 @@ export function individualReadinessFrom(input: {
     carePlan: planStack ? (planStack.carePlan ? { title: planStack.carePlan.title } : false) : null,
     renewals: planStack ? planStack.renewals ?? [] : null,
     exclusions: input.exclusions ?? [],
+    ...(input.setup === undefined ? {} : { setup: input.setup ? readinessSetupFacts(input.setup) : null }),
+    admittedOn: input.setup?.profile?.enrolledOn ?? "",
   });
+}
+
+export interface ReadinessSetupInput {
+  profile: Pick<IndividualProfile, "diagnosis" | "allergies" | "allergiesStamp" | "guardians" | "providerContacts"> & { enrolledOn?: string };
+  staffTraining: readonly unknown[];
+}
+
+/** Read the setup essentials from the profile and the plan stack. */
+export function readinessSetupFacts(input: ReadinessSetupInput): ReadinessSetupFacts {
+  const { profile } = input;
+  const allergies = (profile.allergies ?? []).length > 0 ? "listed" : profile.allergiesStamp ? "none" : "missing";
+  return {
+    diagnosis: Boolean(profile.diagnosis?.trim()),
+    allergies,
+    contacts: (profile.guardians ?? []).length,
+    physician: (profile.providerContacts ?? []).some(isPhysicianContact),
+    staffWithTraining: input.staffTraining.length,
+  };
 }
 
 /** Short status label + icon for the readiness figure (never colour alone). */
@@ -304,6 +466,7 @@ export function readinessItemKeys(requiredConsentTypeIds: readonly string[]): Se
   return new Set([
     ...READINESS_CORE_ITEMS.map((item) => item.key),
     ...READINESS_HEALTH_ITEMS.map((item) => healthItemKey(item.kind)),
+    ...READINESS_SETUP_ITEMS.map((item) => item.key),
     ...requiredConsentTypeIds.map(consentItemKey),
   ]);
 }
@@ -333,6 +496,8 @@ export function readinessItemLabel(
   if (core) return core.label;
   const health = READINESS_HEALTH_ITEMS.find((item) => healthItemKey(item.kind) === itemKey);
   if (health) return health.label;
+  const setup = READINESS_SETUP_ITEMS.find((item) => item.key === itemKey);
+  if (setup) return setup.label;
   const consent = consentTypes.find((type) => consentItemKey(type.id) === itemKey);
   return consent?.label ?? itemKey;
 }

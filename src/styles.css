@@ -730,6 +730,15 @@ h1 {
   color: var(--color-h-4a4036);
   margin: 4px 0 20px;
 }
+.confirm-points {
+  margin: -8px 0 20px;
+  padding-left: 20px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--color-h-4a4036);
+  display: grid;
+  gap: 6px;
+}
 .confirm-actions {
   display: flex;
   justify-content: flex-end;
@@ -10002,6 +10011,10 @@ button.qa-row:hover {
 .individual-readiness-list > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .individual-readiness-na { display: grid; gap: 6px; flex-basis: 100%; }
 .individual-readiness-na textarea { min-height: 64px; width: 100%; }
+/* Admission upgrade: each readiness item names its owner, due date and a
+   link to the exact chart section. 48px link target; text, not colour. */
+.individual-readiness-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 4px; font-size: var(--text-sm, 0.875rem); color: var(--color-text-quiet); }
+.individual-readiness-go { display: inline-flex; align-items: center; min-height: var(--tap-min); padding: 0 4px; color: var(--color-link); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .readiness-reasons-inline { font-size: var(--text-sm, 0.875rem); line-height: 1.35; overflow-wrap: anywhere; }
 .readiness-verdict-note { font-size: var(--text-sm, 0.875rem); color: var(--muted, #5f6b5a); }
 .readiness-self { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin: 8px 0 12px; }
@@ -10314,3 +10327,28 @@ button.qa-row:hover {
 .qa-auditor-grant .button { min-height: 48px; }
 .qa-auditor-grant-status { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--moss); font-weight: 600; }
 .qa-auditor-grant-history { margin: 0; padding-left: 18px; }
+
+/* Admission upgrade: why an address did not open (never a silent redirect).
+   Icon + words; 48px dismiss target; house tokens only. */
+.access-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  margin: 0 0 16px;
+  padding: 14px 18px;
+  border: 2px solid var(--color-clay);
+  border-radius: var(--radius-card);
+  background: var(--color-sheet-soft);
+  color: var(--color-ink);
+}
+.access-notice h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+.access-notice p { margin: 0; max-width: 70ch; line-height: 1.5; }
+.access-notice .button { min-height: var(--tap-min); padding-inline: 20px; }

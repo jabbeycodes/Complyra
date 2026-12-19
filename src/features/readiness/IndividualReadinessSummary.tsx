@@ -6,6 +6,7 @@
  * alone. The figures come only from computeIndividualReadiness.
  */
 import { useState } from "react";
+import { sectionClickHandler } from "../sectionLinks";
 import {
   EXCLUSION_REASON_MIN,
   isAllExcluded,
@@ -34,6 +35,28 @@ function ReadinessBadge({ readiness }: { readiness: IndividualReadiness }) {
 
 function itemText(item: ReadinessItem) {
   return `${item.label} — ${item.detail}`;
+}
+
+const DUE = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+/** "Dec 19, 2026" for an ISO date; "" when there is none. */
+function dueText(iso: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return "";
+  return DUE.format(new Date(`${iso}T00:00:00Z`));
+}
+
+/** Owner, due date and the link to the exact chart section (admission command center). */
+function ItemMeta({ item }: { item: ReadinessItem }) {
+  const due = dueText(item.dueOn);
+  return (
+    <span className="individual-readiness-meta">
+      <span>Owner: {item.owner}</span>
+      {due && <span>{item.state === "overdue" ? "Was due" : "Due"} {due}</span>}
+      <a href={`#${item.anchor}`} onClick={sectionClickHandler(item.anchor)} className="individual-readiness-go">
+        Go to it<span className="sr-only">: {item.label}</span>
+      </a>
+    </span>
+  );
 }
 
 /** Compact form for cards and rows: figure, bar, and the missing items by name. */
@@ -171,8 +194,11 @@ export function IndividualReadinessPanel({
             </>
           )}
           <p className="stack-help">
-            One required set for every Individual: care plan, rights packet, each required consent, and the annual
-            health items. Training hours are never part of this score.
+            One required set for every Individual: care plan, rights (counted once), each required consent, the
+            annual health items, and the admission setup essentials (diagnoses, allergies, a guardian or emergency
+            contact, a physician, and assigned staff with a training sheet). Each item names who owns it and links
+            to where it is done. Only a program manager or administrator can mark an item not applicable, and
+            only with a reason. Training hours are never part of this score.
           </p>
           {error && <p className="form-error" role="alert">{error}</p>}
           {readiness.missing.length > 0 && (
@@ -184,6 +210,7 @@ export function IndividualReadinessPanel({
                     <span>
                       <span aria-hidden="true">{item.state === "overdue" ? "✕ " : "! "}</span>
                       <strong>{item.label}</strong> — {item.state === "overdue" ? "Overdue" : "Missing"}: {item.detail}
+                      <ItemMeta item={item} />
                     </span>
                     {canExclude && editing !== item.key && (
                       <button type="button" className="button ghost small" onClick={() => { setEditing(item.key); setReason(""); setError(""); }}>
@@ -228,7 +255,7 @@ export function IndividualReadinessPanel({
                   <li key={item.key} data-item={item.key} data-state="excluded">
                     <span>
                       <strong>{item.label}</strong> — Reason: {item.exclusion!.reason}
-                      {item.exclusion!.recordedByName ? ` · recorded by ${item.exclusion!.recordedByName}` : ""}
+                      {item.exclusion!.recordedByName ? ` · approved by ${item.exclusion!.recordedByName}` : ""}
                       {item.exclusion!.recordedAt ? ` on ${item.exclusion!.recordedAt.slice(0, 10)}` : ""}
                     </span>
                     {canExclude && (

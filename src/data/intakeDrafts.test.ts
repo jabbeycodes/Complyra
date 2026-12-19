@@ -53,7 +53,7 @@ const seed = readFileSync(
   new URL("../../supabase/migrations/20261218180100_d62_intake_permission_seed.sql", import.meta.url), "utf8");
 
 /** Fictional intake details (not a real person). */
-const PARTIAL = { fullName: "Test Intake Person", goesBy: "", dateOfBirth: "", dmhId: "", siteId: "", enrolledOn: "" };
+const PARTIAL = { ...emptyIntakeDraftFields(), fullName: "Test Intake Person" };
 
 function world() {
   const s = new MemoryStore(structuredClone(createEvergreenSeed()));
@@ -148,8 +148,16 @@ describe("D62: pure draft rules", () => {
   });
 
   it("names what activation still needs, and never invents a name", () => {
-    assert.deepEqual(intakeDraftMissing(emptyIntakeDraftFields()), ["legal name", "date of birth", "program site"]);
-    assert.deepEqual(intakeDraftMissing({ ...PARTIAL, dateOfBirth: "1990-01-01", siteId: "s" }), []);
+    // Admission upgrade: the essentials now include sex and a reachable contact.
+    assert.deepEqual(intakeDraftMissing(emptyIntakeDraftFields()), [
+      "legal name", "date of birth", "program site", "sex", "a guardian or emergency contact with a phone number",
+    ]);
+    assert.deepEqual(intakeDraftMissing({ ...PARTIAL, dateOfBirth: "1990-01-01", siteId: "s" }), [
+      "sex", "a guardian or emergency contact with a phone number",
+    ]);
+    assert.deepEqual(intakeDraftMissing({
+      ...PARTIAL, dateOfBirth: "1990-01-01", siteId: "s", sex: "F", emergencyName: "Test contact", emergencyPhone: "555-0100",
+    }), []);
     assert.equal(intakeDraftTitle({ fields: emptyIntakeDraftFields() }), "Unnamed intake");
   });
 

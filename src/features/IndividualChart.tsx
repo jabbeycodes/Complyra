@@ -685,7 +685,7 @@ export default function IndividualChart({
         )}
 
         {showAnnuals && (
-          <section className="chart-widget" aria-labelledby="annuals-heading">
+          <section className="chart-widget" id="chart-annuals" aria-labelledby="annuals-heading">
             <h2 id="annuals-heading">Upcoming clinical renewals</h2>
             <p className="stack-help">
               Date completed plus days until the exam expires. Uploading a file
@@ -1192,7 +1192,7 @@ export default function IndividualChart({
           onOpenThread={onOpenMessageThread}
         />
 
-        <section className="chart-widget" aria-labelledby="staff-heading">
+        <section className="chart-widget" id="chart-staff" aria-labelledby="staff-heading">
           <h2 id="staff-heading">Assigned staff</h2>
           <p className="stack-help">
             Every staff member assigned to this home gets an in-home training

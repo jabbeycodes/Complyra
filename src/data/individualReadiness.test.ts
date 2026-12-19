@@ -30,7 +30,10 @@ import type { RightsPacket } from "./rightsPackets";
 
 const TODAY = "2026-12-17";
 const REQUIRED_CONSENTS = DEFAULT_CONSENT_TYPES.filter((t) => t.required);
-const SET_SIZE = 2 + REQUIRED_CONSENTS.length + READINESS_HEALTH_ITEMS.length; // care plan + rights + consents + health
+// Admission upgrade: rights count ONCE (the packet item), so the required
+// "Rights acknowledgement" consent is not a second row.
+const COUNTED_CONSENTS = REQUIRED_CONSENTS.filter((t) => t.id !== "rights");
+const SET_SIZE = 2 + COUNTED_CONSENTS.length + READINESS_HEALTH_ITEMS.length; // care plan + rights + consents + health
 
 function register(individualIds: string[], records: ConsentRecord[] = []): ConsentRegister {
   return {
@@ -129,7 +132,8 @@ test("empty chart reads 0%, never 100% — the T18 defect", () => {
   const labels = r.missing.map((i) => i.label);
   assert.ok(labels.includes("Care plan (PCSP)"));
   assert.ok(labels.includes("Rights packet signed"));
-  for (const t of REQUIRED_CONSENTS) assert.ok(labels.includes(t.label), `${t.label} named`);
+  for (const t of COUNTED_CONSENTS) assert.ok(labels.includes(t.label), `${t.label} named`);
+  assert.ok(!labels.includes("Rights acknowledgement"), "rights are named once, as the packet item");
 });
 
 test("a chart with no records at all (no renewal rows either) still reads 0 of the full set", () => {
@@ -324,4 +328,69 @@ test("unweighted: every item moves the score by the same step", () => {
   assert.equal(withOne("care-plan"), 1);
   assert.equal(withOne("consent"), 1);
   assert.equal(withOne("rights"), 1);
+});
+
+/* ------------------------------------------------------------------ */
+/* Admission upgrade (2026-12-19)                                      */
+/* ------------------------------------------------------------------ */
+
+test("rights count once: a signed rights acknowledgement consent completes the rights item when no packet exists", () => {
+  const input = fullChart("p20");
+  input.rightsPackets = [];
+  const r = individualReadinessFrom(input);
+  const rights = r.items.filter((item) => item.group === "rights" || item.key === consentItemKey("rights"));
+  assert.equal(rights.length, 1, "one rights item, never two");
+  assert.equal(rights[0].key, "rights-packet");
+  assert.equal(rights[0].state, "complete");
+  assert.match(rights[0].detail, /Rights acknowledgement/);
+  assert.equal(r.required, SET_SIZE);
+});
+
+test("every item names an owner, a due date when known, and the chart section to open", () => {
+  const r = individualReadinessFrom({
+    ...emptyChart("p21"),
+    setup: { profile: { ...normalizeProfile({ id: "p21", agencyId: "a1", siteId: "s1", fullName: "Person p21", dateOfBirth: "1990-01-01" }), enrolledOn: "2026-12-01" }, staffTraining: [] },
+  });
+  for (const item of r.items) {
+    assert.ok(item.owner, `${item.key} has an owner`);
+    assert.ok(item.anchor.startsWith("chart-"), `${item.key} links to a chart section`);
+    assert.ok(item.dueOn, `${item.key} has a due date`);
+  }
+  const orders = r.items.find((item) => item.key === healthItemKey("physician_orders"))!;
+  assert.equal(orders.owner, "Nurse");
+  assert.equal(orders.dueOn, "2026-10-01", "a health item's own due date wins");
+  assert.equal(r.items.find((item) => item.key === "care-plan")!.dueOn, "2026-12-01", "otherwise due at admission");
+});
+
+test("setup essentials are counted: diagnoses, allergies, contact, physician, staff with training", () => {
+  const base = normalizeProfile({ id: "p22", agencyId: "a1", siteId: "s1", fullName: "Person p22", dateOfBirth: "1990-01-01" });
+  const empty = individualReadinessFrom({ ...fullChart("p22"), setup: { profile: base, staffTraining: [] } });
+  assert.equal(empty.required, SET_SIZE + 5);
+  assert.deepEqual(
+    empty.missing.map((item) => item.key).sort(),
+    ["setup:allergies", "setup:contacts", "setup:diagnosis", "setup:physician", "setup:staff"],
+  );
+  const filled = individualReadinessFrom({
+    ...fullChart("p22"),
+    setup: {
+      profile: {
+        ...base,
+        diagnosis: "Test diagnosis",
+        allergies: [],
+        allergiesStamp: { createdBy: "u1", createdByName: "Test nurse", createdAt: "2026-12-01T00:00:00Z", updatedBy: "", updatedByName: "", updatedAt: "" },
+        guardians: [{ name: "Test contact", relationship: "Emergency contact", phone: "555-0100", email: "", preferredContact: "Phone" }],
+        providerContacts: [{ id: "x", name: "Test clinic", role: "Primary care physician", phone: "", email: "", address: "", notes: "" }],
+      },
+      staffTraining: [{}],
+    },
+  });
+  assert.equal(filled.missing.length, 0);
+  assert.equal(filled.percent, 100);
+  assert.match(filled.items.find((item) => item.key === "setup:allergies")!.detail, /no known allergies/);
+});
+
+test("a setup source not in hand reads unknown, never a partial figure", () => {
+  const r = individualReadinessFrom({ ...fullChart("p23"), setup: null });
+  assert.equal(r.status, "unknown");
+  assert.equal(r.percent, null);
 });

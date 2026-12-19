@@ -12,6 +12,14 @@ import {
   type LocalIntakeDraftRow,
 } from "./intakeDrafts";
 import { notifyReadinessChanged } from "./readinessSignal";
+import {
+  DUPLICATE_REASON_MIN,
+  findDuplicateMatches,
+  PossibleDuplicateError,
+  profileWithAdmission,
+  type AdmissionDetails,
+  type DuplicateMatch,
+} from "./admission";
 import { normalizeAgencyIdentity, type AgencyIdentity } from "./agencyIdentity";
 import { buildConsentPacketPdf } from '../pdf/consentPacketPdf';
 import { PACKET_ITEMS, PACKET_SECTIONS, PACKET_COPY_VERSION, itemSignature, packetSignedOn, HEALTH_SCOPE, newPacketToken, tokenHash, assertPacketDates, assertPacketTypes, validatePacketSubmission, packetSignerDate, packetFile, packetOutstanding, type ConsentPacket, type PacketCreateInput, type PacketPublicView, type PacketEvidence, type PacketChoices, type PacketSignature } from './consentPackets';
@@ -1493,7 +1501,29 @@ export interface ComplyraApi {
      * scrubs a newer save.
      */
     intakeDraftUpdatedAt?: string;
+    /**
+     * Admission upgrade: the admission details captured once at intake,
+     * written into the profile (cover page, contacts, consents, MAR read it).
+     */
+    admission?: Partial<AdmissionDetails>;
+    /**
+     * Admission upgrade: the "this is a different person" reason when a
+     * possible duplicate (same name + date of birth, or same DMH ID) exists.
+     * Without it such an admission is refused (PossibleDuplicateError).
+     */
+    duplicateConfirmation?: string;
   }): Promise<{ id: string; name: string }>;
+  /**
+   * Admission upgrade: people already in the agency with the same legal name
+   * and date of birth, or the same DMH ID. Details only for people the
+   * caller can read.
+   */
+  checkIndividualDuplicates(input: { fullName: string; dateOfBirth: string; dmhId?: string }): Promise<DuplicateMatch[]>;
+  /**
+   * T503: the true number of Individuals living at a site the caller can
+   * reach (not just the ones the caller reads), for the capacity message.
+   */
+  siteIndividualCount(siteId: string): Promise<number>;
   /** D62: Intake drafts the signed-in person may see, newest first. */
   listIntakeDrafts(): Promise<IntakeDraft[]>;
   /**
@@ -11103,6 +11133,8 @@ export class LocalApi implements ComplyraApi {
     enrolledOn?: string;
     intakeDraftId?: string;
     intakeDraftUpdatedAt?: string;
+    admission?: Partial<AdmissionDetails>;
+    duplicateConfirmation?: string;
   }) {
     const session = assertSession(this.store);
     // D62: creating the live Individual is the intake.activate capability
@@ -11149,14 +11181,20 @@ export class LocalApi implements ComplyraApi {
       agencyCode: session.agencyCode,
       currentCount: countIndividualsAtSite(this.store.db.individuals, site.id),
     });
-    if (
-      this.store.db.individuals.some(
-        (row) =>
-          row.agencyId === session.agencyId &&
-          row.fullName.toLowerCase() === fullName.toLowerCase(),
-      )
-    ) {
-      throw new Error("An Individual with that name is already on the roster. To add their PCSP, use “File for an existing Individual” in Intake.");
+    // Admission upgrade: same name + date of birth, or same DMH ID, needs
+    // an explicit "different person" reason (mirrors the hosted
+    // individuals_admission_duplicate_guard trigger).
+    const duplicates = this.duplicateMatchesFor(session, {
+      fullName,
+      dateOfBirth: input.dateOfBirth,
+      dmhId: input.dmhId,
+    });
+    const duplicateReason = input.duplicateConfirmation?.trim() ?? "";
+    if (duplicates.length > 0) {
+      if (!duplicateReason) throw new PossibleDuplicateError(duplicates);
+      if (duplicateReason.length < DUPLICATE_REASON_MIN) {
+        throw new Error("Say how you know this is a different person (at least 5 characters).");
+      }
     }
     const enrolledOn = input.enrolledOn?.trim() || todayIso();
     assertCalendarDate(enrolledOn, "Enter a valid enrollment date.");
@@ -11179,7 +11217,19 @@ export class LocalApi implements ComplyraApi {
         enrolledOn,
       },
     };
+    person.profile = profileWithAdmission(person.profile, input.admission);
     this.store.db.individuals.push(person);
+    if (duplicates.length > 0) {
+      log(
+        this.store,
+        session,
+        "individual.duplicate_confirmed",
+        `${session.fullName} confirmed a new admission is a different person from ${duplicates.length} possible duplicate${duplicates.length === 1 ? "" : "s"}. Reason: ${duplicateReason}`,
+        "individual",
+        person.id,
+        { matches: duplicates.map((row) => ({ individual_id: row.individualId, match: row.reason })), reason: duplicateReason },
+      );
+    }
     this.store.db.clinicalRenewals.push(
       ...defaultRenewals(session.agencyId, person.id, enrolledOn),
     );
@@ -11240,6 +11290,54 @@ export class LocalApi implements ComplyraApi {
       }
     }
     return { id: person.id, name: fullName };
+  }
+
+  // ===== Admission upgrade: duplicate check + true site count (mirror
+  // check_individual_duplicates / site_individual_count in 20261219120000).
+  private duplicateMatchesFor(
+    session: SessionUser,
+    candidate: { fullName: string; dateOfBirth: string; dmhId?: string },
+  ): DuplicateMatch[] {
+    const people = this.store.db.individuals.filter((row) => row.agencyId === session.agencyId);
+    const matches = findDuplicateMatches(
+      people.map((row) => ({
+        id: row.id,
+        fullName: row.fullName,
+        dateOfBirth: row.dateOfBirth,
+        dmhId: row.profile?.dmhId ?? "",
+      })),
+      candidate,
+    );
+    return matches.map((match) => {
+      const row = people.find((person) => person.id === match.id)!;
+      const visible = canActAtSite(session, row.siteId, this.store.db.assignments, this.store.db.individuals);
+      const site = this.store.db.sites.find((item) => item.id === row.siteId);
+      return {
+        individualId: visible ? row.id : null,
+        name: visible ? row.fullName : "",
+        siteName: visible ? site?.name ?? "" : "",
+        dateOfBirth: visible ? row.dateOfBirth : "",
+        reason: match.reason,
+        visible,
+      };
+    });
+  }
+
+  async checkIndividualDuplicates(input: { fullName: string; dateOfBirth: string; dmhId?: string }): Promise<DuplicateMatch[]> {
+    const session = assertSession(this.store);
+    if (!hasPermission(session, "intake.activate") && !hasPermission(session, "intake.save_draft")) {
+      throw new Error("You do not have permission to check for duplicate Individuals.");
+    }
+    return this.duplicateMatchesFor(session, input);
+  }
+
+  async siteIndividualCount(siteId: string): Promise<number> {
+    const session = assertSession(this.store);
+    const site = this.store.db.sites.find((row) => row.id === siteId && row.agencyId === session.agencyId);
+    if (!site || !canActAtSite(session, site.id, this.store.db.assignments, this.store.db.individuals)) {
+      throw new Error("Choose a program site you can add Individuals to.");
+    }
+    return countIndividualsAtSite(this.store.db.individuals, site.id);
   }
 
   // ===== D62: Intake drafts (mirrors save_intake_draft / list_intake_drafts /

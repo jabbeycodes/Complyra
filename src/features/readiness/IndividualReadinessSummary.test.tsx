@@ -50,7 +50,7 @@ test("the chart panel lists every missing item and every N/A with its reason", (
   const html = renderToStaticMarkup(<IndividualReadinessPanel readiness={r} canExclude onExclude={async () => {}} />);
   for (const item of r.missing) assert.ok(html.includes(`data-item="${item.key}"`), `${item.key} listed`);
   assert.match(html, /Not applicable \(1\) — excluded from the count/);
-  assert.match(html, /Flu immunization<\/strong> — Reason: Physician-documented allergy · recorded by Test manager on 2026-12-17/);
+  assert.match(html, /Flu immunization<\/strong> — Reason: Physician-documented allergy · approved by Test manager on 2026-12-17/);
   assert.match(html, /Mark not applicable/);
 });
 
