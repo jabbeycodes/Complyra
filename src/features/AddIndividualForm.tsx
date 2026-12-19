@@ -21,6 +21,8 @@ import {
   DUPLICATE_REASON_MIN,
   duplicateReasonText,
   emptyAdmissionDetails,
+  intakeDuplicateCheckable,
+  intakeDuplicateKey,
   MEDICAID_OPTIONS,
   PossibleDuplicateError,
   SEX_OPTIONS,
@@ -125,6 +127,16 @@ export default function AddIndividualForm({
   const [duplicates, setDuplicates] = useState<DuplicateMatch[] | null>(null);
   const [differentPerson, setDifferentPerson] = useState(false);
   const [duplicateReason, setDuplicateReason] = useState("");
+  // T522: this draft was already saved as a confirmed different person, for
+  // the identity in `key` (name, date of birth, DMH ID). Saving it again
+  // with the same identity is not asked twice; activation still is.
+  const [draftConfirmation, setDraftConfirmation] = useState<
+    (NonNullable<IntakeDraft["duplicateConfirmation"]> & { key: string }) | null
+  >(() =>
+    draft?.duplicateConfirmation
+      ? { ...draft.duplicateConfirmation, key: intakeDuplicateKey(draft.fields) }
+      : null,
+  );
   const [file, setFile] = useState<File | null>(null);
   const [pageCount, setPageCount] = useState("");
   const [planEffectiveOn, setEffectiveOn] = useState("");
@@ -177,6 +189,29 @@ export default function AddIndividualForm({
     setDuplicateReason("");
   }, [fullName, dateOfBirth, dmhId]);
 
+  // T522: check as soon as the form names someone (a legal name and a full
+  // date of birth, or a DMH ID), so the possible-duplicate panel shows while
+  // typing, not only on submit. Save draft and activation check again
+  // anyway, and the data layer refuses an unconfirmed duplicate on both.
+  const mayCheckDuplicates = mayDraft || mayActivate;
+  useEffect(() => {
+    if (mode === "existing" || !mayCheckDuplicates) return;
+    const identity = { fullName, dateOfBirth, dmhId };
+    if (!intakeDuplicateCheckable(identity)) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      api.checkIndividualDuplicates(identity).then(
+        (found) => live && setDuplicates(found),
+        // A failed early check is not shown: the save / activate check reports it.
+        () => undefined,
+      );
+    }, 400);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [api, mode, mayCheckDuplicates, fullName, dateOfBirth, dmhId]);
+
   useEffect(() => {
     const next = lockedSiteId ?? (draft ? "" : initialSiteId ?? "");
     if (next) setSiteId(next);
@@ -210,6 +245,9 @@ export default function AddIndividualForm({
     ...details,
   };
   const missingForActivation = intakeDraftMissing(draftFields);
+  const draftConfirmationApplies = Boolean(
+    draftConfirmation && draftConfirmation.key === intakeDuplicateKey({ fullName, dateOfBirth, dmhId }),
+  );
 
   async function saveDraft() {
     if (busy) return;
@@ -221,18 +259,45 @@ export default function AddIndividualForm({
     setError("");
     setDraftNote("");
     try {
+      // T522: the same duplicate check as activation, before anything is saved.
+      let confirmation = "";
+      if (intakeDuplicateCheckable(draftFields)) {
+        let found = duplicates;
+        if (found === null) {
+          found = await api.checkIndividualDuplicates({ fullName, dateOfBirth, dmhId });
+          setDuplicates(found);
+        }
+        if (found.length > 0) {
+          if (differentPerson && duplicateReason.trim().length >= DUPLICATE_REASON_MIN) {
+            confirmation = duplicateReason.trim();
+          } else if (!draftConfirmationApplies) {
+            setError("Check the possible duplicate above before saving this draft.");
+            return;
+          }
+        }
+      }
       const saved = await api.saveIntakeDraft({
         id: draftId,
         fields: draftFields,
         expectedUpdatedAt: draftVersion,
+        ...(confirmation ? { duplicateConfirmation: confirmation } : {}),
       });
       setDraftId(saved.id);
       setDraftVersion(saved.updatedAt);
+      setDraftConfirmation(
+        saved.duplicateConfirmation
+          ? { ...saved.duplicateConfirmation, key: intakeDuplicateKey(saved.fields) }
+          : null,
+      );
       setDraftNote(
         "Draft saved. It is not on any roster yet. A photo or PCSP file is not kept in a draft; add it when you activate.",
       );
       onDraftSaved?.(saved);
     } catch (err) {
+      if (err instanceof PossibleDuplicateError) {
+        setDuplicates(err.matches);
+        setDifferentPerson(false);
+      }
       setError((err as Error).message);
     } finally {
       setBusy(false);
@@ -722,12 +787,19 @@ export default function AddIndividualForm({
           {duplicates && duplicates.length > 0 && (
             <section className="intake-duplicates" role="alert" aria-labelledby="intake-duplicates-heading">
               <h3 id="intake-duplicates-heading">
-                <AlertTriangle size={18} aria-hidden="true" /> Possible duplicate: check before adding
+                <AlertTriangle size={18} aria-hidden="true" /> Possible duplicate: check before saving or adding
               </h3>
               <p>
                 {duplicates.length === 1 ? "This person" : "These people"} may already be in your agency. Open the chart to
                 compare. If this is the same person, do not add them again.
               </p>
+              {draftConfirmationApplies && draftConfirmation && (
+                <p className="quiet-note">
+                  This draft was saved as a different person by {draftConfirmation.confirmedByName || "a staff member"}:{" "}
+                  “{draftConfirmation.reason}”.
+                  {mayActivate ? " To add them, confirm it below in your own name." : ""}
+                </p>
+              )}
               <ul className="intake-duplicate-list">
                 {duplicates.map((match, index) => (
                   <li key={match.individualId ?? `hidden-${index}`}>

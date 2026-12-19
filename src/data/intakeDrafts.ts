@@ -14,6 +14,7 @@
 import {
   ADMISSION_DETAIL_KEYS,
   admissionEssentialsMissing,
+  cleanPersonName,
   emptyAdmissionDetails,
   normalizeAdmissionDetails,
   type AdmissionDetails,
@@ -64,6 +65,19 @@ export interface IntakeDraft {
   updatedBy: string | null;
   updatedByName: string;
   updatedAt: string;
+  /**
+   * T522: the draft was saved as a confirmed different person from a
+   * possible duplicate. Kept only while the name, date of birth and DMH ID
+   * are unchanged; null otherwise.
+   */
+  duplicateConfirmation: IntakeDraftDuplicateConfirmation | null;
+}
+
+/** T522: who confirmed a draft is a different person, when and why. */
+export interface IntakeDraftDuplicateConfirmation {
+  reason: string;
+  confirmedByName: string;
+  confirmedAt: string;
 }
 
 /** Local store row (the hosted table's columns). */
@@ -80,6 +94,11 @@ export interface LocalIntakeDraftRow {
   activatedIndividualId: string | null;
   activatedBy: string | null;
   activatedAt: string | null;
+  /** T522: the draft's duplicate confirmation (see save_intake_draft). */
+  duplicateConfirmedReason?: string | null;
+  duplicateConfirmedBy?: string | null;
+  duplicateConfirmedAt?: string | null;
+  duplicateConfirmedKey?: string | null;
 }
 
 /** Activity log actions (audit_events.action), one per draft step. */
@@ -113,6 +132,9 @@ export function normalizeIntakeDraftFields(input: Partial<Record<string, unknown
     }
     out[key] = value;
   }
+  // T523: names keep plain spaces (mirrors save_intake_draft).
+  out.fullName = cleanPersonName(out.fullName);
+  out.goesBy = cleanPersonName(out.goesBy);
   return { ...out, ...normalizeAdmissionDetails(input) };
 }
 
@@ -181,5 +203,18 @@ export function mapIntakeDraft(row: Record<string, unknown>): IntakeDraft {
     updatedBy: row.updated_by ? String(row.updated_by) : null,
     updatedByName: String(row.updated_by_name ?? ""),
     updatedAt: String(row.updated_at ?? ""),
+    duplicateConfirmation: mapDuplicateConfirmation(row.duplicate_confirmation),
+  };
+}
+
+function mapDuplicateConfirmation(value: unknown): IntakeDraftDuplicateConfirmation | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Record<string, unknown>;
+  const reason = String(row.reason ?? "").trim();
+  if (!reason) return null;
+  return {
+    reason,
+    confirmedByName: String(row.confirmed_by_name ?? ""),
+    confirmedAt: String(row.confirmed_at ?? ""),
   };
 }
