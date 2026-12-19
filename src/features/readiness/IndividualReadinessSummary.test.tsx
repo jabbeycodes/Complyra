@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup, renderToString } from "react-dom/server";
 import { computeIndividualReadiness, healthItemKey, readinessTone, withReadinessExclusion } from "../../data/individualReadiness";
 import {
   IndividualReadinessCompact,
@@ -90,4 +90,29 @@ test("all items N/A renders 'nothing counted' with every reason — never 100%, 
   const line = individualReadinessLine(r);
   assert.equal(line, `Readiness: nothing counted — all ${r.excluded.length} items not applicable`);
   assert.doesNotMatch(line, /%/);
+});
+
+/**
+ * T526: readers that trim each text node (assistive tech, text extraction,
+ * copy tools) ran split JSX pieces together: "approved by <name>on DATE",
+ * "Reason:QA…", "exam —Missing:". Each sentence is now one text node, so the
+ * hydration markup (renderToString marks every text-node boundary with
+ * <!-- -->) has no separator inside these lines.
+ */
+test("T526: readiness lines are single text nodes with their spaces intact", () => {
+  const exclusions = withReadinessExclusion([], { itemKey: healthItemKey("flu_shot"), reason: "QA reason given" }, { userId: "u", name: "Test manager" }, "2026-12-19T09:00:00Z");
+  const r = result(exclusions);
+  const html = renderToString(<IndividualReadinessPanel readiness={r} canExclude onExclude={async () => {}} />);
+  assert.match(html, /Flu immunization<\/strong> — Reason: QA reason given · approved by Test manager on 2026-12-19<\/span>/);
+  for (const item of r.missing) {
+    const label = item.label.replace(/&/g, "&amp;").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    assert.match(html, new RegExp(`${label}</strong> — (Missing|Overdue): `), `${item.key} keeps the space after the dash`);
+  }
+  assert.match(html, /<span>Owner: [^<]+<\/span>/);
+  // No React text-node separator anywhere inside a readiness list line.
+  const lines = html.match(/<li [^>]*data-item=[^>]*>[\s\S]*?<\/li>/g) ?? [];
+  assert.ok(lines.length > 0);
+  for (const line of lines) assert.doesNotMatch(line, /<!-- -->/, line.slice(0, 120));
+  const compact = renderToString(<IndividualReadinessCompact readiness={r} />);
+  assert.doesNotMatch(compact, /<!-- -->/);
 });

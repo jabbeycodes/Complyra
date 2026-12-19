@@ -10,6 +10,7 @@ import { openPrintable } from "../data/openFile";
 import {
   canEditCover,
   canEditExtraction,
+  CoverSaveConflictError,
   canSignAsDelegatingRn,
   canToggleDelegation,
   canRemoveRenewalFile,
@@ -60,13 +61,19 @@ export default function AssignedDocsPanel({
   const [protocolTitle, setProtocolTitle] = useState("");
   const [shiftDraft, setShiftDraft] = useState("");
   const [profile, setProfile] = useState<IndividualProfile | null>(null);
+  // T524: the stored copy the cover editor was opened from. Only the fields
+  // that differ from it are saved, and a newer save by someone else to the
+  // same field is refused instead of silently overwritten.
+  const [coverBaseline, setCoverBaseline] = useState<IndividualProfile | null>(null);
+  const [coverSaving, setCoverSaving] = useState(false);
+  const [coverStatus, setCoverStatus] = useState<{ tone: "ok" | "error"; text: string; stale?: boolean } | null>(null);
   const [discontinueId, setDiscontinueId] = useState<string | null>(null);
   const [discontinueTitle, setDiscontinueTitle] = useState("");
   const [discontinueFile, setDiscontinueFile] = useState<File | undefined>();
 
   if (!session || !stack || !person) return null;
 
-  const editCover = canEditCover(session.roleKey);
+  const canEditCoverPage = canEditCover(session.roleKey);
   const editExtract = canEditExtraction(
     session.roleKey,
     can(session, "requirements.approve"),
@@ -80,6 +87,58 @@ export default function AssignedDocsPanel({
   const showRenewals = stack.renewals.length > 0;
   const uploadRenewal = canUploadRenewal(session.roleKey);
   const activeProfile = profile ?? stack.profile;
+
+  /** Edit one cover field; the first edit pins the copy the edit started from. */
+  function editCover(next: IndividualProfile) {
+    if (!profile) setCoverBaseline(stack!.profile);
+    setCoverStatus(null);
+    setProfile(next);
+  }
+
+  function showLatestCover() {
+    setProfile(null);
+    setCoverBaseline(null);
+    setCoverStatus(null);
+    void refresh().catch(() => undefined);
+  }
+
+  async function saveCover() {
+    const draft = activeProfile;
+    setCoverSaving(true);
+    setCoverStatus(null);
+    try {
+      // Resolves with the profile READ BACK from the server after the write.
+      const saved = await api.updateIndividualProfile(individualId, draft, {
+        baseline: coverBaseline ?? stack!.profile,
+      });
+      // Show what is stored, never the stale workspace copy, while the
+      // workspace reloads.
+      setProfile(saved);
+      setCoverBaseline(saved);
+      setCoverStatus({ tone: "ok", text: "Cover page saved and checked against what is on file." });
+      try {
+        await refresh();
+        // The reloaded workspace now carries the saved copy; drop the local
+        // one unless the person has started another edit.
+        setProfile((current) => (current === saved ? null : current));
+        setCoverBaseline((current) => (current === saved ? null : current));
+      } catch {
+        setCoverStatus({
+          tone: "ok",
+          text: "Cover page saved and checked against what is on file. The rest of the page could not reload yet; it will catch up on the next refresh.",
+        });
+      }
+    } catch (err) {
+      setCoverStatus({
+        tone: "error",
+        text: (err as Error).message || "Not saved. Try again.",
+        stale: err instanceof CoverSaveConflictError,
+      });
+      if (err instanceof ChartChangeIncompleteError) await refresh().catch(() => undefined);
+    } finally {
+      setCoverSaving(false);
+    }
+  }
 
   async function run(action: () => Promise<void>) {
     setError("");
@@ -131,9 +190,9 @@ export default function AssignedDocsPanel({
               {label}
               <input
                 value={activeProfile[key]}
-                disabled={!editCover}
+                disabled={!canEditCoverPage}
                 onChange={(e) =>
-                  setProfile({ ...activeProfile, [key]: e.target.value })
+                  editCover({ ...activeProfile, [key]: e.target.value })
                 }
               />
             </label>
@@ -149,10 +208,10 @@ export default function AssignedDocsPanel({
             Sex
             <select
               aria-label="Sex"
-              disabled={!editCover}
+              disabled={!canEditCoverPage}
               value={activeProfile.sex}
               onChange={(e) =>
-                setProfile({
+                editCover({
                   ...activeProfile,
                   sex: e.target.value as IndividualProfile["sex"],
                 })
@@ -168,10 +227,10 @@ export default function AssignedDocsPanel({
             DMH / Medicaid / waiver
             <select
               aria-label="Medicaid status"
-              disabled={!editCover}
+              disabled={!canEditCoverPage}
               value={activeProfile.medicaidStatus}
               onChange={(e) =>
-                setProfile({
+                editCover({
                   ...activeProfile,
                   medicaidStatus: e.target.value as IndividualProfile["medicaidStatus"],
                 })
@@ -197,9 +256,9 @@ export default function AssignedDocsPanel({
               {label}
               <input
                 value={activeProfile[key]}
-                disabled={!editCover}
+                disabled={!canEditCoverPage}
                 onChange={(e) =>
-                  setProfile({ ...activeProfile, [key]: e.target.value })
+                  editCover({ ...activeProfile, [key]: e.target.value })
                 }
               />
             </label>
@@ -224,9 +283,9 @@ export default function AssignedDocsPanel({
               {label}
               <input
                 value={activeProfile[key] ?? ""}
-                disabled={!editCover}
+                disabled={!canEditCoverPage}
                 onChange={(e) =>
-                  setProfile({ ...activeProfile, [key]: e.target.value })
+                  editCover({ ...activeProfile, [key]: e.target.value })
                 }
               />
             </label>
@@ -244,27 +303,41 @@ export default function AssignedDocsPanel({
                 rows={2}
                 maxLength={ADMISSION_LONG_MAX}
                 value={activeProfile[key] ?? ""}
-                disabled={!editCover}
+                disabled={!canEditCoverPage}
                 onChange={(e) =>
-                  setProfile({ ...activeProfile, [key]: e.target.value })
+                  editCover({ ...activeProfile, [key]: e.target.value })
                 }
               />
             </label>
           ))}
         </div>
-        {editCover && (
-          <button
-            className="button"
-            onClick={() =>
-              run(async () => {
-                await api.updateIndividualProfile(individualId, activeProfile);
-                // Re-read what is stored (not the local draft) after a save.
-                setProfile(null);
-              })
-            }
-          >
-            Save cover page
-          </button>
+        {canEditCoverPage && (
+          <div className="cover-save">
+            <button
+              type="button"
+              className="button"
+              disabled={coverSaving}
+              aria-busy={coverSaving || undefined}
+              onClick={() => void saveCover()}
+            >
+              {coverSaving ? "Saving…" : "Save cover page"}
+            </button>
+            {coverStatus?.tone === "ok" && (
+              <p className="signed-flag cover-save-note" role="status">
+                <Check size={16} aria-hidden="true" /> {coverStatus.text}
+              </p>
+            )}
+            {coverStatus?.tone === "error" && (
+              <p className="form-error cover-save-note" role="alert">
+                {coverStatus.text}
+              </p>
+            )}
+            {coverStatus?.stale && (
+              <button type="button" className="button ghost small" onClick={showLatestCover}>
+                Show the latest
+              </button>
+            )}
+          </div>
         )}
       </section>
 

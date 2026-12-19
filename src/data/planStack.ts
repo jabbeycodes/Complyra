@@ -383,6 +383,119 @@ export function coverProfileForSave(
   return merged;
 }
 
+/** Plain-language names for the cover-page fields, for save messages. */
+export const COVER_FIELD_LABELS: Partial<Record<keyof IndividualProfile, string>> = {
+  legalName: "Legal name",
+  goesBy: "Goes by",
+  dmhId: "DMH ID",
+  diagnosis: "Primary diagnosis",
+  waiver: "Waiver",
+  address: "Address",
+  phone: "Phone",
+  language: "Language",
+  implementationStart: "Implementation start",
+  implementationEnd: "Implementation end",
+  serviceCoordinator: "Service coordinator",
+  sex: "Sex",
+  medicaidStatus: "DMH / Medicaid / waiver",
+  specializedDiet: "Physician-ordered / specialized diet",
+  specializedMedical: "Specialized medical needs",
+  behaviorSupports: "Restrictions / BSP",
+  dailyActivities: "Scheduled daily activities",
+  visitHours: "Hours available for visits",
+  fundingSource: "Funding source",
+  medicaidNumber: "Medicaid number",
+  mobility: "Mobility",
+  communication: "Communication",
+  risks: "Known risks",
+  guardians: "Guardians and contacts",
+  providerContacts: "Provider contacts",
+  allergies: "Allergies",
+  enrolledOn: "Enrolled on",
+};
+
+function sameValue(a: unknown, b: unknown) {
+  return JSON.stringify(a ?? "") === JSON.stringify(b ?? "");
+}
+
+/**
+ * T524: the fields this cover-page save actually changes — the edited form
+ * compared with the copy it was opened from. Only these are written, so a
+ * field someone else saved meanwhile is never put back to the old value
+ * just because this screen still showed it. N/A records are never part of
+ * a cover save (setReadinessExclusion owns them).
+ */
+export function coverPatch(
+  edited: IndividualProfile,
+  baseline: IndividualProfile,
+): Partial<IndividualProfile> {
+  const patch: Record<string, unknown> = {};
+  const keys = new Set([...Object.keys(edited), ...Object.keys(baseline)]);
+  for (const key of keys) {
+    if (key === "readinessExclusions") continue;
+    const next = (edited as unknown as Record<string, unknown>)[key];
+    const before = (baseline as unknown as Record<string, unknown>)[key];
+    if (!sameValue(next, before)) patch[key] = next;
+  }
+  return patch as Partial<IndividualProfile>;
+}
+
+/**
+ * T524: fields this save changes that someone else also changed (to a
+ * different value) since the editor was opened. Saving over them would
+ * silently undo the other person's work, so the save is refused instead.
+ */
+export function coverConflicts(
+  stored: IndividualProfile,
+  baseline: IndividualProfile,
+  patch: Partial<IndividualProfile>,
+): (keyof IndividualProfile)[] {
+  return (Object.keys(patch) as (keyof IndividualProfile)[]).filter(
+    (key) => !sameValue(stored[key], baseline[key]) && !sameValue(stored[key], patch[key]),
+  );
+}
+
+/** T524: patch keys whose stored value does not match what was saved (read-back check). */
+export function coverMismatches(
+  readBack: IndividualProfile,
+  intended: IndividualProfile,
+  patch: Partial<IndividualProfile>,
+): (keyof IndividualProfile)[] {
+  return (Object.keys(patch) as (keyof IndividualProfile)[]).filter(
+    (key) => !sameValue(readBack[key], intended[key]),
+  );
+}
+
+export function coverFieldList(keys: (keyof IndividualProfile)[]) {
+  return keys.map((key) => COVER_FIELD_LABELS[key] ?? String(key)).join(", ");
+}
+
+/**
+ * T524: someone else saved the same cover-page field after this screen was
+ * opened. Nothing was written; the message names the fields.
+ */
+export class CoverSaveConflictError extends Error {
+  readonly fields: (keyof IndividualProfile)[];
+  constructor(fields: (keyof IndividualProfile)[]) {
+    super(
+      `Not saved: someone else changed ${coverFieldList(fields)} after you opened this cover page. ` +
+        "Their change is kept. Show the latest, then make your change again.",
+    );
+    this.name = "CoverSaveConflictError";
+    this.fields = fields;
+  }
+}
+
+/** Options for a cover-page save (T524). */
+export interface CoverSaveOptions {
+  /**
+   * The profile the editor was opened from. When given, only the fields
+   * that differ from it are written, and the save is refused if someone
+   * else changed one of those fields in the meantime.
+   */
+  baseline?: IndividualProfile;
+}
+
 export function normalizeAllergies(value: unknown): Allergy[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {

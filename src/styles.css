@@ -5929,6 +5929,19 @@ th {
   gap: 8px;
   align-items: center;
 }
+/* T524: the cover-page save button with its saved / not-saved line. */
+.cover-save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.cover-save-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
 .signed-flag,
 .shift-periods {
   color: var(--color-h-2f4630);
