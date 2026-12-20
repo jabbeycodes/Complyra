@@ -71,7 +71,7 @@ import {
   canSeeAppointments,
 } from "../data/appointments";
 import { openPrintable } from "../data/openFile";
-import { imageDataUrlForPdf } from "../pdf/imageForPdf";
+import { imageDataUrlForPdf } from "../data/pdfImage";
 import {
   canEditCover,
   canSeeRenewals,

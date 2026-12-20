@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { imageDataUrlForPdf } from "./imageForPdf";
+import { imageDataUrlForPdf } from "./pdfImage";
 
 /** T546: images for printed PDFs — embeddable formats pass, the rest is redrawn, failures never block. */
 

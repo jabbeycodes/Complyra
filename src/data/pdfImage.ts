@@ -6,7 +6,7 @@
  * is a nicety on a printout: any failure returns null and the document
  * prints without it, never blocks.
  */
-import { blobToDataUrl } from "../data/branding";
+import { blobToDataUrl } from "./branding";
 
 const EMBEDDABLE = /^data:image\/(png|jpe?g);base64,/i;
 
