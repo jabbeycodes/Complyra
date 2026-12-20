@@ -1411,6 +1411,19 @@ button.msh-site-chip:active,
   margin: 0 0 12px;
 }
 
+/* T545: the quiet confirmation after a dose save, same shape as the
+ * alert in the house sage family, so a saved record never goes silent. */
+.msh-notice {
+  background: #e6ead9;
+  border: 1px solid var(--sage);
+  color: var(--text);
+  border-radius: 14px;
+  padding: 12px 14px;
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0 0 12px;
+}
+
 .msh-form-actions {
   display: flex;
   gap: 10px;

@@ -125,6 +125,8 @@ export const DOSE_MARK_LABELS: Record<MedDoseMarkStatus, string> = {
   missed: "Missed",
   loa: "LOA",
   on_hold: "On hold",
+  refused: "Refused",
+  held: "Held",
 };
 
 /** Status line for one dose: text always, never color alone. */

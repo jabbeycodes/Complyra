@@ -879,6 +879,8 @@ const ALREADY_MARKED_PHRASE: Record<MedDoseMarkStatus, string> = {
   missed: "Already marked missed",
   loa: "Already marked LOA",
   on_hold: "Already on hold",
+  refused: "Already marked refused",
+  held: "Already marked held",
 };
 
 /**

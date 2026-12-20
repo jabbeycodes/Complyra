@@ -2,8 +2,13 @@
  * The MAR monthly grid — a pure projection of the records the daily MAR
  * already writes. No new storage: every cell is read from
  *
- *  - dose marks (Given / Missed / LOA / On hold), one per med × day × time,
- *  - dose exceptions (Refused / Held) recorded against a med on a day,
+ *  - dose marks (Given / Missed / LOA / On hold / Refused / Held), one per
+ *    med × day × time,
+ *  - dose exceptions (Refused / Held) recorded against a med on a day. Since
+ *    T545 a Refused/Held save writes a mark for the slot AND an exception
+ *    (reason, pills); the pair is one event (pairMarksWithExceptions). An
+ *    exception with no mark (older records, the chart's inventory card)
+ *    still fills the earliest unmarked dose that day,
  *  - PRN dose logs (one per PRN administration),
  *  - prescriber orders, for the days a med was on order.
  *
@@ -20,6 +25,39 @@ import type {
   MedicationOrder,
   PrnDoseLog,
 } from "./types";
+
+/**
+ * T545: pair each Refused/Held dose mark with the exception row saved with
+ * it (same medication, day and kind; in order — earliest dose time with
+ * the earliest exception), so one refusal reads once with its reason and
+ * is never counted twice. Exceptions left over had no mark: they are the
+ * older day-level records, shown and filled as before.
+ */
+export function pairMarksWithExceptions(
+  marks: MedDoseMark[],
+  exceptions: MedDoseException[],
+): { byMarkId: Map<string, MedDoseException>; unpaired: MedDoseException[] } {
+  const byMarkId = new Map<string, MedDoseException>();
+  const pool = new Map<string, MedDoseException[]>();
+  for (const exception of [...exceptions].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+    const key = `${exception.medicationId}|${exception.occurredOn}|${exception.kind}`;
+    const list = pool.get(key) ?? [];
+    list.push(exception);
+    pool.set(key, list);
+  }
+  const paired = new Set<string>();
+  const exceptionMarks = marks
+    .filter((mark) => mark.status === "refused" || mark.status === "held")
+    .sort((a, b) => a.doseTime.localeCompare(b.doseTime));
+  for (const mark of exceptionMarks) {
+    const list = pool.get(`${mark.medicationId}|${mark.doseDate.slice(0, 10)}|${mark.status}`);
+    const match = list?.shift();
+    if (!match) continue;
+    byMarkId.set(mark.id, match);
+    paired.add(match.id);
+  }
+  return { byMarkId, unpaired: exceptions.filter((exception) => !paired.has(exception.id)) };
+}
 
 export type MarCellStatus =
   | "given"
@@ -333,16 +371,19 @@ export function buildMarMonth(input: BuildMarMonthInput): MarMonth {
   for (const mark of marks) {
     markByKey.set(`${mark.medicationId}|${mark.doseDate}|${mark.doseTime}`, mark);
   }
+  const monthExceptions = input.inventory.flatMap((view) =>
+    (view.doseExceptions ?? []).filter(
+      (exception) =>
+        inMonth(exception.occurredOn) && (exception.kind === "refused" || exception.kind === "held"),
+    ),
+  );
+  const { byMarkId: markException, unpaired } = pairMarksWithExceptions(marks, monthExceptions);
   const exceptionsByMedDay = new Map<string, MedDoseException[]>();
-  for (const view of input.inventory) {
-    for (const exception of view.doseExceptions ?? []) {
-      if (!inMonth(exception.occurredOn)) continue;
-      if (exception.kind !== "refused" && exception.kind !== "held") continue;
-      const key = `${exception.medicationId}|${exception.occurredOn}`;
-      const list = exceptionsByMedDay.get(key) ?? [];
-      list.push(exception);
-      exceptionsByMedDay.set(key, list);
-    }
+  for (const exception of unpaired) {
+    const key = `${exception.medicationId}|${exception.occurredOn}`;
+    const list = exceptionsByMedDay.get(key) ?? [];
+    list.push(exception);
+    exceptionsByMedDay.set(key, list);
   }
 
   const staff = new Map<string, string>();
@@ -426,13 +467,16 @@ export function buildMarMonth(input: BuildMarMonthInput): MarMonth {
           if (mark.status === "given") given += 1;
           const initials = noteStaff(mark.markedByName);
           const late = Boolean(mark.late);
+          const paired = markException.get(mark.id);
           return {
             date,
             status: mark.status,
             code: MAR_CELL_CODE[mark.status],
             detail: `${MAR_CELL_LABEL[mark.status]} at ${timeText} by ${
               mark.markedByName || "staff"
-            }${late ? ` · Late${mark.lateReason ? `: ${mark.lateReason}` : ""}` : ""}`,
+            }${paired ? ` · ${paired.reason}` : ""}${
+              late ? ` · Late${mark.lateReason ? `: ${mark.lateReason}` : ""}` : ""
+            }`,
             initials,
             late,
             prnCount: 0,
