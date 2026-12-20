@@ -335,3 +335,83 @@
   font-weight: 500;
   line-height: 1.4;
 }
+
+/* T551/T553 — answered/total and the in-app answers viewer. Large type,
+   plain words, answer text never colour alone. */
+.checklist-answered-count {
+  font-weight: 700;
+}
+
+.checklist-row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.checklist-answers .panel-heading {
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.checklist-answers h2:focus {
+  outline: 2px solid var(--color-h-1a7f37);
+  outline-offset: 4px;
+}
+
+.checklist-answers-summary {
+  font-size: 1.05rem;
+  line-height: 1.5;
+}
+
+.checklist-answers-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.checklist-answers-list {
+  margin: 0 0 20px;
+  padding-left: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.checklist-answers-list li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-h-e4ddd2);
+  border-radius: 10px;
+  background: var(--color-h-fffdf9);
+  line-height: 1.45;
+}
+
+.checklist-answers-answer {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.checklist-answers-list li.is-blank .checklist-answers-answer {
+  font-style: italic;
+  color: var(--color-h-5f5145);
+}
+
+.checklist-answers-note {
+  grid-column: 1 / -1;
+  color: var(--color-h-5f5145);
+}
+
+@media (max-width: 640px) {
+  .checklist-answers-list {
+    padding-left: 20px;
+  }
+  .checklist-answers-list li {
+    grid-template-columns: 1fr;
+  }
+  .checklist-answers-answer {
+    white-space: normal;
+  }
+}

@@ -364,6 +364,50 @@ export function validateHealthVoidReason(reason: string): string[] {
 }
 
 /** Read access rides the chart gates; auditors see everything, read-only. */
+/**
+ * T555: the Activity log sentence for a health-log change — create, edit
+ * and void all land in Activity with who, what and (for edits and voids)
+ * why; the entry's time is the audit row's own timestamp. Before this
+ * only the void was written, so Activity showed a removal with no record
+ * of the entry ever being made or changed. The Individual is not named in
+ * the sentence (Activity details are read agency-wide; the chart History
+ * carries the person). Clinical values stay on the chart, not in Activity.
+ */
+export const HEALTH_TRACK_ACTIVITY_ACTIONS = {
+  recorded: "health_track_entry.recorded",
+  edited: "health_track_entry.edited",
+  voided: "health_track_entry.voided",
+} as const;
+
+export function healthTrackActivityDetail(input: {
+  actorName: string;
+  change: keyof typeof HEALTH_TRACK_ACTIVITY_ACTIONS;
+  kind: HealthTrackKind;
+  occurredOn: string;
+  reason?: string | null;
+}): string {
+  const label = HEALTH_TRACK_KIND_LABELS[input.kind] ?? "Health";
+  const day = activityDay(input.occurredOn);
+  const who = input.actorName.trim() || "Staff member";
+  const what = `a ${label} health record${day ? ` dated ${day}` : ""}`;
+  const reason = (input.reason ?? "").trim();
+  if (input.change === "recorded") return `${who} recorded ${what}`;
+  const verb = input.change === "edited" ? "edited" : "voided";
+  return `${who} ${verb} ${what}${reason ? ` — reason: ${reason}` : ""}`;
+}
+
+const ACTIVITY_MONTHS = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+function activityDay(iso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? "");
+  if (!match) return "";
+  const month = ACTIVITY_MONTHS[Number(match[2]) - 1];
+  return month ? `${month} ${Number(match[3])}, ${match[1]}` : "";
+}
+
 export function canViewHealthTrack(session: SessionUser | null): boolean {
   if (!session) return false;
   if (session.permissions["individuals.view"] !== true) return false;

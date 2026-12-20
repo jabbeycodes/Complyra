@@ -621,6 +621,8 @@ import {
   canViewHealthTrack,
   healthAlertTargets,
   healthEntryNeedsAlert,
+  HEALTH_TRACK_ACTIVITY_ACTIONS,
+  healthTrackActivityDetail,
   healthTrackEntryFromRow,
   healthTrackHistoryFromRow,
   healthTrackTitle,
@@ -9661,6 +9663,26 @@ export class HostedApi implements ComplyraApi {
     throwIf(error, "Could not write the audit event.");
   }
 
+  /**
+   * An audit write that follows a record that is ALREADY saved. If it
+   * fails, the save must not be reported as failed (the person would
+   * re-enter it and create a duplicate); the failure is logged instead.
+   * Used for the T555 health-log create/edit Activity rows.
+   */
+  private async auditAfterSave(
+    session: SessionUser,
+    action: string,
+    detail: string,
+    targetType: string,
+    targetId?: string,
+  ) {
+    try {
+      await this.audit(session, action, detail, targetType, targetId);
+    } catch (err) {
+      console.error("[audit] could not write", action, err);
+    }
+  }
+
   private async profileName(userId: string | null) {
     if (!userId) return "Unassigned";
     const { data } = await this.client
@@ -13890,6 +13912,19 @@ export class HostedApi implements ComplyraApi {
       ...healthTrackEntryFromRow(data as Record<string, unknown>),
       recordedByName: session.fullName,
     };
+    // T555: the create lands in Activity (who, what; the row's time).
+    await this.auditAfterSave(
+      session,
+      HEALTH_TRACK_ACTIVITY_ACTIONS.recorded,
+      healthTrackActivityDetail({
+        actorName: session.fullName,
+        change: "recorded",
+        kind: entry.kind,
+        occurredOn: entry.occurredOn,
+      }),
+      "health_track_entry",
+      entry.id,
+    );
     if (healthEntryNeedsAlert(entry)) await this.emitHealthAlert(session, entry);
     // A backdated intake entry can complete a low-fluid day.
     if (entry.kind === "intake") {
@@ -13908,15 +13943,31 @@ export class HostedApi implements ComplyraApi {
     this.requirePermission(session, "health.record");
     const errors = validateHealthVoidReason(reason);
     if (errors.length > 0) throw new Error(errors[0]);
+    // What is being voided, for the Activity sentence (T555). A failed
+    // read only means a less specific sentence; the RPC still decides.
+    const { data: before } = await this.client
+      .from("health_track_entries")
+      .select("kind, occurred_on")
+      .eq("id", id)
+      .maybeSingle();
     const { error } = await this.client.rpc("void_health_track_entry", {
       p_entry_id: id,
       p_reason: reason.trim(),
     });
     throwIf(error, "Could not void the health record.");
+    const beforeRow = (before ?? null) as { kind?: string; occurred_on?: string } | null;
     await this.audit(
       session,
-      "health_track_entry.voided",
-      `${session.fullName} voided a health record`,
+      HEALTH_TRACK_ACTIVITY_ACTIONS.voided,
+      beforeRow?.kind
+        ? healthTrackActivityDetail({
+            actorName: session.fullName,
+            change: "voided",
+            kind: beforeRow.kind as HealthTrackKind,
+            occurredOn: String(beforeRow.occurred_on ?? ""),
+            reason,
+          })
+        : `${session.fullName} voided a health record — reason: ${reason.trim()}`,
       "health_track_entry",
       id,
     );
@@ -14021,6 +14072,20 @@ export class HostedApi implements ComplyraApi {
       },
     );
     throwIf(rpcError, "Could not save the correction.");
+    // T555: the edit lands in Activity with who and why.
+    await this.auditAfterSave(
+      session,
+      HEALTH_TRACK_ACTIVITY_ACTIONS.edited,
+      healthTrackActivityDetail({
+        actorName: session.fullName,
+        change: "edited",
+        kind: draft.kind,
+        occurredOn: draft.occurredOn,
+        reason: rationale,
+      }),
+      "health_track_entry",
+      id,
+    );
     const { data: updated, error: reloadError } = await this.client
       .from("health_track_entries")
       .select("*")

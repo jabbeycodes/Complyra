@@ -162,10 +162,14 @@ const TILE_DEFS: {
     visible: (ctx) => ctx.canPage("Appointments"),
   },
   {
+    // T551: a PM (who oversees checklists rather than filling one in)
+    // gets the same door — it opens Checklist assignments, the status
+    // board with answered/total and the in-app answers viewer.
     id: "checklists",
     label: "Checklists",
     hint: "Weekly house checklist",
-    visible: (ctx) => ctx.canPage("Weekly checklist"),
+    visible: (ctx) =>
+      ctx.canPage("Weekly checklist") || ctx.canPage("Checklist assignments"),
   },
   {
     // HOUSE CARD: daily recording is phone-first, so the home's petty
@@ -207,4 +211,13 @@ export function mobileTiles(ctx: MobileTileContext): MobileTile[] {
   return TILE_DEFS.filter((tile) => tile.visible(ctx)).map(
     ({ id, label, hint }) => ({ id, label, hint }),
   );
+}
+
+/**
+ * The page the Checklists tile opens: the house manager's own Weekly
+ * checklist when the person can fill one in, otherwise the PM's
+ * Checklist assignments board (T551).
+ */
+export function checklistsTilePage(canPage: (page: string) => boolean): string {
+  return canPage("Weekly checklist") ? "Weekly checklist" : "Checklist assignments";
 }

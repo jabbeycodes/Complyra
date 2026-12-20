@@ -734,6 +734,8 @@ import {
   healthAlertTargets,
   healthEntryNeedsAlert,
   healthTrackTitle,
+  HEALTH_TRACK_ACTIVITY_ACTIONS,
+  healthTrackActivityDetail,
   isImmunizationOverdue,
   validateHealthCorrection,
   lowFluidAlertTargets,
@@ -15479,6 +15481,20 @@ export class LocalApi implements ComplyraApi {
       createdAt: new Date().toISOString(),
     };
     this.healthTrackEntriesOf().unshift(entry);
+    // T555: create, edit and void all land in Activity (mirrors hosted).
+    log(
+      this.store,
+      session,
+      HEALTH_TRACK_ACTIVITY_ACTIONS.recorded,
+      healthTrackActivityDetail({
+        actorName: session.fullName,
+        change: "recorded",
+        kind: entry.kind,
+        occurredOn: entry.occurredOn,
+      }),
+      "health_track_entry",
+      entry.id,
+    );
     if (healthEntryNeedsAlert(entry)) this.queueHealthAlert(session, entry);
     // A backdated intake entry can complete a low-fluid day.
     if (entry.kind === "intake") {
@@ -15521,6 +15537,20 @@ export class LocalApi implements ComplyraApi {
     entry.voidedAt = new Date().toISOString();
     entry.voidedByUserId = session.userId;
     entry.voidReason = reason.trim();
+    log(
+      this.store,
+      session,
+      HEALTH_TRACK_ACTIVITY_ACTIONS.voided,
+      healthTrackActivityDetail({
+        actorName: session.fullName,
+        change: "voided",
+        kind: entry.kind,
+        occurredOn: entry.occurredOn,
+        reason,
+      }),
+      "health_track_entry",
+      entry.id,
+    );
     await persistMeta(this.store);
   }
 
@@ -15612,6 +15642,20 @@ export class LocalApi implements ComplyraApi {
     };
     this.healthTrackEntryHistoryOf().unshift(history);
     Object.assign(entry, corrected);
+    log(
+      this.store,
+      session,
+      HEALTH_TRACK_ACTIVITY_ACTIONS.edited,
+      healthTrackActivityDetail({
+        actorName: session.fullName,
+        change: "edited",
+        kind: entry.kind,
+        occurredOn: entry.occurredOn,
+        reason: rationale,
+      }),
+      "health_track_entry",
+      entry.id,
+    );
     if (healthEntryNeedsAlert(entry)) this.queueHealthAlert(session, entry);
     await persistMeta(this.store);
     return { ...entry, recordedByName: this.healthProfileName(entry.recordedByUserId) };

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ClipboardList, Download, RefreshCw } from "lucide-react";
+import { ClipboardList, Download, Eye, RefreshCw } from "lucide-react";
 import { Badge, PageHeading } from "../../components";
 import StatusBadge from "../../components/StatusBadge";
 import { useData } from "../../data/DataProvider";
@@ -10,16 +10,17 @@ import { centralTodayIso } from "../../data/menuRecords";
 import type { HmWeeklyChecklist } from "../../data/types";
 import {
   CHECKLIST_DEADLINE_TEXT,
-  addDaysIso,
-  computeChecklistStatus,
-  deadlineMondayIso,
+  checklistAnsweredLabel,
+  checklistDueLabel,
+  checklistDueState,
   deadlinePassed,
-  formatDueAt,
   formatShortDate,
-  nextMondayIso,
+  homesWithHouseManager,
   weekOfSundayIso,
   weekRangeLabel,
 } from "../../data/hmChecklist";
+import ChecklistAnswersView from "./ChecklistAnswersView";
+import { formatRolloverNotice } from "./rolloverNotice";
 
 function statusBadge(status: HmWeeklyChecklist["status"]) {
   if (status === "open") return "Open";
@@ -49,6 +50,7 @@ export default function ChecklistAssigner() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [viewingId, setViewingId] = useState<string | null>(null);
 
   const hms = useMemo(
     () => workspace?.staff.filter((s) => s.roleKey === "house_manager") ?? [],
@@ -65,12 +67,35 @@ export default function ChecklistAssigner() {
   const hmName = (userId: string) =>
     workspace?.staff.find((s) => s.id === userId)?.name ?? "—";
   const pastDue = deadlinePassed(week);
-  // Next Sunday-scheduler run target (Monday-based week anchor).
-  const nextRunWeekOf = addDaysIso(nextMondayIso(centralTodayIso()), -1);
+  const currentWeek = weekOfSundayIso(centralTodayIso());
+  // T551: homes with an active house manager get this week's checklist
+  // opened automatically; a home without one says so instead of an
+  // unexplained "Not assigned".
+  const hmHomes = useMemo(
+    () => homesWithHouseManager(workspace?.staff ?? [], workspace?.sites ?? [], centralTodayIso()),
+    [workspace],
+  );
+  const viewing = viewingId ? lists.find((c) => c.id === viewingId) ?? null : null;
 
-  async function load(nextWeek = week) {
+  async function load(nextWeek = week, openWeek = false) {
     setError("");
     try {
+      if (openWeek) {
+        // T551: there is no backend cron on hosted — the week opens when
+        // someone opens checklists. The HM page already runs this same
+        // idempotent rollover on load; the PM/admin board now does too, so
+        // on Sunday the current week is assigned for every home with a
+        // house manager instead of reading "Not assigned" until an HM
+        // happens to open their page.
+        try {
+          const rollover = await api.rolloverWeeklyChecklists();
+          const message = formatRolloverNotice(rollover);
+          if (message) setNotice(message);
+        } catch {
+          // A failed rollover must not hide the board; the rows that do
+          // exist still load below, and "Run weekly rollover" remains.
+        }
+      }
       const rows = await api.listWeeklyChecklists({ weekOf: nextWeek });
       setLists(rows);
     } catch (err) {
@@ -81,7 +106,7 @@ export default function ChecklistAssigner() {
   }
 
   useEffect(() => {
-    load();
+    load(week, week === currentWeek);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -107,7 +132,7 @@ export default function ChecklistAssigner() {
     <div aria-labelledby="checklist-assigner-heading">
       <PageHeading
         title="Checklist assignments"
-        description="Auto-renews every Sunday. Prior week locks. Due Monday by 4 p.m."
+        description="Each week's checklist opens on Sunday for every home with a house manager. Last week's locks. Due Monday by 4:00 p.m. Central."
       />
       {error && <p className="form-error">{error}</p>}
 
@@ -147,7 +172,7 @@ export default function ChecklistAssigner() {
           </label>
           <label>
             Week (Sunday)
-            <select value={week} onChange={(e) => { setWeek(e.target.value); setLoading(true); load(e.target.value); }}>
+            <select value={week} onChange={(e) => { setWeek(e.target.value); setViewingId(null); setLoading(true); load(e.target.value); }}>
               {weeks.map((w) => (
                 <option key={w} value={w}>
                   {weekRangeLabel(w)}
@@ -192,8 +217,7 @@ export default function ChecklistAssigner() {
           <div>
             <h2>Status · week of {weekRangeLabel(week)}</h2>
             <p>
-              {CHECKLIST_DEADLINE_TEXT} (
-              {formatShortDate(deadlineMondayIso(week))})
+              {CHECKLIST_DEADLINE_TEXT} ({checklistDueLabel(week)})
               {pastDue ? " — deadline passed" : ""}
             </p>
           </div>
@@ -207,6 +231,7 @@ export default function ChecklistAssigner() {
                   <th>Home</th>
                   <th>Assigned HM</th>
                   <th>Status</th>
+                  <th>Answered</th>
                   <th>Due</th>
                   <th>Submitted</th>
                   <th></th>
@@ -215,20 +240,14 @@ export default function ChecklistAssigner() {
               <tbody>
                 {workspace.sites.map((site) => {
                   const c = bySite.get(site.id);
-                  const computed = c
-                    ? computeChecklistStatus({
-                        submittedAt: c.submittedAt,
-                        dueAt: c.dueAt,
-                        late: c.late,
-                      })
-                    : null;
+                  const due = c ? checklistDueState(c) : null;
                   return (
                     <tr key={site.id}>
                       <td>{site.name}</td>
                       <td>{c ? hmName(c.assignedToUserId) : "—"}</td>
                       <td>
                         {c ? (
-                          computed === "late" ? (
+                          due?.kind === "submitted_late" ? (
                             <StatusBadge status="late" />
                           ) : (
                             <Badge
@@ -239,11 +258,27 @@ export default function ChecklistAssigner() {
                               }
                             />
                           )
+                        ) : hmHomes.has(site.id) ? (
+                          <span className="hm-muted">
+                            {week > currentWeek
+                              ? "Opens on Sunday"
+                              : "Not opened yet — use Run weekly rollover"}
+                          </span>
                         ) : (
-                          <span className="hm-muted">Not assigned</span>
+                          <span className="hm-muted">No house manager at this home — assign one above</span>
                         )}
                       </td>
-                      <td>{c ? formatDueAt(c.dueAt) : "—"}</td>
+                      <td>{c ? checklistAnsweredLabel(c.items) : "—"}</td>
+                      <td>
+                        {due ? (
+                          <>
+                            {due.dueLabel}
+                            <span className="cell-sub">{due.stateText}</span>
+                          </>
+                        ) : (
+                          <span className="hm-muted">{checklistDueLabel(week)}</span>
+                        )}
+                      </td>
                       <td>
                         {c?.submittedAt
                           ? formatShortDate(c.submittedAt.slice(0, 10))
@@ -251,12 +286,21 @@ export default function ChecklistAssigner() {
                       </td>
                       <td>
                         {c && (
-                          <button
-                            className="button secondary small"
-                            onClick={() => run(() => download(c.id))}
-                          >
-                            <Download size={14} /> PDF
-                          </button>
+                          <span className="checklist-row-actions">
+                            <button
+                              className="button secondary small"
+                              aria-expanded={viewingId === c.id}
+                              onClick={() => setViewingId(viewingId === c.id ? null : c.id)}
+                            >
+                              <Eye size={14} /> View answers
+                            </button>
+                            <button
+                              className="button secondary small"
+                              onClick={() => run(() => download(c.id))}
+                            >
+                              <Download size={14} /> PDF
+                            </button>
+                          </span>
                         )}
                       </td>
                     </tr>
@@ -267,10 +311,22 @@ export default function ChecklistAssigner() {
           </div>
         )}
         <p className="scheduler-next-run">
-          Auto-scheduler runs Sundays at 6:00 AM — next run creates the week
-          of {weekRangeLabel(nextRunWeekOf)}.
+          {week === currentWeek
+            ? "This week's checklists open automatically for every home with a house manager when this page or the Weekly checklist opens."
+            : week > currentWeek
+              ? `The week of ${weekRangeLabel(week)} opens automatically on its Sunday.`
+              : `Past week — checklists that were not submitted are locked as overdue.`}
         </p>
       </section>
+      {viewing && (
+        <ChecklistAnswersView
+          checklist={viewing}
+          siteName={workspace.sites.find((s) => s.id === viewing.siteId)?.name ?? "Home"}
+          hmName={hmName(viewing.assignedToUserId)}
+          onClose={() => setViewingId(null)}
+          onDownloadPdf={() => run(() => download(viewing.id))}
+        />
+      )}
     </div>
   );
 }
