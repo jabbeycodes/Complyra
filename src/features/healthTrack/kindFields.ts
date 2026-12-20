@@ -6,6 +6,7 @@ import {
   MEAL_PORTIONS,
   MEAL_TYPES,
   MENSES_FLOWS,
+  SEIZURE_ENTRY_TYPES,
   SKIN_BODY_LOCATIONS,
   SKIN_CHANGES,
   SKIN_OBSERVATIONS,
@@ -155,12 +156,39 @@ export const HEALTH_KIND_FIELDS: Record<HealthTrackKind, KindField[]> = {
     { key: "weightLb", label: "Weight (lb)" },
     { key: "heightIn", label: "Height (in)" },
   ],
-  seizure: [
+  weight: [
     { key: "timeOfDay", label: "Time", type: "time" },
-    { key: "seizureType", label: "Type / description" },
-    { key: "durationMinutes", label: "Duration (minutes)" },
-    { key: "triggers", label: "Possible triggers" },
-    { key: "postEventState", label: "After the event" },
+    { key: "weightLb", label: "Weight (lb)" },
+    { key: "method", label: "How weighed (e.g. standing scale)" },
+  ],
+  seizure: [
+    {
+      key: "entryType",
+      label: "Seizure or no activity",
+      type: "select",
+      options: SEIZURE_ENTRY_TYPES,
+    },
+    { key: "timeOfDay", label: "Time", type: "time" },
+    {
+      key: "seizureType",
+      label: "Type / description",
+      when: (d) => d.entryType !== "no activity",
+    },
+    {
+      key: "durationMinutes",
+      label: "Duration (minutes)",
+      when: (d) => d.entryType !== "no activity",
+    },
+    {
+      key: "triggers",
+      label: "Possible triggers",
+      when: (d) => d.entryType !== "no activity",
+    },
+    {
+      key: "postEventState",
+      label: "After the event",
+      when: (d) => d.entryType !== "no activity",
+    },
   ],
   menses: [
     { key: "endOn", label: "Ended on", type: "date" },
@@ -217,9 +245,80 @@ export const HEALTH_DATE_LABELS: Record<HealthTrackKind, string> = {
   intake: "Date",
   elimination: "Date",
   vitals: "Date taken",
+  weight: "Date weighed",
   seizure: "Date",
   menses: "Started on",
   skin: "Date checked",
   glucose: "Date",
   respiratory: "Date",
 };
+
+/**
+ * The details a form actually shows: values typed into a field that a
+ * later choice hid (a seizure description left behind after switching to
+ * "no activity", meal fields on a fluid entry) are not saved, so history
+ * never shows a value the form was no longer asking for.
+ */
+export function shownHealthDetails(
+  kind: HealthTrackKind,
+  details: Record<string, string>,
+): Record<string, string> {
+  const hidden = new Set(
+    (HEALTH_KIND_FIELDS[kind] ?? [])
+      .filter((field) => field.when && !field.when(details))
+      .map((field) => field.key),
+  );
+  return Object.fromEntries(
+    Object.entries(details).filter(([key]) => !hidden.has(key)),
+  );
+}
+
+export interface HealthDetailLine {
+  key: string;
+  label: string;
+  /** The value as displayed (dates formatted for reading). */
+  value: string;
+  /** The value exactly as stored. */
+  rawValue: string;
+}
+
+/**
+ * Every entered detail value of an entry, labeled, in the kind's field
+ * order — what the chart's history list and print show under the title.
+ * The title is a one-line summary that leaves fields out (a vitals title
+ * has no respirations, weight, or height), so history must never rely on
+ * it alone. Blank values are skipped; a stored key with no field
+ * definition (an older or newer shape) is still shown, never dropped.
+ */
+/** jsonb may hand back a number or boolean; show it rather than drop it. */
+function asText(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  return typeof value === "string" ? value : String(value);
+}
+
+export function healthTrackDetailLines(
+  kind: HealthTrackKind,
+  details: Record<string, string>,
+  formatDate: (iso: string) => string = (iso) => iso,
+): HealthDetailLine[] {
+  const lines: HealthDetailLine[] = [];
+  const fields = HEALTH_KIND_FIELDS[kind] ?? [];
+  const known = new Set(fields.map((field) => field.key));
+  for (const field of fields) {
+    const raw = asText(details[field.key]);
+    if (!raw.trim()) continue;
+    lines.push({
+      key: field.key,
+      label: field.label,
+      value: field.type === "date" ? formatDate(raw.trim()) : raw.trim(),
+      rawValue: raw,
+    });
+  }
+  for (const [key, stored] of Object.entries(details)) {
+    if (known.has(key)) continue;
+    const raw = asText(stored);
+    if (!raw.trim()) continue;
+    lines.push({ key, label: key, value: raw.trim(), rawValue: raw });
+  }
+  return lines;
+}

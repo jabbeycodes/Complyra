@@ -24,7 +24,7 @@ import type { SessionUser } from "../data/types";
  * draft rows live inside the panel (reset on return), identical to the
  * pre-migration behavior.
  *
- * Part C renders the real HealthTrackSection: 12 tracker tabs sharing
+ * Part C renders the real HealthTrackSection: 13 tracker tabs sharing
  * ONE panel id (`health-track-panel`, asserted by
  * tests/chart-tabs.spec.ts), the panel's aria-labelledby tracking the
  * active tab, and the form-reset contract — switching trackers clears
@@ -540,10 +540,10 @@ describe("Tabs migration (slice 7)", () => {
     return mount(element);
   }
 
-  it("HealthTrack: 12 tabs share one panel id; labelledby tracks the active tab", async () => {
+  it("HealthTrack: 13 tabs share one panel id; labelledby tracks the active tab", async () => {
     const { container, root } = await mountHealthTrack();
     const tabs = Array.from(container.querySelectorAll('[role="tab"]'));
-    assert.equal(tabs.length, 12);
+    assert.equal(tabs.length, 13);
     // Every tab's panel uses the one shared id; the SDK puts
     // aria-controls on the tab whose panel is mounted (the selected
     // one) — the panel itself always carries the shared id, which is
