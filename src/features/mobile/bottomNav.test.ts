@@ -108,9 +108,10 @@ const SEEDED_MATRIX: {
   {
     username: "melissa.grant",
     roleKey: "program_manager",
-    tiles: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "myTasks", "individuals", "appointments", "houseCard", "reports", "qaReview"],
+    // T551: the PM's Checklists door opens Checklist assignments.
+    tiles: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "myTasks", "individuals", "appointments", "checklists", "houseCard", "reports", "qaReview"],
     pill: ["home", "dashboard", "tasks", "people", "more"],
-    more: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "appointments", "houseCard", "reports", "qaReview"],
+    more: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "appointments", "checklists", "houseCard", "reports", "qaReview"],
   },
   {
     username: "james.wilson",
