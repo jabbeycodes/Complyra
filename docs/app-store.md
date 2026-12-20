@@ -145,12 +145,14 @@ Spelling: the README and films use **Complyrer**; the homepage title uses **Comp
   > Complyrer requires an account created by your agency. Audit scores describe the records in your workspace; they do not certify regulatory compliance.
 - **Support URL**: https://complyrer.com (needs a visible contact route)
 - **Privacy policy URL**: https://complyrer.com/privacy
-- **App Privacy ("nutrition label")**, data linked to the user, none used for tracking:
+- **App Privacy ("nutrition label")**, data linked to the user, none used for tracking. These eight types match `ios/App/App/PrivacyInfo.xcprivacy` one to one; change both together:
   - Contact info: name, email address, phone number
-  - Health and fitness: health records about the people the agency serves (MAR, health tracking)
-  - User content: photos, documents, signatures
-  - Identifiers: user ID
+  - Health and fitness: health (records about the people the agency serves: MAR, health tracking)
+  - User content: photos or videos (PhotoEditor captures, uploads); other user content (documents, shift notes, signatures)
+  - Identifiers: user ID (the account id and the agency username used to sign in)
+  - Identifiers: device ID (a per-install id the app generates and sends with logins, logouts and signatures for the 13 CSR 65-3.050 audit trail; not the advertising identifier)
   - Purpose for all: App Functionality
+  - Not collected: location, contacts, browsing or search history, purchases, usage data, diagnostics (no analytics or crash SDKs). The server keeps the IP address on the audit trail but does not derive location from it.
 
 ### Other App Store Connect fields
 

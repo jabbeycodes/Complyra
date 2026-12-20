@@ -98,7 +98,7 @@ export default function LoginScreen({
                 autoComplete="organization"
                 value={agencyCode}
                 onChange={(e) => setAgencyCode(normalizeAgencyCode(e.target.value))}
-                placeholder="EVERGREEN-MO"
+                placeholder="AGENCY-ST"
                 required
               />
             </label>
