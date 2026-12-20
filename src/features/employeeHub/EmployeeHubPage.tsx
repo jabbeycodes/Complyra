@@ -1854,9 +1854,9 @@ export function TimeClockTab({
     setError("");
     // T544: real Central-day instants plus the kiosk lookback, so an
     // evening (or last night's) open clock-in is found and can be closed.
-    const window = punchStateWindow();
+    const range = punchStateWindow();
     store
-      .listPunches(session.userId, window.from, window.to)
+      .listPunches(session.userId, range.from, range.to)
       .then((p) => {
         setPunches(p);
         setLoading(false);
