@@ -115,6 +115,27 @@ set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d4930000-0000-0000-0000-000000000004"}',true);
 do $$ begin perform public.void_health_track_entry('f4930000-0000-0000-0000-000000000003','Logged twice.'); end $$;
 reset role;
+-- Fixture cleanup only: joining the agency auto-enrolled this test account
+-- in site-group message threads etc., and those rows hold plain (no-action)
+-- FKs to profiles that would block removing the account. Clear any such
+-- referencing rows (never health_track_entries, whose voided_by FK is the
+-- path under test) so the delete exercises the on-delete-set-null path.
+do $$
+declare r record;
+begin
+  for r in
+    select c.conrelid::regclass as tbl, a.attname as col
+    from pg_constraint c
+    join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+    where c.contype = 'f'
+      and c.confrelid = 'public.profiles'::regclass
+      and c.confdeltype in ('a', 'r')
+      and array_length(c.conkey, 1) = 1
+      and c.conrelid <> 'public.health_track_entries'::regclass
+  loop
+    execute format('delete from %s where %I = %L', r.tbl, r.col, 'd4930000-0000-0000-0000-000000000004');
+  end loop;
+end $$;
 select lives_ok($$delete from auth.users where id='d4930000-0000-0000-0000-000000000004'$$,
   'Removing the voider''s account still works (voided_by goes null through its FK)');
 select is((select count(*)::int from health_track_entries where id='f4930000-0000-0000-0000-000000000003'
