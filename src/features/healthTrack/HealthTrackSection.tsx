@@ -191,16 +191,25 @@ export default function HealthTrackSection({
   const load = useCallback(async () => {
     if (!visible) return;
     try {
-      const [rows, trail] = await Promise.all([
-        api.listHealthTrackEntries({ individualId, kind }),
-        api.getHealthTrackAudit({ individualId, kind }),
-      ]);
-      setEntries(rows);
-      setAudit(trail);
+      setEntries(await api.listHealthTrackEntries({ individualId, kind }));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load health records.");
     } finally {
       setLoaded(true);
+    }
+    // The audit trail (History + Voided) is read separately: if it cannot
+    // load, the entries still show and the failure is said in words.
+    try {
+      const trail = await api.getHealthTrackAudit({ individualId, kind });
+      setAudit({
+        versions: Array.isArray(trail?.versions) ? trail.versions : [],
+        voided: Array.isArray(trail?.voided) ? trail.voided : [],
+      });
+    } catch (err) {
+      setAudit({ versions: [], voided: [] });
+      setError(
+        `History could not load. ${err instanceof Error ? err.message : ""}`.trim(),
+      );
     }
   }, [api, individualId, kind, visible]);
 
