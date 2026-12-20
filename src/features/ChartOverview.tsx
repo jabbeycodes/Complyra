@@ -310,6 +310,8 @@ export default function ChartOverview({
     }
   };
 
+  const [printing, setPrinting] = useState(false);
+
   const saveDiagnosis = async () => {
     let saved = false;
     await run(async () => {
@@ -323,8 +325,23 @@ export default function ChartOverview({
     <section className="chart-widget overview" aria-labelledby="overview-heading">
       <div className="overview-head">
         <h2 id="overview-heading">Overview</h2>
-        <button type="button" className="button" onClick={() => run(() => onPrintProfile())}>
-          <Printer size={16} aria-hidden="true" /> Print profile
+        {/* T546: the tap is acknowledged at once — building the PDF and
+            opening the print dialog can take a moment on a phone. */}
+        <button
+          type="button"
+          className="button"
+          disabled={printing}
+          aria-busy={printing || undefined}
+          onClick={async () => {
+            setPrinting(true);
+            try {
+              await run(() => onPrintProfile());
+            } finally {
+              setPrinting(false);
+            }
+          }}
+        >
+          <Printer size={16} aria-hidden="true" /> {printing ? "Preparing…" : "Print profile"}
         </button>
       </div>
 

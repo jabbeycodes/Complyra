@@ -10,7 +10,8 @@ import type { AgencyIdentity } from "../data/agencyIdentity";
  */
 import { jsPDF } from "jspdf";
 import type { GuardianContact, ProviderContact } from "../data/planStack";
-import { stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { PDF_IMAGE_COMPRESSION, stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { imageFormatFromDataUrl } from "../data/branding";
 
 const NOT_ON_FILE = "Not on file";
 const PAGE_BOTTOM = 740;
@@ -66,6 +67,8 @@ export function buildIndividualProfilePdf(input: {
   generatedByName: string;
   generatedAt: string;
   logoDataUrl?: string | null;
+  /** T546: the Individual's photo (PNG/JPEG data URL), printed in color. */
+  photoDataUrl?: string | null;
   agencyIdentity?: AgencyIdentity;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("Individual profile", {
@@ -74,6 +77,8 @@ export function buildIndividualProfilePdf(input: {
   });
   const contentWidth = 504;
   let y = startY;
+  // Text width for label/value pairs; narrowed beside the photo.
+  let pairWidth = contentWidth;
 
   const ensureSpace = (needed: number) => {
     if (y + needed > PAGE_BOTTOM) {
@@ -101,7 +106,7 @@ export function buildIndividualProfilePdf(input: {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(11);
     doc.setTextColor(36, 30, 24);
-    const lines = doc.splitTextToSize(value, contentWidth);
+    const lines = doc.splitTextToSize(value, pairWidth);
     doc.text(lines, margin, y + 12);
     y += 12 + lines.length * 14 + 6;
   };
@@ -144,17 +149,47 @@ export function buildIndividualProfilePdf(input: {
     y += 8;
   };
 
-  // Identity strip
+  // Identity strip. T546: the photo sits at the right in full color on the
+  // white page (the page itself is never tinted), so staff can check who
+  // the sheet is for; a photo that cannot be read is simply left out.
+  const identityTop = y;
+  let photoBottom = y;
+  if (input.photoDataUrl) {
+    try {
+      const props = doc.getImageProperties(input.photoDataUrl);
+      const box = 96;
+      const scale = Math.min(box / props.width, box / props.height);
+      const width = props.width * scale;
+      const height = props.height * scale;
+      const left = margin + contentWidth - width;
+      doc.addImage(
+        input.photoDataUrl,
+        imageFormatFromDataUrl(input.photoDataUrl),
+        left,
+        identityTop - 12,
+        width,
+        height,
+        undefined,
+        PDF_IMAGE_COMPRESSION,
+      );
+      pairWidth = contentWidth - box - 16;
+      photoBottom = identityTop - 12 + height + 12;
+    } catch {
+      pairWidth = contentWidth;
+    }
+  }
   doc.setFont("helvetica", "bold");
   doc.setFontSize(14);
   doc.setTextColor(36, 30, 24);
-  const nameLines = doc.splitTextToSize(input.legalName, contentWidth);
+  const nameLines = doc.splitTextToSize(input.legalName, pairWidth);
   doc.text(nameLines, margin, y);
   y += nameLines.length * 17 + 6;
   writePair("Goes by", present(input.goesBy));
   if (input.dmhId.trim()) writePair("DMH ID", input.dmhId.trim());
   writePair("Site", present(input.siteName));
   writePair("Date of birth", present(input.dateOfBirth));
+  pairWidth = contentWidth;
+  y = Math.max(y, photoBottom);
 
   // PCSP summary
   sectionTitle("PCSP summary");
