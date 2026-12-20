@@ -74,6 +74,7 @@ import {
   canSeeAppointments,
 } from "../data/appointments";
 import { openPrintable } from "../data/openFile";
+import { imageDataUrlForPdf } from "../data/pdfImage";
 import {
   canEditCover,
   canSeeRenewals,
@@ -437,8 +438,15 @@ export default function IndividualChart({
     } catch {
       lifeEventRows = [];
     }
+    // T546: the photo prints in color, and a logo stored as a link (not a
+    // data URL) is read so it can be embedded; either is skipped if unreadable.
+    const [photoDataUrl, logoDataUrl] = await Promise.all([
+      imageDataUrlForPdf(chartPerson.photoUrl),
+      imageDataUrlForPdf(workspace.branding.logoUrl),
+    ]);
     const doc = buildIndividualProfilePdf({
       agencyName: chartSession.agencyName,
+      photoDataUrl,
       legalName: profile.legalName.trim() || chartPerson.name,
       lifeEvents: lifeEventRows.map((row) => ({
         eventDate: row.eventDate,
@@ -471,7 +479,7 @@ export default function IndividualChart({
       generatedByName: chartSession.fullName,
       generatedAt,
       agencyIdentity: chartSession.agencyIdentity,
-      logoDataUrl: workspace.branding.logoUrl ?? null,
+      logoDataUrl,
     });
     await openPrintable(
       individualProfileFileName(chartPerson.name, generatedAt),

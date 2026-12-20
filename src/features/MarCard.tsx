@@ -14,6 +14,7 @@ import { canLogDoseException } from "../data/chart";
 import { MED_ADMIN_CLEARANCE_MESSAGE } from "../data/medClearance";
 import { useMedAdminLockState } from "./medAdminLock";
 import MarMonthGrid from "./MarMonthGrid";
+import { pairMarksWithExceptions } from "../data/marMonth";
 import { MarViewSwitch, type MarView } from "./MarViewSwitch";
 import "./marMonth.css";
 import { centralTodayIso } from "../data/menuRecords";
@@ -44,6 +45,8 @@ const STATUS_LABEL: Record<MedDoseMarkStatus, string> = {
   missed: "Missed",
   loa: "LOA",
   on_hold: "On hold",
+  refused: "Refused",
+  held: "Held",
 };
 const EXCEPTION_LABEL: Record<DoseExceptionKind, string> = {
   refused: "Refused",
@@ -186,15 +189,24 @@ export default function MarCard({
 
   // Exceptions (refused / held / wasted) recorded on the viewed day —
   // the phone MAR's "Other" list, filtered the same way.
-  const dayExceptions = useMemo(
-    () =>
-      (views ?? []).flatMap((view) =>
+  // T545: a Refused/Held recorded on the phone is a mark plus an
+  // exception; the mark row shows it (with the reason), so only exceptions
+  // with no mark are listed here.
+  const dayExceptions = useMemo(() => {
+    const all = (views ?? []).flatMap((view) =>
+      view.doseExceptions.filter((exception) => exception.occurredOn === dateIso),
+    );
+    const { byMarkId, unpaired } = pairMarksWithExceptions(marks, all);
+    const unpairedIds = new Set(unpaired.map((exception) => exception.id));
+    return {
+      byMarkId,
+      rows: (views ?? []).flatMap((view) =>
         view.doseExceptions
-          .filter((exception) => exception.occurredOn === dateIso)
+          .filter((exception) => unpairedIds.has(exception.id))
           .map((exception) => ({ view, exception })),
       ),
-    [views, dateIso],
-  );
+    };
+  }, [views, marks, dateIso]);
 
   const onHandByMed = new Map<string, MedOnHand>();
   for (const view of views ?? []) {
@@ -417,6 +429,9 @@ export default function MarCard({
                   {existing ? (
                     <p className="muted mar-status">
                       {STATUS_LABEL[existing.status]} · {existing.markedByName}
+                      {dayExceptions.byMarkId.get(existing.id)
+                        ? ` · ${dayExceptions.byMarkId.get(existing.id)!.reason}`
+                        : ""}
                       {existing.late
                         ? ` · Late${existing.lateReason ? `: ${existing.lateReason}` : ""}`
                         : ""}
@@ -495,13 +510,13 @@ export default function MarCard({
         </ul>
       )}
 
-      {dayExceptions.length > 0 && (
+      {dayExceptions.rows.length > 0 && (
         <div>
           <h3 className="stack-subhead">
             Exceptions — {marDayHeading(dateIso, today)}
           </h3>
           <ul className="record-list">
-            {dayExceptions.map(({ view, exception }) => (
+            {dayExceptions.rows.map(({ view, exception }) => (
               <li key={exception.id} className="record-row">
                 <div className="mar-row-body">
                   <strong>

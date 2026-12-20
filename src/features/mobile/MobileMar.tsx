@@ -11,13 +11,14 @@ import {
 } from "@ui-sdk/react/collapsible";
 import { ChevronLeft, ChevronRight, FileText, Pill, TriangleAlert } from "lucide-react";
 import type { ComplyraApi } from "../../data/localApi";
-import type {
-  DoseExceptionKind,
-  MedDoseMark,
-  MedDoseMarkStatus,
-  MedInventoryView,
-  PrnDoseLog,
-  SessionUser,
+import {
+  MAR_EXCEPTION_MARKS,
+  type DoseExceptionKind,
+  type MedDoseMark,
+  type MedDoseMarkStatus,
+  type MedInventoryView,
+  type PrnDoseLog,
+  type SessionUser,
 } from "../../data/types";
 import {
   canLogDoseException,
@@ -51,6 +52,7 @@ import {
   type MarPassMed,
 } from "./mar";
 import MarMonthGrid from "../MarMonthGrid";
+import { pairMarksWithExceptions } from "../../data/marMonth";
 import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 import "./marPhone.css";
 import "../marMonth.css";
@@ -82,7 +84,37 @@ const RECORD_GROUPS: {
   },
 ];
 
-const MARK_CHOICES: MedDoseMarkStatus[] = ["given", "missed", "loa", "on_hold"];
+/**
+ * T545: every choice except Wasted records the dose itself on the MAR (a
+ * med_dose_marks row for this exact slot), so the pass shows it at once,
+ * a reload shows it, the unmarked-dose sweep stops counting it, and a
+ * second save is refused with "Already marked … by". Refused and Held
+ * also log the exception (reason, pills, refusal streak). Wasted is a
+ * pill event, not a dose outcome: it logs the exception only and the
+ * dose stays open to be given.
+ */
+const RECORD_LABEL = Object.fromEntries(
+  RECORD_GROUPS.flatMap((group) => group.choices.map((choice) => [choice.value, choice.label])),
+) as Record<RecordChoice, string>;
+
+/** "Refused recorded · QA Vitamin D3 1000 IU · 8:00 AM pass". */
+function savedDoseText(
+  choice: RecordChoice,
+  med: MedInventoryView,
+  doseTime: string,
+): string {
+  const what = choice === "wasted" ? "Wasted pills logged" : `${RECORD_LABEL[choice]} recorded`;
+  return `${what} · ${med.medicationName} ${med.strength} · ${formatDoseTime(doseTime)} pass`;
+}
+
+const MARK_CHOICES: MedDoseMarkStatus[] = [
+  "given",
+  "missed",
+  "loa",
+  "on_hold",
+  ...MAR_EXCEPTION_MARKS,
+];
+const EXCEPTION_CHOICES: DoseExceptionKind[] = ["refused", "held", "wasted"];
 
 /**
  * Person header band: who the medications are for, with active allergies
@@ -183,6 +215,7 @@ function AdministerForm({
   onDone,
   onCancel,
   onConflict,
+  onPartial,
 }: {
   api: ComplyraApi;
   session: SessionUser;
@@ -190,12 +223,16 @@ function AdministerForm({
   med: MedInventoryView;
   doseTime: string;
   doseDate: string;
-  onDone: () => void;
+  /** Called with the saved choice once the record lands. */
+  onDone: (choice: RecordChoice) => void;
   onCancel: () => void;
   /** Wave 7M: the dose was marked by someone else after this screen
    * loaded — the API refused with "Already given by …"; the parent
    * closes the form, reloads the pass, and shows that message. */
   onConflict: (message: string) => void;
+  /** T545: the dose mark saved but the exception note did not; the parent
+   * closes the form, reloads (the dose shows recorded) and shows why. */
+  onPartial: (message: string) => void;
 }) {
   const [recordType, setRecordType] = useState<RecordChoice>("given");
   const [confirmTime, setConfirmTime] = useState(false);
@@ -212,14 +249,17 @@ function AdministerForm({
     return () => window.clearInterval(timer);
   }, []);
 
-  const isException = !MARK_CHOICES.includes(recordType as MedDoseMarkStatus);
+  // Refused / Held / Wasted ask for pills + reason (they log an exception);
+  // every choice but Wasted also marks the dose slot.
+  const isException = EXCEPTION_CHOICES.includes(recordType as DoseExceptionKind);
+  const marksDose = MARK_CHOICES.includes(recordType as MedDoseMarkStatus);
   const nowLabel = `${formatDoseTime(centralNowHhmm())} Central · ${marDayHeading(centralTodayIso(), centralTodayIso())}`;
   // A mark recorded after the dose window ends is stamped Late and must
   // carry a brief reason; the API is the final judge on the window, this
   // prompt (past day, or an hour past today's dose time) mirrors it.
   const todayCentral = centralTodayIso();
   const needsLateReason =
-    !isException &&
+    marksDose &&
     (doseDate < todayCentral ||
       (doseDate === todayCentral &&
         hhmmToMinutes(centralNowHhmm()) > hhmmToMinutes(doseTime) + 60));
@@ -232,20 +272,15 @@ function AdministerForm({
   const submit = async () => {
     setBusy(true);
     setError("");
+    let marked = false;
     try {
-      if (isException) {
-        await api.addMedDoseException({
-          medicationId: med.medicationId,
-          kind: recordType as DoseExceptionKind,
-          pillsAffected: pills,
-          reason: reason.trim(),
-          occurredOn: doseDate,
-        });
-      } else {
+      if (marksDose) {
         // The MAR API stamps the administration time itself (server time,
         // judged in Central) and enforces the agency's med-pass windows, so
         // the time staff confirm here is the current Central time — the form
-        // confirms it rather than letting it be back-dated.
+        // confirms it rather than letting it be back-dated. The mark goes
+        // first: it is the dose record, and it carries the window, late and
+        // "Already marked" checks.
         await api.markMedDose({
           medicationId: med.medicationId,
           doseDate,
@@ -256,10 +291,29 @@ function AdministerForm({
               ? lateReason.trim()
               : undefined,
         });
+        marked = true;
       }
-      onDone();
+      if (isException) {
+        await api.addMedDoseException({
+          medicationId: med.medicationId,
+          kind: recordType as DoseExceptionKind,
+          pillsAffected: pills,
+          reason: reason.trim(),
+          occurredOn: doseDate,
+        });
+      }
+      onDone(recordType);
     } catch (err) {
       const message = (err as Error).message;
+      if (marked) {
+        // The dose is on the MAR; only the reason/pill note failed. Close
+        // the form so the pass shows the recorded dose (never a fresh,
+        // unrecorded-looking form) and say exactly what is missing.
+        onPartial(
+          `${RECORD_LABEL[recordType]} is recorded on the MAR, but the reason and pill count did not save (${message}). Add them from the chart's medication board.`,
+        );
+        return;
+      }
       if (message.startsWith("Already ")) {
         onConflict(message);
         return;
@@ -705,9 +759,19 @@ export default function MobileMar({
   const [countsUnavailable, setCountsUnavailable] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  // T545: the outcome of the last dose save. Kept apart from `error`
+  // because reload() clears `error`, which used to wipe this message the
+  // moment the pass reloaded. Cleared when staff move to another pass,
+  // day, person or form.
+  const [notice, setNotice] = useState<{ tone: "ok" | "alert"; text: string } | null>(null);
   // D65 (founder, 2026-12-17): the phone MAR shows no medication-
   // consent banner and never loads the consent register; consent
   // state never blocks a dose. Gaps stay on chart/compliance surfaces.
+
+  // A save notice belongs to the pass it was saved on.
+  useEffect(() => {
+    setNotice(null);
+  }, [personId, dateIso, tab, passTime]);
 
   const person = people.find((row) => row.id === personId) ?? null;
   // The agency's med-pass window places each pass on the timeline.
@@ -804,9 +868,19 @@ export default function MobileMar({
     [inventory],
   );
   const otherMarks = marks.filter((mark) => mark.status !== "given");
+  // T545: a Refused/Held save writes a mark and an exception; show the
+  // pair once (the mark row carries the reason and pills), and list only
+  // exceptions with no mark (Wasted, older records) on their own.
+  const { byMarkId: markException, unpaired: unpairedExceptions } = pairMarksWithExceptions(
+    marks,
+    inventory.flatMap((item) =>
+      item.doseExceptions.filter((exception) => exception.occurredOn === dateIso),
+    ),
+  );
+  const unpairedIds = new Set(unpairedExceptions.map((exception) => exception.id));
   const otherExceptions = inventory.flatMap((item) =>
     item.doseExceptions
-      .filter((exception) => exception.occurredOn === dateIso)
+      .filter((exception) => unpairedIds.has(exception.id))
       .map((exception) => ({ item, exception })),
   );
 
@@ -949,6 +1023,14 @@ export default function MobileMar({
           {error}
         </p>
       )}
+      {notice && !administer && (
+        <p
+          className={notice.tone === "ok" ? "msh-notice" : "msh-alert"}
+          role={notice.tone === "ok" ? "status" : "alert"}
+        >
+          {notice.text}
+        </p>
+      )}
       {loading && <p className="msh-empty">Loading medications…</p>}
 
       {!administer && !refillMed && !activePass && tab === "scheduled" && !loading && (
@@ -1030,7 +1112,11 @@ export default function MobileMar({
                     type="button"
                     className="msh-med-main"
                     disabled={!tappable}
-                    onClick={() => tappable && setAdminister(med)}
+                    onClick={() => {
+                      if (!tappable) return;
+                      setNotice(null);
+                      setAdminister(med);
+                    }}
                   >
                     <span className="msh-med-thumb" aria-hidden="true">
                       <Pill size={22} />
@@ -1094,13 +1180,23 @@ export default function MobileMar({
           doseTime={activePass.doseTime}
           doseDate={dateIso}
           onCancel={() => setAdminister(null)}
-          onDone={() => {
+          onDone={(choice) => {
             setJustRecorded(administer.inventory.medicationId);
+            setNotice({
+              tone: "ok",
+              text: savedDoseText(choice, administer.inventory, activePass.doseTime),
+            });
             setAdminister(null);
             void reload();
           }}
           onConflict={(message) => {
-            setError(message);
+            setNotice({ tone: "alert", text: message });
+            setAdminister(null);
+            void reload();
+          }}
+          onPartial={(message) => {
+            setJustRecorded(administer.inventory.medicationId);
+            setNotice({ tone: "alert", text: message });
             setAdminister(null);
             void reload();
           }}
@@ -1231,16 +1327,25 @@ export default function MobileMar({
               No missed doses or exceptions recorded this day.
             </p>
           )}
-          {otherMarks.map((mark) => (
-            <div key={mark.id} className="msh-row static">
-              <span className="msh-row-main">
-                <strong>
-                  {medName(mark.medicationId)} · {formatDoseTime(mark.doseTime)}
-                </strong>
-                <small>{doseStatusText(mark)}</small>
-              </span>
-            </div>
-          ))}
+          {otherMarks.map((mark) => {
+            const paired = markException.get(mark.id);
+            return (
+              <div key={mark.id} className="msh-row static">
+                <span className="msh-row-main">
+                  <strong>
+                    {medName(mark.medicationId)} · {formatDoseTime(mark.doseTime)}
+                  </strong>
+                  <small>{doseStatusText(mark)}</small>
+                  {paired && (
+                    <small>
+                      {paired.pillsAffected} pill
+                      {paired.pillsAffected === 1 ? "" : "s"} · {paired.reason}
+                    </small>
+                  )}
+                </span>
+              </div>
+            );
+          })}
           {otherExceptions.map(({ item, exception }) => (
             <div key={exception.id} className="msh-row static">
               <span className="msh-row-main">

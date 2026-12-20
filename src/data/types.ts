@@ -1482,10 +1482,12 @@ export interface AloneTimeWindowView extends AloneTimeWindow {
 
 /**
  * Issue #76 — a MAR check-off status for a single scheduled dose. Any of the
- * four statuses "marks" the dose and clears the unmarked-overdue due item; an
+ * statuses "marks" the dose and clears the unmarked-overdue due item; an
  * absent row is the due item. One row per (medication × date × scheduled time).
  */
-export type MedDoseMarkStatus = "given" | "missed" | "loa" | "on_hold";
+export type MedDoseMarkStatus = "given" | "missed" | "loa" | "on_hold" | "refused" | "held";
+/** T545: dose outcomes that also log a med_dose_exceptions row (reason, pills, refusal streak). */
+export const MAR_EXCEPTION_MARKS = ["refused", "held"] as const;
 
 export interface MedDoseMark {
   id: string;

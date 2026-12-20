@@ -100,3 +100,23 @@ test("issue #81: profile filename uses the Individual and date", () => {
     "complyrer-profile-ellis-hart-2026-09-16.pdf",
   );
 });
+
+// T546: a 1×1 pure-red RGB PNG — a color photo.
+const RED_PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+
+test("T546: the photo prints in color on a white page, and a bad photo never blocks", () => {
+  const images = (text: string) => text.split("/Subtype /Image").length - 1;
+  const without = buildIndividualProfilePdf(baseInput()).output() as string;
+  const withPhoto = buildIndividualProfilePdf({ ...baseInput(), photoDataUrl: RED_PNG }).output() as string;
+  assert.equal(images(withPhoto), images(without) + 1, "the photo is embedded");
+  const photoObject = withPhoto
+    .split("endobj")
+    .filter((chunk) => chunk.includes("/Subtype /Image") && /\/Width 1\s/.test(chunk));
+  assert.equal(photoObject.length, 1, "one 1×1 photo image");
+  assert.ok(photoObject[0].includes("/DeviceRGB"), "kept in color, not converted to gray");
+  assert.ok(!/0 0 612(\.\d+)? 792(\.\d+)? re/.test(withPhoto), "no full-page tint: the page stays pure white");
+
+  const broken = buildIndividualProfilePdf({ ...baseInput(), photoDataUrl: "data:image/png;base64,AAAA" });
+  assert.ok((broken.output() as string).includes("Ellis James Hart"), "an unreadable photo is skipped");
+});

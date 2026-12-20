@@ -5,9 +5,11 @@ async function shareNative(name: string, blob: Blob) {
   try {
     const { shareFile } = await import("../mobile/nativeFiles");
     await shareFile(name, blob);
-  } catch {
+  } catch (err) {
+    // T546: say why, so a failure on a phone can be diagnosed from the toast.
+    const reason = err instanceof Error && err.message ? ` (${err.message})` : "";
     const { showToast } = await import("../components/AppToast");
-    showToast("Could not open that file.", { variant: "error" });
+    showToast(`Could not open that file${reason}.`, { variant: "error" });
   }
 }
 
@@ -159,13 +161,40 @@ export function printableDoneMessage(mode: "download" | "print", outcome: "print
     : "Downloaded — this browser saves PDFs instead of showing them, so print it from the downloaded file.";
 }
 
+/**
+ * Print or download a generated PDF.
+ *
+ * Website: Print opens the browser's print dialog (printBlob), Download
+ * saves the file. Phone app (T546): a web view can neither print nor
+ * download a blob, so the file is written to the app cache and Print opens
+ * the system print dialog on it (falling back to the share sheet), and
+ * Download opens the share sheet. The phone path is awaited and a failure
+ * is thrown AND toasted — the caller's error line may be scrolled out of
+ * view, and a Print tap must never look dead.
+ */
 export async function openPrintable(
   name: string,
   blob: Blob,
   mode: "download" | "print",
 ): Promise<"print" | "download"> {
-  if (mode === "print" && !isNativeApp()) return printBlob(name, blob);
-  downloadBlob(name, blob);
-  // Phone app: the share sheet it opens is where Print lives.
-  return mode === "print" ? "print" : "download";
+  if (!isNativeApp()) {
+    if (mode === "print") return printBlob(name, blob);
+    downloadBlob(name, blob);
+    return "download";
+  }
+  try {
+    const files = await import("../mobile/nativeFiles");
+    if (mode === "print") {
+      await files.printFile(name, blob);
+      return "print";
+    }
+    await files.shareFile(name, blob);
+    return "download";
+  } catch (err) {
+    const reason = err instanceof Error && err.message ? err.message : "unknown error";
+    const message = `Could not open ${mode === "print" ? "printing" : "the file"}: ${reason}`;
+    const { showToast } = await import("../components/AppToast");
+    showToast(message, { variant: "error" });
+    throw new Error(message);
+  }
 }
