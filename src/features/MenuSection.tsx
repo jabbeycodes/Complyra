@@ -100,6 +100,11 @@ export default function MenuSection({
   const [error, setError] = useState("");
   // T493: every save and void says so in words.
   const [notice, setNotice] = useState("");
+  // A confirmation belongs to the week it was given on; browsing away clears it.
+  const browseToWeek = (iso: string) => {
+    setNotice("");
+    setWeekStart(iso);
+  };
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [voidTarget, setVoidTarget] = useState<MenuEntryView | null>(null);
@@ -290,7 +295,7 @@ export default function MenuSection({
           type="button"
           className="button"
           aria-label="Previous week"
-          onClick={() => setWeekStart(addDaysIso(weekStart, -7))}
+          onClick={() => browseToWeek(addDaysIso(weekStart, -7))}
         >
           <ChevronLeft size={16} />
         </button>
@@ -299,7 +304,7 @@ export default function MenuSection({
           type="button"
           className="button"
           aria-label="Next week"
-          onClick={() => setWeekStart(addDaysIso(weekStart, 7))}
+          onClick={() => browseToWeek(addDaysIso(weekStart, 7))}
         >
           <ChevronRight size={16} />
         </button>
@@ -307,7 +312,7 @@ export default function MenuSection({
           <button
             type="button"
             className="button secondary"
-            onClick={() => setWeekStart(weekStartMondayIso(today))}
+            onClick={() => browseToWeek(weekStartMondayIso(today))}
           >
             Back to this week
           </button>
