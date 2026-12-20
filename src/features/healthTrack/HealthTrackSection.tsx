@@ -1,25 +1,40 @@
 import { useCallback, useEffect, useState } from "react";
-import { Printer } from "lucide-react";
+import {
+  Collapsible,
+  CollapsiblePanel,
+  CollapsibleTrigger,
+} from "@ui-sdk/react/collapsible";
+import { CheckCircle2, History, Pencil, Printer, XCircle } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { Badge, Empty, formatDate } from "../../components";
 import { useData } from "../../data/DataProvider";
+import { formatHealthDateTime } from "../../data/appointments";
 import { centralTodayIso } from "../../data/menuRecords";
 import { openPrintable } from "../../data/openFile";
 import { brandedPrintHtml } from "../../data/printHtml";
 import {
   HEALTH_TRACK_KINDS,
   HEALTH_TRACK_KIND_LABELS,
-  canCorrectHealthTrackEntry,
+  canEditHealthTrackEntryRow,
   canViewHealthTrack,
   dailyIntakeTotals,
   glucoseOutOfRange,
   isImmunizationOverdue,
   isRefusedMeal,
   vitalsConcerns,
+  type HealthTrackAudit,
   type HealthTrackEntry,
   type HealthTrackKind,
+  type HealthTrackVersionView,
 } from "../../data/healthTrack";
-import { HEALTH_DATE_LABELS, HEALTH_KIND_FIELDS } from "./kindFields";
+import { initialHealthDetails } from "../mobile/health";
+import {
+  HEALTH_DATE_LABELS,
+  HEALTH_KIND_FIELDS,
+  formatHealthTime,
+  healthTrackDetailLines,
+  shownHealthDetails,
+} from "./kindFields";
 
 /**
  * Health trackers on the Individual chart: immunizations, lab results,
@@ -30,7 +45,110 @@ import { HEALTH_DATE_LABELS, HEALTH_KIND_FIELDS } from "./kindFields";
  * readings, and flagged results are labeled in text (never color alone);
  * significant entries alert the responsible managers when recorded.
  * Auditors read-only.
+ *
+ * Trust basics (T493): every save says so in words, and every failure is
+ * shown in plain language. Each card shows every captured field, the
+ * record date and time, and who recorded it and when. Entries are changed
+ * through an audited Edit (a stated reason; the earlier version stays in
+ * History) and taken off the list with a Void (a stated reason; the entry
+ * stays on the record under "Voided") — never a silent delete.
  */
+
+/** Tracker kinds whose staff-set "concerning" flag is offered on the form. */
+const FLAGGABLE_KINDS: ReadonlySet<HealthTrackKind> = new Set(["lab", "respiratory"]);
+
+function FieldInputs({
+  kind,
+  details,
+  onChange,
+}: {
+  kind: HealthTrackKind;
+  details: Record<string, string>;
+  onChange: (next: Record<string, string>) => void;
+}) {
+  return (
+    <>
+      {HEALTH_KIND_FIELDS[kind]
+        .filter((field) => !field.when || field.when(details))
+        .map((field) =>
+          field.type === "select" ? (
+            <label key={field.key}>
+              {field.label}
+              <select
+                value={details[field.key] ?? ""}
+                onChange={(e) => onChange({ ...details, [field.key]: e.target.value })}
+              >
+                <option value="">—</option>
+                {(field.options ?? []).map((option) => (
+                  <option key={option} value={option}>
+                    {option}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <label key={field.key}>
+              {field.label}
+              <input
+                type={
+                  field.type === "date" ? "date" : field.type === "time" ? "time" : "text"
+                }
+                value={details[field.key] ?? ""}
+                onChange={(e) => onChange({ ...details, [field.key]: e.target.value })}
+              />
+            </label>
+          ),
+        )}
+    </>
+  );
+}
+
+/** "Dec 19, 2026 at 3:42 PM" — the record's own date and (when captured) time. */
+function whenLabel(entry: Pick<HealthTrackEntry, "occurredOn" | "details">): string {
+  const time = entry.details.timeOfDay?.trim();
+  return time
+    ? `${formatDate(entry.occurredOn)} at ${formatHealthTime(time)}`
+    : formatDate(entry.occurredOn);
+}
+
+/** Detail lines minus the time, which the card already shows beside the date. */
+function cardDetailLines(entry: Pick<HealthTrackEntry, "kind" | "details">) {
+  return healthTrackDetailLines(entry.kind, entry.details, formatDate).filter(
+    (line) => line.key !== "timeOfDay",
+  );
+}
+
+function DetailList({ entry }: { entry: Pick<HealthTrackEntry, "kind" | "details"> }) {
+  const lines = cardDetailLines(entry);
+  if (lines.length === 0) return null;
+  return (
+    <dl className="health-entry-details">
+      {lines.map((line) => (
+        <div key={line.key}>
+          <dt>{line.label}</dt>
+          <dd>{line.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function VersionLine({ version }: { version: HealthTrackVersionView }) {
+  const lines = cardDetailLines(version);
+  return (
+    <li className="health-history-line">
+      <strong>Earlier version:</strong> {version.title} · {whenLabel(version)}
+      {lines.length > 0 && ` · ${lines.map((l) => `${l.label}: ${l.value}`).join(" · ")}`}
+      {version.note ? ` · Note: ${version.note}` : ""}
+      {version.flaggedAbnormal ? " · Flagged concerning" : ""}
+      <br />
+      <span className="muted">
+        Changed {formatHealthDateTime(version.replacedAt)} by {version.replacedByName}
+        {version.correctionRationale ? ` — reason: ${version.correctionRationale}` : ""}
+      </span>
+    </li>
+  );
+}
 
 export default function HealthTrackSection({
   individualId,
@@ -42,39 +160,43 @@ export default function HealthTrackSection({
   const { api, session, workspace } = useData();
   const [kind, setKind] = useState<HealthTrackKind>("immunization");
   const [entries, setEntries] = useState<HealthTrackEntry[]>([]);
+  const [audit, setAudit] = useState<HealthTrackAudit>({ versions: [], voided: [] });
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const today = centralTodayIso();
   const [occurredOn, setOccurredOn] = useState(today);
-  const [details, setDetails] = useState<Record<string, string>>({});
+  const [details, setDetails] = useState<Record<string, string>>(() =>
+    initialHealthDetails("immunization"),
+  );
   const [flaggedAbnormal, setFlaggedAbnormal] = useState(false);
   const [note, setNote] = useState("");
 
-  const [correcting, setCorrecting] = useState<HealthTrackEntry | null>(null);
-  const [corrOccurredOn, setCorrOccurredOn] = useState(today);
-  const [corrDetails, setCorrDetails] = useState<Record<string, string>>({});
-  const [corrFlaggedAbnormal, setCorrFlaggedAbnormal] = useState(false);
-  const [corrNote, setCorrNote] = useState("");
+  const [editing, setEditing] = useState<HealthTrackEntry | null>(null);
+  const [editOccurredOn, setEditOccurredOn] = useState(today);
+  const [editDetails, setEditDetails] = useState<Record<string, string>>({});
+  const [editFlaggedAbnormal, setEditFlaggedAbnormal] = useState(false);
+  const [editNote, setEditNote] = useState("");
   const [rationale, setRationale] = useState("");
+
+  const [voidTarget, setVoidTarget] = useState<HealthTrackEntry | null>(null);
+  const [voidReason, setVoidReason] = useState("");
+  const [historyOpenFor, setHistoryOpenFor] = useState<string | null>(null);
+  const [voidedOpen, setVoidedOpen] = useState(false);
 
   const visible = canViewHealthTrack(session);
   const canRecord = session?.permissions["health.record"] === true;
-  const canCorrect = canRecord && canCorrectHealthTrackEntry(session?.roleKey);
-
-  const startCorrection = (entry: HealthTrackEntry) => {
-    setCorrecting(entry);
-    setCorrOccurredOn(entry.occurredOn);
-    setCorrDetails({ ...entry.details });
-    setCorrFlaggedAbnormal(entry.flaggedAbnormal);
-    setCorrNote(entry.note);
-    setRationale("");
-  };
 
   const load = useCallback(async () => {
     if (!visible) return;
     try {
-      setEntries(await api.listHealthTrackEntries({ individualId, kind }));
+      const [rows, trail] = await Promise.all([
+        api.listHealthTrackEntries({ individualId, kind }),
+        api.getHealthTrackAudit({ individualId, kind }),
+      ]);
+      setEntries(rows);
+      setAudit(trail);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load health records.");
     } finally {
@@ -88,24 +210,55 @@ export default function HealthTrackSection({
 
   if (!visible) return null;
 
+  const versionsByEntry = new Map<string, HealthTrackVersionView[]>();
+  for (const version of audit.versions) {
+    const list = versionsByEntry.get(version.entryId) ?? [];
+    list.push(version);
+    versionsByEntry.set(version.entryId, list);
+  }
+
+  const startEdit = (entry: HealthTrackEntry) => {
+    setError("");
+    setNotice("");
+    setVoidTarget(null);
+    setEditing(entry);
+    setEditOccurredOn(entry.occurredOn);
+    setEditDetails({ ...entry.details });
+    setEditFlaggedAbnormal(entry.flaggedAbnormal);
+    setEditNote(entry.note);
+    setRationale("");
+  };
+
+  const startVoid = (entry: HealthTrackEntry) => {
+    setError("");
+    setNotice("");
+    setEditing(null);
+    setVoidTarget(entry);
+    setVoidReason("");
+  };
+
   const printKind = () => {
     const esc = (v: string) =>
       v.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
     const rows = entries
       .map(
         (e) =>
-          `<tr><td>${esc(e.occurredOn)}</td><td>${esc(e.title)}</td><td>${esc(
-            Object.entries(e.details)
-              .map(([k, v]) => `${k}: ${v}`)
+          `<tr><td>${esc(whenLabel(e))}</td><td>${esc(e.title)}</td><td>${esc(
+            cardDetailLines(e)
+              .map((line) => `${line.label}: ${line.value}`)
               .join("; "),
-          )}</td><td>${e.flaggedAbnormal ? "Flagged abnormal" : ""}</td><td>${esc(e.note)}</td></tr>`,
+          )}</td><td>${e.flaggedAbnormal ? "Flagged abnormal" : ""}</td><td>${esc(
+            e.note,
+          )}</td><td>${esc(
+            `${e.recordedByName ?? "Staff member"}, ${formatHealthDateTime(e.createdAt)}`,
+          )}</td></tr>`,
       )
       .join("");
     const html = brandedPrintHtml({
       brand: { agencyName: session?.agencyName ?? "Agency", logoDataUrl: workspace?.branding.logoUrl ?? null },
       title: `${HEALTH_TRACK_KIND_LABELS[kind]} — ${individualName}`,
       styles: `table{border-collapse:collapse;width:100%}td,th{border:1px solid #444;padding:5px 7px;text-align:left}`,
-      bodyHtml: `<h1>${HEALTH_TRACK_KIND_LABELS[kind]} — ${esc(individualName)}</h1><table><tr><th>Date</th><th>Record</th><th>Details</th><th>Flag</th><th>Note</th></tr>${rows}</table>`,
+      bodyHtml: `<h1>${HEALTH_TRACK_KIND_LABELS[kind]} — ${esc(individualName)}</h1><table><tr><th>Date</th><th>Record</th><th>Details</th><th>Flag</th><th>Note</th><th>Recorded by</th></tr>${rows}</table>`,
     });
     void openPrintable(
       `health-${kind}-${individualId}.html`,
@@ -113,6 +266,8 @@ export default function HealthTrackSection({
       "print",
     );
   };
+
+  const voidedForKind = audit.voided;
 
   return (
     <section
@@ -123,10 +278,15 @@ export default function HealthTrackSection({
       <Tabs
         value={kind}
         onValueChange={(value) => {
-          setKind(value as HealthTrackKind);
-          setDetails({});
+          const next = value as HealthTrackKind;
+          setKind(next);
+          setDetails(initialHealthDetails(next));
           setFlaggedAbnormal(false);
           setNote("");
+          setEditing(null);
+          setVoidTarget(null);
+          setNotice("");
+          setError("");
           setLoaded(false);
         }}
       >
@@ -151,6 +311,13 @@ export default function HealthTrackSection({
           {error}
         </p>
       )}
+      <p className="save-confirm" role="status" aria-live="polite">
+        {notice && (
+          <>
+            <CheckCircle2 size={16} aria-hidden="true" /> {notice}
+          </>
+        )}
+      </p>
       {canRecord && (
         <form
           className="health-track-form"
@@ -158,22 +325,30 @@ export default function HealthTrackSection({
             e.preventDefault();
             setBusy(true);
             setError("");
+            setNotice("");
             api
               .addHealthTrackEntry(individualId, {
                 kind,
                 occurredOn,
-                details,
+                details: shownHealthDetails(kind, details),
                 flaggedAbnormal,
                 note,
               })
-              .then(() => {
-                setDetails({});
+              .then((saved) => {
+                setDetails(initialHealthDetails(kind));
                 setFlaggedAbnormal(false);
                 setNote("");
+                setNotice(
+                  `Saved: ${saved.title} — ${whenLabel(saved)}. Recorded by ${
+                    saved.recordedByName ?? session?.fullName ?? "you"
+                  }.`,
+                );
                 return load();
               })
               .catch((err) =>
-                setError(err instanceof Error ? err.message : "Could not save."),
+                setError(
+                  `Not saved. ${err instanceof Error ? err.message : "Something went wrong — try again."}`,
+                ),
               )
               .finally(() => setBusy(false));
           }}
@@ -188,51 +363,13 @@ export default function HealthTrackSection({
                 required
               />
             </label>
-            {HEALTH_KIND_FIELDS[kind]
-              .filter((field) => !field.when || field.when(details))
-              .map((field) =>
-              field.type === "select" ? (
-                <label key={field.key}>
-                  {field.label}
-                  <select
-                    value={details[field.key] ?? ""}
-                    onChange={(e) =>
-                      setDetails({ ...details, [field.key]: e.target.value })
-                    }
-                  >
-                    <option value="">—</option>
-                    {(field.options ?? []).map((option) => (
-                      <option key={option} value={option}>
-                        {option}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : (
-                <label key={field.key}>
-                  {field.label}
-                  <input
-                    type={
-                      field.type === "date"
-                        ? "date"
-                        : field.type === "time"
-                          ? "time"
-                          : "text"
-                    }
-                    value={details[field.key] ?? ""}
-                    onChange={(e) =>
-                      setDetails({ ...details, [field.key]: e.target.value })
-                    }
-                  />
-                </label>
-              ),
-            )}
+            <FieldInputs kind={kind} details={details} onChange={setDetails} />
           </div>
           <label>
             Note
             <input value={note} onChange={(e) => setNote(e.target.value)} />
           </label>
-          {(kind === "lab" || kind === "respiratory") && (
+          {FLAGGABLE_KINDS.has(kind) && (
             <label className="checkbox-row">
               <input
                 type="checkbox"
@@ -244,10 +381,167 @@ export default function HealthTrackSection({
           )}
           <div className="form-actions">
             <button type="submit" className="button primary" disabled={busy}>
-              Add record
+              {busy ? "Saving…" : "Add record"}
             </button>
             <button type="button" className="button" onClick={printKind}>
               <Printer size={15} aria-hidden /> Print
+            </button>
+          </div>
+        </form>
+      )}
+      {editing && (
+        <form
+          className="health-track-form"
+          aria-label="Edit health record"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setBusy(true);
+            setError("");
+            setNotice("");
+            api
+              .correctHealthTrackEntry(
+                editing.id,
+                {
+                  kind: editing.kind,
+                  occurredOn: editOccurredOn,
+                  details: shownHealthDetails(editing.kind, editDetails),
+                  flaggedAbnormal: editFlaggedAbnormal,
+                  note: editNote,
+                },
+                rationale,
+              )
+              .then((saved) => {
+                setEditing(null);
+                setNotice(
+                  `Changes saved: ${saved.title} — ${whenLabel(saved)}. The earlier version and your reason are kept in History.`,
+                );
+                return load();
+              })
+              .catch((err) =>
+                setError(
+                  `Changes not saved. ${err instanceof Error ? err.message : "Something went wrong — try again."}`,
+                ),
+              )
+              .finally(() => setBusy(false));
+          }}
+        >
+          <h4>Edit this record</h4>
+          <p className="muted">
+            Editing “{editing.title}” from {whenLabel(editing)}. The earlier
+            version, who changed it, and your reason stay on the record — an
+            edit never erases what was first written.
+          </p>
+          <div className="form-grid">
+            <label>
+              {HEALTH_DATE_LABELS[editing.kind]}
+              <input
+                type="date"
+                value={editOccurredOn}
+                onChange={(e) => setEditOccurredOn(e.target.value)}
+                required
+              />
+            </label>
+            <FieldInputs
+              kind={editing.kind}
+              details={editDetails}
+              onChange={setEditDetails}
+            />
+          </div>
+          <label>
+            Note
+            <input value={editNote} onChange={(e) => setEditNote(e.target.value)} />
+          </label>
+          {FLAGGABLE_KINDS.has(editing.kind) && (
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={editFlaggedAbnormal}
+                onChange={(e) => setEditFlaggedAbnormal(e.target.checked)}
+              />
+              Flag this record as concerning (alerts the home's managers)
+            </label>
+          )}
+          <label>
+            Reason for the change
+            <textarea
+              value={rationale}
+              onChange={(e) => setRationale(e.target.value)}
+              rows={2}
+              required
+            />
+          </label>
+          <div className="form-actions">
+            <button type="submit" className="button primary" disabled={busy}>
+              {busy ? "Saving…" : "Save changes"}
+            </button>
+            <button
+              type="button"
+              className="button ghost"
+              disabled={busy}
+              onClick={() => setEditing(null)}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+      {voidTarget && (
+        <form
+          className="health-track-form"
+          aria-label="Void health record"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setBusy(true);
+            setError("");
+            setNotice("");
+            const title = voidTarget.title;
+            api
+              .voidHealthTrackEntry(voidTarget.id, voidReason)
+              .then(() => {
+                setVoidTarget(null);
+                setVoidReason("");
+                setNotice(
+                  `Voided: ${title}. It stays on the record under “Voided” with your reason.`,
+                );
+                return load();
+              })
+              .catch((err) =>
+                setError(
+                  `Not voided. ${err instanceof Error ? err.message : "Something went wrong — try again."}`,
+                ),
+              )
+              .finally(() => setBusy(false));
+          }}
+        >
+          <h4>Void this record</h4>
+          <p className="muted">
+            “{voidTarget.title}” from {whenLabel(voidTarget)} leaves this list
+            but stays on the record, with who voided it, when, and why.
+          </p>
+          <label>
+            Reason for voiding
+            <textarea
+              value={voidReason}
+              onChange={(e) => setVoidReason(e.target.value)}
+              rows={2}
+              placeholder="e.g. Recorded for the wrong Individual"
+              required
+            />
+          </label>
+          <div className="form-actions">
+            <button type="submit" className="button primary" disabled={busy}>
+              {busy ? "Voiding…" : "Void record"}
+            </button>
+            <button
+              type="button"
+              className="button ghost"
+              disabled={busy}
+              onClick={() => {
+                setVoidTarget(null);
+                setVoidReason("");
+              }}
+            >
+              Cancel
             </button>
           </div>
         </form>
@@ -275,43 +569,47 @@ export default function HealthTrackSection({
             const overdue = isImmunizationOverdue(entry, entries);
             const positive =
               entry.kind === "infection" && entry.details.confirmedPositive === "yes";
+            const versions = versionsByEntry.get(entry.id) ?? [];
+            const canChange = canEditHealthTrackEntryRow(session, entry);
             return (
-              <li key={entry.id} className="record-row">
-                <div>
+              <li key={entry.id} className="record-row health-entry">
+                <div className="health-entry-main">
                   <strong>{entry.title}</strong>
-                  <span className="muted"> · {formatDate(entry.occurredOn)}</span>
-                  {entry.kind === "immunization" && entry.details.nextDueOn && (
-                    <span className="muted">
-                      {" "}
-                      · next due {formatDate(entry.details.nextDueOn)}
-                    </span>
-                  )}
-                  {entry.kind === "infection" && entry.details.resolvedOn && (
-                    <span className="muted">
-                      {" "}
-                      · resolved {formatDate(entry.details.resolvedOn)}
-                    </span>
-                  )}
-                  {entry.kind === "menses" && entry.details.endOn && (
-                    <span className="muted">
-                      {" "}
-                      · ended {formatDate(entry.details.endOn)}
-                    </span>
-                  )}
-                  {entry.kind === "skin" && entry.details.followUpOn && (
-                    <span className="muted">
-                      {" "}
-                      · follow-up {formatDate(entry.details.followUpOn)}
-                    </span>
-                  )}
+                  <span className="muted"> · {whenLabel(entry)}</span>
                   {entry.kind === "vitals" &&
                     vitalsConcerns(entry.details).length > 0 && (
                       <p className="muted">
                         {vitalsConcerns(entry.details).join(" · ")}
                       </p>
                     )}
-                  {entry.note && <p className="muted">{entry.note}</p>}
+                  <DetailList entry={entry} />
+                  {entry.note && <p className="muted">Note: {entry.note}</p>}
+                  <p className="muted health-entry-stamp">
+                    Recorded {formatHealthDateTime(entry.createdAt)} by{" "}
+                    {entry.recordedByName ?? "Staff member"}
+                    {versions.length > 0 &&
+                      ` · Edited ${formatHealthDateTime(versions[0].replacedAt)} by ${versions[0].replacedByName}`}
+                  </p>
+                  {versions.length > 0 && (
+                    <Collapsible
+                      className="health-entry-history"
+                      open={historyOpenFor === entry.id}
+                      onOpenChange={(open) => setHistoryOpenFor(open ? entry.id : null)}
+                    >
+                      <CollapsibleTrigger className="text-button">
+                        <History size={14} aria-hidden="true" /> History ({versions.length})
+                      </CollapsibleTrigger>
+                      <CollapsiblePanel>
+                        <ul className="health-history-list">
+                          {versions.map((version) => (
+                            <VersionLine key={version.id} version={version} />
+                          ))}
+                        </ul>
+                      </CollapsiblePanel>
+                    </Collapsible>
+                  )}
                 </div>
+                <div className="health-entry-side">
                 {overdue && <Badge status="Overdue" />}
                 {entry.flaggedAbnormal && <Badge status="Flagged abnormal" />}
                 {positive && <Badge status="Confirmed positive" />}
@@ -337,157 +635,58 @@ export default function HealthTrackSection({
                   entry.details.bloodPresent === "yes" && (
                     <Badge status="Blood noted" />
                   )}
-                {canRecord && entry.recordedByUserId === session?.userId && (
-                  <button
-                    type="button"
-                    className="button ghost"
-                    disabled={busy}
-                    onClick={() => {
-                      setBusy(true);
-                      api
-                        .deleteHealthTrackEntry(entry.id)
-                        .then(load)
-                        .catch((err) =>
-                          setError(
-                            err instanceof Error ? err.message : "Could not remove.",
-                          ),
-                        )
-                        .finally(() => setBusy(false));
-                    }}
-                  >
-                    Remove
-                  </button>
+                {canChange && (
+                  <span className="health-entry-actions">
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={busy}
+                      onClick={() => startEdit(entry)}
+                    >
+                      <Pencil size={14} aria-hidden="true" /> Edit
+                    </button>
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={busy}
+                      onClick={() => startVoid(entry)}
+                    >
+                      <XCircle size={14} aria-hidden="true" /> Void
+                    </button>
+                  </span>
                 )}
-                {canCorrect && (
-                  <button
-                    type="button"
-                    className="button ghost"
-                    disabled={busy}
-                    onClick={() => startCorrection(entry)}
-                  >
-                    Record correction
-                  </button>
-                )}
+                </div>
               </li>
             );
           })}
           </ul>
         </>
       )}
-      {correcting && (
-        <form
-          className="health-track-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setBusy(true);
-            setError("");
-            api
-              .correctHealthTrackEntry(
-                correcting.id,
-                {
-                  kind: correcting.kind,
-                  occurredOn: corrOccurredOn,
-                  details: corrDetails,
-                  flaggedAbnormal: corrFlaggedAbnormal,
-                  note: corrNote,
-                },
-                rationale,
-              )
-              .then(() => {
-                setCorrecting(null);
-                return load();
-              })
-              .catch((err) =>
-                setError(err instanceof Error ? err.message : "Could not save."),
-              )
-              .finally(() => setBusy(false));
-          }}
+      {loaded && voidedForKind.length > 0 && (
+        <Collapsible
+          className="health-voided"
+          open={voidedOpen}
+          onOpenChange={(open) => setVoidedOpen(open)}
         >
-          <h4>Record a correction</h4>
-          <p className="muted">
-            Correcting “{correcting.title}” from{" "}
-            {formatDate(correcting.occurredOn)}. The original version and your
-            reason stay on the record — a correction never erases what was
-            first written.
-          </p>
-          <div className="form-grid">
-            <label>
-              {HEALTH_DATE_LABELS[correcting.kind]}
-              <input
-                type="date"
-                value={corrOccurredOn}
-                onChange={(e) => setCorrOccurredOn(e.target.value)}
-                required
-              />
-            </label>
-            {HEALTH_KIND_FIELDS[correcting.kind].map((field) =>
-              field.type === "select" ? (
-                <label key={field.key}>
-                  {field.label}
-                  <select
-                    value={corrDetails[field.key] ?? ""}
-                    onChange={(e) =>
-                      setCorrDetails({ ...corrDetails, [field.key]: e.target.value })
-                    }
-                  >
-                    <option value="">—</option>
-                    {(field.options ?? []).map((option) => (
-                      <option key={option} value={option}>
-                        {option}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : (
-                <label key={field.key}>
-                  {field.label}
-                  <input
-                    type={field.type === "date" ? "date" : "text"}
-                    value={corrDetails[field.key] ?? ""}
-                    onChange={(e) =>
-                      setCorrDetails({ ...corrDetails, [field.key]: e.target.value })
-                    }
-                  />
-                </label>
-              ),
-            )}
-          </div>
-          <label>
-            Note
-            <input value={corrNote} onChange={(e) => setCorrNote(e.target.value)} />
-          </label>
-          {correcting.kind === "lab" && (
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={corrFlaggedAbnormal}
-                onChange={(e) => setCorrFlaggedAbnormal(e.target.checked)}
-              />
-              Flag this result abnormal (alerts the home's managers)
-            </label>
-          )}
-          <label>
-            Reason for the correction
-            <textarea
-              value={rationale}
-              onChange={(e) => setRationale(e.target.value)}
-              rows={2}
-              required
-            />
-          </label>
-          <div className="form-actions">
-            <button type="submit" className="button primary" disabled={busy}>
-              Save correction
-            </button>
-            <button
-              type="button"
-              className="button ghost"
-              onClick={() => setCorrecting(null)}
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
+          <CollapsibleTrigger className="text-button">
+            <XCircle size={14} aria-hidden="true" /> Voided ({voidedForKind.length})
+          </CollapsibleTrigger>
+          <CollapsiblePanel>
+            <ul className="health-voided-list">
+              {voidedForKind.map((row) => (
+                <li key={row.id}>
+                  <strong>{row.title}</strong> · {whenLabel(row)} · Recorded{" "}
+                  {formatHealthDateTime(row.createdAt)} by {row.recordedByName ?? "Staff member"}
+                  <br />
+                  <span className="muted">
+                    Voided {row.voidedAt ? formatHealthDateTime(row.voidedAt) : ""} by{" "}
+                    {row.voidedByName}: {row.voidReason}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </CollapsiblePanel>
+        </Collapsible>
       )}
             </>
           )}
