@@ -16,8 +16,10 @@
 --      is the author or an oversight role), a non-blank reason, and the
 --      voider + time stamped server-side.
 --   3. A guard trigger keeps the void honest: the void columns change only
---      inside that RPC, and a voided entry's clinical fields can never be
---      changed afterwards (no un-void, no editing a voided record).
+--      inside that RPC, and a voided entry is frozen in full afterwards —
+--      every column, including agency, Individual, author and created_at
+--      (no un-void, no editing, no re-pointing). The one exception is
+--      voided_by going null through its FK when that profile is deleted.
 --   4. Hard DELETE is withdrawn from authenticated callers (grant revoked,
 --      delete policies dropped). Cascades from an Individual's deletion
 --      and service-role maintenance are unaffected.
@@ -41,20 +43,41 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  v_voided_by_nulled_by_fk boolean;
 begin
+  -- voided_by may go null only through its own FK (on delete set null):
+  -- the referenced profile must really be gone. A direct "set voided_by =
+  -- null" while that profile still exists would erase who voided the
+  -- record, so it is refused like any other change.
+  v_voided_by_nulled_by_fk := false;
+  if old.voided_by is not null and new.voided_by is null then
+    v_voided_by_nulled_by_fk :=
+      not exists (select 1 from public.profiles p where p.id = old.voided_by);
+  end if;
+
+  -- A voided record is frozen in full: every column, compared as a whole
+  -- row so a column added later is covered too. Only the FK-driven
+  -- voided_by null above is let through. This covers ownership columns as
+  -- well (agency_id, individual_id, recorded_by_user_id, created_at), so a
+  -- voided clinical record can never be moved to another Individual or
+  -- re-attributed, independently of the general ownership guard.
   if old.voided_at is not null
-     and (new.kind, new.occurred_on, new.title, new.details,
-          new.flagged_abnormal, new.note, new.voided_at, new.void_reason)
-         is distinct from
-         (old.kind, old.occurred_on, old.title, old.details,
-          old.flagged_abnormal, old.note, old.voided_at, old.void_reason) then
+     and (to_jsonb(new) - 'voided_by') is distinct from (to_jsonb(old) - 'voided_by') then
     raise exception 'A voided health record cannot be changed.'
       using errcode = 'P0001';
   end if;
-  -- voided_by may still go null through its own FK (profile removal);
-  -- every other change to the void columns must come from the void RPC.
-  if (new.voided_at, new.void_reason) is distinct from (old.voided_at, old.void_reason)
-     or (new.voided_by is distinct from old.voided_by and new.voided_by is not null) then
+  if old.voided_at is not null
+     and new.voided_by is distinct from old.voided_by
+     and not v_voided_by_nulled_by_fk then
+    raise exception 'A voided health record cannot be changed.'
+      using errcode = 'P0001';
+  end if;
+
+  -- On an active record, the void columns change only inside the void RPC.
+  if old.voided_at is null
+     and (new.voided_at, new.void_reason, new.voided_by)
+         is distinct from (old.voided_at, old.void_reason, old.voided_by) then
     if coalesce(current_setting('app.health_track_void', true), '') <> 'on' then
       raise exception 'Void a health record through the void path, with a reason.'
         using errcode = '42501';

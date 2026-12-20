@@ -5,7 +5,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(16);
+select plan(25);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -18,15 +18,18 @@ insert into auth.users(id,email) values
  ('d4930000-0000-0000-0000-000000000001','void-dsp@example.invalid'),
  ('d4930000-0000-0000-0000-000000000002','void-dsp2@example.invalid'),
  ('d4930000-0000-0000-0000-000000000003','void-hm@example.invalid'),
+ ('d4930000-0000-0000-0000-000000000004','void-hm2@example.invalid'),
  ('d4930000-0000-0000-0000-000000000005','void-auditor@example.invalid');
 update profiles set must_change_password=false where id::text like 'd4930000-%';
 insert into memberships(agency_id,user_id,role,role_key,site_id) values
  ('a4930000-0000-0000-0000-000000000001','d4930000-0000-0000-0000-000000000001','dsp','dsp','c4930000-0000-0000-0000-000000000001'),
  ('a4930000-0000-0000-0000-000000000001','d4930000-0000-0000-0000-000000000002','dsp','dsp','c4930000-0000-0000-0000-000000000001'),
  ('a4930000-0000-0000-0000-000000000001','d4930000-0000-0000-0000-000000000003','manager','house_manager','c4930000-0000-0000-0000-000000000001'),
+ ('a4930000-0000-0000-0000-000000000001','d4930000-0000-0000-0000-000000000004','manager','house_manager','c4930000-0000-0000-0000-000000000001'),
  ('a4930000-0000-0000-0000-000000000001','d4930000-0000-0000-0000-000000000005','auditor','auditor',null);
 insert into individuals(id,agency_id,site_id,full_name,date_of_birth) values
- ('e4930000-0000-0000-0000-000000000001','a4930000-0000-0000-0000-000000000001','c4930000-0000-0000-0000-000000000001','Person A','1980-01-01');
+ ('e4930000-0000-0000-0000-000000000001','a4930000-0000-0000-0000-000000000001','c4930000-0000-0000-0000-000000000001','Person A','1980-01-01'),
+ ('e4930000-0000-0000-0000-000000000002','a4930000-0000-0000-0000-000000000001','c4930000-0000-0000-0000-000000000001','Person B','1981-01-01');
 insert into staff_assignments(agency_id,user_id,individual_id,site_id) values
  ('a4930000-0000-0000-0000-000000000001','d4930000-0000-0000-0000-000000000001','e4930000-0000-0000-0000-000000000001','c4930000-0000-0000-0000-000000000001'),
  ('a4930000-0000-0000-0000-000000000001','d4930000-0000-0000-0000-000000000002','e4930000-0000-0000-0000-000000000001','c4930000-0000-0000-0000-000000000001');
@@ -36,8 +39,9 @@ select set_config('request.jwt.claims','{"role":"authenticated","sub":"d4930000-
 
 select lives_ok($$insert into health_track_entries(id,agency_id,individual_id,kind,occurred_on,title,details,recorded_by_user_id)
   values ('f4930000-0000-0000-0000-000000000001','a4930000-0000-0000-0000-000000000001','e4930000-0000-0000-0000-000000000001','vitals','2026-12-19','Temp 98.6°F','{"timeOfDay":"08:30","temperatureF":"98.6"}'::jsonb,'d4930000-0000-0000-0000-000000000001'),
-         ('f4930000-0000-0000-0000-000000000002','a4930000-0000-0000-0000-000000000001','e4930000-0000-0000-0000-000000000001','elimination','2026-12-19','Bowel movement','{"bloodPresent":"yes","painNoted":"no"}'::jsonb,'d4930000-0000-0000-0000-000000000001')$$,
-  'A DSP records two health entries at their home');
+         ('f4930000-0000-0000-0000-000000000002','a4930000-0000-0000-0000-000000000001','e4930000-0000-0000-0000-000000000001','elimination','2026-12-19','Bowel movement','{"bloodPresent":"yes","painNoted":"no"}'::jsonb,'d4930000-0000-0000-0000-000000000001'),
+         ('f4930000-0000-0000-0000-000000000003','a4930000-0000-0000-0000-000000000001','e4930000-0000-0000-0000-000000000001','sleep','2026-12-19','Slept 7h','{}'::jsonb,'d4930000-0000-0000-0000-000000000001')$$,
+  'A DSP records three health entries at their home');
 select throws_ok($$insert into health_track_entries(agency_id,individual_id,kind,occurred_on,title,recorded_by_user_id,voided_at,void_reason)
   values ('a4930000-0000-0000-0000-000000000001','e4930000-0000-0000-0000-000000000001','sleep','2026-12-19','Pre-voided','d4930000-0000-0000-0000-000000000001',now(),'x')$$,
   '42501', null, 'An entry cannot be recorded as already voided');
@@ -78,8 +82,46 @@ select lives_ok($$select public.void_health_track_entry('f4930000-0000-0000-0000
 select is((select voided_by from health_track_entries where id='f4930000-0000-0000-0000-000000000002'),
   'd4930000-0000-0000-0000-000000000003'::uuid,
   'The void is stamped with the manager who made it');
-select is((select count(*)::int from health_track_entries where individual_id='e4930000-0000-0000-0000-000000000001'),2,
-  'Both voided entries are still on the record');
+
+-- Full freeze (review of PR #507): a voided entry can never be re-pointed
+-- at another Individual, agency, author, or creation time.
+select throws_ok($$update health_track_entries set individual_id='e4930000-0000-0000-0000-000000000002' where id='f4930000-0000-0000-0000-000000000001'$$,
+  null, null, 'A voided entry cannot be re-pointed at another Individual');
+
+-- The void guard must hold on its own, not only through the general
+-- ownership guard, so that guard is switched off for these checks (this
+-- whole test rolls back).
+reset role;
+alter table public.health_track_entries disable trigger health_track_entries_ownership_guard;
+set local role authenticated;
+select throws_ok($$update health_track_entries set individual_id='e4930000-0000-0000-0000-000000000002' where id='f4930000-0000-0000-0000-000000000001'$$,
+  'P0001', 'A voided health record cannot be changed.', 'The void guard alone refuses moving a voided entry to another Individual');
+select throws_ok($$update health_track_entries set recorded_by_user_id='d4930000-0000-0000-0000-000000000003' where id='f4930000-0000-0000-0000-000000000001'$$,
+  'P0001', 'A voided health record cannot be changed.', 'The void guard alone refuses re-attributing who recorded a voided entry');
+select throws_ok($$update health_track_entries set created_at=created_at - interval '1 day' where id='f4930000-0000-0000-0000-000000000001'$$,
+  'P0001', 'A voided health record cannot be changed.', 'The void guard alone refuses rewriting when a voided entry was recorded');
+select throws_ok($$update health_track_entries set agency_id='a4930000-0000-0000-0000-000000000009' where id='f4930000-0000-0000-0000-000000000001'$$,
+  'P0001', 'A voided health record cannot be changed.', 'The void guard alone refuses moving a voided entry to another agency');
+select throws_ok($$update health_track_entries set voided_by=null where id='f4930000-0000-0000-0000-000000000001'$$,
+  'P0001', 'A voided health record cannot be changed.', 'Who voided an entry cannot be erased while that profile exists');
+select throws_ok($$update health_track_entries set voided_by='d4930000-0000-0000-0000-000000000003' where id='f4930000-0000-0000-0000-000000000001'$$,
+  'P0001', 'A voided health record cannot be changed.', 'Who voided an entry cannot be rewritten');
+reset role;
+alter table public.health_track_entries enable trigger health_track_entries_ownership_guard;
+set local role authenticated;
+
+-- voided_by still goes null through its FK when the voider's profile is
+-- removed, and the rest of the void stays intact.
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d4930000-0000-0000-0000-000000000004"}',true);
+do $$ begin perform public.void_health_track_entry('f4930000-0000-0000-0000-000000000003','Logged twice.'); end $$;
+reset role;
+select lives_ok($$delete from auth.users where id='d4930000-0000-0000-0000-000000000004'$$,
+  'Removing the voider''s account still works (voided_by goes null through its FK)');
+select is((select count(*)::int from health_track_entries where id='f4930000-0000-0000-0000-000000000003'
+  and voided_by is null and voided_at is not null and void_reason='Logged twice.'),1,
+  'The entry stays voided with its reason after the voider''s profile is removed');
+select is((select count(*)::int from health_track_entries where individual_id='e4930000-0000-0000-0000-000000000001'),3,
+  'Every voided entry is still on the record, under the same Individual');
 
 select * from finish();
 rollback;
