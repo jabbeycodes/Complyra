@@ -75,7 +75,7 @@ export default function MedInventoryPage() {
     <div data-tour="med-inventory">
       <PageHeading
         title="Supply forecast"
-        description="Projected pills on hand — not a medication administration record."
+        description="Pills on hand from the last count and the doses charted Given — not a medication administration record."
       />
       {error && <p className="form-error">{error}</p>}
       <p className="supply-home">

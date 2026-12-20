@@ -5976,6 +5976,19 @@ th {
   color: var(--color-h-92400e);
   font-weight: 600;
 }
+.supply-uncharted-note {
+  /* T549: an on-hand figure that has not moved because doses were never
+     charted says so in words beside it (never colour alone). */
+  margin: 6px 0 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-h-92400e);
+  border-left-width: 4px;
+  border-radius: 8px;
+  background: var(--color-h-fef3c7);
+  color: var(--color-h-92400e);
+  font-weight: 600;
+  line-height: 1.45;
+}
 .med-consent-warning svg {
   flex: none;
   margin-top: 2px;

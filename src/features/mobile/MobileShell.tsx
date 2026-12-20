@@ -32,7 +32,7 @@ import {
   isUnread,
   type NotificationRow,
 } from "../notifications/notify";
-import { mobileTiles, type MobileTileId } from "./tiles";
+import { checklistsTilePage, mobileTiles, type MobileTileId } from "./tiles";
 import {
   activeBottomNavFor,
   bottomNavItems,
@@ -475,7 +475,7 @@ export default function MobileShell({
         nav.openPage("Appointments");
         break;
       case "checklists":
-        nav.openPage("Weekly checklist");
+        nav.openPage(checklistsTilePage((page) => pageVisible(session, page)));
         break;
       case "houseCard":
         setView("housecard");
@@ -496,7 +496,8 @@ export default function MobileShell({
     // ever entered from within Health (or Quick log's Health flow).
     if (id === "medications") setView("health");
     else if (id === "ispData") openTile("ispData");
-    else if (id === "checklists") nav.openPage("Weekly checklist");
+    else if (id === "checklists")
+      nav.openPage(checklistsTilePage((page) => pageVisible(session, page)));
   };
 
   const openQueueItem = (item: PersonalWorkItem) => {

@@ -15,6 +15,9 @@ import {
   medSupplyClaim,
   medSupplyDisplayState,
   recordedCountLabel,
+  MED_ON_HAND_EXPLANATION,
+  unchartedDosesNote,
+  unchartedDosesSinceCount,
 } from "../data/medInventory";
 import { scrollToSectionId } from "./sectionLinks";
 import { formatCentralTime } from "./mobile/mar";
@@ -123,6 +126,7 @@ import { buildShiftNotesPdf, shiftNotesFileName } from "../pdf/shiftNotesPdf";
 import DelegationFormDetail from "./delegations/DelegationFormDetail";
 // LIFEPATH-P6: med inventory countdown panel (minimal hook — inventory only)
 import MedInventoryCard from "./medInventory/MedInventoryCard";
+import { DeliveryForm } from "./medInventory/DeliveryForm";
 // Issue #80: ISP / PCSP task config + shift-note entry.
 import IspConfigSection from "./isp/IspConfigSection";
 import ShiftNoteSection from "./isp/ShiftNoteSection";
@@ -1001,9 +1005,8 @@ export default function IndividualChart({
           <section className="chart-widget" id="chart-meds" aria-labelledby="meds-heading">
             <h2 id="meds-heading">Medication board</h2>
             <p className="stack-help">
-              After a delivery, set remaining pills to the counted bottle.
-              Scheduled meds drop by pills-per-day each calendar day. PRN does
-              not auto-drop.
+              After a delivery, record the counted bottle below.{" "}
+              {MED_ON_HAND_EXPLANATION}
             </p>
             {stack.medications.length === 0 && <p>No medications on this chart.</p>}
             {stack.medications.map((med) => (
@@ -1110,6 +1113,22 @@ export default function IndividualChart({
                     {recordedCountLabel(recorded)}
                   </p>
                 )}
+                {view && onHand?.kind === "counted" && (() => {
+                  // T549: same note the forecast card shows when doses
+                  // since the count were never charted.
+                  const note = unchartedDosesNote(
+                    unchartedDosesSinceCount(
+                      view,
+                      medMarksLoad === "ready" ? medMarks : null,
+                      todayIso(),
+                    ),
+                  );
+                  return note ? (
+                    <p className="supply-uncharted-note" role="note">
+                      {note}
+                    </p>
+                  ) : null;
+                })()}
                 {orderExpiryNote && (
                   <p className="form-error" role="status">
                     {orderExpiryNote} — a prescriber review is needed.
@@ -1642,99 +1661,5 @@ function RenewalUpload({
   );
 }
 
-export function DeliveryForm({
-  defaultRemaining,
-  defaultPerDay,
-  scheduled,
-  expectedPills,
-  onSave,
-}: {
-  /** The on-hand figure (countEntryPrefill); null = no figure yet → empty box. */
-  defaultRemaining: number | null;
-  defaultPerDay: number;
-  scheduled: boolean;
-  /** The countdown's expected on-hand figure; a count that differs from
-   * it must carry a variance note (the API refuses it otherwise). */
-  expectedPills: number | null;
-  onSave: (remaining: number, perDay: number, varianceReason: string) => void;
-}) {
-  const seed = defaultRemaining === null ? "" : formatPillCount(defaultRemaining);
-  const [remaining, setRemaining] = useState(seed);
-  // Wave 4C (batch 311): the box was seeded once, on the first render —
-  // before the countdown had loaded — so it kept the stored row's figure
-  // (the projection-like 18 / 5) while the headline said 28 / 10. Until
-  // the user types, the box follows the on-hand figure.
-  const [edited, setEdited] = useState(false);
-  useEffect(() => {
-    if (!edited) setRemaining(seed);
-  }, [seed, edited]);
-  const [perDay, setPerDay] = useState(String(defaultPerDay || 1));
-  const [varianceReason, setVarianceReason] = useState("");
-  const differs =
-    expectedPills !== null &&
-    remaining.trim() !== "" &&
-    Number(remaining) !== expectedPills;
-  return (
-    <form
-      className="renewal-upload"
-      onSubmit={(e) => {
-        e.preventDefault();
-        // An empty box (no on-hand figure yet) is not a count of zero.
-        if (remaining.trim() === "") return;
-        // After a save the reloaded on-hand figure re-seeds the box.
-        setEdited(false);
-        onSave(
-          Number(remaining),
-          scheduled ? Number(perDay) : 0,
-          differs ? varianceReason : "",
-        );
-      }}
-    >
-      <label>
-        Pills remaining
-        <input
-          type="number"
-          min="0"
-          required
-          value={remaining}
-          onChange={(e) => {
-            setEdited(true);
-            setRemaining(e.target.value);
-          }}
-        />
-      </label>
-      {expectedPills !== null && (
-        <p className="muted">
-          Expected on hand: {formatPillCount(expectedPills)} pills
-        </p>
-      )}
-      {differs && (
-        <label>
-          Count variance — why the count differs (required)
-          <input
-            value={varianceReason}
-            onChange={(e) => setVarianceReason(e.target.value)}
-          />
-        </label>
-      )}
-      {scheduled && (
-        <label>
-          Pills per day
-          <input
-            type="number"
-            min="1"
-            value={perDay}
-            onChange={(e) => setPerDay(e.target.value)}
-          />
-        </label>
-      )}
-      <button
-        className="button primary"
-        type="submit"
-        disabled={remaining.trim() === "" || (differs && !varianceReason.trim())}
-      >
-        Record delivery count
-      </button>
-    </form>
-  );
-}
+// Re-exported for existing importers (tests); the form lives in its own module.
+export { DeliveryForm };
