@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  CheckCircle2,
   ChevronRight,
   FileHeart,
   FileSignature,
@@ -28,6 +29,8 @@ import {
 import {
   HEALTH_DATE_LABELS,
   HEALTH_KIND_FIELDS,
+  formatHealthTime,
+  shownHealthDetails,
 } from "../healthTrack/kindFields";
 import { centralTodayIso, formatIsoDay } from "./mar";
 import { AppSelect } from "../../components/AppSelect";
@@ -164,6 +167,8 @@ export default function MobileHealth({
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [logKind, setLogKind] = useState<HealthTrackKind | null>(null);
+  // T493: every save says so in words, on the screen the sheet returns to.
+  const [savedNotice, setSavedNotice] = useState("");
   const [spendingBalance, setSpendingBalance] = useState<number | null>(
     null,
   );
@@ -263,6 +268,7 @@ export default function MobileHealth({
           setPersonId(null);
           setEntries([]);
           setLogKind(null);
+          setSavedNotice("");
         }}
       >
         ‹ All Individuals
@@ -282,6 +288,13 @@ export default function MobileHealth({
           {error}
         </p>
       )}
+      <p className="msh-saved" role="status" aria-live="polite">
+        {savedNotice && (
+          <>
+            <CheckCircle2 size={16} aria-hidden="true" /> {savedNotice}
+          </>
+        )}
+      </p>
       {!loaded ? (
         <p className="msh-empty">Loading health records…</p>
       ) : (
@@ -313,7 +326,10 @@ export default function MobileHealth({
                       type="button"
                       className={`msh-row msh-track-row is-${status.state}`}
                       aria-label={`Log ${status.label} for ${person.name}. ${status.text}`}
-                      onClick={() => setLogKind(status.kind)}
+                      onClick={() => {
+                        setSavedNotice("");
+                        setLogKind(status.kind);
+                      }}
                     >
                       {main}
                     </button>
@@ -385,8 +401,14 @@ export default function MobileHealth({
           kind={logKind}
           todayIso={todayIso}
           onClose={() => setLogKind(null)}
-          onSaved={() => {
+          onSaved={(saved) => {
             setLogKind(null);
+            const time = saved.details.timeOfDay?.trim();
+            setSavedNotice(
+              `Saved: ${healthKindLabel(saved.kind)} for ${person.name} — ${saved.title}, ${formatIsoDay(saved.occurredOn)}${
+                time ? ` at ${formatHealthTime(time)}` : ""
+              }.`,
+            );
             void load();
             onEntrySaved?.();
           }}
@@ -415,7 +437,7 @@ function HealthLogSheet({
   kind: HealthTrackKind;
   todayIso: string;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (saved: HealthTrackEntry) => void;
 }) {
   const [occurredOn, setOccurredOn] = useState(todayIso);
   const [details, setDetails] = useState<Record<string, string>>(() =>
@@ -431,7 +453,13 @@ function HealthLogSheet({
   const label = HEALTH_DATE_LABELS[kind];
 
   const save = async () => {
-    const draft = { kind, occurredOn, details, flaggedAbnormal: false, note };
+    const draft = {
+      kind,
+      occurredOn,
+      details: shownHealthDetails(kind, details),
+      flaggedAbnormal: false,
+      note,
+    };
     const errors = validateHealthTrackDraft(draft);
     if (errors.length > 0) {
       setError(errors[0]);
@@ -440,10 +468,12 @@ function HealthLogSheet({
     setBusy(true);
     setError("");
     try {
-      await api.addHealthTrackEntry(person.id, draft);
-      onSaved();
+      const saved = await api.addHealthTrackEntry(person.id, draft);
+      onSaved(saved);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save.");
+      setError(
+        `Not saved. ${err instanceof Error ? err.message : "Something went wrong — try again."}`,
+      );
       setBusy(false);
     }
   };

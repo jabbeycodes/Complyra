@@ -622,12 +622,15 @@ import {
   healthAlertTargets,
   healthEntryNeedsAlert,
   healthTrackEntryFromRow,
+  healthTrackHistoryFromRow,
   healthTrackTitle,
   isImmunizationOverdue,
   validateHealthCorrection,
+  validateHealthVoidReason,
   lowFluidAlertTargets,
   lowFluidDays,
   validateHealthTrackDraft,
+  type HealthTrackAudit,
   type HealthTrackEntry,
   type HealthTrackEntryDraft,
   type HealthTrackKind,
@@ -13788,9 +13791,9 @@ export class HostedApi implements ComplyraApi {
       .eq("individual_id", individualId)
       .eq("kind", "intake");
     if (error) return;
-    const entries = (data ?? []).map((row) =>
-      healthTrackEntryFromRow(row as Record<string, unknown>),
-    );
+    const entries = (data ?? [])
+      .map((row) => healthTrackEntryFromRow(row as Record<string, unknown>))
+      .filter((entry) => !entry.voidedAt);
     const days = lowFluidDays(entries);
     if (days.length === 0) return;
     const person = await this.individualRecord(individualId);
@@ -13837,9 +13840,19 @@ export class HostedApi implements ComplyraApi {
       ascending: false,
     });
     throwIf(error, "Could not load health records.");
-    const rows = (data ?? []).map((row) =>
-      healthTrackEntryFromRow(row as Record<string, unknown>),
+    // T493: voided entries stay on the record but leave the active list.
+    // Filtered here (not in SQL) so the read works before and after the
+    // void columns land on a database.
+    const active = (data ?? [])
+      .map((row) => healthTrackEntryFromRow(row as Record<string, unknown>))
+      .filter((entry) => !entry.voidedAt);
+    const names = await this.profileNames(
+      active.map((row) => row.recordedByUserId).filter(Boolean),
     );
+    const rows = active.map((row) => ({
+      ...row,
+      recordedByName: names.get(row.recordedByUserId) || "Staff member",
+    }));
     for (const row of rows) {
       if (isImmunizationOverdue(row, rows)) await this.emitHealthAlert(session, row);
     }
@@ -13873,7 +13886,10 @@ export class HostedApi implements ComplyraApi {
       .select("*")
       .single();
     throwIf(error, "Could not save the health record.");
-    const entry = healthTrackEntryFromRow(data as Record<string, unknown>);
+    const entry: HealthTrackEntry = {
+      ...healthTrackEntryFromRow(data as Record<string, unknown>),
+      recordedByName: session.fullName,
+    };
     if (healthEntryNeedsAlert(entry)) await this.emitHealthAlert(session, entry);
     // A backdated intake entry can complete a low-fluid day.
     if (entry.kind === "intake") {
@@ -13882,30 +13898,82 @@ export class HostedApi implements ComplyraApi {
     return entry;
   }
 
-  async deleteHealthTrackEntry(id: string): Promise<void> {
+  /**
+   * T493: void-with-reason replaces hard Remove. The database RPC is the
+   * enforcement point (same authorization as the correction path; stamps
+   * the voider and time server-side; voided rows become immutable).
+   */
+  async voidHealthTrackEntry(id: string, reason: string): Promise<void> {
     const session = await this.requireSession();
     this.requirePermission(session, "health.record");
-    const { data, error } = await this.client
+    const errors = validateHealthVoidReason(reason);
+    if (errors.length > 0) throw new Error(errors[0]);
+    const { error } = await this.client.rpc("void_health_track_entry", {
+      p_entry_id: id,
+      p_reason: reason.trim(),
+    });
+    throwIf(error, "Could not void the health record.");
+    await this.audit(
+      session,
+      "health_track_entry.voided",
+      `${session.fullName} voided a health record`,
+      "health_track_entry",
+      id,
+    );
+  }
+
+  async getHealthTrackAudit(input: {
+    individualId: string;
+    kind?: HealthTrackKind;
+  }): Promise<HealthTrackAudit> {
+    const session = await this.requireSession();
+    if (!canViewHealthTrack(session)) return { versions: [], voided: [] };
+    await this.assertBehaviorIndividual(session, input.individualId);
+    let versionQuery = this.client
+      .from("health_track_entry_history")
+      .select("*")
+      .eq("agency_id", session.agencyId)
+      .eq("individual_id", input.individualId);
+    if (input.kind) versionQuery = versionQuery.eq("kind", input.kind);
+    const { data: versionRows, error } = await versionQuery.order("replaced_at", {
+      ascending: false,
+    });
+    throwIf(error, "Could not load health record history.");
+    let entryQuery = this.client
       .from("health_track_entries")
       .select("*")
-      .eq("id", id)
-      .maybeSingle();
-    throwIf(error, "Could not load the health record.");
-    if (!data || (data as Record<string, unknown>).agency_id !== session.agencyId) {
-      throw new Error("Health record not found.");
-    }
-    const entry = healthTrackEntryFromRow(data as Record<string, unknown>);
-    if (
-      entry.recordedByUserId !== session.userId &&
-      session.permissions["ger.review"] !== true
-    ) {
-      throw new Error("You can only remove health records you recorded.");
-    }
-    const { error: deleteError } = await this.client
-      .from("health_track_entries")
-      .delete()
-      .eq("id", id);
-    throwIf(deleteError, "Could not delete the health record.");
+      .eq("agency_id", session.agencyId)
+      .eq("individual_id", input.individualId);
+    if (input.kind) entryQuery = entryQuery.eq("kind", input.kind);
+    const { data: entryRows, error: entryError } = await entryQuery;
+    throwIf(entryError, "Could not load health record history.");
+    const versions = (versionRows ?? []).map((row) =>
+      healthTrackHistoryFromRow(row as Record<string, unknown>),
+    );
+    const voided = (entryRows ?? [])
+      .map((row) => healthTrackEntryFromRow(row as Record<string, unknown>))
+      .filter((entry) => Boolean(entry.voidedAt))
+      .sort((a, b) => (b.voidedAt ?? "").localeCompare(a.voidedAt ?? ""));
+    const names = await this.profileNames(
+      [
+        ...versions.map((row) => row.replacedByUserId ?? ""),
+        ...voided.map((row) => row.voidedByUserId ?? ""),
+        ...voided.map((row) => row.recordedByUserId ?? ""),
+      ].filter(Boolean),
+    );
+    const nameOf = (id: string | null | undefined) =>
+      (id && names.get(id)) || "Staff member";
+    return {
+      versions: versions.map((row) => ({
+        ...row,
+        replacedByName: nameOf(row.replacedByUserId),
+      })),
+      voided: voided.map((row) => ({
+        ...row,
+        recordedByName: nameOf(row.recordedByUserId),
+        voidedByName: nameOf(row.voidedByUserId),
+      })),
+    };
   }
 
   async correctHealthTrackEntry(
@@ -13925,6 +13993,9 @@ export class HostedApi implements ComplyraApi {
       throw new Error("Health record not found.");
     }
     const existing = healthTrackEntryFromRow(data as Record<string, unknown>);
+    if (existing.voidedAt) {
+      throw new Error("A voided health record cannot be changed.");
+    }
     if (
       existing.recordedByUserId !== session.userId &&
       !canCorrectHealthTrackEntry(session.roleKey)
@@ -13956,7 +14027,14 @@ export class HostedApi implements ComplyraApi {
       .eq("id", id)
       .single();
     throwIf(reloadError, "Could not load the corrected record.");
-    const entry = healthTrackEntryFromRow(updated as Record<string, unknown>);
+    const reloaded = healthTrackEntryFromRow(updated as Record<string, unknown>);
+    const authorNames = await this.profileNames(
+      [reloaded.recordedByUserId].filter(Boolean),
+    );
+    const entry: HealthTrackEntry = {
+      ...reloaded,
+      recordedByName: authorNames.get(reloaded.recordedByUserId) || "Staff member",
+    };
     if (healthEntryNeedsAlert(entry)) await this.emitHealthAlert(session, entry);
     return entry;
   }

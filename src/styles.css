@@ -9352,9 +9352,7 @@ button.qa-row:hover {
 .ger-resolution input,
 .ger-resolution select,
 .ger-resolution textarea,
-.behavior-plan-form textarea,
-.health-track-form input,
-.health-track-form select {
+.behavior-plan-form textarea {
   display: block;
   width: 100%;
   margin-top: 4px;
@@ -9390,6 +9388,103 @@ button.qa-row:hover {
 }
 .health-daily-totals p {
   margin: 4px 0;
+}
+/* T493 — trust basics on health logs: a worded save confirmation, every
+   captured field on the card, a who/when stamp, Edit/Void actions, and
+   the History / Voided trails. Status is in words; the icon is extra. */
+.save-confirm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+  color: var(--color-status-good);
+  font-weight: 600;
+}
+.save-confirm:empty {
+  margin: 0;
+}
+/* Health-track form controls on house tokens only (input, select and the
+   T493 textarea share one look, so the form never mixes two grays). */
+.health-track-form input,
+.health-track-form select,
+.health-track-form textarea {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 7px 9px;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  font: inherit;
+  font-weight: 400;
+  background: var(--color-sheet);
+  color: inherit;
+}
+.record-row.health-entry {
+  align-items: flex-start;
+}
+.health-entry-main {
+  flex: 1;
+  min-width: 0;
+}
+.health-entry-side {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  max-width: 45%;
+}
+.health-entry-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+.health-entry-details > div {
+  display: flex;
+  gap: 4px;
+}
+.health-entry-details dt {
+  font-weight: 600;
+}
+.health-entry-details dt::after {
+  content: ":";
+}
+.health-entry-details dd {
+  margin: 0;
+}
+.health-entry-stamp {
+  font-size: 12px;
+  margin: 6px 0 0;
+}
+.health-entry-actions {
+  display: inline-flex;
+  gap: 10px;
+}
+.health-history-list,
+.health-voided-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  font-size: 12px;
+}
+.health-history-line,
+.health-voided-list li {
+  padding: 4px 0;
+  border-top: 1px solid var(--color-line);
+}
+.health-voided {
+  margin-top: 12px;
+}
+@media (max-width: 860px) {
+  .record-row.health-entry {
+    flex-direction: column;
+  }
+  .health-entry-side {
+    max-width: none;
+    justify-content: flex-start;
+  }
 }
 /* ===== Phone-width responsive pass (stacked on the mobile shell) =====
    Layout only, for the desktop pages the mobile tiles deep-link into.

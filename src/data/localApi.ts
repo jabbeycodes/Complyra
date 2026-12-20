@@ -739,8 +739,10 @@ import {
   lowFluidAlertTargets,
   lowFluidDays,
   validateHealthTrackDraft,
+  validateHealthVoidReason,
   type HealthTrackEntry,
   type HealthTrackEntryDraft,
+  type HealthTrackAudit,
   type HealthTrackEntryHistory,
   type HealthTrackKind,
 } from "./healthTrack";
@@ -1831,7 +1833,16 @@ export interface ComplyraApi {
     individualId: string,
     draft: HealthTrackEntryDraft,
   ): Promise<HealthTrackEntry>;
-  deleteHealthTrackEntry(id: string): Promise<void>;
+  /**
+   * T493: void an entry with a reason. The entry stays on the record
+   * (never a hard delete) and leaves the active list and every rollup.
+   */
+  voidHealthTrackEntry(id: string, reason: string): Promise<void>;
+  /** T493: earlier versions + voided entries for one person's tracker. */
+  getHealthTrackAudit(input: {
+    individualId: string;
+    kind?: HealthTrackKind;
+  }): Promise<HealthTrackAudit>;
   /** Correct an entry with a stated reason; the replaced version is kept. */
   correctHealthTrackEntry(
     id: string,
@@ -15380,7 +15391,8 @@ export class LocalApi implements ComplyraApi {
       (row) =>
         row.agencyId === session.agencyId &&
         row.individualId === individualId &&
-        row.kind === "intake",
+        row.kind === "intake" &&
+        !row.voidedAt,
     );
     const days = lowFluidDays(intake);
     if (days.length === 0) return;
@@ -15419,12 +15431,19 @@ export class LocalApi implements ComplyraApi {
     const session = assertSession(this.store);
     if (!canViewHealthTrack(session)) return [];
     accessibleIndividual(this.store, session, input.individualId);
-    const rows = this.healthTrackEntriesOf().filter(
-      (row) =>
-        row.agencyId === session.agencyId &&
-        row.individualId === input.individualId &&
-        (!input.kind || row.kind === input.kind),
-    );
+    const rows = this.healthTrackEntriesOf()
+      .filter(
+        (row) =>
+          row.agencyId === session.agencyId &&
+          row.individualId === input.individualId &&
+          (!input.kind || row.kind === input.kind) &&
+          // T493: a voided entry stays on the record but leaves the list.
+          !row.voidedAt,
+      )
+      .map((row) => ({
+        ...row,
+        recordedByName: this.healthProfileName(row.recordedByUserId),
+      }));
     // Time-based alert: an overdue immunization alerts once (deduped).
     for (const row of rows) {
       if (isImmunizationOverdue(row, rows)) this.queueHealthAlert(session, row);
@@ -15466,27 +15485,72 @@ export class LocalApi implements ComplyraApi {
       this.queueLowFluidAlerts(session, individualId);
     }
     await persistMeta(this.store);
-    return entry;
+    return { ...entry, recordedByName: session.fullName };
   }
 
-  async deleteHealthTrackEntry(id: string): Promise<void> {
+  private healthProfileName(userId: string | null | undefined): string {
+    if (!userId) return "Staff member";
+    return (
+      this.store.db.profiles.find((p) => p.id === userId)?.fullName ??
+      "Staff member"
+    );
+  }
+
+  /**
+   * T493: void-with-reason replaces hard Remove. Same authorization as the
+   * correction path (author, or an oversight role, in correction scope);
+   * the entry stays on the record with who voided it, when, and why.
+   */
+  async voidHealthTrackEntry(id: string, reason: string): Promise<void> {
     const session = assertSession(this.store);
     assertCan(session, "health.record");
     const entry = this.healthTrackEntriesOf().find(
       (row) => row.id === id && row.agencyId === session.agencyId,
     );
     if (!entry) throw new Error("Health record not found.");
-    accessibleIndividual(this.store, session, entry.individualId);
+    accessibleIndividualForCorrection(this.store, session, entry.individualId);
+    if (entry.voidedAt) throw new Error("This health record is already voided.");
     if (
       entry.recordedByUserId !== session.userId &&
-      session.permissions["ger.review"] !== true
+      !canCorrectHealthTrackEntry(session.roleKey)
     ) {
-      throw new Error("You can only remove health records you recorded.");
+      throw new Error("You can only void health records you recorded.");
     }
-    this.store.db.healthTrackEntries = this.healthTrackEntriesOf().filter(
-      (row) => row.id !== id,
-    );
+    const errors = validateHealthVoidReason(reason);
+    if (errors.length > 0) throw new Error(errors[0]);
+    entry.voidedAt = new Date().toISOString();
+    entry.voidedByUserId = session.userId;
+    entry.voidReason = reason.trim();
     await persistMeta(this.store);
+  }
+
+  async getHealthTrackAudit(input: {
+    individualId: string;
+    kind?: HealthTrackKind;
+  }): Promise<HealthTrackAudit> {
+    const session = assertSession(this.store);
+    if (!canViewHealthTrack(session)) return { versions: [], voided: [] };
+    accessibleIndividual(this.store, session, input.individualId);
+    const inScope = (row: { agencyId: string; individualId: string; kind: HealthTrackKind }) =>
+      row.agencyId === session.agencyId &&
+      row.individualId === input.individualId &&
+      (!input.kind || row.kind === input.kind);
+    const versions = this.healthTrackEntryHistoryOf()
+      .filter(inScope)
+      .sort((a, b) => b.replacedAt.localeCompare(a.replacedAt))
+      .map((row) => ({
+        ...row,
+        replacedByName: this.healthProfileName(row.replacedByUserId),
+      }));
+    const voided = this.healthTrackEntriesOf()
+      .filter((row) => inScope(row) && Boolean(row.voidedAt))
+      .sort((a, b) => (b.voidedAt ?? "").localeCompare(a.voidedAt ?? ""))
+      .map((row) => ({
+        ...row,
+        recordedByName: this.healthProfileName(row.recordedByUserId),
+        voidedByName: this.healthProfileName(row.voidedByUserId),
+      }));
+    return { versions, voided };
   }
 
   async correctHealthTrackEntry(
@@ -15501,6 +15565,7 @@ export class LocalApi implements ComplyraApi {
     );
     if (!entry) throw new Error("Health record not found.");
     accessibleIndividualForCorrection(this.store, session, entry.individualId);
+    if (entry.voidedAt) throw new Error("A voided health record cannot be changed.");
     if (
       entry.recordedByUserId !== session.userId &&
       !canCorrectHealthTrackEntry(session.roleKey)
@@ -15549,7 +15614,7 @@ export class LocalApi implements ComplyraApi {
     Object.assign(entry, corrected);
     if (healthEntryNeedsAlert(entry)) this.queueHealthAlert(session, entry);
     await persistMeta(this.store);
-    return entry;
+    return { ...entry, recordedByName: this.healthProfileName(entry.recordedByUserId) };
   }
 
   // ===== AUDIT-READINESS IMPL (score snapshots) =====

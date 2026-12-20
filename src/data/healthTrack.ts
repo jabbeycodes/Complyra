@@ -153,7 +153,19 @@ export interface HealthTrackEntry {
   flaggedAbnormal: boolean;
   note: string;
   recordedByUserId: string;
+  /**
+   * The recorder's display name (T493: every card says who recorded it).
+   * Resolved by the API on read; absent on rows built before it existed.
+   */
+  recordedByName?: string;
   createdAt: string;
+  /**
+   * T493 void-with-reason: a voided entry stays on the record (never a hard
+   * delete) with who voided it, when, and why. Null/absent = active.
+   */
+  voidedAt?: string | null;
+  voidedByUserId?: string | null;
+  voidReason?: string | null;
 }
 
 export interface ImmunizationDetails {
@@ -205,6 +217,7 @@ export interface EliminationDetails {
 }
 
 export interface VitalsDetails {
+  timeOfDay: string;
   temperatureF: string;
   systolic: string;
   diastolic: string;
@@ -284,6 +297,25 @@ export interface HealthTrackEntryHistory {
   correctionRationale: string | null;
 }
 
+/** A preserved earlier version, with the display name of who replaced it. */
+export interface HealthTrackVersionView extends HealthTrackEntryHistory {
+  replacedByName: string;
+}
+
+/** A voided entry as it stays on the record, with the voider's name. */
+export interface HealthTrackVoidedView extends HealthTrackEntry {
+  voidedByName: string;
+}
+
+/**
+ * The audit read for one Individual's tracker (T493): every preserved
+ * earlier version and every voided entry, read-gated like the entries.
+ */
+export interface HealthTrackAudit {
+  versions: HealthTrackVersionView[];
+  voided: HealthTrackVoidedView[];
+}
+
 // ───────────────────────────── Permission gates ─────────────────────────────
 
 /** DSP/HM/PM/nurse record health entries. */
@@ -305,6 +337,30 @@ export function canCorrectHealthTrackEntry(roleKey: string | null | undefined): 
     roleKey === "nurse" ||
     roleKey === "administrator"
   );
+}
+
+/**
+ * Who may edit (audited) or void one entry: anyone holding health.record
+ * on their own entry, and the oversight roles on any entry in their scope
+ * (scope itself is enforced by the API and the database RPCs). Mirrors
+ * the hosted correct_/void_health_track_entry authorization.
+ */
+export function canEditHealthTrackEntryRow(
+  session: Pick<SessionUser, "userId" | "roleKey" | "permissions"> | null,
+  entry: Pick<HealthTrackEntry, "recordedByUserId" | "voidedAt">,
+): boolean {
+  if (!session || session.permissions["health.record"] !== true) return false;
+  if (entry.voidedAt) return false;
+  if (entry.recordedByUserId === session.userId) return true;
+  return canCorrectHealthTrackEntry(session.roleKey);
+}
+
+/** A void keeps the entry on the record; the reason is required. */
+export function validateHealthVoidReason(reason: string): string[] {
+  const clean = (reason ?? "").trim();
+  if (!clean) return ["Give a reason for voiding this entry — it stays on the record."];
+  if (clean.length > 500) return ["Keep the void reason under 500 characters."];
+  return [];
 }
 
 /** Read access rides the chart gates; auditors see everything, read-only. */
@@ -565,6 +621,7 @@ export function validateHealthTrackDraft(draft: HealthTrackEntryDraft): string[]
       d.weightLb?.trim() ||
       d.heightIn?.trim();
     if (!any) errors.push("Enter at least one vital sign.");
+    badTime(d.timeOfDay);
     badNumber(d.temperatureF, "Temperature", 80, 115);
     badNumber(d.systolic, "Systolic blood pressure", 40, 300);
     badNumber(d.diastolic, "Diastolic blood pressure", 20, 200);
@@ -921,5 +978,34 @@ export function healthTrackEntryFromRow(
     note: (row.note as string | null) ?? "",
     recordedByUserId: row.recorded_by_user_id as string,
     createdAt: row.created_at as string,
+    voidedAt: (row.voided_at as string | null | undefined) ?? null,
+    voidedByUserId: (row.voided_by as string | null | undefined) ?? null,
+    voidReason: (row.void_reason as string | null | undefined) ?? null,
+  };
+}
+
+export function healthTrackHistoryFromRow(
+  row: Record<string, unknown>,
+): HealthTrackEntryHistory {
+  const kind = row.kind as string;
+  return {
+    id: row.id as string,
+    entryId: row.entry_id as string,
+    agencyId: row.agency_id as string,
+    individualId: row.individual_id as string,
+    kind: (HEALTH_TRACK_KINDS as readonly string[]).includes(kind)
+      ? (kind as HealthTrackKind)
+      : "lab",
+    occurredOn: row.occurred_on as string,
+    title: (row.title as string | null) ?? "",
+    details: (row.details as Record<string, string> | null) ?? {},
+    flaggedAbnormal: row.flagged_abnormal === true,
+    note: (row.note as string | null) ?? "",
+    recordedByUserId: row.recorded_by_user_id as string,
+    entryCreatedAt: row.entry_created_at as string,
+    replacedByUserId: (row.replaced_by as string | null) ?? null,
+    replacedAt: row.replaced_at as string,
+    isCorrection: row.is_correction === true,
+    correctionRationale: (row.correction_rationale as string | null) ?? null,
   };
 }
