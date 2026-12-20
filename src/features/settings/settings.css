@@ -43,8 +43,10 @@
 
 /* D71 GPS clock-in: the house pin. Warm paper cards, big targets, one house
  * edited at a time. */
-.house-gps-pin-controls { display: grid; gap: 8px; min-width: 0; flex: 1 1 26rem; }
-.house-gps-pin-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.settings-section .settings-row.house-gps-pin { flex-direction: column; align-items: stretch; gap: 14px; }
+.house-gps-pin > span { max-width: 44rem; }
+.house-gps-pin-controls { display: grid; gap: 8px; min-width: 0; width: 100%; }
+.house-gps-pin-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); align-items: start; }
 .house-gps-pin-card { padding: 14px 16px; border: 1px solid var(--color-line); border-radius: var(--radius-card, 14px); background: var(--color-paper-3); color: var(--text); }
 .house-gps-pin-summary { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; justify-content: space-between; }
 .house-gps-pin-summary > div { min-width: 0; flex: 1 1 16rem; }
