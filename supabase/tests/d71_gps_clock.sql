@@ -48,6 +48,7 @@ set local role authenticated;
 select is(clock_location_required(), false, 'No pin: the Time Clock does not ask for location');
 select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','in','hub','d7100000-0000-0000-0000-000000000001','web')$$, 'No pin: a phone clock-in with no location is accepted');
 reset role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 delete from hr_punches where agency_id='a7100000-0000-0000-0000-000000000001';
 
 -- 3-8. Who sets the pin.
