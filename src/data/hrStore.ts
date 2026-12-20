@@ -201,6 +201,63 @@ export function punchDayRange(d: Date = new Date()): { from: string; to: string 
   };
 }
 
+/**
+ * T544: the window a self-service clock (phone + Hub Time clock) reads to
+ * know whether the person is clocked in — from KIOSK_STATE_WINDOW_DAYS ago
+ * to the end of today (Central). Today's window alone missed an open
+ * clock-in from before Central midnight: the phone said "clocked out" and
+ * offered Clock in, the store refused it ("Already clocked in"), and the
+ * punch was stranded with no Clock out. Same lookback as the kiosk.
+ */
+export function punchStateWindow(d: Date = new Date()): { from: string; to: string } {
+  return {
+    from: new Date(d.getTime() - KIOSK_STATE_WINDOW_DAYS * 86_400_000).toISOString(),
+    to: punchDayRange(d).to,
+  };
+}
+
+/** What a self-service clock shows: the clock state and today's punches. */
+export interface SelfClockView {
+  clockedIn: boolean;
+  /** Start of the open clock-in, possibly on an earlier Central day. */
+  sinceIso: string | null;
+  /** True when the open clock-in started before today (Central). */
+  openFromEarlierDay: boolean;
+  /**
+   * Today's punches (Central day), oldest first — plus the open clock-in
+   * when it started on an earlier day, so a stranded punch is visible.
+   */
+  punches: HrPunch[];
+}
+
+/**
+ * Derive the self-service clock view from punches read over
+ * punchStateWindow(). The state comes from the same walk as the kiosk
+ * (kioskStateFromPunches), never from "is the last row an in".
+ */
+export function selfClockView(punches: HrPunch[], now: Date = new Date()): SelfClockView {
+  const nowMs = now.getTime();
+  const sorted = punches
+    .filter((p) => punchMs(p.punchedAt) <= nowMs)
+    .sort((a, b) => punchMs(a.punchedAt) - punchMs(b.punchedAt));
+  const state = kioskStateFromPunches("", sorted);
+  const today = centralTodayIso(now);
+  const sinceMs = state.sinceIso === null ? null : punchMs(state.sinceIso);
+  const openFromEarlierDay =
+    state.clockedIn && state.sinceIso !== null && centralTodayIso(new Date(state.sinceIso)) !== today;
+  const shown = sorted.filter(
+    (p) =>
+      centralTodayIso(new Date(p.punchedAt)) === today ||
+      (openFromEarlierDay && sinceMs !== null && punchMs(p.punchedAt) >= sinceMs),
+  );
+  return {
+    clockedIn: state.clockedIn,
+    sinceIso: state.clockedIn ? state.sinceIso : null,
+    openFromEarlierDay,
+    punches: shown,
+  };
+}
+
 export type HrShiftInput = Omit<HrShift, "id" | "agencyId" | "createdBy"> & {
   createdBy?: string;
 };
@@ -2072,10 +2129,6 @@ export class SupabaseHrStore implements HrStore {
     return (data ?? []).map(mapPunch);
   }
 
-  private dayRange(d = new Date()): { from: string; to: string } {
-    return punchDayRange(d);
-  }
-
   /**
    * Friendly pre-check for hub.remote_punch before a hub clock in/out. The
    * hr_punches_insert_remote RLS policy is the real server-side gate; this
@@ -2099,7 +2152,9 @@ export class SupabaseHrStore implements HrStore {
 
   async clockIn(note?: string): Promise<HrPunch> {
     await this.requireRemotePunchGrant("in");
-    const { from, to } = this.dayRange();
+    // T544: the open clock-in may predate today (an evening or overnight
+    // shift) — read the same lookback the kiosk does, never just today.
+    const { from, to } = punchStateWindow();
     const todays = await this.listPunches(this.userId, from, to);
     // Domain punch guard throws a user-facing message when already clocked in.
     validateClockIn(todays, nowIso());
@@ -2126,7 +2181,9 @@ export class SupabaseHrStore implements HrStore {
 
   async clockOut(note?: string): Promise<HrPunch> {
     await this.requireRemotePunchGrant("out");
-    const { from, to } = this.dayRange();
+    // T544: the open clock-in may predate today (an evening or overnight
+    // shift) — read the same lookback the kiosk does, never just today.
+    const { from, to } = punchStateWindow();
     const todays = await this.listPunches(this.userId, from, to);
     // Domain punch guard throws a user-facing message when nothing is open.
     validateClockOut(todays);
@@ -6145,10 +6202,6 @@ class LocalHrStore implements HrStore {
       .sort((a, b) => (a.punchedAt < b.punchedAt ? -1 : 1));
   }
 
-  private dayRange(d = new Date()): { from: string; to: string } {
-    return punchDayRange(d);
-  }
-
   /**
    * Local mirror of the hr_punches_insert_remote RLS gate: hub clock in/out
    * from a personal device REQUIRE an individual hub.remote_punch grant —
@@ -6167,7 +6220,9 @@ class LocalHrStore implements HrStore {
 
   async clockIn(note?: string): Promise<HrPunch> {
     await this.requireRemotePunchGrantLocal("in");
-    const { from, to } = this.dayRange();
+    // T544: the open clock-in may predate today (an evening or overnight
+    // shift) — read the same lookback the kiosk does, never just today.
+    const { from, to } = punchStateWindow();
     const todays = await this.listPunches(this.userId, from, to);
     validateClockIn(todays, nowIso());
     return this.mutate((b) => {
@@ -6193,7 +6248,9 @@ class LocalHrStore implements HrStore {
 
   async clockOut(note?: string): Promise<HrPunch> {
     await this.requireRemotePunchGrantLocal("out");
-    const { from, to } = this.dayRange();
+    // T544: the open clock-in may predate today (an evening or overnight
+    // shift) — read the same lookback the kiosk does, never just today.
+    const { from, to } = punchStateWindow();
     const todays = await this.listPunches(this.userId, from, to);
     validateClockOut(todays);
     return this.mutate((b) => {
