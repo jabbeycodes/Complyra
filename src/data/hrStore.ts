@@ -1079,6 +1079,14 @@ export function punchLocationColumns(location?: PunchLocationInput): Record<stri
   };
 }
 
+/** D71: the error a write gets when the location columns are not deployed yet. */
+export function isMissingLocationColumn(error: { message?: string; code?: string } | null): boolean {
+  if (!error) return false;
+  const text = String(error.message ?? "");
+  const namesColumn = /punch_lat|punch_lng|accuracy_m|location_mock/.test(text);
+  return namesColumn && (error.code === "PGRST204" || error.code === "42703" || /column/i.test(text));
+}
+
 function mapCorrection(r: Record<string, unknown>): HrPunchCorrection {
   return {
     id: String(r.id),
@@ -2191,6 +2199,25 @@ export class SupabaseHrStore implements HrStore {
     );
   }
 
+  /**
+   * D71: insert a self phone / web punch with the fix read at the punch
+   * moment; the database decides (hr_punches_b_geofence). Migrations are
+   * applied to the hosted database separately from the app deploy, so if the
+   * location columns do not exist yet (PostgREST PGRST204 / Postgres 42703)
+   * the punch is retried without them — clock-in keeps working exactly as
+   * before until the migration lands.
+   */
+  private async insertSelfPunch(
+    row: Record<string, unknown>,
+    location?: PunchLocationInput,
+  ): Promise<{ data: unknown; error: { message: string; code?: string } | null }> {
+    const located = punchLocationColumns(location);
+    const first = await this.client.from("hr_punches").insert({ ...row, ...located }).select().single();
+    if (!first.error || Object.keys(located).length === 0) return first;
+    if (!isMissingLocationColumn(first.error)) return first;
+    return this.client.from("hr_punches").insert(row).select().single();
+  }
+
   async clockIn(note?: string, location?: PunchLocationInput): Promise<HrPunch> {
     await this.requireRemotePunchGrant("in");
     // T544: the open clock-in may predate today (an evening or overnight
@@ -2199,9 +2226,8 @@ export class SupabaseHrStore implements HrStore {
     const todays = await this.listPunches(this.userId, from, to);
     // Domain punch guard throws a user-facing message when already clocked in.
     validateClockIn(todays, nowIso());
-    const { data, error } = await this.client
-      .from("hr_punches")
-      .insert({
+    const { data, error } = await this.insertSelfPunch(
+      {
         agency_id: this.agencyId,
         site_id: null,
         staff_id: this.userId,
@@ -2213,11 +2239,9 @@ export class SupabaseHrStore implements HrStore {
         // H-C1: NOT NULL with no default. The database stamps it too
         // (hr_punches_stamp_actor), but the insert must stand on its own.
         created_by: this.userId,
-        // D71: the fix read at the punch moment; the database decides.
-        ...punchLocationColumns(location),
-      })
-      .select()
-      .single();
+      },
+      location,
+    );
     throwPunchRefusal(error, "Could not clock in");
     return mapPunch(data as Record<string, unknown>);
   }
@@ -2230,9 +2254,8 @@ export class SupabaseHrStore implements HrStore {
     const todays = await this.listPunches(this.userId, from, to);
     // Domain punch guard throws a user-facing message when nothing is open.
     validateClockOut(todays);
-    const { data, error } = await this.client
-      .from("hr_punches")
-      .insert({
+    const { data, error } = await this.insertSelfPunch(
+      {
         agency_id: this.agencyId,
         site_id: null,
         staff_id: this.userId,
@@ -2244,11 +2267,9 @@ export class SupabaseHrStore implements HrStore {
         // H-C1: NOT NULL with no default. The database stamps it too
         // (hr_punches_stamp_actor), but the insert must stand on its own.
         created_by: this.userId,
-        // D71: the fix read at the punch moment; the database decides.
-        ...punchLocationColumns(location),
-      })
-      .select()
-      .single();
+      },
+      location,
+    );
     throwPunchRefusal(error, "Could not clock out");
     return mapPunch(data as Record<string, unknown>);
   }

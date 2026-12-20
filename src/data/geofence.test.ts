@@ -20,7 +20,14 @@ import {
   validateHousePin,
   type GeofenceHouse,
 } from "./geofence";
-import { createHrStore, punchLocationColumns, throwPunchRefusal } from "./hrStore";
+import {
+  SupabaseHrStore,
+  createHrStore,
+  isMissingLocationColumn,
+  punchLocationColumns,
+  throwPunchRefusal,
+} from "./hrStore";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { LocalApi, MemoryStore } from "./localApi";
 import { createEvergreenSeed, DEMO_AGENCY_CODE } from "./seed";
 import * as appTypes from "./types";
@@ -176,6 +183,14 @@ describe("the hosted insert carries only the fix", () => {
     assert.deepEqual(cols, { punch_lat: 1, punch_lng: 2, accuracy_m: 3, location_mock: true });
   });
 
+  test("before the migration lands, a missing location column is recognised (the punch retries without it)", () => {
+    assert.equal(isMissingLocationColumn({ code: "PGRST204", message: "Could not find the 'punch_lat' column of 'hr_punches' in the schema cache" }), true);
+    assert.equal(isMissingLocationColumn({ code: "42703", message: 'column "accuracy_m" of relation "hr_punches" does not exist' }), true);
+    assert.equal(isMissingLocationColumn({ code: "P0001", message: "You look about 0.4 miles from Maple House." }), false);
+    assert.equal(isMissingLocationColumn({ code: "42501", message: "new row violates row-level security policy" }), false);
+    assert.equal(isMissingLocationColumn(null), false);
+  });
+
   test("a database refusal (P0001) reaches the person word for word", () => {
     const words = "You look about 0.4 miles from Maple House. Clock in when you arrive at the house.";
     assert.throws(() => throwPunchRefusal({ code: "P0001", message: words }, "Could not clock in"), (e: Error) => e.message === words);
@@ -287,5 +302,71 @@ describe("local API: house pins", () => {
     await api.signOut();
     await signInAs(username(dspA.userId));
     assert.equal((await api.clockLocationRequirement()).required, false);
+  });
+});
+
+describe("hosted store: the punch insert", () => {
+  type Row = Record<string, unknown>;
+  /** hr_punches as the database answers it, with or without the D71 columns. */
+  function fakeClient(opts: { migrated: boolean; refuse?: string }) {
+    const rows: Row[] = [];
+    const inserts: Row[] = [];
+    const from = (table: string) => {
+      let pending: Row | null = null;
+      let error: { message: string; code?: string } | null = null;
+      const chain: Record<string, unknown> = {};
+      const list = () => (table === "hr_punches" ? rows : [{ id: "grant-1" }]);
+      for (const m of ["select", "order", "is", "eq", "gte", "lte"]) chain[m] = () => chain;
+      chain.insert = (values: Row) => {
+        inserts.push(values);
+        if (!opts.migrated && "punch_lat" in values) {
+          error = { code: "PGRST204", message: "Could not find the 'accuracy_m' column of 'hr_punches' in the schema cache" };
+        } else if (opts.refuse) {
+          error = { code: "P0001", message: opts.refuse };
+        } else {
+          pending = { ...values, id: `p-${rows.length + 1}`, distance_m: "punch_lat" in values ? 42 : null };
+          rows.push(pending);
+        }
+        return chain;
+      };
+      chain.single = async () => (error ? { data: null, error } : { data: pending, error: null });
+      chain.maybeSingle = async () => ({ data: list()[0] ?? null, error: null });
+      chain.then = (ok: (v: unknown) => unknown) => Promise.resolve({ data: list(), error: null }).then(ok);
+      return chain;
+    };
+    const client = {
+      from,
+      rpc: async (name: string) =>
+        name === "phone_clock_allowed" ? { data: true, error: null } : { data: null, error: { message: name } },
+    } as unknown as SupabaseClient;
+    return { client, rows, inserts };
+  }
+  const FIX = { fix: { lat: LAT, lng: LNG, accuracyM: 9 } };
+
+  test("the fix is sent with the punch and the server's distance is read back", async () => {
+    const { client, inserts } = fakeClient({ migrated: true });
+    const punch = await new SupabaseHrStore(client, "agency-h", "staff-h").clockIn(undefined, FIX);
+    assert.equal(inserts[0].punch_lat, LAT);
+    assert.equal(inserts[0].accuracy_m, 9);
+    assert.ok(!("distance_m" in inserts[0]), "the client never sends the distance");
+    assert.equal(punch.distanceM, 42);
+  });
+
+  test("the database refusal is shown word for word", async () => {
+    const words = "You look about 0.4 miles from Maple House. Clock in when you arrive at the house.";
+    const { client } = fakeClient({ migrated: true, refuse: words });
+    await assert.rejects(
+      () => new SupabaseHrStore(client, "agency-h", "staff-h").clockIn(undefined, FIX),
+      (e: Error) => e.message === words,
+    );
+  });
+
+  test("before the migration is applied, the punch still saves (retried without the location columns)", async () => {
+    const { client, rows, inserts } = fakeClient({ migrated: false });
+    const punch = await new SupabaseHrStore(client, "agency-h", "staff-h").clockIn(undefined, FIX);
+    assert.equal(inserts.length, 2);
+    assert.ok(!("punch_lat" in inserts[1]));
+    assert.equal(rows.length, 1);
+    assert.equal(punch.kind, "in");
   });
 });
