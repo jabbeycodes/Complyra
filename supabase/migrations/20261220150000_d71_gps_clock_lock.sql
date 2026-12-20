@@ -149,6 +149,7 @@ $$;
 grant execute on function private.haversine_m(double precision, double precision, double precision, double precision) to authenticated;
 
 -- "900 feet", "0.4 miles", "12 miles" — US words for a plain sentence.
+-- numeric round() (half away from zero) so the TS mirror matches exactly.
 -- Mirror: describeDistance in src/data/geofence.ts.
 create or replace function private.describe_distance(p_meters double precision)
 returns text
@@ -158,11 +159,11 @@ as $$
   select case
     when p_meters is null then 'an unknown distance'
     when p_meters * 3.28084 < 1000 then
-      greatest(50, (round(p_meters * 3.28084 / 50) * 50))::int::text || ' feet'
+      greatest(50, round((p_meters * 3.28084 / 50)::numeric) * 50)::int::text || ' feet'
     when p_meters / 1609.344 < 9.95 then
       case when round((p_meters / 1609.344)::numeric, 1) = 1.0 then '1 mile'
            else to_char(round((p_meters / 1609.344)::numeric, 1), 'FM990.0') || ' miles' end
-    else round(p_meters / 1609.344)::int::text || ' miles'
+    else round((p_meters / 1609.344)::numeric)::int::text || ' miles'
   end;
 $$;
 
@@ -320,7 +321,7 @@ begin
 
   new.geofence_site_id := v_best_site;
   if v_has_fix then
-    new.distance_m := round(v_best_d)::integer;
+    new.distance_m := round(v_best_d::numeric)::integer;
   end if;
 
   if v_has_fix and v_best_inside then
@@ -610,9 +611,9 @@ as $$
   cross join lateral (
     select 'away_from_house'::text as kind where 'outside_geofence' = any(hp.exception_flags)
     union all
-    select 'no_location' where 'no_location' = any(hp.exception_flags)
+    select 'no_location'::text where 'no_location' = any(hp.exception_flags)
     union all
-    select 'mock_location' where 'mock_location' = any(hp.exception_flags)
+    select 'mock_location'::text where 'mock_location' = any(hp.exception_flags)
   ) k
   where hp.agency_id = p_agency_id
     and (p_staff_id is null or hp.staff_id = p_staff_id)

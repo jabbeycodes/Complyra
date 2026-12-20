@@ -262,6 +262,8 @@ import {
   resolvePunchAccess,
 } from "./kioskContracts";
 import { PHONE_CLOCK_OFF_MESSAGE } from "../../data/housePhoneClock";
+import type { ClockLocationRequirement } from "../../data/geofence";
+import { preparePunchLocation, type PositionReader } from "../../data/punchLocationCapture";
 import "./employeeHub.css";
 
 export interface HubStaffEntry {
@@ -737,6 +739,11 @@ export function EmployeeHubShell({
     () => (api ? () => api.phoneClockAllowed() : undefined),
     [api],
   );
+  // D71: does the next punch need a location (every house pinned + locked)?
+  const clockLocationCheck = useMemo(
+    () => (api ? () => api.clockLocationRequirement() : undefined),
+    [api],
+  );
   // HR owns Attendance / Timecards / Payroll by role (founder decision
   // 2026-10-31), independent of stored template keys — the render and
   // badge gates below use the same helper as the tab registry's roleAny.
@@ -984,6 +991,7 @@ export function EmployeeHubShell({
             store={store}
             onChanged={refresh}
             phoneClockAllowed={phoneClockCheck}
+            clockLocation={clockLocationCheck}
             onLateClockIn={onLateClockIn}
           />
         </TabsPanel>
@@ -1793,6 +1801,8 @@ export function TimeClockTab({
   onChanged,
   initialGrant,
   phoneClockAllowed,
+  clockLocation,
+  readLocation,
   onLateClockIn,
 }: {
   session: SessionUser;
@@ -1802,6 +1812,10 @@ export function TimeClockTab({
   initialGrant?: "allowed" | "denied" | "house_off";
   /** House phone clock: false when the person's home has it turned off. */
   phoneClockAllowed?: () => Promise<boolean>;
+  /** D71 GPS clock-in: does the punch need a location? */
+  clockLocation?: () => Promise<ClockLocationRequirement>;
+  /** Test seam: how the phone's position is read (default: the device). */
+  readLocation?: PositionReader;
   onLateClockIn?: (input: {
     staffId: string;
     scheduledStart: string;
@@ -1872,12 +1886,23 @@ export function TimeClockTab({
   const view = selfClockView(punches);
   const clockedIn = view.clockedIn;
 
+  const [locating, setLocating] = useState(false);
+
   const act = async (kind: "in" | "out") => {
     setBusy(true);
     setError("");
     try {
+      // D71: read the location at the punch moment, only when it decides
+      // the punch. The database makes the decision either way.
+      setLocating(Boolean(clockLocation));
+      const prepared = await preparePunchLocation({ kind, requirement: clockLocation, read: readLocation });
+      setLocating(false);
+      if (!prepared.ok) {
+        setError(prepared.message);
+        return;
+      }
       if (kind === "in") {
-        const punch = await store.clockIn();
+        const punch = await store.clockIn(undefined, prepared.location);
         setRingPunchId(punch.id);
         if (onLateClockIn) {
           try {
@@ -1902,12 +1927,13 @@ export function TimeClockTab({
             // The punch is already saved. A missing schedule must not undo it.
           }
         }
-      } else setRingPunchId((await store.clockOut()).id);
+      } else setRingPunchId((await store.clockOut(undefined, prepared.location)).id);
       onChanged();
       load();
     } catch (err) {
       setError(errMessage(err, kind === "in" ? "Could not clock in." : "Could not clock out."));
     } finally {
+      setLocating(false);
       setBusy(false);
     }
   };
@@ -1951,7 +1977,7 @@ export function TimeClockTab({
           onClick={() => act(clockedIn ? "out" : "in")}
         >
           <Clock size={28} aria-hidden="true" />
-          {busy ? "Saving…" : clockedIn ? "Clock Out" : "Clock In"}
+          {locating ? "Checking your location…" : busy ? "Saving…" : clockedIn ? "Clock Out" : "Clock In"}
         </button>
       )}
       <h3 style={{ margin: "20px 0 8px" }}>Today's punches</h3>

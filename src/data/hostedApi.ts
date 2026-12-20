@@ -1,4 +1,15 @@
 import {
+  DEFAULT_GEOFENCE_RADIUS_M,
+  GEOFENCE_PIN_REFUSED_MESSAGE,
+  locationRequiredFor,
+  validateHousePin,
+  type ClockLocationRequirement,
+  type GeofenceHouse,
+  type HouseGpsPin,
+  type HouseGpsPinInput,
+} from "./geofence";
+import type { GeocodeMatch } from "./geocode";
+import {
   canChangeHousePhoneClock,
   PHONE_CLOCK_REFUSED_MESSAGE,
   seesHousePhoneClock,
@@ -695,7 +706,7 @@ import {
   normalizeSiteReview,
   type SiteFacts,
 } from "./siteReview";
-import { agencyStateCode, siteLocationFrom, type SiteAddressParts } from "./siteAddress";
+import { agencyStateCode, formatSiteAddressLine, siteLocationFrom, type SiteAddressParts } from "./siteAddress";
 import {
   blobToDataUrl,
   canManageAgencyLogo,
@@ -7686,6 +7697,55 @@ export class HostedApi implements ComplyraApi {
       p_enabled: enabled,
     });
     throwIf(error, "Could not change phone clock-in.");
+  }
+
+  async clockLocationRequirement(): Promise<ClockLocationRequirement> {
+    const session = await this.requireSession();
+    const { data, error } = await this.client.rpc("clock_location_required", {
+      p_agency_id: session.agencyId,
+    });
+    throwIf(error, "Could not check GPS clock-in.");
+    // The database decides the punch itself (hr_punches_b_geofence), so the
+    // house list stays on the server.
+    return { required: data === true, houses: [] };
+  }
+
+  async listHouseGpsPins(): Promise<HouseGpsPin[]> {
+    const session = await this.requireSession();
+    if (!seesHousePhoneClock(session)) return [];
+    const { data, error } = await this.client.rpc("list_site_gps_pins", {
+      p_agency_id: session.agencyId,
+    });
+    throwIf(error, "Could not load the house pins.");
+    return ((data ?? []) as Record<string, unknown>[]).map((row) => mapHouseGpsPin(row, session));
+  }
+
+  async setHouseGpsPin(siteId: string, input: HouseGpsPinInput) {
+    const session = await this.requireSession();
+    if (!canChangeHousePhoneClock(session, siteId)) throw new Error(GEOFENCE_PIN_REFUSED_MESSAGE);
+    validateHousePin(input);
+    // The database checks timeclock.manage_remote_punch again and writes the
+    // audit row (site.gps_pin_changed).
+    const { error } = await this.client.rpc("set_site_gps_pin", {
+      p_site_id: siteId,
+      p_latitude: input.latitude,
+      p_longitude: input.longitude,
+      p_radius_m: input.radiusM,
+      p_gps_required: input.gpsRequired,
+      p_source: input.source,
+    });
+    if (error && (error as { code?: string }).code === "P0001") throw new Error(error.message);
+    throwIf(error, "Could not save the house pin.");
+  }
+
+  async geocodeHouseAddress(addressLine: string): Promise<GeocodeMatch | null> {
+    await this.requireSession();
+    const address = addressLine.trim();
+    if (!address) return null;
+    const result = await invokeEdgeFunction<{ match?: GeocodeMatch | null }>(this.client, "geocode-address", {
+      address,
+    });
+    return result?.match ?? null;
   }
 
   async saveSiteFacts(siteId: string, facts: Partial<SiteFacts>) {
@@ -19259,6 +19319,31 @@ function mapHmDspReview(
     dspId: row.dsp_id as string,
     rating: Number(row.rating) as 1 | 2 | 3 | 4 | 5,
     updatedAt: row.updated_at as string,
+  };
+}
+
+/** D71: one row of public.list_site_gps_pins. */
+function mapHouseGpsPin(
+  row: Record<string, unknown>,
+  session: Parameters<typeof canChangeHousePhoneClock>[0],
+): HouseGpsPin {
+  const source = row.pin_source;
+  return {
+    siteId: row.id as string,
+    name: row.name as string,
+    addressLine: formatSiteAddressLine({
+      address: row.address as string | null,
+      city: row.city as string | null,
+      zip: row.zip as string | null,
+      stateCode: row.state_code as string | null,
+    }),
+    latitude: row.latitude == null ? null : Number(row.latitude),
+    longitude: row.longitude == null ? null : Number(row.longitude),
+    radiusM: row.geofence_radius_m == null ? DEFAULT_GEOFENCE_RADIUS_M : Number(row.geofence_radius_m),
+    gpsRequired: row.gps_required !== false,
+    pinSource: source === "geocoded" || source === "device" || source === "manual" ? source : null,
+    pinSetAt: row.pin_set_at == null ? null : String(row.pin_set_at),
+    canChange: canChangeHousePhoneClock(session, row.id as string),
   };
 }
 

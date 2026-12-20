@@ -14,6 +14,8 @@ import {
   type PunchAccess,
 } from "../employeeHub/kioskContracts";
 import { PHONE_CLOCK_OFF_MESSAGE } from "../../data/housePhoneClock";
+import type { ClockLocationRequirement } from "../../data/geofence";
+import { preparePunchLocation, type PositionReader } from "../../data/punchLocationCapture";
 import { centralTodayIso, formatCentralTime } from "./mar";
 
 /**
@@ -30,6 +32,8 @@ export default function MobileTimeClock({
   session,
   onBack,
   phoneClockAllowed,
+  clockLocation,
+  readLocation,
   initialGrant,
 }: {
   store: HrStore;
@@ -37,6 +41,10 @@ export default function MobileTimeClock({
   onBack: () => void;
   /** House phone clock: false when the person's home has it turned off. */
   phoneClockAllowed?: () => Promise<boolean>;
+  /** D71 GPS clock-in: does the punch need a location? */
+  clockLocation?: () => Promise<ClockLocationRequirement>;
+  /** Test seam: how the phone's position is read (default: the device). */
+  readLocation?: PositionReader;
   /** Test/SSR seed for the punch access check. */
   initialGrant?: Exclude<PunchAccess, "unknown">;
 }) {
@@ -97,11 +105,28 @@ export default function MobileTimeClock({
   const view = selfClockView(punches);
   const clockedIn = view.clockedIn;
 
+  const [locating, setLocating] = useState(false);
+
   const act = async () => {
     setBusy(true);
     setError("");
     try {
-      const punch = clockedIn ? await store.clockOut() : await store.clockIn();
+      // D71: read the location at the punch moment, only when it decides
+      // the punch. The database makes the decision either way.
+      setLocating(Boolean(clockLocation));
+      const prepared = await preparePunchLocation({
+        kind: clockedIn ? "out" : "in",
+        requirement: clockLocation,
+        read: readLocation,
+      });
+      setLocating(false);
+      if (!prepared.ok) {
+        setError(prepared.message);
+        return;
+      }
+      const punch = clockedIn
+        ? await store.clockOut(undefined, prepared.location)
+        : await store.clockIn(undefined, prepared.location);
       setRingPunchId(punch.id);
       load();
     } catch (err) {
@@ -113,6 +138,7 @@ export default function MobileTimeClock({
             : "Could not clock in.",
       );
     } finally {
+      setLocating(false);
       setBusy(false);
     }
   };
@@ -157,7 +183,7 @@ export default function MobileTimeClock({
           onClick={() => void act()}
         >
           <Clock size={18} aria-hidden="true" />{" "}
-          {busy ? "Saving…" : clockedIn ? "Clock out" : "Clock in"}
+          {locating ? "Checking your location…" : busy ? "Saving…" : clockedIn ? "Clock out" : "Clock in"}
         </button>
       )}
       <h4 className="msh-pass-title">Today's punches</h4>

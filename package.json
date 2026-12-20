@@ -22,6 +22,7 @@
     "test:db": "supabase test db",
     "test:hosted": "node --import tsx --import ./src/testSupport/cssStub.mts scripts/verify-local-hosted.ts",
     "seed:repair-site-addresses": "tsx scripts/repair-site-addresses.ts",
+    "seed:backfill-site-pins": "tsx scripts/backfill-site-pins.ts",
     "verify:report-library": "tsx scripts/verify-report-library.ts"
   },
   "dependencies": {

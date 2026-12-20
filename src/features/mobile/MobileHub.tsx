@@ -87,6 +87,8 @@ export default function MobileHub({
     [session.agencyId, session.userId],
   );
   const phoneClockCheck = useCallback(() => api.phoneClockAllowed(), [api]);
+  // D71: does the next punch need a location (every house pinned + locked)?
+  const clockLocationCheck = useCallback(() => api.clockLocationRequirement(), [api]);
   const [section, setSection] = useState<HubSection>(startSection ?? "home");
   const isAuditor = session.roleKey === "auditor";
   /** Scores guide: which section to land on, and where Back returns. */
@@ -112,6 +114,7 @@ export default function MobileHub({
         store={store}
         session={session}
         phoneClockAllowed={phoneClockCheck}
+        clockLocation={clockLocationCheck}
         onBack={() => setSection("home")}
       />
     );
