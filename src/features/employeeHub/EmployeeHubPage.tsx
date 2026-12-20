@@ -190,6 +190,10 @@ import type {
 } from "../../data/hr";
 import {
   createHrStore,
+  kioskStartLabel,
+  punchDayRange,
+  punchStateWindow,
+  selfClockView,
   type HrDocumentInput,
   type HrReadinessRequirementInput,
   type HrShiftInput,
@@ -1848,8 +1852,11 @@ export function TimeClockTab({
   const load = () => {
     setLoading(true);
     setError("");
+    // T544: real Central-day instants plus the kiosk lookback, so an
+    // evening (or last night's) open clock-in is found and can be closed.
+    const window = punchStateWindow();
     store
-      .listPunches(session.userId, `${stamp}T00:00:00`, `${stamp}T23:59:59`)
+      .listPunches(session.userId, window.from, window.to)
       .then((p) => {
         setPunches(p);
         setLoading(false);
@@ -1862,8 +1869,8 @@ export function TimeClockTab({
 
   useEffect(load, [store, session.userId, stamp]);
 
-  const last = punches[punches.length - 1];
-  const clockedIn = last?.kind === "in";
+  const view = selfClockView(punches);
+  const clockedIn = view.clockedIn;
 
   const act = async (kind: "in" | "out") => {
     setBusy(true);
@@ -1874,7 +1881,8 @@ export function TimeClockTab({
         setRingPunchId(punch.id);
         if (onLateClockIn) {
           try {
-            const shifts = await store.listShifts(`${stamp}T00:00:00`, `${stamp}T23:59:59`);
+            const day = punchDayRange();
+            const shifts = await store.listShifts(day.from, day.to);
             const scheduled = shifts
               .filter((shift) => shift.staffId === session.userId && shift.status !== "cancelled")
               .sort(
@@ -1909,10 +1917,16 @@ export function TimeClockTab({
       <h2>Time Clock</h2>
       <p className="hub-sub">
         {clockedIn
-          ? `Clocked in since ${fmtTime(last.punchedAt)}.`
+          ? `Clocked in since ${view.sinceIso ? kioskStartLabel(view.sinceIso) : "earlier"}.`
           : "You are clocked out."}{" "}
         Today: {fmtDate(stamp)}
       </p>
+      {!loading && view.openFromEarlierDay && (
+        <p className="hub-sub" role="note">
+          This clock-in started on an earlier day. Clock out to close it, then
+          ask your manager to correct the time if it is wrong.
+        </p>
+      )}
       {error && <div className="hub-error" role="alert">{error}</div>}
       {grant === "house_off" ? (
         <div className="hub-inline-form" role="note">
@@ -1943,18 +1957,19 @@ export function TimeClockTab({
       <h3 style={{ margin: "20px 0 8px" }}>Today's punches</h3>
       {loading ? (
         <p>Loading…</p>
-      ) : punches.length === 0 ? (
+      ) : view.punches.length === 0 ? (
         <Empty title="No punches today" text="Clock in to start your shift." mark="quiet" />
       ) : (
         <ul className="hub-list">
-          {[...punches].reverse().map((p) => (
+          {[...view.punches].reverse().map((p) => (
             <li
               className={p.id === ringPunchId ? "hub-list-item cr-confirmed" : "hub-list-item"}
               key={p.id}
             >
               <div className="hub-item-main">
                 <span className="hub-item-title">
-                  {p.kind === "in" ? "Clock in" : "Clock out"} · {fmtTime(p.punchedAt)}
+                  {p.kind === "in" ? "Clock in" : "Clock out"} ·{" "}
+                  {view.openFromEarlierDay ? kioskStartLabel(p.punchedAt) : fmtTime(p.punchedAt)}
                 </span>
                 {p.note && <span className="hub-item-sub">{p.note}</span>}
               </div>
