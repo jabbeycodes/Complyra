@@ -302,6 +302,14 @@
   border: 2px solid var(--color-ink);
 }
 
+/* T621 (PR #520 retest): why a conversation matched the search. */
+.message-match-reason {
+  margin: 2px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
 .message-found-label {
   display: inline-flex;
   align-items: center;

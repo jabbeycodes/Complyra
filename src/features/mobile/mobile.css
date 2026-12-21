@@ -1875,6 +1875,27 @@ button.msh-site-chip:active,
   color: var(--text);
 }
 
+/* T619 (PR #520 retest): the message a search match landed on, as on the
+   desktop (a heavier ink border plus a worded label, never colour alone). */
+.msh-msg-bubble.found {
+  border: 2px solid var(--text);
+  scroll-margin: 96px 0 140px;
+}
+
+.msh-msg-found-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+/* T621: why a conversation matched when the row does not show it. */
+.msh-msg-match-reason {
+  color: var(--text);
+  font-weight: 600;
+}
+
 .msh-msg-bubble p {
   margin: 0;
   font-size: 15.5px;

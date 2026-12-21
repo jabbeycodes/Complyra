@@ -1,10 +1,44 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useData } from "../../data/DataProvider";
 import { onThreadRead, unreadMessageNoticeIds } from "../messaging/messageEvents";
 import { unreadCount, type NotificationRow } from "./notify";
 
 /** How often the full (swept) read runs while the app is open. */
 export const NOTIFICATION_SWEEP_INTERVAL_MS = 60_000;
+
+/**
+ * T622 (PR #520 retest, 2026-12-21): on a reload the bell badge went blank
+ * while the first read was in flight, then popped back. The last count
+ * this tab settled on is remembered (a bare number, per person, in
+ * sessionStorage: this tab only, gone when it closes) and shown until the
+ * first read of the new page settles. No notice text is stored.
+ */
+const BELL_COUNT_KEY = "complyrer.bellUnread:";
+
+export function rememberedUnread(userId: string | undefined): number | null {
+  if (!userId) return null;
+  try {
+    const raw = window.sessionStorage.getItem(`${BELL_COUNT_KEY}${userId}`);
+    const value = raw === null ? NaN : Number(raw);
+    return Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function rememberUnread(userId: string | undefined, count: number): void {
+  if (!userId) return;
+  try {
+    window.sessionStorage.setItem(`${BELL_COUNT_KEY}${userId}`, String(Math.max(0, Math.floor(count))));
+  } catch {
+    // Storage unavailable: the badge simply waits for the read, as before.
+  }
+}
+
+/** The badge count: the settled list's count, or the remembered one until then. */
+export function badgeUnread(settled: boolean, listUnread: number, remembered: number | null): number {
+  return settled ? listUnread : remembered ?? listUnread;
+}
 
 /**
  * Applies reads this session has already made to a freshly fetched list.
@@ -42,6 +76,9 @@ export function useWorkspaceNotifications() {
   const [notifications, setNotifications] = useState<NotificationRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // T622: false until this scope's first read lands (the badge shows the
+  // remembered count meanwhile).
+  const [settled, setSettled] = useState(false);
   /** Bumped only when the signed-in scope changes (or on unmount). */
   const scope = useRef(0);
   const fastInFlight = useRef<Promise<void> | null>(null);
@@ -61,6 +98,7 @@ export function useWorkspaceNotifications() {
           const rows = await api.listNotifications({ sweep });
           if (scope.current !== request) return;
           setNotifications(applyLocalReads(rows, localReads.current));
+          setSettled(true);
           setError(null);
         } catch (err) {
           // A failed sweep is background upkeep — the list already shown
@@ -101,6 +139,7 @@ export function useWorkspaceNotifications() {
     fullInFlight.current = null;
     localReads.current = new Map();
     setNotifications([]);
+    setSettled(false);
     setError(null);
     if (!ready) {
       setLoading(false);
@@ -153,9 +192,15 @@ export function useWorkspaceNotifications() {
 
   markReadRef.current = markRead;
 
+  const listUnread = unreadCount(notifications);
+  useEffect(() => {
+    if (settled) rememberUnread(userId, listUnread);
+  }, [settled, listUnread, userId]);
+  const remembered = useMemo(() => rememberedUnread(userId), [userId]);
+
   return {
     notifications,
-    unread: unreadCount(notifications),
+    unread: badgeUnread(settled, listUnread, remembered),
     loading,
     error,
     refresh,

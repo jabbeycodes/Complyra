@@ -66,7 +66,7 @@ import Dashboard from "./Dashboard";
 import MobileShell, { type ShellView } from "./features/mobile/MobileShell";
 import PlatformBottomNav from "./features/mobile/PlatformBottomNav";
 import type { BottomNavId } from "./features/mobile/bottomNav";
-import { desktopTargetFor, opensPageFromPhone, restoredShellView } from "./features/mobile/desktopSwitch";
+import { desktopTargetFor, opensPageFromPhone, restoredShellView, shellOwnsRoute } from "./features/mobile/desktopSwitch";
 import "./features/mobile/mobile.css";
 import GlobalSearch from "./components/GlobalSearch";
 import NotificationBell from "./features/notifications/NotificationBell";
@@ -715,6 +715,13 @@ function WorkspaceApp() {
       const phone = viewMode === "mobile" || (viewMode === "auto" && narrowViewport);
       if (!phone) return null;
       const route = parseRouteHash(hash);
+      // T592/T618: Back (or a link) onto a conversation address, from a
+      // desktop page opened over the shell (a chart opened from a thread),
+      // returns to the phone inbox that owns that address.
+      if (shellOwnsRoute(route?.page)) {
+        setForceDesktop(false);
+        return false;
+      }
       if (
         opensPageFromPhone({
           routePage: route?.page ?? null,
@@ -1519,6 +1526,11 @@ function WorkspaceApp() {
               canPage: (page) => pageVisible(session, page),
             });
             pickViewMode("desktop");
+            if (target.page === "Messages" && page === "Messages") {
+              // T618: the inbox already owns the address (#/messages[/<id>]);
+              // the desktop page opens on the same conversation.
+              return;
+            }
             if (target.page === "Site detail" && target.siteId) {
               openSiteDetail(target.siteId);
             } else {
@@ -1533,6 +1545,21 @@ function WorkspaceApp() {
           }}
           startView={shellStart.view}
           startSheetOpen={shellStart.sheet}
+          // T592/T618: the phone inbox reads and writes the same route state
+          // as the desktop Messages page (#/messages/<id>).
+          messagesRouted={page === "Messages"}
+          messageThreadId={messageThreadId}
+          homeHash={routeHash({ page: defaultLandingPage(session) })}
+          onMessagesRoute={(threadId) => {
+            if (threadId === undefined) {
+              if (page === "Messages") setPage(defaultLandingPage(session));
+              setMessageThreadId(null);
+              return;
+            }
+            if (!pageVisible(session, "Messages")) return;
+            setPage("Messages");
+            setMessageThreadId(threadId);
+          }}
           nav={{
             openPage: (next) => {
               setForceDesktop(true);

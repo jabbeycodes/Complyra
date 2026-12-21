@@ -20,6 +20,14 @@
  *     recount at once instead of on the next reload.
  *   T596 — nothing typed is cut or lost (see ./composer.ts), and the
  *     "About an Individual" picker carries a privacy note.
+ *
+ * PR #520 retest (2026-12-21):
+ *   T620 — the previous thread leaves the pane the moment the address
+ *     changes ("Opening conversation…" under the new title), and the list
+ *     marks the row the address names, not the last thread loaded.
+ *   T621 — a "Search match" highlight belongs to its search: changing or
+ *     clearing the query drops it. Each conversation that matched by a
+ *     person, the Individual or the title says why (threadMatchReason).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { EyeOff, MessageSquare, Plus, Search, Send, UserPlus } from "lucide-react";
@@ -32,6 +40,7 @@ import {
   filterThreads,
   houseGroupIntroText,
   normalizeSearchQuery,
+  threadMatchReason,
   type MessageContact,
   type MessageSearchHit,
   type MessageThreadDetail,
@@ -151,8 +160,15 @@ export default function MessagesPage({
       setDetail(null);
       return;
     }
+    // T620: never leave the previous conversation under the new address.
+    setDetail((current) => (current?.id === threadId ? current : null));
     void loadThread(threadId, { focus: true });
   }, [threadId, loadThread]);
+
+  // T621: a highlight belongs to the search that found it.
+  useEffect(() => {
+    setFoundMessageId(null);
+  }, [query]);
 
   // T596: each conversation keeps its own reply draft.
   const detailId = detail?.id ?? null;
@@ -281,6 +297,8 @@ export default function MessagesPage({
     : [];
   const visibleThreads = filterThreads(threads, query);
   const searchActive = searchText.length > 0;
+  const pendingThread =
+    threadId && detail?.id !== threadId ? threads.find((row) => row.id === threadId) ?? null : null;
   const linkedName =
     (workspace?.individuals ?? []).find((person) => person.id === individualId)?.name ?? null;
   const replyLength = composerLength(reply);
@@ -421,7 +439,7 @@ export default function MessagesPage({
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Name, person, or words in a message"
+                placeholder="Name or message words"
               />
             </span>
           </label>
@@ -444,15 +462,18 @@ export default function MessagesPage({
                 text="Start a conversation with another staff member."
               />
             )}
-            {visibleThreads.map((thread) => (
+            {visibleThreads.map((thread) => {
+              const matchReason = searchActive ? threadMatchReason(thread, query) : null;
+              return (
               <button
                 key={thread.id}
                 type="button"
-                className={`message-thread-row ${detail?.id === thread.id ? "active" : ""}`}
+                className={`message-thread-row ${threadId === thread.id ? "active" : ""}`}
                 onClick={() => openThread(thread.id)}
-                aria-current={detail?.id === thread.id ? "true" : undefined}
+                aria-current={threadId === thread.id ? "true" : undefined}
               >
                 <h3>{thread.title}</h3>
+                {matchReason && <p className="message-match-reason">{matchReason}</p>}
                 <p>
                   {thread.lastMessagePreview ||
                     (thread.kind === "site_group" ? "No messages yet." : "")}
@@ -472,7 +493,8 @@ export default function MessagesPage({
                   )}
                 </span>
               </button>
-            ))}
+              );
+            })}
           </div>
           {hits.length > 0 && (
             <div className="message-search-hits" aria-label="Messages that match">
@@ -497,7 +519,18 @@ export default function MessagesPage({
           )}
         </div>
 
-        {detail && (
+        {threadId && !detail && !error && (
+          <article className="message-view" aria-busy="true" aria-labelledby="thread-heading">
+            <h2 id="thread-heading" tabIndex={-1}>
+              {pendingThread?.title ?? "Conversation"}
+            </h2>
+            <p className="stack-help" role="status">
+              Opening conversation…
+            </p>
+          </article>
+        )}
+
+        {detail && detail.id === threadId && (
           <article className="message-view" aria-labelledby="thread-heading">
             <h2 id="thread-heading" ref={headingRef} tabIndex={-1}>
               {detail.title}
