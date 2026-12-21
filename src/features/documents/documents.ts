@@ -74,6 +74,13 @@ export const DOCUMENT_TYPES: { value: DocumentType; label: string }[] = [
   { value: "annual_physician_order", label: "Annual physician order" },
 ];
 
+/**
+ * T599: identity documents never enter this pipeline (it sends text to AI
+ * reading). This line under the type picker says where they go instead.
+ */
+export const IDENTITY_DOCUMENTS_ROUTE =
+  "Identity documents (driver’s license, Form I-9) are never read by AI and are not uploaded here. Add them, or ask for them by private link, from the staff member’s New Hire Binder in Employee Hub.";
+
 export function documentTypeLabel(type: DocumentType): string {
   return DOCUMENT_TYPES.find((t) => t.value === type)?.label ?? type;
 }

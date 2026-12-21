@@ -324,10 +324,14 @@ export function CertificateForm({
 }) {
   const { api } = useData();
   const [kind, setKind] = useState(editing?.certName ?? initialKind ?? "CPR");
+  // A kind outside the fixed list (e.g. "Driver's License") starts on
+  // "Other…" with its name filled in, instead of showing CPR.
   const [customName, setCustomName] = useState(
     editing && !CERTIFICATE_KINDS.includes(editing.certName as "CPR")
       ? editing.certName
-      : "",
+      : !editing && initialKind && !CERTIFICATE_KINDS.includes(initialKind as "CPR")
+        ? initialKind
+        : "",
   );
   const [issuedOn, setIssuedOn] = useState(
     editing?.issuedOn ?? (initialFile ? "" : todayIso().slice(0, 4) + "-01-01"),
@@ -410,7 +414,7 @@ export function CertificateForm({
           <label className="form-label">
             Certificate
             <select
-              value={kind}
+              value={CERTIFICATE_KINDS.includes(kind as "CPR") ? kind : "Other"}
               onChange={(e) => setKind(e.target.value)}
             >
               {CERTIFICATE_KINDS.map((k) => (

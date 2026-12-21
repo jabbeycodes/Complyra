@@ -1067,6 +1067,10 @@ interface ClausePart {
   sentence: number;
   /** Joined to the clause before it by a comma, "and", "or" or "plus" (not but / so / because / then). */
   coordinated: boolean;
+  /** Joined to the clause before it by a comma specifically ("She noted, she showered"). */
+  afterComma: boolean;
+  /** Its sentence ended in ":" ("She noted: she showered" — the next sentence is the report). */
+  colon: boolean;
 }
 
 /**
@@ -1081,33 +1085,39 @@ function splitClauses(text: string): ClausePart[] {
   for (const [sentenceIndex, sentence] of sentences.entries()) {
     if (!/[A-Za-z0-9]/.test(sentence)) continue;
     const question = /\?\s*$/.test(sentence);
+    const colon = /:\s*$/.test(sentence);
     const pieces = sentence
       .replace(/[.;:!?]+(?=\s|$)/g, " ")
-      .replace(/,(?!\d)/g, " |c ")
+      .replace(/,(?!\d)/g, " |k ")
       .replace(/\s+(?:and|or|plus)\s+/gi, " |c ")
       .replace(/\s+(?:but|so|because|then|while|though|although)\s+/gi, " |x ")
       .split("|");
     let carry = "";
     let carryCoordinated = false;
+    let carryComma = false;
     let first = true;
     for (const raw of pieces) {
-      const coordinated = !first && raw.startsWith("c ");
+      const comma = !first && raw.startsWith("k ");
+      const coordinated = comma || (!first && raw.startsWith("c "));
       const part = (first ? raw : raw.slice(2)).replace(/\s+/g, " ").trim();
       first = false;
       if (!/[A-Za-z0-9]/.test(part)) continue;
       const joined = carry ? `${carry} ${part}` : part;
       const joinedCoordinated: boolean = carry ? carryCoordinated : coordinated;
+      const joinedComma: boolean = carry ? carryComma : comma;
       if (contentWords(joined).length === 0) {
         carry = joined;
         carryCoordinated = joinedCoordinated;
+        carryComma = joinedComma;
         continue;
       }
-      merged.push({ text: joined, question, sentence: sentenceIndex, coordinated: joinedCoordinated && merged.length > 0 });
+      const sameSentence = merged.at(-1)?.sentence === sentenceIndex;
+      merged.push({ text: joined, question, sentence: sentenceIndex, coordinated: joinedCoordinated && merged.length > 0, afterComma: joinedComma && sameSentence, colon });
       carry = "";
     }
     if (carry) {
       if (merged.length) merged[merged.length - 1] = { ...merged[merged.length - 1], text: `${merged[merged.length - 1].text} ${carry}` };
-      else merged.push({ text: carry, question, sentence: sentenceIndex, coordinated: false });
+      else merged.push({ text: carry, question, sentence: sentenceIndex, coordinated: false, afterComma: false, colon });
     }
   }
   return merged;
@@ -1122,10 +1132,9 @@ const NOT_PAST_ED = new Set(["bed", "red", "shed", "seed", "feed", "speed", "nee
  * list or a regular -ed form — never an irregular plural noun ("teeth").
  */
 /**
- * Reporting verbs: what follows them is someone's report, not what the DSP
- * saw. Dictation carries no quote marks, so after one of these the DSP's
- * "I"/"me"/"my" may be the person being quoted ("She said I brushed her
- * teeth" can be her own words: "I brushed my teeth").
+ * A closed list of common reporting verbs. SECONDARY net only ("According to
+ * her, …" has no subject+verb frame): the primary rule is the structural
+ * frame below, which never depends on this list being complete.
  */
 const REPORTING_VERB =
   /^(?:sa(?:y|ys|id|ying)|tell(?:s|ing)?|told|ask(?:s|ed|ing)?|stat(?:e|es|ed|ing)|report(?:s|ed|ing)?|mention(?:s|ed|ing)?|shar(?:e|es|ed|ing)|explain(?:s|ed|ing)?|claim(?:s|ed|ing)?|yell(?:s|ed|ing)?|shout(?:s|ed|ing)?|scream(?:s|ed|ing)?|repl(?:y|ies|ied|ying)|answer(?:s|ed|ing)?|respond(?:s|ed|ing)?|announc(?:e|es|ed|ing)|whisper(?:s|ed|ing)?|complain(?:s|ed|ing)?|insist(?:s|ed|ing)?|admit(?:s|ted|ting)?|exclaim(?:s|ed|ing)?|text(?:s|ed|ing)?|wr(?:ite|ites|ote|iting)|according)$/;
@@ -1136,29 +1145,147 @@ export function isReportingVerb(word: string): boolean {
 
 const FIRST_PERSON = /^(?:i|i'm|i've|i'd|i'll|me|my|mine|myself|we|we're|we've|we'd|we'll|us|our|ours|ourselves|let's)$/;
 
+// ---- Reporting frames (structural) -----------------------------------------
+//
+// Dictation has no quote marks, so "She noted I brushed her teeth" may be her
+// own words ("I brushed my teeth"). Which verb introduces the report is an
+// open class (noted, mumbled, signed, blurted …) — so the rule is about the
+// SHAPE, never the verb: a third-person subject, then a verb (whatever it is),
+// then first-person words. Only function words are closed sets here: they are
+// a closed class of English, unlike verbs.
+
+/** Nominative third-person / second-person subjects. "I"/"we" are the DSP — the direct case, never a report frame. */
+const NOMINATIVE = new Set(["she", "he", "they", "you", "who"]);
+/** Determiners that open a noun-phrase subject ("the nurse", "her roommate", "my coworker"). */
+const SUBJECT_DETERMINERS = new Set(["the", "a", "an", "her", "his", "their", "my", "our", "your"]);
+/** Auxiliaries and stance adverbs skipped between a subject and its verb ("has told", "really just kept"). */
+const FRAME_AUX = new Set(
+  "has have had is was were are am be been being did does do would could will can should might may must just really also then still even again always finally kept keeps".split(" "),
+);
+/** Reporting verbs that the general stop-word list happens to hold; still verbs. */
+const STOPWORD_VERBS = new Set(["said", "stated", "reported", "shared", "told", "mentioned", "asked", "did", "had", "done"]);
+/** Prepositions that introduce the verb's own listener ("said TO me", "walked WITH me"). */
+const LISTENER_PREP = new Set(["to", "with", "at", "for", "toward", "towards", "beside", "behind", "near"]);
+
+function isMannerAdverb(word: string): boolean {
+  return /^[a-z]{3,}ly$/.test(word) && !ACTOR_WORDS[word];
+}
+
+/** A word that can fill the verb slot: an open-class word (not a function word, pronoun, determiner, time word or number). */
+function verbSlot(word: string | undefined): boolean {
+  if (!word || !/^[a-z][a-z']+$/.test(word) || FIRST_PERSON.test(word)) return false;
+  if (STOPWORD_VERBS.has(word)) return true;
+  return isContentToken(word) && !NOMINATIVE.has(word) && !actorOf(word, null);
+}
+
 /**
- * A sentence of `text` has a reporting verb followed by first-person words.
- * There the I → staff rendering can invent the actor, so the text is held
- * for the DSP to check, never inserted. The narrator as the verb's own
- * listener is exempt — "She told me she showered", "She said to me …" —
- * because that "me" is outside the report.
+ * Where a subject that starts at `k` ends (the index after it), or -1.
+ * `atStart`: k is the first word of its clause, where a bare noun ("Nurse
+ * noted …") can be the subject too.
+ */
+function subjectEnd(words: string[], k: number, atStart: boolean): number {
+  const w = words[k];
+  if (!w) return -1;
+  // A determiner first: "my coworker" / "our nurse" is a third party, not the DSP.
+  if (SUBJECT_DETERMINERS.has(w)) {
+    const noun = words[k + 1];
+    if (noun && !FIRST_PERSON.test(noun) && (isContentToken(noun) || actorOf(noun, null))) return k + 2;
+    return -1;
+  }
+  if (FIRST_PERSON.test(w)) return -1;
+  if (NOMINATIVE.has(w)) return k + 1;
+  if (actorOf(w, null) && !["her", "him", "them"].includes(w)) return k + 1; // staff, roommate, mom …
+  if (atStart && isContentToken(w) && !isMannerAdverb(w)) return k + 1;
+  return -1;
+}
+
+/** After a subject ending at `s`: skip auxiliaries and adverbs; the index of the verb, or -1. */
+function frameVerb(words: string[], s: number): number {
+  let v = s;
+  while (v < words.length && (FRAME_AUX.has(words[v]) || isMannerAdverb(words[v]))) v += 1;
+  return verbSlot(words[v]) ? v : -1;
+}
+
+/** After the verb at `v`: skip the verb's own listener ("told me", "said to me", "told her"). `objects` widens the listener to her/him/them. */
+function afterListener(words: string[], v: number, objects: boolean): number {
+  const listener = objects ? /^(?:me|us|her|him|them|staff)$/ : /^(?:me|us)$/;
+  let j = v + 1;
+  if (listener.test(words[j] ?? "")) j += 1;
+  else if (LISTENER_PREP.has(words[j] ?? "") && listener.test(words[j + 1] ?? "")) j += 2;
+  return j;
+}
+
+/**
+ * A sentence of `text` has a third-person subject, a verb — ANY verb — and
+ * then first-person words (I/my/we/our/me …) after it. There the I → staff
+ * rendering can invent the actor ("She noted I brushed her teeth" → "She noted
+ * staff brushed her teeth"), so the text is held for the DSP to check, never
+ * inserted. Adverbs and auxiliaries around the verb do not hide the frame
+ * ("She really just kept noting I …"), any third party counts ("The nurse
+ * noted I …", "Staff noted I …"), and a frame later in the sentence counts
+ * ("I heard the nurse say I …"). Exempt: the verb's own immediate listener
+ * — "She told me she showered", "She said to me …", "She helped me make
+ * dinner", "She walked with me" — because that "me" is outside any report.
+ * The secondary reporting-verb list still applies ("According to her, I …").
  */
 export function reportedFirstPerson(text: string): boolean {
   for (const sentence of normalizeForCheck(text).split(/(?<=[.;!?])\s+/)) {
     const words = tokens(sentence);
-    let after = -1;
-    for (let i = 0; i < words.length; i += 1) {
-      if (after < 0) {
-        if (!isReportingVerb(words[i])) continue;
-        after = i + 1;
-        // The listener: "told me", "asked us", "said to me".
-        if (/^(?:me|us)$/.test(words[after] ?? "")) after += 1;
-        else if (words[after] === "to" && /^(?:me|us)$/.test(words[after + 1] ?? "")) after += 2;
-        i = after - 1;
-        continue;
-      }
-      if (FIRST_PERSON.test(words[i])) return true;
+    let start = 0;
+    while (start < words.length && SUBJECT_FILLER.has(words[start])) start += 1;
+    for (let k = 0; k < words.length; k += 1) {
+      const s = subjectEnd(words, k, k === start);
+      if (s < 0) continue;
+      const v = frameVerb(words, s);
+      if (v < 0) continue;
+      if (words.slice(afterListener(words, v, false)).some((w) => FIRST_PERSON.test(w))) return true;
     }
+    const r = words.findIndex(isReportingVerb);
+    if (r >= 0 && words.slice(afterListener(words, r, false)).some((w) => FIRST_PERSON.test(w))) return true;
+  }
+  return false;
+}
+
+/**
+ * The clause opens with a reporting frame, read by structure only:
+ *  - "bare": [subject] [verb] (listener) (adverbs) and nothing else —
+ *    "She noted," / "She mumbled to me," / "Her roommate added quietly:".
+ *    What follows it (its own subject or "that") is the report.
+ *  - "embedded": [subject] [verb] (listener) (adverbs) (that) [subject]
+ *    [verb] … — "She noted she showered", "The nurse noted the aide gave her
+ *    a shower". The rest of the clause is the report.
+ * A first-person subject ("I helped her …") is the DSP speaking, never a frame.
+ */
+function reportingFrame(words: string[]): "bare" | "embedded" | null {
+  let k = 0;
+  while (k < words.length && SUBJECT_FILLER.has(words[k])) k += 1;
+  const s = subjectEnd(words, k, true);
+  if (s < 0) return null;
+  const v = frameVerb(words, s);
+  if (v < 0) return null;
+  let j = afterListener(words, v, true);
+  while (j < words.length && (isMannerAdverb(words[j]) || FRAME_AUX.has(words[j]))) j += 1;
+  if (j >= words.length) return "bare";
+  if (words[j] === "that") return "embedded";
+  if (opensReport(words, j)) return "embedded";
+  return null;
+}
+
+/**
+ * A report starts at `j`: "that", a nominative pronoun (I/we included — the
+ * DSP's own words inside someone's report) or bare staff word followed by a
+ * verb, or a noun phrase followed by a past-tense verb ("the aide gave …";
+ * "her roommate clean" is an object + infinitive, not a report).
+ */
+function opensReport(words: string[], j: number): boolean {
+  const w = words[j];
+  if (!w) return false;
+  if (w === "that") return true;
+  if (NOMINATIVE.has(w) || /^(?:i|we|it|there|staff|dsp)$/.test(w)) return frameVerb(words, j + 1) >= 0 || FRAME_AUX.has(words[j + 1] ?? "");
+  if (SUBJECT_DETERMINERS.has(w) && (isContentToken(words[j + 1] ?? "") || actorOf(words[j + 1] ?? "", null))) {
+    let v = j + 2;
+    while (v < words.length && (FRAME_AUX.has(words[v]) || isMannerAdverb(words[v]))) v += 1;
+    return isPastForm(words[v] ?? "");
   }
   return false;
 }
@@ -1171,14 +1298,37 @@ export function isPastForm(word: string): boolean {
 export function clausesOf(text: string, pronoun: DraftPronoun | null): Clause[] {
   const out: Clause[] = [];
   let reportingSentence = -1;
+  /** A bare frame was the clause before: the next clause, if it opens its own report, is reported. */
+  let bareFrame: { sentence: number; colon: boolean } | null = null;
   for (const part of splitClauses(text)) {
     const clause = analyzeClause(part.text, pronoun, part.question);
     const prev = out.at(-1);
-    // Every clause after a reporting verb in the same sentence is reported
-    // content ("She said, she showered"). The verb's own clause cannot score
-    // anyway: a score needs the task verb straight after the subject, and
-    // "she said …" puts the reporting verb there.
+    // Reported content, read by STRUCTURE, whatever the verb is:
+    //  - an embedded report ("She noted she showered and brushed her teeth"):
+    //    the frame's own clause and every clause after it in the sentence;
+    //  - a bare frame ("She mumbled, she showered"; "She added: she
+    //    showered"): the next clause when it opens with its own subject (or
+    //    "that") after a comma, or the sentence after a colon — and every
+    //    clause after it in that sentence.
+    // The secondary reporting-verb list still marks the rest of its sentence.
     if (reportingSentence === part.sentence) clause.reported = true;
+    if (bareFrame && !clause.reported) {
+      const opens = opensReport(clause.words, clause.words.findIndex((w) => !SUBJECT_FILLER.has(w)));
+      const follows =
+        (bareFrame.sentence === part.sentence && part.afterComma) || (bareFrame.colon && part.sentence === bareFrame.sentence + 1);
+      if (opens && follows) {
+        clause.reported = true;
+        reportingSentence = part.sentence;
+      }
+    }
+    bareFrame = null;
+    const frame = reportingFrame(clause.words);
+    if (frame === "embedded") {
+      clause.reported = true;
+      reportingSentence = part.sentence;
+    } else if (frame === "bare") {
+      bareFrame = { sentence: part.sentence, colon: part.colon };
+    }
     if (clause.words.some(isReportingVerb)) reportingSentence = part.sentence;
     // Scope carries over a coordinated clause with no subject of its own that
     // continues the same verb chain: "She refused to shower and brush her
@@ -1706,21 +1856,33 @@ const OTHER_DAY = /^(?:yesterday|tomorrow|last|next|upcoming|scheduled|weekend|w
 const OBJECT_SKIP = new Set(["a", "an", "the", "her", "his", "their", "its", "some"]);
 
 /**
- * Words that may follow the task phrase without changing what was done: a
- * preposition or joining word that opens an adjunct ("took a shower AT 7",
- * "had a shower BEFORE lunch"), a time word, a reflexive, or a closed set of
- * manner adverbs. Closed list, fail-closed: anything else — above all a
- * content word — means the task word was not the head of its phrase.
+ * What may follow the task phrase without changing what was done. Two kinds,
+ * both closed and fail-closed (anything else — above all a content word —
+ * means the task word was not the head of its phrase):
+ *  - CONNECTORS: a preposition or joining word that opens an adjunct or the
+ *    next clause ("took a shower AT 7", "had a shower BEFORE lunch",
+ *    "showered AND brushed her teeth"). The phrase has ended cleanly.
+ *  - MODIFIERS: a reflexive, a time word or a manner adverb ("showered
+ *    herself", "took a shower quickly"). These do NOT end the phrase on
+ *    their own: after a chain of them the phrase must still end cleanly
+ *    (end of clause or a connector) — "She showered well the dog" and "She
+ *    took a shower quickly supplies" fail.
  */
-const TASK_PHRASE_END = new Set(
+const TASK_PHRASE_CONNECTOR = new Set(
   (
     "at before after during until till since by with without in on around about for from to " +
-    "and or but then so while when as once again " +
-    "today tonight this that earlier later early " +
+    "and or but then so while when as once"
+  ).split(" "),
+);
+const TASK_PHRASE_MODIFIER = new Set(
+  (
+    "again today tonight earlier later early " +
     "herself himself themselves themself myself " +
     "independently alone quickly slowly well safely fully thoroughly too also"
   ).split(" "),
 );
+/** "this morning", "that evening": a time phrase modifier; "this chair" is not. */
+const TIME_NOUN = /^(?:morning|afternoon|evening|night|time)$/;
 
 /**
  * The task phrase ends at `j` with the task word as its HEAD. "She took a
@@ -1729,12 +1891,18 @@ const TASK_PHRASE_END = new Set(
  * straight after the task noun means the completion is about THAT thing (the
  * supplies, the chair, the routine), with the task word only modifying it.
  * Likewise a determiner right before the stop opens a new object ("She
- * showered the dog"): the task verb acted on something else.
+ * showered the dog"): the task verb acted on something else. A modifier
+ * chain is walked to its end first, so it never hides what comes after it.
  */
 function taskPhraseEnds(w: string[], j: number): boolean {
   if (j >= w.length) return true;
   if (OBJECT_SKIP.has(w[j - 1] ?? "")) return false;
-  return TASK_PHRASE_END.has(w[j]);
+  for (;;) {
+    if (j >= w.length) return true;
+    if (TASK_PHRASE_MODIFIER.has(w[j])) j += 1;
+    else if ((w[j] === "this" || w[j] === "that") && TIME_NOUN.test(w[j + 1] ?? "")) j += 2;
+    else return TASK_PHRASE_CONNECTOR.has(w[j]);
+  }
 }
 
 /**

@@ -299,6 +299,11 @@ import {
   isSiteGroup,
   messageDedupeKey,
   messagePreview,
+  messageSearchHits,
+  escapeLikePattern,
+  MESSAGE_SEARCH_LIMIT,
+  MESSAGE_SEARCH_MIN,
+  normalizeSearchQuery,
   sortThreads,
   validateMessageBody,
   validateRecipientIds,
@@ -501,7 +506,7 @@ import {
 } from "./lateness";
 import { agencyClock, dueItemClock, medUnrecordedRowRetired, operatingReminderNotices, prnNoticeKeys, reminderRecipientIds, siteHasOverdueMedDose, unmarkedDoseRefreshes, type ReminderMembership } from "./operatingReminders";
 import { canRetireStaleMissingNoteNotices, operatingNoticeBlockReason } from "./operatingNoticeGate";
-import { NOTIFICATION_RECENT_WINDOW, windowNotifications } from "../features/notifications/notify";
+import { NOTIFICATION_RECENT_WINDOW, messageThreadDeepLink, windowNotifications } from "../features/notifications/notify";
 import {
   medAdminClearanceMessage,
   roleRequiresMedClearance,
@@ -2710,7 +2715,7 @@ export class HostedApi implements ComplyraApi {
           type: "message.received",
           title: input.title,
           body: input.body,
-          deep_link: "/messages",
+          deep_link: messageThreadDeepLink(input.threadId),
           entity_type: "message_thread",
           entity_id: input.threadId,
           dedupe_key: input.dedupeKey,
@@ -3182,6 +3187,32 @@ export class HostedApi implements ComplyraApi {
   async getMessageUnreadTotal() {
     const threads = await this.listMessageThreads();
     return threads.reduce((sum, thread) => sum + thread.unreadCount, 0);
+  }
+
+  /**
+   * T594: message search. Scoped to the viewer's visible conversations
+   * (the same list the inbox shows) AND to rows RLS lets a participant
+   * read; the match runs in the database (ILIKE, wildcards escaped).
+   */
+  async searchMessages(query: string) {
+    const text = normalizeSearchQuery(query);
+    if (text.length < MESSAGE_SEARCH_MIN) return [];
+    const session = await this.requireSession();
+    if (!canUseMessaging(session)) return [];
+    const threads = await this.listMessageThreads();
+    if (!threads.length) return [];
+    const { data, error } = await this.client
+      .from("messages")
+      .select("*")
+      .eq("agency_id", session.agencyId)
+      .eq("kind", "user")
+      .in("thread_id", threads.map((thread) => thread.id))
+      .ilike("body", `%${escapeLikePattern(text)}%`)
+      .order("created_at", { ascending: false })
+      .limit(MESSAGE_SEARCH_LIMIT);
+    throwMessagingIf(error, "Could not search messages.");
+    const rows = (data ?? []).map((row) => this.messageFromRow(row as Record<string, unknown>));
+    return messageSearchHits(threads, rows, text);
   }
 
   watchSessionLoss(onLoss: () => void) {
@@ -4271,6 +4302,8 @@ export class HostedApi implements ComplyraApi {
             effective: version.effectiveOn,
             status: reviewStatusLabel(version.status),
             pages: version.pageCount,
+            individualId: individual.id,
+            uploadedAt: version.createdAt ?? null,
           } satisfies Plan,
         ];
       }),
@@ -19484,9 +19517,10 @@ function mapVersion(row: Record<string, unknown>): DocumentVersion {
     storagePath: (row.storage_path as string) ?? null,
     contentHash: (row.content_hash as string) ?? null,
     pageCount: Number(row.page_count ?? 1),
-    effectiveOn: String(row.effective_on).slice(0, 10),
+    effectiveOn: row.effective_on ? String(row.effective_on).slice(0, 10) : "",
     expiresOn: row.expires_on ? String(row.expires_on).slice(0, 10) : null,
     createdBy: (row.created_by as string) ?? null,
+    createdAt: row.created_at ? String(row.created_at) : null,
   };
 }
 

@@ -147,6 +147,9 @@ import {
   siteGroupReasonLabel,
   messageDedupeKey,
   messagePreview,
+  messageSearchHits,
+  MESSAGE_SEARCH_MIN,
+  normalizeSearchQuery,
   sortThreads,
   systemAddedBody,
   isMessagingRole,
@@ -437,6 +440,7 @@ import {
   delegationReviewReadyPayload,
   delegationPublishedPayload,
   delegationAckOverduePayload,
+  messageThreadDeepLink,
   shiftNoteDeepLink,
   NOTIFICATION_RECENT_WINDOW,
 } from "../features/notifications/notify";
@@ -958,6 +962,8 @@ export interface ComplyraApi {
     individualId: string,
   ): Promise<import("./messaging").MessageThreadView[]>;
   getMessageUnreadTotal(): Promise<number>;
+  /** T594: messages in the viewer's visible conversations that contain the text. */
+  searchMessages(query: string): Promise<import("./messaging").MessageSearchHit[]>;
   getSession(): Promise<SessionUser | null>;
   signIn(input: LoginInput): Promise<SessionUser>;
   signOut(): Promise<void>;
@@ -3942,6 +3948,8 @@ function mapPlan(store: MemoryStore, version: DocumentVersion): Plan {
     effective: version.effectiveOn,
     status: reviewStatusLabel(version.status),
     pages: version.pageCount,
+    individualId: individual.id,
+    uploadedAt: version.createdAt ?? null,
   };
 }
 
@@ -5757,7 +5765,7 @@ export class LocalApi implements ComplyraApi {
           ? `${session.fullName} added you to a conversation`
           : `New message from ${session.fullName}`,
         body: `${view.title} — ${messagePreview(anchorMessage.body)}`,
-        deepLink: "/messages",
+        deepLink: messageThreadDeepLink(thread.id),
         entityType: "message_thread",
         entityId: thread.id,
         dedupeKey,
@@ -6020,6 +6028,13 @@ export class LocalApi implements ComplyraApi {
   async getMessageUnreadTotal() {
     const threads = await this.listMessageThreads();
     return threads.reduce((sum, thread) => sum + thread.unreadCount, 0);
+  }
+
+  async searchMessages(query: string) {
+    if (normalizeSearchQuery(query).length < MESSAGE_SEARCH_MIN) return [];
+    const threads = await this.listMessageThreads();
+    const messages = threads.flatMap((thread) => this.threadMessages(thread.id));
+    return messageSearchHits(threads, messages, query);
   }
 
   async getSession() {

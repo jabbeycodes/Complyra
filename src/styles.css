@@ -6645,6 +6645,19 @@ th {
 .overview-head h2 {
   margin: 0;
 }
+/* T600: Print profile and Download PDF side by side, with a status line. */
+.overview-print-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.overview-print-actions .button {
+  min-height: var(--tap-min);
+}
+.overview-print-note {
+  margin: 0;
+  color: var(--color-ink-2);
+}
 .overview-subhead {
   font-size: 15px;
   color: var(--purple-dark);

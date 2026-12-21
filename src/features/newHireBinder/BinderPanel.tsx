@@ -17,7 +17,7 @@ import { openExternal } from "../../mobile/native";
 import { openBlob } from "../../data/openFile";
 import { isIdentityDocumentKey } from "../../data/documentClasses";
 import { useEffect, useMemo, useState } from "react";
-import { Check, Eye, Pencil, RotateCcw, Upload } from "lucide-react";
+import { ArrowRightLeft, Check, Eye, Link2, Pencil, RotateCcw, Upload, Users } from "lucide-react";
 import { useData } from "../../data/DataProvider";
 import { todayIso } from "../../data/chart";
 import type { HrStore } from "../../data/hrStore";
@@ -42,6 +42,9 @@ import {
 } from "../../data/staffReadiness";
 import StaffCertificatesModal from "../certificates/StaffCertificatesModal";
 import BinderDonut from "./BinderDonut";
+import { DocumentRequestSummary, ShareLinkBox } from "../candidates/CandidateRecord";
+import { binderRequestField, useBinderRequests } from "./useBinderRequests";
+import { misfiledCopyFor, walletCapableItem } from "./binderIdentity";
 import {
   canEditObtainedDate,
   obtainedDateForUpload,
@@ -139,6 +142,9 @@ export function BinderTab({
   });
   const [obtainedDates, setObtainedDates] = useState<Record<string, string>>({});
   const [reloadKey, setReloadKey] = useState(0);
+  // T569: secure-link requests for identity rows (HR, hires from Candidate intake).
+  const requests = useBinderRequests(session, subjectId);
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -225,6 +231,29 @@ export function BinderTab({
     }, "Could not save the obtained date.");
   };
 
+  // T570: a license copy filed in another slot (often the MVR) is copied
+  // into the license slot. Identity-class files come through the
+  // authenticated route; others through their short-lived link.
+  const copyIntoSlot = (item: DerivedBinderItem, doc: BinderDocument) =>
+    run(async () => {
+      let blob: Blob | null = null;
+      if (isIdentityDocumentKey(doc.itemKey)) {
+        blob = (await store.getBinderDocumentFile(doc.id))?.blob ?? null;
+      } else {
+        const url = await store.getBinderDocumentFileUrl(doc.id);
+        if (url) blob = await (await fetch(url)).blob();
+      }
+      if (!blob) throw new Error("That file could not be read. Download it and upload it here instead.");
+      await store.uploadBinderDocument({
+        staffId: subjectId,
+        itemKey: item.item.key,
+        file: new File([blob], doc.fileName, { type: doc.mimeType || blob.type }),
+        obtainedOn: null,
+        uploaderName: session.fullName,
+      });
+      setNotice(`${doc.fileName} is now the ${item.item.label.toLowerCase()}. The copy in the other slot is unchanged: send it back there or replace it.`);
+    }, "Could not copy the file.");
+
   const verify = (doc: BinderDocument) =>
     run(async () => {
       await store.verifyBinderDocument(doc.id, session.fullName);
@@ -274,12 +303,87 @@ export function BinderTab({
     setEditingContact(true);
   };
 
+  const allDocuments = derived
+    ? derived.sections.flatMap((section) => section.items.map((entry) => entry.document))
+        .filter((doc): doc is BinderDocument => doc != null)
+    : [];
+  const itemLabels = new Map(
+    (derived?.sections ?? []).flatMap((section) => section.items.map((entry) => [entry.item.key, entry.item.label] as const)),
+  );
+
+  /** T569: the secure-link line under an identity row (request, its state, send again). */
+  const renderRequest = (row: DerivedBinderItem) => {
+    const target = binderRequestField(row.item.key);
+    if (!target || !requests.available || readOnly) return null;
+    const existing = requests.requestFor(row.item.key);
+    const linkHere = requests.link?.itemKey === row.item.key ? requests.link : null;
+    if (!existing && row.satisfied) return null;
+    return (
+      <div className="binder-request">
+        {existing ? (
+          <DocumentRequestSummary
+            row={existing}
+            busy={requests.busy}
+            showName={false}
+            onResend={() => void requests.resend(row.item.key, existing.id)}
+            onRevoke={() => void requests.revoke(row.item.key, existing.id)}
+          />
+        ) : (
+          <p className="hub-item-sub">
+            Ask {subject.fullName} for the {target.label} by private link. What they send stays in their
+            encrypted candidate profile.
+          </p>
+        )}
+        {existing?.submitted_at && (
+          <p className="hub-item-sub">
+            Received by private link. It is kept in the encrypted candidate profile.{" "}
+            <button type="button" className="text-button" onClick={() => onJumpToTab("candidates")}>
+              <Users size={15} aria-hidden="true" /> Open in Candidates
+            </button>
+          </p>
+        )}
+        {!existing && (
+          <button type="button" className="hub-btn" disabled={requests.busy} onClick={() => void requests.request(row.item.key)}>
+            <Link2 size={15} aria-hidden="true" /> Request by private link
+          </button>
+        )}
+        {linkHere && (
+          <ShareLinkBox
+            link={linkHere.url}
+            label={`${linkHere.label} for ${subject.fullName}`}
+            emailTo={requests.email}
+            onCopy={() => {
+              void navigator.clipboard.writeText(linkHere.url).then(
+                () => setNotice("Link copied."),
+                () => setNotice("Select the link and copy it."),
+              );
+            }}
+            onHide={requests.hideLink}
+          />
+        )}
+      </div>
+    );
+  };
+
   const renderItemActions = (row: DerivedBinderItem) => {
     const item = row.item;
-    if (item.kind === "document") {
+    const misfiled = !row.document && !row.satisfied && item.kind === "certificate"
+      ? misfiledCopyFor(item, allDocuments)
+      : null;
+    if (walletCapableItem(item)) {
       const doc = row.document;
       return (
         <div className="binder-actions">
+          {item.kind === "certificate" && canReadCerts && (
+            <button className="hub-btn" onClick={() => setShowCerts(true)}>
+              <Eye size={15} /> Certificates of record
+            </button>
+          )}
+          {misfiled && canUpload && (
+            <button className="hub-btn" disabled={busy} onClick={() => copyIntoSlot(row, misfiled)}>
+              <ArrowRightLeft size={15} aria-hidden="true" /> Use {misfiled.fileName} here
+            </button>
+          )}
           {doc && (
             <button
               className="hub-btn"
@@ -332,7 +436,7 @@ export function BinderTab({
                 </label>
               )}
               <label className="hub-btn binder-upload">
-                <Upload size={15} /> {doc ? "Replace" : "Upload"}
+                <Upload size={15} /> {doc ? "Replace" : item.kind === "certificate" ? "Upload a copy" : "Upload"}
                 <input
                   type="file"
                   accept="application/pdf,image/png,image/jpeg"
@@ -430,10 +534,15 @@ export function BinderTab({
         )}
       </div>
 
-      {error && (
+      {(error || requests.error) && (
         <div className="hub-error" role="alert">
-          {error}
+          {error || requests.error}
         </div>
+      )}
+      {notice && (
+        <p className="binder-awaiting" role="status">
+          {notice}
+        </p>
       )}
 
       {loading || !derived || !binder ? (
@@ -479,7 +588,9 @@ export function BinderTab({
                 <span className="binder-section-count">
                   {informational > 0
                     ? "File records — not counted in completeness"
-                    : `${satisfied} of ${total} complete${
+                    : total === 0 && optional > 0
+                      ? "Optional — tracked, not counted in completeness"
+                      : `${satisfied} of ${total} complete${
                         optional > 0 ? ` · ${optional} optional` : ""
                       }`}
                 </span>
@@ -495,6 +606,16 @@ export function BinderTab({
                         )}
                       </span>
                       <span className="hub-item-sub">{row.note}</span>
+                      {!row.document && !row.satisfied && row.item.kind === "certificate" && (() => {
+                        const misfiled = misfiledCopyFor(row.item, allDocuments);
+                        return misfiled ? (
+                          <span className="hub-item-sub binder-misfiled" role="note">
+                            {misfiled.fileName} is filed under {itemLabels.get(misfiled.itemKey) ?? "another item"}. If it
+                            is the {row.item.label.toLowerCase()}, use it here.
+                          </span>
+                        ) : null;
+                      })()}
+                      {renderRequest(row)}
                       {row.document && (
                         <span className="hub-item-sub">
                           {row.document.fileName} · uploaded by{" "}

@@ -814,6 +814,173 @@ test("review 4, item 2 controls: direct first person and reports without first p
 });
 
 // ---------------------------------------------------------------------------
+// Review 5 (#514, head 0626ebc0): reported speech must not depend on a verb
+// list. Closed structurally — a third-party subject and a verb followed by
+// first-person words is held whoever the verb is, and a score after a bare
+// "[subject] [verb]," frame is held the same way. Plus: an adverb chain never
+// ends the task phrase on its own.
+// ---------------------------------------------------------------------------
+
+/** The reviewer's exact probes, then verbs no list ever named (made-up ones included). */
+const UNLISTED_VERBS = [
+  "noted", "added", "mumbled", "muttered", "remarked", "repeated", "commented", "observed", "declared",
+  "continued", "interrupted", "blurted", "sobbed", "hollered", "signed", "gestured", "grumbled", "frobbled",
+];
+
+test("review 5, item 2: a reported first-person flip is held whatever the verb is", () => {
+  for (const verb of UNLISTED_VERBS) {
+    const said = `She ${verb} I brushed her teeth.`;
+    const { sentence: s, draft } = probe(said, `She ${verb} staff brushed her teeth.`);
+    assert.equal(s.status, "check", `${said} (${s.flags.join(",")})`);
+    assert.ok(s.flags.includes("reported_speech"), `${said}: ${s.flags.join(",")}`);
+    assert.equal(draft.summary, "", `${said}: nothing reaches the note`);
+    assert.equal(reportedFirstPerson(said), true, said);
+  }
+  const { sentence: cried } = probe("She cried I hurt her.", "She cried staff hurt her.");
+  assert.equal(cried.status, "check", cried.flags.join(","));
+  assert.ok(cried.flags.includes("reported_speech"));
+});
+
+test("review 5, item 2: other subjects, adverb chains, listeners and possessives do not open a gap", () => {
+  const held: Array<[string, string]> = [
+    // Adverb chains between the subject, the verb and the report.
+    ["She quietly noted I brushed her teeth.", "She quietly noted staff brushed her teeth."],
+    ["She noted quietly that I brushed her teeth.", "She noted quietly that staff brushed her teeth."],
+    ["She really just kept noting I brushed her teeth.", "She really just kept noting staff brushed her teeth."],
+    // Listener first, report after it: the listener is exempt, the report is not.
+    ["She told me quietly I hurt her.", "She told staff quietly staff hurt her."],
+    ["She added to me that I hurt her.", "She added to staff that staff hurt her."],
+    // Any third party, including other staff, a nurse, a bare noun, a role word.
+    ["Her roommate added we took her phone.", "A roommate added staff took her phone."],
+    ["The nurse noted I gave her meds.", "The nurse noted staff gave her meds."],
+    ["Nurse noted I gave her meds.", "Nurse noted staff gave her meds."],
+    ["Staff noted I gave her meds.", "Staff noted staff gave her meds."],
+    ["My coworker added I gave her meds.", "Staff's coworker added staff gave her meds."],
+    // First person later in the report, not straight after the verb.
+    ["She complained the van ignored me.", "She complained the van ignored staff."],
+    ["She noted the shower was my idea.", "She noted the shower was staff's idea."],
+    ["She remarked, I brushed her teeth.", "She remarked, staff brushed her teeth."],
+    // An embedded frame after a DSP-led start.
+    ["I heard the nurse say I gave her meds.", "Staff heard the nurse say staff gave her meds."],
+  ];
+  for (const [said, sentence] of held) {
+    const { sentence: s, draft } = probe(said, sentence);
+    assert.notEqual(s.status, "accepted", `${said} → ${sentence} (${s.flags.join(",")})`);
+    assert.equal(draft.summary, "", `${said}: nothing reaches the note`);
+    assert.equal(reportedFirstPerson(said), true, said);
+  }
+});
+
+test("review 5, item 2: a score after a bare '[subject] [verb],' frame is held whatever the verb is", () => {
+  for (const verb of UNLISTED_VERBS) {
+    for (const said of [`She ${verb}, she showered.`, `She ${verb}: she showered.`, `She ${verb} she showered and brushed her teeth.`]) {
+      const task = said.includes("brushed") ? "T2" : "T1";
+      const { score } = probe(said, null, { task, level: "L1" });
+      assert.notEqual(score.status, "accepted", `${said} → Done (${score.flags.join(",")})`);
+    }
+  }
+  const framed = [
+    "She noted quietly, she showered.",
+    "She quietly added, she showered.",
+    "She told her, she showered.",
+    "She mumbled to me, I helped her shower.",
+    "Her roommate added, she showered.",
+    "The nurse noted the aide gave her a shower and she showered.",
+  ];
+  for (const said of framed) {
+    const { score } = probe(said, null, { task: "T1", level: "L1" });
+    assert.notEqual(score.status, "accepted", `${said} → Showers: Done (${score.flags.join(",")})`);
+  }
+  // The reviewer's probes on the Yes/No scale.
+  for (const verb of ["noted", "added", "mumbled"]) {
+    const score = showersProbe(`She ${verb}, she showered.`);
+    assert.notEqual(score.status, "accepted", `She ${verb}, she showered. (${score.flags.join(",")})`);
+    assert.ok(score.flags.includes("reported_speech"), score.flags.join(","));
+  }
+  // Still held: the listed verbs from review 4.
+  assert.notEqual(showersProbe("She said, she showered.").status, "accepted");
+});
+
+test("review 5, item 2 controls: legitimate first-person staff notes still go in", () => {
+  const faithful: Array<[string, string]> = [
+    ["I showered her.", "Staff showered her."],
+    ["I helped her brush her teeth.", "Staff helped her brush her teeth."],
+    ["At 7 I gave her meds.", "At 7 staff gave her meds."],
+    ["After dinner I helped her shower.", "After dinner staff helped her shower."],
+    ["After the shower I helped her dress.", "After the shower staff helped her dress."],
+    ["I paid 12 dollars for my lunch.", "Staff paid $12 for staff's lunch."],
+    ["She helped me make dinner.", "She helped staff make dinner."],
+    ["She told me she showered.", "She told staff she showered."],
+    ["She quietly told me she was tired.", "She quietly told staff she was tired."],
+    ["She has told me she was tired.", "She has told staff she was tired."],
+    ["She said to me she was hungry.", "She said to staff she was hungry."],
+    ["She noted she was tired.", "She noted she was tired."],
+    ["She walked with me to the store.", "She walked with staff to the store."],
+    ["She and I walked to the store.", "She and staff walked to the store."],
+    ["Her roommate thanked me.", "A roommate thanked staff."],
+    ["I asked her if she wanted a snack.", "Staff asked her if she wanted a snack."],
+    ["I told her it was time for bed.", "Staff told her it was time for bed."],
+  ];
+  for (const [said, sentence] of faithful) {
+    const { sentence: s } = probe(said, sentence);
+    assert.equal(s.status, "accepted", `${said} → ${sentence} (${s.flags.join(",")})`);
+    assert.equal(reportedFirstPerson(said), false, said);
+  }
+  // Scores the frame rule must not touch.
+  const scored: Array<[string, string, string]> = [
+    ["She showered.", "T1", "L1"],
+    ["She took a shower at 7.", "T1", "L1"],
+    ["She showered and she brushed her teeth.", "T2", "L1"],
+    ["She ate lunch and showered.", "T1", "L1"],
+    ["I helped her brush her teeth.", "T2", "L1"],
+    ["I helped her brush her teeth and she said thanks.", "T2", "L1"],
+    ["She refused to shower and brush her teeth.", "T2", "L3"],
+    ["She refused her shower.", "T1", "L3"],
+  ];
+  for (const [said, task, level] of scored) {
+    const { score } = probe(said, null, { task, level });
+    assert.equal(score.status, "accepted", `${said} → ${task} ${level} (${score.flags.join(",")})`);
+  }
+  // A report ends at its sentence.
+  assert.equal(reportedFirstPerson("She told me she showered. I helped her dress."), false);
+  assert.equal(reportedFirstPerson("She noted she showered. I helped her dress."), false);
+});
+
+test("review 5, item 3: an adverb chain never ends the task phrase on its own", () => {
+  const leaks = [
+    "She showered well the dog.",
+    "She took a shower quickly supplies.",
+    "She showered quickly the dog.",
+    "She took a shower independently supplies.",
+    "She showered herself the dog.",
+    "She took a shower today supplies.",
+    "She showered again the dog.",
+    "She took a shower this chair.",
+    "She showered well quickly the dog.",
+  ];
+  for (const said of leaks) {
+    const score = showersProbe(said);
+    assert.equal(score.status, "rejected", `${said} → Showers: Yes must be rejected (${score.flags.join(",")})`);
+    assert.ok(score.flags.includes("no_completion"), `${said}: ${score.flags.join(",")}`);
+  }
+  assert.equal(probe("She brushed her teeth well the dog.", null, { task: "T2", level: "L1" }).score.status, "rejected");
+  const faithful = [
+    "She showered well.",
+    "She took a shower quickly.",
+    "She showered quickly at 7.",
+    "She took her shower independently before lunch.",
+    "She showered herself this morning.",
+    "She showered well and quickly.",
+    "She took a shower today.",
+    "She showered again after dinner.",
+  ];
+  for (const said of faithful) {
+    const score = showersProbe(said);
+    assert.equal(score.status, "accepted", `${said} → Showers: Yes (${score.flags.join(",")})`);
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Eval gate (runs in CI): invented-fact rate must be zero.
 // ---------------------------------------------------------------------------
 
