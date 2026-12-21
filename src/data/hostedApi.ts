@@ -62,7 +62,7 @@ import {
   reviewStatusLabel,
   roleLabel,
 } from "./status";
-import type { ComplyraApi, DischargedIndividualView, QaAuditSummary, WorkspaceView } from "./localApi";
+import type { ComplyraApi, NotificationListOptions, DischargedIndividualView, QaAuditSummary, WorkspaceView } from "./localApi";
 import type {
   AcknowledgmentPacket,
   AcknowledgmentRow,
@@ -2408,10 +2408,20 @@ export class HostedApi implements ComplyraApi {
         throwIf(error, 'Could not save consent types.');
     }
 
-  async listNotifications(): Promise<import("../features/notifications/notify").NotificationRow[]> {
+  /** Wave 7M clear set from the most recent full sweep (reused by fast reads). */
+  private lastMedClearSiteIds = new Set<string>();
+
+  async listNotifications(
+    options: NotificationListOptions = {},
+  ): Promise<import("../features/notifications/notify").NotificationRow[]> {
     const session = await this.requireSession();
-    const medClearSiteIds = await this.sweepOperatingReminders(session);
-    if (canManageConsents(session.roleKey)) {
+    // T562/T577: the fast read skips the sweeps (operating reminders, consent
+    // alerts and the per-Individual consent retirement loop, which took tens
+    // of seconds on a full agency) so the badge and the list paint at once.
+    const sweep = options.sweep !== false;
+    const medClearSiteIds = sweep ? await this.sweepOperatingReminders(session) : this.lastMedClearSiteIds;
+    if (sweep) this.lastMedClearSiteIds = medClearSiteIds;
+    if (sweep && canManageConsents(session.roleKey)) {
       const { error } = await this.client.rpc('sweep_consent_alerts', { p_agency_id: session.agencyId });
       throwIf(error, 'Could not check consent alerts.');
       // The sweep only ever raises consent notices; hard-retire the
@@ -2538,7 +2548,9 @@ export class HostedApi implements ComplyraApi {
 
   async markNotificationsRead(ids: string[]) {
     const session = await this.requireSession();
-    const visible = (await this.listNotifications()).filter((row) => ids.includes(row.id) && !row.read_at);
+    // T562: marking read never re-runs the sweeps (the fast read decides
+    // visibility); the bell's own cadence runs them.
+    const visible = (await this.listNotifications({ sweep: false })).filter((row) => ids.includes(row.id) && !row.read_at);
     const direct = visible.filter((row) => row.user_id === session.userId);
     const broadcasts = visible.filter((row) => !row.user_id);
     const now = new Date().toISOString();

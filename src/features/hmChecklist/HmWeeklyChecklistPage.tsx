@@ -539,7 +539,7 @@ export default function HmWeeklyChecklistPage() {
                     </td>
                     <td>{checklistAnsweredLabel(c.items)}</td>
                     <td>
-                      {due.dueLabel}
+                      <span>{due.dueLabel}</span>
                       <span className="cell-sub">{due.stateText}</span>
                     </td>
                     <td>
@@ -548,25 +548,27 @@ export default function HmWeeklyChecklistPage() {
                         : "—"}
                     </td>
                     <td>
+                      <div className="checklist-past-actions">
                       <button
                         className="button secondary small"
                         aria-expanded={viewingId === c.id}
                         onClick={() => setViewingId(viewingId === c.id ? null : c.id)}
                       >
                         <Eye size={14} /> View answers
-                      </button>{" "}
+                      </button>
                       <button
                         className="button secondary small"
                         onClick={() => run(() => download(c.id))}
                       >
                         <Download size={14} /> Checklist
-                      </button>{" "}
+                      </button>
                       <button
                         className="button secondary small"
                         onClick={() => run(() => downloadServiceLog(c.id))}
                       >
                         <Download size={14} /> Service log
                       </button>
+                      </div>
                     </td>
                   </tr>
                   );

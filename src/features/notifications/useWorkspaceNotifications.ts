@@ -2,61 +2,146 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useData } from "../../data/DataProvider";
 import { unreadCount, type NotificationRow } from "./notify";
 
+/** How often the full (swept) read runs while the app is open. */
+export const NOTIFICATION_SWEEP_INTERVAL_MS = 60_000;
+
+/**
+ * Applies reads this session has already made to a freshly fetched list.
+ * A read that was in flight before a mark-read landed can carry the old
+ * unread state; without this the badge would bounce back up for a moment.
+ */
+export function applyLocalReads(
+  rows: NotificationRow[],
+  localReads: ReadonlyMap<string, string>,
+): NotificationRow[] {
+  if (localReads.size === 0) return rows;
+  return rows.map((row) => {
+    const readAt = localReads.get(row.id);
+    return readAt && !row.read_at ? { ...row, read_at: readAt } : row;
+  });
+}
+
 /**
  * The one notifications source for a signed-in session. App calls it once
  * and hands the result to BOTH the desktop bell/panel and the phone shell
  * (T562), so the list and the unread badge are the same everywhere.
+ *
+ * T562/T577 — loading is never held hostage by the sweeps:
+ *   - the FAST read (stored list, no sweeps) runs first on sign-in, so the
+ *     badge shows on load, and again whenever the bell or phone list opens;
+ *   - the FULL read (sweeps that raise/retire notices, then the list) runs
+ *     after the first fast read and then once a minute;
+ *   - a refresh never cancels a read already in flight. Opening the list
+ *     twice joins the same request instead of restarting it (the old hook
+ *     discarded the in-flight read on every open, so a slow agency never
+ *     finished loading).
  */
 export function useWorkspaceNotifications() {
   const { api, session, workspace } = useData();
   const [notifications, setNotifications] = useState<NotificationRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const generation = useRef(0);
+  /** Bumped only when the signed-in scope changes (or on unmount). */
+  const scope = useRef(0);
+  const fastInFlight = useRef<Promise<void> | null>(null);
+  const fullInFlight = useRef<Promise<void> | null>(null);
+  const localReads = useRef(new Map<string, string>());
   const userId = session?.userId;
   const agencyId = session?.agencyId;
   const ready = Boolean(workspace && session && !session.mustChangePassword);
+
+  const read = useCallback(
+    (sweep: boolean): Promise<void> => {
+      const slot = sweep ? fullInFlight : fastInFlight;
+      if (slot.current) return slot.current;
+      const request = scope.current;
+      const run: Promise<void> = (async () => {
+        try {
+          const rows = await api.listNotifications({ sweep });
+          if (scope.current !== request) return;
+          setNotifications(applyLocalReads(rows, localReads.current));
+          setError(null);
+        } catch (err) {
+          // A failed sweep is background upkeep — the list already shown
+          // stays, and the next open/minute tries again. A failed fast read
+          // is what the person asked for, so it says so (with Try again).
+          if (!sweep && scope.current === request) {
+            setError(err instanceof Error ? err.message : "Could not load notifications.");
+          }
+        }
+      })().finally(() => {
+        if (slot.current === run) slot.current = null;
+      });
+      slot.current = run;
+      return run;
+    },
+    [api],
+  );
+
+  /** Fast read — what opening the bell or the phone list calls. */
   const refresh = useCallback(async () => {
-    const request = ++generation.current;
-    if (!ready) { setNotifications([]); setLoading(false); return; }
+    if (!ready) {
+      setNotifications([]);
+      setLoading(false);
+      return;
+    }
+    const request = scope.current;
     setLoading(true);
     try {
-      const rows = await api.listNotifications();
-      if (generation.current !== request) return;
-      setNotifications(rows);
-      setError(null);
-    } catch (err) {
-      if (generation.current === request) setError(err instanceof Error ? err.message : "Could not load notifications.");
+      await read(false);
     } finally {
-      if (generation.current === request) setLoading(false);
+      if (scope.current === request) setLoading(false);
     }
-  }, [api, userId, agencyId, ready]);
+  }, [read, ready]);
+
   useEffect(() => {
+    scope.current++;
+    fastInFlight.current = null;
+    fullInFlight.current = null;
+    localReads.current = new Map();
     setNotifications([]);
     setError(null);
-    void refresh();
-    const timer = setInterval(() => void refresh(), 60_000);
-    return () => { generation.current++; clearInterval(timer); };
-  }, [refresh]);
+    if (!ready) {
+      setLoading(false);
+      return;
+    }
+    const request = scope.current;
+    // Badge first, sweeps second.
+    void refresh().then(() => {
+      if (scope.current === request) void read(true);
+    });
+    const timer = setInterval(() => void read(true), NOTIFICATION_SWEEP_INTERVAL_MS);
+    return () => {
+      scope.current++;
+      clearInterval(timer);
+    };
+    // userId/agencyId: a different person or agency is a new scope.
+  }, [refresh, read, ready, userId, agencyId]);
+
   async function markRead(ids: string[]) {
     if (ids.length === 0) return;
-    const request = generation.current;
-    // Optimistic: the badge drops at once on every surface reading this hook.
+    const request = scope.current;
+    // Optimistic: the badge drops at once on every surface reading this hook,
+    // and stays down even if an older read lands afterwards.
     const now = new Date().toISOString();
-    setNotifications((rows) =>
-      rows.map((row) => (ids.includes(row.id) && !row.read_at ? { ...row, read_at: now } : row)),
-    );
+    for (const id of ids) if (!localReads.current.has(id)) localReads.current.set(id, now);
+    setNotifications((rows) => applyLocalReads(rows, localReads.current));
     try {
       await api.markNotificationsRead(ids);
-      if (request === generation.current) await refresh();
     } catch (err) {
-      if (request === generation.current) {
-        setError(err instanceof Error ? err.message : "Could not mark notifications read.");
-        await refresh();
-      }
+      if (scope.current !== request) return;
+      for (const id of ids) localReads.current.delete(id);
+      setError(err instanceof Error ? err.message : "Could not mark notifications read.");
+      await read(false);
     }
   }
-  return { notifications, unread: unreadCount(notifications), loading, error, refresh,
+
+  return {
+    notifications,
+    unread: unreadCount(notifications),
+    loading,
+    error,
+    refresh,
     markRead: (id: string) => markRead([id]),
     // Grouped bell rows (batches 51/52/58) mark every member read in one
     // API call so per-notice read state stays exact without a refresh storm.

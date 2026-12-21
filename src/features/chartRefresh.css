@@ -50,6 +50,44 @@
   background: var(--color-moss-deep);
   color: var(--band-ink);
 }
+/* T578: step buttons beside a one-row bar that holds more sections than fit.
+   The row snaps chip by chip, so a step lands on a whole label. */
+.chart-section-step {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet-soft);
+  color: var(--color-ink);
+  cursor: pointer;
+}
+.chart-section-step:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 1px;
+}
+.chart-section-nav ul {
+  scroll-snap-type: x proximity;
+}
+.chart-section-nav li {
+  scroll-snap-align: start;
+}
+/* A chip cut by the edge fades out beside its step button. */
+.chart-section-nav[data-more-after] ul {
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+.chart-section-nav[data-more-before] ul {
+  mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent);
+}
+.chart-section-nav[data-more-before][data-more-after] ul {
+  mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+}
+.chart-section-nav:has(.chart-section-step) {
+  gap: 4px;
+}
 .chart-section-chip:focus-visible {
   outline: 3px solid var(--color-focus);
   outline-offset: 1px;

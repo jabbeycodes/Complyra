@@ -45,7 +45,7 @@ test("Overview due items show missing Shift notes + unmarked meds with craft cop
   await expect(panel).toContainText("Missing Shift note");
   await expect(panel).toContainText("Morgan · Day · 6:00 a.m.–2:00 p.m.");
   await expect(panel).toContainText("Needed from Alex Morgan");
-  await expect(panel).toContainText("Based on assigned house staff.");
+  await expect(panel).toContainText("No one is on the schedule at this home yet, so these Shift notes are asked of the staff assigned here.");
   // #76 — unmarked medication row. This row only renders in this form
   // when the sample clock is read on the agency's Central clock: the
   // fixtures pin now carries an explicit -05:00 offset, because a

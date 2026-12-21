@@ -41,6 +41,16 @@
   border-bottom: 1px solid var(--color-h-f1f0ed);
 }
 
+/* T575: inside the app Modal the head is just the actions row. */
+.notif-panel-head.is-hosted {
+  justify-content: flex-end;
+  padding-top: 0;
+}
+.notif-panel-head.is-hosted .notif-panel-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 .notif-panel-head h2 {
   margin: 0;
   font-size: 17px;

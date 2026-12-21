@@ -5,6 +5,7 @@
  * current section is marked with aria-current and a filled chip.
  */
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { activeSectionKey, CHART_SECTIONS, type ChartSectionDef } from "./chartSectionList";
 
 const READING_LINE = 120;
@@ -22,6 +23,11 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
   // a top, so the picked one stays marked until the reader scrolls on
   // (wheel, touch or keys) — not by the jump's own smooth scroll.
   const picked = useRef<string | null>(null);
+  // T578: on a phone the bar is one sideways row. Chips past the edge used
+  // to show cut mid-word ("Medicat") with nothing saying more were there.
+  // Labelled step buttons now appear on whichever side has more sections.
+  const listRef = useRef<HTMLUListElement | null>(null);
+  const [more, setMore] = useState({ before: false, after: false });
 
   // Sections load on their own schedule; re-read the list as they appear.
   useEffect(() => {
@@ -81,7 +87,36 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
     };
   }, [present, rootRef]);
 
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const measure = () => {
+      const max = list.scrollWidth - list.clientWidth;
+      const next = { before: max > 1 && list.scrollLeft > 1, after: max > 1 && list.scrollLeft < max - 1 };
+      setMore((prev) => (prev.before === next.before && prev.after === next.after ? prev : next));
+    };
+    measure();
+    list.addEventListener("scroll", measure, { passive: true });
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    observer?.observe(list);
+    window.addEventListener("resize", measure);
+    return () => {
+      list.removeEventListener("scroll", measure);
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [present]);
+
   if (present.length < 3) return null;
+
+  function step(direction: -1 | 1) {
+    const list = listRef.current;
+    if (!list) return;
+    list.scrollBy({
+      left: direction * Math.max(120, list.clientWidth * 0.7),
+      behavior: prefersReducedMotion() ? "auto" : "smooth",
+    });
+  }
 
   function jump(def: ChartSectionDef) {
     const el = rootRef.current?.querySelector<HTMLElement>(def.selector);
@@ -97,8 +132,23 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
   }
 
   return (
-    <nav className="chart-section-nav" aria-label="Chart sections">
-      <ul>
+    <nav
+      className="chart-section-nav"
+      aria-label="Chart sections"
+      data-more-before={more.before ? "" : undefined}
+      data-more-after={more.after ? "" : undefined}
+    >
+      {more.before && (
+        <button
+          type="button"
+          className="chart-section-step"
+          aria-label="Earlier sections"
+          onClick={() => step(-1)}
+        >
+          <ChevronLeft size={20} aria-hidden="true" />
+        </button>
+      )}
+      <ul ref={listRef}>
         {present.map((def) => (
           <li key={def.key}>
             <button
@@ -112,6 +162,16 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
           </li>
         ))}
       </ul>
+      {more.after && (
+        <button
+          type="button"
+          className="chart-section-step"
+          aria-label="More sections"
+          onClick={() => step(1)}
+        >
+          <ChevronRight size={20} aria-hidden="true" />
+        </button>
+      )}
     </nav>
   );
 }

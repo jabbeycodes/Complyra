@@ -861,6 +861,11 @@ import {
 const META_KEY = "complyra-v2-meta";
 const FILE_PREFIX = "complyra-v2-file:";
 
+export interface NotificationListOptions {
+  /** false = read only, skip the sweeps (default true). */
+  sweep?: boolean;
+}
+
 export interface ComplyraApi {
   listConsentPackets(): Promise<ConsentPacket[]>;
   createConsentPacket(input: PacketCreateInput): Promise<string>;
@@ -883,7 +888,13 @@ export interface ComplyraApi {
   getCareScreeningData(individualId?: string): Promise<CareScreeningData>;
   mutateCareScreening(input: CareAction): Promise<void>;
   sweepCareScreening(): Promise<void>;
-  listNotifications(): Promise<import("../features/notifications/notify").NotificationRow[]>;
+  /**
+   * T562/T577: `{ sweep: false }` is the fast read — the stored list only,
+   * without the reminder/consent sweeps that raise and retire notices. The
+   * bell and the phone badge paint from it at once; the full (swept) read
+   * follows on its own cadence. Omitted options keep the full read.
+   */
+  listNotifications(options?: NotificationListOptions): Promise<import("../features/notifications/notify").NotificationRow[]>;
   markNotificationsRead(ids: string[]): Promise<void>;
   // LIFE EVENTS — per-Individual timeline (context, not compliance: no
   // alerts; editors record/edit/void, everyone who can read the
@@ -5391,13 +5402,20 @@ export class LocalApi implements ComplyraApi {
     await persistMeta(this.store);
   }
 
-  async listNotifications() {
+  /** Wave 7M clear set from the most recent full sweep (reused by fast reads). */
+  private lastMedClearSiteIds = new Set<string>();
+
+  async listNotifications(options: NotificationListOptions = {}) {
     const session = assertSession(this.store);
-    const medClearSiteIds = await this.sweepOperatingReminders();
-    await this.sweepConsentAlerts();
-    if (canViewCare(session.roleKey)) await this.sweepCareScreening();
-    await this.sweepPhysicianOrderReminders();
-    await this.sweepCertificateReminders();
+    let medClearSiteIds = this.lastMedClearSiteIds;
+    if (options.sweep !== false) {
+      medClearSiteIds = await this.sweepOperatingReminders();
+      this.lastMedClearSiteIds = medClearSiteIds;
+      await this.sweepConsentAlerts();
+      if (canViewCare(session.roleKey)) await this.sweepCareScreening();
+      await this.sweepPhysicianOrderReminders();
+      await this.sweepCertificateReminders();
+    }
     return (this.store.db.notifications ?? []).filter(row => !row.type.startsWith('consent.') || canManageConsents(session.roleKey))
       // Wave 7M: an "Unmarked medication" row retires once the sweep in
       // this same call verified the site has no overdue unmarked dose.
@@ -5418,7 +5436,9 @@ export class LocalApi implements ComplyraApi {
 
   async markNotificationsRead(ids: string[]) {
     const session = assertSession(this.store);
-    const visible = new Set((await this.listNotifications()).map((row) => row.id));
+    // T562: marking read never re-runs the sweeps — the fast read is enough
+    // to decide which rows this reader can see.
+    const visible = new Set((await this.listNotifications({ sweep: false })).map((row) => row.id));
     const now = new Date().toISOString();
     this.store.db.notificationReads ??= {};
     for (const row of this.store.db.notifications ?? []) {
