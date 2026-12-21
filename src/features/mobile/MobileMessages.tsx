@@ -4,13 +4,19 @@ import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import {
-  MESSAGE_BODY_MAX,
+  MESSAGE_SEARCH_MIN,
   THREAD_SUBJECT_MAX,
+  filterThreads,
   houseGroupIntroText,
+  normalizeSearchQuery,
   type MessageContact,
+  type MessageSearchHit,
   type MessageThreadDetail,
   type MessageThreadView,
 } from "../../data/messaging";
+import { announceThreadRead } from "../messaging/messageEvents";
+import { composerLength, readDraft, writeDraft } from "../messaging/composer";
+import MessagePrivacyNote from "../messaging/MessagePrivacyNote";
 import { canUseMessaging } from "../../data/permissions";
 import { plainErrorMessage } from "../../data/plainErrors";
 import { AppSelect } from "../../components/AppSelect";
@@ -48,6 +54,8 @@ export default function MobileMessages({
   individuals,
   onOpenIndividual,
   onThreadOpenChange,
+  focusThreadId = null,
+  onFocusHandled,
 }: {
   api: ComplyraApi;
   session: SessionUser;
@@ -56,6 +64,9 @@ export default function MobileMessages({
   /** Lets the shell hide the bottom pill while a conversation is open,
    * so the reply composer owns the bottom of the screen. */
   onThreadOpenChange?: (open: boolean) => void;
+  /** T591: a conversation to open on arrival (a tapped message notice). */
+  focusThreadId?: string | null;
+  onFocusHandled?: () => void;
 }) {
   const [mode, setMode] = useState<Mode>("list");
   const [threads, setThreads] = useState<MessageThreadView[]>([]);
@@ -72,7 +83,11 @@ export default function MobileMessages({
   const [picked, setPicked] = useState<string[]>([]);
   const [subject, setSubject] = useState("");
   const [individualId, setIndividualId] = useState("");
-  const [firstBody, setFirstBody] = useState("");
+  const [firstBody, setFirstBody] = useState(() => readDraft(session.userId, "new"));
+  // T594 search.
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<MessageSearchHit[]>([]);
+  const [searching, setSearching] = useState(false);
   const streamEndRef = useRef<HTMLDivElement | null>(null);
 
   const allowed = canUseMessaging(session);
@@ -119,6 +134,8 @@ export default function MobileMessages({
         setDetail(opened);
         setMode("thread");
         await api.markThreadRead(threadId);
+        // T595: the bell and badges recount now, not on reload.
+        announceThreadRead(threadId);
         await reloadThreads();
       } catch (err) {
         setError(plainErrorMessage(err, "Couldn't open that conversation. Please try again."));
@@ -126,6 +143,47 @@ export default function MobileMessages({
     },
     [api, reloadThreads],
   );
+
+  // T591: a tapped message notice opens its conversation.
+  useEffect(() => {
+    if (!allowed || !focusThreadId) return;
+    void openThread(focusThreadId).then(() => onFocusHandled?.());
+  }, [allowed, focusThreadId, openThread, onFocusHandled]);
+
+  // T596: each conversation keeps its own reply draft (memory only).
+  const detailId = detail?.id ?? null;
+  useEffect(() => {
+    setReply(detailId ? readDraft(session.userId, detailId) : "");
+  }, [detailId, session.userId]);
+
+  // T594: message-text search, debounced, participants-only (API-scoped).
+  const searchText = normalizeSearchQuery(query);
+  useEffect(() => {
+    if (!allowed || searchText.length < MESSAGE_SEARCH_MIN) {
+      setHits([]);
+      setSearching(false);
+      return;
+    }
+    let live = true;
+    setSearching(true);
+    const timer = window.setTimeout(() => {
+      void api
+        .searchMessages(searchText)
+        .then((rows) => {
+          if (live) setHits(rows);
+        })
+        .catch(() => {
+          if (live) setHits([]);
+        })
+        .finally(() => {
+          if (live) setSearching(false);
+        });
+    }, 250);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [api, allowed, searchText]);
 
   if (!allowed) {
     return (
@@ -153,6 +211,7 @@ export default function MobileMessages({
     await run(async () => {
       await api.sendMessage(threadId, reply);
       setReply("");
+      writeDraft(session.userId, threadId, "");
       await openThread(threadId);
     });
   }
@@ -170,6 +229,7 @@ export default function MobileMessages({
       setSubject("");
       setIndividualId("");
       setFirstBody("");
+      writeDraft(session.userId, "new", "");
       setContactQuery("");
       await reloadThreads();
       await openThread(threadId);
@@ -197,15 +257,16 @@ export default function MobileMessages({
     });
   }
 
+  // T596: going back keeps the reply draft for this conversation.
   const backToList = () => {
     setDetail(null);
-    setReply("");
     setAddUserId("");
     setMode("list");
   };
 
   if (mode === "thread" && detail) {
     const addable = addableContacts(contacts, detail);
+    const replyLength = composerLength(reply);
     return (
       <div className="msh-msg-thread">
         <button type="button" className="msh-text-button" onClick={backToList}>
@@ -290,11 +351,21 @@ export default function MobileMessages({
             <textarea
               value={reply}
               rows={2}
-              maxLength={MESSAGE_BODY_MAX}
-              onChange={(event) => setReply(event.target.value)}
+              onChange={(event) => {
+                setReply(event.target.value);
+                writeDraft(session.userId, detail.id, event.target.value);
+              }}
               placeholder="Write a reply…"
               aria-label="Write a reply"
+              aria-describedby="msh-reply-length"
             />
+            <span
+              id="msh-reply-length"
+              className={`msh-msg-length${replyLength.over ? " over" : ""}`}
+              aria-live="polite"
+            >
+              {replyLength.label ?? ""}
+            </span>
           </label>
           <button
             type="submit"
@@ -348,6 +419,8 @@ export default function MobileMessages({
   if (mode === "new") {
     const visibleContacts = filterContacts(contacts, contactQuery);
     const names = pickedNames(contacts, picked);
+    const linkedName = individuals.find((person) => person.id === individualId)?.name ?? null;
+    const firstLength = composerLength(firstBody);
     return (
       <div>
         <button
@@ -445,15 +518,26 @@ export default function MobileMessages({
               ]}
             />
           </label>
+          <MessagePrivacyNote className="msh-msg-privacy" individualName={linkedName} />
           <label className="msh-field">
             <span>First message</span>
             <textarea
               value={firstBody}
               rows={4}
-              maxLength={MESSAGE_BODY_MAX}
-              onChange={(event) => setFirstBody(event.target.value)}
+              onChange={(event) => {
+                setFirstBody(event.target.value);
+                writeDraft(session.userId, "new", event.target.value);
+              }}
               placeholder="Write the first message…"
+              aria-describedby="msh-first-length"
             />
+            <span
+              id="msh-first-length"
+              className={`msh-msg-length${firstLength.over ? " over" : ""}`}
+              aria-live="polite"
+            >
+              {firstLength.label ?? ""}
+            </span>
           </label>
           <button
             type="submit"
@@ -468,6 +552,8 @@ export default function MobileMessages({
   }
 
   const unreadSummary = totalUnreadText(threads);
+  const visibleThreads = filterThreads(threads, query);
+  const searchActive = searchText.length > 0;
   return (
     <div>
       <p className="msh-section-note">
@@ -505,8 +591,31 @@ export default function MobileMessages({
           member.
         </p>
       ) : (
+        <>
+        <label className="msh-search">
+          <Search size={18} aria-hidden="true" />
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search conversations and messages"
+            aria-label="Search conversations and messages"
+          />
+        </label>
+        {searchActive && (
+          <p className="msh-section-note" role="status">
+            {visibleThreads.length === 0 && hits.length === 0 && !searching
+              ? `Nothing matches “${searchText}”.`
+              : `${visibleThreads.length} conversation${visibleThreads.length === 1 ? "" : "s"}` +
+                (searchText.length >= MESSAGE_SEARCH_MIN
+                  ? searching
+                    ? " · searching messages…"
+                    : ` · ${hits.length} message${hits.length === 1 ? "" : "s"}`
+                  : "")}
+          </p>
+        )}
         <div className="msh-list">
-          {threads.map((thread) => {
+          {visibleThreads.map((thread) => {
             const unread = threadUnreadText(thread);
             return (
               <button
@@ -541,6 +650,31 @@ export default function MobileMessages({
             );
           })}
         </div>
+        {hits.length > 0 && (
+          <div className="msh-list" aria-label="Messages that match">
+            <h4 className="msh-msg-hits-title">Messages that match</h4>
+            {hits.map((hit) => (
+              <button
+                key={hit.messageId}
+                type="button"
+                className="msh-row"
+                onClick={() => void openThread(hit.threadId)}
+              >
+                <span className="msh-row-main">
+                  <strong>{hit.threadTitle}</strong>
+                  <small className="msh-snippet">
+                    {hit.senderName}: {hit.snippet}
+                  </small>
+                  <small>{messageTimeLabel(hit.createdAt)}</small>
+                </span>
+                <span className="msh-chevron" aria-hidden="true">
+                  ›
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+        </>
       )}
     </div>
   );
