@@ -216,7 +216,10 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
     border: 0;
     background: none;
     white-space: normal;
-    overflow-wrap: anywhere;
+    /* break-word, not anywhere: a long word still breaks rather than spill,
+       but it no longer shrinks the cell's minimum width, so a title is
+       never cut into single letters to make room for its neighbour. */
+    overflow-wrap: break-word;
     text-align: left;
   }
   table[data-stack] > :is(tbody, tfoot) > tr > [data-label] {
@@ -242,19 +245,31 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
   table[data-stack] > :is(tbody, tfoot) > tr > [data-label] > .badge {
     margin-left: 0 !important;
   }
-  /* One closing button or arrow sits beside the title, not on its own line. */
+  /* One closing button or arrow sits beside the title, not on its own line.
+     Only a lone button or link counts: a cell holding a group of actions
+     (one wrapper around several buttons) gets its own full-width line, or
+     the group would squeeze the title to a letter per line (T578 retest:
+     Past weeks "D / e / c / 1 / 3 …" beside View answers · Checklist ·
+     Service log). */
   table[data-stack] > tbody > tr > :first-child:not(:only-child) {
     grid-column: 1;
     grid-row: 1;
     align-self: center;
   }
-  table[data-stack] > tbody > tr:not(:has(> :last-child:not([data-label]):has(> :only-child))) > :first-child {
+  table[data-stack] > tbody > tr:not(:has(> :last-child:not([data-label]):has(> :is(button, a):only-child))) > :first-child {
     grid-column: 1 / -1;
   }
-  table[data-stack] > tbody > tr > :last-child:not([data-label], :first-child):has(> :only-child) {
+  table[data-stack] > tbody > tr > :last-child:not([data-label], :first-child):has(> :is(button, a):only-child) {
     grid-column: 2;
     grid-row: 1;
     align-self: center;
+  }
+  /* The first cell is the card's title (T578: "Dec 13 – Dec 19, 2026",
+     "Willow House"): it reads as a heading, not as one more value. */
+  table[data-stack] > tbody > tr > :first-child:not(:has(input, button, select)) {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--color-ink);
   }
   table[data-stack] > :is(tbody, tfoot) > tr > :empty {
     display: none;

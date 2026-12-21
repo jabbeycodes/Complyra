@@ -310,6 +310,17 @@ export function unreadCount(rows: NotificationRow[]): number {
   return rows.filter(isUnread).length;
 }
 
+/**
+ * The text an unread badge shows, the same on every bell (the phone shell's
+ * and the desktop topbar's): the count up to 99, then "99+". The bell's
+ * accessible name always carries the exact count. Returns "" for none.
+ */
+export function unreadBadgeText(unread: number): string {
+  const n = Number.isFinite(unread) ? Math.max(0, Math.floor(unread)) : 0;
+  if (n === 0) return "";
+  return n > 99 ? "99+" : String(n);
+}
+
 export type NotificationStatus = "compliant" | "expiring" | "expired" | "missing" | "late" | "pending";
 
 /**

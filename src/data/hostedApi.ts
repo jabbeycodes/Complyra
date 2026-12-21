@@ -15322,6 +15322,8 @@ export class HostedApi implements ComplyraApi {
 
     let shiftNoteItems: ReturnType<typeof computeShiftNoteDueItems> = [];
     let noShiftsScheduled = false;
+    // T558: writers come from assignments only on a house never scheduled.
+    let writersFromSchedule = false;
     if (canSeeShiftNotes(session.roleKey) && peopleIds.length) {
       const { data: noteRows } = await this.client
         .from("shift_notes")
@@ -15397,6 +15399,7 @@ export class HostedApi implements ComplyraApi {
         .neq("status", "cancelled")
         .limit(1);
       const houseOnSchedule = (anyShift ?? []).length > 0 || scheduledShifts.length > 0;
+      writersFromSchedule = houseOnSchedule;
       noShiftsScheduled =
         houseOnSchedule &&
         siteFacts.staffed24h !== false &&
@@ -15483,7 +15486,8 @@ export class HostedApi implements ComplyraApi {
       items: buildSiteDueItems(shiftNoteItems, medItems),
       shiftNoteCount: shiftNoteItems.length,
       medCount: medItems.length,
-      basedOnAssignedStaff: requiredWriters.length > 0,
+      // T558: see LocalApi — only a never-scheduled house names its staff.
+      basedOnAssignedStaff: requiredWriters.length > 0 && !writersFromSchedule,
       noShiftsScheduled,
       serviceDate,
       doseDate: today,

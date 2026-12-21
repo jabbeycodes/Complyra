@@ -54,8 +54,8 @@
    The row snaps chip by chip, so a step lands on a whole label. */
 .chart-section-step {
   flex: none;
-  width: 44px;
-  height: 44px;
+  width: 48px;
+  height: 48px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -64,6 +64,12 @@
   background: var(--color-sheet-soft);
   color: var(--color-ink);
   cursor: pointer;
+}
+.chart-section-step:disabled {
+  /* At an end the button stays (so the row keeps its width) but reads as
+     spent: faint, and not a target. */
+  opacity: 0.35;
+  cursor: default;
 }
 .chart-section-step:focus-visible {
   outline: 3px solid var(--color-focus);

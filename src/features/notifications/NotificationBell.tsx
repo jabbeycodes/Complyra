@@ -7,6 +7,7 @@
  */
 import { Bell } from "lucide-react";
 import "./notifications.css";
+import { unreadBadgeText } from "./notify";
 
 interface NotificationBellProps {
   unread: number;
@@ -36,7 +37,7 @@ export default function NotificationBell({
       <Bell size={19} aria-hidden="true" />
       {safeUnread > 0 && (
         <span className="notif-badge" aria-hidden="true">
-          {safeUnread > 99 ? "99+" : safeUnread}
+          {unreadBadgeText(safeUnread)}
         </span>
       )}
     </button>
