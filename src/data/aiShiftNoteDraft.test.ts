@@ -946,6 +946,40 @@ test("review 5, item 2 controls: legitimate first-person staff notes still go in
   assert.equal(reportedFirstPerson("She noted she showered. I helped her dress."), false);
 });
 
+test("review 5, item 2: degree words, negators and coordinated adverb chains never hide the frame", () => {
+  // Unlisted verbs on purpose: the secondary list cannot catch these.
+  const held: Array<[string, string]> = [
+    ["She very softly and slowly whimpered that I hurt her.", "She very softly and slowly whimpered that staff hurt her."],
+    ["She quite clearly noted I hurt her.", "She quite clearly noted staff hurt her."],
+    ["She did not mumble I hurt her.", "She did not mumble staff hurt her."],
+    ["She didn't mumble I hurt her.", "She didn't mumble staff hurt her."],
+    ["She never once whined I hurt her.", "She never once whined staff hurt her."],
+    ["She softly, slowly noted I hurt her.", "She softly, slowly noted staff hurt her."],
+    ["She quietly or nervously grumbled I took her phone.", "She quietly or nervously grumbled staff took her phone."],
+  ];
+  for (const [said, sentence] of held) {
+    const { sentence: s, draft } = probe(said, sentence);
+    assert.notEqual(s.status, "accepted", `${said} → ${sentence} (${s.flags.join(",")})`);
+    assert.equal(draft.summary, "", `${said}: nothing reaches the note`);
+    assert.equal(reportedFirstPerson(said), true, said);
+  }
+  for (const said of ["She very quietly noted, she showered.", "She did not mumble, she showered.", "She softly and slowly grumbled: she showered."]) {
+    const score = showersProbe(said);
+    assert.notEqual(score.status, "accepted", `${said} → Showers: Yes (${score.flags.join(",")})`);
+    assert.ok(score.flags.includes("reported_speech"), `${said}: ${score.flags.join(",")}`);
+  }
+  // Controls: a coordinator is only part of a chain BETWEEN adverbs.
+  for (const [said, sentence] of [
+    ["She and I walked to the store.", "She and staff walked to the store."],
+    ["She very quietly told me she was tired.", "She very quietly told staff she was tired."],
+    ["She did not tell me she was tired.", "She did not tell staff she was tired."],
+  ] as Array<[string, string]>) {
+    const { sentence: s } = probe(said, sentence);
+    assert.equal(s.status, "accepted", `${said} → ${sentence} (${s.flags.join(",")})`);
+  }
+  assert.equal(showersProbe("She showered quickly and safely.").status, "accepted");
+});
+
 test("review 5, item 3: an adverb chain never ends the task phrase on its own", () => {
   const leaks = [
     "She showered well the dog.",

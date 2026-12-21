@@ -11,6 +11,9 @@ export interface MobileNav {
    * section (e.g. the medication board) instead of the chart top. */
   openPersonChart: (name: string, sectionId?: string) => void;
   openSite: (siteId: string) => void;
+  /** Opens one requirement's detail (the desktop drawer) — the phone
+   *  Home's Open priorities rows. Optional: hosts without it show no rows. */
+  openRequirement?: (requirementId: string) => void;
   /** Opens the Employee Hub with the My Compliance tab selected. */
   openMyCompliance?: () => void;
   /** Opens the Employee Hub with the named tab selected (e.g.

@@ -12,11 +12,18 @@ import { PacketSigners, blankPaperSigner } from './PacketSections';
 import { Download, Printer } from 'lucide-react';
 import { REQUEST_STEPS, requestStep } from './consentsView';
 import { formatConsentTimestamp } from './consentFormat';
-export default function Packets({ individualId, attentionOnly = false, siteId, onFiled }: {
+export default function Packets({ individualId, attentionOnly = false, siteId, onFiled, onChanged }: {
     individualId?: string;
     attentionOnly?: boolean;
     siteId?: string | null;
     onFiled?: () => Promise<void>;
+    /**
+     * T611: any packet change succeeded (created, generated, link issued or
+     * replaced, paper filed). The Rights & consents list behind the side
+     * panel re-reads at once, so "Signature requests" never says "None open"
+     * while a link is out.
+     */
+    onChanged?: () => void | Promise<void>;
 }) {
     const { api, session, workspace } = useData();
     const [packets, setPackets] = useState<ConsentPacket[]>([]);
@@ -43,6 +50,7 @@ export default function Packets({ individualId, attentionOnly = false, siteId, o
     async function run(action: () => Promise<unknown>) { setBusy(true); setError(''); try {
         await action();
         setPackets(await api.listConsentPackets());
+        void onChanged?.();
     }
     catch (e) {
         setError(e instanceof Error ? e.message : 'Could not update packet.');

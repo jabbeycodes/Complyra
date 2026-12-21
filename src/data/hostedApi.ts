@@ -8185,6 +8185,7 @@ export class HostedApi implements ComplyraApi {
         fullName,
         dateOfBirth: input.dateOfBirth,
         dmhId: input.dmhId,
+        excludeDraftId: input.intakeDraftId ?? null,
       });
       if (matches.length > 0) throw new PossibleDuplicateError(matches);
     } else if (duplicateReason.length < DUPLICATE_REASON_MIN) {
@@ -8230,7 +8231,12 @@ export class HostedApi implements ComplyraApi {
     }
     if (personError && isPossibleDuplicateMessage(personError.message ?? "")) {
       throw new PossibleDuplicateError(
-        await this.checkIndividualDuplicates({ fullName, dateOfBirth: input.dateOfBirth, dmhId: input.dmhId }).catch(() => []),
+        await this.checkIndividualDuplicates({
+          fullName,
+          dateOfBirth: input.dateOfBirth,
+          dmhId: input.dmhId,
+          excludeDraftId: input.intakeDraftId ?? null,
+        }).catch(() => []),
       );
     }
     throwIf(personError, "Could not add that individual.");
@@ -8284,14 +8290,29 @@ export class HostedApi implements ComplyraApi {
   }
 
   // ===== Admission upgrade (20261219120000).
-  async checkIndividualDuplicates(input: { fullName: string; dateOfBirth: string; dmhId?: string }): Promise<DuplicateMatch[]> {
+  async checkIndividualDuplicates(input: {
+    fullName: string;
+    dateOfBirth: string;
+    dmhId?: string;
+    excludeDraftId?: string | null;
+  }): Promise<DuplicateMatch[]> {
     await this.requireSession();
     if (!input.fullName.trim() && !input.dmhId?.trim()) return [];
-    const { data, error } = await this.client.rpc("check_individual_duplicates", {
+    const identity = {
       p_full_name: input.fullName.trim(),
       p_date_of_birth: input.dateOfBirth || null,
       p_dmh_id: input.dmhId?.trim() || null,
+    };
+    // T565: live Individuals AND other open intake drafts
+    // (check_intake_duplicates, 20261221120000). Before that migration is
+    // applied, fall back to the live-Individual check.
+    let { data, error } = await this.client.rpc("check_intake_duplicates", {
+      ...identity,
+      p_exclude_draft_id: input.excludeDraftId ?? null,
     });
+    if (error && isMissingRpc(error)) {
+      ({ data, error } = await this.client.rpc("check_individual_duplicates", identity));
+    }
     // Before the migration is applied the RPC does not exist; the insert
     // trigger (once applied) is the enforcement either way.
     if (error && isMissingRpc(error)) return [];
@@ -8363,6 +8384,7 @@ export class HostedApi implements ComplyraApi {
               fullName: fields.fullName,
               dateOfBirth: fields.dateOfBirth,
               dmhId: fields.dmhId,
+              excludeDraftId: input.id ?? null,
             }).catch(() => [])
           : [],
       );
@@ -15371,6 +15393,8 @@ export class HostedApi implements ComplyraApi {
 
     let shiftNoteItems: ReturnType<typeof computeShiftNoteDueItems> = [];
     let noShiftsScheduled = false;
+    // T558: writers come from assignments only on a house never scheduled.
+    let writersFromSchedule = false;
     if (canSeeShiftNotes(session.roleKey) && peopleIds.length) {
       const { data: noteRows } = await this.client
         .from("shift_notes")
@@ -15446,6 +15470,7 @@ export class HostedApi implements ComplyraApi {
         .neq("status", "cancelled")
         .limit(1);
       const houseOnSchedule = (anyShift ?? []).length > 0 || scheduledShifts.length > 0;
+      writersFromSchedule = houseOnSchedule;
       noShiftsScheduled =
         houseOnSchedule &&
         siteFacts.staffed24h !== false &&
@@ -15532,7 +15557,8 @@ export class HostedApi implements ComplyraApi {
       items: buildSiteDueItems(shiftNoteItems, medItems),
       shiftNoteCount: shiftNoteItems.length,
       medCount: medItems.length,
-      basedOnAssignedStaff: requiredWriters.length > 0,
+      // T558: see LocalApi — only a never-scheduled house names its staff.
+      basedOnAssignedStaff: requiredWriters.length > 0 && !writersFromSchedule,
       noShiftsScheduled,
       serviceDate,
       doseDate: today,

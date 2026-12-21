@@ -1089,7 +1089,11 @@ function splitClauses(text: string): ClausePart[] {
     const pieces = sentence
       .replace(/[.;:!?]+(?=\s|$)/g, " ")
       .replace(/,(?!\d)/g, " |k ")
-      .replace(/\s+(?:and|or|plus)\s+/gi, " |c ")
+      // "softly and slowly" is one adverb chain, not two clauses: a frame
+      // ("She softly and slowly grumbled: …") must stay whole.
+      .replace(/(\S*)\s+(and|or|plus)\s+(?=(\S*))/gi, (all, before: string, conj: string, after: string) =>
+        isMannerAdverb(before.toLowerCase()) && isMannerAdverb(after.toLowerCase()) ? `${before} ${conj} ` : `${before} |c `,
+      )
       .replace(/\s+(?:but|so|because|then|while|though|although)\s+/gi, " |x ")
       .split("|");
     let carry = "";
@@ -1171,6 +1175,43 @@ function isMannerAdverb(word: string): boolean {
   return /^[a-z]{3,}ly$/.test(word) && !ACTOR_WORDS[word];
 }
 
+/**
+ * Closed function-word classes that sit inside an adverb chain around the
+ * frame verb: degree words ("VERY softly", "QUITE clearly"), negators and
+ * focus words ("did NOT mumble", "NEVER ONCE whined"). Closed classes of
+ * English, never verbs — the verb slot stays open.
+ */
+const FRAME_DEGREE = new Set(
+  ("very so quite rather too pretty fairly somewhat more most less least almost nearly barely hardly only not never once ever n't " +
+    "didn't doesn't don't wasn't weren't isn't aren't hasn't haven't hadn't won't wouldn't couldn't can't shouldn't").split(" "),
+);
+
+/**
+ * From `i`, skip everything that can sit between a subject and its verb (or
+ * after the verb before the report) without being the verb: auxiliaries,
+ * manner adverbs, degree words, negators, and a coordinator INSIDE an adverb
+ * chain ("softly AND slowly", "quietly OR nervously") — only when an adverb
+ * comes before it and another adverb or degree word follows it, so "She and
+ * I …" is never read as a chain.
+ */
+function skipFrameFiller(words: string[], i: number): number {
+  let j = i;
+  for (;;) {
+    const w = words[j];
+    if (w === undefined) return j;
+    if (FRAME_AUX.has(w) || FRAME_DEGREE.has(w) || isMannerAdverb(w)) {
+      j += 1;
+      continue;
+    }
+    const next = words[j + 1] ?? "";
+    if ((w === "and" || w === "or") && j > i && isMannerAdverb(words[j - 1]) && (isMannerAdverb(next) || FRAME_DEGREE.has(next))) {
+      j += 1;
+      continue;
+    }
+    return j;
+  }
+}
+
 /** A word that can fill the verb slot: an open-class word (not a function word, pronoun, determiner, time word or number). */
 function verbSlot(word: string | undefined): boolean {
   if (!word || !/^[a-z][a-z']+$/.test(word) || FIRST_PERSON.test(word)) return false;
@@ -1201,8 +1242,7 @@ function subjectEnd(words: string[], k: number, atStart: boolean): number {
 
 /** After a subject ending at `s`: skip auxiliaries and adverbs; the index of the verb, or -1. */
 function frameVerb(words: string[], s: number): number {
-  let v = s;
-  while (v < words.length && (FRAME_AUX.has(words[v]) || isMannerAdverb(words[v]))) v += 1;
+  const v = skipFrameFiller(words, s);
   return verbSlot(words[v]) ? v : -1;
 }
 
@@ -1263,8 +1303,7 @@ function reportingFrame(words: string[]): "bare" | "embedded" | null {
   if (s < 0) return null;
   const v = frameVerb(words, s);
   if (v < 0) return null;
-  let j = afterListener(words, v, true);
-  while (j < words.length && (isMannerAdverb(words[j]) || FRAME_AUX.has(words[j]))) j += 1;
+  const j = skipFrameFiller(words, afterListener(words, v, true));
   if (j >= words.length) return "bare";
   if (words[j] === "that") return "embedded";
   if (opensReport(words, j)) return "embedded";

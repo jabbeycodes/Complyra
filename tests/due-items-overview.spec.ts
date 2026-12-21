@@ -45,7 +45,10 @@ test("Overview due items show missing Shift notes + unmarked meds with craft cop
   await expect(panel).toContainText("Missing Shift note");
   await expect(panel).toContainText("Morgan · Day · 6:00 a.m.–2:00 p.m.");
   await expect(panel).toContainText("Needed from Alex Morgan");
-  await expect(panel).toContainText("No one is on the schedule at this home yet, so these Shift notes are asked of the staff assigned here.");
+  // T558 (mobile remainders): Cedar runs on a schedule (its coverage board
+  // below has the week's shifts), so the never-scheduled line must NOT show
+  // here — the owed note follows the shift, not the assignment list.
+  await expect(panel).not.toContainText("No one is on the schedule at this home yet");
   // #76 — unmarked medication row. This row only renders in this form
   // when the sample clock is read on the agency's Central clock: the
   // fixtures pin now carries an explicit -05:00 offset, because a

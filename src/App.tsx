@@ -1506,6 +1506,7 @@ function WorkspaceApp() {
           session={session}
           workspace={workspace}
           queueItems={personalItems}
+          priorities={alertItems}
           notifications={notifications}
           onSignOut={() => void signOut()}
           onDesktopView={({ view, siteId }) => {
@@ -1553,6 +1554,15 @@ function WorkspaceApp() {
             openSite: (siteId) => {
               setForceDesktop(true);
               openSiteDetail(siteId);
+            },
+            // Open priorities on the phone Home: the row opens the same
+            // requirement drawer the desktop bell dialog's row opens.
+            openRequirement: (requirementId) => {
+              const row = data.requirements.find((r) => r.id === requirementId);
+              if (!row) return;
+              setForceDesktop(true);
+              selectRequirement(row);
+              if (pageVisible(session, "Requirements")) navigate("Requirements");
             },
           }}
         />
