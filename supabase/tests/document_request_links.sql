@@ -26,10 +26,23 @@ select is(candidate_intake_public(current_setting('test.app_link')::jsonb->>'tok
   '{"name":"Test Applicant","resume":"JVBERi0xLjQK"}')->>'submitted', 'true', 'The application is submitted');
 
 set local role authenticated;
+-- request_documents answers with the application's id and the new token; the
+-- request row itself is the application's one live follow-up link.
 do $$ begin
-  perform set_config('test.request', candidate_intake_manage('ad100000-0000-0000-0000-000000000001',
+  perform set_config('test.request_link', candidate_intake_manage('ad100000-0000-0000-0000-000000000001',
     'request_documents', (current_setting('test.app_link')::jsonb->>'id')::uuid,
     '{"fields":{"education_certificate":"required"}}')::text, true);
+end $$;
+reset role;
+do $$ begin
+  perform set_config('test.request', (select jsonb_build_object('id', l.id,
+      'token', current_setting('test.request_link')::jsonb->>'token')::text
+    from private.candidate_intake_links l
+    where l.application_id = (current_setting('test.app_link')::jsonb->>'id')::uuid
+      and l.submitted_at is null and l.revoked_at is null), true);
+end $$;
+set local role authenticated;
+do $$ begin
   perform set_config('test.request_row', (select r::text from jsonb_array_elements(
     candidate_intake_manage('ad100000-0000-0000-0000-000000000001','list')) r
     where r->>'id' = current_setting('test.request')::jsonb->>'id'), true);
@@ -83,11 +96,17 @@ update private.candidate_applications set status = 'hired'
   where id = (current_setting('test.app_link')::jsonb->>'id')::uuid;
 set local role authenticated;
 do $$ begin
-  perform set_config('test.id_request', candidate_intake_manage('ad100000-0000-0000-0000-000000000001',
+  perform candidate_intake_manage('ad100000-0000-0000-0000-000000000001',
     'request_documents', (current_setting('test.app_link')::jsonb->>'id')::uuid,
-    '{"fields":{"drivers_license":"required","i9_documents":"required"}}')::text, true);
+    '{"fields":{"drivers_license":"required","i9_documents":"required"}}');
 end $$;
 reset role;
+do $$ begin
+  perform set_config('test.id_request', (select jsonb_build_object('id', l.id)::text
+    from private.candidate_intake_links l
+    where l.application_id = (current_setting('test.app_link')::jsonb->>'id')::uuid
+      and l.submitted_at is null and l.revoked_at is null), true);
+end $$;
 update private.candidate_applications set status = 'review'
   where id = (current_setting('test.app_link')::jsonb->>'id')::uuid;
 set local role authenticated;
