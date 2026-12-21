@@ -477,6 +477,7 @@ import {
   canEditAloneTime,
   computeMedDueItems,
   computeShiftNoteDueItems,
+  serviceDayHasShifts,
   blockForShiftLabel,
   matchingShiftId,
   shiftBlocksForSite,
@@ -15308,6 +15309,7 @@ export class HostedApi implements ComplyraApi {
       .sort((a, b) => a.name.localeCompare(b.name));
 
     let shiftNoteItems: ReturnType<typeof computeShiftNoteDueItems> = [];
+    let noShiftsScheduled = false;
     if (canSeeShiftNotes(session.roleKey) && peopleIds.length) {
       const { data: noteRows } = await this.client
         .from("shift_notes")
@@ -15371,6 +15373,22 @@ export class HostedApi implements ComplyraApi {
         .eq("agency_id", session.agencyId)
         .is("deleted_at", null)
         .in("individual_id", peopleIds);
+      // T558: a house "runs on a schedule" once it has ever had a shift.
+      // There, a day with no shift means nobody was on duty, so nobody owes
+      // a note. A house that has never been scheduled keeps the assigned-DSP
+      // fallback (scheduledShifts left undefined below).
+      const { data: anyShift } = await this.client
+        .from("hr_shifts")
+        .select("id")
+        .eq("agency_id", session.agencyId)
+        .eq("site_id", siteId)
+        .neq("status", "cancelled")
+        .limit(1);
+      const houseOnSchedule = (anyShift ?? []).length > 0 || scheduledShifts.length > 0;
+      noShiftsScheduled =
+        houseOnSchedule &&
+        siteFacts.staffed24h !== false &&
+        !serviceDayHasShifts(scheduledShifts, serviceDate);
       shiftNoteItems = computeShiftNoteDueItems({
         serviceDate,
         now,
@@ -15381,7 +15399,7 @@ export class HostedApi implements ComplyraApi {
         individuals: people,
         requiredWriters,
         notes,
-        scheduledShifts,
+        scheduledShifts: houseOnSchedule ? scheduledShifts : undefined,
         aloneTime: ((aloneRows ?? []) as Array<Record<string, unknown>>).map((r) =>
           this.mapAloneTimeWindow(r),
         ),
@@ -15454,6 +15472,7 @@ export class HostedApi implements ComplyraApi {
       shiftNoteCount: shiftNoteItems.length,
       medCount: medItems.length,
       basedOnAssignedStaff: requiredWriters.length > 0,
+      noShiftsScheduled,
       serviceDate,
       doseDate: today,
     };

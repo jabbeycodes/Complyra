@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BadgeCheck,
   Bell,
@@ -28,10 +28,8 @@ import type { SessionUser } from "../../data/types";
 import type { PersonalWorkItem } from "../../data/dashboard";
 import { pageVisible, roleLabel } from "../../data/status";
 import { sitesVisibleTo } from "../../data/dashboard";
-import {
-  isUnread,
-  type NotificationRow,
-} from "../notifications/notify";
+import { groupNotifications, isUnread } from "../notifications/notify";
+import type { WorkspaceNotifications } from "../notifications/useWorkspaceNotifications";
 import { checklistsTilePage, mobileTiles, type MobileTileId } from "./tiles";
 import {
   activeBottomNavFor,
@@ -163,6 +161,7 @@ export default function MobileShell({
   session,
   workspace,
   queueItems,
+  notifications,
   onSignOut,
   onDesktopView,
   nav,
@@ -173,6 +172,12 @@ export default function MobileShell({
   session: SessionUser;
   workspace: WorkspaceView;
   queueItems: PersonalWorkItem[];
+  /**
+   * T562: the same notifications source the desktop bell reads (App's one
+   * useWorkspaceNotifications). The shell never fetches its own copy, so
+   * the phone list and badge cannot drift from the desktop's.
+   */
+  notifications: WorkspaceNotifications;
   onSignOut: () => void;
   /**
    * Switch to the desktop layout, preserving the current screen and
@@ -253,7 +258,6 @@ export default function MobileShell({
   const [sheetOpen, setSheetOpen] = useState<boolean>(
     () => startSheetOpen ?? false,
   );
-  const [notifRows, setNotifRows] = useState<NotificationRow[]>([]);
 
   const tiles = useMemo(
     () =>
@@ -379,35 +383,12 @@ export default function MobileShell({
     [session, workspace],
   );
 
-  const refreshNotifications = useCallback(async () => {
-    try {
-      setNotifRows(await api.listNotifications());
-    } catch {
-      // The badge simply stays at its last known count.
-    }
-  }, [api]);
-
-  useEffect(() => {
-    void refreshNotifications();
-  }, [refreshNotifications]);
-
-  const unreadCount = notifRows.filter(isUnread).length;
-
-  const markNotificationsRead = async (ids: string[]) => {
-    if (ids.length === 0) return;
-    setNotifRows((rows) =>
-      rows.map((row) =>
-        ids.includes(row.id) && isUnread(row)
-          ? { ...row, read_at: new Date().toISOString() }
-          : row,
-      ),
-    );
-    try {
-      await api.markNotificationsRead(ids);
-    } catch {
-      void refreshNotifications();
-    }
-  };
+  // T562: one source with the desktop — same rows, same unread count.
+  const notifRows = notifications.notifications;
+  const unreadCount = notifications.unread;
+  const refreshNotifications = notifications.refresh;
+  const markNotificationsRead = (ids: string[]) => notifications.markManyRead(ids);
+  const notifGroups = groupNotifications(notifRows);
 
   const filteredSites = useMemo(() => {
     const q = siteQuery.trim().toLowerCase();
@@ -1101,25 +1082,50 @@ export default function MobileShell({
               )}
             </div>
             <div className="msh-list">
-              {notifRows.length === 0 && (
-                <p className="msh-empty">No notifications yet.</p>
+              {notifications.error && (
+                <div className="msh-notif-error" role="alert">
+                  <p>Couldn&rsquo;t load your notifications.</p>
+                  <button
+                    type="button"
+                    className="msh-chip-button"
+                    onClick={() => void refreshNotifications()}
+                  >
+                    Try again
+                  </button>
+                </div>
               )}
-              {notifRows.map((row) => {
-                const unread = isUnread(row);
+              {notifRows.length === 0 && notifications.loading && (
+                <p className="msh-empty" role="status">Loading notifications…</p>
+              )}
+              {notifRows.length === 0 && !notifications.loading && !notifications.error && (
+                <p className="msh-empty">You&rsquo;re all caught up.</p>
+              )}
+              {notifGroups.map((group) => {
+                const row = group.head;
+                const unreadIds = group.rows.filter(isUnread).map((member) => member.id);
+                const unread = unreadIds.length > 0;
+                const many = group.rows.length > 1;
                 return (
                   <button
-                    key={row.id}
+                    key={group.key}
                     type="button"
-                    className="msh-row"
+                    className={`msh-row${unread ? " msh-row-unread" : ""}`}
                     onClick={() => {
-                      if (unread) void markNotificationsRead([row.id]);
+                      if (unread) void markNotificationsRead(unreadIds);
                     }}
                   >
                     <span className="msh-row-main">
-                      <strong>{row.title}</strong>
+                      <strong>
+                        {row.title}
+                        {many ? ` (${group.rows.length} notices)` : ""}
+                      </strong>
                       <small>{row.body}</small>
                       <small className="msh-status-text">
-                        {unread ? "Unread · " : ""}
+                        {unread
+                          ? many
+                            ? `Unread · ${unreadIds.length} of ${group.rows.length} · `
+                            : "Unread · "
+                          : ""}
                         {formatCentralTime(row.created_at)} Central
                       </small>
                     </span>

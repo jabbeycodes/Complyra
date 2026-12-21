@@ -59,6 +59,7 @@ import {
   buildRightNowModel,
   chicagoToday,
   clockLabel,
+  notArrivedEmptyText,
   RIGHT_NOW_TIMEZONE,
   type RightNowModel,
   type RightNowStaff,
@@ -85,9 +86,12 @@ function asOfLabel(d: Date): string {
 
 export default function RightNowStrip({ focusSite, sites, onNavigate }: Props) {
   const { api, session, workspace } = useData();
-  const [model, setModel] = useState<RightNowModel | null>(null);
-  const [asOf, setAsOf] = useState<Date | null>(null);
-  const [failed, setFailed] = useState(false);
+  // T559: every result is tagged with the scope it was built for. When the
+  // site filter changes, a result for the old scope (e.g. every house) is
+  // never shown under the new one — the strip reads "Loading" until the
+  // picked house's own result lands.
+  const [loaded, setLoaded] = useState<{ key: string; model: RightNowModel; asOf: Date } | null>(null);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
 
   const roleKey = session?.roleKey ?? "";
   const isManager = MANAGER_ROLES.has(roleKey);
@@ -116,6 +120,9 @@ export default function RightNowStrip({ focusSite, sites, onNavigate }: Props) {
   }, [session, isManager, roleKey, focusSite, sites]);
 
   const scopeKey = scopedSiteIds.join(",");
+  const model = loaded && loaded.key === scopeKey ? loaded.model : null;
+  const asOf = loaded && loaded.key === scopeKey ? loaded.asOf : null;
+  const failed = failedKey === scopeKey;
   const scopeLabel = useMemo(() => {
     const names = sites
       .filter((s) => scopedSiteIds.includes(s.id))
@@ -128,7 +135,8 @@ export default function RightNowStrip({ focusSite, sites, onNavigate }: Props) {
   useEffect(() => {
     if (!session || !isManager || scopedSiteIds.length === 0) return;
     let cancelled = false;
-    setFailed(false);
+    const requestKey = scopeKey;
+    setFailedKey(null);
     (async () => {
       const store = createHrStore({
         agencyId: session.agencyId,
@@ -215,30 +223,28 @@ export default function RightNowStrip({ focusSite, sites, onNavigate }: Props) {
         ];
       });
       if (cancelled) return;
-      setModel(
-        buildRightNowModel({
-          nowIso: new Date().toISOString(),
-          today,
-          siteIds: scopedSiteIds,
-          staff,
-          openPunches,
-          punchesToday,
-          shiftsToday,
-          timeOff,
-          corrections,
-          missedReports,
-          openShifts,
-          canApproveTimeOff: hasPermission(session, "hub.approve_time_off"),
-          canReviewTimecards: hasPermission(session, "hub.review_timecards"),
-          canViewTeam: hasPermission(session, "hub.view_team"),
-          tonightSites,
-          tonightShifts,
-          clearanceByStaffId,
-        }),
-      );
-      setAsOf(new Date());
+      const built = buildRightNowModel({
+        nowIso: new Date().toISOString(),
+        today,
+        siteIds: scopedSiteIds,
+        staff,
+        openPunches,
+        punchesToday,
+        shiftsToday,
+        timeOff,
+        corrections,
+        missedReports,
+        openShifts,
+        canApproveTimeOff: hasPermission(session, "hub.approve_time_off"),
+        canReviewTimecards: hasPermission(session, "hub.review_timecards"),
+        canViewTeam: hasPermission(session, "hub.view_team"),
+        tonightSites,
+        tonightShifts,
+        clearanceByStaffId,
+      });
+      setLoaded({ key: requestKey, model: built, asOf: new Date() });
     })().catch(() => {
-      if (!cancelled) setFailed(true);
+      if (!cancelled) setFailedKey(requestKey);
     });
     return () => {
       cancelled = true;
@@ -347,7 +353,7 @@ export default function RightNowStrip({ focusSite, sites, onNavigate }: Props) {
                 )}
               </span>
             ) : (
-              <span className="right-now-empty">Everyone expected has arrived</span>
+              <span className="right-now-empty">{notArrivedEmptyText(model)}</span>
             )}
             <ChevronRight size={14} className="right-now-chevron" />
           </button>

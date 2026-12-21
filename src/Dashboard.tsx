@@ -41,6 +41,7 @@ import type { SiteReview } from "./data/siteReview";
 import { isSiteReviewInPlace, normalizeSiteFacts } from "./data/siteReview";
 import { todayIso } from "./data/chart";
 import SiteCoverageBoard from "./features/coverage/SiteCoverageBoard";
+import UnpublishedWeekAlert from "./features/overview/UnpublishedWeekAlert";
 import HouseComplianceDonuts from "./features/overview/HouseComplianceDonuts";
 import {
   CONSENT_SCORE_EXCLUDED,
@@ -108,6 +109,8 @@ interface Props {
   snapshotLabel?: string | null;
   /** Opens the Employee Hub with the My Compliance tab selected. */
   onOpenMyCompliance?: () => void;
+  /** T561: opens the Employee Hub on Team Schedule (where shifts are published). */
+  onOpenTeamSchedule?: () => void;
   onSite: (s: string) => void;
   onNavigate: (page: string, status?: string) => void;
   onRequirement: (r: Requirement) => void;
@@ -143,6 +146,7 @@ export default function Dashboard({
   snapshotLabel = null,
   showCoverageBoard = true,
   onOpenMyCompliance,
+  onOpenTeamSchedule,
   onSite,
   onNavigate,
   onRequirement,
@@ -248,6 +252,11 @@ export default function Dashboard({
       />
       <PersonalComplianceOverviewCard
         onView={onOpenMyCompliance ?? (() => onNavigate("Employee Hub"))}
+      />
+      {/* T561: an unpublished current week is said plainly, with its fix. */}
+      <UnpublishedWeekAlert
+        sites={focusedSites}
+        onOpenTeamSchedule={onOpenTeamSchedule ?? (() => onNavigate("Employee Hub"))}
       />
       <HouseComplianceDonuts
         sites={sites}

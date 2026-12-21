@@ -4,6 +4,7 @@ import {
   buildSiteDueItems,
   computeMedDueItems,
   computeShiftNoteDueItems,
+  serviceDayHasShifts,
   consecutiveRefusals,
   matchingShiftId,
   formatClock,
@@ -518,5 +519,44 @@ describe("buildSiteDueItems typed rows", () => {
     assert.equal(shiftRow.line3, "Needed from Alex Morgan");
     // Overdue shift row sorts before a due-now med row.
     assert.equal(rows[0].severity, "overdue");
+  });
+});
+
+describe("T558: a day nobody is scheduled", () => {
+  const base = {
+    serviceDate: "2026-10-14",
+    individuals: [{ id: "morgan", name: "Morgan Pruitt" }],
+    requiredWriters: [
+      { userId: "alex", name: "Alex Morgan" },
+      { userId: "taylor", name: "Taylor Reed" },
+    ],
+    now: new Date("2026-10-16T18:00:00.000Z"),
+    graceMinutes: 30,
+    timeZone: "America/Chicago",
+  };
+
+  it("names no one as owing a note when the schedule was read and the day is empty", () => {
+    const items = computeShiftNoteDueItems(shiftInput({ ...base, scheduledShifts: [] }));
+    assert.deepEqual(items, []);
+  });
+
+  it("a shift on another day does not make the empty day owe notes", () => {
+    const tomorrow = {
+      id: "next-day",
+      staffUserId: "alex",
+      staffName: "Alex Morgan",
+      startsAt: "2026-10-15T11:00:00.000Z",
+      endsAt: "2026-10-15T19:00:00.000Z",
+    };
+    const items = computeShiftNoteDueItems(shiftInput({ ...base, scheduledShifts: [tomorrow] }));
+    assert.deepEqual(items, []);
+    assert.equal(serviceDayHasShifts([tomorrow], "2026-10-14"), false);
+    assert.equal(serviceDayHasShifts([tomorrow], "2026-10-15"), true);
+  });
+
+  it("with no schedule supplied, the assigned house DSPs still owe the notes", () => {
+    const items = computeShiftNoteDueItems(shiftInput({ ...base, scheduledShifts: undefined }));
+    const writers = new Set(items.map((item) => item.staffUserId));
+    assert.deepEqual([...writers].sort(), ["alex", "taylor"]);
   });
 });

@@ -164,6 +164,14 @@ export interface RightNowModel {
     missedPunches: number;
     total: number;
   };
+  /**
+   * T558: assigned, not-cancelled shifts in scope that start today, and how
+   * many of them have started by now. The "Expected, not arrived" empty
+   * state reads these so it never says "Everyone expected has arrived"
+   * when nobody was expected.
+   */
+  scheduledToday: number;
+  startedSoFar: number;
   /** Tonight's overnight coverage per scoped home (empty when not judged). */
   tonight: TonightCoverageEntry[];
   /**
@@ -352,12 +360,16 @@ export function buildRightNowModel(inputs: RightNowInputs): RightNowModel {
     if (entry.partial) partialHours.set(entry.staffId, entry.hours);
   }
   const notArrived: NotArrivedEntry[] = [];
+  let scheduledToday = 0;
+  let startedSoFar = 0;
   for (const shift of inputs.shiftsToday) {
     if (!shift.staffId) continue; // unassigned = coverage gap, not a no-show
     if (shift.status === "cancelled") continue;
     if (agencyDateOf(shift.startsAt) !== inputs.today) continue;
     if (!inScope(shift.siteId, shift.staffId)) continue;
+    scheduledToday += 1;
     if (Date.parse(shift.startsAt) > Date.parse(inputs.nowIso)) continue; // not started yet
+    startedSoFar += 1;
     if (arrived.has(shift.staffId)) continue;
     if (clockedIn.some((c) => c.staffId === shift.staffId)) continue;
     if (excusedFullDay.has(shift.staffId)) continue;
@@ -494,5 +506,25 @@ export function buildRightNowModel(inputs: RightNowInputs): RightNowModel {
     decisions.total === 0 &&
     tonight.every((entry) => entry.state === "covered");
 
-  return { clockedIn, notArrived, outToday, openShiftsToday, decisions, tonight, allClear };
+  return {
+    clockedIn,
+    notArrived,
+    outToday,
+    openShiftsToday,
+    decisions,
+    scheduledToday,
+    startedSoFar,
+    tonight,
+    allClear,
+  };
+}
+
+/**
+ * T558: the "Expected, not arrived" empty state, in words that match what
+ * was actually scheduled. Only called when nobody is missing.
+ */
+export function notArrivedEmptyText(model: Pick<RightNowModel, "scheduledToday" | "startedSoFar">): string {
+  if (model.scheduledToday === 0) return "No one is scheduled today";
+  if (model.startedSoFar === 0) return "No shift has started yet today";
+  return "Everyone expected has arrived";
 }

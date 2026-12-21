@@ -187,6 +187,11 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
   );
   const loadTicket = useRef(0);
   const savingDraft = useRef(false);
+  // T559: the house + week the shown rows were loaded for. Until the picked
+  // house's own rows land, the board shows "Loading" — never the previous
+  // house's shifts, and never the "Nobody is published" banner it has not
+  // verified.
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
 
   async function loadWeek(start: string) {
     if (!session || !siteId) return;
@@ -269,6 +274,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
           dates.some((date) => shiftTouchesDate(row.startsAt!, row.endsAt!, date)),
       ),
     );
+    setLoadedKey(`${siteId}|${start}`);
   }
 
   useEffect(() => {
@@ -282,6 +288,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
 
   if (!canEdit) return null;
 
+  const weekLoaded = loadedKey === `${siteId}|${weekStart}`;
   const dates = weekDates(weekStart);
   const planShifts: PlanShift[] = [
     ...shifts
@@ -341,7 +348,6 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
           shifts: planShifts.filter((row) => shiftTouchesDate(row.startsAt, row.endsAt, date)),
           writers: houseWriters.map((person) => ({ userId: person.id, name: person.name })),
           graceMinutes: operating.noteGraceMinutes,
-          weekHasSchedule: planShifts.length > 0,
           unclearedStaffIds: unclearedIds,
         })
       : [],
@@ -649,14 +655,19 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
             </div>
           </div>
           <p className="coverage-hours">{shiftScheduleSummary(shiftClockFromFacts(facts))}</p>
-          {live.length === 0 && (
+          {!weekLoaded && !error && (
+            <p className="coverage-loading" role="status">Loading this week&rsquo;s coverage…</p>
+          )}
+          {weekLoaded && live.length === 0 && (
             <p className="coverage-empty">
-              Nobody is published for this week. Assigned DSPs still owe the Shift notes. Fill the usual hours, or leave a shift open for a PRN to take.
+              Nobody is published for this week, so staff have no shifts to see and no one is named on a shift. Fill the usual hours, or leave a shift open for a PRN to take.
             </p>
           )}
           {error && !draft && <p className="form-error" role="alert">{error}</p>}
           {notice && <p className="coverage-notice" role="status">{notice}</p>}
 
+          {weekLoaded && (
+          <>
           <section className="coverage-hours-panel" aria-label="Hours this week">
             <h3>
               Hours this week
@@ -759,6 +770,8 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
               </div>
             ))}
           </div>
+          </>
+          )}
           {draft && (
             <Modal
               title={draft.shiftId ? "Change this shift" : `Add coverage, ${dayHeading(draft.date)}`}

@@ -116,6 +116,19 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string, now =
   const peopleIds = people.map((person: { id: string }) => person.id);
   const profileIds = [...new Set(memberships.map((row: { userId: string }) => row.userId))];
   const none = Promise.resolve({ data: [] as Record<string, unknown>[] });
+  // T558: started alongside the batch below so it adds no round trip.
+  const scheduleReadsPending = Promise.all(
+    siteIds.map((siteId: string) =>
+      admin
+        .from("hr_shifts")
+        .select("id")
+        .eq("agency_id", agencyId)
+        .eq("site_id", siteId)
+        .neq("status", "cancelled")
+        .limit(1)
+        .then((read: { data?: unknown[] | null; error?: unknown }) => read),
+    ),
+  );
   const [
     { data: factRows },
     { data: profileRows },
@@ -206,6 +219,14 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string, now =
         startsAt: String(row.starts_at),
         endsAt: String(row.ends_at),
       }));
+  // T558: which homes run on a schedule (ever had a not-cancelled shift).
+  // On those, a day with no shift owes no note. A failed read leaves the
+  // list undefined, so the sweep falls back to the assigned DSPs and never
+  // goes quiet.
+  const scheduleReads = await scheduleReadsPending;
+  const scheduledSiteIds = scheduleReads.some((read) => read.error)
+    ? undefined
+    : siteIds.filter((_, index) => (scheduleReads[index].data ?? []).length > 0);
   const notices = noticesForAgency({
     now,
     rules,
@@ -228,6 +249,7 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string, now =
       hrShiftId: row.hr_shift_id ? String(row.hr_shift_id) : null,
     })),
     scheduledShifts,
+    scheduledSiteIds,
     aloneTime: (aloneRows ?? []).map((row) => ({
       id: String(row.id),
       agencyId: String(row.agency_id),

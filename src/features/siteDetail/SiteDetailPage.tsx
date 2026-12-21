@@ -818,6 +818,13 @@ export default function SiteDetailPage({
                 dueItems.shiftNoteCount > 0 && (
                   <p className="muted site-detail-note">Based on assigned house staff.</p>
                 )}
+              {/* T558: a day nobody is scheduled names no one as owing notes. */}
+              {dueItems?.noShiftsScheduled && !loadingDue && (
+                <p className="muted site-detail-note due-items-no-shifts">
+                  No one is scheduled at this home today, so no Shift notes are owed.
+                  Add today&rsquo;s shifts in Scheduling to set who writes them.
+                </p>
+              )}
               {dueItemsError && <p role="alert">{dueItemsError}</p>}
               {overviewError && <p role="alert">{overviewError}</p>}
               {qaError && <p role="alert">QA review status is unavailable.</p>}

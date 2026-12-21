@@ -65,6 +65,7 @@
 
 .coverage-hours,
 .coverage-empty,
+.coverage-loading,
 .coverage-regular p {
   color: var(--color-muted);
 }

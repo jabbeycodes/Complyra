@@ -9,6 +9,7 @@ import {
   APPOINTMENT_TIMEZONES,
   DEFAULT_APPOINTMENT_TIMEZONE,
   WEEKDAY_LABELS,
+  appointmentCountText,
   canCompleteAppointments,
   canManageAppointments,
   canSeeAppointments,
@@ -374,8 +375,8 @@ export default function AppointmentsPage({
           })}
         </div>
         <p className="stack-help">
-          {filtered.length} appointment{filtered.length === 1 ? "" : "s"} in this range.
-          Pick a day to see only its visits.
+          {/* T560: one string, so the words can never run together. */}
+          {`${appointmentCountText(filtered.length)} Pick a day to see only its visits.`}
         </p>
       </section>
 
