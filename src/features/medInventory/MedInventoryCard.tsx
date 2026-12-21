@@ -419,8 +419,9 @@ export default function MedInventoryCard({ individualId }: { individualId: strin
                 }}
               >
                 <p className="stack-help" style={{ margin: 0 }}>
-                  Refused, held, or wasted doses subtract pills from the forecast. This is
-                  recorded permanently — corrections are logged as new rows, never edits.
+                  Only wasted pills come off the forecast — a refused or held dose
+                  stays in the bottle. This is recorded permanently — corrections are
+                  logged as new rows, never edits.
                 </p>
                 <label>
                   What happened

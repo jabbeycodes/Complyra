@@ -906,7 +906,12 @@ const ALREADY_MARKED_PHRASE: Record<MedDoseMarkStatus, string> = {
   on_hold: "Already on hold",
   refused: "Already marked refused",
   held: "Already marked held",
+  wasted: "Already marked wasted",
 };
+
+/** T616: a correction to a recorded dose must say why (app and database). */
+export const MAR_CORRECTION_REASON_MESSAGE =
+  "A correction needs a reason. Say why this dose record is being corrected.";
 
 /**
  * Wave 7M — the graceful refusal for a second mark attempt on a dose that

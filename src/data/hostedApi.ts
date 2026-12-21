@@ -489,6 +489,7 @@ import {
   zonedWallTimeMs,
   consecutiveRefusals,
   alreadyMarkedDoseMessage,
+  MAR_CORRECTION_REASON_MESSAGE,
   marLateRecording,
   marRecordingProblem,
   type ScheduledDose,
@@ -15286,6 +15287,7 @@ export class HostedApi implements ComplyraApi {
       markedAt: String(row.marked_at ?? ""),
       late: row.late === true,
       lateReason: row.late_reason ? String(row.late_reason) : null,
+      correctionReason: row.correction_reason ? String(row.correction_reason) : null,
     };
   }
 
@@ -16040,6 +16042,11 @@ export class HostedApi implements ComplyraApi {
       ) {
         throw new Error("You can correct only MAR entries you recorded. Ask your house manager or nurse.");
       }
+      // T616: a recorded dose is final; a correction says why. The
+      // database refuses a reason-less correction too.
+      if (!(input.correctionReason ?? "").trim()) {
+        throw new Error(MAR_CORRECTION_REASON_MESSAGE);
+      }
     }
     // A first mark recorded after the dose window ended is stamped Late
     // and must carry a brief reason; corrections keep the original stamp
@@ -16080,6 +16087,7 @@ export class HostedApi implements ComplyraApi {
         p_status: input.status,
         p_late: correctedLate,
         p_late_reason: correctedLateReason,
+        p_correction_reason: (input.correctionReason ?? "").trim(),
       });
       if (error && isDoseMarkConflict(error)) {
         // The race was lost: name the mark that is stored now.
