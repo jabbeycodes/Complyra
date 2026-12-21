@@ -10701,3 +10701,14 @@ html:has(.app-shell.mobile-context) {
   font-weight: 700;
   font-size: 0.9375rem;
 }
+
+/* T578: in mobile view the topbar's page title wraps onto a second line
+   instead of being cut off ("Weekly chec…"); the title is the one thing
+   the bar tells you, so it is shown whole. */
+.app-shell.mobile-context .breadcrumb strong {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: normal;
+  line-height: 1.2;
+}

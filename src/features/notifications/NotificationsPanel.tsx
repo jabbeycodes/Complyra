@@ -89,7 +89,13 @@ interface NotificationsPanelProps {
   onMarkAllRead: () => void;
   /** Navigate to the notification's deep link (app route like /checklists/<id>). */
   onNavigate: (deepLink: string, row: NotificationRow) => void;
-  onClose: () => void;
+  /**
+   * T575: only for a panel that stands on its own. Inside the app Modal
+   * (App.tsx) the Modal already carries the "Notifications" title and the
+   * one close button, so the panel adds neither — no nested header, no
+   * second close.
+   */
+  onClose?: () => void;
   onRetry?: () => void;
 }
 
@@ -165,8 +171,8 @@ export default function NotificationsPanel({
 
   return (
     <div className="notif-panel" role="region" aria-label="Notifications">
-      <div className="notif-panel-head">
-        <h2>Notifications</h2>
+      <div className={`notif-panel-head${onClose ? "" : " is-hosted"}`}>
+        {onClose && <h2>Notifications</h2>}
         <div className="notif-panel-actions">
           <Toggle
             className="notif-filter-toggle"
@@ -185,14 +191,16 @@ export default function NotificationsPanel({
               Mark all read
             </button>
           )}
-          <button
-            type="button"
-            className="notif-close"
-            onClick={onClose}
-            aria-label="Close notifications"
-          >
-            <X size={18} aria-hidden="true" />
-          </button>
+          {onClose && (
+            <button
+              type="button"
+              className="notif-close"
+              onClick={onClose}
+              aria-label="Close notifications"
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+          )}
         </div>
       </div>
 

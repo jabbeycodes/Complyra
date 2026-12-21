@@ -73,6 +73,7 @@ import MobileQaReview from "./MobileQaReview";
 import MobileIsp from "./MobileIsp";
 import MobilePeopleList from "./MobilePeopleList";
 import MobileDischargedList from "./MobileDischargedList";
+import UnpublishedWeekAlert from "../overview/UnpublishedWeekAlert";
 import "./mobile.css";
 import { roleDashboardKind } from "../../data/dashboard";
 import { PLACEMENTS_NOT_IN_ACCESS, canReadPlacements } from "../../data/siteCapacity";
@@ -659,6 +660,20 @@ export default function MobileShell({
                 </span>
                 <ChevronDown size={20} aria-hidden="true" />
               </button>
+            )}
+
+            {/* T561: the same unpublished-week alert the desktop Overview
+                shows, for the home in view (schedule managers only — the
+                component checks hub.manage_schedule itself). */}
+            {scopedSite && (
+              <UnpublishedWeekAlert
+                sites={[{ id: scopedSite.id, name: scopedSite.name }]}
+                onOpenTeamSchedule={() =>
+                  nav.openHubTab
+                    ? nav.openHubTab("team-schedule")
+                    : nav.openPage("Employee Hub")
+                }
+              />
             )}
 
             {scopedSite && (

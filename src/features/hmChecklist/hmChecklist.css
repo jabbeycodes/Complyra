@@ -235,61 +235,6 @@
   [data-tour="hm-checklist"] textarea {
     font-size: 16px;
   }
-  /* Past weeks: stacked label/value rows (labels mirror the headers). */
-  [data-tour="hm-checklist"] .table-scroll {
-    overflow-x: visible;
-  }
-  [data-tour="hm-checklist"] .table-scroll table {
-    white-space: normal;
-  }
-  [data-tour="hm-checklist"] .table-scroll thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-  [data-tour="hm-checklist"] .table-scroll tbody tr {
-    display: block;
-    border: 1px solid var(--color-h-e4ddd2);
-    border-radius: 10px;
-    padding: 10px 12px;
-    margin-bottom: 10px;
-    background: var(--color-h-fffdf9);
-  }
-  [data-tour="hm-checklist"] .table-scroll tbody td {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    border: 0;
-    padding: 4px 0;
-    text-align: right;
-  }
-  [data-tour="hm-checklist"] .table-scroll tbody td::before {
-    font-weight: 600;
-    color: var(--color-h-5f5145);
-    text-align: left;
-  }
-  [data-tour="hm-checklist"] .table-scroll tbody td:nth-child(1)::before {
-    content: "Week";
-  }
-  [data-tour="hm-checklist"] .table-scroll tbody td:nth-child(2)::before {
-    content: "Status";
-  }
-  [data-tour="hm-checklist"] .table-scroll tbody td:nth-child(3)::before {
-    content: "Due";
-  }
-  [data-tour="hm-checklist"] .table-scroll tbody td:nth-child(4)::before {
-    content: "Submitted";
-  }
-  [data-tour="hm-checklist"] .table-scroll tbody td:nth-child(5) {
-    justify-content: flex-start;
-    flex-wrap: wrap;
-  }
-  [data-tour="hm-checklist"] .table-scroll tbody td:nth-child(5)::before {
-    content: none;
-  }
   /* Sticky sign-and-submit shortcut: the real signature block stays at
      the foot of the form; this bar (rendered only when the signed-in
      user can sign an unsubmitted checklist) scrolls it into view. */
@@ -414,4 +359,21 @@
   .checklist-answers-answer {
     white-space: normal;
   }
+}
+
+/* T578: Past weeks reads as one card per week on a phone through the shared
+   stacking (layout.css + narrowLayout.ts, which takes each label from the
+   table's own header). The page used to hard-code its labels by column
+   position; when "Answered" was added they slid one column off ("Due" read
+   "26 of 26 answered"). The action buttons keep whole words and wrap as
+   buttons, never letter by letter. */
+.checklist-past-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.checklist-past-actions .button {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  min-height: 44px;
 }

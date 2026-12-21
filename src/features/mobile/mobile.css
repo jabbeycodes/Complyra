@@ -2536,3 +2536,19 @@ button.msh-site-chip:active,
 .msh-dashboard-entry {
   margin: 12px 0;
 }
+
+/* T561: the unpublished-week alert on the phone Home — the same alert the
+   desktop Overview shows, shaped like the shell's other cards. The shell's
+   column gap spaces it; the button spans the card so it is easy to hit. */
+.msh-main .unpublished-week-alert {
+  margin: 0;
+  border-radius: var(--radius-card-lg);
+}
+.msh-main .unpublished-week-body h2 {
+  font-size: 18px;
+}
+.msh-main .unpublished-week-body .button {
+  width: 100%;
+  min-height: 48px;
+  font-size: 16px;
+}

@@ -3715,13 +3715,13 @@ function WorkspaceApp() {
         </Modal>
       )}
       {modal === "notifications" && (
-        <Modal title="Your notifications" onClose={() => setModal(null)}>
+        // T575: one frame — the Modal's title and close; the panel adds neither.
+        <Modal title="Notifications" onClose={() => setModal(null)}>
           <NotificationsPanel {...notifications}
             onMarkRead={(id) => void notifications.markRead(id)}
             onMarkManyRead={(ids) => void notifications.markManyRead(ids)}
             onMarkAllRead={() => void notifications.markAllAsRead()}
             onRetry={() => void notifications.refresh()}
-            onClose={() => setModal(null)}
             onNavigate={(link, row) => {
               const target = notificationDestination(link);
               if (!target || !pageVisible(session, target.page)) {
