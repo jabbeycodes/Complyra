@@ -67,6 +67,12 @@ type Draft = {
   end: string;
   reason: string;
   originalReason: ReturnType<typeof splitShiftReason>;
+  /**
+   * D72/T586: whether this save puts the shift in front of staff. A new
+   * board row is published on save; a change keeps the shift's status, so
+   * an edited draft stays a draft and is gated at Review and publish.
+   */
+  publishes: boolean;
 };
 
 /** Stand-in while there is no session: the hook skips its fetch. */
@@ -353,7 +359,8 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         approvedLeave,
         uncleared: Boolean(clearanceWarning) || unclearedIds.has(draft.staffId),
         lines: overtime,
-        notReady: notReadyOf(draft.staffId),
+        // A NOT READY reason is asked for only when this save publishes.
+        notReady: draft.publishes ? notReadyOf(draft.staffId) : [],
       })
     : null;
   const hoursWeekStart = workWeekStart(weekStart, overtime.weekStartsOn);
@@ -398,6 +405,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       staffId: shift?.staffId ?? "",
       reason: originalReason.reason,
       originalReason,
+      publishes: !shift || shift.status === "published",
     });
     setError("");
   }
@@ -466,9 +474,12 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         } else {
           await store.createShift({ ...assignment, siteId, title: "Coverage", status: "published", notes });
         }
-        // D72: the board publishes on save, so the person is told at once.
+        // D72: a published save tells the person at once. An edited draft
+        // stays a draft, so nobody has been told yet; say so plainly.
         setNotice(
-          `Saved and published: ${shiftWhen(times.startsAt, times.endsAt)}. ${nameOf(draft.staffId)} was notified just now and will get reminders before it starts.`,
+          draft.publishes
+            ? `Saved and published: ${shiftWhen(times.startsAt, times.endsAt)}. ${nameOf(draft.staffId)} was notified just now and will get reminders before it starts.`
+            : `Saved as a draft: ${shiftWhen(times.startsAt, times.endsAt)}. ${nameOf(draft.staffId)} has not been told yet. Use Review and publish in Team Schedule when it is ready.`,
         );
       }
       setDraft(null);
@@ -775,7 +786,12 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                 {day.shifts.map((row) => {
                   const acc = accountability.get(row.id);
                   const notes = shiftNotesForDisplay(row.notes);
-                  const override = notes && /overtime reason|override|time off/i.test(notes) ? notes : null;
+                  // Any recorded override label (overtime, not cleared, time off,
+                  // Published while NOT READY) is shown with its reason.
+                  const override =
+                    notes && (splitShiftReason(notes).prefix || /overtime reason|override|time off/i.test(notes))
+                      ? notes
+                      : null;
                   return (
                     <div key={row.id} className={`coverage-shift${row.staffId ? "" : " is-open"}`}>
                       <div className="coverage-shift-head">
