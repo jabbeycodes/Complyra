@@ -642,6 +642,7 @@ import {
   canEditAloneTime,
   computeMedDueItems,
   computeShiftNoteDueItems,
+  serviceDayHasShifts,
   blockForShiftLabel,
   shiftBlocksForSite,
   consecutiveRefusals,
@@ -652,7 +653,7 @@ import {
   type ScheduledDose,
   type ShiftBlockId,
 } from "./dueItems";
-import { readLocalCoverage } from "./localSchedule";
+import { readLocalCoverage, siteHasLocalSchedule } from "./localSchedule";
 import {
   medAdminClearanceMessage,
   roleRequiresMedClearance,
@@ -8457,6 +8458,7 @@ export class LocalApi implements ComplyraApi {
 
     // #75 — missing Shift notes.
     let shiftNoteItems: ReturnType<typeof computeShiftNoteDueItems> = [];
+    let noShiftsScheduled = false;
     const canSeeNotes = canSeeShiftNotes(session.roleKey);
     const requiredWriters = this.siteRequiredWriters(session, siteId);
     if (canSeeNotes) {
@@ -8480,6 +8482,13 @@ export class LocalApi implements ComplyraApi {
         ...shift,
         staffName: shift.staffUserId ? nameById.get(shift.staffUserId) ?? shift.staffName : "Open",
       }));
+      // T558: only a house on a schedule reads an empty day as "nobody owes".
+      const onSchedule = scheduledShifts.length > 0 || siteHasLocalSchedule(session.agencyId, siteId);
+      noShiftsScheduled =
+        onSchedule &&
+        site.staffed24h !== false &&
+        people.length > 0 &&
+        !serviceDayHasShifts(scheduledShifts, serviceDate);
       shiftNoteItems = computeShiftNoteDueItems({
         serviceDate,
         now,
@@ -8489,7 +8498,7 @@ export class LocalApi implements ComplyraApi {
         staffed24h: site.staffed24h !== false,
         individuals: people.map((p) => ({ id: p.id, name: p.fullName })),
         requiredWriters,
-        scheduledShifts,
+        scheduledShifts: onSchedule ? scheduledShifts : undefined,
         notes,
         aloneTime: this.aloneTimeRows().filter(
           (w) => w.agencyId === session.agencyId,
@@ -8518,6 +8527,7 @@ export class LocalApi implements ComplyraApi {
       shiftNoteCount: shiftNoteItems.length,
       medCount: medItems.length,
       basedOnAssignedStaff: requiredWriters.length > 0,
+      noShiftsScheduled,
       serviceDate,
       doseDate: today,
     };

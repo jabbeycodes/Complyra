@@ -340,6 +340,27 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
     min-height: 44px;
   }
 }
+/* T563: mobile view at a wide window is still a phone column (styles.css,
+   mobile context), so the chart's section bar takes the same one-row,
+   sideways-scrolling form it has on a phone instead of wrapping. */
+.app-shell.mobile-context .chart-section-nav ul {
+  flex-wrap: nowrap;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  white-space: nowrap;
+}
+.app-shell.mobile-context .chart-section-nav ul::-webkit-scrollbar {
+  display: none;
+}
+.app-shell.mobile-context .chart-section-nav li {
+  flex: none;
+}
+.app-shell.mobile-context .chart-section-nav .chart-section-chip {
+  min-height: 44px;
+}
 
 /* ---- 6. Quiet text ---- */
 .empty-state,

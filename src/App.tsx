@@ -1473,6 +1473,7 @@ function WorkspaceApp() {
           session={session}
           workspace={workspace}
           queueItems={personalItems}
+          notifications={notifications}
           onSignOut={() => void signOut()}
           onDesktopView={({ view, siteId }) => {
             // Batch 28: preserve the current screen + house scope —
@@ -1808,6 +1809,10 @@ function WorkspaceApp() {
               // the home's own page. Agency-wide roles keep the board.
               showCoverageBoard={session.roleKey !== "house_manager"}
               onOpenMyCompliance={openMyCompliance}
+              onOpenTeamSchedule={() => {
+                setHubFocusTab("team-schedule");
+                navigate("Employee Hub");
+              }}
               onSite={setSite}
               onNavigate={navigate}
               onRequirement={selectRequirement}

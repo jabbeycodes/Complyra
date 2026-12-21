@@ -9648,6 +9648,52 @@ button.qa-row:hover {
   /* Room for the floating bottom navigation: content never sits under it. */
   padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
 }
+/* T563: mobile view is a phone column at every window width, the same
+   760px column the phone shell's own screens use. Before this, a desktop
+   page opened from the shell (the People chart above all) spread across
+   the whole window: the full desktop chart, with the bottom nav floating
+   over its fields. The chart's grids are intrinsic (auto-fit), so inside
+   the column they settle into their phone layout on their own. */
+.app-shell.mobile-context .main-shell {
+  max-width: 760px;
+  margin-inline: auto;
+}
+/* In the column the topbar keeps its narrow form: the current page only
+   (no parent crumbs for the search box to cover), no shortcut hint. */
+.app-shell.mobile-context .breadcrumb {
+  min-width: 0;
+  overflow: hidden;
+}
+.app-shell.mobile-context .breadcrumb > span,
+.app-shell.mobile-context .breadcrumb > .breadcrumb-link,
+.app-shell.mobile-context .breadcrumb > svg,
+.app-shell.mobile-context .global-search kbd,
+.app-shell.mobile-context .topbar-divider {
+  display: none;
+}
+.app-shell.mobile-context .breadcrumb strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Jumps and keyboard focus land above the floating nav, never under it. */
+html:has(.app-shell.mobile-context) {
+  scroll-padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+}
+/* While someone is typing in a field, the floating nav steps aside so it
+   can never sit over the field or the on-screen keyboard's view of it.
+   It comes back as soon as the field loses focus. */
+.app-shell.mobile-context:has(
+    :is(
+        input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="reset"], [type="file"], [type="range"], [type="color"]),
+        select,
+        textarea,
+        [contenteditable="true"]
+      ):focus
+  )
+  :is(.msh-bottomnav, .msh-bottomnav-remnant) {
+  display: none;
+}
 
 /* Empty populations carry words rather than a passing percentage. */
 .stat-value.population-unassessed { font-size: var(--text-lg, 1.125rem); letter-spacing: normal; white-space: normal; overflow-wrap: anywhere; }

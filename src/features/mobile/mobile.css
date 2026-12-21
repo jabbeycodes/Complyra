@@ -1607,6 +1607,28 @@ button.msh-site-chip:active,
   margin: 0;
 }
 
+/* T562: a failed read says so (with a retry) instead of an empty list,
+   and unread rows carry a left rule as well as the word "Unread". */
+.msh-notif-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-status-missing);
+  border-radius: 14px;
+  background: var(--color-status-missing-bg);
+  color: var(--color-status-missing);
+  font-size: 15px;
+}
+.msh-notif-error p {
+  margin: 0;
+}
+.msh-row.msh-row-unread {
+  box-shadow: inset 4px 0 0 var(--color-status-due);
+}
+
 /* Batch 59 (544px): the floating bottom navigation pill is position:fixed
    at z-index 35 and paints after the app shell's sidebar drawer (also
    z-index 35, earlier in the tree), so it covered the open drawer's

@@ -451,3 +451,11 @@ export function blankAppointmentStamps(
     consultationFileId: null,
   };
 }
+
+/**
+ * T560: the calendar footer count, built as one string ("4 appointments in
+ * this range.") so separate text pieces can never render run together.
+ */
+export function appointmentCountText(count: number): string {
+  return `${count} ${count === 1 ? "appointment" : "appointments"} in this range.`;
+}

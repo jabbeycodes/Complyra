@@ -37,8 +37,9 @@ function dueLabel(endsAt: string, graceMinutes: number): string {
  * One line per house block. A person on a published shift owes the note after
  * their own end. Truth rule: a line names someone as covering a block ONLY
  * when an assigned shift actually covers it. Hours nobody covers read
- * "Not covered" — the usual DSP (or, in an empty week, every assigned DSP)
- * is named only as owing the note, never as holding the block. A covering
+ * "Not covered" — on a day with shifts the usual DSP is named only as owing
+ * the note, never as holding the block. T558: a day nobody is scheduled
+ * names no one as owing a note — nobody was on duty. A covering
  * DSP listed in `unclearedStaffIds` is flagged in the line: scheduled is
  * not the same as cleared to work alone.
  */
@@ -48,13 +49,13 @@ export function owedLinesForDay(input: {
   shifts: PlanShift[];
   writers: HouseWriter[];
   graceMinutes: number;
-  weekHasSchedule: boolean;
   /** DSP user ids positively known to be not cleared for in-ratio work. */
   unclearedStaffIds?: ReadonlySet<string>;
 }): OwedLine[] {
   const assigned = input.shifts.filter((shift) => shift.staffId);
   const open = input.shifts.filter((shift) => !shift.staffId);
-  const dayHasSchedule = input.weekHasSchedule;
+  // `shifts` holds the shifts that touch this calendar day (assigned and open).
+  const dayHasSchedule = input.shifts.length > 0;
   // The schedule grid uses calendar days. Note ownership and due times
   // still follow the full shift, including its end on the following day.
   const segments = SHIFT_BLOCK_ORDER.flatMap((blockId) => {
@@ -90,7 +91,6 @@ export function owedLinesForDay(input: {
     });
     const full = blockFullyCovered(spans, block.startMin, block.endMin);
     const owner = usualOwnerForBlock(input.writers, blockId);
-    const names = input.writers.map((writer) => writer.name);
     const uncleared = input.unclearedStaffIds;
     const displayName = (shift: PlanShift) =>
       `${shift.staffName}${shift.staffId && uncleared?.has(shift.staffId) ? " (not cleared to work alone)" : ""}`;
@@ -115,12 +115,11 @@ export function owedLinesForDay(input: {
     if (dayHasSchedule && owner) {
       return { blockId, carryover, text: `${label} · Not covered · no one is scheduled · ${owner.name} owes the note` };
     }
-    if (names.length === 0) return { blockId, carryover, text: `${label} · nobody assigned` };
-    return {
-      blockId,
-      carryover,
-      text: `${label} · Not covered · no one is scheduled · ${names.join(" and ")} ${names.length === 1 ? "owes" : "owe"} the note`,
-    };
+    if (!dayHasSchedule) {
+      // T558: nobody is named as owing a note for a day nobody works.
+      return { blockId, carryover, text: `${label} · Not covered · no one is scheduled` };
+    }
+    return { blockId, carryover, text: `${label} · Not covered · no one is scheduled · nobody assigned to this home` };
   });
 }
 

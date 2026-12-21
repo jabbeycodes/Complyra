@@ -96,3 +96,23 @@ export function readLocalCoverage(
   }
   return [...byId.values()];
 }
+
+/**
+ * T558: true once this house has ever had a (not cancelled) shift in the
+ * demo schedule — assigned, claimed or an open posting. A house on a
+ * schedule owes no note on a day nobody is scheduled; a house that has
+ * never been scheduled keeps the assigned-DSP fallback.
+ */
+export function siteHasLocalSchedule(agencyId: string, siteId: string): boolean {
+  const mine = (shift: StoredShift) =>
+    Boolean(shift.id) && (!shift.siteId || shift.siteId === siteId) && shift.status !== "cancelled";
+  if (claimedCoverageShifts(agencyId).some((shift) => mine(shift))) return true;
+  const agency = readJson(HR_KEY)?.[agencyId];
+  if (agency && typeof agency === "object") {
+    for (const bucket of Object.values(agency as Record<string, { shifts?: StoredShift[] }>)) {
+      if ((bucket?.shifts ?? []).some(mine)) return true;
+    }
+  }
+  const openBucket = readJson(OPEN_KEY)?.[agencyId] as { shifts?: StoredShift[] } | undefined;
+  return (openBucket?.shifts ?? []).some(mine);
+}

@@ -2,6 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useData } from "../../data/DataProvider";
 import { unreadCount, type NotificationRow } from "./notify";
 
+/**
+ * The one notifications source for a signed-in session. App calls it once
+ * and hands the result to BOTH the desktop bell/panel and the phone shell
+ * (T562), so the list and the unread badge are the same everywhere.
+ */
 export function useWorkspaceNotifications() {
   const { api, session, workspace } = useData();
   const [notifications, setNotifications] = useState<NotificationRow[]>([]);
@@ -34,12 +39,21 @@ export function useWorkspaceNotifications() {
     return () => { generation.current++; clearInterval(timer); };
   }, [refresh]);
   async function markRead(ids: string[]) {
+    if (ids.length === 0) return;
     const request = generation.current;
+    // Optimistic: the badge drops at once on every surface reading this hook.
+    const now = new Date().toISOString();
+    setNotifications((rows) =>
+      rows.map((row) => (ids.includes(row.id) && !row.read_at ? { ...row, read_at: now } : row)),
+    );
     try {
       await api.markNotificationsRead(ids);
       if (request === generation.current) await refresh();
     } catch (err) {
-      if (request === generation.current) setError(err instanceof Error ? err.message : "Could not mark notifications read.");
+      if (request === generation.current) {
+        setError(err instanceof Error ? err.message : "Could not mark notifications read.");
+        await refresh();
+      }
     }
   }
   return { notifications, unread: unreadCount(notifications), loading, error, refresh,
@@ -50,3 +64,5 @@ export function useWorkspaceNotifications() {
     markAllAsRead: () => markRead(notifications.filter((row) => !row.read_at).map((row) => row.id)),
   };
 }
+
+export type WorkspaceNotifications = ReturnType<typeof useWorkspaceNotifications>;
