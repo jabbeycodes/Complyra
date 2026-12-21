@@ -4263,6 +4263,8 @@ export class HostedApi implements ComplyraApi {
             effective: version.effectiveOn,
             status: reviewStatusLabel(version.status),
             pages: version.pageCount,
+            individualId: individual.id,
+            uploadedAt: version.createdAt ?? null,
           } satisfies Plan,
         ];
       }),
@@ -19413,9 +19415,10 @@ function mapVersion(row: Record<string, unknown>): DocumentVersion {
     storagePath: (row.storage_path as string) ?? null,
     contentHash: (row.content_hash as string) ?? null,
     pageCount: Number(row.page_count ?? 1),
-    effectiveOn: String(row.effective_on).slice(0, 10),
+    effectiveOn: row.effective_on ? String(row.effective_on).slice(0, 10) : "",
     expiresOn: row.expires_on ? String(row.expires_on).slice(0, 10) : null,
     createdBy: (row.created_by as string) ?? null,
+    createdAt: row.created_at ? String(row.created_at) : null,
   };
 }
 

@@ -3905,6 +3905,8 @@ function mapPlan(store: MemoryStore, version: DocumentVersion): Plan {
     effective: version.effectiveOn,
     status: reviewStatusLabel(version.status),
     pages: version.pageCount,
+    individualId: individual.id,
+    uploadedAt: version.createdAt ?? null,
   };
 }
 

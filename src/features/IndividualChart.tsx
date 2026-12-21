@@ -97,6 +97,7 @@ import { useMedAdminLockState } from "./medAdminLock";
 import AssignedDocsPanel from "./AssignedDocsPanel";
 import PhysicianOrdersList from "./medicationOrders/PhysicianOrdersList";
 import IntakeStatus from "./documents/IntakeStatus";
+import ChartDocuments from "./documents/ChartDocuments";
 import { generateConsultationPacket } from "./appointments/generateConsultationPacket";
 import ChartOverview from "./ChartOverview";
 import ProfilePhoto from "./photos/ProfilePhoto";
@@ -415,7 +416,7 @@ export default function IndividualChart({
   // Issue #81: "Print profile" — agency-branded Individual face sheet with the
   // Overview content. Kept distinct from "Generate consultation", which is
   // appointment-scoped.
-  async function printProfile() {
+  async function printProfile(mode: "print" | "download" = "print") {
     if (!workspace) return;
     const generatedAt = new Date().toISOString();
     const summary = pcspTaskSummary([...chartStack.required, ...chartStack.checked]);
@@ -481,10 +482,12 @@ export default function IndividualChart({
       agencyIdentity: chartSession.agencyIdentity,
       logoDataUrl,
     });
-    await openPrintable(
+    // T600: report what really happened (printed or downloaded) so the
+    // Overview can say so; a silent tap was the defect.
+    return openPrintable(
       individualProfileFileName(chartPerson.name, generatedAt),
       doc.output("blob") as Blob,
-      "print",
+      mode,
     );
   }
 
@@ -1472,6 +1475,16 @@ export default function IndividualChart({
             siteName={person.site}
           />
         )}
+
+        {/* T598: the chart's own Documents region: this person's document
+            records and where each private signing link (D37) stands. */}
+        <ChartDocuments
+          individualId={individualId}
+          personName={chartPerson.name}
+          onOpenConsents={() =>
+            document.getElementById("chart-consents")?.scrollIntoView({ behavior: "smooth", block: "start" })
+          }
+        />
       </div>
 
       <AssignedDocsPanel

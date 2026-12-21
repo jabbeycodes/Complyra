@@ -3,7 +3,8 @@ import { CertificateForm } from "../certificates/CertificateManager";
 import EmployeeOnboardingPanel, { onboardingLabels, type OnboardingSummary } from "./EmployeeOnboardingPanel";
 import DocumentPreviewDialog, { watermarkText, type LoadedDocument } from "./DocumentPreviewDialog";
 import { activationUrl } from "./activation";
-import { CandidateRecordSummary, ShareLinkBox } from "./CandidateRecord";
+import { CandidateRecordSummary, DocumentRequestSummary, ShareLinkBox } from "./CandidateRecord";
+import { candidateLinkUrl, requestsForApplication, requestTime } from "./documentRequests";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle, CheckCircle2, CircleDot, ClipboardSignature, Download, Eye, FileText, FolderCheck, Inbox, Lock,
@@ -69,6 +70,10 @@ type IntakeRow = {
   opened_at?: string | null;
   /** Pre-submission stage of a candidate record; null once submitted and for legacy links. */
   pipeline?: PipelineState | null;
+  /** T569: a document request's application, what it asks for, and when it went out. */
+  application_id?: string | null;
+  request_fields?: Record<string, string> | null;
+  issued_at?: string | null;
 };
 type Filter = Status | PipelineState | "all";
 type Detail = {
@@ -132,7 +137,7 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
   const [detail, setDetail] = useState<Detail | null>(null);
   const [fields, setFields] = useState<FieldSettings>(defaultFields);
   // A freshly issued link, shown once beside the record it belongs to.
-  const [shareLink, setShareLink] = useState<{ url: string; rowId: string; label: string } | null>(null);
+  const [shareLink, setShareLink] = useState<{ url: string; rowId: string; label: string; emailTo?: string | null } | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -363,15 +368,19 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
         setRequestOpen(false);
         return;
       }
-      if ((action === "issue_link" || action === "request_documents") && id && data?.token) {
+      if ((action === "issue_link" || action === "request_documents" || action === "resend_request") && id && data?.token) {
         const row = rows.find((entry) => entry.id === id);
+        const who = row?.invited_name ?? row?.candidate_name ?? detail?.answers.name ?? null;
         setShareLink({
-          url: `${window.location.origin}${window.location.pathname}#/candidate-intake/${data.token}`, rowId: id,
+          url: candidateLinkUrl(window.location.origin, window.location.pathname, data.token), rowId: id,
           label: action === "issue_link"
-            ? `Application link for ${row?.invited_name ?? "this candidate"}` : "Private document request link",
+            ? `Application link for ${who ?? "this candidate"}`
+            : `${action === "resend_request" ? "New document request link" : "Document request link"}${who ? ` for ${who}` : ""}`,
+          emailTo: row?.invited_email ?? row?.email ?? detail?.answers.email ?? null,
         });
       }
       if (action === "revoke" && shareLink?.rowId === id) setShareLink(null);
+      if (action === "resend_request") setNotice("A new link was made. The old link no longer works.");
       if (action === "create_candidate") {
         setAddOpen(false);
         setNotice("Candidate added. Send their application link from their record.");
@@ -572,8 +581,11 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
         const missing = selected === row.id && detail ? missingRequirements({
           fields: detail.fields, requested: detail.requested_documents, documents: detail.documents,
         }) : [];
-        const linkBox = shareLink?.rowId === row.id && <ShareLinkBox link={shareLink.url} label={shareLink.label}
+        const linkBoxFor = (rowId: string) => shareLink?.rowId === rowId && <ShareLinkBox link={shareLink.url} label={shareLink.label}
+          emailTo={shareLink.emailTo}
           onCopy={() => void copyShareLink(shareLink.url)} onHide={() => { setShareLink(null); setNotice(""); }} />;
+        const linkBox = linkBoxFor(row.id);
+        const requests = row.status ? requestsForApplication(rows, row.id) : [];
         // A post-interview record before its packet is in: invited identity,
         // stage chip and the link lifecycle. Issuing a link never unlocks the
         // post-hire I-9 step; that stays a hired-only document request.
@@ -584,6 +596,17 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
               <ClipboardSignature size={18} aria-hidden="true" /> Cover sheet
             </button>
           : null;
+        // T569: a document request link has its own card: who it is for,
+        // what it asks for, where it stands, and send-again / revoke. Its
+        // application's open view shows the same card, so the link box
+        // shows there instead of twice.
+        if (row.follow_up) {
+          return <article key={row.id} className="candidate-record">
+            <DocumentRequestSummary row={row} busy={busy}
+              onResend={() => void act("resend_request", row.id)} onRevoke={() => void act("revoke", row.id)} />
+            {row.application_id !== selected && linkBox}
+          </article>;
+        }
         if (row.pipeline) {
           return <article key={row.id} className="candidate-record">
             <CandidateRecordSummary row={row} busy={busy}
@@ -601,7 +624,7 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
           {rowMissing > 0 && <p className="candidate-chip needs_details">
             <AlertCircle size={16} aria-hidden="true" /> {rowMissing} missing
           </p>}
-          {!row.status && <p>Expires {new Date(row.expires_at).toLocaleString()}</p>}
+          {!row.status && <p>Link works until {requestTime(row.expires_at)}</p>}
           {isOpen && <button disabled={busy} onClick={() => void act("revoke", row.id)}>Revoke link</button>}
           {coverSheetButton}
           {linkBox}
@@ -657,6 +680,14 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
                 <button disabled={busy} onClick={() => void act("withdraw", row.id)}>Record withdrawal</button>
               </>}
             </div>
+            {requests.length > 0 && <section className="candidate-doc-group" aria-label="Document requests">
+              <h5>Document requests</h5>
+              <ul className="candidate-requests">{requests.map((request) => <li key={request.id}>
+                <DocumentRequestSummary row={request} busy={busy} showName={false}
+                  onResend={() => void act("resend_request", request.id)} onRevoke={() => void act("revoke", request.id)} />
+                {linkBoxFor(request.id)}
+              </li>)}</ul>
+            </section>}
             {requestOpen && openStatuses.includes(detail.status) && <form className="candidate-request" onSubmit={(event) => {
               event.preventDefault();
               const form = new FormData(event.currentTarget);

@@ -143,6 +143,7 @@ import { DeleteAccountSection } from "./features/settings/DeleteAccountSection";
 import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
+import { documentDateLabel } from "./features/documents/documentRecords";
 import PipelineGrantsControl from "./features/roles/PipelineGrantsControl";
 import { DISCHARGE_GRANT_KEYS, INTAKE_GRANT_KEYS, PAYROLL_GRANT_KEYS, PROTECTED_VALUE_GRANT_KEYS, STAFF_ASSIGNMENT_GRANT_KEYS, TIME_EXCEPTION_GRANT_KEYS, TIMECLOCK_GRANT_KEYS, TRANSFER_GRANT_KEYS } from "./data/ispConfiguration";
 import {
@@ -378,6 +379,10 @@ function WorkspaceApp() {
   // template editor lives). Set only by the Settings discovery links,
   // alongside hubFocusTab, and consumed/cleared with it on hub mount.
   const [hubFocusSubview, setHubFocusSubview] = useState<string | null>(null);
+  // T571: the Staff page's "View assignments" opens a person's binder
+  // when they own no Individual requirements (a new hire's assignments
+  // are their binder and training, not register rows).
+  const [hubFocusStaff, setHubFocusStaff] = useState<string | null>(null);
   const openMyCompliance = () => {
     setHubFocusTab("compliance");
     navigate("Employee Hub");
@@ -983,7 +988,8 @@ function WorkspaceApp() {
     (p) =>
       (site === "All sites" || p.site === site) &&
       (status === "All statuses" || p.status === status) &&
-      p.name.toLowerCase().includes(query.toLowerCase()),
+      // T572: the box says "Search documents or individuals", so both match.
+      `${p.name} ${p.person}`.toLowerCase().includes(query.toLowerCase()),
   );
   const selected = selectedId
     ? (data.requirements.find((r) => r.id === selectedId) ?? null)
@@ -2291,6 +2297,17 @@ function WorkspaceApp() {
                                     aria-label={`View assignments for ${s.name}`}
                                     title="View assignments"
                                     onClick={() => {
+                                      // T571: someone who owns no Individual
+                                      // requirements would land on an empty
+                                      // register; their assignments are their
+                                      // New Hire Binder and training.
+                                      const ownsRequirements = visibleRequirements.some((r) => r.owner === s.name);
+                                      if (!ownsRequirements && pageVisible(session, "Employee Hub")) {
+                                        setHubFocusTab("binder");
+                                        setHubFocusStaff(s.id);
+                                        navigate("Employee Hub");
+                                        return;
+                                      }
                                       navigate("Requirements");
                                       setQuery(s.name);
                                     }}
@@ -2631,9 +2648,11 @@ function WorkspaceApp() {
                         <thead>
                           <tr>
                             <th>Document</th>
+                            <th>Individual</th>
                             <th>Site</th>
                             <th>Version</th>
                             <th>Effective date</th>
+                            <th>Uploaded</th>
                             <th>Status</th>
                             <th />
                           </tr>
@@ -2653,16 +2672,19 @@ function WorkspaceApp() {
                                     <span>
                                       <strong>{p.name}</strong>
                                       <small>
-                                        {p.pages} pages · Sample document record
+                                        {p.pages} {p.pages === 1 ? "page" : "pages"}
+                                        {demoMode ? " · Sample document record" : ""}
                                       </small>
                                     </span>
                                   </button>
                                 </td>
+                                <td>{p.person}</td>
                                 <td>{p.site}</td>
                                 <td>
                                   <span className="version">{p.version}</span>
                                 </td>
-                                <td>{formatDateLong(p.effective)}</td>
+                                <td>{documentDateLabel(p.effective)}</td>
+                                <td>{documentDateLabel(p.uploadedAt)}</td>
                                 <td>
                                   <Badge status={p.status} />
                                 </td>
@@ -2979,9 +3001,11 @@ function WorkspaceApp() {
                 <EmployeeHubPage
                   focusTab={hubFocusTab}
                   focusSubview={hubFocusSubview}
+                  focusStaffId={hubFocusStaff}
                   onFocusHandled={() => {
                     setHubFocusTab(null);
                     setHubFocusSubview(null);
+                    setHubFocusStaff(null);
                   }}
                   onTabChange={(tab) => {
                     // T171 tab leg: the address names the open tab, so a
@@ -3481,9 +3505,10 @@ function WorkspaceApp() {
           </div>
           <h2 className="detail-title">{plan.name}</h2>
           <p className="detail-subtitle">
-            {plan.site} · {plan.pages} pages · Effective{" "}
-            {formatDateLong(plan.effective)}
+            {plan.person} · {plan.site} · {plan.pages} {plan.pages === 1 ? "page" : "pages"} · Effective{" "}
+            {documentDateLabel(plan.effective)} · Uploaded {documentDateLabel(plan.uploadedAt)}
           </p>
+          {demoMode && (
           <div className="review-callout">
             <FileText size={22} />
             <div>
@@ -3495,6 +3520,7 @@ function WorkspaceApp() {
               </p>
             </div>
           </div>
+          )}
           <h3 className="section-label">Version history</h3>
           <div className="version-list">
             {data.plans
@@ -3504,7 +3530,7 @@ function WorkspaceApp() {
                 <div key={p.id}>
                   <span>
                     <strong>{p.version}</strong>
-                    <small>Effective {formatDateLong(p.effective)}</small>
+                    <small>Effective {documentDateLabel(p.effective)}</small>
                   </span>
                   <Badge status={p.status} />
                 </div>

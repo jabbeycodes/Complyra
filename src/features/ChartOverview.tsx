@@ -18,7 +18,17 @@
  */
 import { useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
-import { Pencil, Plus, Printer } from "lucide-react";
+import { Download, Pencil, Plus, Printer } from "lucide-react";
+
+/** T600: what a Print profile / Download PDF tap did, in plain words. */
+export function printProfileNote(mode: "print" | "download", outcome: "print" | "download"): string {
+  if (mode === "download" || outcome === "download") {
+    return mode === "download"
+      ? "The profile PDF was downloaded. Look in your Downloads folder."
+      : "This browser saves PDFs instead of printing them here, so the profile PDF was downloaded. Print it from your Downloads folder.";
+  }
+  return "The profile opened for printing. If no print window appeared, choose Download PDF.";
+}
 import { Avatar, Empty } from "../components";
 import {
   canEditDiagnoses,
@@ -66,7 +76,8 @@ export interface ChartOverviewProps {
     providerContacts: ProviderContact[];
   }) => Promise<void>;
   onUpdateDiagnosis: (diagnosis: string) => Promise<void>;
-  onPrintProfile: () => Promise<void>;
+  /** Builds the profile PDF and prints or downloads it; resolves with what really happened. */
+  onPrintProfile: (mode?: "print" | "download") => Promise<"print" | "download" | void>;
   run: (action: () => Promise<void>) => Promise<boolean>;
   /** The photo with its add/change control; initials when omitted. */
   photoSlot?: ReactNode;
@@ -310,7 +321,24 @@ export default function ChartOverview({
     }
   };
 
-  const [printing, setPrinting] = useState(false);
+  const [printing, setPrinting] = useState<"print" | "download" | null>(null);
+  // T600: a Print tap always says what happened, and Download is always
+  // there, so the web never ends in silence (a blocked pop-up or a
+  // browser that cannot print a PDF in a frame used to look dead).
+  const [printNote, setPrintNote] = useState("");
+  const printOrDownload = async (mode: "print" | "download") => {
+    setPrinting(mode);
+    setPrintNote("");
+    try {
+      let outcome: "print" | "download" | void = undefined;
+      const ok = await run(async () => {
+        outcome = await onPrintProfile(mode);
+      });
+      if (ok) setPrintNote(printProfileNote(mode, outcome ?? mode));
+    } finally {
+      setPrinting(null);
+    }
+  };
 
   const saveDiagnosis = async () => {
     let saved = false;
@@ -327,23 +355,28 @@ export default function ChartOverview({
         <h2 id="overview-heading">Overview</h2>
         {/* T546: the tap is acknowledged at once — building the PDF and
             opening the print dialog can take a moment on a phone. */}
-        <button
-          type="button"
-          className="button"
-          disabled={printing}
-          aria-busy={printing || undefined}
-          onClick={async () => {
-            setPrinting(true);
-            try {
-              await run(() => onPrintProfile());
-            } finally {
-              setPrinting(false);
-            }
-          }}
-        >
-          <Printer size={16} aria-hidden="true" /> {printing ? "Preparing…" : "Print profile"}
-        </button>
+        <span className="overview-print-actions">
+          <button
+            type="button"
+            className="button"
+            disabled={printing !== null}
+            aria-busy={printing === "print" || undefined}
+            onClick={() => void printOrDownload("print")}
+          >
+            <Printer size={16} aria-hidden="true" /> {printing === "print" ? "Preparing…" : "Print profile"}
+          </button>
+          <button
+            type="button"
+            className="button"
+            disabled={printing !== null}
+            aria-busy={printing === "download" || undefined}
+            onClick={() => void printOrDownload("download")}
+          >
+            <Download size={16} aria-hidden="true" /> {printing === "download" ? "Preparing…" : "Download PDF"}
+          </button>
+        </span>
       </div>
+      {printNote && <p className="overview-print-note" role="status">{printNote}</p>}
 
       {/* 1. Identity strip */}
       <div className="overview-identity">

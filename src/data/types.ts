@@ -156,6 +156,8 @@ export interface DocumentVersion {
   effectiveOn: string;
   expiresOn: string | null;
   createdBy: string | null;
+  /** T572: upload time of this version (hosted rows carry created_at). */
+  createdAt?: string | null;
 }
 
 export interface RequirementRecord {

@@ -52,6 +52,10 @@ export interface Plan {
   effective: string;
   status: "Active" | "Pending review" | "Archived";
   pages: number;
+  /** T572/T598: the Individual the document belongs to (id), for the chart and the list. */
+  individualId?: string;
+  /** T572: when this version was uploaded (ISO), when the record knows it. */
+  uploadedAt?: string | null;
 }
 export const DEMO_DATE = "2026-09-11";
 export const categories: Category[] = [
