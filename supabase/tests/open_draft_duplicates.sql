@@ -125,8 +125,12 @@ select is((select metadata->'matches'->0->>'intake_draft_id' from audit_events
   pg_temp.draft('b')::text, 'The admission confirmation records the other draft it matched');
 
 -- ------------------------------ T565: the leftover draft is flagged, not lost
+-- intake_drafts has no direct grant to authenticated; read it as the owner.
+reset role;
 select is((select status from intake_drafts where id = pg_temp.draft('b')), 'draft',
   'The other draft is never deleted or merged automatically');
+set local role authenticated;
+select pg_temp.as_user('d0710000-0000-0000-0000-000000000001');
 select is(pg_temp.listed('b')->'possible_duplicates'->0->>'kind', 'individual',
   'The leftover draft lists the admitted Individual as a possible duplicate');
 select is(pg_temp.listed('b')->'possible_duplicates'->0->>'individual_id', 'e0710000-0000-0000-0000-000000000001',
