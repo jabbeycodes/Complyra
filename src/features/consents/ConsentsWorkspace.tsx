@@ -120,7 +120,7 @@ export default function ConsentsWorkspace() {
     {openRow && <Modal side title={openRow.name} onClose={() => { setOpenId(null); void load(); }}>
       <p className="cw-panel-sub">{siteName(openRow.siteId)}</p>
       <NextStep row={openRow} manage={canManageConsents(role)} />
-      <Consents individualId={openRow.id} embedded />
+      <Consents individualId={openRow.id} embedded onChanged={load} />
     </Modal>}
 
     {config && <Modal title="Agency consent types" onClose={() => setConfig(null)}>
