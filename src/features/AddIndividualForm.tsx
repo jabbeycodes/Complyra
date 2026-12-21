@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, FileText, UserPlus } from "lucide-react";
+import { AlertTriangle, FileText, Info, UserPlus } from "lucide-react";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { useData } from "../data/DataProvider";
 import { assertChartPdf, CHART_DOCUMENT_MAX_LABEL } from "../data/documentLimits";
@@ -20,6 +20,8 @@ import {
 import {
   DUPLICATE_REASON_MIN,
   duplicateReasonText,
+  findLikelyMatches,
+  likelyReasonText,
   emptyAdmissionDetails,
   intakeDuplicateCheckable,
   intakeDuplicateKey,
@@ -200,7 +202,7 @@ export default function AddIndividualForm({
     if (!intakeDuplicateCheckable(identity)) return;
     let live = true;
     const timer = window.setTimeout(() => {
-      api.checkIndividualDuplicates(identity).then(
+      api.checkIndividualDuplicates({ ...identity, excludeDraftId: draftId }).then(
         (found) => live && setDuplicates(found),
         // A failed early check is not shown: the save / activate check reports it.
         () => undefined,
@@ -210,7 +212,17 @@ export default function AddIndividualForm({
       live = false;
       window.clearTimeout(timer);
     };
-  }, [api, mode, mayCheckDuplicates, fullName, dateOfBirth, dmhId]);
+  }, [api, mode, mayCheckDuplicates, fullName, dateOfBirth, dmhId, draftId]);
+
+  // T610: probable-but-not-certain matches on the roster this seat already
+  // reads (a middle name or a typo apart). Advice only: never blocks.
+  const likely = useMemo(
+    () =>
+      mode === "existing"
+        ? []
+        : findLikelyMatches(workspace?.individuals ?? [], { fullName, dateOfBirth }),
+    [mode, workspace?.individuals, fullName, dateOfBirth],
+  );
 
   useEffect(() => {
     const next = lockedSiteId ?? (draft ? "" : initialSiteId ?? "");
@@ -264,7 +276,7 @@ export default function AddIndividualForm({
       if (intakeDuplicateCheckable(draftFields)) {
         let found = duplicates;
         if (found === null) {
-          found = await api.checkIndividualDuplicates({ fullName, dateOfBirth, dmhId });
+          found = await api.checkIndividualDuplicates({ fullName, dateOfBirth, dmhId, excludeDraftId: draftId });
           setDuplicates(found);
         }
         if (found.length > 0) {
@@ -341,7 +353,7 @@ export default function AddIndividualForm({
           if (found === null) {
             setBusy(true);
             try {
-              found = await api.checkIndividualDuplicates({ fullName, dateOfBirth, dmhId });
+              found = await api.checkIndividualDuplicates({ fullName, dateOfBirth, dmhId, excludeDraftId: draftId });
             } catch (err) {
               setError((err as Error).message);
               setBusy(false);
@@ -784,14 +796,36 @@ export default function AddIndividualForm({
             </label>
           </fieldset>
 
+          {likely.length > 0 && !(duplicates && duplicates.length > 0) && (
+            <section className="intake-likely" aria-labelledby="intake-likely-heading">
+              <h3 id="intake-likely-heading">
+                <Info size={18} aria-hidden="true" /> Similar record on your roster
+              </h3>
+              <p>Check this is not the same person before you go on. You can still save or add if it is someone else.</p>
+              <ul className="intake-duplicate-list">
+                {likely.map((match) => (
+                  <li key={match.individualId}>
+                    <strong>{match.name}</strong>
+                    <span>
+                      {match.siteName || "No site"} · born {match.dateOfBirth} · {likelyReasonText(match.reason)}
+                    </span>
+                    <a className="button" href={routeHash({ page: "Individual chart", individualId: match.individualId })}>
+                      Open chart
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {duplicates && duplicates.length > 0 && (
             <section className="intake-duplicates" role="alert" aria-labelledby="intake-duplicates-heading">
               <h3 id="intake-duplicates-heading">
                 <AlertTriangle size={18} aria-hidden="true" /> Possible duplicate: check before saving or adding
               </h3>
               <p>
-                {duplicates.length === 1 ? "This person" : "These people"} may already be in your agency. Open the chart to
-                compare. If this is the same person, do not add them again.
+                {duplicates.every((match) => match.kind === "draft")
+                  ? "Another open intake draft has the same details. If it is the same person, finish that draft instead of starting a second one."
+                  : `${duplicates.length === 1 ? "This person" : "These people"} may already be in your agency. Open the chart to compare. If this is the same person, do not add them again.`}
               </p>
               {draftConfirmationApplies && draftConfirmation && (
                 <p className="quiet-note">
@@ -802,8 +836,26 @@ export default function AddIndividualForm({
               )}
               <ul className="intake-duplicate-list">
                 {duplicates.map((match, index) => (
-                  <li key={match.individualId ?? `hidden-${index}`}>
-                    {match.visible && match.individualId ? (
+                  <li key={match.individualId ?? match.draftId ?? `hidden-${index}`}>
+                    {match.kind === "draft" ? (
+                      match.visible ? (
+                        <>
+                          <strong>Open intake draft: {match.name || "same person"}</strong>
+                          <span>
+                            {match.siteName || "No program site yet"} · started by {match.startedByName || "a staff member"}
+                            {match.dateOfBirth ? ` · born ${match.dateOfBirth}` : ""} · {duplicateReasonText(match.reason)}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <strong>An intake draft you cannot see</strong>
+                          <span>
+                            {duplicateReasonText(match.reason)}. It is for a home outside your access; ask a program
+                            manager or administrator to check.
+                          </span>
+                        </>
+                      )
+                    ) : match.visible && match.individualId ? (
                       <>
                         <strong>{match.name}</strong>
                         <span>

@@ -76,12 +76,18 @@ function printSummary(register: ConsentRegister, individualId: string, brand: Re
     stampRecordMark(pdf);
     void openPrintable('Consent summary.pdf', pdf.output('blob'), 'print');
 }
-export default function Consents({ individualId, attentionOnly = false, siteId, embedded = false }: {
+export default function Consents({ individualId, attentionOnly = false, siteId, embedded = false, onChanged }: {
     individualId?: string;
     attentionOnly?: boolean;
     siteId?: string | null;
     /** Inside the Consents page's side panel: drop the explanatory copy the panel already gives. */
     embedded?: boolean;
+    /**
+     * T611: something in this register changed (a consent, a rights packet or
+     * a consent packet). The Consents page passes its list reload, so the row
+     * behind the side panel is current without closing the panel or reloading.
+     */
+    onChanged?: () => void | Promise<void>;
 }) {
     const { api, session, workspace } = useData();
     const [data, setData] = useState<ConsentRegister | null>(null);
@@ -127,6 +133,7 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
         try {
             await action();
             setData(applyScope(await api.getConsents()));
+            void onChanged?.();
             setDraft(null);
             setRevoking(null);
             setConfig(null);
@@ -189,8 +196,8 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
     const revokeForm = revoking && <form ref={formRef} className="cx-form" onSubmit={e => { e.preventDefault(); void run(() => api.revokeConsent(revoking, revokedOn, reason)); }}><h4>Record revocation</h4><p>Recorded by {session?.fullName}. The signed consent stays in history.</p><div className="cx-form-grid"><label>Revocation date<input type="date" required value={revokedOn} onChange={e => setRevokedOn(e.target.value)}/></label></div><label>Reason<textarea required value={reason} onChange={e => setReason(e.target.value)}/></label><div className="cx-form-actions"><button type="button" className="button" onClick={() => setRevoking(null)}>Cancel</button><button className="button danger" disabled={busy}>Record revocation</button></div></form>;
     return <section className="consents cx" id="chart-consents" aria-label="Consents register">
     {error && <p className="cx-alert" role="alert">{error}</p>}
-    <RightsPackets individualId={individualId}/>
-    <Packets individualId={individualId} onFiled={async () => setData(applyScope(await api.getConsents()))}/>
+    <RightsPackets individualId={individualId} onChanged={onChanged}/>
+    <Packets individualId={individualId} onFiled={async () => setData(applyScope(await api.getConsents()))} onChanged={onChanged}/>
     <section className="cx-block" aria-labelledby={`cx-consents-${individualId ?? 'all'}`}>
     <div className="cx-block-head">
       <h2 id={`cx-consents-${individualId ?? 'all'}`}>{individualId ? 'Consents and version history' : 'Consents register'}</h2>

@@ -147,7 +147,7 @@ describe("Admission: pure rules", () => {
 
   it("maps the hosted duplicate row, hiding people the caller cannot see", () => {
     assert.deepEqual(mapDuplicateMatch({ visible: false, match: "dmh_id", full_name: "leak" }), {
-      individualId: null, name: "", siteName: "", dateOfBirth: "", reason: "dmh_id", visible: false,
+      kind: "individual", individualId: null, draftId: null, name: "", siteName: "", dateOfBirth: "", reason: "dmh_id", visible: false,
     });
     assert.equal(mapDuplicateMatch({ visible: true, individual_id: "i1", full_name: "Test Person", match: "name_dob" }).name, "Test Person");
   });

@@ -8169,6 +8169,7 @@ export class HostedApi implements ComplyraApi {
         fullName,
         dateOfBirth: input.dateOfBirth,
         dmhId: input.dmhId,
+        excludeDraftId: input.intakeDraftId ?? null,
       });
       if (matches.length > 0) throw new PossibleDuplicateError(matches);
     } else if (duplicateReason.length < DUPLICATE_REASON_MIN) {
@@ -8214,7 +8215,12 @@ export class HostedApi implements ComplyraApi {
     }
     if (personError && isPossibleDuplicateMessage(personError.message ?? "")) {
       throw new PossibleDuplicateError(
-        await this.checkIndividualDuplicates({ fullName, dateOfBirth: input.dateOfBirth, dmhId: input.dmhId }).catch(() => []),
+        await this.checkIndividualDuplicates({
+          fullName,
+          dateOfBirth: input.dateOfBirth,
+          dmhId: input.dmhId,
+          excludeDraftId: input.intakeDraftId ?? null,
+        }).catch(() => []),
       );
     }
     throwIf(personError, "Could not add that individual.");
@@ -8268,14 +8274,29 @@ export class HostedApi implements ComplyraApi {
   }
 
   // ===== Admission upgrade (20261219120000).
-  async checkIndividualDuplicates(input: { fullName: string; dateOfBirth: string; dmhId?: string }): Promise<DuplicateMatch[]> {
+  async checkIndividualDuplicates(input: {
+    fullName: string;
+    dateOfBirth: string;
+    dmhId?: string;
+    excludeDraftId?: string | null;
+  }): Promise<DuplicateMatch[]> {
     await this.requireSession();
     if (!input.fullName.trim() && !input.dmhId?.trim()) return [];
-    const { data, error } = await this.client.rpc("check_individual_duplicates", {
+    const identity = {
       p_full_name: input.fullName.trim(),
       p_date_of_birth: input.dateOfBirth || null,
       p_dmh_id: input.dmhId?.trim() || null,
+    };
+    // T565: live Individuals AND other open intake drafts
+    // (check_intake_duplicates, 20261221120000). Before that migration is
+    // applied, fall back to the live-Individual check.
+    let { data, error } = await this.client.rpc("check_intake_duplicates", {
+      ...identity,
+      p_exclude_draft_id: input.excludeDraftId ?? null,
     });
+    if (error && isMissingRpc(error)) {
+      ({ data, error } = await this.client.rpc("check_individual_duplicates", identity));
+    }
     // Before the migration is applied the RPC does not exist; the insert
     // trigger (once applied) is the enforcement either way.
     if (error && isMissingRpc(error)) return [];
@@ -8347,6 +8368,7 @@ export class HostedApi implements ComplyraApi {
               fullName: fields.fullName,
               dateOfBirth: fields.dateOfBirth,
               dmhId: fields.dmhId,
+              excludeDraftId: input.id ?? null,
             }).catch(() => [])
           : [],
       );
