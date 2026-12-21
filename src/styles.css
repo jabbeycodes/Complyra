@@ -6629,7 +6629,8 @@ th {
   justify-content: flex-end;
 }
 .mar-status-button {
-  min-height: 44px;
+  /* 48px targets (80-year-old test). */
+  min-height: 48px;
 }
 /* Issue #81: Individual chart Overview. Theme tokens only — no new hex. */
 .chart-widget.overview {

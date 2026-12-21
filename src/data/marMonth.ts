@@ -2,9 +2,9 @@
  * The MAR monthly grid — a pure projection of the records the daily MAR
  * already writes. No new storage: every cell is read from
  *
- *  - dose marks (Given / Missed / LOA / On hold / Refused / Held), one per
- *    med × day × time,
- *  - dose exceptions (Refused / Held) recorded against a med on a day. Since
+ *  - dose marks (Given / Missed / LOA / On hold / Refused / Held / Wasted),
+ *    one per med × day × time (T614: Wasted is an outcome too),
+ *  - dose exceptions (Refused / Held / Wasted) recorded against a med on a day. Since
  *    T545 a Refused/Held save writes a mark for the slot AND an exception
  *    (reason, pills); the pair is one event (pairMarksWithExceptions). An
  *    exception with no mark (older records, the chart's inventory card)
@@ -47,7 +47,9 @@ export function pairMarksWithExceptions(
   }
   const paired = new Set<string>();
   const exceptionMarks = marks
-    .filter((mark) => mark.status === "refused" || mark.status === "held")
+    .filter(
+      (mark) => mark.status === "refused" || mark.status === "held" || mark.status === "wasted",
+    )
     .sort((a, b) => a.doseTime.localeCompare(b.doseTime));
   for (const mark of exceptionMarks) {
     const list = pool.get(`${mark.medicationId}|${mark.doseDate.slice(0, 10)}|${mark.status}`);
@@ -66,6 +68,7 @@ export type MarCellStatus =
   | "on_hold"
   | "refused"
   | "held"
+  | "wasted"
   | "prn"
   /** Before the order started, after it ended, or a day with no PRN dose. */
   | "not_ordered"
@@ -123,6 +126,11 @@ export interface MarMonth {
     given: number;
     missed: number;
     refused: number;
+    /** T614: Held / Wasted / On hold / LOA outcomes are counted, not hidden. */
+    held: number;
+    wasted: number;
+    onHold: number;
+    loa: number;
     noRecord: number;
     prn: number;
   };
@@ -135,6 +143,7 @@ export const MAR_CELL_LABEL: Record<MarCellStatus, string> = {
   on_hold: "On hold",
   refused: "Refused",
   held: "Held",
+  wasted: "Wasted",
   prn: "PRN given",
   not_ordered: "Not on order",
   not_due: "Not due",
@@ -149,6 +158,7 @@ export const MAR_CELL_CODE: Record<MarCellStatus, string> = {
   on_hold: "OH",
   refused: "R",
   held: "H",
+  wasted: "W",
   prn: "P",
   not_ordered: "",
   not_due: "",
@@ -161,12 +171,28 @@ export const MAR_LEGEND: MarCellStatus[] = [
   "prn",
   "refused",
   "held",
+  "wasted",
   "missed",
   "loa",
   "on_hold",
   "no_record",
   "not_due",
 ];
+
+/**
+ * Plain definitions printed under the legend, so "Held" (H) and "On hold"
+ * (OH) never read as the same thing (sim 2026-12-21). Industry usage: a
+ * hold is a clinical decision for one dose; "on hold" is the order itself
+ * paused by the prescriber.
+ */
+export const MAR_CELL_DEFINITION: Partial<Record<MarCellStatus, string>> = {
+  refused: "The person said no to this dose.",
+  held: "Staff or the nurse held back this one dose for a reason (for example, a low pulse).",
+  wasted: "The dose was prepared but lost — dropped, spat out, or spoiled — and not given.",
+  on_hold: "The prescriber has paused this medication; no dose was due.",
+  loa: "The person was away from the home (leave of absence).",
+  missed: "The dose was not given and should have been.",
+};
 
 /** "2026-11" → every ISO date in that month. */
 export function monthDays(month: string): string[] {
@@ -374,7 +400,8 @@ export function buildMarMonth(input: BuildMarMonthInput): MarMonth {
   const monthExceptions = input.inventory.flatMap((view) =>
     (view.doseExceptions ?? []).filter(
       (exception) =>
-        inMonth(exception.occurredOn) && (exception.kind === "refused" || exception.kind === "held"),
+        inMonth(exception.occurredOn) &&
+        (exception.kind === "refused" || exception.kind === "held" || exception.kind === "wasted"),
     ),
   );
   const { byMarkId: markException, unpaired } = pairMarksWithExceptions(marks, monthExceptions);
@@ -485,7 +512,7 @@ export function buildMarMonth(input: BuildMarMonthInput): MarMonth {
         const exception = exceptionFill.get(`${date}|${doseTime}`);
         if (exception) {
           due += 1;
-          const kind: MarCellStatus = exception.kind === "held" ? "held" : "refused";
+          const kind: MarCellStatus = exception.kind;
           return {
             date,
             status: kind,
@@ -543,6 +570,10 @@ export function buildMarMonth(input: BuildMarMonthInput): MarMonth {
       given: rows.reduce((sum, row) => sum + (row.kind === "scheduled" ? row.givenCount : 0), 0),
       missed: count("missed"),
       refused: count("refused"),
+      held: count("held"),
+      wasted: count("wasted"),
+      onHold: count("on_hold"),
+      loa: count("loa"),
       noRecord: count("no_record"),
       prn: rows.reduce((sum, row) => sum + (row.kind === "prn" ? row.givenCount : 0), 0),
     },
