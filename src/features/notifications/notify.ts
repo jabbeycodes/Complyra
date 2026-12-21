@@ -230,6 +230,15 @@ export function isWellFormedDeepLink(deepLink: string): boolean {
   return !deepLink.startsWith("//") && !/[\\\s\u0000-\u001f]/.test(deepLink) && !deepLink.includes("://");
 }
 
+/**
+ * T591: a message notification opens its conversation, not the inbox
+ * overview. Rows stored before this carry the bare `/messages` link; the
+ * bell falls back to their entity id (entity_type "message_thread").
+ */
+export function messageThreadDeepLink(threadId: string): string {
+  return `/messages/${encodeURIComponent(threadId)}`;
+}
+
 /** A missing Shift note opens that person's chart at the notes. */
 export function shiftNoteDeepLink(individualId: string): string {
   return `/plans/${encodeURIComponent(individualId)}#chart-shift-notes`;
@@ -265,6 +274,8 @@ export function notificationDestination(link: string): {
   page: string;
   individualId: string | null;
   hash: string | null;
+  /** T591: the conversation a `/messages/<threadId>` link names. */
+  threadId?: string | null;
 } | null {
   const page = notificationPage(link);
   if (!page) return null;
@@ -282,7 +293,34 @@ export function notificationDestination(link: string): {
   }
   const rawHash = hashIndex === -1 ? "" : link.slice(hashIndex);
   const hash = /^#[A-Za-z][\w-]*$/.test(rawHash) ? rawHash : null;
+  const thread = /^\/messages\/([^/]+)$/.exec(path);
+  if (thread) {
+    let threadId: string | null;
+    try {
+      threadId = decodeURIComponent(thread[1]);
+    } catch {
+      threadId = null;
+    }
+    return { page, individualId, hash, threadId };
+  }
   return { page, individualId, hash };
+}
+
+/**
+ * T591: the conversation a bell row opens — from its `/messages/<id>`
+ * link, or (rows stored before that link) its message_thread entity id.
+ * Null for anything that is not a message notice.
+ */
+export function messageNoticeThreadId(row: {
+  type: string;
+  deep_link: string;
+  entity_type: string | null;
+  entity_id: string | null;
+}): string | null {
+  if (row.type !== "message.received") return null;
+  const target = notificationDestination(row.deep_link);
+  if (target?.threadId) return target.threadId;
+  return row.entity_type === "message_thread" && row.entity_id ? row.entity_id : null;
 }
 
 /** DB row as the client reads it. */

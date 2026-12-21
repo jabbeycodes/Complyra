@@ -1897,12 +1897,70 @@ button.msh-site-chip:active,
 .msh-msg-composer {
   position: sticky;
   bottom: 0;
+  z-index: 2;
   display: flex;
   gap: 10px;
   align-items: flex-end;
   background: var(--sand);
   padding: 12px 0 calc(10px + env(safe-area-inset-bottom, 0px));
   margin-top: 12px;
+}
+
+/* T593: the floating pill now shows on every shell screen (batches
+ * 28–30), including an open conversation, and it sat on top of the
+ * sticky composer. With the pill up, the composer's sand band still
+ * reaches the bottom edge but its own content rises above the pill (the same
+ * 102px clearance the MAR pass tab bar uses), so the box and Send stay
+ * visible and tappable and the stream never shows through underneath. */
+.msh-main.with-nav .msh-msg-composer {
+  padding-bottom: calc(102px + env(safe-area-inset-bottom, 0px));
+}
+
+/* T596: the counter / over-limit line under a message box. */
+.msh-msg-length {
+  display: block;
+  min-height: 1.2em;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.msh-msg-length:empty {
+  min-height: 0;
+}
+
+.msh-msg-length.over {
+  color: var(--color-status-missing);
+}
+
+.msh-msg-length.over::before {
+  content: "⚠ ";
+}
+
+/* T596: privacy note under the "About an Individual" picker. */
+.msh-msg-privacy {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 4px 0 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-status-due);
+  border-radius: 14px;
+  background: var(--color-status-due-bg);
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.msh-msg-privacy svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--color-status-due);
+}
+
+.msh-msg-hits-title {
+  margin: 16px 0 4px;
+  font-size: 16px;
 }
 
 .msh-msg-composer-field {

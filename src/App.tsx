@@ -188,6 +188,7 @@ import SchedulingPage from "./features/scheduling/SchedulingPage";
 // MESSAGING: staff-to-staff internal messaging (auditors excluded by design).
 import { MessageSquare } from "lucide-react";
 import MessagesPage from "./features/messaging/MessagesPage";
+import { messageNoticeThreadId } from "./features/notifications/notify";
 import { useMessageUnread } from "./features/messaging/useMessageUnread";
 import SiteDetailPage from "./features/siteDetail/SiteDetailPage";
 import SitesList, { programSiteCountLabel } from "./features/sites/SitesList";
@@ -365,7 +366,11 @@ function WorkspaceApp() {
   const notifications = useWorkspaceNotifications();
   // MESSAGING: unread total for the nav badge + chart deep-link focus.
   const messageUnread = useMessageUnread();
-  const [messageFocus, setMessageFocus] = useState<string | null>(null);
+  // T592: the open conversation, read from and written to the address
+  // (#/messages/<threadId>); null = the conversation list.
+  const [messageThreadId, setMessageThreadId] = useState<string | null>(
+    () => parseRouteHash(window.location.hash)?.threadId ?? null,
+  );
   // PERSONAL-COMPLIANCE: deep-link into the Employee Hub's My Compliance
   // tab from the dashboards' personal compliance card/strip.
   // T171 tab leg: a reload or a link naming a hub tab (#/hub/payroll)
@@ -767,6 +772,7 @@ function WorkspaceApp() {
       setDetailSiteId(null);
       setPage(route.page);
       if (route.hubTab) setHubFocusTab(route.hubTab);
+      if (route.page === "Messages") setMessageThreadId(route.threadId ?? null);
       // Old label bookmarks and notification paths settle on the page's slug.
       const canonical = routeHash(route);
       if (!route.anchor && window.location.hash !== canonical) {
@@ -1113,6 +1119,7 @@ function WorkspaceApp() {
     if (next !== "Individual chart") setPerson(null);
     if (next !== "Individual chart") setChartSection(null);
     if (next !== "Site detail") setDetailSiteId(null);
+    if (next === "Messages") setMessageThreadId(null);
     setPage(next);
     setStatus(nextStatus);
     setQuery("");
@@ -1134,6 +1141,26 @@ function WorkspaceApp() {
       return;
     }
     window.history.pushState(null, "", hash);
+  }
+  // T591/T592: open one conversation on the Messages page, with its own
+  // address. From another page this is a new history entry; inside
+  // Messages, opening a thread is too (Back returns to the list), while
+  // closing one after Hide or a failed open replaces the entry.
+  function openMessageThread(threadId: string | null, options: { replace?: boolean } = {}) {
+    if (!pageVisible(session!, "Messages")) return;
+    const hash = routeHash({ page: "Messages", threadId: threadId ?? undefined });
+    if (page !== "Messages") {
+      // One history entry for "went to this conversation": navigate()
+      // pushes #/messages, which the thread address then replaces.
+      navigate("Messages");
+      setMessageThreadId(threadId);
+      if (window.location.hash !== hash) window.history.replaceState(null, "", hash);
+      return;
+    }
+    setMessageThreadId(threadId);
+    if (window.location.hash === hash) return;
+    if (options.replace) window.history.replaceState(null, "", hash);
+    else window.history.pushState(null, "", hash);
   }
   // PCSP-DOCUMENTS-MOUNT (2026-11-12): upload completion hands off to the
   // extraction review page with the new upload selected — for roles that
@@ -2092,10 +2119,7 @@ function WorkspaceApp() {
                   initialSection={chartSection}
                   onBack={closePersonChart}
                   backLabel={chartBackLabel(chartReturn, sites)}
-                  onOpenMessageThread={(threadId) => {
-                    setMessageFocus(threadId);
-                    navigate("Messages");
-                  }}
+                  onOpenMessageThread={(threadId) => openMessageThread(threadId)}
                   onOpenExtraction={handleDocumentUploaded}
                 />
               )}
@@ -3009,8 +3033,8 @@ function WorkspaceApp() {
               {/* MESSAGING-PAGE: staff inbox (participants only). */}
               {page === "Messages" && (
                 <MessagesPage
-                  focusThreadId={messageFocus}
-                  onFocusHandled={() => setMessageFocus(null)}
+                  threadId={messageThreadId}
+                  onThreadChange={(threadId, options) => openMessageThread(threadId, options)}
                   onOpenIndividual={(individualId) => {
                     const target = workspace.individuals.find(
                       (item) => item.id === individualId,
@@ -3745,6 +3769,16 @@ function WorkspaceApp() {
                 ? workspace.individuals.find((item) => item.id === individualId)
                 : undefined;
               setModal(null);
+              // T591: a message notice opens its conversation. Rows stored
+              // before the thread link carry "/messages"; their entity id
+              // still names the thread.
+              if (target.page === "Messages") {
+                const threadId = messageNoticeThreadId(row);
+                if (threadId) {
+                  openMessageThread(threadId);
+                  return;
+                }
+              }
               if (person) {
                 openPersonChart(person.name);
                 const hash = target.hash ?? (row.entity_type === "shift_note" ? "#chart-shift-notes" : null);

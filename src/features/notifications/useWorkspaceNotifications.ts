@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useData } from "../../data/DataProvider";
+import { onThreadRead, unreadMessageNoticeIds } from "../messaging/messageEvents";
 import { unreadCount, type NotificationRow } from "./notify";
 
 /** How often the full (swept) read runs while the app is open. */
@@ -118,6 +119,20 @@ export function useWorkspaceNotifications() {
     // userId/agencyId: a different person or agency is a new scope.
   }, [refresh, read, ready, userId, agencyId]);
 
+  // T595: reading a conversation clears its "New message" bell entries at
+  // once, on every surface reading this hook (desktop bell, phone shell).
+  const latestRows = useRef<NotificationRow[]>([]);
+  latestRows.current = notifications;
+  const markReadRef = useRef<(ids: string[]) => Promise<void>>(async () => {});
+  useEffect(
+    () =>
+      onThreadRead((threadId) => {
+        const ids = unreadMessageNoticeIds(latestRows.current, threadId);
+        if (ids.length) void markReadRef.current(ids);
+      }),
+    [],
+  );
+
   async function markRead(ids: string[]) {
     if (ids.length === 0) return;
     const request = scope.current;
@@ -135,6 +150,8 @@ export function useWorkspaceNotifications() {
       await read(false);
     }
   }
+
+  markReadRef.current = markRead;
 
   return {
     notifications,

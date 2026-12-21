@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BadgeCheck,
   Bell,
@@ -59,6 +59,7 @@ import MobileMar from "./MobileMar";
 import MobileHealth from "./MobileHealth";
 import MobileQuickLog from "./MobileQuickLog";
 import MobileMessages from "./MobileMessages";
+import { messageNoticeThreadId } from "../notifications/notify";
 import MobileScheduling, { MobileYourShiftDetail } from "./MobileScheduling";
 import { useYourShift } from "./useYourShift";
 import { yourShiftText } from "./scheduling";
@@ -264,6 +265,9 @@ export default function MobileShell({
   const [ispKey, setIspKey] = useState(0);
   const [ispFormActive, setIspFormActive] = useState(false);
   const [messagesInThread, setMessagesInThread] = useState(false);
+  // T591: the conversation a tapped message notice should open.
+  const [messageFocusId, setMessageFocusId] = useState<string | null>(null);
+  const clearMessageFocus = useCallback(() => setMessageFocusId(null), []);
   const [menuOpen, setMenuOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState<boolean>(
     () => startSheetOpen ?? false,
@@ -968,6 +972,8 @@ export default function MobileShell({
               if (person) nav.openPersonChart(person.name);
             }}
             onThreadOpenChange={setMessagesInThread}
+            focusThreadId={messageFocusId}
+            onFocusHandled={clearMessageFocus}
           />
         )}
 
@@ -1164,6 +1170,12 @@ export default function MobileShell({
                     type="button"
                     className={`msh-row${unread ? " msh-row-unread" : ""}`}
                     onClick={() => {
+                      // T591: a message notice opens its conversation.
+                      const threadId = messageNoticeThreadId(row);
+                      if (threadId) {
+                        setMessageFocusId(threadId);
+                        setView("messages");
+                      }
                       if (unread) void markNotificationsRead(unreadIds);
                     }}
                   >
