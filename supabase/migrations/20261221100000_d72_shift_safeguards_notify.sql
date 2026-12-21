@@ -134,6 +134,8 @@ language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+  v_found boolean;
 begin
   perform set_config('complyrer.shift_ack', 'on', true);
   return query
@@ -143,8 +145,10 @@ begin
        and staff_id = auth.uid()
        and status = 'published'
     returning *;
+  -- Read FOUND before PERFORM resets it.
+  v_found := found;
   perform set_config('complyrer.shift_ack', 'off', true);
-  if not found then
+  if not v_found then
     raise exception 'Only the person on this published shift can confirm it.' using errcode = '42501';
   end if;
 end;
