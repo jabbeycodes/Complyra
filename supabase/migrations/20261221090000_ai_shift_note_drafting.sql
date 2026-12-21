@@ -398,4 +398,12 @@ grant execute on function public.operator_set_agency_note_drafting(uuid, boolean
 grant execute on function public.operator_set_drafting_model(text) to authenticated;
 grant execute on function public.operator_ai_setup() to authenticated;
 
+-- Standard guards for the new table: family viewers are denied (restrictive
+-- viewer guard), and it carries individual_id, so it gets the discharged-person
+-- write guard like every other care table. Drafts are written by the service
+-- role (the guard passes non-authenticated callers through), so drafting is
+-- unaffected; a discharged person's note is refused at shift_notes anyway.
+select private.apply_viewer_guard('public.ai_note_drafts');
+select private.apply_discharge_write_guard();
+
 commit;

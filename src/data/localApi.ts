@@ -49,8 +49,24 @@ import {
   type AiConnectionCheck,
   type OperatorAgencyAiInput,
   type OperatorAiSetup,
+  type OperatorNoteDraftingInput,
+  DEFAULT_DRAFTING_MODEL,
+  DEFAULT_MONTHLY_AI_CAP_CENTS,
 } from "./operatorAi";
+import {
+  AI_DRAFT_MESSAGES,
+  MIN_DRAFT_INPUT_WORDS,
+  deterministicRawDraft,
+  planDraft,
+  pronounFromSexCode,
+  verifyDraft,
+  wordCount,
+  type DraftContext,
+  type NameEntry,
+} from "./aiShiftNoteDraft";
+import { LOCAL_DEMO_MODEL, type DraftShiftNoteInput, type NoteDraftingStatus, type ShiftNoteDraft } from "./aiShiftNote";
 import type {
+  LocalAiNoteDraft,
   LocalAgencyAiSettings,
   LocalDocumentAuditEntry,
   LocalDocumentExtraction,
@@ -1164,9 +1180,18 @@ export interface ComplyraApi {
     summary: string;
     timeSpentMinutes: number | null;
     scores: { taskId: string; levelId: string; comment: string }[];
+    /** AI Phase 2: the draft this new note was written from. */
+    aiDraftId?: string;
   }): Promise<string>;
   /** Issue #80 — soft-delete a shift note. Same edit gate as saveShiftNote. */
   deleteShiftNote(noteId: string): Promise<void>;
+  /** AI Phase 2: whether shift-note drafting is on for this agency, and under its cap. */
+  getNoteDraftingStatus(): Promise<import("./aiShiftNote").NoteDraftingStatus>;
+  /**
+   * AI Phase 2: a checked shift-note draft from what the DSP said or typed.
+   * Saves nothing as a note — the DSP edits and signs through saveShiftNote.
+   */
+  draftShiftNote(input: import("./aiShiftNote").DraftShiftNoteInput): Promise<import("./aiShiftNote").ShiftNoteDraft>;
   /**
    * Menu records — one Individual's food entries between two dates
    * (inclusive). Live entries only: voided entries stay in the record's
@@ -2467,6 +2492,10 @@ export interface ComplyraApi {
   operatorSetAgencyAi(input: import("./operatorAi").OperatorAgencyAiInput): Promise<void>;
   /** Operator only: a one-word test call to the AI service. */
   operatorCheckAiConnection(): Promise<import("./operatorAi").AiConnectionCheck>;
+  /** Operator only: an agency's shift-note drafting switch and monthly cap. */
+  operatorSetAgencyNoteDrafting(input: import("./operatorAi").OperatorNoteDraftingInput): Promise<void>;
+  /** Operator only: the model shift-note drafting uses (Flash-Lite class). */
+  operatorSetDraftingModel(model: string): Promise<void>;
   /** Set the AI enabled flag + model only (roles.manage; no credential is ever stored). */
   setAgencyAiSettings(input: {
     enabled: boolean;
@@ -8076,6 +8105,23 @@ export class LocalApi implements ComplyraApi {
         updatedAt: now,
         deletedAt: null,
       };
+      // AI Phase 2: link the draft (mirrors shift_notes_ai_draft_guard).
+      if (input.aiDraftId) {
+        const draft = (this.store.db.aiNoteDrafts ?? []).find((d) => d.id === input.aiDraftId);
+        if (
+          !draft ||
+          draft.agencyId !== session.agencyId ||
+          draft.individualId !== input.individualId ||
+          draft.staffUserId !== session.userId ||
+          draft.noteId
+        ) {
+          throw new Error("This AI draft is not yours for this note.");
+        }
+        note.aiDraftId = draft.id;
+        draft.noteId = note.id;
+        draft.usedAt = now;
+        draft.finalSummary = note.summary;
+      }
       this.store.db.shiftNotes.unshift(note);
     }
     for (const score of cleanScores) {
@@ -22422,6 +22468,7 @@ export class LocalApi implements ComplyraApi {
         lastCheckError: null,
         vertexProjectId: null,
         vertexLocation: null,
+        draftingModel: db.platformAiSettings?.draftingModel ?? DEFAULT_DRAFTING_MODEL,
       },
       agencies: [...db.agencies]
         .sort((a, b) => a.name.localeCompare(b.name))
@@ -22439,9 +22486,141 @@ export class LocalApi implements ComplyraApi {
             authorizationConfirmedByName: nameOf(row?.authorizationConfirmedBy),
             updatedAt: row?.updatedAt ?? null,
             updatedByName: nameOf(row?.updatedBy),
+            noteDraftingEnabled: row?.noteDraftingEnabled === true,
+            monthlyAiCapCents: row?.monthlyAiCapCents ?? DEFAULT_MONTHLY_AI_CAP_CENTS,
+            // The demo drafter is not an AI and costs nothing.
+            monthSpendMicroUsd: 0,
+            monthDrafts: (db.aiNoteDrafts ?? []).filter((d) => d.agencyId === agency.id).length,
+            monthDraftsSigned: (db.aiNoteDrafts ?? []).filter((d) => d.agencyId === agency.id && d.noteId).length,
           };
         }),
     };
+  }
+
+  async operatorSetAgencyNoteDrafting(input: OperatorNoteDraftingInput): Promise<void> {
+    const session = assertAiOperator(this.store);
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    if (!db.agencies.some((a) => a.id === input.agencyId)) throw new Error("Agency not found.");
+    if (!Number.isFinite(input.monthlyCapCents) || input.monthlyCapCents < 0 || input.monthlyCapCents > 1_000_000) {
+      throw new Error("Enter a monthly cap between $0 and $10,000.");
+    }
+    const row = db.agencyAiSettings.find((s) => s.agencyId === input.agencyId);
+    if (input.enabled && !row?.aiProcessingEnabled) {
+      throw new Error("Turn AI on for this agency (Google Cloud BAA and agency authorization) before turning on note drafting.");
+    }
+    const target = row ?? this.ensureLocalAiRow(input.agencyId);
+    const from = { enabled: target.noteDraftingEnabled === true, cap: target.monthlyAiCapCents ?? DEFAULT_MONTHLY_AI_CAP_CENTS };
+    target.noteDraftingEnabled = input.enabled;
+    target.monthlyAiCapCents = Math.round(input.monthlyCapCents);
+    target.updatedAt = new Date().toISOString();
+    target.updatedBy = session.userId;
+    recordAiChange(this.store, session.userId, input.agencyId, {
+      note_drafting_enabled: { from: from.enabled, to: input.enabled },
+      monthly_ai_cap_cents: { from: from.cap, to: target.monthlyAiCapCents },
+    });
+    await persistMeta(this.store);
+  }
+
+  async operatorSetDraftingModel(model: string): Promise<void> {
+    const session = assertAiOperator(this.store);
+    const valid = validateAiModel(model);
+    if (!valid) throw new Error("Enter the drafting model.");
+    const db = this.store.db;
+    const from = db.platformAiSettings?.draftingModel ?? DEFAULT_DRAFTING_MODEL;
+    db.platformAiSettings = { defaultModel: localDefaultAiModel(db), draftingModel: valid };
+    recordAiChange(this.store, session.userId, null, { drafting_model: { from, to: valid } });
+    await persistMeta(this.store);
+  }
+
+  private ensureLocalAiRow(agencyId: string): LocalAgencyAiSettings {
+    const row: LocalAgencyAiSettings = {
+      agencyId,
+      aiProcessingEnabled: false,
+      model: localDefaultAiModel(this.store.db),
+      serviceAccountVerifiedAt: null,
+      vertexProjectId: null,
+    };
+    this.store.db.agencyAiSettings.push(row);
+    return row;
+  }
+
+  async getNoteDraftingStatus(): Promise<NoteDraftingStatus> {
+    const session = assertSession(this.store);
+    if (!canEnterShiftNotes(session.roleKey)) return { enabled: false, capReached: false };
+    const row = (this.store.db.agencyAiSettings ?? []).find((s) => s.agencyId === session.agencyId);
+    // The demo workspace drafts with the deterministic (no-AI) drafter unless
+    // the operator turned drafting off for the agency.
+    return { enabled: row?.noteDraftingEnabled !== false, capReached: false };
+  }
+
+  async draftShiftNote(input: DraftShiftNoteInput): Promise<ShiftNoteDraft> {
+    const session = assertSession(this.store);
+    if (!canEnterShiftNotes(session.roleKey)) throw new Error(AI_DRAFT_MESSAGES.notAllowed);
+    const status = await this.getNoteDraftingStatus();
+    if (!status.enabled) throw new Error(AI_DRAFT_MESSAGES.off);
+    if (wordCount(input.inputText) < MIN_DRAFT_INPUT_WORDS) throw new Error(AI_DRAFT_MESSAGES.tooShort);
+    const person = accessibleIndividual(this.store, session, input.individualId);
+    const db = this.store.db;
+    const program = db.ispPrograms.find(
+      (row) => row.id === input.programId && row.agencyId === session.agencyId && row.individualId === input.individualId,
+    );
+    if (!program || !ispProgramVisibleToStaff(program)) {
+      throw new Error("Notes can only be drafted against an approved ISP program.");
+    }
+    const tasks = db.ispProgramTasks
+      .filter((task) => task.programId === program.id)
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((task) => ({
+        id: task.id,
+        title: task.title,
+        instructions: task.instructions,
+        measureTarget: task.measureTarget,
+        levels: (db.ispScoringMethods.find((m) => m.id === (task.scoringMethodId || program.scoringMethodId))?.levels ?? [])
+          .slice()
+          .sort((a, b) => a.sortOrder - b.sortOrder)
+          .map((level) => ({ id: level.id, caption: level.caption })),
+      }));
+    const names: NameEntry[] = [
+      { name: person.fullName, role: "individual" as const },
+      ...(person.profile?.goesBy ? [{ name: person.profile.goesBy, role: "individual" as const }] : []),
+      ...(person.profile?.guardians ?? []).map((g) => ({ name: g.name, role: "family" as const })),
+      ...(person.profile?.serviceCoordinator ? [{ name: person.profile.serviceCoordinator, role: "contact" as const }] : []),
+      ...(person.profile?.providerContacts ?? []).map((c) => ({ name: c.name, role: "contact" as const })),
+      ...db.individuals
+        .filter((row) => row.siteId === person.siteId && row.id !== person.id)
+        .map((row) => ({ name: row.fullName, role: "roommate" as const })),
+      ...db.memberships
+        .filter((m) => m.agencyId === session.agencyId)
+        .map((m) => ({ name: db.profiles.find((p) => p.id === m.userId)?.fullName ?? "", role: "staff" as const })),
+    ].filter((n) => n.name);
+    const ctx: DraftContext = {
+      inputMode: input.inputMode,
+      inputText: input.inputText,
+      goal: program.goalService ?? "",
+      tasks,
+      pronoun: pronounFromSexCode(person.profile?.sex),
+      shift: input.beginTime && input.endTime ? { date: input.noteDate, begin: input.beginTime, end: input.endTime } : undefined,
+      names,
+    };
+    const plan = planDraft(ctx);
+    const result = verifyDraft(deterministicRawDraft(plan), plan, ctx);
+    const row: LocalAiNoteDraft = {
+      id: `aid-${crypto.randomUUID().slice(0, 8)}`,
+      agencyId: session.agencyId,
+      individualId: person.id,
+      programId: program.id,
+      staffUserId: session.userId,
+      status: "drafted",
+      inputMode: input.inputMode,
+      result,
+      createdAt: new Date().toISOString(),
+      noteId: null,
+      usedAt: null,
+      finalSummary: null,
+    };
+    db.aiNoteDrafts = [...(db.aiNoteDrafts ?? []), row];
+    return { ...result, draftId: row.id, model: LOCAL_DEMO_MODEL };
   }
 
   async operatorSetPlatformAi(defaultModel: string): Promise<void> {

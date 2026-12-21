@@ -33,7 +33,9 @@ import { isRawErrorText } from "./plainErrors";
 import { agencyIdentityFromRow, normalizeAgencyIdentity, type AgencyIdentity } from "./agencyIdentity";
 import { parseRequirementScorecard } from "./scorecard";
 import { assertChartPdf } from "./documentLimits";
-import { mapOperatorAiSetup, validateAiModel, type AiConnectionCheck, type OperatorAgencyAiInput, type OperatorAiSetup } from "./operatorAi";
+import { mapOperatorAiSetup, validateAiModel, type AiConnectionCheck, type OperatorAgencyAiInput, type OperatorAiSetup, type OperatorNoteDraftingInput } from "./operatorAi";
+import type { DraftShiftNoteInput, NoteDraftingStatus, ShiftNoteDraft } from "./aiShiftNote";
+import { AI_DRAFT_MESSAGES } from "./aiShiftNoteDraft";
 import { assertPacketDates, packetOutstanding, validatePacketSubmission, packetFile, type ConsentPacket, type PacketCreateInput, type PacketEvidence, type PacketChoices, type PacketSignature, type PacketPublicView } from "./consentPackets";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, validateRightsCompletion, validateRightsPacketStart } from "./rightsPackets";
 import {
@@ -1025,6 +1027,12 @@ function activityKind(action: string): Activity["kind"] {
   if (action.includes("review") || action.includes("approved")) return "review";
   if (action.includes("overdue")) return "alert";
   return "document";
+}
+
+/** PostgREST / Postgres "no such column" for shift_notes.ai_draft_id (pre-migration). */
+export function aiDraftColumnMissing(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  return (error.code === "PGRST204" || error.code === "42703") && /ai_draft_id/.test(error.message ?? "");
 }
 
 /**
@@ -5202,6 +5210,7 @@ export class HostedApi implements ComplyraApi {
           staffUserId: String(row.staff_user_id ?? ""),
           staffName: String(row.staff_name ?? ""),
           hrShiftId: row.hr_shift_id ? String(row.hr_shift_id) : null,
+          aiDraftId: row.ai_draft_id ? String(row.ai_draft_id) : null,
           createdAt: String(row.created_at ?? ""),
           updatedAt: String(row.updated_at ?? ""),
           deletedAt: row.deleted_at ? String(row.deleted_at) : null,
@@ -5695,28 +5704,34 @@ export class HostedApi implements ComplyraApi {
         endTime,
         shift,
       });
-      const { data, error } = await this.client
-        .from("shift_notes")
-        .insert({
-          agency_id: session.agencyId,
-          individual_id: input.individualId,
-          program_id: program.id,
-          note_date: input.noteDate,
-          shift,
-          hr_shift_id: hrShiftId,
-          begin_time: beginTime,
-          end_time: endTime,
-          location,
-          staff_title: staffTitle,
-          waiver_service: waiverService,
-          signature_data_url: signatureDataUrl,
-          summary,
-          time_spent_minutes: timeSpent,
-          staff_user_id: session.userId,
-          staff_name: session.fullName,
-        })
-        .select("id")
-        .single();
+      const noteRow = {
+        agency_id: session.agencyId,
+        individual_id: input.individualId,
+        program_id: program.id,
+        note_date: input.noteDate,
+        shift,
+        hr_shift_id: hrShiftId,
+        begin_time: beginTime,
+        end_time: endTime,
+        location,
+        staff_title: staffTitle,
+        waiver_service: waiverService,
+        signature_data_url: signatureDataUrl,
+        summary,
+        time_spent_minutes: timeSpent,
+        staff_user_id: session.userId,
+        staff_name: session.fullName,
+      };
+      const insertNote = (row: Record<string, unknown>) =>
+        this.client.from("shift_notes").insert(row).select("id").single();
+      let { data, error } = await insertNote(
+        input.aiDraftId ? { ...noteRow, ai_draft_id: input.aiDraftId } : noteRow,
+      );
+      // AI Phase 2 deploy order: an app ahead of its migration has no
+      // ai_draft_id column yet. The note itself must still save.
+      if (error && input.aiDraftId && aiDraftColumnMissing(error)) {
+        ({ data, error } = await insertNote(noteRow));
+      }
       throwIf(error, "Could not save the shift note.");
       noteId = String((data as { id: string }).id);
     }
@@ -6069,6 +6084,7 @@ export class HostedApi implements ComplyraApi {
       staffUserId: String(row.staff_user_id ?? ""),
       staffName: String(row.staff_name ?? ""),
       hrShiftId: row.hr_shift_id ? String(row.hr_shift_id) : null,
+      aiDraftId: row.ai_draft_id ? String(row.ai_draft_id) : null,
       createdAt: String(row.created_at ?? ""),
       updatedAt: String(row.updated_at ?? ""),
       deletedAt: row.deleted_at ? String(row.deleted_at) : null,
@@ -19247,6 +19263,52 @@ export class HostedApi implements ComplyraApi {
     } catch (err) {
       return { ok: false, error: (err as Error).message };
     }
+  }
+
+  async operatorSetAgencyNoteDrafting(input: OperatorNoteDraftingInput): Promise<void> {
+    const session = await this.requireSession();
+    this.requirePlatformOperator(session);
+    const { error } = await this.client.rpc("operator_set_agency_note_drafting", {
+      p_agency_id: input.agencyId,
+      p_enabled: input.enabled,
+      p_monthly_cap_cents: Math.round(input.monthlyCapCents),
+    });
+    throwIf(error, "Could not save the agency's note drafting settings.");
+  }
+
+  async operatorSetDraftingModel(model: string): Promise<void> {
+    const session = await this.requireSession();
+    this.requirePlatformOperator(session);
+    const valid = validateAiModel(model);
+    if (!valid) throw new Error("Enter the drafting model.");
+    const { error } = await this.client.rpc("operator_set_drafting_model", { p_model: valid });
+    throwIf(error, "Could not save the drafting model.");
+  }
+
+  async getNoteDraftingStatus(): Promise<NoteDraftingStatus> {
+    const session = await this.requireSession();
+    if (!canEnterShiftNotes(session.roleKey)) return { enabled: false, capReached: false };
+    const { data, error } = await this.client.rpc("ai_note_drafting_status", { p_agency_id: session.agencyId });
+    // A database without this migration simply has drafting off.
+    if (error || !data) return { enabled: false, capReached: false };
+    const row = data as { enabled?: unknown; cap_reached?: unknown };
+    return { enabled: row.enabled === true, capReached: row.cap_reached === true };
+  }
+
+  async draftShiftNote(input: DraftShiftNoteInput): Promise<ShiftNoteDraft> {
+    const session = await this.requireSession();
+    if (!canEnterShiftNotes(session.roleKey)) throw new Error(AI_DRAFT_MESSAGES.notAllowed);
+    const result = await invokeEdgeFunction<{ ok?: boolean; draft?: ShiftNoteDraft }>(this.client, "draft-shift-note", {
+      individual_id: input.individualId,
+      program_id: input.programId,
+      input_text: input.inputText,
+      input_mode: input.inputMode,
+      note_date: input.noteDate,
+      begin_time: input.beginTime,
+      end_time: input.endTime,
+    });
+    if (!result?.draft) throw new Error(AI_DRAFT_MESSAGES.failed);
+    return result.draft;
   }
 
   async setAgencyAiSettings(input: {

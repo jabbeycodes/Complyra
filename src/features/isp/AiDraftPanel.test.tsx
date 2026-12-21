@@ -1,0 +1,289 @@
+import { describe, it, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+import type { ComplyraApi } from "../../data/localApi";
+import type { IspProgramView } from "../../data/shiftNotes";
+import type { IspChartData } from "./useIspData";
+import type { ShiftNoteDraft } from "../../data/aiShiftNote";
+
+/**
+ * AI Phase 2 slice 1 in the real shift-note form: the DSP's words become a
+ * checked draft, nothing reaches the note until the DSP taps, held-back
+ * sentences show their untraced words, and the note is saved through the
+ * existing Save with the draft linked.
+ */
+
+const PNG_1X1 =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+function draftFixture(): ShiftNoteDraft {
+  return {
+    draftId: "draft-1",
+    model: "gemini-3.5-flash-lite",
+    summary: "She brushed her teeth after one reminder.",
+    sentences: [
+      {
+        text: "She brushed her teeth after one reminder.",
+        sources: [{ key: "S1", kind: "said", text: "brushed her teeth after one reminder" }],
+        status: "accepted",
+        confidence: "high",
+        flags: [],
+        untraced: [],
+      },
+      {
+        text: "She watched TV in the living room.",
+        sources: [{ key: "S2", kind: "said", text: "watched tv" }],
+        status: "check",
+        confidence: "low",
+        flags: ["untraced_words"],
+        untraced: ["living", "room"],
+      },
+      {
+        text: "She ate dinner.",
+        sources: [],
+        status: "rejected",
+        confidence: "low",
+        flags: ["no_source"],
+        untraced: ["dinner"],
+      },
+    ],
+    taskSuggestions: [
+      {
+        taskId: "task-teeth",
+        taskTitle: "Brushes teeth",
+        levelId: "lvl-yes",
+        levelCaption: "Yes",
+        comment: "brushed her teeth",
+        sources: [{ key: "S1", kind: "said", text: "brushed her teeth after one reminder" }],
+        status: "accepted",
+        confidence: "high",
+        flags: [],
+      },
+    ],
+    notMentionedTaskIds: ["task-shower"],
+    followUps: ["Did she shower tonight?"],
+    confidence: { level: "medium", score: 0.7, reasons: ["1 sentence held back for you to check."] },
+    segments: [
+      { key: "S1", text: "brushed her teeth after one reminder" },
+      { key: "S2", text: "watched tv" },
+    ],
+    namesReplacedInInput: 0,
+    counts: { accepted: 1, check: 1, rejected: 1, suggestions: 1, suggestionsRejected: 0 },
+  };
+}
+
+describe("AI draft panel in the shift-note form", () => {
+  let dom: JSDOM;
+  let React: typeof import("react");
+  let createRoot: typeof import("react-dom/client").createRoot;
+  let ShiftNoteSection: typeof import("./ShiftNoteSection").default;
+
+  before(async () => {
+    dom = new JSDOM("<!doctype html><html><body></body></html>", { pretendToBeVisual: true });
+    const setGlobal = (name: string, value: unknown) =>
+      Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+    setGlobal("window", dom.window);
+    setGlobal("document", dom.window.document);
+    setGlobal("navigator", dom.window.navigator);
+    setGlobal("HTMLElement", dom.window.HTMLElement);
+    setGlobal("HTMLCanvasElement", dom.window.HTMLCanvasElement);
+    setGlobal("Element", dom.window.Element);
+    setGlobal("Node", dom.window.Node);
+    setGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    React = await import("react");
+    ({ createRoot } = await import("react-dom/client"));
+    ShiftNoteSection = (await import("./ShiftNoteSection")).default;
+  });
+
+  after(() => dom.window.close());
+
+  function program(): IspProgramView {
+    const year = new Date().getFullYear();
+    const levels = [
+      { id: "lvl-yes", caption: "Yes", shortLabel: "Y", reportable: true, sortOrder: 0 },
+      { id: "lvl-no", caption: "No", shortLabel: "N", reportable: true, sortOrder: 1 },
+    ];
+    return {
+      id: "prog-1", agencyId: "agency-1", individualId: "ind-1", planYear: String(year), name: "ISP",
+      effectiveOn: `${year}-01-01`, expiresOn: `${year}-12-31`, schedule: "per_shift", maxEntriesPerDay: 3,
+      scoringMethodId: "method-1", status: "approved", approvedBy: "pm", approvedByName: "PM",
+      approvedAt: `${year}-01-02T00:00:00.000Z`, createdBy: "pm", createdByName: "PM",
+      createdAt: `${year}-01-01T00:00:00.000Z`, updatedAt: `${year}-01-02T00:00:00.000Z`,
+      goalService: "Daily living skills", completionCriteria: "", scheduleComment: "",
+      tasks: [
+        { id: "task-teeth", programId: "prog-1", title: "Brushes teeth", instructions: "", sortOrder: 0 },
+        { id: "task-shower", programId: "prog-1", title: "Showers", instructions: "", sortOrder: 1 },
+      ],
+      scoringMethod: { id: "method-1", agencyId: "agency-1", name: "Y/N", levels, createdBy: "pm", createdByName: "PM", createdAt: "" },
+    };
+  }
+
+  async function render(apiOver: Partial<Record<string, unknown>>) {
+    const act = React.act;
+    const saves: Array<Record<string, unknown>> = [];
+    const drafts: Array<Record<string, unknown>> = [];
+    const api = {
+      getMySignature: async () => ({ signaturePath: "u/s.png", initialsPath: "u/i.png", adoptedAt: "", consentAt: "", consentTextVersion: "v1" }),
+      getSignatureImageUrl: async () => PNG_1X1,
+      saveShiftNote: async (input: Record<string, unknown>) => {
+        saves.push(input);
+        return "note-1";
+      },
+      getNoteDraftingStatus: async () => ({ enabled: true, capReached: false }),
+      draftShiftNote: async (input: Record<string, unknown>) => {
+        drafts.push(input);
+        return draftFixture();
+      },
+      ...apiOver,
+    } as unknown as ComplyraApi;
+    const data: IspChartData = { programs: [program()], scoringMethods: [], notes: [] };
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        React.createElement(ShiftNoteSection, {
+          individualId: "ind-1", data, api, runIsp: async (a: () => Promise<unknown>) => { await a(); return true; },
+          sessionUserId: "user-1", roleKey: "dsp", canEnter: true, canConfigure: false, defaultLocation: "Maple House",
+          staffTitle: "DSP", staffName: "Dee Staffer", legalName: "Indy Sample", dateOfBirth: "1990-01-01",
+          defaultWaiverService: "Individualized Supported Living",
+        }),
+      );
+    });
+    const click = async (label: string) => {
+      const button = [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
+      assert.ok(button, `button "${label}"`);
+      await act(async () => {
+        button!.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 10));
+      });
+    };
+    const type = async (selector: string, value: string) => {
+      const el = container.querySelector<HTMLTextAreaElement | HTMLInputElement>(selector);
+      assert.ok(el, selector);
+      await act(async () => {
+        const proto = el instanceof dom.window.HTMLTextAreaElement ? dom.window.HTMLTextAreaElement.prototype : dom.window.HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(el, value);
+        el.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      });
+    };
+    await click("New shift note");
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    return { act, container, click, type, saves, drafts };
+  }
+
+  it("drafts from the DSP's words, fills only on tap, and saves with the draft linked", async () => {
+    const { container, click, type, saves, drafts } = await render({});
+    await click("Draft with AI from your words");
+    const draftButton = [...container.querySelectorAll("button")].find((b) => b.textContent === "Draft note") as HTMLButtonElement;
+    assert.equal(draftButton.disabled, true, "needs a few words first");
+    await type('textarea[aria-label="Your words"]', "brushed her teeth after one reminder\nwatched tv");
+    await click("Draft note");
+    assert.equal(drafts[0].inputText, "brushed her teeth after one reminder\nwatched tv");
+    assert.equal(drafts[0].inputMode, "typed");
+    const text = container.textContent ?? "";
+    assert.match(text, /Medium confidence/);
+    assert.match(text, /Check before adding/);
+    assert.deepEqual([...container.querySelectorAll("mark")].map((m) => m.textContent), ["living", "room"]);
+    assert.match(text, /1 sentence was left out/);
+    assert.ok(!text.includes("She ate dinner."), "a left-out sentence is never shown as draft text");
+    assert.match(text, /Not in what you said/);
+    assert.match(text, /Showers/);
+    const note = () => container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Progress note"]')!.value;
+    assert.equal(note(), "", "nothing reaches the note before the DSP taps");
+
+    await click("Put draft in the note");
+    assert.equal(note(), "She brushed her teeth after one reminder.");
+    await click("Use this score");
+    const yes = container.querySelector<HTMLInputElement>('[aria-label="Score for Brushes teeth"] input[type="radio"]');
+    assert.equal(yes?.checked, true);
+
+    // Pin a past begin time so the existing timing rule allows the save.
+    await type('input[aria-label="Begin time"]', "00:00");
+    const form = container.querySelector("form")!;
+    await (async () => {
+      const act = React.act;
+      await act(async () => {
+        form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+        await new Promise((r) => setTimeout(r, 10));
+      });
+    })();
+    assert.equal(saves.length, 1);
+    assert.equal(saves[0].aiDraftId, "draft-1");
+    assert.equal(saves[0].summary, "She brushed her teeth after one reminder.");
+    assert.deepEqual(saves[0].scores, [{ taskId: "task-teeth", levelId: "lvl-yes", comment: "brushed her teeth" }]);
+  });
+
+  it("warns when the note text names someone after AI drafting", async () => {
+    const { container, click, type } = await render({});
+    await click("Draft with AI from your words");
+    await type('textarea[aria-label="Your words"]', "brushed her teeth after one reminder");
+    await click("Draft note");
+    await click("Put draft in the note");
+    await type('textarea[aria-label="Progress note"]', "Indy brushed her teeth.");
+    assert.match(container.textContent ?? "", /This note names someone/);
+  });
+
+  it("is absent when drafting is off, and says so plainly at the cap", async () => {
+    const off = await render({ getNoteDraftingStatus: async () => ({ enabled: false, capReached: false }) });
+    assert.ok(!(off.container.textContent ?? "").includes("Draft with AI"));
+    const cap = await render({ getNoteDraftingStatus: async () => ({ enabled: true, capReached: true }) });
+    assert.match(cap.container.textContent ?? "", /reached this month's AI drafting limit/);
+    const older = await render({ getNoteDraftingStatus: undefined });
+    assert.ok(!(older.container.textContent ?? "").includes("Draft with AI"), "an API without drafting reads as off");
+  });
+
+  it("dictating after typing keeps the typed words and sends the words as voice input", async () => {
+    const { dictationEnv } = await import("./dictation");
+    const saved = { ...dictationEnv };
+    let live: { onresult: ((e: unknown) => void) | null; onend: (() => void) | null } | null = null;
+    class FakeRecognition {
+      lang = ""; continuous = false; interimResults = false;
+      onresult: ((e: unknown) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onend: (() => void) | null = null;
+      static available = async () => "available";
+      constructor() { live = this; }
+      start() {}
+      stop() { this.onend?.(); }
+      abort() {}
+    }
+    // processLocally lives on the prototype in Chrome's on-device recogniser.
+    Object.defineProperty(FakeRecognition.prototype, "processLocally", { value: false, writable: true });
+    dictationEnv.isNative = () => false;
+    dictationEnv.webCtor = () => FakeRecognition as never;
+    try {
+      const { container, click, type, act, drafts } = await render({});
+      await click("Draft with AI from your words");
+      await type('textarea[aria-label="Your words"]', "brushed her teeth");
+      await click("Dictate");
+      assert.ok(live, "the on-device recogniser started");
+      await act(async () => {
+        live!.onresult?.({ results: [Object.assign([{ transcript: "after one reminder then watched tv" }], { isFinal: true })] });
+      });
+      await click("Stop");
+      const words = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Your words"]')!.value;
+      assert.equal(words, "brushed her teeth\nafter one reminder then watched tv", "stopping keeps what was typed first");
+      await click("Draft note");
+      assert.equal(drafts[0].inputMode, "voice");
+      assert.equal(drafts[0].inputText, words);
+    } finally {
+      Object.assign(dictationEnv, saved);
+    }
+  });
+
+  it("shows the server's plain refusal and keeps the DSP's words", async () => {
+    const { container, click, type } = await render({
+      draftShiftNote: async () => {
+        throw new Error("AI drafting is off for your agency. Type the note as usual.");
+      },
+    });
+    await click("Draft with AI from your words");
+    await type('textarea[aria-label="Your words"]', "brushed her teeth after one reminder");
+    await click("Draft note");
+    assert.match(container.textContent ?? "", /AI drafting is off for your agency/);
+    assert.equal(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Your words"]')!.value, "brushed her teeth after one reminder");
+  });
+});
