@@ -8494,6 +8494,8 @@ export class LocalApi implements ComplyraApi {
     // #75 — missing Shift notes.
     let shiftNoteItems: ReturnType<typeof computeShiftNoteDueItems> = [];
     let noShiftsScheduled = false;
+    // T558: writers come from assignments only on a house never scheduled.
+    let writersFromSchedule = false;
     const canSeeNotes = canSeeShiftNotes(session.roleKey);
     const requiredWriters = this.siteRequiredWriters(session, siteId);
     if (canSeeNotes) {
@@ -8519,6 +8521,7 @@ export class LocalApi implements ComplyraApi {
       }));
       // T558: only a house on a schedule reads an empty day as "nobody owes".
       const onSchedule = scheduledShifts.length > 0 || siteHasLocalSchedule(session.agencyId, siteId);
+      writersFromSchedule = onSchedule;
       noShiftsScheduled =
         onSchedule &&
         site.staffed24h !== false &&
@@ -8561,7 +8564,10 @@ export class LocalApi implements ComplyraApi {
       items,
       shiftNoteCount: shiftNoteItems.length,
       medCount: medItems.length,
-      basedOnAssignedStaff: requiredWriters.length > 0,
+      // T558: only a never-scheduled house names its assigned staff; on a
+      // schedule the owed notes follow the shifts, so the "no one is on the
+      // schedule yet" line must not show there.
+      basedOnAssignedStaff: requiredWriters.length > 0 && !writersFromSchedule,
       noShiftsScheduled,
       serviceDate,
       doseDate: today,

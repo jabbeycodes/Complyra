@@ -27,7 +27,12 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
   // to show cut mid-word ("Medicat") with nothing saying more were there.
   // Labelled step buttons now appear on whichever side has more sections.
   const listRef = useRef<HTMLUListElement | null>(null);
-  const [more, setMore] = useState({ before: false, after: false });
+  // Retest (mobile remainders): both step buttons stay in place while the
+  // row overflows, and the one at an end is disabled, so the row never
+  // changes width under the reader's finger (the same behaviour as the
+  // platform's CSS carousel scroll buttons, which are not yet in every
+  // browser we support).
+  const [more, setMore] = useState({ overflow: false, before: false, after: false });
 
   // Sections load on their own schedule; re-read the list as they appear.
   useEffect(() => {
@@ -92,8 +97,16 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
     if (!list) return;
     const measure = () => {
       const max = list.scrollWidth - list.clientWidth;
-      const next = { before: max > 1 && list.scrollLeft > 1, after: max > 1 && list.scrollLeft < max - 1 };
-      setMore((prev) => (prev.before === next.before && prev.after === next.after ? prev : next));
+      const next = {
+        overflow: max > 1,
+        before: max > 1 && list.scrollLeft > 1,
+        after: max > 1 && list.scrollLeft < max - 1,
+      };
+      setMore((prev) =>
+        prev.overflow === next.overflow && prev.before === next.before && prev.after === next.after
+          ? prev
+          : next,
+      );
     };
     measure();
     list.addEventListener("scroll", measure, { passive: true });
@@ -138,11 +151,12 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
       data-more-before={more.before ? "" : undefined}
       data-more-after={more.after ? "" : undefined}
     >
-      {more.before && (
+      {more.overflow && (
         <button
           type="button"
           className="chart-section-step"
           aria-label="Earlier sections"
+          disabled={!more.before}
           onClick={() => step(-1)}
         >
           <ChevronLeft size={20} aria-hidden="true" />
@@ -162,11 +176,12 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
           </li>
         ))}
       </ul>
-      {more.after && (
+      {more.overflow && (
         <button
           type="button"
           className="chart-section-step"
           aria-label="More sections"
+          disabled={!more.after}
           onClick={() => step(1)}
         >
           <ChevronRight size={20} aria-hidden="true" />

@@ -28,7 +28,7 @@ import type { SessionUser } from "../../data/types";
 import type { PersonalWorkItem } from "../../data/dashboard";
 import { pageVisible, roleLabel } from "../../data/status";
 import { sitesVisibleTo } from "../../data/dashboard";
-import { groupNotifications, isUnread } from "../notifications/notify";
+import { groupNotifications, isUnread, unreadBadgeText } from "../notifications/notify";
 import type { WorkspaceNotifications } from "../notifications/useWorkspaceNotifications";
 import { checklistsTilePage, mobileTiles, type MobileTileId } from "./tiles";
 import {
@@ -75,6 +75,8 @@ import MobileIsp from "./MobileIsp";
 import MobilePeopleList from "./MobilePeopleList";
 import MobileDischargedList from "./MobileDischargedList";
 import UnpublishedWeekAlert from "../overview/UnpublishedWeekAlert";
+import MobileOpenPriorities, { openPrioritiesForHome } from "./MobileOpenPriorities";
+import type { Requirement } from "../../domain";
 import "./mobile.css";
 import { roleDashboardKind } from "../../data/dashboard";
 import { PLACEMENTS_NOT_IN_ACCESS, canReadPlacements } from "../../data/siteCapacity";
@@ -163,6 +165,7 @@ export default function MobileShell({
   session,
   workspace,
   queueItems,
+  priorities = [],
   notifications,
   onSignOut,
   onDesktopView,
@@ -174,6 +177,12 @@ export default function MobileShell({
   session: SessionUser;
   workspace: WorkspaceView;
   queueItems: PersonalWorkItem[];
+  /**
+   * The desktop bell dialog's "Open priorities" (App's alertItems: overdue,
+   * expired and pending-review requirements in the person's scope). The
+   * phone Home shows this home's slice of them (MobileOpenPriorities).
+   */
+  priorities?: Requirement[];
   /**
    * T562: the same notifications source the desktop bell reads (App's one
    * useWorkspaceNotifications). The shell never fetches its own copy, so
@@ -522,6 +531,11 @@ export default function MobileShell({
     [queueItems, scopedSite],
   );
 
+  const homePriorities = useMemo(
+    () => openPrioritiesForHome(priorities, scopedSite?.name ?? null),
+    [priorities, scopedSite],
+  );
+
   const greeting = greetingForHour(centralHour());
   const firstName = session.fullName.split(" ")[0];
   const summaryParts: string[] = [];
@@ -589,7 +603,11 @@ export default function MobileShell({
           >
             <Bell size={21} aria-hidden="true" />
             {unreadCount > 0 && (
-              <span className="msh-bell-badge">{unreadCount}</span>
+              // Same cap as the desktop bell (99+); the label keeps the
+              // exact count.
+              <span className="msh-bell-badge" aria-hidden="true">
+                {unreadBadgeText(unreadCount)}
+              </span>
             )}
           </button>
           <div className="msh-avatar-wrap">
@@ -703,6 +721,21 @@ export default function MobileShell({
                     // indicators). Switching homes stays on "Switch home".
                     onOpenSite={(id) => nav.openSite(id)}
                   />
+                }
+              />
+            )}
+
+            {/* Open priorities: the list the desktop bell dialog shows,
+                for this home (mobile remainders, 2026-12-21). */}
+            {scopedSite && nav.openRequirement && (
+              <MobileOpenPriorities
+                items={homePriorities}
+                homeName={scopedSite.name}
+                onOpen={(item) => nav.openRequirement?.(item.id)}
+                onSeeAll={
+                  pageVisible(session, "Requirements")
+                    ? () => nav.openPage("Requirements")
+                    : undefined
                 }
               />
             )}
@@ -832,6 +865,11 @@ export default function MobileShell({
             people={people}
             onOpenChart={nav.openPersonChart}
             onOpenMedications={() => setView("mar")}
+            onOpenSupplyForecast={
+              pageVisible(session, "Supply forecast")
+                ? () => nav.openPage("Supply forecast")
+                : undefined
+            }
             onOpenSpending={(person) => {
               setSpendingPersonId(person.id);
               setView("spending");

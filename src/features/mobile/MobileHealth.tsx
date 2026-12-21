@@ -5,6 +5,7 @@ import {
   FileHeart,
   FileSignature,
   HeartPulse,
+  PackageSearch,
   Pill,
   Plus,
   Wallet,
@@ -128,6 +129,7 @@ export default function MobileHealth({
   onOpenCarePlans,
   onOpenConsents,
   onOpenLifeEvents,
+  onOpenSupplyForecast,
 }: {
   api: ComplyraApi;
   session: SessionUser;
@@ -160,6 +162,13 @@ export default function MobileHealth({
   onOpenCarePlans?: (person: WorkspaceIndividual) => void;
   onOpenConsents?: (person: WorkspaceIndividual) => void;
   onOpenLifeEvents?: (person: WorkspaceIndividual) => void;
+  /**
+   * Supply forecast door (mobile remainders, 2026-12-21): medications live
+   * under Health on the phone, so the pills-on-hand forecast opens from
+   * here, right under the MAR door. The host passes it only when the
+   * desktop page gate (pageVisible "Supply forecast") lets the person in.
+   */
+  onOpenSupplyForecast?: () => void;
 }) {
   const todayIso = centralTodayIso();
   const [personId, setPersonId] = useState<string | null>(null);
@@ -244,6 +253,14 @@ export default function MobileHealth({
           </button>
         )}
         {medsVisible && <MedicationsEntry band onOpen={onOpenMedications} />}
+        {medsVisible && onOpenSupplyForecast && (
+          <DoorRow
+            icon={<PackageSearch size={20} />}
+            title="Supply forecast"
+            detail="Pills on hand and what needs reordering"
+            onOpen={onOpenSupplyForecast}
+          />
+        )}
         <h3 className="msh-health-heading">Individuals</h3>
         <p className="msh-section-note">
           Pick the Individual whose health you are logging or checking.
