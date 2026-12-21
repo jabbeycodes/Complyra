@@ -18,9 +18,13 @@ export interface DraftShiftNoteInput {
   /** The on-device transcript or the typed bullets. Never audio. */
   inputText: string;
   inputMode: "voice" | "typed";
-  noteDate?: string;
-  beginTime?: string;
-  endTime?: string;
+}
+
+/** Text the DSP is about to sign from an AI draft: which kinds of people it names (never the names). */
+export interface NoteNameCheckInput {
+  individualId: string;
+  programId: string;
+  text: string;
 }
 
 export interface NoteDraftingStatus {
@@ -30,9 +34,16 @@ export interface NoteDraftingStatus {
 
 export const LOCAL_DEMO_MODEL = "local-demo";
 
-/** Plain words for the confidence chip. */
+/**
+ * Plain words for the confidence chip. It reports the WORD check (how much of
+ * the draft uses only the DSP's words), not whether the meaning is right.
+ */
 export function confidenceLabel(level: "high" | "medium" | "low"): string {
-  return level === "high" ? "High confidence" : level === "medium" ? "Medium confidence" : "Low confidence";
+  return level === "high"
+    ? "Word check: all matched"
+    : level === "medium"
+      ? "Word check: some held back"
+      : "Word check: little matched";
 }
 
 /** Replace or append a draft into what the DSP already typed. */

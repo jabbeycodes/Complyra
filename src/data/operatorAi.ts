@@ -17,7 +17,7 @@ export const SUGGESTED_AI_MODELS = ["gemini-2.5-flash", "gemini-2.5-pro"] as con
 export const AI_USES = [
   { name: "PCSP extraction", detail: "Goals, protocols, orders, diet, training and deadlines, proposed for review when a PCSP is added" },
   { name: "Annual physician order extraction", detail: "Medication and treatment lines from an annual physician order, proposed for review" },
-  { name: "Shift-note drafting", detail: "A draft progress note and ISP score suggestions from what the DSP said (transcribed on the phone) or typed. Names are replaced before the AI sees the words; every sentence is checked against them; the DSP edits and signs" },
+  { name: "Shift-note drafting", detail: "A draft progress note and ISP score suggestions from what the DSP said (transcribed on the phone) or typed. Names are replaced before the AI sees the words or the plan; every sentence gets a word check against what was said (same words, numbers, negation, who and when — not a full meaning check); the DSP reads, edits and signs" },
 ] as const;
 
 /** Limits the app enforces before anything reaches the AI. */

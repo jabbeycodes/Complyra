@@ -9,11 +9,18 @@
 --    both are on and the month's metered spend is under the cap. A platform
 --    drafting model (Flash-Lite class) on platform_ai_settings.
 -- 2. ai_note_drafts: the audit log of every drafting request — what was sent
---    to the model (names already replaced), the model's answer verbatim, the
---    checked draft the DSP saw, tokens, metered cost, and, once the DSP signs
---    a note from it, which note, when, and the text that was signed. Refusals
---    (AI off, cap reached) and failures are logged too. Written only by the
+--    to the model (names already replaced), the checked draft the DSP saw
+--    (known names replaced), a SHA-256 of the model's raw answer (never the
+--    answer itself: it is unchecked text that can carry a name), tokens,
+--    metered cost, and, once the DSP signs a note from it, which note, when,
+--    and the text that was signed. Refusals (AI off, cap reached, person
+--    discharged) and failures are logged too. Written only by the
 --    draft-shift-note edge function (service role) and the note triggers.
+--    ai_reserve_note_draft() is the hard cap: it checks the switches, the
+--    discharge status and the month's spend under a per-agency row lock and
+--    reserves the worst-case cost of the call in the same step, before any
+--    model call. Concurrent requests therefore cannot overshoot: each sees
+--    the others' reservations.
 -- 3. shift_notes.ai_draft_id links a signed note to its draft. A trigger
 --    checks the draft is the author's own, for this individual, unused; a
 --    second trigger records the signing on the draft row.
@@ -67,7 +74,10 @@ create table if not exists public.ai_note_drafts (
   individual_id uuid not null,
   program_id uuid references public.isp_programs (id) on delete set null,
   staff_user_id uuid not null references public.profiles (id) on delete cascade,
-  status text not null check (status in ('drafted', 'failed', 'refused_off', 'refused_cap')),
+  -- pending = cost reserved, model call in flight (counts toward the cap at
+  -- the reserved worst case until settled; a row left pending by a crashed
+  -- call keeps counting at that worst case — the meter errs high).
+  status text not null,
   input_mode text not null check (input_mode in ('voice', 'typed')),
   prompt_version text not null,
   model text,
@@ -75,8 +85,9 @@ create table if not exists public.ai_note_drafts (
   -- Exactly what the model was sent. Names are replaced before sending, so
   -- this never holds a person's name from the DSP's words.
   prompt jsonb,
-  -- The model's answer, verbatim.
-  raw_output text,
+  -- SHA-256 (hex) of the model's raw answer. The answer itself is not kept:
+  -- it is unchecked model text and may carry a name the scrubber did not know.
+  raw_output_sha256 text check (raw_output_sha256 is null or raw_output_sha256 ~ '^[0-9a-f]{64}$'),
   -- The checked draft the DSP saw (accepted / held back / left out, sources).
   result jsonb,
   confidence text check (confidence in ('high', 'medium', 'low')),
@@ -94,6 +105,13 @@ create table if not exists public.ai_note_drafts (
   created_at timestamptz not null default now(),
   foreign key (individual_id, agency_id) references public.individuals (id, agency_id) on delete cascade
 );
+
+-- Idempotent shape for a database that ran an earlier draft of this file.
+alter table public.ai_note_drafts drop column if exists raw_output;
+alter table public.ai_note_drafts add column if not exists raw_output_sha256 text;
+alter table public.ai_note_drafts drop constraint if exists ai_note_drafts_status_check;
+alter table public.ai_note_drafts add constraint ai_note_drafts_status_check
+  check (status in ('pending', 'drafted', 'failed', 'refused_off', 'refused_cap', 'refused_discharged'));
 
 create index if not exists ai_note_drafts_agency_month_idx
   on public.ai_note_drafts (agency_id, created_at desc);
@@ -146,6 +164,72 @@ $$;
 revoke all on function private.ai_month_spend_microusd(uuid) from public, anon, authenticated;
 revoke all on function public.ai_agency_month_spend(uuid) from public, anon, authenticated;
 grant execute on function public.ai_agency_month_spend(uuid) to service_role;
+
+-- The hard cap. One call per drafting request, from the edge function
+-- (service role) right before the model call. Under a row lock on the
+-- agency's settings (every reservation for the agency queues here) it:
+--   * refuses when either switch is off (refused_off),
+--   * refuses a discharged person's chart (refused_discharged),
+--   * refuses when month spend + this reservation would pass the cap
+--     (refused_cap) — spend includes other requests' open reservations,
+--   * otherwise inserts the request as 'pending' at the reserved cost.
+-- Every outcome is inserted as an audit row, so the refusal is logged in the
+-- same step. The edge function then settles the row ('drafted' / 'failed')
+-- with the metered cost. Overshoot is bounded: a call can only exceed its
+-- reservation if the model returns more tokens than the worst case assumed
+-- (input at one token per two characters, output at twice the output cap),
+-- and that excess is recorded and counted against every later request.
+create or replace function public.ai_reserve_note_draft(
+  p_agency_id uuid,
+  p_individual_id uuid,
+  p_program_id uuid,
+  p_staff_user_id uuid,
+  p_input_mode text,
+  p_prompt_version text,
+  p_model text,
+  p_reserve_microusd bigint
+)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_settings agency_ai_settings%rowtype;
+  v_status text;
+  v_id uuid;
+begin
+  if p_reserve_microusd is null or p_reserve_microusd <= 0 then
+    raise exception 'A drafting reservation must be a positive amount.' using errcode = '22023';
+  end if;
+  select * into v_settings from agency_ai_settings where agency_id = p_agency_id for update;
+  if not found
+     or not coalesce(v_settings.ai_processing_enabled, false)
+     or not coalesce(v_settings.note_drafting_enabled, false) then
+    v_status := 'refused_off';
+  elsif private.individual_is_discharged(p_individual_id) then
+    v_status := 'refused_discharged';
+  elsif v_settings.monthly_ai_cap_cents <= 0
+     or private.ai_month_spend_microusd(p_agency_id) + p_reserve_microusd
+        > v_settings.monthly_ai_cap_cents::bigint * 10000 then
+    v_status := 'refused_cap';
+  else
+    v_status := 'pending';
+  end if;
+  insert into ai_note_drafts (agency_id, individual_id, program_id, staff_user_id, status, input_mode,
+                              prompt_version, model, cost_microusd)
+  values (p_agency_id, p_individual_id, p_program_id, p_staff_user_id, v_status, p_input_mode,
+          p_prompt_version,
+          case when v_status = 'pending' then p_model end,
+          case when v_status = 'pending' then p_reserve_microusd else 0 end)
+  returning id into v_id;
+  return jsonb_build_object('status', v_status, 'id', v_id);
+end;
+$$;
+
+revoke all on function public.ai_reserve_note_draft(uuid, uuid, uuid, uuid, text, text, text, bigint) from public, anon, authenticated;
+grant execute on function public.ai_reserve_note_draft(uuid, uuid, uuid, uuid, text, text, text, bigint) to service_role;
 
 -- 3. Link a signed note to its draft ----------------------------------------
 
@@ -400,9 +484,12 @@ grant execute on function public.operator_ai_setup() to authenticated;
 
 -- Standard guards for the new table: family viewers are denied (restrictive
 -- viewer guard), and it carries individual_id, so it gets the discharged-person
--- write guard like every other care table. Drafts are written by the service
--- role (the guard passes non-authenticated callers through), so drafting is
--- unaffected; a discharged person's note is refused at shift_notes anyway.
+-- write guard like every other care table. That guard passes the service role
+-- through, so it does NOT stop drafting for a discharged person on its own:
+-- ai_reserve_note_draft() refuses a discharged chart before any model call,
+-- and the edge function checks the person's status first as well. pgTAP
+-- (supabase/tests/ai_shift_note_drafting.sql) proves the viewer and
+-- discharge cases.
 select private.apply_viewer_guard('public.ai_note_drafts');
 select private.apply_discharge_write_guard();
 

@@ -279,13 +279,34 @@ test("hosted: drafting goes through the draft-shift-note edge function with the 
   const out = await stub.api.draftShiftNote({ individualId: "ind-1", programId: "prog-1", inputText: "she set the table", inputMode: "voice" });
   assert.equal(out.draftId, "d-1");
   assert.equal(stub.invokes[0].name, "draft-shift-note");
-  assert.deepEqual(Object.keys(stub.invokes[0].body as object).sort(), [
-    "begin_time", "end_time", "individual_id", "input_mode", "input_text", "note_date", "program_id",
-  ]);
+  // Form times are not sent: they are not the DSP's words and could not be verified.
+  assert.deepEqual(Object.keys(stub.invokes[0].body as object).sort(), ["individual_id", "input_mode", "input_text", "program_id"]);
   const refused = hostedStub({ invoke: { code: "cap", error: "Your agency reached this month's AI drafting limit." } });
   await assert.rejects(
     () => refused.api.draftShiftNote({ individualId: "ind-1", programId: "prog-1", inputText: "she set the table", inputMode: "typed" }),
     /drafting limit/,
+  );
+});
+
+test("hosted: the name check goes to the edge function and returns role words only", async () => {
+  const stub = hostedStub({ invoke: { ok: true, roles: ["peer"] } });
+  assert.deepEqual(await stub.api.checkNoteNames({ individualId: "ind-1", programId: "prog-1", text: "She and Fargo went out." }), ["peer"]);
+  assert.equal(stub.invokes[0].name, "draft-shift-note");
+  assert.equal((stub.invokes[0].body as { action: string }).action, "name_check");
+});
+
+test("local demo: the name check covers every other individual of the agency, and a discharged chart cannot be drafted", async () => {
+  const { api, person, program } = await dspWithChart();
+  const store = (api as unknown as { store: MemoryStore }).store;
+  const other = store.db.individuals.find((row) => row.id !== person.id && row.agencyId === store.db.individuals.find((p) => p.id === person.id)!.agencyId)!;
+  const roles = await api.checkNoteNames({ individualId: person.id, programId: program.id, text: `She played cards with ${other.fullName}.` });
+  assert.ok(roles.some((r) => r === "roommate" || r === "peer"), `another individual's name is found: ${roles.join(",")}`);
+  const row = store.db.individuals.find((p) => p.id === person.id)! as { status?: string };
+  row.status = "discharged";
+  await assert.rejects(
+    () => api.draftShiftNote({ individualId: person.id, programId: program.id, inputMode: "typed", inputText: "she set the table and helped with dishes" }),
+    // The demo hides a discharged person from DSPs outright; either way nothing is drafted.
+    /discharged|not found/,
   );
 });
 

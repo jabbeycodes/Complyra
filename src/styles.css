@@ -10775,7 +10775,10 @@ html:has(.app-shell.mobile-context) {
   padding-top: 10px;
 }
 .ai-draft-confidence {
-  display: inline-block;
+  /* Status = icon + text, never colour alone. */
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   margin: 0 0 4px;
   padding: 2px 12px;
   border-radius: 999px;
@@ -10835,7 +10838,7 @@ html:has(.app-shell.mobile-context) {
   color: var(--moss);
 }
 .ai-draft-untraced {
-  background: #f3dfc8;
+  background: var(--sand);
   color: inherit;
   border-bottom: 2px solid var(--clay);
   padding: 0 2px;
@@ -10846,15 +10849,6 @@ html:has(.app-shell.mobile-context) {
 }
 .ai-draft-comment {
   color: var(--muted);
-}
-.ai-draft-link {
-  background: none;
-  border: 0;
-  padding: 0 0 0 8px;
-  font: inherit;
-  color: var(--purple-dark);
-  text-decoration: underline;
-  cursor: pointer;
 }
 .ai-draft-names {
   color: var(--clay);

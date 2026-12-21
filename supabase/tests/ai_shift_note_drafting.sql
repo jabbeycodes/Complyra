@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(26);
+select plan(38);
 
 insert into agencies (id, name, agency_code, state_code, status) values
  ('a9210000-0000-0000-0000-000000000001', 'Draft agency', 'DRAFT-MO', 'MO', 'active'),
@@ -16,7 +16,8 @@ insert into auth.users (id, email) values
  ('d9210000-0000-0000-0000-000000000001', 'draft-admin@example.invalid'),
  ('d9210000-0000-0000-0000-000000000002', 'draft-dsp@example.invalid'),
  ('d9210000-0000-0000-0000-000000000003', 'draft-dsp2@example.invalid'),
- ('d9210000-0000-0000-0000-000000000004', 'draft-operator@example.invalid');
+ ('d9210000-0000-0000-0000-000000000004', 'draft-operator@example.invalid'),
+ ('d9210000-0000-0000-0000-000000000005', 'draft-viewer@example.invalid');
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 update profiles set must_change_password = false, home_agency_id = 'a9210000-0000-0000-0000-000000000001'
  where id::text like 'd9210000-%';
@@ -30,6 +31,13 @@ select public.provision_agency_roles('a9210000-0000-0000-0000-000000000001');
 insert into individuals (id, agency_id, site_id, full_name, date_of_birth) values
  ('e9210000-0000-0000-0000-000000000001', 'a9210000-0000-0000-0000-000000000001', 'c9210000-0000-0000-0000-000000000001', 'Draft resident', '1980-01-01'),
  ('e9210000-0000-0000-0000-000000000002', 'a9210000-0000-0000-0000-000000000001', 'c9210000-0000-0000-0000-000000000001', 'Draft housemate', '1980-01-01');
+-- A person already discharged (fixture insert as the database owner; the app can only discharge through discharge_individual).
+insert into individuals (id, agency_id, site_id, full_name, date_of_birth, status) values
+ ('e9210000-0000-0000-0000-000000000003', 'a9210000-0000-0000-0000-000000000001', 'c9210000-0000-0000-0000-000000000001', 'Draft discharged', '1980-01-01', 'discharged');
+-- A family viewer linked to the drafted person.
+insert into individual_relationships (agency_id, individual_id, person_name, relationship_kind, username, viewer_user_id, activated_at) values
+ ('a9210000-0000-0000-0000-000000000001', 'e9210000-0000-0000-0000-000000000001', 'Draft family', 'parent', 'draft.viewer',
+  'd9210000-0000-0000-0000-000000000005', now());
 insert into isp_programs (id, agency_id, individual_id, plan_year, name, effective_on, expires_on, status) values
  ('f9210000-0000-0000-0000-000000000010', 'a9210000-0000-0000-0000-000000000001', 'e9210000-0000-0000-0000-000000000001',
   '2026', 'Draft program', current_date - 30, current_date + 300, 'approved');
@@ -128,6 +136,52 @@ select throws_ok($$insert into shift_notes (agency_id, individual_id, program_id
   '42501', null, 'A draft signs one note only');
 select throws_ok($$update shift_notes set ai_draft_id = null where id = 'f9210000-0000-0000-0000-000000000020'$$,
   '42501', null, 'The draft link on a signed note cannot be removed');
+
+-- ---------------- Hard cap: reserve before the model call ----------------
+reset role;
+select set_config('request.jwt.claims', '', true);
+select ok(not has_function_privilege('authenticated', 'public.ai_reserve_note_draft(uuid, uuid, uuid, uuid, text, text, text, bigint)', 'EXECUTE'),
+  'Only the edge function (service role) can reserve drafting spend');
+select is(public.ai_reserve_note_draft('a9210000-0000-0000-0000-000000000001', 'e9210000-0000-0000-0000-000000000001',
+    'f9210000-0000-0000-0000-000000000010', 'd9210000-0000-0000-0000-000000000002', 'typed', 'shift-note-v2', 'gemini-3.5-flash-lite', 8000)->>'status',
+  'refused_cap', 'At a $0 cap nothing is reserved and no model call may run');
+update agency_ai_settings set monthly_ai_cap_cents = 1 where agency_id = 'a9210000-0000-0000-0000-000000000001';
+select set_config('testing.pending', public.ai_reserve_note_draft('a9210000-0000-0000-0000-000000000001', 'e9210000-0000-0000-0000-000000000001',
+    'f9210000-0000-0000-0000-000000000010', 'd9210000-0000-0000-0000-000000000002', 'typed', 'shift-note-v2', 'gemini-3.5-flash-lite', 8000)::text, true);
+select is(current_setting('testing.pending')::jsonb->>'status', 'pending',
+  'Under the cap ($0.01 here, $0.0017 spent) the call''s worst-case cost is reserved before it runs');
+select is(public.ai_agency_month_spend('a9210000-0000-0000-0000-000000000001'), 9700::bigint,
+  'The open reservation counts toward the month''s spend');
+select is(public.ai_reserve_note_draft('a9210000-0000-0000-0000-000000000001', 'e9210000-0000-0000-0000-000000000001',
+    'f9210000-0000-0000-0000-000000000010', 'd9210000-0000-0000-0000-000000000003', 'typed', 'shift-note-v2', 'gemini-3.5-flash-lite', 1000)->>'status',
+  'refused_cap', 'A second request that would pass the cap while the first is still in flight is refused (no overshoot)');
+select is(public.ai_reserve_note_draft('a9210000-0000-0000-0000-000000000001', 'e9210000-0000-0000-0000-000000000003',
+    null, 'd9210000-0000-0000-0000-000000000002', 'typed', 'shift-note-v2', 'gemini-3.5-flash-lite', 10)->>'status',
+  'refused_discharged', 'A discharged person''s chart is refused before any model call');
+update agency_ai_settings set note_drafting_enabled = false where agency_id = 'a9210000-0000-0000-0000-000000000001';
+select is(public.ai_reserve_note_draft('a9210000-0000-0000-0000-000000000001', 'e9210000-0000-0000-0000-000000000001',
+    'f9210000-0000-0000-0000-000000000010', 'd9210000-0000-0000-0000-000000000002', 'typed', 'shift-note-v2', 'gemini-3.5-flash-lite', 10)->>'status',
+  'refused_off', 'With drafting off nothing is reserved');
+update agency_ai_settings set note_drafting_enabled = true where agency_id = 'a9210000-0000-0000-0000-000000000001';
+select is((select count(*)::int from ai_note_drafts where individual_id = 'e9210000-0000-0000-0000-000000000003' and status = 'refused_discharged' and cost_microusd = 0),
+  1, 'The discharged refusal is in the audit log, at no cost');
+
+set local role authenticated;
+select pg_temp.as_user('d9210000-0000-0000-0000-000000000002');
+select throws_ok(format($f$insert into shift_notes (agency_id, individual_id, program_id, note_date, shift, summary, staff_user_id, staff_name, ai_draft_id)
+  values ('a9210000-0000-0000-0000-000000000001', 'e9210000-0000-0000-0000-000000000001', 'f9210000-0000-0000-0000-000000000010',
+    current_date, 'evening', 'x', 'd9210000-0000-0000-0000-000000000002', 'DSP', %L)$f$, current_setting('testing.pending')::jsonb->>'id'),
+  '42501', null, 'A request still in flight is not a draft and cannot be signed from');
+
+-- ---------------- Family viewer + discharge guards (proven, not asserted) ----------------
+select pg_temp.as_user('d9210000-0000-0000-0000-000000000005');
+select is((select count(*)::int from ai_note_drafts), 0, 'A family viewer of the drafted person reads none of the drafts');
+reset role;
+select ok(exists(select 1 from pg_policies where schemaname = 'public' and tablename = 'ai_note_drafts'
+    and policyname = 'viewer_account_guard' and permissive = 'RESTRICTIVE'),
+  'The restrictive family-viewer guard is on the audit log');
+select ok(exists(select 1 from pg_trigger where tgrelid = 'public.ai_note_drafts'::regclass and tgname = 'zz_discharged_read_only' and not tgisinternal),
+  'The discharged-person write guard is on the audit log');
 
 select * from finish();
 rollback;

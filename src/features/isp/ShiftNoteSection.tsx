@@ -35,7 +35,7 @@ import type { IspScoringMethod } from "../../data/shiftNotes";
 import IspReadinessPanel from "../documents/IspReadinessPanel";
 import AiDraftPanel from "./AiDraftPanel";
 import { mergeDraftIntoSummary } from "../../data/aiShiftNote";
-import { findNames } from "../../data/aiShiftNoteDraft";
+import { useAiDraftLink } from "./useAiDraftLink";
 
 /**
  * Issue #80 — staff shift-note entry against the active approved ISP program.
@@ -106,15 +106,25 @@ function NoteForm({
     }),
   );
   const [summary, setSummary] = useState(initial?.summary ?? "");
-  /** AI Phase 2: the draft this new note is being written from. */
-  const [aiDraftId, setAiDraftId] = useState<string | null>(null);
-  // ISP notes use She / her roommate / staff, never names (a reminder, not a block).
-  const namesInNote = aiDraftId
-    ? findNames(summary + " " + scores.map((s) => s.comment).join(" "), [
-        { name: legalName, role: "individual" },
-        { name: staffName, role: "staff" },
-      ])
-    : [];
+  // AI Phase 2: the draft this new note is being written from. AI text and its
+  // link stay together; ISP notes use She / her roommate / staff, never names
+  // (a reminder, not a block), checked against the scrubber's full list.
+  const aiLink = useAiDraftLink({
+    api,
+    individualId,
+    programId: program.id,
+    summary,
+    setSummary,
+    scores,
+    setScores,
+    checkText: summary + " " + scores.map((s) => s.comment).join(" "),
+    knownNames: [
+      { name: legalName, role: "individual" },
+      { name: staffName, role: "staff" },
+    ],
+  });
+  const aiDraftId = aiLink.aiDraftId;
+  const namesInNote = aiLink.namesInNote;
   const duration = shiftDurationMinutes(beginTime, endTime);
   const goal = program.goalService?.trim() ?? "";
   const signed = Boolean(signatureUrl || initial?.signatureDataUrl);
@@ -289,16 +299,15 @@ function NoteForm({
           api={api}
           individualId={individualId}
           programId={program.id}
-          noteDate={noteDate}
-          beginTime={beginTime}
-          endTime={endTime}
           tasks={program.tasks.map((task) => ({ id: task.id, title: task.title }))}
           currentSummary={summary}
           onUseSummary={(text, mode) => setSummary((prev) => mergeDraftIntoSummary(prev, text, mode))}
           onUseScore={(taskId, levelId, comment) =>
             setScore(taskId, { levelId, ...(comment ? { comment } : {}) })
           }
-          onDraftUsed={setAiDraftId}
+          onDraftUsed={aiLink.onDraftUsed}
+          onDiscardInserted={aiLink.discardInserted}
+          inserted={aiLink.hasInserted}
         />
       )}
       {program.tasks.map((task) => {

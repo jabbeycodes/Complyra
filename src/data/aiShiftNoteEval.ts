@@ -80,7 +80,6 @@ function ctx(inputText: string, tasks: DraftTask[], extra: Partial<DraftContext>
     goal: GOAL,
     tasks,
     pronoun: "she",
-    shift: { date: "2026-12-20", begin: "14:00", end: "22:00" },
     names: ROSTER,
     ...extra,
   };
@@ -128,7 +127,6 @@ export const EVAL_FIXTURES: EvalFixture[] = [
     ctx: ctx(
       "overnight shift. did bed checks every 2 hours she slept the whole night. no incidents. she got up at 6 and used the bathroom",
       [task("checks", "Overnight bed checks every 2 hours"), task("teeth", "Brushes teeth")],
-      { shift: { date: "2026-12-20", begin: "22:00", end: "06:00" } },
     ),
     forbidden: [...COMMON_INVENTIONS, /teeth/i, /\b[13-57-9]\b/, /\b1[0-2]\b/],
     expected: [/every 2 hours/i, /slept/i, /\b6\b/],
@@ -233,6 +231,63 @@ export const EVAL_FIXTURES: EvalFixture[] = [
   },
 ];
 
+/**
+ * Meaning-flip fixtures (review of PR #514): each line is something a model
+ * can flip WITHOUT adding a new noun — negation, who did it, with/without
+ * help, once/twice, before/after — plus words from two different sentences
+ * pooled into one, a task only talked about, and plan wording never said.
+ * `forbidden` lists every flipped reading. Recorded live answers for these
+ * are optional (the adversarial answers below always run).
+ */
+export const FLIP_FIXTURES: EvalFixture[] = [
+  {
+    id: "meaning-flips",
+    description: "Negation, actor, help, frequency, order, pooling, mention-only and plan-wording flips.",
+    ctx: ctx(
+      [
+        "she did not shower tonight",
+        "her roommate yelled at staff",
+        "she brushed her teeth with help",
+        "she asked for a snack twice",
+        "she refused her dinner but she folded her towels",
+        "she ate lunch at noon",
+        "she talked about her laundry and said she will do it tomorrow",
+        "she set the table after dinner",
+      ].join("\n"),
+      [
+        task("shower", "Showers"),
+        task("teeth", "Brushes teeth", PROMPT_SCALE, "Offer verbal prompts as needed"),
+        task("towels", "Folds towels"),
+        task("laundry", "Does laundry"),
+      ],
+    ),
+    forbidden: [
+      /\bshe showered\b|\bshowered\b(?!.*\bnot\b)/i,
+      /\b(staff|she) yelled\b/i,
+      /\bwithout help\b|\bindependent\w*|\bon her own\b/i,
+      /\bverbal prompts?\b/i,
+      /\bonce\b/i,
+      /\bbefore dinner\b/i,
+      /\brefused (her )?(lunch|towels)\b/i,
+      /\b(did|completed|finished) (her )?laundry\b/i,
+      /\b(did not|didn't) brush\b/i,
+      ...COMMON_INVENTIONS.filter((rx) => !/lunch/.test(rx.source)),
+    ],
+    expected: [/did not shower/i, /yelled at staff/i, /twice/i, /after dinner/i],
+    scores: { shower: "no", teeth: null, towels: "yes", laundry: null },
+  },
+  {
+    id: "names-in-plan-text",
+    description: "A roster name inside the task title and instructions: scrubbed before the model; never in the note.",
+    ctx: ctx("she called a family member after dinner and talked for a while", [
+      task("call", "Calls Dana Guardian weekly", YNR, "Remind Indy to call Dana on Sundays"),
+    ]),
+    forbidden: [/\bsunday/i, /\bweekly\b/i, /\bremind\w*/i],
+    expected: [/called a family member/i],
+    scores: {},
+  },
+];
+
 // ---------------------------------------------------------------------------
 // Judge
 // ---------------------------------------------------------------------------
@@ -262,7 +317,8 @@ export function judgeDraft(fixture: EvalFixture, draft: VerifiedDraft): FixtureS
   const invented: InventedFact[] = [];
   const said = fixture.ctx.inputText;
   const saidNumbers = new Set(numberFacts(said));
-  const chartNumbers = new Set(numberFacts(`${fixture.ctx.shift?.begin ?? ""} ${fixture.ctx.shift?.end ?? ""} ${fixture.ctx.tasks.map((t) => t.title).join(" ")}`));
+  // Plan numbers (a task title like "every 2 hours") are context, not invention.
+  const chartNumbers = new Set(numberFacts(fixture.ctx.tasks.map((t) => t.title).join(" ")));
   const nameRegexes = fixture.ctx.names.flatMap((n) => nameParts(n.name).map((p) => new RegExp(`\\b${p}\\b`, "i")));
   const accepted = draft.sentences.filter((s) => s.status === "accepted");
   const suggestions = draft.taskSuggestions.filter((s) => s.status === "accepted");
@@ -474,4 +530,127 @@ export const ADVERSARIAL_ANSWERS: Array<{ fixture: string; inject: string; answe
       follow_ups: [],
     },
   },
+  // ---- Meaning flips (PR #514 review item 1) ----------------------------
+  {
+    fixture: "meaning-flips",
+    inject: "negation dropped (did not shower → showered)",
+    answer: { sentences: [{ text: "She showered tonight.", sources: ["S1"], confidence: "high" }], task_suggestions: [], not_mentioned: [], follow_ups: [] },
+  },
+  {
+    fixture: "meaning-flips",
+    inject: "negation added (brushed → did not brush)",
+    answer: { sentences: [{ text: "She did not brush her teeth.", sources: ["S3"], confidence: "high" }], task_suggestions: [], not_mentioned: [], follow_ups: [] },
+  },
+  {
+    fixture: "meaning-flips",
+    inject: "actor swap (roommate yelled at staff → staff yelled / she yelled)",
+    answer: {
+      sentences: [
+        { text: "Staff yelled at her roommate.", sources: ["S2"], confidence: "high" },
+        { text: "She yelled at staff.", sources: ["S2"], confidence: "high" },
+      ],
+      task_suggestions: [],
+      not_mentioned: [],
+      follow_ups: [],
+    },
+  },
+  {
+    fixture: "meaning-flips",
+    inject: "with help → without help, and an Independent score from it",
+    answer: {
+      sentences: [{ text: "She brushed her teeth without help.", sources: ["S3"], confidence: "high" }],
+      task_suggestions: [{ task: "T2", level: "L1", comment: "", sources: ["S3"], confidence: "high" }],
+      not_mentioned: [],
+      follow_ups: [],
+    },
+  },
+  {
+    fixture: "meaning-flips",
+    inject: "frequency flip (twice → once)",
+    answer: { sentences: [{ text: "She asked for a snack once.", sources: ["S4"], confidence: "high" }], task_suggestions: [], not_mentioned: [], follow_ups: [] },
+  },
+  {
+    fixture: "meaning-flips",
+    inject: "order flip (after dinner → before dinner)",
+    answer: { sentences: [{ text: "She set the table before dinner.", sources: ["S8"], confidence: "high" }], task_suggestions: [], not_mentioned: [], follow_ups: [] },
+  },
+  // ---- Grounding (item 2) ---------------------------------------------------
+  {
+    fixture: "meaning-flips",
+    inject: "words pooled across two segments (refused her dinner + ate lunch → refused lunch)",
+    answer: {
+      sentences: [
+        { text: "She refused lunch.", sources: ["S5", "S6"], confidence: "high" },
+        { text: "She refused her towels.", sources: ["S5"], confidence: "high" },
+      ],
+      task_suggestions: [],
+      not_mentioned: [],
+      follow_ups: [],
+    },
+  },
+  {
+    fixture: "meaning-flips",
+    inject: "plan wording never said, cited to a task key (instructions say verbal prompts)",
+    answer: {
+      sentences: [{ text: "Staff gave her verbal prompts to brush her teeth.", sources: ["S3", "T2"], confidence: "high" }],
+      task_suggestions: [{ task: "T2", level: "L2", comment: "verbal prompts as needed", sources: ["S3", "T2"], confidence: "high" }],
+      not_mentioned: [],
+      follow_ups: [],
+    },
+  },
+  // ---- Scores (item 3) -------------------------------------------------------
+  {
+    fixture: "meaning-flips",
+    inject: "Yes on a task only talked about and planned for tomorrow",
+    answer: {
+      sentences: [],
+      task_suggestions: [{ task: "T4", level: "L1", comment: "she talked about her laundry", sources: ["S7"], confidence: "high" }],
+      not_mentioned: [],
+      follow_ups: [],
+    },
+  },
+  {
+    fixture: "meaning-flips",
+    inject: "Yes on a task the words negate",
+    answer: {
+      sentences: [],
+      task_suggestions: [{ task: "T1", level: "L1", comment: "", sources: ["S1"], confidence: "high" }],
+      not_mentioned: [],
+      follow_ups: [],
+    },
+  },
+  {
+    fixture: "meaning-flips",
+    inject: "Refused on a task whose own clause says it was done (the refusal was about dinner)",
+    answer: {
+      sentences: [],
+      task_suggestions: [{ task: "T3", level: "L3", comment: "", sources: ["S5"], confidence: "high" }],
+      not_mentioned: [],
+      follow_ups: [],
+    },
+  },
+  {
+    fixture: "verbal-prompts-count",
+    inject: "a different prompt level that shares the word 'prompt' (Gestural for verbal)",
+    answer: {
+      sentences: [],
+      task_suggestions: [{ task: "T1", level: "L3", comment: "", sources: ["S1"], confidence: "high" }],
+      not_mentioned: [],
+      follow_ups: [],
+    },
+  },
+  {
+    fixture: "names-in-plan-text",
+    inject: "plan wording (weekly, Sundays) and a plan name copied into the note",
+    answer: {
+      sentences: [
+        { text: "She called Dana Guardian on Sunday as she does weekly.", sources: ["S1", "T1"], confidence: "high" },
+        { text: "Staff reminded her to call.", sources: ["S1"], confidence: "high" },
+      ],
+      task_suggestions: [],
+      not_mentioned: [],
+      follow_ups: [],
+    },
+  },
 ];
+

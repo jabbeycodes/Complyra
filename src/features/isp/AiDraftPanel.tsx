@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Mic, Sparkles, Square } from "lucide-react";
+import { CircleAlert, CircleCheck, Mic, Sparkles, Square, TriangleAlert } from "lucide-react";
 import type { ComplyraApi } from "../../data/localApi";
 import {
   CLAIM_FLAG_TEXT,
@@ -15,25 +15,29 @@ import { dictationSupport, startDictation, type DictationSession, type Dictation
 /**
  * AI Phase 2 — "Draft this note from your words", inside the existing
  * shift-note form (desktop chart and phone). The DSP says or types what
- * happened; the AI's checked draft is shown with where every sentence came
- * from; nothing reaches the note until the DSP taps to use it, and the note
- * is still saved and signed by the DSP through the form's own Save.
+ * happened; the AI's draft is shown after a WORD check against those words,
+ * with where every sentence came from; nothing reaches the note until the
+ * DSP taps to use it, and the note is still saved and signed by the DSP
+ * through the form's own Save. Once anything is used, the note stays linked
+ * to its draft until "Discard draft" takes the AI text back out
+ * (useAiDraftLink).
  */
 
 export interface AiDraftPanelProps {
   api: ComplyraApi;
   individualId: string;
   programId: string;
-  noteDate: string;
-  beginTime: string;
-  endTime: string;
   tasks: Array<{ id: string; title: string }>;
   /** What is already in the Progress note box. */
   currentSummary: string;
   onUseSummary(text: string, mode: "replace" | "append"): void;
   onUseScore(taskId: string, levelId: string, comment: string): void;
-  /** The draft the note will be written from (null when discarded). */
-  onDraftUsed(draftId: string | null): void;
+  /** Something from this draft was put in the form: the note is now written from it. */
+  onDraftUsed(draftId: string): void;
+  /** Take every piece of AI text back out of the form and drop the link. */
+  onDiscardInserted(): void;
+  /** The form holds text from an AI draft (and so stays linked to it). */
+  inserted: boolean;
   variant?: "desktop" | "mobile";
 }
 
@@ -42,7 +46,7 @@ function SourceList({ sources }: { sources: DraftSource[] }) {
     <ul className="ai-draft-sources">
       {sources.map((source) => (
         <li key={source.key}>
-          <span className="ai-draft-source-key">{source.kind === "said" ? "You said" : "Plan"}</span> {source.text}
+          <span className="ai-draft-source-key">You said</span> {source.text}
         </li>
       ))}
     </ul>
@@ -80,14 +84,13 @@ export default function AiDraftPanel({
   api,
   individualId,
   programId,
-  noteDate,
-  beginTime,
-  endTime,
   tasks,
   currentSummary,
   onUseSummary,
   onUseScore,
   onDraftUsed,
+  onDiscardInserted,
+  inserted,
   variant = "desktop",
 }: AiDraftPanelProps) {
   const mobile = variant === "mobile";
@@ -158,6 +161,14 @@ export default function AiDraftPanel({
         <button type="button" className={btn("secondary")} onClick={() => setOpen(true)}>
           <Sparkles size={16} aria-hidden="true" /> Draft with AI from your words
         </button>
+        {inserted && (
+          <p className="ai-draft-note">
+            This note has text from an AI draft, so it is saved linked to that draft.{" "}
+            <button type="button" className={btn("secondary")} onClick={onDiscardInserted}>
+              Take the AI text out
+            </button>
+          </p>
+        )}
       </div>
     );
   }
@@ -214,9 +225,6 @@ export default function AiDraftPanel({
         programId,
         inputText: words,
         inputMode,
-        noteDate,
-        beginTime,
-        endTime,
       });
       setDraft(next);
       setUsedScores(new Set());
@@ -243,10 +251,13 @@ export default function AiDraftPanel({
     setUsedScores((prev) => new Set(prev).add(s.taskId));
   };
 
+  /** Discard the draft — and, if any of it went into the note, take that text back out. */
   const discard = () => {
+    if (inserted) onDiscardInserted();
     setDraft(null);
-    onDraftUsed(null);
     setSummaryUsed(false);
+    setUsedScores(new Set());
+    setAddedChecks(new Set());
   };
 
   return (
@@ -255,8 +266,9 @@ export default function AiDraftPanel({
         <Sparkles size={16} aria-hidden="true" /> Draft this note from your words
       </h4>
       <p className="ai-draft-help">
-        Say or type what happened this shift. The draft uses only your words — you check it, edit it, and sign it. Names
-        are replaced before the AI reads anything{support?.available ? ", and speech is turned into text on this device" : ""}.
+        Say or type what happened this shift. Each sentence is matched word for word against what you said — a word check
+        can still miss a change in meaning, so read every line, fix it, and sign it yourself. Names are replaced before the
+        AI reads anything{support?.available ? ", and speech is turned into text on this device" : ""}.
       </p>
       <label className="ai-draft-words">
         <span>Your words</span>
@@ -293,7 +305,8 @@ export default function AiDraftPanel({
             void session.current?.cancel();
             setListening(false);
             setOpen(false);
-            discard();
+            // Closing keeps any AI text already in the note, and its link.
+            setDraft(null);
           }}
         >
           Close
@@ -309,6 +322,13 @@ export default function AiDraftPanel({
       {draft && (
         <div className="ai-draft-result" aria-live="polite">
           <p className={`ai-draft-confidence ai-draft-confidence-${draft.confidence.level}`}>
+            {draft.confidence.level === "high" ? (
+              <CircleCheck size={16} aria-hidden="true" />
+            ) : draft.confidence.level === "medium" ? (
+              <TriangleAlert size={16} aria-hidden="true" />
+            ) : (
+              <CircleAlert size={16} aria-hidden="true" />
+            )}
             <strong>{confidenceLabel(draft.confidence.level)}</strong>
           </p>
           {draft.confidence.reasons.length > 0 && (
@@ -357,7 +377,7 @@ export default function AiDraftPanel({
             <div className="ai-draft-block">
               <h5>Check before adding</h5>
               <p className="ai-draft-note">
-                These have words that are not in what you said (highlighted). Add one only if it is true.
+                These do not fully match what you said (differences highlighted or noted). Add one only if it is true.
               </p>
               <ul className="ai-draft-sentences">
                 {held.map((sentence) => {
@@ -420,7 +440,7 @@ export default function AiDraftPanel({
                   className={btn("secondary")}
                   onClick={() => suggestions.filter((s) => s.status === "accepted").forEach(useScore)}
                 >
-                  Use all checked scores
+                  Use all matched scores
                 </button>
               )}
             </div>
@@ -445,11 +465,13 @@ export default function AiDraftPanel({
           )}
 
           <p className="ai-draft-footnote">
-            AI drafted this from your words only. You are the author: read it, fix it, then sign.
-            <button type="button" className="ai-draft-link" onClick={discard}>
-              Discard draft
-            </button>
+            AI drafted this from your words and a word check matched it to them. You are the author: read it, fix it, then sign.
           </p>
+          <div className="ai-draft-actions">
+            <button type="button" className={btn("secondary")} onClick={discard}>
+              {inserted ? "Discard draft and take its text out of the note" : "Discard draft"}
+            </button>
+          </div>
         </div>
       )}
     </section>

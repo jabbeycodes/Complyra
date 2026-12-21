@@ -30,7 +30,10 @@ import {
   responseText,
   usageFrom,
 } from "../src/data/aiShiftNoteDraft.ts";
-import { EVAL_FIXTURES, runFixture, summarize, type FixtureScore } from "../src/data/aiShiftNoteEval.ts";
+import { EVAL_FIXTURES, FLIP_FIXTURES, runFixture, summarize, type FixtureScore } from "../src/data/aiShiftNoteEval.ts";
+
+/** Core fixtures plus the meaning-flip fixtures (PR #514 review). */
+const FIXTURES = [...EVAL_FIXTURES, ...FLIP_FIXTURES];
 import {
   callVertexGenerate,
   parseServiceAccount,
@@ -76,7 +79,7 @@ async function main() {
   let calls = 0;
   const lines: string[] = [];
   for (let run = 1; run <= runs; run++) {
-    for (const fixture of EVAL_FIXTURES) {
+    for (const fixture of FIXTURES) {
       const body = buildDraftRequestBody(planDraft(fixture.ctx), model);
       const json = await generate(body);
       const usage = usageFrom(json);
@@ -99,7 +102,7 @@ async function main() {
   const report = [
     `# AI shift-note drafting — live eval`,
     ``,
-    `Model **${model}** · ${EVAL_FIXTURES.length} fixtures × ${runs} run(s) = ${calls} calls · ${new Date().toISOString()}`,
+    `Model **${model}** · ${FIXTURES.length} fixtures × ${runs} run(s) = ${calls} calls · ${new Date().toISOString()}`,
     ``,
     `| Metric | Value |`,
     `|---|---|`,

@@ -25,7 +25,7 @@ import { useIspData } from "../isp/useIspData";
 import { ISP_FREQUENCY_LABELS, ispEntryUnlocked, levelsForTask } from "../../data/ispConfiguration";
 import MobilePeopleList from "./MobilePeopleList";
 import AiDraftPanel from "../isp/AiDraftPanel";
-import { findNames } from "../../data/aiShiftNoteDraft";
+import { useAiDraftLink } from "../isp/useAiDraftLink";
 import { mergeDraftIntoSummary } from "../../data/aiShiftNote";
 import MobileSiteNotes from "./MobileSiteNotes";
 import { PersonHeader } from "./MobileMar";
@@ -170,8 +170,6 @@ function EntryForm({
     }),
   );
   const [summary, setSummary] = useState(initial?.summary ?? "");
-  /** AI Phase 2: the draft this new entry is being written from. */
-  const [aiDraftId, setAiDraftId] = useState<string | null>(null);
   const [signatureUrl, setSignatureUrl] = useState(
     initial?.signatureDataUrl ?? "",
   );
@@ -213,6 +211,22 @@ function EntryForm({
     !goalMissing &&
     !busy;
 
+  // AI Phase 2: the draft this new entry is being written from (see useAiDraftLink).
+  const aiLink = useAiDraftLink({
+    api,
+    individualId: person.id,
+    programId: program.id,
+    summary,
+    setSummary,
+    scores,
+    setScores,
+    checkText: summary + " " + scores.map((score) => score.comment).join(" "),
+    knownNames: [
+      { name: person.name, role: "individual" },
+      { name: session.fullName, role: "staff" },
+    ],
+  });
+  const aiDraftId = aiLink.aiDraftId;
   const setScore = (
     taskId: string,
     patch: Partial<{ levelId: string; comment: string }>,
@@ -366,14 +380,13 @@ function EntryForm({
             api={api}
             individualId={person.id}
             programId={program.id}
-            noteDate={noteDate}
-            beginTime={beginTime}
-            endTime={endTime}
             tasks={program.tasks.map((task) => ({ id: task.id, title: task.title }))}
             currentSummary={summary}
             onUseSummary={(text, mode) => setSummary((prev) => mergeDraftIntoSummary(prev, text, mode))}
             onUseScore={(taskId, levelId, comment) => setScore(taskId, { levelId, ...(comment ? { comment } : {}) })}
-            onDraftUsed={setAiDraftId}
+            onDraftUsed={aiLink.onDraftUsed}
+            onDiscardInserted={aiLink.discardInserted}
+            inserted={aiLink.hasInserted}
             variant="mobile"
           />
         </section>
@@ -436,11 +449,7 @@ function EntryForm({
             rows={4}
           />
         </label>
-        {aiDraftId &&
-          findNames(summary + " " + scores.map((score) => score.comment).join(" "), [
-            { name: person.name, role: "individual" },
-            { name: session.fullName, role: "staff" },
-          ]).length > 0 && (
+        {aiLink.namesInNote.length > 0 && (
             <p className="ai-draft-names" role="status">
               This entry names someone. ISP notes use She, her roommate or staff — please take the name out before you save.
             </p>

@@ -184,7 +184,7 @@ describe("AI draft panel in the shift-note form", () => {
     assert.equal(drafts[0].inputText, "brushed her teeth after one reminder\nwatched tv");
     assert.equal(drafts[0].inputMode, "typed");
     const text = container.textContent ?? "";
-    assert.match(text, /Medium confidence/);
+    assert.match(text, /Word check: some held back/);
     assert.match(text, /Check before adding/);
     assert.deepEqual([...container.querySelectorAll("mark")].map((m) => m.textContent), ["living", "room"]);
     assert.match(text, /1 sentence was left out/);
@@ -223,6 +223,67 @@ describe("AI draft panel in the shift-note form", () => {
     await click("Draft note");
     await click("Put draft in the note");
     await type('textarea[aria-label="Progress note"]', "Indy brushed her teeth.");
+    assert.match(container.textContent ?? "", /This note names someone/);
+  });
+
+  it("discard takes every piece of AI text back out — AI text is never signed without its link", async () => {
+    const { container, click, type, saves } = await render({});
+    const note = () => container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Progress note"]')!.value;
+    await type('textarea[aria-label="Progress note"]', "Typed before drafting.");
+    await click("Draft with AI from your words");
+    await type('textarea[aria-label="Your words"]', "brushed her teeth after one reminder");
+    await click("Draft note");
+    await click("Add to the note text");
+    await click("Use this score");
+    assert.equal(note(), "Typed before drafting. She brushed her teeth after one reminder.");
+    await click("Discard draft and take its text out of the note");
+    assert.equal(note(), "Typed before drafting.", "the DSP's own text is kept, the AI text is gone");
+    const yes = container.querySelector<HTMLInputElement>('[aria-label="Score for Brushes teeth"] input[type="radio"]');
+    assert.equal(yes?.checked, false, "the AI score is gone too");
+    await type('input[aria-label="Begin time"]', "00:00");
+    await React.act(async () => {
+      container.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    assert.equal(saves.length, 1);
+    assert.equal(saves[0].aiDraftId, undefined, "nothing from the draft is left, so nothing links to it");
+  });
+
+  it("closing the panel keeps AI text linked; it can still be taken out later", async () => {
+    const { container, click, type, saves } = await render({});
+    const note = () => container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Progress note"]')!.value;
+    await click("Draft with AI from your words");
+    await type('textarea[aria-label="Your words"]', "brushed her teeth after one reminder");
+    await click("Draft note");
+    await click("Put draft in the note");
+    await click("Close");
+    assert.equal(note(), "She brushed her teeth after one reminder.");
+    assert.match(container.textContent ?? "", /saved linked to that draft/);
+    await type('input[aria-label="Begin time"]', "00:00");
+    await React.act(async () => {
+      container.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    assert.equal(saves[0].aiDraftId, "draft-1", "AI text in the note is saved with its draft link");
+  });
+
+  it("the name reminder uses the scrubber's full list (server check), not just two names", async () => {
+    const checks: string[] = [];
+    const { container, click, type } = await render({
+      checkNoteNames: async (input: { text: string }) => {
+        checks.push(input.text);
+        return /Fargo/.test(input.text) ? ["peer"] : [];
+      },
+    });
+    await click("Draft with AI from your words");
+    await type('textarea[aria-label="Your words"]', "brushed her teeth after one reminder");
+    await click("Draft note");
+    await click("Put draft in the note");
+    await type('textarea[aria-label="Progress note"]', "She and Fargo brushed their teeth.");
+    await React.act(async () => {
+      await new Promise((r) => setTimeout(r, 700));
+    });
+    assert.ok(checks.some((t) => t.includes("Fargo")), "the note text went to the full-list check");
     assert.match(container.textContent ?? "", /This note names someone/);
   });
 

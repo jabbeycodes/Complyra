@@ -454,9 +454,10 @@ function NoteDraftingPanel({
     <section className="panel" aria-label="Shift-note drafting">
       <h2>Shift-note drafting</h2>
       <p className="muted">
-        DSPs say or type what happened; the AI drafts the progress note and ISP scores from those words only, and the DSP
-        edits and signs. Needs the agency&apos;s AI switch above. Every request is logged; at the monthly cap drafting stops
-        with a plain message.
+        DSPs say or type what happened; the AI drafts the progress note and ISP scores, a word check matches every sentence
+        and score to those words (same words, numbers, negation, who and when — not a full meaning check), and the DSP
+        reads, edits and signs. Needs the agency&apos;s AI switch above. Every request is logged; each call&apos;s worst-case cost
+        is reserved against the monthly cap before it runs, so drafting stops at the cap with a plain message.
       </p>
       <div className="op-inline-form">
         <label className="form-label">

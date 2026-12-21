@@ -57,14 +57,16 @@ import {
   AI_DRAFT_MESSAGES,
   MIN_DRAFT_INPUT_WORDS,
   deterministicRawDraft,
+  findNames,
   planDraft,
   pronounFromSexCode,
   verifyDraft,
   wordCount,
   type DraftContext,
   type NameEntry,
+  type NameRole,
 } from "./aiShiftNoteDraft";
-import { LOCAL_DEMO_MODEL, type DraftShiftNoteInput, type NoteDraftingStatus, type ShiftNoteDraft } from "./aiShiftNote";
+import { LOCAL_DEMO_MODEL, type DraftShiftNoteInput, type NoteDraftingStatus, type NoteNameCheckInput, type ShiftNoteDraft } from "./aiShiftNote";
 import type {
   LocalAiNoteDraft,
   LocalAgencyAiSettings,
@@ -1192,6 +1194,12 @@ export interface ComplyraApi {
    * Saves nothing as a note — the DSP edits and signs through saveShiftNote.
    */
   draftShiftNote(input: import("./aiShiftNote").DraftShiftNoteInput): Promise<import("./aiShiftNote").ShiftNoteDraft>;
+  /**
+   * AI Phase 2: the kinds of people (role words, never names) that text the DSP
+   * is about to sign names, checked against the drafting scrubber's full name
+   * list for this Individual's agency. No AI, no spend.
+   */
+  checkNoteNames(input: import("./aiShiftNote").NoteNameCheckInput): Promise<import("./aiShiftNoteDraft").NameRole[]>;
   /**
    * Menu records — one Individual's food entries between two dates
    * (inclusive). Live entries only: voided entries stay in the record's
@@ -22561,6 +22569,8 @@ export class LocalApi implements ComplyraApi {
     if (!status.enabled) throw new Error(AI_DRAFT_MESSAGES.off);
     if (wordCount(input.inputText) < MIN_DRAFT_INPUT_WORDS) throw new Error(AI_DRAFT_MESSAGES.tooShort);
     const person = accessibleIndividual(this.store, session, input.individualId);
+    // A discharged person's chart is read-only (mirrors the edge function and ai_reserve_note_draft).
+    if (isDischarged(person)) throw new Error(AI_DRAFT_MESSAGES.discharged);
     const db = this.store.db;
     const program = db.ispPrograms.find(
       (row) => row.id === input.programId && row.agencyId === session.agencyId && row.individualId === input.individualId,
@@ -22581,26 +22591,13 @@ export class LocalApi implements ComplyraApi {
           .sort((a, b) => a.sortOrder - b.sortOrder)
           .map((level) => ({ id: level.id, caption: level.caption })),
       }));
-    const names: NameEntry[] = [
-      { name: person.fullName, role: "individual" as const },
-      ...(person.profile?.goesBy ? [{ name: person.profile.goesBy, role: "individual" as const }] : []),
-      ...(person.profile?.guardians ?? []).map((g) => ({ name: g.name, role: "family" as const })),
-      ...(person.profile?.serviceCoordinator ? [{ name: person.profile.serviceCoordinator, role: "contact" as const }] : []),
-      ...(person.profile?.providerContacts ?? []).map((c) => ({ name: c.name, role: "contact" as const })),
-      ...db.individuals
-        .filter((row) => row.siteId === person.siteId && row.id !== person.id)
-        .map((row) => ({ name: row.fullName, role: "roommate" as const })),
-      ...db.memberships
-        .filter((m) => m.agencyId === session.agencyId)
-        .map((m) => ({ name: db.profiles.find((p) => p.id === m.userId)?.fullName ?? "", role: "staff" as const })),
-    ].filter((n) => n.name);
+    const names = this.localDraftNames(session.agencyId, person);
     const ctx: DraftContext = {
       inputMode: input.inputMode,
       inputText: input.inputText,
       goal: program.goalService ?? "",
       tasks,
       pronoun: pronounFromSexCode(person.profile?.sex),
-      shift: input.beginTime && input.endTime ? { date: input.noteDate, begin: input.beginTime, end: input.endTime } : undefined,
       names,
     };
     const plan = planDraft(ctx);
@@ -22621,6 +22618,41 @@ export class LocalApi implements ComplyraApi {
     };
     db.aiNoteDrafts = [...(db.aiNoteDrafts ?? []), row];
     return { ...result, draftId: row.id, model: LOCAL_DEMO_MODEL };
+  }
+
+  /**
+   * The drafting scrubber's name list (mirrors collectNames in the
+   * draft-shift-note edge function): this person and their cover page, every
+   * other individual of the agency with their goes-by name (same house →
+   * roommate, else peer), and every staff member.
+   */
+  private localDraftNames(agencyId: string, person: (typeof this.store.db.individuals)[number]): NameEntry[] {
+    const db = this.store.db;
+    const roleFor = (row: (typeof db.individuals)[number]) =>
+      row.id === person.id ? ("individual" as const) : person.siteId && row.siteId === person.siteId ? ("roommate" as const) : ("peer" as const);
+    return [
+      { name: person.fullName, role: "individual" as const },
+      ...(person.profile?.goesBy ? [{ name: person.profile.goesBy, role: "individual" as const }] : []),
+      ...(person.profile?.guardians ?? []).map((g) => ({ name: g.name, role: "family" as const })),
+      ...(person.profile?.serviceCoordinator ? [{ name: person.profile.serviceCoordinator, role: "contact" as const }] : []),
+      ...(person.profile?.providerContacts ?? []).map((c) => ({ name: c.name, role: "contact" as const })),
+      ...db.individuals
+        .filter((row) => row.agencyId === agencyId && row.id !== person.id)
+        .flatMap((row) => [
+          { name: row.fullName, role: roleFor(row) },
+          ...(row.profile?.goesBy ? [{ name: row.profile.goesBy, role: roleFor(row) }] : []),
+        ]),
+      ...db.memberships
+        .filter((m) => m.agencyId === agencyId)
+        .map((m) => ({ name: db.profiles.find((p) => p.id === m.userId)?.fullName ?? "", role: "staff" as const })),
+    ].filter((n) => n.name);
+  }
+
+  async checkNoteNames(input: NoteNameCheckInput): Promise<NameRole[]> {
+    const session = assertSession(this.store);
+    if (!canEnterShiftNotes(session.roleKey)) return [];
+    const person = accessibleIndividual(this.store, session, input.individualId);
+    return findNames(input.text.slice(0, 8000), this.localDraftNames(session.agencyId, person));
   }
 
   async operatorSetPlatformAi(defaultModel: string): Promise<void> {

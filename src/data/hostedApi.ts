@@ -34,8 +34,8 @@ import { agencyIdentityFromRow, normalizeAgencyIdentity, type AgencyIdentity } f
 import { parseRequirementScorecard } from "./scorecard";
 import { assertChartPdf } from "./documentLimits";
 import { mapOperatorAiSetup, validateAiModel, type AiConnectionCheck, type OperatorAgencyAiInput, type OperatorAiSetup, type OperatorNoteDraftingInput } from "./operatorAi";
-import type { DraftShiftNoteInput, NoteDraftingStatus, ShiftNoteDraft } from "./aiShiftNote";
-import { AI_DRAFT_MESSAGES } from "./aiShiftNoteDraft";
+import type { DraftShiftNoteInput, NoteDraftingStatus, NoteNameCheckInput, ShiftNoteDraft } from "./aiShiftNote";
+import { AI_DRAFT_MESSAGES, type NameRole } from "./aiShiftNoteDraft";
 import { assertPacketDates, packetOutstanding, validatePacketSubmission, packetFile, type ConsentPacket, type PacketCreateInput, type PacketEvidence, type PacketChoices, type PacketSignature, type PacketPublicView } from "./consentPackets";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, validateRightsCompletion, validateRightsPacketStart } from "./rightsPackets";
 import {
@@ -19303,12 +19303,21 @@ export class HostedApi implements ComplyraApi {
       program_id: input.programId,
       input_text: input.inputText,
       input_mode: input.inputMode,
-      note_date: input.noteDate,
-      begin_time: input.beginTime,
-      end_time: input.endTime,
     });
     if (!result?.draft) throw new Error(AI_DRAFT_MESSAGES.failed);
     return result.draft;
+  }
+
+  async checkNoteNames(input: NoteNameCheckInput): Promise<NameRole[]> {
+    const session = await this.requireSession();
+    if (!canEnterShiftNotes(session.roleKey)) return [];
+    const result = await invokeEdgeFunction<{ ok?: boolean; roles?: NameRole[] }>(this.client, "draft-shift-note", {
+      action: "name_check",
+      individual_id: input.individualId,
+      program_id: input.programId,
+      text: input.text.slice(0, 8000),
+    });
+    return Array.isArray(result?.roles) ? result.roles : [];
   }
 
   async setAgencyAiSettings(input: {

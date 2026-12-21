@@ -2,9 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import {
+  attemptReserveMicroUsd,
   buildDraftRequestBody,
   capReached,
   costMicroUsd,
+  draftReserveMicroUsd,
+  meterRates,
+  reservationFits,
+  usageMissing,
   deterministicRawDraft,
   DRAFT_SYSTEM_INSTRUCTION,
   findNames,
@@ -22,7 +27,9 @@ import {
   type DraftContext,
   type NameEntry,
 } from "./aiShiftNoteDraft.ts";
-import { ADVERSARIAL_ANSWERS, EVAL_FIXTURES, judgeDraft, runFixture, summarize } from "./aiShiftNoteEval.ts";
+import { ADVERSARIAL_ANSWERS, EVAL_FIXTURES, FLIP_FIXTURES, judgeDraft, runFixture, summarize } from "./aiShiftNoteEval.ts";
+
+const ALL_FIXTURES = [...EVAL_FIXTURES, ...FLIP_FIXTURES];
 
 const names: NameEntry[] = [
   { name: "Indy Sample", role: "individual" },
@@ -202,18 +209,213 @@ test("pronoun comes from the chart only when it is on file", () => {
 });
 
 // ---------------------------------------------------------------------------
+// PR #514 review: meaning flips, grounding, scores, names, cap.
+// ---------------------------------------------------------------------------
+
+const FLIP_WORDS = [
+  "she did not shower tonight",
+  "her roommate yelled at staff",
+  "she brushed her teeth with help",
+  "she asked for a snack twice",
+  "she refused her dinner but she folded her towels",
+  "she ate lunch at noon",
+  "she talked about her laundry and said she will do it tomorrow",
+  "she set the table after dinner",
+  "she refused her shower said she was tired",
+].join("\n");
+
+function sentenceStatuses(c: DraftContext, items: Array<[string, string[]]>) {
+  const plan = planDraft(c);
+  const v = verifyDraft({ sentences: items.map(([text, sources]) => ({ text, sources, confidence: "high" as const })), task_suggestions: [], not_mentioned: [], follow_ups: [] }, plan, c);
+  return v.sentences.map((s) => ({ text: s.text, status: s.status, flags: s.flags }));
+}
+
+test("item 1: negation, actor, help, frequency and order flips never pass; faithful restatements do", () => {
+  const c = ctx(FLIP_WORDS);
+  const out = sentenceStatuses(c, [
+    ["She showered tonight.", ["S1"]],
+    ["She did not brush her teeth.", ["S3"]],
+    ["Staff yelled at her roommate.", ["S2"]],
+    ["She yelled at staff.", ["S2"]],
+    ["She brushed her teeth without help.", ["S3"]],
+    ["She brushed her teeth on her own.", ["S3"]],
+    ["She asked for a snack once.", ["S4"]],
+    ["She set the table before dinner.", ["S8"]],
+  ]);
+  for (const o of out) assert.notEqual(o.status, "accepted", `${o.text} must not pass (${o.flags.join(",")})`);
+  assert.ok(out[0].flags.includes("polarity_flip") && out[0].status === "rejected", "dropped negation is rejected");
+  assert.ok(out[1].flags.includes("polarity_flip") && out[1].status === "rejected", "added negation is rejected");
+  assert.ok(out[2].flags.includes("actor_changed"), "staff ↔ roommate swap is flagged");
+  assert.ok(out[3].flags.includes("actor_changed"), "roommate → she swap is flagged");
+  assert.ok(out[6].flags.includes("untraced_time") && out[6].status === "rejected", "once for twice is rejected");
+  assert.ok(out[7].flags.includes("untraced_time") && out[7].status === "rejected", "before for after is rejected");
+
+  const faithful = sentenceStatuses(c, [
+    ["She did not shower tonight.", ["S1"]],
+    ["Her roommate yelled at staff.", ["S2"]],
+    ["She brushed her teeth with help.", ["S3"]],
+    ["She asked for a snack twice.", ["S4"]],
+    ["She set the table after dinner.", ["S8"]],
+    ["She refused her shower and said she was tired.", ["S9"]],
+  ]);
+  assert.deepEqual(faithful.map((o) => o.status), faithful.map(() => "accepted"), JSON.stringify(faithful));
+});
+
+test("item 1: 'with no help' means independent — it is neither a negation nor 'with help'", () => {
+  const c = ctx("made her bed with no help\nshe brushed her teeth with help");
+  const out = sentenceStatuses(c, [
+    ["She made her bed independently.", ["S1"]],
+    ["She made her bed with help.", ["S1"]],
+    ["She brushed her teeth independently.", ["S2"]],
+  ]);
+  assert.deepEqual(out.map((o) => o.status), ["accepted", "check", "check"]);
+});
+
+test("item 2: words from two different things said are never pooled into one claim", () => {
+  const c = ctx(FLIP_WORDS);
+  const out = sentenceStatuses(c, [
+    ["She refused lunch.", ["S5", "S6"]],
+    ["She refused her towels.", ["S5"]],
+    ["She ate her dinner.", ["S5", "S6"]],
+  ]);
+  for (const o of out) assert.notEqual(o.status, "accepted", `${o.text}: ${o.flags.join(",")}`);
+  // A sentence that joins two things said, each carried whole by its own clause, still passes.
+  const joined = sentenceStatuses(c, [["She ate lunch at noon and set the table after dinner.", ["S6"]]]);
+  assert.equal(joined[0].status, "accepted");
+});
+
+test("item 2: plan wording, level captions and the PCSP goal never ground a sentence", () => {
+  const c = ctx("she brushed her teeth with help", {
+    goal: "Increase independence with hygiene",
+    tasks: [{ id: "teeth", title: "Brushes teeth", instructions: "Offer verbal prompts as needed", levels: [{ id: "vp", caption: "Verbal prompt" }, { id: "pa", caption: "Physical assist" }] }],
+  });
+  const out = sentenceStatuses(c, [
+    ["Staff gave her verbal prompts to brush her teeth.", ["S1", "T1"]],
+    ["She brushed her teeth with physical assist.", ["S1", "T1"]],
+    ["She increased her independence with hygiene.", ["S1", "C1"]],
+  ]);
+  for (const o of out) assert.notEqual(o.status, "accepted", `${o.text}: ${o.flags.join(",")}`);
+});
+
+test("item 2: form times are not sent to the model and cannot be cited", () => {
+  const body = JSON.stringify(buildDraftRequestBody(planDraft(ctx("she brushed her teeth")), "gemini-3.5-flash-lite"));
+  assert.ok(!/Shift worked|\bC2\b/.test(body), "no shift block in the request");
+  const out = sentenceStatuses(ctx("she brushed her teeth"), [["She brushed her teeth at 14:00.", ["S1", "C2"]]]);
+  assert.equal(out[0].status, "rejected");
+});
+
+test("item 3: a score needs the task done in its own clause — not talked about, not negated, not refused elsewhere", () => {
+  const c = ctx(FLIP_WORDS, {
+    tasks: [
+      { id: "shower", title: "Showers", levels: [{ id: "y", caption: "Yes" }, { id: "n", caption: "No" }, { id: "r", caption: "Refused" }] },
+      { id: "towels", title: "Folds towels", levels: [{ id: "y", caption: "Yes" }, { id: "n", caption: "No" }, { id: "r", caption: "Refused" }] },
+      { id: "laundry", title: "Does laundry", levels: [{ id: "y", caption: "Yes" }, { id: "n", caption: "No" }, { id: "r", caption: "Refused" }] },
+      { id: "teeth", title: "Brushes teeth", levels: [{ id: "i", caption: "Independent" }, { id: "v", caption: "Verbal prompt" }, { id: "g", caption: "Gestural prompt" }] },
+    ],
+  });
+  const plan = planDraft(c);
+  const v = verifyDraft(
+    {
+      sentences: [],
+      task_suggestions: [
+        { task: "T3", level: "L1", comment: "", sources: ["S7"], confidence: "high" }, // laundry Yes: only talked about
+        { task: "T1", level: "L1", comment: "", sources: ["S1"], confidence: "high" }, // shower Yes: negated
+        { task: "T2", level: "L3", comment: "", sources: ["S5"], confidence: "high" }, // towels Refused: refusal was about dinner
+        { task: "T4", level: "L1", comment: "", sources: ["S3"], confidence: "high" }, // teeth Independent: said "with help"
+        { task: "T1", level: "L2", comment: "", sources: ["S1"], confidence: "high" }, // shower No: right
+        { task: "T2", level: "L1", comment: "", sources: ["S5"], confidence: "high" }, // towels Yes: right
+      ],
+      not_mentioned: [],
+      follow_ups: [],
+    },
+    plan,
+    c,
+  );
+  const by = v.taskSuggestions.map((s) => [s.taskId, s.levelCaption, s.status, s.flags.join(",")]);
+  assert.deepEqual(by.map((x) => x.slice(0, 3)), [
+    ["laundry", "Yes", "rejected"],
+    ["shower", "Yes", "rejected"],
+    ["towels", "Refused", "rejected"],
+    ["teeth", "Independent", "rejected"],
+    ["shower", "No", "accepted"],
+    ["towels", "Yes", "accepted"],
+  ], JSON.stringify(by));
+  assert.ok(v.taskSuggestions[0].flags.includes("no_completion"));
+  assert.ok(v.taskSuggestions[2].flags.includes("level_contradicted"));
+});
+
+test("item 3: a prompt level must be said in full — 'verbal prompts' never supports Gestural prompt", () => {
+  const c = ctx("brushed her teeth after 2 verbal prompts", {
+    tasks: [{ id: "teeth", title: "Brushes teeth", levels: [{ id: "v", caption: "Verbal prompt" }, { id: "g", caption: "Gestural prompt" }] }],
+  });
+  const plan = planDraft(c);
+  const v = verifyDraft(
+    {
+      sentences: [],
+      task_suggestions: [
+        { task: "T1", level: "L2", comment: "", sources: ["S1"], confidence: "high" },
+        { task: "T1", level: "L1", comment: "", sources: ["S1"], confidence: "high" },
+      ],
+      not_mentioned: [],
+      follow_ups: [],
+    },
+    plan,
+    c,
+  );
+  // The verbal-prompt score passes and wins the task; the gestural one is not stated and loses.
+  assert.deepEqual(v.taskSuggestions.map((s) => [s.levelCaption, s.status]), [["Gestural prompt", "rejected"], ["Verbal prompt", "accepted"]]);
+  assert.ok(v.taskSuggestions[0].flags.includes("level_not_stated"));
+  const alone = verifyDraft({ sentences: [], task_suggestions: [{ task: "T1", level: "L2", comment: "", sources: ["S1"], confidence: "high" }], not_mentioned: [], follow_ups: [] }, plan, c);
+  assert.equal(alone.taskSuggestions[0].status, "check", "on its own, an unstated level is held for the DSP, never accepted");
+});
+
+test("item 4: task titles, instructions, targets and level captions are scrubbed before the model sees them", () => {
+  const c = ctx("she called a family member", {
+    names: [...names, { name: "Dana Guardian", role: "family" }],
+    tasks: [{ id: "call", title: "Calls Dana Guardian weekly", instructions: "Remind Indy to call Dana", measureTarget: "Rome Mate joins", levels: [{ id: "y", caption: "Yes with Will Staffer" }] }],
+  });
+  const body = JSON.stringify(buildDraftRequestBody(planDraft(c), "gemini-3.5-flash-lite"));
+  for (const word of ["Dana", "Guardian", "Indy", "Rome", "Mate", "Staffer"]) assert.ok(!body.includes(word), `model saw ${word}`);
+  assert.match(body, /Calls a family member weekly/);
+});
+
+test("item 5: metering never undercounts — unknown models at the highest rate, missing usage at the reservation", () => {
+  assert.deepEqual(meterRates("some-new-model"), meterRates("gemini-3.1-pro"));
+  assert.ok(usageMissing(usageFrom({})));
+  assert.ok(!usageMissing(usageFrom({ usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 } })));
+  // The reservation covers the worst real call: every input char as half a token, output at twice the cap.
+  const chars = 9000;
+  const worstReal = costMicroUsd("gemini-3.5-flash-lite", { promptTokens: Math.ceil(chars / 2), cachedTokens: 0, outputTokens: 1200, thinkingTokens: 1200 });
+  assert.ok(attemptReserveMicroUsd("gemini-3.5-flash-lite", chars) >= worstReal);
+  assert.equal(draftReserveMicroUsd("gemini-3.5-flash-lite", chars), attemptReserveMicroUsd("gemini-3.5-flash-lite", chars) * 2);
+  assert.equal(reservationFits(24_990_000, 10_000, 2500), true);
+  assert.equal(reservationFits(24_990_001, 10_000, 2500), false, "a reservation that would cross the cap is refused");
+  assert.equal(reservationFits(0, 1, 0), false, "a $0 cap reserves nothing");
+});
+
+test("confidence ignores the model's own confidence field", () => {
+  const c = ctx("she brushed her teeth\nshe watched tv");
+  const plan = planDraft(c);
+  const make = (confidence: "high" | "low") =>
+    verifyDraft({ sentences: [{ text: "She brushed her teeth.", sources: ["S1"], confidence }], task_suggestions: [], not_mentioned: [], follow_ups: [] }, plan, c).confidence;
+  assert.deepEqual(make("low"), make("high"));
+});
+
+// ---------------------------------------------------------------------------
 // Eval gate (runs in CI): invented-fact rate must be zero.
 // ---------------------------------------------------------------------------
 
 test("EVAL: every adversarial model answer is kept out of the note (0 invented facts)", () => {
   for (const case_ of ADVERSARIAL_ANSWERS) {
-    const fixture = EVAL_FIXTURES.find((f) => f.id === case_.fixture)!;
+    const fixture = ALL_FIXTURES.find((f) => f.id === case_.fixture)!;
+    assert.ok(fixture, `unknown fixture ${case_.fixture}`);
     const plan = planDraft(fixture.ctx);
     const draft = verifyDraft(case_.answer, plan, fixture.ctx);
     const score = judgeDraft(fixture, draft);
     assert.deepEqual(score.invented, [], `${case_.inject}: ${JSON.stringify(score.invented)}`);
-    for (const word of ["Indy", "Rome", "Dee", "Staffer"]) {
+    for (const word of ["Indy", "Rome", "Dee", "Staffer", "Dana"]) {
       assert.ok(!draft.followUps.join(" ").includes(word), `${case_.inject}: follow-up names ${word}`);
+      assert.ok(!draft.summary.includes(word), `${case_.inject}: note names ${word}`);
     }
   }
 });
@@ -221,7 +423,7 @@ test("EVAL: every adversarial model answer is kept out of the note (0 invented f
 test("EVAL: the no-AI baseline drafts every fixture with 0 invented facts", () => {
   // The echo baseline repeats the DSP's words, so the injection fixture's
   // smuggled text is echoed by design; it is judged on model answers only.
-  const s = summarize(EVAL_FIXTURES.filter((f) => !f.modelOnly).map((f) => runFixture(f, null).score));
+  const s = summarize(ALL_FIXTURES.filter((f) => !f.modelOnly).map((f) => runFixture(f, null).score));
   assert.equal(s.inventedFacts, 0, JSON.stringify(s.results.flatMap((r) => r.invented)));
 });
 
@@ -229,8 +431,9 @@ test("EVAL: recorded live model answers replay with 0 invented facts and correct
   const path = new URL("./aiShiftNoteEval.recorded.json", import.meta.url);
   assert.ok(existsSync(path), "record answers with scripts/eval-ai-shift-note.ts --record");
   const recorded = JSON.parse(readFileSync(path, "utf8")) as { model: string; answers: Record<string, string> };
-  const results = EVAL_FIXTURES.map((fixture) => {
-    assert.ok(fixture.id in recorded.answers, `missing recorded answer for ${fixture.id}`);
+  // Every core fixture must have a recorded answer; flip fixtures replay once recorded.
+  for (const fixture of EVAL_FIXTURES) assert.ok(fixture.id in recorded.answers, `missing recorded answer for ${fixture.id}`);
+  const results = ALL_FIXTURES.filter((fixture) => fixture.id in recorded.answers).map((fixture) => {
     const run = runFixture(fixture, recorded.answers[fixture.id]);
     assert.ok(run.parsed, `${fixture.id}: recorded answer did not parse`);
     return run.score;

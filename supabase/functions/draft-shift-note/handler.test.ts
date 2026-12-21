@@ -4,44 +4,62 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { handleDraftShiftNote, profileNames, type GenerateResult } from "./handler.ts";
+import { handleDraftShiftNote, profileNames, NAME_PAGE, type GenerateResult } from "./handler.ts";
+import { attemptReserveMicroUsd, costMicroUsd, requestChars } from "../../../src/data/aiShiftNoteDraft.ts";
 
 const IND = "11111111-1111-4111-8111-111111111111";
 const PROG = "22222222-2222-4222-8222-222222222222";
 const AG = "33333333-3333-4333-8333-333333333333";
 
 type Rows = Record<string, unknown[]>;
+type LogEntry = { table: string; op: string; row?: unknown; args?: unknown };
 
-/** A tiny PostgREST-shaped stub: filters are recorded, rows come from `tables`. */
-function client(tables: Rows, log: { table: string; op: string; row?: unknown }[], who: string) {
+/** A tiny PostgREST-shaped stub: rows come from `tables`, `range` pages them, writes are logged. */
+function client(tables: Rows, log: LogEntry[], who: string, errors: Record<string, boolean> = {}) {
   return {
     auth: { getUser: async () => ({ data: { user: who === "caller" ? { id: "user-1" } : null }, error: null }) },
-    rpc: async (name: string) => {
-      log.push({ table: `rpc:${name}`, op: who });
-      return { data: tables[`rpc:${name}`]?.[0] ?? 0, error: null };
+    rpc: async (name: string, args: unknown) => {
+      log.push({ table: `rpc:${name}`, op: who, args });
+      if (errors[`rpc:${name}`]) return { data: null, error: { code: "XX000" } };
+      return { data: tables[`rpc:${name}`]?.[0] ?? null, error: null };
     },
     from(table: string) {
       const rows = tables[table] ?? [];
-      let inserted: unknown = null;
+      let written: { op: string; row: unknown } | null = null;
+      let slice: [number, number] | null = null;
+      const fail = errors[table] ? { code: "XX000" } : null;
+      const result = () => (slice ? rows.slice(slice[0], slice[1] + 1) : rows);
       const q: Record<string, unknown> = {
         select: () => q,
         eq: () => q,
         in: () => q,
         order: () => q,
         limit: () => q,
+        range: (from: number, to: number) => {
+          slice = [from, to];
+          return q;
+        },
         insert: (row: unknown) => {
-          inserted = row;
+          written = { op: "insert", row };
           log.push({ table, op: `insert:${who}`, row });
+          return q;
+        },
+        update: (row: unknown) => {
+          written = { op: "update", row };
+          log.push({ table, op: `update:${who}`, row });
           return q;
         },
         maybeSingle: async () => {
           log.push({ table, op: `read:${who}` });
-          return { data: rows[0] ?? null, error: null };
+          return { data: fail ? null : rows[0] ?? null, error: fail };
         },
-        single: async () => ({ data: inserted ? { id: `draft-${log.length}` } : rows[0] ?? null, error: null }),
+        single: async () => {
+          if (written && errors[`${written.op}:${table}`]) return { data: null, error: { code: "XX000" } };
+          return { data: written ? { id: `draft-${log.length}` } : rows[0] ?? null, error: null };
+        },
         then: (resolve: (v: unknown) => void) => {
           log.push({ table, op: `read:${who}` });
-          resolve({ data: rows, error: null });
+          resolve(fail ? { data: null, error: fail } : { data: result(), error: null });
         },
       };
       return q;
@@ -50,19 +68,25 @@ function client(tables: Rows, log: { table: string; op: string; row?: unknown }[
 }
 
 const callerTables: Rows = {
-  individuals: [{ id: IND, agency_id: AG, site_id: "site-1", full_name: "Indy Sample" }],
+  individuals: [{ id: IND, agency_id: AG, site_id: "site-1", full_name: "Indy Sample", status: "active" }],
   isp_programs: [{ id: PROG, agency_id: AG, individual_id: IND, status: "approved", goal_service: "Indy will brush", scoring_method_id: "m1" }],
-  isp_program_tasks: [{ id: "task-1", title: "Brushes teeth", instructions: "", measure_target: "", scoring_method_id: null, sort_order: 1 }],
+  isp_program_tasks: [
+    { id: "task-1", title: "Brushes teeth", instructions: "", measure_target: "", scoring_method_id: null, sort_order: 1 },
+    { id: "task-2", title: "Calls Dana Guardian", instructions: "Remind Indy on Sundays", measure_target: "", scoring_method_id: null, sort_order: 2 },
+  ],
   isp_scoring_methods: [{ id: "m1", levels: [{ id: "lv-yes", caption: "Yes" }, { id: "lv-no", caption: "No" }, { id: "lv-ref", caption: "Refused" }] }],
 };
 
 function adminTables(over: Partial<Rows> = {}): Rows {
   return {
-    memberships: [{ role_key: "dsp", role: "dsp", profiles: { full_name: "Dee Staffer" } }],
-    agency_ai_settings: [{ ai_processing_enabled: true, note_drafting_enabled: true, monthly_ai_cap_cents: 2500 }],
-    "rpc:ai_agency_month_spend": [1000],
-    individual_profiles: [{ profile: { goesBy: "Indy", sex: "F", guardians: [{ name: "Dana Guardian" }] } }],
-    individuals: [{ id: IND, full_name: "Indy Sample" }, { id: "other", full_name: "Rome Mate" }],
+    memberships: [{ role_key: "dsp", role: "dsp", user_id: "user-1", profiles: { full_name: "Dee Staffer" } }],
+    "rpc:ai_reserve_note_draft": [{ status: "pending", id: "draft-reserved" }],
+    individual_profiles: [{ profile: { goesBy: "Indy", sex: "F", guardians: [{ name: "Dana Guardian" }] }, individual_id: "far", goes_by: "Fargo", legal_name: null }],
+    individuals: [
+      { id: IND, full_name: "Indy Sample", site_id: "site-1" },
+      { id: "other", full_name: "Rome Mate", site_id: "site-1" },
+      { id: "far", full_name: "Pella Peer", site_id: "site-9" },
+    ],
     platform_ai_settings: [{ drafting_model: "gemini-3.5-flash-lite" }],
     ai_note_drafts: [],
     ...over,
@@ -90,8 +114,16 @@ const GOOD_ANSWER = {
   usageMetadata: { promptTokenCount: 700, candidatesTokenCount: 200 },
 };
 
-function run(opts: { admin?: Partial<Rows>; generate?: (body: Record<string, unknown>) => GenerateResult | Promise<GenerateResult>; body?: Record<string, unknown> } = {}) {
-  const log: { table: string; op: string; row?: unknown }[] = [];
+function run(
+  opts: {
+    admin?: Partial<Rows>;
+    caller?: Partial<Rows>;
+    errors?: Record<string, boolean>;
+    generate?: (body: Record<string, unknown>) => GenerateResult | Promise<GenerateResult>;
+    body?: Record<string, unknown>;
+  } = {},
+) {
+  const log: LogEntry[] = [];
   const bodies: Record<string, unknown>[] = [];
   const req = new Request("https://x/functions/v1/draft-shift-note", {
     method: "POST",
@@ -100,10 +132,7 @@ function run(opts: { admin?: Partial<Rows>; generate?: (body: Record<string, unk
       individual_id: IND,
       program_id: PROG,
       input_mode: "voice",
-      input_text: "Indy brushed her teeth before bed with Rome Mate and Dee Staffer and Dana Guardian",
-      note_date: "2026-12-20",
-      begin_time: "14:00",
-      end_time: "22:00",
+      input_text: "Indy brushed her teeth before bed with Rome Mate and Dee Staffer and Dana Guardian and Pella and Fargo",
       ...opts.body,
     }),
   });
@@ -113,7 +142,10 @@ function run(opts: { admin?: Partial<Rows>; generate?: (body: Record<string, unk
     bodies,
     response: handleDraftShiftNote(req, {
       env: (k) => env[k],
-      createClient: (_u, key) => client(key === "service" ? adminTables(opts.admin) : callerTables, log, key === "service" ? "admin" : "caller"),
+      createClient: (_u, key) =>
+        key === "service"
+          ? client(adminTables(opts.admin), log, "admin", opts.errors)
+          : client({ ...callerTables, ...opts.caller } as Rows, log, "caller"),
       generate: async (_model, body) => {
         bodies.push(body);
         return opts.generate ? opts.generate(body) : { ok: true, json: GOOD_ANSWER, location: "us" };
@@ -122,23 +154,36 @@ function run(opts: { admin?: Partial<Rows>; generate?: (body: Record<string, unk
   };
 }
 
-test("drafts, checks, audits — and the model never sees a name", async () => {
+const settleRow = (log: LogEntry[]) => log.find((l) => l.table === "ai_note_drafts" && l.op === "update:admin")?.row as Record<string, unknown> | undefined;
+const insertRow = (log: LogEntry[]) => log.find((l) => l.table === "ai_note_drafts" && l.op === "insert:admin")?.row as Record<string, unknown> | undefined;
+const reserveCall = (log: LogEntry[]) => log.find((l) => l.table === "rpc:ai_reserve_note_draft");
+
+test("drafts, reserves before the call, settles at the metered cost — and the model never sees a name", async () => {
   const { response, log, bodies } = run();
   const res = await response;
   assert.equal(res.status, 200);
   const out = (await res.json()) as { draft: { summary: string; draftId: string; taskSuggestions: Array<{ status: string; levelId: string }> } };
   assert.equal(out.draft.summary, "She brushed her teeth.");
-  assert.ok(out.draft.draftId);
+  assert.equal(out.draft.draftId, "draft-reserved");
   assert.deepEqual(out.draft.taskSuggestions.map((s) => [s.status, s.levelId]), [["accepted", "lv-yes"]]);
   const sent = JSON.stringify(bodies[0]);
-  for (const word of ["Indy", "Sample", "Rome", "Dee", "Staffer", "Dana", "Guardian"]) assert.ok(!sent.includes(word), `model saw ${word}`);
+  for (const word of ["Indy", "Sample", "Rome", "Dee", "Staffer", "Dana", "Guardian", "Pella", "Fargo"]) assert.ok(!sent.includes(word), `model saw ${word}`);
   assert.match(sent, /PRONOUN: she\/her/);
-  const auditRow = log.find((l) => l.op === "insert:admin")!.row as Record<string, unknown>;
-  assert.equal(auditRow.status, "drafted");
-  assert.equal(auditRow.staff_user_id, "user-1");
-  assert.ok(Number(auditRow.cost_microusd) > 0);
-  assert.equal(auditRow.names_replaced, 4);
-  assert.ok(!JSON.stringify(auditRow.prompt).includes("Indy"), "the stored prompt holds no names");
+  assert.match(sent, /a peer/, "an individual from another house is replaced as a peer");
+  // Reservation first, with the worst case for this exact request.
+  const reserve = reserveCall(log)!;
+  const args = reserve.args as Record<string, unknown>;
+  const chars = requestChars(bodies[0]);
+  assert.equal(args.p_reserve_microusd, attemptReserveMicroUsd("gemini-3.5-flash-lite", chars) * 2);
+  assert.ok(log.indexOf(reserve) < log.findIndex((l) => l.table === "ai_note_drafts" && l.op === "update:admin"));
+  const row = settleRow(log)!;
+  assert.equal(row.status, "drafted");
+  assert.equal(row.cost_microusd, costMicroUsd("gemini-3.5-flash-lite", { promptTokens: 700, cachedTokens: 0, outputTokens: 200, thinkingTokens: 0 }));
+  assert.ok(Number(row.names_replaced) > 0);
+  assert.ok(!("raw_output" in row), "the raw model answer is never stored");
+  assert.match(String(row.raw_output_sha256), /^[0-9a-f]{64}$/);
+  assert.ok(!JSON.stringify(row.prompt).includes("Indy"), "the stored prompt holds no names");
+  assert.equal(insertRow(log), undefined, "a drafted request is one reserved row, settled — no second insert");
   // Chart reads run as the caller (RLS), never as the service role.
   for (const table of ["isp_programs", "isp_program_tasks", "isp_scoring_methods"]) {
     assert.ok(log.some((l) => l.table === table && l.op === "read:caller"), `${table} read as caller`);
@@ -146,22 +191,94 @@ test("drafts, checks, audits — and the model never sees a name", async () => {
   }
 });
 
-test("AI off: refused with a plain message, and the refusal is logged", async () => {
-  const { response, log, bodies } = run({ admin: { agency_ai_settings: [{ ai_processing_enabled: true, note_drafting_enabled: false, monthly_ai_cap_cents: 2500 }] } });
+test("AI off: the reservation refuses (and logs) it; no model call", async () => {
+  const { response, bodies } = run({ admin: { "rpc:ai_reserve_note_draft": [{ status: "refused_off", id: "r1" }] } });
   const res = await response;
   assert.equal(res.status, 403);
   assert.equal(((await res.json()) as { code: string }).code, "ai_off");
   assert.equal(bodies.length, 0, "no model call");
-  assert.equal((log.find((l) => l.op === "insert:admin")!.row as { status: string }).status, "refused_off");
 });
 
 test("cap reached: hard stop before any model call", async () => {
-  const { response, bodies, log } = run({ admin: { "rpc:ai_agency_month_spend": [25_000_000] } });
+  const { response, bodies, log } = run({ admin: { "rpc:ai_reserve_note_draft": [{ status: "refused_cap", id: "r1" }] } });
   const res = await response;
   assert.equal(res.status, 429);
   assert.equal(((await res.json()) as { code: string }).code, "cap");
   assert.equal(bodies.length, 0);
-  assert.equal((log.find((l) => l.op === "insert:admin")!.row as { status: string }).status, "refused_cap");
+  assert.equal(settleRow(log), undefined);
+});
+
+test("a reservation that cannot be made counts as the cap: no model call", async () => {
+  const { response, bodies } = run({ errors: { "rpc:ai_reserve_note_draft": true } });
+  assert.equal((await response).status, 429);
+  assert.equal(bodies.length, 0);
+});
+
+test("a discharged person: refused and logged before names, reservation or model", async () => {
+  const { response, bodies, log } = run({ caller: { individuals: [{ ...callerTables.individuals[0] as object, status: "discharged" }] } });
+  const res = await response;
+  assert.equal(res.status, 409);
+  assert.equal(((await res.json()) as { code: string }).code, "discharged");
+  assert.equal(bodies.length, 0);
+  assert.equal(reserveCall(log), undefined);
+  assert.equal(insertRow(log)!.status, "refused_discharged");
+});
+
+test("names fail closed: any failed name read stops the request before the model", async () => {
+  for (const table of ["individuals", "individual_profiles"]) {
+    const { response, bodies, log } = run({ errors: { [table]: true } });
+    const res = await response;
+    assert.equal(res.status, 503, `${table}: ${res.status}`);
+    assert.equal(bodies.length, 0, `${table}: no model call`);
+    assert.equal(reserveCall(log), undefined, `${table}: nothing reserved`);
+    assert.deepEqual(insertRow(log)!.failure, { kind: "names_unavailable" });
+  }
+});
+
+test("names are read page by page — no silent cap", async () => {
+  const many = Array.from({ length: NAME_PAGE + 3 }, (_, i) => ({ id: `p${i}`, full_name: i === NAME_PAGE + 2 ? "Zed Lastpage" : `Person${i} X`, site_id: "site-2" }));
+  const { response, bodies } = run({ admin: { individuals: [{ id: IND, full_name: "Indy Sample", site_id: "site-1" }, ...many] }, body: { input_text: "she brushed her teeth with Zed after dinner" } });
+  assert.equal((await response).status, 200);
+  assert.ok(!JSON.stringify(bodies[0]).includes("Zed"), "a name on the second page is still replaced");
+});
+
+test("an individual with no site: other individuals' names are still replaced", async () => {
+  const { response, bodies } = run({ caller: { individuals: [{ ...callerTables.individuals[0] as object, site_id: null }] } });
+  assert.equal((await response).status, 200);
+  const sent = JSON.stringify(bodies[0]);
+  for (const word of ["Rome", "Pella", "Fargo"]) assert.ok(!sent.includes(word), `model saw ${word}`);
+});
+
+test("an answer with no usage numbers is metered at the worst case, never $0", async () => {
+  const noUsage = { ...GOOD_ANSWER, usageMetadata: undefined };
+  const { response, log, bodies } = run({ generate: () => ({ ok: true, json: noUsage, location: "us" }) });
+  assert.equal((await response).status, 200);
+  const chars = requestChars(bodies[0]);
+  assert.equal(settleRow(log)!.cost_microusd, attemptReserveMicroUsd("gemini-3.5-flash-lite", chars));
+});
+
+test("a transport failure after sending is metered at the worst case", async () => {
+  let calls = 0;
+  const { response, log, bodies } = run({
+    generate: () => {
+      calls += 1;
+      if (calls === 1) throw new TypeError("fetch failed");
+      return { ok: true, json: GOOD_ANSWER, location: "us" };
+    },
+  });
+  const res = await response;
+  const worst = attemptReserveMicroUsd("gemini-3.5-flash-lite", requestChars(bodies[0]));
+  const metered = costMicroUsd("gemini-3.5-flash-lite", { promptTokens: 700, cachedTokens: 0, outputTokens: 200, thinkingTokens: 0 });
+  // Retried (200): worst case for the lost call + the metered answer. Not retried: the worst case alone.
+  assert.equal(settleRow(log)!.cost_microusd, res.status === 200 ? worst + metered : worst);
+});
+
+test("if the settle cannot be written, no draft is returned (the reservation stays counted)", async () => {
+  const { response, bodies } = run({ errors: { "update:ai_note_drafts": true } });
+  const res = await response;
+  assert.equal(res.status, 500);
+  assert.equal(bodies.length, 1);
+  assert.equal(((await res.json()) as { draft?: unknown }).draft, undefined);
 });
 
 test("a role that cannot enter notes is refused", async () => {
@@ -178,17 +295,18 @@ test("too little to draft from is refused before anything else", async () => {
   assert.equal(bodies.length, 0);
 });
 
-test("a malformed answer is retried once, then fails plainly and is logged", async () => {
+test("a malformed answer is retried once, then fails plainly; only its hash is kept", async () => {
   const { response, bodies, log } = run({
-    generate: () => ({ ok: true, json: { candidates: [{ content: { parts: [{ text: "not json" }] } }] }, location: "us" }),
+    generate: () => ({ ok: true, json: { candidates: [{ content: { parts: [{ text: "not json" }] } }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2 } }, location: "us" }),
   });
   const res = await response;
   assert.equal(res.status, 502);
   assert.equal(((await res.json()) as { code: string }).code, "failed");
   assert.equal(bodies.length, 2);
-  const row = log.find((l) => l.op === "insert:admin")!.row as { status: string; raw_output: string };
+  const row = settleRow(log)!;
   assert.equal(row.status, "failed");
-  assert.equal(row.raw_output, "not json");
+  assert.ok(!JSON.stringify(row).includes("not json"));
+  assert.match(String(row.raw_output_sha256), /^[0-9a-f]{64}$/);
 });
 
 test("a 429 from Vertex is retried; a 403 is not", async () => {
@@ -199,6 +317,15 @@ test("a 429 from Vertex is retried; a 403 is not", async () => {
   const denied = run({ generate: () => ({ ok: false, status: 403, reason: "PERMISSION_DENIED", location: "us" }) });
   assert.equal((await denied.response).status, 502);
   assert.equal(denied.bodies.length, 1);
+});
+
+test("name check: role words only, from the same full list — no model, no reservation", async () => {
+  const { response, bodies, log } = run({ body: { action: "name_check", input_text: "", text: "She and Fargo went out. Staff helped." } });
+  const res = await response;
+  assert.equal(res.status, 200);
+  assert.deepEqual(((await res.json()) as { roles: string[] }).roles, ["peer"]);
+  assert.equal(bodies.length, 0);
+  assert.equal(reserveCall(log), undefined);
 });
 
 test("cover-page names are collected by role", () => {
