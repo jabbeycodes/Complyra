@@ -74,6 +74,8 @@ import MobileIsp from "./MobileIsp";
 import MobilePeopleList from "./MobilePeopleList";
 import MobileDischargedList from "./MobileDischargedList";
 import UnpublishedWeekAlert from "../overview/UnpublishedWeekAlert";
+import UpcomingShiftHome from "../scheduling/UpcomingShiftHome";
+import { rememberShiftFocus, shiftIdFromLink } from "../../data/shiftSafeguards";
 import "./mobile.css";
 import { roleDashboardKind } from "../../data/dashboard";
 import { PLACEMENTS_NOT_IN_ACCESS, canReadPlacements } from "../../data/siteCapacity";
@@ -676,6 +678,15 @@ export default function MobileShell({
               />
             )}
 
+            {/* D72/T602: the person's next shift, with Got it. */}
+            <UpcomingShiftHome
+              session={session}
+              sites={workspace.sites}
+              onOpenSchedule={() =>
+                nav.openHubTab ? nav.openHubTab("schedule") : nav.openPage("Employee Hub")
+              }
+            />
+
             {scopedSite && (
               <MobileToday
                 tracking={tracking}
@@ -1127,6 +1138,14 @@ export default function MobileShell({
                     className={`msh-row${unread ? " msh-row-unread" : ""}`}
                     onClick={() => {
                       if (unread) void markNotificationsRead(unreadIds);
+                      // D72: a shift notice opens that shift (staff) or
+                      // Team Schedule (schedulers).
+                      if (row.type.startsWith("hr.shift_")) {
+                        const tab = row.deep_link.startsWith("/hub/team-schedule") ? "team-schedule" : "schedule";
+                        rememberShiftFocus(shiftIdFromLink(row.deep_link));
+                        if (nav.openHubTab) nav.openHubTab(tab);
+                        else nav.openPage("Employee Hub");
+                      }
                     }}
                   >
                     <span className="msh-row-main">

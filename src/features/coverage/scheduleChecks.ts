@@ -38,7 +38,7 @@ export interface ApprovedLeave {
   dates: string[];
 }
 
-export type CheckReasonKind = "overtime" | "uncleared" | "time_off";
+export type CheckReasonKind = "overtime" | "uncleared" | "time_off" | "not_ready";
 
 export interface AssignmentCheck {
   /** Hard stops: the shift cannot be saved as is. */
@@ -110,6 +110,8 @@ export function checkAssignment(input: {
   approvedLeave: readonly ApprovedLeave[];
   uncleared: boolean;
   lines: OvertimeLines;
+  /** T586: the person's unmet readiness requirements (empty = READY or not read). */
+  notReady?: readonly string[];
 }): AssignmentCheck {
   const others = input.agencyShifts.filter((shift) => shift.id !== input.shiftId);
   const blockers: string[] = [];
@@ -156,6 +158,15 @@ export function checkAssignment(input: {
     });
   }
 
+  if (input.notReady && input.notReady.length > 0) {
+    const shown = input.notReady.slice(0, 3).join("; ");
+    const more = input.notReady.length > 3 ? `; and ${input.notReady.length - 3} more` : "";
+    needsReason.push({
+      kind: "not_ready",
+      text: `${input.staffName} is NOT READY: ${shown}${more}. Publishing them needs a manager's reason.`,
+    });
+  }
+
   return { blockers, needsReason, warnings, weekHours };
 }
 
@@ -163,6 +174,7 @@ const OVERRIDE_LABELS: Record<CheckReasonKind, string> = {
   overtime: "Overtime reason",
   uncleared: "Not-cleared override",
   time_off: "Working approved time off",
+  not_ready: "Published while NOT READY",
 };
 
 /** What a shift's notes carry when a scheduler overrode a check. */
@@ -207,6 +219,8 @@ export function planBulkRows<T extends BulkRow>(input: {
   unclearedIds: ReadonlySet<string>;
   lines: OvertimeLines;
   nameOf: (staffId: string) => string;
+  /** T586: NOT READY staff are never put on the floor by a bulk fill. */
+  notReadyIds?: ReadonlySet<string>;
 }): { keep: T[]; skipped: { row: T; why: string }[] } {
   const keep: T[] = [];
   const skipped: { row: T; why: string }[] = [];
@@ -215,6 +229,10 @@ export function planBulkRows<T extends BulkRow>(input: {
     const name = input.nameOf(row.staffId);
     if (input.unclearedIds.has(row.staffId)) {
       skipped.push({ row, why: `${name} is not cleared to work alone` });
+      continue;
+    }
+    if (input.notReadyIds?.has(row.staffId)) {
+      skipped.push({ row, why: `${name} is NOT READY` });
       continue;
     }
     if (placed.some((shift) => shift.staffId === row.staffId && overlaps(shift, row))) {

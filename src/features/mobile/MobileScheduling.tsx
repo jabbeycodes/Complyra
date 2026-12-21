@@ -22,6 +22,8 @@ import {
 } from "../coverage/coverageWeek";
 import { centralTodayIso, formatCentralTime } from "./mar";
 import MobileSheet from "./MobileSheet";
+import { ConfirmShiftRemoval } from "../scheduling/ShiftSafeguards";
+import { shiftWhen } from "../../data/shiftSafeguards";
 import { useAssigneeClearanceWarning } from "../training/clearanceWarning";
 import { AssigneeReadinessFlag } from "../readiness/ReadinessVerdict";
 import {
@@ -79,6 +81,8 @@ export default function MobileScheduling({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [assignShift, setAssignShift] = useState<HrShift | null>(null);
+  // T588: the shift waiting on "Yes, cancel the shift".
+  const [removing, setRemoving] = useState<HrShift | null>(null);
   const loadTicket = useRef(0);
 
   const canManage =
@@ -153,7 +157,12 @@ export default function MobileScheduling({
       });
       // The desktop board's own "Take off": the shift row is cancelled.
       await store.updateShift(shift.id, { status: "cancelled" });
-      setNotice("Shift taken off the board.");
+      setRemoving(null);
+      setNotice(
+        shift.staffId && shift.status === "published"
+          ? `Shift cancelled. ${nameById.get(shift.staffId) ?? "The staff member"} was notified.`
+          : "Shift taken off the board.",
+      );
       await load(siteId, weekStart);
     } catch (err) {
       setError(
@@ -176,7 +185,11 @@ export default function MobileScheduling({
       });
       await store.updateShift(shift.id, { staffId });
       setAssignShift(null);
-      setNotice(`${nameById.get(staffId) ?? "Staff member"} is on the shift now.`);
+      setNotice(
+        shift.status === "published"
+          ? `${nameById.get(staffId) ?? "Staff member"} is on the shift now and was notified just now.`
+          : `${nameById.get(staffId) ?? "Staff member"} is on the shift now.`,
+      );
       await load(siteId, weekStart);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the assignment.");
@@ -299,7 +312,7 @@ export default function MobileScheduling({
                           type="button"
                           className="msh-chip-button"
                           disabled={busy}
-                          onClick={() => void takeOff(shift)}
+                          onClick={() => setRemoving(shift)}
                         >
                           Take off
                         </button>
@@ -313,6 +326,16 @@ export default function MobileScheduling({
         ))
       )}
 
+      {removing && (
+        <ConfirmShiftRemoval
+          description={shiftWhen(removing.startsAt, removing.endsAt)}
+          staffName={removing.staffId ? nameById.get(removing.staffId) ?? "Staff member" : null}
+          published={removing.status === "published"}
+          busy={busy}
+          onConfirm={() => void takeOff(removing)}
+          onClose={() => setRemoving(null)}
+        />
+      )}
       {assignShift && (
         <AssignSheet
           api={api}

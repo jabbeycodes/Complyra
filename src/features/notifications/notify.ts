@@ -86,6 +86,11 @@ export type NotificationType =
   | "hr.open_shift_picked_up"
   | "hr.open_shift_approved"
   | "hr.open_shift_denied"
+  | "hr.shift_scheduled"
+  | "hr.shift_changed"
+  | "hr.shift_cancelled"
+  | "hr.shift_reminder"
+  | "hr.shift_unpublished_soon"
   | "candidate.submitted"
   | "cover_sheet.manager_requested"
   | "cover_sheet.completed";
@@ -155,6 +160,11 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "hr.open_shift_picked_up",
   "hr.open_shift_approved",
   "hr.open_shift_denied",
+  "hr.shift_scheduled",
+  "hr.shift_changed",
+  "hr.shift_cancelled",
+  "hr.shift_reminder",
+  "hr.shift_unpublished_soon",
   "candidate.submitted",
   "cover_sheet.manager_requested",
   "cover_sheet.completed",
@@ -386,6 +396,11 @@ export const NOTIFICATION_META: Record<
   "screening.due_soon": { status: "expiring", label: "Health screening due soon" },
   "screening.overdue": { status: "expired", label: "Health screening overdue" },
   "hr.open_shift_denied": { status: "expired", label: "Open shift not approved" },
+  "hr.shift_scheduled": { status: "pending", label: "You are scheduled" },
+  "hr.shift_changed": { status: "late", label: "Your shift changed" },
+  "hr.shift_cancelled": { status: "expired", label: "Your shift was cancelled" },
+  "hr.shift_reminder": { status: "pending", label: "Shift reminder" },
+  "hr.shift_unpublished_soon": { status: "late", label: "Shift starts soon but is not published" },
   "delegation.review_ready": { status: "pending", label: "Delegation ready for review" },
   "physician_order.due_soon": { status: "expiring", label: "Physician orders due soon" },
   "physician_order.overdue": { status: "expired", label: "Physician orders overdue" },
