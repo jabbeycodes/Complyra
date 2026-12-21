@@ -21,6 +21,7 @@ import {
   planDraft,
   pronounFromSexCode,
   renderTokens,
+  reportedFirstPerson,
   scrubNames,
   segmentInput,
   stem,
@@ -700,6 +701,116 @@ test("review 3: a score comment that is not an exact rendering is dropped; the s
 test("review 3: the system prompt asks for exact renderings (so the model's sentences can pass the gate)", () => {
   assert.match(DRAFT_SYSTEM_INSTRUCTION, /exact words, in the same order/);
   assert.doesNotMatch(DRAFT_SYSTEM_INSTRUCTION, /past tense/);
+});
+
+// ---------------------------------------------------------------------------
+// Review 4 (#514, comment 7913622418): object-as-modifier and reported-speech
+// first person. Both closed structurally: the task word must be the HEAD of
+// its phrase, and a reporting verb followed by first-person words is held.
+// ---------------------------------------------------------------------------
+
+const YES_LEVELS = [{ id: "y", caption: "Yes" }, { id: "n", caption: "No" }, { id: "r", caption: "Refused" }];
+
+function showersProbe(said: string) {
+  const c = ctx(said, { tasks: [{ id: "shower", title: "Showers", levels: YES_LEVELS }] });
+  const plan = planDraft(c);
+  return verifyDraft(
+    { sentences: [], task_suggestions: [{ task: "T1", level: "L1", comment: "", sources: ["S1"], confidence: "high" }], not_mentioned: [], follow_ups: [] },
+    plan,
+    c,
+  ).taskSuggestions[0];
+}
+
+const MODIFIER_PROBES = [
+  "She had shower supplies.",
+  "She had a shower chair delivered.",
+  "She took a shower chair to her room.",
+  "She took her shower supplies to the bathroom.",
+  "She did her shower routine.",
+  "She got her shower supplies.",
+  // Same class, other shapes: a new object after the task verb, a help phrase about something else.
+  "She showered the dog.",
+  "She completed her shower checklist.",
+];
+
+test("review 4, item 1: a task word modifying another noun never scores Showers: Yes", () => {
+  for (const said of MODIFIER_PROBES) {
+    const score = showersProbe(said);
+    assert.equal(score.status, "rejected", `${said} → Showers: Yes must be rejected (${score.flags.join(",")})`);
+    assert.ok(score.flags.includes("no_completion"), `${said}: ${score.flags.join(",")}`);
+  }
+  // Brushes teeth: the object noun as a modifier is the same class.
+  assert.equal(probe("She brushed her teeth guard.", null, { task: "T2", level: "L1" }).score.status, "rejected");
+  assert.equal(probe("I helped her with her shower routine.", null, { task: "T1", level: "L1" }).score.status, "rejected");
+});
+
+test("review 4, item 1 controls: the task as head of its phrase still scores", () => {
+  const faithful = [
+    "She took a shower at 7.",
+    "She had a shower before lunch.",
+    "She took a shower.",
+    "She had a shower this morning.",
+    "She took her shower independently.",
+    "She took a shower with staff help.",
+    "She showered.",
+    "She showered at 7 pm.",
+    "She showered herself.",
+    "She got a shower before bed.",
+    "She did her shower.",
+  ];
+  for (const said of faithful) {
+    const score = showersProbe(said);
+    assert.equal(score.status, "accepted", `${said} → Showers: Yes (${score.flags.join(",")})`);
+  }
+  assert.equal(probe("She brushed her teeth before bed.", null, { task: "T2", level: "L1" }).score.status, "accepted");
+  assert.equal(probe("I helped her brush her teeth.", null, { task: "T2", level: "L1" }).score.status, "accepted");
+});
+
+test("review 4, item 2: reported speech with first-person words is held as check, never inserted", () => {
+  const cases: Array<[string, string]> = [
+    ["She said I brushed her teeth.", "She said staff brushed her teeth."],
+    ["She told me I brushed her teeth.", "She told staff staff brushed her teeth."],
+    ["She said I helped her shower.", "She said staff helped her shower."],
+    ["She asked if I could help her shower.", "She asked if staff could help her shower."],
+    ["Her roommate said we took her phone.", "A roommate said staff took her phone."],
+    ["She said my shower was cold.", "She said staff's shower was cold."],
+    ["She yelled that I was mean.", "She yelled that staff was mean."],
+  ];
+  for (const [said, sentence] of cases) {
+    const { sentence: s, draft } = probe(said, sentence);
+    assert.equal(s.status, "check", `${said} → ${sentence} (${s.flags.join(",")})`);
+    assert.ok(s.flags.includes("reported_speech"), `${said}: ${s.flags.join(",")}`);
+    assert.equal(draft.summary, "", `${said}: nothing reaches the note`);
+  }
+  // A score read from reported speech is held, never applied — whoever "I" is.
+  for (const said of ["She said, I helped her brush her teeth.", "She said, she brushed her teeth."]) {
+    const { score } = probe(said, null, { task: "T2", level: "L1" });
+    assert.notEqual(score.status, "accepted", `${said} (${score.flags.join(",")})`);
+  }
+  // A comment rendered from reported first person is dropped.
+  const commented = probe("She refused her shower and said I was mean.", null, { task: "T1", level: "L3", comment: "She refused her shower and said staff was mean." });
+  assert.equal(commented.score.comment, "");
+});
+
+test("review 4, item 2 controls: direct first person and reports without first person stay accepted", () => {
+  const faithful: Array<[string, string]> = [
+    ["I showered her.", "Staff showered her."],
+    ["I helped her brush her teeth.", "Staff helped her brush her teeth."],
+    ["She said she was tired.", "She said she was tired."],
+    ["She told me she was tired.", "She told staff she was tired."],
+    ["She said to me she was hungry.", "She said to staff she was hungry."],
+    ["I asked her if she wanted a snack.", "Staff asked her if she wanted a snack."],
+    ["I told her it was time for bed.", "Staff told her it was time for bed."],
+  ];
+  for (const [said, sentence] of faithful) {
+    const { sentence: s } = probe(said, sentence);
+    assert.equal(s.status, "accepted", `${said} → ${sentence} (${s.flags.join(",")})`);
+  }
+  assert.equal(reportedFirstPerson("She said I brushed her teeth."), true);
+  assert.equal(reportedFirstPerson("I said she brushed her teeth."), false);
+  assert.equal(reportedFirstPerson("She told me she showered. I helped her dress."), false, "a report ends at its sentence");
+  // A direct score with no reporting verb is unaffected.
+  assert.equal(probe("I helped her brush her teeth and she said thanks.", null, { task: "T2", level: "L1" }).score.status, "accepted");
 });
 
 // ---------------------------------------------------------------------------

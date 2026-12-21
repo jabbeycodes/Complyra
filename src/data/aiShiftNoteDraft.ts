@@ -27,10 +27,15 @@
  *     contractions differing. Everything else is held back as "check before
  *     adding". So a modality, relation, number or actor cue the sentence
  *     drops, adds or moves fails closed whether or not any word list knows
- *     it. An ISP score needs the task's own distinctive words and a
- *     constrained completion structure (`taskDone`): the individual as the
- *     stated subject (or staff helping her), the past-tense task verb right
- *     after it, and the task object right after its verb. This is a
+ *     it. A sentence rendered from reported speech with first-person words
+ *     ("She said I brushed her teeth") is held too: without quote marks the
+ *     DSP's "I" may be the person quoted, so I→staff would invent the actor
+ *     (`reportedFirstPerson`). An ISP score needs the task's own distinctive
+ *     words and a constrained completion structure (`taskDone`): the
+ *     individual as the stated subject (or staff helping her), the
+ *     past-tense task verb right after it, and the task object right after
+ *     its verb as the HEAD of its phrase ("had shower supplies" is about the
+ *     supplies). A score read from reported speech is held. This is a
  *     structural word check, not a meaning check — the DSP still reads every
  *     line, and the panel says so.
  *  3. No people's names reach the model. Known names (the individual,
@@ -858,6 +863,12 @@ interface Clause {
    * `lead`, it never defaults to the individual. ISP scores need it.
    */
   subject: Actor | null;
+  /**
+   * The clause follows a reporting verb in its sentence ("She said, she
+   * showered"; "She said I helped her brush her teeth"): it is what someone
+   * reported, not what the DSP saw. Never completion evidence on its own.
+   */
+  reported: boolean;
 }
 
 /** Discourse words skipped before a stated subject ("so tonight she …"). */
@@ -1044,6 +1055,7 @@ function analyzeClause(text: string, pronoun: DraftPronoun | null, question = fa
     relation: relationOf(words, pronoun),
     boundNumbers: bindNumbers(words),
     subject: statedSubject(words, pronoun),
+    reported: false,
   };
 }
 
@@ -1051,6 +1063,8 @@ interface ClausePart {
   text: string;
   /** The sentence it came from ended in "?". */
   question: boolean;
+  /** Index of the sentence it came from. */
+  sentence: number;
   /** Joined to the clause before it by a comma, "and", "or" or "plus" (not but / so / because / then). */
   coordinated: boolean;
 }
@@ -1064,7 +1078,7 @@ interface ClausePart {
 function splitClauses(text: string): ClausePart[] {
   const merged: ClausePart[] = [];
   const sentences = normalizeForCheck(text).split(/(?<=[.;:!?])\s+|[.;:!]+$/);
-  for (const sentence of sentences) {
+  for (const [sentenceIndex, sentence] of sentences.entries()) {
     if (!/[A-Za-z0-9]/.test(sentence)) continue;
     const question = /\?\s*$/.test(sentence);
     const pieces = sentence
@@ -1088,12 +1102,12 @@ function splitClauses(text: string): ClausePart[] {
         carryCoordinated = joinedCoordinated;
         continue;
       }
-      merged.push({ text: joined, question, coordinated: joinedCoordinated && merged.length > 0 });
+      merged.push({ text: joined, question, sentence: sentenceIndex, coordinated: joinedCoordinated && merged.length > 0 });
       carry = "";
     }
     if (carry) {
       if (merged.length) merged[merged.length - 1] = { ...merged[merged.length - 1], text: `${merged[merged.length - 1].text} ${carry}` };
-      else merged.push({ text: carry, question, coordinated: false });
+      else merged.push({ text: carry, question, sentence: sentenceIndex, coordinated: false });
     }
   }
   return merged;
@@ -1107,6 +1121,48 @@ const NOT_PAST_ED = new Set(["bed", "red", "shed", "seed", "feed", "speed", "nee
  * continuation of "refused to …" / "will …". Only the closed irregular VERB
  * list or a regular -ed form — never an irregular plural noun ("teeth").
  */
+/**
+ * Reporting verbs: what follows them is someone's report, not what the DSP
+ * saw. Dictation carries no quote marks, so after one of these the DSP's
+ * "I"/"me"/"my" may be the person being quoted ("She said I brushed her
+ * teeth" can be her own words: "I brushed my teeth").
+ */
+const REPORTING_VERB =
+  /^(?:sa(?:y|ys|id|ying)|tell(?:s|ing)?|told|ask(?:s|ed|ing)?|stat(?:e|es|ed|ing)|report(?:s|ed|ing)?|mention(?:s|ed|ing)?|shar(?:e|es|ed|ing)|explain(?:s|ed|ing)?|claim(?:s|ed|ing)?|yell(?:s|ed|ing)?|shout(?:s|ed|ing)?|scream(?:s|ed|ing)?|repl(?:y|ies|ied|ying)|answer(?:s|ed|ing)?|respond(?:s|ed|ing)?|announc(?:e|es|ed|ing)|whisper(?:s|ed|ing)?|complain(?:s|ed|ing)?|insist(?:s|ed|ing)?|admit(?:s|ted|ting)?|exclaim(?:s|ed|ing)?|text(?:s|ed|ing)?|wr(?:ite|ites|ote|iting)|according)$/;
+
+export function isReportingVerb(word: string): boolean {
+  return REPORTING_VERB.test(word);
+}
+
+const FIRST_PERSON = /^(?:i|i'm|i've|i'd|i'll|me|my|mine|myself|we|we're|we've|we'd|we'll|us|our|ours|ourselves|let's)$/;
+
+/**
+ * A sentence of `text` has a reporting verb followed by first-person words.
+ * There the I → staff rendering can invent the actor, so the text is held
+ * for the DSP to check, never inserted. The narrator as the verb's own
+ * listener is exempt — "She told me she showered", "She said to me …" —
+ * because that "me" is outside the report.
+ */
+export function reportedFirstPerson(text: string): boolean {
+  for (const sentence of normalizeForCheck(text).split(/(?<=[.;!?])\s+/)) {
+    const words = tokens(sentence);
+    let after = -1;
+    for (let i = 0; i < words.length; i += 1) {
+      if (after < 0) {
+        if (!isReportingVerb(words[i])) continue;
+        after = i + 1;
+        // The listener: "told me", "asked us", "said to me".
+        if (/^(?:me|us)$/.test(words[after] ?? "")) after += 1;
+        else if (words[after] === "to" && /^(?:me|us)$/.test(words[after + 1] ?? "")) after += 2;
+        i = after - 1;
+        continue;
+      }
+      if (FIRST_PERSON.test(words[i])) return true;
+    }
+  }
+  return false;
+}
+
 export function isPastForm(word: string): boolean {
   if (PAST_FORMS.has(word)) return true;
   return word.length > 3 && /ed$/.test(word) && !NOT_PAST_ED.has(word);
@@ -1114,9 +1170,16 @@ export function isPastForm(word: string): boolean {
 
 export function clausesOf(text: string, pronoun: DraftPronoun | null): Clause[] {
   const out: Clause[] = [];
+  let reportingSentence = -1;
   for (const part of splitClauses(text)) {
     const clause = analyzeClause(part.text, pronoun, part.question);
     const prev = out.at(-1);
+    // Every clause after a reporting verb in the same sentence is reported
+    // content ("She said, she showered"). The verb's own clause cannot score
+    // anyway: a score needs the task verb straight after the subject, and
+    // "she said …" puts the reporting verb there.
+    if (reportingSentence === part.sentence) clause.reported = true;
+    if (clause.words.some(isReportingVerb)) reportingSentence = part.sentence;
     // Scope carries over a coordinated clause with no subject of its own that
     // continues the same verb chain: "She refused to shower and brush her
     // teeth" — the refusal covers "brush her teeth"; "She will shower and
@@ -1501,6 +1564,7 @@ export type ClaimFlag =
   | "possible_name"
   | "too_long"
   | "reworded"
+  | "reported_speech"
   | "empty";
 
 export interface DraftSource {
@@ -1642,6 +1706,38 @@ const OTHER_DAY = /^(?:yesterday|tomorrow|last|next|upcoming|scheduled|weekend|w
 const OBJECT_SKIP = new Set(["a", "an", "the", "her", "his", "their", "its", "some"]);
 
 /**
+ * Words that may follow the task phrase without changing what was done: a
+ * preposition or joining word that opens an adjunct ("took a shower AT 7",
+ * "had a shower BEFORE lunch"), a time word, a reflexive, or a closed set of
+ * manner adverbs. Closed list, fail-closed: anything else — above all a
+ * content word — means the task word was not the head of its phrase.
+ */
+const TASK_PHRASE_END = new Set(
+  (
+    "at before after during until till since by with without in on around about for from to " +
+    "and or but then so while when as once again " +
+    "today tonight this that earlier later early " +
+    "herself himself themselves themself myself " +
+    "independently alone quickly slowly well safely fully thoroughly too also"
+  ).split(" "),
+);
+
+/**
+ * The task phrase ends at `j` with the task word as its HEAD. "She took a
+ * shower at 7" ends cleanly; "She had shower supplies", "She took a shower
+ * chair to her room", "She did her shower routine" do not — a content word
+ * straight after the task noun means the completion is about THAT thing (the
+ * supplies, the chair, the routine), with the task word only modifying it.
+ * Likewise a determiner right before the stop opens a new object ("She
+ * showered the dog"): the task verb acted on something else.
+ */
+function taskPhraseEnds(w: string[], j: number): boolean {
+  if (j >= w.length) return true;
+  if (OBJECT_SKIP.has(w[j - 1] ?? "")) return false;
+  return TASK_PHRASE_END.has(w[j]);
+}
+
+/**
  * The clause says THIS task was done this shift. Not a cue list: a
  * constrained structure the clause must match exactly, fail-closed —
  *
@@ -1693,7 +1789,8 @@ function taskDone(clause: Clause, keyWords: string[], pronoun: DraftPronoun | nu
       else if (isKey(w[j])) matched.push(w[j++]);
       else break;
     }
-    return matched.length > 0 && keyWords.every((k) => matched.some((m) => sameWord(m, k)));
+    if (!(matched.length > 0 && keyWords.every((k) => matched.some((m) => sameWord(m, k))))) return false;
+    return taskPhraseEnds(w, j);
   };
   if (clause.subject === "IND") {
     if (w[i] === "independently") i += 1;
@@ -1799,7 +1896,14 @@ export function verifyDraft(raw: RawDraft, plan: DraftPlan, ctx: Pick<DraftConte
       if (renderedKey === null) {
         flags.push("reworded");
         status = "check";
-      } else if (!sourceKeys.includes(renderedKey)) {
+      } else if (reportedFirstPerson(segmentByKey.get(renderedKey)?.text ?? "")) {
+        // "She said I brushed her teeth" → "She said staff brushed her teeth":
+        // the DSP's "I" may be the person quoted, so staff as the actor is a
+        // guess. Held for the DSP, never inserted.
+        flags.push("reported_speech");
+        status = "check";
+      }
+      if (status === "accepted" && renderedKey !== null && !sourceKeys.includes(renderedKey)) {
         sourceKeys = plan.segments.map((s) => s.key).filter((k) => k === renderedKey || sourceKeys.includes(k));
       }
     }
@@ -1842,6 +1946,12 @@ export function verifyDraft(raw: RawDraft, plan: DraftPlan, ctx: Pick<DraftConte
     const titleWords = taskKeyWords(entry.scrubbed.title);
     const taskClauses = said.flatMap((s) => clausesOf(s.text, pronoun)).filter((clause) => namesTask(clause, titleWords));
     if (said.length && taskClauses.length === 0) flags.push("unrelated_source");
+    // A score read from reported speech ("She said, I helped her brush her
+    // teeth"; "She said, she showered") is someone's report, not what the DSP
+    // saw — and the DSP's "I" may be the person quoted. Held, never applied.
+    if (taskClauses.some((c) => c.reported)) {
+      flags.push("reported_speech");
+    }
     if (level && taskClauses.length) {
       const kind = levelKind(level.caption);
       const caption = entry.scrubbed.captions.get(levelKey) ?? level.caption;
@@ -1894,6 +2004,10 @@ export function verifyDraft(raw: RawDraft, plan: DraftPlan, ctx: Pick<DraftConte
         // what was said is dropped. The score itself stands or falls on its own checks.
         comment = "";
         flags.push("comment_dropped");
+      } else if (reportedFirstPerson(segmentByKey.get(renderedFrom(comment, [...said, ...plan.segments], pronoun) ?? "")?.text ?? "")) {
+        // Same reported-speech gate as a sentence: staff as the actor would be a guess.
+        comment = "";
+        flags.push("comment_dropped");
       } else {
         sourceKeys = checked.segmentKeys;
       }
@@ -1901,7 +2015,7 @@ export function verifyDraft(raw: RawDraft, plan: DraftPlan, ctx: Pick<DraftConte
     let status: ClaimStatus = "accepted";
     if (flags.some((f) => f === "unknown_level" || f === "no_source" || f === "unrelated_source" || f === "level_contradicted" || f === "no_completion")) {
       status = "rejected";
-    } else if (flags.some((f) => f === "level_not_stated" || f === "name_removed" || f === "untraced_words")) {
+    } else if (flags.some((f) => f === "level_not_stated" || f === "name_removed" || f === "untraced_words" || f === "reported_speech")) {
       status = "check";
     }
     // What is shown and stored is the names-replaced title and caption, never the raw plan text.
