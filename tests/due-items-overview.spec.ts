@@ -94,7 +94,14 @@ test("Individual chart carries the alone-time editor and MAR check-off", async (
   await expect(mar).toContainText("Levetiracetam", { timeout: 8_000 });
   await expect(mar.getByRole("button", { name: "Given" }).first()).toBeVisible();
   await expect(mar.getByRole("button", { name: "On hold" }).first()).toBeVisible();
-  await expect(mar).not.toContainText("Lorazepam"); // PRN never appears
+  // T617: PRN meds are never scheduled dose rows; they live only in the
+  // MAR Day's PRN section, with "Log PRN dose".
+  const prnSection = mar.locator(".mar-prn");
+  await expect(prnSection).toContainText("Lorazepam");
+  await expect(prnSection.getByRole("button", { name: "Log PRN dose" })).toBeVisible();
+  await expect(
+    mar.locator(".mar-row:not(.mar-prn-row)", { hasText: "Lorazepam" }),
+  ).toHaveCount(0);
   await mar.screenshot({ path: shotPath("ellis-chart-mar.png") });
 });
 
