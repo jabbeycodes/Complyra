@@ -323,6 +323,8 @@ interface EmployeeHubShellProps {
    * BinderBoardTab's initial view on mount; absent on every ordinary
    * navigation, which keeps landing on the board exactly as before. */
   focusSubview?: string;
+  /** T571: open the binder on this staff member (Staff page "View assignments"). */
+  focusStaffId?: string;
   /** The viewer's active staff-assignment site ids (WorkspaceView). Used to
    * scope the scheduling forms' staff/site options for site-scoped roles. */
   assignmentSiteIds?: string[];
@@ -751,6 +753,7 @@ export function EmployeeHubShell({
   logoDataUrl,
   initialTab,
   focusSubview,
+  focusStaffId,
   assignmentSiteIds,
   openShiftStore,
   onLateClockIn,
@@ -850,7 +853,7 @@ export function EmployeeHubShell({
   // Sections fade in only after someone taps a tab, never on first paint.
   const [tabTouched, setTabTouched] = useState(false);
   /** The board's "Open binder" jump: which staff member's binder to open. */
-  const [binderFocusId, setBinderFocusId] = useState<string | null>(null);
+  const [binderFocusId, setBinderFocusId] = useState<string | null>(focusStaffId ?? null);
   /** A candidate record's "Cover sheet" jump: whose sheet to open. */
   const [coverSheetFocus, setCoverSheetFocus] = useState<string | null>(null);
   /** The binder's Performance-section jump: whose file to open. */
@@ -6733,6 +6736,7 @@ function AccrualPoliciesCard({ store }: { store: HrStore }) {
 export default function EmployeeHubPage({
   focusTab,
   focusSubview,
+  focusStaffId,
   onFocusHandled,
   onTabChange,
 }: {
@@ -6743,6 +6747,8 @@ export default function EmployeeHubPage({
   /** Deep-link subview inside focusTab (Settings discovery: "templates"
    * for the Binder Board's template editor). Consumed with focusTab. */
   focusSubview?: string | null;
+  /** T571: open the binder on this staff member. Consumed with focusTab. */
+  focusStaffId?: string | null;
   onFocusHandled?: () => void;
   /** T171 tab leg: the open tab (null = the default), for the address. */
   onTabChange?: (tab: string | null) => void;
@@ -6847,6 +6853,7 @@ export default function EmployeeHubPage({
       logoDataUrl={workspace?.branding.logoUrl ?? null}
       initialTab={focusTab ?? undefined}
       focusSubview={focusSubview ?? undefined}
+      focusStaffId={focusStaffId ?? undefined}
       onLateClockIn={(input) => api.noteLateClockIn(input)}
       onTabChange={onTabChange}
     />

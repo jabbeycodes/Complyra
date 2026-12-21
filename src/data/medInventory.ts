@@ -42,7 +42,7 @@ export interface ProjectInventoryInput {
   today?: string;
   /** PRN doses given since delivery. Dated outside [deliveredOn, today] are ignored. */
   dosesLogged?: Array<{ date: string; pills: number }>;
-  /** Refused / held / wasted dose exceptions in the window: their pills are subtracted. */
+  /** Wasted-pill exceptions in the window: their pills are subtracted (T615: callers pass Wasted only). */
   doseExceptions?: Array<{ date: string; pills: number }>;
   /** Days of doses remaining that trigger a reorder alert. */
   lowThresholdDays?: number;
@@ -64,8 +64,8 @@ export interface InventoryProjection {
  *
  * Scheduled meds drop by dosesPerDay for each full calendar day since the
  * delivery-day count. PRN meds never auto-drop; only logged PRN doses
- * decrement them. Refused / held / wasted dose exceptions subtract pills for
- * any med kind. Status: "out" at zero pills, "critical" at <= 2 days (or
+ * decrement them. Wasted pills subtract for any med kind; refused and held
+ * doses never leave the bottle (T615), so they are not passed in. Status: "out" at zero pills, "critical" at <= 2 days (or
  * <= 2 pills for PRN), "low" at or under the reorder threshold, else "ok".
  */
 export function projectInventory(input: ProjectInventoryInput): InventoryProjection {
@@ -90,9 +90,9 @@ export function projectInventory(input: ProjectInventoryInput): InventoryProject
       if (on >= deliveredOn && on <= today && dose.pills > 0) prnUsed += dose.pills;
     }
   }
-  // Refused / held / wasted dose exceptions subtract pills for scheduled AND
-  // PRN meds — a wasted dose is gone regardless of schedule. Out-of-window
-  // exceptions (before delivery or after today) are ignored.
+  // Wasted pills subtract for scheduled AND PRN meds — a wasted dose is
+  // gone regardless of schedule. Out-of-window exceptions (before delivery
+  // or after today) are ignored.
   let exceptionUsed = 0;
   for (const exception of doseExceptions) {
     const on = exception.date.slice(0, 10);
@@ -145,6 +145,16 @@ export function compareDeliveryRecency(
   return b.id.localeCompare(a.id);
 }
 
+/**
+ * T615: does this dose exception take pills out of the supply? Only Wasted
+ * does — a refused or held dose was never taken, so its pill remains on
+ * hand. One rule for the forecast, the countdown and the server's
+ * expected-count RPC (record_medication_delivery).
+ */
+export function exceptionDeductsPills(kind: DoseExceptionKind): boolean {
+  return kind === "wasted";
+}
+
 export interface ProjectMedInventoryInput {
   med: Medication;
   /** Stored Phase-6 row, if one exists for this medication. */
@@ -153,7 +163,8 @@ export interface ProjectMedInventoryInput {
   deliveries: MedicationDelivery[];
   /** PRN doses logged since delivery (hosted backend reads prn_dose_logs). */
   prnDoses: Array<{ date: string; pills: number }>;
-  /** Refused / held / wasted dose exceptions (subtracted from the forecast). */
+  /** Refused / held / wasted dose exceptions. Only Wasted pills are subtracted
+   * from the forecast (T615); all kinds stay on the view's history list. */
   doseExceptions: MedDoseException[];
   today?: string;
 }
@@ -184,8 +195,11 @@ export function projectMedInventory(input: ProjectMedInventoryInput): MedInvento
     const on = dose.date.slice(0, 10);
     return on >= anchorDate.slice(0, 10) && on <= today;
   });
+  // T615: only Given doses (time-based for scheduled meds), PRN doses and
+  // Wasted pills deduct. A refused or held dose's pill stays in the bottle.
   const inWindowExceptions = input.doseExceptions
     .filter((exception) => {
+      if (!exceptionDeductsPills(exception.kind)) return false;
       const on = exception.occurredOn.slice(0, 10);
       return on >= anchorDate.slice(0, 10) && on <= today;
     })

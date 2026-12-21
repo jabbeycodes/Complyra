@@ -6629,7 +6629,8 @@ th {
   justify-content: flex-end;
 }
 .mar-status-button {
-  min-height: 44px;
+  /* 48px targets (80-year-old test). */
+  min-height: 48px;
 }
 /* Issue #81: Individual chart Overview. Theme tokens only — no new hex. */
 .chart-widget.overview {
@@ -6644,6 +6645,19 @@ th {
 }
 .overview-head h2 {
   margin: 0;
+}
+/* T600: Print profile and Download PDF side by side, with a status line. */
+.overview-print-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.overview-print-actions .button {
+  min-height: var(--tap-min);
+}
+.overview-print-note {
+  margin: 0;
+  color: var(--color-ink-2);
 }
 .overview-subhead {
   font-size: 15px;
@@ -10711,4 +10725,40 @@ html:has(.app-shell.mobile-context) {
   text-overflow: clip;
   overflow-wrap: normal;
   line-height: 1.2;
+}
+
+/* Mobile remainders (retest of T578): on a phone the topbar row holds the
+   Home pill, the menu, search and the bell, which left the page title about
+   23px at 320px wide, so "Appointments", "Supply forecast", "Checklist
+   assignments" and "Employee Hub" were cut mid-word. A container query on
+   the bar itself (not the viewport — the mobile view also runs in a 760px
+   column on a desktop window) gives the title its own full-width line under
+   the controls whenever the bar is phone-narrow. The title wraps only
+   between words and is never clipped. */
+.app-shell.mobile-context .topbar {
+  container: app-topbar / inline-size;
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+@container app-topbar (max-width: 520px) {
+  .app-shell.mobile-context .breadcrumb {
+    display: contents;
+  }
+  .app-shell.mobile-context .topbar-actions {
+    margin-left: auto;
+  }
+  .app-shell.mobile-context .breadcrumb strong {
+    order: 10;
+    flex: 1 0 100%;
+    min-width: 0;
+    padding: 0 4px 2px;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--color-ink);
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: break-word;
+    line-height: 1.3;
+  }
 }

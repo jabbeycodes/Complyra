@@ -30,10 +30,12 @@ const emptyCompletion = (): RightsPacketCompletion => ({
  * typed date. Awaiting-signature and due/overdue states surface in the
  * attention view alongside consent gaps.
  */
-export default function RightsPackets({ individualId, attentionOnly = false, siteId }: {
+export default function RightsPackets({ individualId, attentionOnly = false, siteId, onChanged }: {
     individualId?: string;
     attentionOnly?: boolean;
     siteId?: string | null;
+    /** T611: a packet was started, signed or filed (the page summary re-reads). */
+    onChanged?: () => void | Promise<void>;
 }) {
     const { api, session, workspace } = useData();
     // null until the packet list has actually loaded. An empty array is
@@ -75,6 +77,7 @@ export default function RightsPackets({ individualId, attentionOnly = false, sit
             setStartingFor(null);
             setFile(undefined);
             await load();
+            void onChanged?.();
         } catch (e) {
             setError(e instanceof Error ? e.message : 'Could not update the rights packet.');
         } finally {

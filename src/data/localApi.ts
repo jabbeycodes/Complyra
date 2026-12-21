@@ -16,6 +16,7 @@ import {
   cleanPersonName,
   DUPLICATE_REASON_MIN,
   findDuplicateMatches,
+  findDraftDuplicateMatches,
   INTAKE_DRAFT_DUPLICATE_CONFIRMED_ACTION,
   intakeDuplicateCheckable,
   intakeDuplicateKey,
@@ -651,6 +652,7 @@ import {
   shiftBlocksForSite,
   consecutiveRefusals,
   alreadyMarkedDoseMessage,
+  MAR_CORRECTION_REASON_MESSAGE,
   marLateRecording,
   marRecordingProblem,
   recordingCostsAPoint,
@@ -1285,6 +1287,8 @@ export interface ComplyraApi {
     status: import("./types").MedDoseMarkStatus;
     lateReason?: string;
     baseMarkedAt?: string;
+    /** T616: required when correcting a recorded dose (baseMarkedAt set). */
+    correctionReason?: string;
   }): Promise<void>;
   // ===== MEDICATION ORDERS + RECONCILIATION =====
   /** Prescriber orders for one Individual, newest first. */
@@ -1590,7 +1594,13 @@ export interface ComplyraApi {
    * and date of birth, or the same DMH ID. Details only for people the
    * caller can read.
    */
-  checkIndividualDuplicates(input: { fullName: string; dateOfBirth: string; dmhId?: string }): Promise<DuplicateMatch[]>;
+  checkIndividualDuplicates(input: {
+    fullName: string;
+    dateOfBirth: string;
+    dmhId?: string;
+    /** T565: the draft being edited, never its own match. */
+    excludeDraftId?: string | null;
+  }): Promise<DuplicateMatch[]>;
   /**
    * T503: the true number of Individuals living at a site the caller can
    * reach (not just the ones the caller reads), for the capacity message.
@@ -3911,6 +3921,8 @@ function mapPlan(store: MemoryStore, version: DocumentVersion): Plan {
     effective: version.effectiveOn,
     status: reviewStatusLabel(version.status),
     pages: version.pageCount,
+    individualId: individual.id,
+    uploadedAt: version.createdAt ?? null,
   };
 }
 
@@ -8370,6 +8382,27 @@ export class LocalApi implements ComplyraApi {
     return db.medDoseMarks;
   }
 
+  /** T616: every replaced version of a mark (mirrors med_dose_mark_history). */
+  private medDoseMarkHistoryRows(): Array<
+    import("./types").MedDoseMark & {
+      replacedBy: string;
+      replacedAt: string;
+      correctionReason: string;
+    }
+  > {
+    const db = this.store.db as LocalDatabase & {
+      medDoseMarkHistory?: Array<
+        import("./types").MedDoseMark & {
+          replacedBy: string;
+          replacedAt: string;
+          correctionReason: string;
+        }
+      >;
+    };
+    if (!db.medDoseMarkHistory) db.medDoseMarkHistory = [];
+    return db.medDoseMarkHistory;
+  }
+
   private prnDoseLogRows(): import("./types").PrnDoseLog[] {
     const db = this.store.db as LocalDatabase & {
       prnDoseLogs?: import("./types").PrnDoseLog[];
@@ -8493,6 +8526,8 @@ export class LocalApi implements ComplyraApi {
     // #75 — missing Shift notes.
     let shiftNoteItems: ReturnType<typeof computeShiftNoteDueItems> = [];
     let noShiftsScheduled = false;
+    // T558: writers come from assignments only on a house never scheduled.
+    let writersFromSchedule = false;
     const canSeeNotes = canSeeShiftNotes(session.roleKey);
     const requiredWriters = this.siteRequiredWriters(session, siteId);
     if (canSeeNotes) {
@@ -8518,6 +8553,7 @@ export class LocalApi implements ComplyraApi {
       }));
       // T558: only a house on a schedule reads an empty day as "nobody owes".
       const onSchedule = scheduledShifts.length > 0 || siteHasLocalSchedule(session.agencyId, siteId);
+      writersFromSchedule = onSchedule;
       noShiftsScheduled =
         onSchedule &&
         site.staffed24h !== false &&
@@ -8560,7 +8596,10 @@ export class LocalApi implements ComplyraApi {
       items,
       shiftNoteCount: shiftNoteItems.length,
       medCount: medItems.length,
-      basedOnAssignedStaff: requiredWriters.length > 0,
+      // T558: only a never-scheduled house names its assigned staff; on a
+      // schedule the owed notes follow the shifts, so the "no one is on the
+      // schedule yet" line must not show there.
+      basedOnAssignedStaff: requiredWriters.length > 0 && !writersFromSchedule,
       noShiftsScheduled,
       serviceDate,
       doseDate: today,
@@ -8948,6 +8987,10 @@ export class LocalApi implements ComplyraApi {
       if (!canCorrectDoseMark(session.roleKey, session.userId, existing)) {
         throw new Error("You can correct only MAR entries you recorded. Ask your house manager or nurse.");
       }
+      // T616: a recorded dose is final; a correction says why.
+      if (!(input.correctionReason ?? "").trim()) {
+        throw new Error(MAR_CORRECTION_REASON_MESSAGE);
+      }
     }
     // A first mark recorded after the dose window ended is stamped Late
     // and must carry a brief reason; corrections keep the original stamp
@@ -8971,7 +9014,14 @@ export class LocalApi implements ComplyraApi {
       lateAfterHours: rules.lateRecordingAfterHours,
     });
     if (existing) {
+      this.medDoseMarkHistoryRows().push({
+        ...existing,
+        replacedBy: session.userId,
+        replacedAt: now,
+        correctionReason: (input.correctionReason ?? "").trim(),
+      });
       existing.status = input.status;
+      existing.correctionReason = (input.correctionReason ?? "").trim();
       existing.markedBy = session.userId;
       existing.markedByName = session.fullName;
       existing.markedAt = now;
@@ -11411,7 +11461,7 @@ export class LocalApi implements ComplyraApi {
       fullName,
       dateOfBirth: input.dateOfBirth,
       dmhId: input.dmhId,
-    });
+    }, input.intakeDraftId ?? null);
     const duplicateReason = input.duplicateConfirmation?.trim() ?? "";
     if (duplicates.length > 0) {
       if (!duplicateReason) throw new PossibleDuplicateError(duplicates);
@@ -11450,7 +11500,13 @@ export class LocalApi implements ComplyraApi {
         `${session.fullName} confirmed a new admission is a different person from ${duplicates.length} possible duplicate${duplicates.length === 1 ? "" : "s"}. Reason: ${duplicateReason}`,
         "individual",
         person.id,
-        { matches: duplicates.map((row) => ({ individual_id: row.individualId, match: row.reason })), reason: duplicateReason },
+        {
+          matches: duplicates.map((row) =>
+            row.kind === "draft"
+              ? { intake_draft_id: row.draftId, match: row.reason }
+              : { individual_id: row.individualId, match: row.reason }),
+          reason: duplicateReason,
+        },
       );
     }
     this.store.db.clinicalRenewals.push(
@@ -11525,6 +11581,58 @@ export class LocalApi implements ComplyraApi {
   private duplicateMatchesFor(
     session: SessionUser,
     candidate: { fullName: string; dateOfBirth: string; dmhId?: string },
+    excludeDraftId: string | null = null,
+  ): DuplicateMatch[] {
+    return [
+      ...this.liveDuplicateMatchesFor(session, candidate),
+      ...this.draftDuplicateMatchesFor(session, candidate, excludeDraftId),
+    ];
+  }
+
+  // T565: other OPEN intake drafts for the same person (mirrors
+  // private.intake_open_draft_matches / intake_duplicate_view in 20261221120000).
+  private draftDuplicateMatchesFor(
+    session: SessionUser,
+    candidate: { fullName: string; dateOfBirth: string; dmhId?: string },
+    excludeDraftId: string | null,
+  ): DuplicateMatch[] {
+    const drafts = (this.store.db.intakeDrafts ?? []).filter(
+      (row) => row.agencyId === session.agencyId && row.status === "draft",
+    );
+    const matches = findDraftDuplicateMatches(
+      drafts.map((row) => ({
+        id: row.id,
+        fullName: row.fields.fullName ?? "",
+        dateOfBirth: row.fields.dateOfBirth ?? "",
+        dmhId: row.fields.dmhId ?? "",
+      })),
+      candidate,
+      excludeDraftId,
+    );
+    const name = (id: string | null) =>
+      (id && this.store.db.profiles.find((p) => p.id === id)?.fullName) || "";
+    return matches.map((match) => {
+      const row = drafts.find((draft) => draft.id === match.id)!;
+      const visible = this.intakeDraftVisible(session, row);
+      const site = row.siteId ? this.store.db.sites.find((item) => item.id === row.siteId) : undefined;
+      return {
+        kind: "draft" as const,
+        individualId: null,
+        draftId: visible ? row.id : null,
+        name: visible ? row.fields.fullName ?? "" : "",
+        siteName: visible ? site?.name ?? "" : "",
+        dateOfBirth: visible ? row.fields.dateOfBirth ?? "" : "",
+        reason: match.reason,
+        visible,
+        startedByName: visible ? name(row.startedBy) : "",
+        startedAt: visible ? row.startedAt : "",
+      };
+    });
+  }
+
+  private liveDuplicateMatchesFor(
+    session: SessionUser,
+    candidate: { fullName: string; dateOfBirth: string; dmhId?: string },
   ): DuplicateMatch[] {
     const people = this.store.db.individuals.filter((row) => row.agencyId === session.agencyId);
     const matches = findDuplicateMatches(
@@ -11541,6 +11649,7 @@ export class LocalApi implements ComplyraApi {
       const visible = canActAtSite(session, row.siteId, this.store.db.assignments, this.store.db.individuals);
       const site = this.store.db.sites.find((item) => item.id === row.siteId);
       return {
+        kind: "individual" as const,
         individualId: visible ? row.id : null,
         name: visible ? row.fullName : "",
         siteName: visible ? site?.name ?? "" : "",
@@ -11551,12 +11660,17 @@ export class LocalApi implements ComplyraApi {
     });
   }
 
-  async checkIndividualDuplicates(input: { fullName: string; dateOfBirth: string; dmhId?: string }): Promise<DuplicateMatch[]> {
+  async checkIndividualDuplicates(input: {
+    fullName: string;
+    dateOfBirth: string;
+    dmhId?: string;
+    excludeDraftId?: string | null;
+  }): Promise<DuplicateMatch[]> {
     const session = assertSession(this.store);
     if (!hasPermission(session, "intake.activate") && !hasPermission(session, "intake.save_draft")) {
       throw new Error("You do not have permission to check for duplicate Individuals.");
     }
-    return this.duplicateMatchesFor(session, input);
+    return this.duplicateMatchesFor(session, input, input.excludeDraftId ?? null);
   }
 
   async siteIndividualCount(siteId: string): Promise<number> {
@@ -11580,7 +11694,7 @@ export class LocalApi implements ComplyraApi {
     );
   }
 
-  private intakeDraftView(row: LocalIntakeDraftRow): IntakeDraft {
+  private intakeDraftView(row: LocalIntakeDraftRow, session?: SessionUser): IntakeDraft {
     const name = (id: string | null) =>
       (id && this.store.db.profiles.find((p) => p.id === id)?.fullName) || "";
     return {
@@ -11602,6 +11716,15 @@ export class LocalApi implements ComplyraApi {
             confirmedAt: row.duplicateConfirmedAt ?? "",
           }
         : null,
+      // T565: who this open draft may duplicate (mirrors intake_draft_json).
+      possibleDuplicates:
+        session && row.status === "draft" && intakeDuplicateCheckable(row.fields)
+          ? this.duplicateMatchesFor(session, {
+              fullName: row.fields.fullName,
+              dateOfBirth: row.fields.dateOfBirth,
+              dmhId: row.fields.dmhId,
+            }, row.id)
+          : [],
     };
   }
 
@@ -11613,7 +11736,7 @@ export class LocalApi implements ComplyraApi {
     return (this.store.db.intakeDrafts ?? [])
       .filter((row) => this.intakeDraftVisible(session, row))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .map((row) => this.intakeDraftView(row));
+      .map((row) => this.intakeDraftView(row, session));
   }
 
   async saveIntakeDraft(input: {
@@ -11656,7 +11779,7 @@ export class LocalApi implements ComplyraApi {
           fullName: fields.fullName,
           dateOfBirth: fields.dateOfBirth,
           dmhId: fields.dmhId,
-        })
+        }, input.id ?? null)
       : [];
     const duplicateReason = input.duplicateConfirmation?.trim() ?? "";
     let confirmation: Pick<LocalIntakeDraftRow,
@@ -11737,12 +11860,15 @@ export class LocalApi implements ComplyraApi {
         "intake_draft", row.id,
         {
           intake_draft_id: row.id,
-          matches: duplicates.map((match) => ({ individual_id: match.individualId, match: match.reason })),
+          matches: duplicates.map((match) =>
+            match.kind === "draft"
+              ? { intake_draft_id: match.draftId, match: match.reason }
+              : { individual_id: match.individualId, match: match.reason }),
           reason: duplicateReason,
         });
     }
     await persistMeta(this.store);
-    return this.intakeDraftView(row);
+    return this.intakeDraftView(row, session);
   }
 
   async discardIntakeDraft(id: string): Promise<void> {

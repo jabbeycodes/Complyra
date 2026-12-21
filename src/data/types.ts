@@ -156,6 +156,8 @@ export interface DocumentVersion {
   effectiveOn: string;
   expiresOn: string | null;
   createdBy: string | null;
+  /** T572: upload time of this version (hosted rows carry created_at). */
+  createdAt?: string | null;
 }
 
 export interface RequirementRecord {
@@ -1192,7 +1194,10 @@ export interface HmWeeklyChecklist {
 // ===== LIFEPATH-P6 TYPES (med inventory) =====
 export type MedInventoryStatus = "ok" | "low" | "critical" | "out";
 
-/** Refused / held / wasted dose events that subtract pills from the supply forecast. */
+/**
+ * Refused / held / wasted dose events (reason + pills). T615: only Wasted
+ * pills leave the bottle — refused and held pills stay on hand.
+ */
 export type DoseExceptionKind = "refused" | "held" | "wasted";
 
 export interface MedDoseException {
@@ -1485,9 +1490,16 @@ export interface AloneTimeWindowView extends AloneTimeWindow {
  * statuses "marks" the dose and clears the unmarked-overdue due item; an
  * absent row is the due item. One row per (medication × date × scheduled time).
  */
-export type MedDoseMarkStatus = "given" | "missed" | "loa" | "on_hold" | "refused" | "held";
-/** T545: dose outcomes that also log a med_dose_exceptions row (reason, pills, refusal streak). */
-export const MAR_EXCEPTION_MARKS = ["refused", "held"] as const;
+export type MedDoseMarkStatus =
+  | "given"
+  | "missed"
+  | "loa"
+  | "on_hold"
+  | "refused"
+  | "held"
+  | "wasted";
+/** T545/T614: dose outcomes that also log a med_dose_exceptions row (reason, pills, refusal streak). */
+export const MAR_EXCEPTION_MARKS = ["refused", "held", "wasted"] as const;
 
 export interface MedDoseMark {
   id: string;
@@ -1506,6 +1518,8 @@ export interface MedDoseMark {
   late?: boolean;
   /** Brief reason recorded with a late mark; null when not late. */
   lateReason?: string | null;
+  /** T616: why the latest correction changed this mark; null for a first mark. */
+  correctionReason?: string | null;
 }
 
 /**

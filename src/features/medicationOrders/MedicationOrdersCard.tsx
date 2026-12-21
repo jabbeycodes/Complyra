@@ -33,8 +33,10 @@ import {
   canViewMedicationOrders,
 } from "../../data/permissions";
 import {
+  ACTIVE_WITHOUT_SCRIPT_TEXT,
   assertPrescriptionUpload,
   missingScriptMessage,
+  orderActiveWithoutScript,
   orderExpiry,
 } from "../../data/medicationOrders";
 import MedicationScriptLink from "./MedicationScriptLink";
@@ -531,7 +533,8 @@ export default function MedicationOrdersCard({
                   <Badge status={STATUS_BADGE[order.status]} />
                 </header>
                 <p>
-                  {STATUS_LABEL[order.status]} · {order.route}
+                  {STATUS_LABEL[order.status]}
+                  {orderActiveWithoutScript(order) ? " · Script missing" : ""} · {order.route}
                   {order.schedule ? ` · ${order.schedule}` : ""}
                   {!order.isPrn && order.scheduleTimes.length > 0
                     ? ` · ${order.scheduleTimes.join(", ")}`
@@ -558,6 +561,12 @@ export default function MedicationOrdersCard({
                       Waiting for the prescription (script). An RN uploads it
                       before this order can be activated.
                     </span>
+                  </p>
+                )}
+                {orderActiveWithoutScript(order) && (
+                  <p className="med-script-needed" role="status">
+                    <FileWarning size={16} aria-hidden="true" />
+                    <span>{ACTIVE_WITHOUT_SCRIPT_TEXT}</span>
                   </p>
                 )}
                 {order.status === "draft" && activateId !== order.id && (

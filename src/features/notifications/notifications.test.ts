@@ -13,6 +13,7 @@ import {
   delegationPublishedPayload,
   delegationReviewReadyPayload,
   groupNotifications,
+  unreadBadgeText,
   isNotificationType,
   isUnread,
   isWellFormedDeepLink,
@@ -583,4 +584,15 @@ test("groupNotifications collapses same-type/same-entity repeats into one counte
   assert.equal(twoMeds.length, 3);
   // Singletons keep their own row identity.
   assert.equal(groupNotifications([other])[0].rows.length, 1);
+});
+
+test("unread badge text is capped at 99+ on every bell (mobile remainders: 177 vs 99+)", () => {
+  assert.equal(unreadBadgeText(0), "");
+  assert.equal(unreadBadgeText(-3), "");
+  assert.equal(unreadBadgeText(Number.NaN), "");
+  assert.equal(unreadBadgeText(1), "1");
+  assert.equal(unreadBadgeText(99), "99");
+  assert.equal(unreadBadgeText(100), "99+");
+  assert.equal(unreadBadgeText(177), "99+");
+  assert.equal(unreadBadgeText(12.7), "12");
 });
