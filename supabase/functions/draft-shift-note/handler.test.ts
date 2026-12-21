@@ -273,6 +273,65 @@ test("a transport failure after sending is metered at the worst case", async () 
   assert.equal(settleRow(log)!.cost_microusd, res.status === 200 ? worst + metered : worst);
 });
 
+test("an HTTP error attempt is metered at the worst case like a transport failure, never $0", async () => {
+  let calls = 0;
+  const retried = run({ generate: () => (++calls === 1 ? { ok: false, status: 503, location: "us" } : { ok: true, json: GOOD_ANSWER, location: "us" }) });
+  assert.equal((await retried.response).status, 200);
+  const worst = attemptReserveMicroUsd("gemini-3.5-flash-lite", requestChars(retried.bodies[0]));
+  const metered = costMicroUsd("gemini-3.5-flash-lite", { promptTokens: 700, cachedTokens: 0, outputTokens: 200, thinkingTokens: 0 });
+  assert.equal(settleRow(retried.log)!.cost_microusd, worst + metered, "5xx (worst case) + the metered answer");
+  const denied = run({ generate: () => ({ ok: false, status: 403, reason: "PERMISSION_DENIED", location: "us" }) });
+  assert.equal((await denied.response).status, 502);
+  assert.equal(settleRow(denied.log)!.cost_microusd, worst, "a failed request with one HTTP error still meters that attempt");
+  const both5xx = run({ generate: () => ({ ok: false, status: 500, location: "us" }) });
+  assert.equal((await both5xx.response).status, 502);
+  assert.equal(settleRow(both5xx.log)!.cost_microusd, worst * 2, "two failed attempts: the full reservation stays counted");
+});
+
+test("the settled audit row carries no known name anywhere — not in task titles, captions, sources or the prompt", async () => {
+  const answer = {
+    ...GOOD_ANSWER,
+    candidates: [
+      {
+        content: {
+          parts: [
+            {
+              text: JSON.stringify({
+                sentences: [{ text: "She called a family member with a roommate.", sources: ["S1"], confidence: "high" }],
+                task_suggestions: [
+                  { task: "T2", level: "L1", comment: "", sources: ["S1"], confidence: "high" },
+                  { task: "T1", level: "L1", comment: "", sources: ["S1"], confidence: "high" },
+                ],
+                not_mentioned: [],
+                follow_ups: ["Did she call anyone else?"],
+              }),
+            },
+          ],
+        },
+        finishReason: "STOP",
+      },
+    ],
+  };
+  const { response, log } = run({
+    caller: { isp_scoring_methods: [{ id: "m1", levels: [{ id: "lv-yes", caption: "Yes with Dee Staffer" }, { id: "lv-no", caption: "No" }] }] },
+    body: { input_text: "Indy called Dana Guardian with Rome Mate and Dee Staffer said Pella and Fargo were out" },
+    generate: () => ({ ok: true, json: answer, location: "us" }),
+  });
+  const res = await response;
+  assert.equal(res.status, 200);
+  const returned = await res.text();
+  const row = settleRow(log)!;
+  const stored = JSON.stringify(row);
+  for (const word of ["Indy", "Sample", "Rome", "Mate", "Dee", "Staffer", "Dana", "Guardian", "Pella", "Fargo"]) {
+    assert.ok(!stored.includes(word), `settled row contains ${word}`);
+    assert.ok(!returned.includes(word), `response contains ${word}`);
+  }
+  const result = row.result as { taskSuggestions: Array<{ taskId: string; taskTitle: string; levelCaption: string }> };
+  const call = result.taskSuggestions.find((s) => s.taskId === "task-2")!;
+  assert.equal(call.taskTitle, "Calls a family member");
+  assert.equal(call.levelCaption, "Yes with staff");
+});
+
 test("if the settle cannot be written, no draft is returned (the reservation stays counted)", async () => {
   const { response, bodies } = run({ errors: { "update:ai_note_drafts": true } });
   const res = await response;

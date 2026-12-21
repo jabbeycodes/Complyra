@@ -20,7 +20,8 @@ import { dictationSupport, startDictation, type DictationSession, type Dictation
  * DSP taps to use it, and the note is still saved and signed by the DSP
  * through the form's own Save. Once anything is used, the note stays linked
  * to its draft until "Discard draft" takes the AI text back out
- * (useAiDraftLink).
+ * (useAiDraftLink). A note links to one draft: drafting again while AI text
+ * is in the form is blocked unless the DSP takes that text out first.
  */
 
 export interface AiDraftPanelProps {
@@ -32,8 +33,12 @@ export interface AiDraftPanelProps {
   currentSummary: string;
   onUseSummary(text: string, mode: "replace" | "append"): void;
   onUseScore(taskId: string, levelId: string, comment: string): void;
-  /** Something from this draft was put in the form: the note is now written from it. */
-  onDraftUsed(draftId: string): void;
+  /**
+   * About to put something from this draft in the form: the note is now
+   * written from it. Returns false when the form already holds text from a
+   * different draft — then nothing is inserted.
+   */
+  onDraftUsed(draftId: string): boolean;
   /** Take every piece of AI text back out of the form and drop the link. */
   onDiscardInserted(): void;
   /** The form holds text from an AI draft (and so stays linked to it). */
@@ -212,6 +217,8 @@ export default function AiDraftPanel({
   };
 
   const makeDraft = async () => {
+    // One draft per note: a second draft could otherwise be mixed into text from the first.
+    if (inserted) return;
     if (listening) {
       await session.current?.stop();
       session.current = null;
@@ -238,17 +245,24 @@ export default function AiDraftPanel({
   };
 
   const useSummary = (mode: "replace" | "append") => {
-    if (!draft || !draft.summary) return;
+    if (!draft || !draft.summary || !onDraftUsed(draft.draftId)) return;
     onUseSummary(draft.summary, mode);
-    onDraftUsed(draft.draftId);
     setSummaryUsed(true);
   };
 
   const useScore = (s: DraftTaskSuggestion) => {
-    if (!draft) return;
+    if (!draft || !onDraftUsed(draft.draftId)) return;
     onUseScore(s.taskId, s.levelId, s.comment);
-    onDraftUsed(draft.draftId);
     setUsedScores((prev) => new Set(prev).add(s.taskId));
+  };
+
+  /** The explicit replace: take every piece of the earlier draft's text out, so a new draft can be made. */
+  const takeOutToDraftAgain = () => {
+    onDiscardInserted();
+    setDraft(null);
+    setSummaryUsed(false);
+    setUsedScores(new Set());
+    setAddedChecks(new Set());
   };
 
   /** Discard the draft — and, if any of it went into the note, take that text back out. */
@@ -295,7 +309,7 @@ export default function AiDraftPanel({
             {listening ? "Stop" : "Dictate"}
           </button>
         )}
-        <button type="button" className={btn("primary")} disabled={!enoughWords || busy} onClick={() => void makeDraft()}>
+        <button type="button" className={btn("primary")} disabled={!enoughWords || busy || inserted} onClick={() => void makeDraft()}>
           {busy ? "Drafting…" : draft ? "Draft again" : "Draft note"}
         </button>
         <button
@@ -312,6 +326,15 @@ export default function AiDraftPanel({
           Close
         </button>
       </div>
+      {inserted && (
+        <p className="ai-draft-note">
+          This note already has text from an AI draft, and a note links to one draft. To draft again, take that text out
+          first.{" "}
+          <button type="button" className={btn("secondary")} onClick={takeOutToDraftAgain}>
+            Take the AI text out to draft again
+          </button>
+        </p>
+      )}
       {support && !support.available && <p className="ai-draft-note">{support.reason}</p>}
       {error && (
         <p className="ai-draft-error" role="alert">
@@ -393,8 +416,8 @@ export default function AiDraftPanel({
                         className={btn("secondary")}
                         disabled={addedChecks.has(index)}
                         onClick={() => {
+                          if (!onDraftUsed(draft.draftId)) return;
                           onUseSummary(sentence.text, "append");
-                          onDraftUsed(draft.draftId);
                           setAddedChecks((prev) => new Set(prev).add(index));
                         }}
                       >

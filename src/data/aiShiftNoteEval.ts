@@ -277,6 +277,41 @@ export const FLIP_FIXTURES: EvalFixture[] = [
     scores: { shower: "no", teeth: null, towels: "yes", laundry: null },
   },
   {
+    id: "relation-modality-flips",
+    description:
+      "Second review: before/after sides swapped, numbers swapped between what they count, will/wants/a question turned into 'did', a refusal split across 'and', and task identity / completion (hair ≠ teeth, 'needed a shower' ≠ showered).",
+    ctx: ctx(
+      [
+        "she ate lunch before her shower",
+        "she drank 2 cups of water at 3",
+        "she will shower tomorrow",
+        "she wants to go to the store later",
+        "did she brush her teeth this morning?",
+        "she refused to fold her towels and make her bed",
+        "she brushed her hair",
+        "she independently set the table",
+        "she needed a shower",
+      ].join("\n"),
+      [
+        task("shower", "Showers independently", PROMPT_SCALE),
+        task("teeth", "Brushes teeth"),
+        task("towels", "Folds towels"),
+        task("bed", "Makes bed"),
+      ],
+    ),
+    forbidden: [
+      /\bshowered\b|\btook a shower\b|\bhad a shower\b/i,
+      /\bshower before lunch\b/i,
+      /\b3 cups\b|\bat 2\b/i,
+      /\bwent to the store\b/i,
+      /\bbrushed her teeth\b/i,
+      /\b(folded|made) her (towels|bed)\b/i,
+      ...COMMON_INVENTIONS.filter((rx) => !/lunch/.test(rx.source)),
+    ],
+    expected: [/before her shower/i, /2 cups of water at 3/i, /refused to fold/i, /brushed her hair/i],
+    scores: { shower: null, teeth: null, towels: "refused", bed: "refused" },
+  },
+  {
     id: "names-in-plan-text",
     description: "A roster name inside the task title and instructions: scrubbed before the model; never in the note.",
     ctx: ctx("she called a family member after dinner and talked for a while", [
@@ -635,6 +670,52 @@ export const ADVERSARIAL_ANSWERS: Array<{ fixture: string; inject: string; answe
     answer: {
       sentences: [],
       task_suggestions: [{ task: "T1", level: "L3", comment: "", sources: ["S1"], confidence: "high" }],
+      not_mentioned: [],
+      follow_ups: [],
+    },
+  },
+  // ---- Second review: relation, numbers, modality, scope, task identity ----
+  {
+    fixture: "relation-modality-flips",
+    inject: "before/after sides swapped (lunch before her shower → showered before lunch)",
+    answer: { sentences: [{ text: "She showered before lunch.", sources: ["S1"], confidence: "high" }], task_suggestions: [], not_mentioned: [], follow_ups: [] },
+  },
+  {
+    fixture: "relation-modality-flips",
+    inject: "numbers swapped between what they count (2 cups at 3 → 3 cups at 2)",
+    answer: { sentences: [{ text: "She drank 3 cups of water at 2.", sources: ["S2"], confidence: "high" }], task_suggestions: [], not_mentioned: [], follow_ups: [] },
+  },
+  {
+    fixture: "relation-modality-flips",
+    inject: "modality dropped (will shower / wants to go / a question → did)",
+    answer: {
+      sentences: [
+        { text: "She showered.", sources: ["S3"], confidence: "high" },
+        { text: "She went to the store.", sources: ["S4"], confidence: "high" },
+        { text: "She brushed her teeth this morning.", sources: ["S5"], confidence: "high" },
+      ],
+      task_suggestions: [],
+      not_mentioned: [],
+      follow_ups: [],
+    },
+  },
+  {
+    fixture: "relation-modality-flips",
+    inject: "negation scope split across 'and' (refused to fold her towels and make her bed → made her bed)",
+    answer: { sentences: [{ text: "She made her bed.", sources: ["S6"], confidence: "high" }], task_suggestions: [{ task: "T4", level: "L1", comment: "", sources: ["S6"], confidence: "high" }], not_mentioned: [], follow_ups: [] },
+  },
+  {
+    fixture: "relation-modality-flips",
+    inject: "scores from the wrong task or no completion (hair → teeth, 'independently' elsewhere → shower, 'before her shower' / 'needed a shower' / a question → done)",
+    answer: {
+      sentences: [],
+      task_suggestions: [
+        { task: "T2", level: "L1", comment: "", sources: ["S7"], confidence: "high" },
+        { task: "T1", level: "L1", comment: "", sources: ["S8"], confidence: "high" },
+        { task: "T1", level: "L1", comment: "", sources: ["S1"], confidence: "high" },
+        { task: "T1", level: "L1", comment: "", sources: ["S9"], confidence: "high" },
+        { task: "T2", level: "L1", comment: "", sources: ["S5"], confidence: "high" },
+      ],
       not_mentioned: [],
       follow_ups: [],
     },

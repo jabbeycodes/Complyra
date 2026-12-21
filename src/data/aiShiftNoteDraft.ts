@@ -12,19 +12,27 @@
  *     segment of the DSP's words (S1, S2, …) behind every sentence and every
  *     ISP score. `verifyDraft` then WORD-CHECKS every claim, clause by clause:
  *     each clause must be carried by one clause of what was said, with every
- *     content word and number, the same negation, the same lead actor and
- *     the same time words (before/after/once/twice). Plan text, score
- *     captions and form fields never ground a sentence. Only sentences that
- *     pass go into the note automatically; partly matching ones are held back
- *     as "check before adding"; anything with an untraced number or time
- *     word, a flipped negation, no source, or mostly untraced words is
- *     dropped. This is a lexical check, not a meaning check — the DSP still
- *     reads every line, and the panel says so.
+ *     content word, the same negation (its scope carried across "refused to
+ *     X and Y"), the same modality (will / wants / needed / asked about / a
+ *     question is not "did"), the same lead actor, the same time words
+ *     (before/after/once/twice) with the same thing on each side of a
+ *     before/after, and every number bound to the same thing ("2 pills at 3"
+ *     ≠ "3 pills at 2"). Plan text, score captions and form fields never
+ *     ground a sentence. Only sentences that pass go into the note
+ *     automatically; partly matching ones are held back as "check before
+ *     adding"; anything with an untraced number or time word, a flipped
+ *     negation, modality or order, no source, or mostly untraced words is
+ *     dropped. An ISP score needs the task's own distinctive words and
+ *     completion tied to the task verb. This is a structural word check, not
+ *     a meaning check — the DSP still reads every line, and the panel says so.
  *  3. No people's names reach the model. Known names (the individual,
  *     housemates and other individuals of the agency, staff, family,
  *     contacts) are replaced with role words in the DSP's words AND in the
  *     plan text BEFORE the model sees anything (`scrubNames`), the prompt
- *     forbids names, and the output is scanned again (`verifyDraft`).
+ *     forbids names, and the output is scanned again (`verifyDraft`). The
+ *     checked draft carries the names-replaced task titles and level
+ *     captions, never the raw plan text, so the stored result has no known
+ *     name in it.
  *  4. Confidence is computed, not trusted: only from how much of the draft
  *     passed the check and how much of what was said it covers. The model's
  *     own confidence field is ignored.
@@ -471,9 +479,13 @@ export function buildDraftRequestBody(plan: DraftPlan, model: string): Record<st
   };
 }
 
-/** Characters the model is sent (system + plan + words): the input side of the spend reservation. */
+/**
+ * Characters of the WHOLE request (system instruction, plan, words, AND the
+ * response schema + generation config, which the model also counts as input):
+ * the input side of the spend reservation.
+ */
 export function requestChars(body: Record<string, unknown>): number {
-  return JSON.stringify([body.systemInstruction, body.contents]).length;
+  return JSON.stringify(body).length;
 }
 
 // ---------------------------------------------------------------------------
@@ -553,8 +565,10 @@ export function responseText(json: unknown): { text: string; finishReason?: stri
 //
 // What this check is, honestly: a deterministic WORD check, not a meaning
 // check. It catches every invented content word and number, and it treats the
-// words that flip a sentence's meaning without adding a new noun — negation,
-// who did it, and before/after/once/twice — as facts of their own. Each
+// words that flip a sentence's meaning without adding a new noun — negation
+// (and its scope across "and"), modality (will / wants / a question), who did
+// it, before/after/once/twice and which side of a before/after each thing is
+// on, and what each number counts — as facts of their own. Each
 // clause of a drafted sentence must be carried by ONE clause of what the DSP
 // said (no pooling words from different sentences), with the same polarity,
 // the same lead actor, and the same time words. Plan text, score captions and
@@ -645,7 +659,8 @@ const PAST_FORMS = new Set([
 /** A small, predictable stemmer (Porter-lite). */
 export function stem(word: string): string {
   let w = word.toLowerCase().replace(/'s$/, "").replace(/'/g, "");
-  if (IRREGULAR[w]) return IRREGULAR[w];
+  // Irregular forms get the same trailing-e rule as the rest ("made" → "mak" meets "makes" → "mak").
+  if (IRREGULAR[w]) return IRREGULAR[w].length > 3 && IRREGULAR[w].endsWith("e") ? IRREGULAR[w].slice(0, -1) : IRREGULAR[w];
   if (w.length > 4 && w.endsWith("ies")) w = w.slice(0, -3) + "y";
   else if (w.length > 5 && w.endsWith("ing")) w = w.slice(0, -3);
   else if (w.length > 4 && w.endsWith("ied")) w = w.slice(0, -3) + "y";
@@ -705,6 +720,54 @@ function isNegationWord(word: string): boolean {
 const NEG_SCOPE_AFTER = 5;
 const NEG_SCOPE_BEFORE = 3;
 
+// ---- Modality ----------------------------------------------------------------
+//
+// A clause that says something will, may, should or was wanted / planned /
+// asked about / questioned is NOT a statement that it happened. Modality is a
+// fact like polarity: a draft may neither drop it ("she will shower" →
+// "she showered") nor add it.
+
+/** Modal and future words (also their n't forms: won't, couldn't, …). */
+const MODAL_WORDS = new Set(["will", "would", "shall", "should", "could", "might", "may", "must", "can", "gonna", "wanna", "if", "unless"]);
+const MODAL_NEGATED = /^(?:wo|ca|can|could|would|should|might|must|sha)n'?t$/;
+/** Wanting, planning, trying, needing and being ready are not doing. */
+const DESIRE_WORD = /^(?:want(?:s|ed|ing)?|wish(?:es|ed|ing)?|hop(?:e|es|ed|ing)|plan(?:s|ned|ning)?|intend(?:s|ed|ing)?|tr(?:y|ies|ied|ying)|need(?:s|ed|ing)?|supposed|ready)$/;
+/** Talking or asking ABOUT something is not doing it; asking FOR / TO is a request. */
+const TOPIC_VERB = /^(?:talk|ask|discuss)(?:s|ed|ing)?$/;
+const QUESTION_START = /^(?:did|does|do|is|was|were|are|has|have|had|can|could|will|would|should)\s+(?:she|he|they|the individual|staff|i|we|you|her|his)\b/;
+const DETERMINERS = new Set(["the", "a", "an", "her", "his", "their", "my", "our", "your", "its", "this", "that", "some"]);
+
+function isModalWord(word: string): boolean {
+  return MODAL_WORDS.has(word) || MODAL_NEGATED.test(word.replace(/’/g, "'"));
+}
+
+/** Does this clause state that something happened, or only that it was wanted / planned / asked / possible? */
+function irrealisIn(words: string[], text: string, question: boolean): boolean {
+  if (question || QUESTION_START.test(text.trim().toLowerCase())) return true;
+  return words.some((w, i) => {
+    if (isModalWord(w)) return true;
+    // "going to shower" (future) — but not "going to the store".
+    if (w === "going" && words[i + 1] === "to" && words[i + 2] && !DETERMINERS.has(words[i + 2])) return true;
+    if (DESIRE_WORD.test(w)) {
+      // "needed help / a verbal prompt to brush" says how a task was done, not that it was only needed.
+      if (/^need/.test(w) && words.slice(i + 1, i + 4).some((n) => HELP_GROUPS.includes(SYNONYM_INDEX.get(stem(n)) ?? -1))) return false;
+      return true;
+    }
+    if (TOPIC_VERB.test(w) && ["about", "for", "to", "if", "whether"].includes(words[i + 1] ?? "")) return true;
+    if (/^mention(?:s|ed|ing)?$/.test(w)) return true;
+    return false;
+  });
+}
+
+// ---- Order (before / after) --------------------------------------------------
+
+/** Relation words: what sits on each side of one is a fact ("lunch before her shower" ≠ "a shower before lunch"). */
+const RELATION_WORDS = new Set(["before", "after", "until", "till", "since", "during"]);
+
+// ---- Numbers bound to what they count ------------------------------------------
+
+const CLOCK_PREV = new Set(["at", "by", "from", "until", "till", "to", "around", "about", "approximately", "before", "after", "since"]);
+
 /** Words that must trace: not function words, not numbers, not negation/time words (checked as facts on their own). */
 export function contentWords(text: string): string[] {
   return (normalizeForCheck(text).match(/[A-Za-z][A-Za-z']*/g) ?? [])
@@ -757,7 +820,6 @@ interface Clause {
   text: string;
   stems: Set<string>;
   groups: Set<number>;
-  numbers: Set<string>;
   times: Set<string>;
   negated: boolean;
   /** Stems / synonym groups inside a negation's scope. */
@@ -767,6 +829,109 @@ interface Clause {
   /** Who the clause is about; a clause with no stated subject is about the individual. */
   lead: Actor;
   content: string[];
+  /** The clause's words, lowercased, in order. */
+  words: string[];
+  /** Will / may / wanted / planned / asked about / a question: it does NOT say the thing happened. */
+  irrealis: boolean;
+  /** A refusal is said in the clause (or carried over from "refused to X and Y"). */
+  refused: boolean;
+  /** The first before/after/until word and the content keys on each side of it (main event vs the event it is placed against). */
+  relation: { word: string; main: string[][]; other: string[][]; mainKeys: Set<string>; otherKeys: Set<string> } | null;
+  /** Each number with what it is bound to: "2 pills at 3" → 2·pill, 3·clock. */
+  boundNumbers: Array<{ n: string; bind: string }>;
+}
+
+/** A word's comparison keys: its stem, and its paraphrase group when it has one. */
+function wordKeys(word: string): string[] {
+  const s = stem(word);
+  const g = SYNONYM_INDEX.get(s);
+  return g === undefined ? [`s:${s}`] : [`s:${s}`, `g:${g}`];
+}
+
+function isContentToken(word: string): boolean {
+  return (
+    /^[a-z]/.test(word) &&
+    word.length > 1 &&
+    !STOPWORDS.has(word) &&
+    !STOPWORDS.has(word.replace(/'s$/, "")) &&
+    !NUMBER_WORDS[word] &&
+    !TIME_WORDS.has(word) &&
+    !(isNegationWord(word) && !NEGATION_STEM.test(word))
+  );
+}
+
+function normalizeNumber(token: string): string | null {
+  if (/^\$?\d/.test(token)) return token.replace("$", "").replace(/:00$/, "").replace(/^0+(\d)/, "$1");
+  return NUMBER_WORDS[token] ?? null;
+}
+
+const CLOCK_ROLE: Record<string, string> = {
+  at: "at", by: "at", around: "at", about: "at", approximately: "at",
+  from: "from", since: "from", to: "to", until: "to", till: "to", before: "before", after: "after",
+};
+
+/** The preposition before a number, looking past "about / around / approximately" ("at about 7" → "at"). */
+function clockPreposition(words: string[], i: number): string {
+  let j = i - 1;
+  while (j > 0 && (words[j] === "about" || words[j] === "around" || words[j] === "approximately") && CLOCK_ROLE[words[j - 1]]) j -= 1;
+  return words[j] ?? "";
+}
+
+/** Same number binding? A bare clock time ("3:30", "6 pm") fits any clock role; an unbound number fits on its value. */
+function bindsMatch(a: string, b: string): boolean {
+  if (a === b || a === "" || b === "") return true;
+  return (a === "clock" && b.startsWith("clock")) || (b === "clock" && a.startsWith("clock"));
+}
+
+/** Bind every number to what it counts (the next content word), or to the clock / money. */
+function bindNumbers(words: string[]): Array<{ n: string; bind: string }> {
+  const out: Array<{ n: string; bind: string }> = [];
+  words.forEach((word, i) => {
+    const n = normalizeNumber(word);
+    if (n === null) return;
+    const next = words[i + 1] ?? "";
+    let bind = "";
+    if (word.startsWith("$") || /^(dollars?|bucks?)$/.test(next)) bind = `g:${SYNONYM_INDEX.get(stem("money"))}`;
+    else if (word.includes(":") || /^(am|pm|a\.m|p\.m|o'clock|oclock)$/.test(next) || word === "noon" || word === "midnight") bind = "clock";
+    else if (next && isContentToken(next)) bind = wordKeys(next).at(-1)!;
+    else {
+      let j = i - 1;
+      while (j >= 0 && (words[j] === "about" || words[j] === "around" || words[j] === "approximately")) j -= 1;
+      if (CLOCK_PREV.has(words[i - 1] ?? "") || (j >= 0 && CLOCK_PREV.has(words[j]))) bind = "clock";
+    }
+    // A clock time keeps its role: "from 2 to 4" never supports "from 4 to 2".
+    if (bind === "clock") {
+      const prep = clockPreposition(words, i);
+      const role = CLOCK_ROLE[prep];
+      if (role) bind = `clock:${role}`;
+    }
+    out.push({ n, bind });
+  });
+  return out;
+}
+
+/**
+ * Split at the first relation word. "She ate lunch before her shower": main =
+ * {ate, lunch}, other = {shower}. A fronted one ("Before bed she brushed her
+ * teeth") places what follows it up to the subject.
+ */
+function relationOf(words: string[], pronoun: DraftPronoun | null): Clause["relation"] {
+  const r = words.findIndex((w) => RELATION_WORDS.has(w));
+  if (r < 0) return null;
+  const side = (mainWords: string[], otherWords: string[]) => {
+    const main = mainWords.filter(isContentToken).map(wordKeys);
+    const other = otherWords.filter(isContentToken).map(wordKeys);
+    return { word: words[r], main, other, mainKeys: new Set(main.flat()), otherKeys: new Set(other.flat()) };
+  };
+  const fronted = words.slice(0, r).every((w) => !isContentToken(w));
+  if (fronted) {
+    const rest = words.slice(r + 1);
+    const subject = rest.findIndex((w) => actorOf(w, pronoun) !== null);
+    const otherWords = subject < 0 ? rest : rest.slice(0, subject);
+    const mainWords = subject < 0 ? [] : rest.slice(subject);
+    return side(mainWords, otherWords);
+  }
+  return side(words.slice(0, r), words.slice(r + 1));
 }
 
 function actorOf(word: string, pronoun: DraftPronoun | null): Actor | null {
@@ -775,8 +940,12 @@ function actorOf(word: string, pronoun: DraftPronoun | null): Actor | null {
   return ACTOR_WORDS[word] ?? null;
 }
 
-function analyzeClause(text: string, pronoun: DraftPronoun | null): Clause {
-  const words = (text.toLowerCase().replace(/’/g, "'").match(/[a-z][a-z']*|\$?\d+(?:[.:]\d+)?/g) ?? []);
+function tokens(text: string): string[] {
+  return text.toLowerCase().replace(/’/g, "'").match(/[a-z][a-z']*|\$?\d+(?:[.:]\d+)?/g) ?? [];
+}
+
+function analyzeClause(text: string, pronoun: DraftPronoun | null, question = false): Clause {
+  const words = tokens(text);
   const stems = new Set<string>();
   const groups = new Set<number>();
   const times = new Set<string>();
@@ -821,7 +990,6 @@ function analyzeClause(text: string, pronoun: DraftPronoun | null): Clause {
     text,
     stems,
     groups,
-    numbers: new Set(numberFacts(text)),
     times,
     negated,
     negStems,
@@ -829,7 +997,20 @@ function analyzeClause(text: string, pronoun: DraftPronoun | null): Clause {
     actors,
     lead: lead ?? "IND",
     content: contentWords(text),
+    words,
+    irrealis: irrealisIn(words, text, question),
+    refused: REFUSAL_CUE.test(text),
+    relation: relationOf(words, pronoun),
+    boundNumbers: bindNumbers(words),
   };
+}
+
+interface ClausePart {
+  text: string;
+  /** The sentence it came from ended in "?". */
+  question: boolean;
+  /** Joined to the clause before it by a comma, "and", "or" or "plus" (not but / so / because / then). */
+  coordinated: boolean;
 }
 
 /**
@@ -838,34 +1019,84 @@ function analyzeClause(text: string, pronoun: DraftPronoun | null): Clause {
  * roommate and") joins the next clause, so a time or subject stays bound to
  * what it was said with.
  */
-function splitClauses(text: string): string[] {
-  const parts = normalizeForCheck(text)
-    .replace(/[.;:!?]+(?=\s|$)/g, " | ")
-    .replace(/,(?!\d)/g, " | ")
-    .replace(/\s+(?:but|so|because|then|and|while|though|although|plus)\s+/gi, " | ")
-    .split("|")
-    .map((p) => p.replace(/\s+/g, " ").trim())
-    .filter((p) => /[A-Za-z0-9]/.test(p));
-  const merged: string[] = [];
-  let carry = "";
-  for (const part of parts) {
-    const joined = carry ? `${carry} ${part}` : part;
-    if (contentWords(joined).length === 0) {
-      carry = joined;
-      continue;
+function splitClauses(text: string): ClausePart[] {
+  const merged: ClausePart[] = [];
+  const sentences = normalizeForCheck(text).split(/(?<=[.;:!?])\s+|[.;:!]+$/);
+  for (const sentence of sentences) {
+    if (!/[A-Za-z0-9]/.test(sentence)) continue;
+    const question = /\?\s*$/.test(sentence);
+    const pieces = sentence
+      .replace(/[.;:!?]+(?=\s|$)/g, " ")
+      .replace(/,(?!\d)/g, " |c ")
+      .replace(/\s+(?:and|or|plus)\s+/gi, " |c ")
+      .replace(/\s+(?:but|so|because|then|while|though|although)\s+/gi, " |x ")
+      .split("|");
+    let carry = "";
+    let carryCoordinated = false;
+    let first = true;
+    for (const raw of pieces) {
+      const coordinated = !first && raw.startsWith("c ");
+      const part = (first ? raw : raw.slice(2)).replace(/\s+/g, " ").trim();
+      first = false;
+      if (!/[A-Za-z0-9]/.test(part)) continue;
+      const joined = carry ? `${carry} ${part}` : part;
+      const joinedCoordinated: boolean = carry ? carryCoordinated : coordinated;
+      if (contentWords(joined).length === 0) {
+        carry = joined;
+        carryCoordinated = joinedCoordinated;
+        continue;
+      }
+      merged.push({ text: joined, question, coordinated: joinedCoordinated && merged.length > 0 });
+      carry = "";
     }
-    merged.push(joined);
-    carry = "";
-  }
-  if (carry) {
-    if (merged.length) merged[merged.length - 1] = `${merged[merged.length - 1]} ${carry}`;
-    else merged.push(carry);
+    if (carry) {
+      if (merged.length) merged[merged.length - 1] = { ...merged[merged.length - 1], text: `${merged[merged.length - 1].text} ${carry}` };
+      else merged.push({ text: carry, question, coordinated: false });
+    }
   }
   return merged;
 }
 
+/** Words ending in -ed that are not past tenses. */
+const NOT_PAST_ED = new Set(["bed", "red", "shed", "seed", "feed", "speed", "need", "weed", "breed", "bleed", "sled", "fled"]);
+
+/** A past-tense form ("showered", "ate", "said"): a new predicate, not a continuation of "refused to …" / "will …". */
+function isPastForm(word: string): boolean {
+  if (PAST_FORMS.has(word)) return true;
+  if (IRREGULAR[word] && IRREGULAR[word] !== word && !/en$/.test(word)) return true;
+  return word.length > 3 && /ed$/.test(word) && !NOT_PAST_ED.has(word);
+}
+
 export function clausesOf(text: string, pronoun: DraftPronoun | null): Clause[] {
-  return splitClauses(text).map((c) => analyzeClause(c, pronoun));
+  const out: Clause[] = [];
+  for (const part of splitClauses(text)) {
+    const clause = analyzeClause(part.text, pronoun, part.question);
+    const prev = out.at(-1);
+    // Scope carries over a coordinated clause with no subject of its own that
+    // continues the same verb chain: "She refused to shower and brush her
+    // teeth" — the refusal covers "brush her teeth"; "She will shower and
+    // brush her teeth" — so does the "will". A clause that starts a new
+    // predicate ("… and ate lunch") or names its own subject does not inherit.
+    if (prev && part.coordinated) {
+      const lead = clause.words.find((w) => !LEAD_FILLER.has(w));
+      if (lead && actorOf(lead, pronoun) === null && !isPastForm(lead)) {
+        if (prev.negated) {
+          clause.negated = true;
+          for (const w of clause.words) {
+            if (/^\$?\d/.test(w)) continue;
+            const s = stem(w);
+            clause.negStems.add(s);
+            const g = SYNONYM_INDEX.get(s);
+            if (g !== undefined) clause.negGroups.add(g);
+          }
+        }
+        if (prev.irrealis) clause.irrealis = true;
+        if (prev.refused) clause.refused = true;
+      }
+    }
+    out.push(clause);
+  }
+  return out;
 }
 
 interface ClauseMatch {
@@ -874,6 +1105,10 @@ interface ClauseMatch {
   missingTimes: string[];
   polarityFlip: boolean;
   actorChanged: boolean;
+  /** "She will shower" → "She showered" (or the reverse). */
+  modalityChanged: boolean;
+  /** The two sides of before/after/until swapped ("lunch before her shower" → "showered before lunch"), or the placed-against event stated on its own ("she showered"). */
+  orderChanged: boolean;
 }
 
 function sameWord(a: string, b: string): boolean {
@@ -882,11 +1117,6 @@ function sameWord(a: string, b: string): boolean {
   if (sa === sb) return true;
   const ga = SYNONYM_INDEX.get(sa);
   return ga !== undefined && ga === SYNONYM_INDEX.get(sb);
-}
-
-/** Does the clause name any of these words (stem or paraphrase group)? */
-function mentionsAny(clause: Clause, words: string[]): boolean {
-  return clause.content.some((c) => words.some((w) => sameWord(c, w)));
 }
 
 /** Does a negation in this clause cover any of these words? */
@@ -910,6 +1140,35 @@ function polarityDiffers(claim: Clause, source: Clause): boolean {
   return claim.negated ? !covered : covered;
 }
 
+/**
+ * Numbers are bound to what they count: each number of the claim must be said
+ * with the same binding ("2 pills at 3" never supports "3 pills at 2"). A
+ * number with no binding on either side matches on its value.
+ */
+function untracedBoundNumbers(claim: Clause, source: Clause): string[] {
+  const out: string[] = [];
+  for (const { n, bind } of claim.boundNumbers) {
+    const ok = source.boundNumbers.some((s) => s.n === n && bindsMatch(s.bind, bind));
+    if (!ok && !out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
+/** Each side of the claim's before/after must trace to the SAME side of the source's, never only to the other side. */
+function orderSwapped(claim: Clause, source: Clause): boolean {
+  const src = source.relation;
+  if (!src) return false;
+  if (!claim.relation) {
+    // The event a before/after is placed against is not itself stated as
+    // done: "she ate lunch before her shower" never carries "she showered".
+    return claim.content.map(wordKeys).some((keys) => !keys.some((k) => src.mainKeys.has(k)) && keys.some((k) => src.otherKeys.has(k)));
+  }
+  if (claim.relation.word !== src.word) return false;
+  const onlyOpposite = (side: string[][], own: Set<string>, opposite: Set<string>) =>
+    side.some((keys) => !keys.some((k) => own.has(k)) && keys.some((k) => opposite.has(k)));
+  return onlyOpposite(claim.relation.main, src.mainKeys, src.otherKeys) || onlyOpposite(claim.relation.other, src.otherKeys, src.mainKeys);
+}
+
 function compareClause(claim: Clause, source: Clause): ClauseMatch {
   const missing: string[] = [];
   for (const word of claim.content) {
@@ -921,21 +1180,31 @@ function compareClause(claim: Clause, source: Clause): ClauseMatch {
   }
   return {
     missing,
-    missingNumbers: [...claim.numbers].filter((n) => !source.numbers.has(n)),
+    missingNumbers: untracedBoundNumbers(claim, source),
     missingTimes: [...claim.times].filter((t) => !source.times.has(t)),
     polarityFlip: polarityDiffers(claim, source),
     actorChanged: claim.lead !== source.lead || [...claim.actors].some((a) => !source.actors.has(a)),
+    modalityChanged: claim.irrealis !== source.irrealis,
+    orderChanged: orderSwapped(claim, source),
   };
 }
 
 /**
  * Lower is better. The clause that carries the most of the claim's words and
- * numbers is the one the claim is about; polarity, time and actor differences
- * are then reported against THAT clause (not explained away by a clause that
- * merely lacks a word).
+ * numbers is the one the claim is about; polarity, modality, order, time and
+ * actor differences are then reported against THAT clause (not explained
+ * away by a clause that merely lacks a word).
  */
 function matchCost(m: ClauseMatch): number {
-  return m.missing.length * 100 + m.missingNumbers.length * 100 + m.missingTimes.length * 50 + (m.polarityFlip ? 20 : 0) + (m.actorChanged ? 5 : 0);
+  return (
+    m.missing.length * 100 +
+    m.missingNumbers.length * 100 +
+    m.missingTimes.length * 50 +
+    (m.polarityFlip ? 20 : 0) +
+    (m.modalityChanged ? 20 : 0) +
+    (m.orderChanged ? 20 : 0) +
+    (m.actorChanged ? 5 : 0)
+  );
 }
 
 function perfect(m: ClauseMatch): boolean {
@@ -949,6 +1218,8 @@ export interface ClaimCheck {
   untracedTimes: string[];
   polarityFlip: boolean;
   actorChanged: boolean;
+  modalityChanged: boolean;
+  orderChanged: boolean;
   contentCount: number;
   /** Segments that carry the claim (cited ones, plus any whose single clause carries a whole claim clause). */
   segmentKeys: string[];
@@ -975,6 +1246,8 @@ export function checkClaimText(text: string, cited: Segment[], all: Segment[], p
     untracedTimes: [],
     polarityFlip: false,
     actorChanged: false,
+    modalityChanged: false,
+    orderChanged: false,
     contentCount: 0,
     segmentKeys: [],
   };
@@ -992,7 +1265,7 @@ export function checkClaimText(text: string, cited: Segment[], all: Segment[], p
     if (!best) {
       // Nothing was said at all: every word is untraced.
       for (const w of claim.content) if (!out.unmatched.includes(w)) out.unmatched.push(w);
-      out.untracedNumbers.push(...claim.numbers);
+      out.untracedNumbers.push(...claim.boundNumbers.map((b) => b.n));
       out.untracedTimes.push(...claim.times);
       continue;
     }
@@ -1010,6 +1283,8 @@ export function checkClaimText(text: string, cited: Segment[], all: Segment[], p
     out.untracedTimes.push(...m.missingTimes.filter((t) => !out.untracedTimes.includes(t)));
     out.polarityFlip ||= m.polarityFlip;
     out.actorChanged ||= m.actorChanged;
+    out.modalityChanged ||= m.modalityChanged;
+    out.orderChanged ||= m.orderChanged;
   }
   out.segmentKeys = all.map((s) => s.key).filter((k) => segmentKeys.has(k));
   return out;
@@ -1043,6 +1318,8 @@ export type ClaimFlag =
   | "untraced_number"
   | "untraced_time"
   | "polarity_flip"
+  | "modality_changed"
+  | "order_changed"
   | "actor_changed"
   | "untraced_words"
   | "mostly_untraced"
@@ -1113,7 +1390,7 @@ export interface VerifiedDraft {
 const REFUSAL_CUE = /\b(refus\w*|declin\w*|did ?n[o']t want|didn't want|does ?n[o']t want|said no|would ?n[o']t|wouldn't|won't|will not)\b/i;
 /** Talking about a task, or planning it, is not doing it. */
 const NOT_DONE_CUE =
-  /\b(will|would|going to|gonna|plan(?:s|ned)? to|try(?:ing)? to|tries to|tomorrow|talk(?:ed|s|ing)? about|ask(?:ed|s|ing)? about|mention(?:ed|s)?|wants? to|wanted to|might|may|should|could|needs? to|next time)\b/i;
+  /\b(will|would|going to|gonna|plan(?:s|ned)? to|try(?:ing)? to|tries to|talk(?:ed|s|ing)? about|ask(?:ed|s|ing)? about|mention(?:ed|s)?|wants? to|wanted to|might|may|should|could|needs? to|next time)\b/i;
 
 /** What kind of answer a level caption is. */
 function levelKind(caption: string): "refusal" | "negative" | "positive" | "assist" | "other" {
@@ -1137,14 +1414,85 @@ function captionStated(caption: string, clauses: Clause[]): boolean {
 }
 
 /**
- * The clause says the task was done this shift: a past-tense action, the
- * task's words not under a negation or refusal, and nothing in the clause
- * saying it was only talked about or planned.
+ * Title words that say HOW or HOW OFTEN, not WHAT: never enough on their own
+ * to tie what was said to a task ("independently ate lunch" is not about
+ * "Showers independently").
  */
-function completionStated(clause: Clause, taskWords: string[]): boolean {
-  if (negatedOver(clause, taskWords) || NOT_DONE_CUE.test(clause.text)) return false;
-  const words = clause.text.toLowerCase().match(/[a-z']+/g) ?? [];
-  return words.some((w) => PAST_FORMS.has(w) || (w.length > 4 && /ed$/.test(w) && !/(need|seed|feed|speed)$/.test(w)));
+const GENERIC_TITLE_STEMS = new Set(
+  (
+    "with minimal maximum moderate assistance assist help support prompt prompting verbal physical gestural " +
+    "independent independently independence daily weekly monthly nightly routine skill task goal level practice " +
+    "step appropriate appropriately proper properly safe safely use every each time times per own needed " +
+    "overnight morning evening afternoon night day week month hour minute next tomorrow tonight"
+  )
+    .split(/\s+/)
+    .map(stem),
+);
+
+/**
+ * The words a clause must carry to be about this task: the title's
+ * distinctive words (all of them for a short title; the leading verb and
+ * object of a long one). "Brushes teeth" needs brush AND teeth, so "brushed
+ * her hair" is not about it.
+ */
+export function taskKeyWords(title: string): string[] {
+  const all = contentWords(title);
+  const seen = new Set<string>();
+  const distinct = all.filter((w) => {
+    const s = stem(w);
+    if (GENERIC_TITLE_STEMS.has(s) || seen.has(s)) return false;
+    seen.add(s);
+    return true;
+  });
+  const words = distinct.length ? distinct : all;
+  return words.length <= 3 ? words : words.slice(0, 2);
+}
+
+function hasWord(words: string[], key: string): boolean {
+  return words.some((w) => isContentToken(w) && sameWord(w, key));
+}
+
+/** The clause names the task: every key word is in it. */
+function namesTask(clause: Clause, keyWords: string[]): boolean {
+  return keyWords.length > 0 && keyWords.every((k) => hasWord(clause.words, k));
+}
+
+/** Verbs that report doing the task's object: "took a shower", "did her laundry". */
+const DONE_VERBS = new Set(["did", "completed", "finished", "took", "had", "got"]);
+/** Said after the task: "her laundry was done". */
+const DONE_AFTER = new Set(["done", "completed", "finished"]);
+const HELP_DONE = /^(?:helped|assisted|supported|aided)$/;
+
+/**
+ * The clause says THIS task was done this shift: a statement (not will /
+ * wanted / needed / ready / asked / a question), the task's words not under a
+ * negation, and completion tied to the task itself, within the same side of
+ * any before/after — the task verb in the past ("showered", "brushed her
+ * teeth"), a doing verb with the task as its object ("took a shower"), or
+ * help with the task ("staff helped her brush her teeth", "needed a verbal
+ * prompt to brush her teeth"). "She ate lunch before her shower" says nothing
+ * about the shower being done.
+ */
+function taskDone(clause: Clause, keyWords: string[]): boolean {
+  if (clause.irrealis || NOT_DONE_CUE.test(clause.text)) return false;
+  if (negatedOver(clause, keyWords)) return false;
+  const chunks: string[][] = [[]];
+  for (const w of clause.words) {
+    if (RELATION_WORDS.has(w)) chunks.push([]);
+    else chunks[chunks.length - 1].push(w);
+  }
+  const chunk = chunks.find((ch) => keyWords.every((k) => hasWord(ch, k)));
+  if (!chunk) return false;
+  const isKey = (w: string) => isContentToken(w) && keyWords.some((k) => sameWord(w, k));
+  return chunk.some((w, i) => {
+    const after = chunk.slice(i + 1);
+    if (isKey(w) && isPastForm(w)) return true;
+    if (DONE_VERBS.has(w) && after.some(isKey)) return true;
+    if (DONE_AFTER.has(w) && chunk.slice(0, i).some(isKey)) return true;
+    if (HELP_DONE.test(w) && after.some(isKey)) return true;
+    if (/^(?:needed|required)$/.test(w) && after.slice(0, 3).some((n) => HELP_GROUPS.includes(SYNONYM_INDEX.get(stem(n)) ?? -1)) && after.some(isKey)) return true;
+    return false;
+  });
 }
 
 function capitalizeSentence(text: string): string {
@@ -1206,6 +1554,8 @@ export function verifyDraft(raw: RawDraft, plan: DraftPlan, ctx: Pick<DraftConte
     if (g.untracedNumbers.length) flags.push("untraced_number");
     if (g.untracedTimes.length) flags.push("untraced_time");
     if (g.polarityFlip) flags.push("polarity_flip");
+    if (g.modalityChanged) flags.push("modality_changed");
+    if (g.orderChanged) flags.push("order_changed");
     if (g.actorChanged) flags.push("actor_changed");
     if (g.unmatched.length) flags.push("untraced_words");
     if (g.contentCount > 0 && g.unmatched.length / g.contentCount > 0.5) flags.push("mostly_untraced");
@@ -1219,7 +1569,7 @@ export function verifyDraft(raw: RawDraft, plan: DraftPlan, ctx: Pick<DraftConte
     if (strangers.length) flags.push("possible_name");
 
     let status: ClaimStatus = "accepted";
-    if (flags.some((f) => f === "no_source" || f === "untraced_number" || f === "untraced_time" || f === "polarity_flip" || f === "mostly_untraced")) {
+    if (flags.some((f) => f === "no_source" || f === "untraced_number" || f === "untraced_time" || f === "polarity_flip" || f === "modality_changed" || f === "order_changed" || f === "mostly_untraced")) {
       status = "rejected";
     } else if (flags.some((f) => f === "untraced_words" || f === "actor_changed" || f === "possible_name" || f === "name_removed" || f === "too_long")) {
       status = "check";
@@ -1260,20 +1610,23 @@ export function verifyDraft(raw: RawDraft, plan: DraftPlan, ctx: Pick<DraftConte
     // The task's own clauses: the clauses of the cited words that name this
     // task (its title words, names replaced). Every cue is read only there —
     // a refusal or a "did it" elsewhere in the segment is about something else.
-    const titleWords = contentWords(entry.scrubbed.title);
-    const taskClauses = said.flatMap((s) => clausesOf(s.text, pronoun)).filter((clause) => mentionsAny(clause, titleWords));
+    const titleWords = taskKeyWords(entry.scrubbed.title);
+    const taskClauses = said.flatMap((s) => clausesOf(s.text, pronoun)).filter((clause) => namesTask(clause, titleWords));
     if (said.length && taskClauses.length === 0) flags.push("unrelated_source");
     if (level && taskClauses.length) {
       const kind = levelKind(level.caption);
       const caption = entry.scrubbed.captions.get(levelKey) ?? level.caption;
       // The task's own words must sit under the negation / refusal.
       const taskWordsIn = (c: Clause) => c.content.filter((w) => titleWords.some((t) => sameWord(w, t)));
-      const negated = taskClauses.some((c) => negatedOver(c, taskWordsIn(c)));
-      const refused = taskClauses.some((c) => REFUSAL_CUE.test(c.text) && negatedOver(c, taskWordsIn(c)));
-      const done = taskClauses.some((c) => completionStated(c, taskWordsIn(c)));
+      const refused = taskClauses.some((c) => c.refused && negatedOver(c, taskWordsIn(c)));
+      // A "No" needs a statement that it was not done ("she did not shower", "she refused her shower") —
+      // never "she will not" / "she didn't want to" (those can only support Refused).
+      const negated = taskClauses.some((c) => !c.irrealis && negatedOver(c, taskWordsIn(c)));
+      const done = taskClauses.some((c) => taskDone(c, titleWords));
       if (kind === "refusal" && !refused) flags.push("level_contradicted");
-      if (kind === "negative" && !negated && !refused) flags.push("level_contradicted");
-      if ((kind === "positive" || kind === "assist") && (refused || negated)) flags.push("level_contradicted");
+      if (kind === "negative" && !negated) flags.push("level_contradicted");
+      const anyNegation = taskClauses.some((c) => negatedOver(c, taskWordsIn(c)));
+      if ((kind === "positive" || kind === "assist") && (refused || anyNegation)) flags.push("level_contradicted");
       if ((kind === "positive" || kind === "assist") && !done) flags.push("no_completion");
       // "Independent" against words of help, or a help level against "independently", is a contradiction.
       const saysHelp = taskClauses.some((c) => HELP_GROUPS.some((g) => c.groups.has(g)));
@@ -1299,6 +1652,8 @@ export function verifyDraft(raw: RawDraft, plan: DraftPlan, ctx: Pick<DraftConte
         !checked.untracedNumbers.length &&
         !checked.untracedTimes.length &&
         !checked.polarityFlip &&
+        !checked.modalityChanged &&
+        !checked.orderChanged &&
         !checked.actorChanged &&
         !possibleNames(comment).length;
       if (!clean) {
@@ -1314,11 +1669,12 @@ export function verifyDraft(raw: RawDraft, plan: DraftPlan, ctx: Pick<DraftConte
     } else if (flags.some((f) => f === "level_not_stated" || f === "name_removed" || f === "untraced_words")) {
       status = "check";
     }
+    // What is shown and stored is the names-replaced title and caption, never the raw plan text.
     taskSuggestions.push({
       taskId: entry.task.id,
-      taskTitle: entry.task.title,
+      taskTitle: scrubNames(oneLine(entry.task.title, 300), ctx.names).text,
       levelId: level?.id ?? "",
-      levelCaption: level?.caption ?? "",
+      levelCaption: level ? scrubNames(oneLine(level.caption, 300), ctx.names).text : "",
       comment,
       sources: asSources(sourceKeys),
       status,
@@ -1413,10 +1769,10 @@ export function deterministicRawDraft(plan: DraftPlan): RawDraft {
   const task_suggestions: RawDraft["task_suggestions"] = [];
   const not_mentioned: string[] = [];
   for (const [taskKey, { scrubbed, levels }] of plan.taskKeys) {
-    const titleWords = contentWords(scrubbed.title);
+    const titleWords = taskKeyWords(scrubbed.title);
     let found: { segment: Segment; clause: Clause } | null = null;
     for (const segment of plan.segments) {
-      const clause = clausesOf(segment.text, plan.pronoun).find((c) => mentionsAny(c, titleWords));
+      const clause = clausesOf(segment.text, plan.pronoun).find((c) => namesTask(c, titleWords));
       if (clause) {
         found = { segment, clause };
         break;
@@ -1428,12 +1784,13 @@ export function deterministicRawDraft(plan: DraftPlan): RawDraft {
     }
     const taskWords = found.clause.content.filter((w) => titleWords.some((t) => sameWord(w, t)));
     const negated = negatedOver(found.clause, taskWords);
-    const refused = negated && REFUSAL_CUE.test(found.clause.text);
-    const done = completionStated(found.clause, taskWords);
+    const refused = negated && found.clause.refused;
+    const done = taskDone(found.clause, titleWords);
+    const statement = !found.clause.irrealis;
     const pick = [...levels].find(([, level]) => {
       const kind = levelKind(level.caption);
       if (refused) return kind === "refusal";
-      if (negated) return kind === "negative";
+      if (negated) return statement && kind === "negative";
       return done && kind === "positive";
     });
     if (!pick) {

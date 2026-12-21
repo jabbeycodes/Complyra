@@ -19,11 +19,16 @@
  *     name list.
  *  4. ai_reserve_note_draft(): the agency's AI switch (BAA) and drafting
  *     switch are on, the person is not discharged, and the month's metered
- *     spend PLUS this call's worst-case cost fits under the cap — checked and
- *     reserved in one locked step, so concurrent requests cannot overshoot.
- *     The row is then settled with the metered cost; a call whose answer
- *     carries no usage numbers (or whose transport failed after sending) is
- *     metered at the worst case.
+ *     spend PLUS this request's worst-case cost (every attempt, the whole
+ *     request body — schema and config included — at one token per two
+ *     characters) fits under the cap — checked and reserved in one locked
+ *     step, so concurrent requests see each other's reservations. The row is
+ *     then settled with the metered cost. Any attempt we cannot meter from
+ *     usage — an answer with no usage numbers, a transport failure, or an
+ *     HTTP error (which may come after the model generated) — is metered at
+ *     that attempt's worst case, never $0. The meter is an estimate that errs
+ *     high; it can only fall short of the real bill if a call uses more
+ *     tokens than the worst case assumes.
  *
  * Privacy: names (the Individual, every other individual of the agency,
  * staff, family, contacts, goes-by names) are replaced with role words in the
@@ -416,6 +421,9 @@ export async function handleDraftShiftNote(req: Request, deps: DraftDeps): Promi
     }
     location = result.location;
     if (!result.ok) {
+      // An HTTP error can come after the model generated (a 5xx mid-answer): it
+      // is metered at the worst case like a transport failure, never $0.
+      cost += perAttempt;
       failure = failureFromHttp(result.status, result.reason);
       if (!isRetryable(failure)) break;
       continue;

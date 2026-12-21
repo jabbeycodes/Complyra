@@ -9,6 +9,7 @@ import {
   draftReserveMicroUsd,
   meterRates,
   reservationFits,
+  requestChars,
   usageMissing,
   deterministicRawDraft,
   DRAFT_SYSTEM_INSTRUCTION,
@@ -36,6 +37,8 @@ const names: NameEntry[] = [
   { name: "Rome Mate", role: "roommate" },
   { name: "Will Staffer", role: "staff" },
 ];
+
+const YNR_LEVELS = [{ id: "y", caption: "Yes" }, { id: "n", caption: "No" }, { id: "r", caption: "Refused" }];
 
 function ctx(inputText: string, extra: Partial<DraftContext> = {}): DraftContext {
   return {
@@ -399,6 +402,137 @@ test("confidence ignores the model's own confidence field", () => {
   const make = (confidence: "high" | "low") =>
     verifyDraft({ sentences: [{ text: "She brushed her teeth.", sources: ["S1"], confidence }], task_suggestions: [], not_mentioned: [], follow_ups: [] }, plan, c).confidence;
   assert.deepEqual(make("low"), make("high"));
+});
+
+// ---------------------------------------------------------------------------
+// PR #514 second review: structural guards (order, number binding, modality,
+// negation scope across "and"), task identity + completion, stored names,
+// and the request size the reservation is based on.
+// ---------------------------------------------------------------------------
+
+const SECOND_WORDS = [
+  "she ate lunch before her shower", // S1
+  "she ate lunch after her shower", // S2
+  "she took 2 pills at 3", // S3
+  "she will shower tomorrow", // S4
+  "she wants to shower later", // S5
+  "did she shower this morning?", // S6
+  "she refused to shower and brush her teeth", // S7
+  "did she brush her teeth this morning", // S8 (dictation: no question mark)
+  "she talked about her laundry", // S9
+  "she did not shower and brushed her hair", // S10
+  "her mom visited from 2 to 4", // S11
+].join("\n");
+
+test("review 2, item 1: order inversion, number swaps, dropped modality and split negation scope are never accepted", () => {
+  const c = ctx(SECOND_WORDS);
+  const out = sentenceStatuses(c, [
+    ["She showered before lunch.", ["S1"]],
+    ["She showered after lunch.", ["S2"]],
+    ["She took 3 pills at 2.", ["S3"]],
+    ["She showered.", ["S4"]],
+    ["She showered.", ["S5"]],
+    ["She showered this morning.", ["S6"]],
+    ["She brushed her teeth.", ["S7"]],
+    ["She brushed her teeth this morning.", ["S8"]],
+    ["She did her laundry.", ["S9"]],
+    ["Her mom visited from 4 to 2.", ["S11"]],
+  ]);
+  for (const o of out) assert.equal(o.status, "rejected", `${o.text} must be rejected (${o.flags.join(",")})`);
+  assert.ok(out[0].flags.includes("order_changed"), "before: sides swapped");
+  assert.ok(out[1].flags.includes("order_changed"), "after: sides swapped");
+  assert.ok(out[2].flags.includes("untraced_number"), "2 pills at 3 → 3 pills at 2");
+  for (const i of [3, 4, 5, 7, 8]) assert.ok(out[i].flags.includes("modality_changed"), `${out[i].text}: modality`);
+  assert.ok(out[6].flags.includes("polarity_flip"), "the refusal covers 'brush her teeth' after 'and'");
+  assert.ok(out[9].flags.includes("untraced_number"), "from 2 to 4 → from 4 to 2");
+});
+
+test("review 2, item 1: faithful restatements of the same words still pass", () => {
+  const c = ctx(SECOND_WORDS);
+  const out = sentenceStatuses(c, [
+    ["She ate lunch before her shower.", ["S1"]],
+    ["She took 2 pills at 3.", ["S3"]],
+    ["At 3 she took 2 pills.", ["S3"]],
+    ["She will shower tomorrow.", ["S4"]],
+    ["She refused to shower and brush her teeth.", ["S7"]],
+    // "… and brushed her hair" starts a new predicate: the negation does not carry over.
+    ["She brushed her hair.", ["S10"]],
+    ["She did not shower.", ["S10"]],
+    ["Her mom visited from 2 to 4.", ["S11"]],
+  ]);
+  assert.deepEqual(out.map((o) => o.status), out.map(() => "accepted"), JSON.stringify(out));
+});
+
+test("review 2, item 2: a score needs the task's own words and completion tied to the task verb", () => {
+  const PS = [{ id: "i", caption: "Independent" }, { id: "v", caption: "Verbal prompt" }];
+  const words = [
+    "she brushed her hair", // S1
+    "she independently ate lunch", // S2
+    "she ate lunch before her shower", // S3
+    "she needed a shower", // S4
+    "she wanted a shower", // S5
+    "she will not shower", // S6
+    "she took a shower", // S7
+    "staff helped her brush her teeth", // S8
+    "she needed a verbal prompt to brush her teeth", // S9
+    "she showered independently", // S10
+  ].join("\n");
+  const c = ctx(words, {
+    tasks: [
+      { id: "teeth", title: "Brushes teeth", levels: YNR_LEVELS },
+      { id: "shower", title: "Showers independently", levels: PS },
+      { id: "shower2", title: "Showers", levels: YNR_LEVELS },
+      { id: "teeth2", title: "Brushes teeth", levels: PS },
+    ],
+  });
+  const plan = planDraft(c);
+  const suggest = (task: string, level: string, source: string) => ({ task, level, comment: "", sources: [source], confidence: "high" as const });
+  const run = (items: ReturnType<typeof suggest>[]) =>
+    verifyDraft({ sentences: [], task_suggestions: items, not_mentioned: [], follow_ups: [] }, plan, c).taskSuggestions.map((s) => ({
+      task: s.taskId,
+      status: s.status,
+      flags: s.flags,
+    }));
+  const wrong = run([
+    suggest("T1", "L1", "S1"), // hair is not teeth
+    suggest("T2", "L1", "S2"), // "independently" about lunch is not the shower
+    suggest("T3", "L1", "S3"), // ate lunch before her shower: the shower is not said to be done
+    suggest("T3", "L1", "S4"), // needed a shower
+    suggest("T3", "L1", "S5"), // wanted a shower
+    suggest("T3", "L2", "S6"), // "will not" is not "did not"
+  ]);
+  for (const w of wrong) assert.equal(w.status, "rejected", JSON.stringify(w));
+  assert.ok(wrong[0].flags.includes("unrelated_source"));
+  assert.ok(wrong[1].flags.includes("unrelated_source"));
+  for (const i of [2, 3, 4]) assert.ok(wrong[i].flags.includes("no_completion"), JSON.stringify(wrong[i]));
+  assert.ok(wrong[5].flags.includes("level_contradicted"));
+
+  const right = [
+    run([suggest("T3", "L1", "S7")])[0], // took a shower
+    run([suggest("T1", "L1", "S8")])[0], // staff helped her brush her teeth
+    run([suggest("T4", "L2", "S9")])[0], // needed a verbal prompt to brush her teeth
+    run([suggest("T2", "L1", "S10")])[0], // showered independently
+  ];
+  assert.deepEqual(right.map((r) => r.status), ["accepted", "accepted", "accepted", "accepted"], JSON.stringify(right));
+});
+
+test("review 2, item 3: the stored suggestion carries the names-replaced task title and level caption", () => {
+  const c = ctx("she called a family member and she brushed her teeth", {
+    names: [...names, { name: "Dana Guardian", role: "family" }],
+    tasks: [{ id: "teeth", title: "Brushes teeth with Dana Guardian", levels: [{ id: "y", caption: "Yes with Will Staffer" }] }],
+  });
+  const plan = planDraft(c);
+  const v = verifyDraft({ sentences: [], task_suggestions: [{ task: "T1", level: "L1", comment: "", sources: ["S1"], confidence: "high" }], not_mentioned: [], follow_ups: [] }, plan, c);
+  const stored = JSON.stringify(v);
+  for (const word of ["Dana", "Guardian", "Staffer", "Indy", "Rome"]) assert.ok(!stored.includes(word), `stored draft names ${word}`);
+  assert.equal(v.taskSuggestions[0].taskTitle, "Brushes teeth with a family member");
+  assert.equal(v.taskSuggestions[0].levelCaption, "Yes with staff");
+});
+
+test("review 2, item 5: the reservation's request size counts the response schema and generation config", () => {
+  const body = buildDraftRequestBody(planDraft(ctx("she brushed her teeth")), "gemini-3.5-flash-lite");
+  assert.equal(requestChars(body), JSON.stringify(body).length);
+  assert.ok(requestChars(body) > JSON.stringify([body.systemInstruction, body.contents]).length + JSON.stringify(body.generationConfig).length - 1);
 });
 
 // ---------------------------------------------------------------------------

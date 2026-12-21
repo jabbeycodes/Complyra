@@ -19,8 +19,9 @@
 --    ai_reserve_note_draft() is the hard cap: it checks the switches, the
 --    discharge status and the month's spend under a per-agency row lock and
 --    reserves the worst-case cost of the call in the same step, before any
---    model call. Concurrent requests therefore cannot overshoot: each sees
---    the others' reservations.
+--    model call. Concurrent requests therefore see each other's
+--    reservations; the cap holds as long as each call stays within the worst
+--    case reserved for it (see ai_reserve_note_draft below).
 -- 3. shift_notes.ai_draft_id links a signed note to its draft. A trigger
 --    checks the draft is the author's own, for this individual, unused; a
 --    second trigger records the signing on the draft row.
@@ -175,10 +176,14 @@ grant execute on function public.ai_agency_month_spend(uuid) to service_role;
 --   * otherwise inserts the request as 'pending' at the reserved cost.
 -- Every outcome is inserted as an audit row, so the refusal is logged in the
 -- same step. The edge function then settles the row ('drafted' / 'failed')
--- with the metered cost. Overshoot is bounded: a call can only exceed its
--- reservation if the model returns more tokens than the worst case assumed
--- (input at one token per two characters, output at twice the output cap),
--- and that excess is recorded and counted against every later request.
+-- with the metered cost. The meter is an estimate that errs high (list
+-- price +10%, unknown models at the highest rate, and every attempt that
+-- cannot be metered from usage — no usage numbers, a transport failure, or an
+-- HTTP error — at its worst case). It can fall short of the real bill only if
+-- a call uses more tokens than the worst case assumes (input at one token per
+-- two characters of the whole request body, schema and config included;
+-- output at twice the output cap); any such excess is recorded and counted
+-- against every later request.
 create or replace function public.ai_reserve_note_draft(
   p_agency_id uuid,
   p_individual_id uuid,

@@ -12,7 +12,12 @@ import { findNames, type NameEntry, type NameRole } from "../../data/aiShiftNote
  *  - closing the panel keeps the link (the AI text is still in the form);
  *  - "Discard draft" puts the form back exactly as it was before the first
  *    insert and only then drops the link.
- * So AI text can never be signed without its draft link.
+ *  - A note links to ONE draft. While text from one draft is in the form, a
+ *    different draft cannot be used (`onDraftUsed` refuses it and the panel
+ *    blocks drafting again); "take the AI text out and draft again" is the
+ *    explicit way to replace it.
+ * So AI text can never be signed without its draft link, and never linked to
+ * the wrong draft.
  *
  * While linked, the note text and comments are checked for names — locally
  * against the names the form already knows, and on the server against the
@@ -46,10 +51,16 @@ export function useAiDraftLink<Score>({
   const before = useRef<{ summary: string; scores: Score[] } | null>(null);
   const [serverRoles, setServerRoles] = useState<NameRole[]>([]);
 
-  /** Call right after putting draft content in the form (same event, before the state update lands). */
-  const onDraftUsed = (draftId: string) => {
+  /**
+   * Call BEFORE putting draft content in the form (same event). Returns false
+   * — and the caller must not insert anything — when the form already holds
+   * text from a different draft.
+   */
+  const onDraftUsed = (draftId: string): boolean => {
+    if (aiDraftId && aiDraftId !== draftId) return false;
     if (!before.current) before.current = { summary, scores };
     setAiDraftId(draftId);
+    return true;
   };
 
   /** Take every piece of AI text back out, then drop the link. */

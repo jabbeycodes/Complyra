@@ -267,6 +267,56 @@ describe("AI draft panel in the shift-note form", () => {
     assert.equal(saves[0].aiDraftId, "draft-1", "AI text in the note is saved with its draft link");
   });
 
+  it("a note links to one draft: a second draft cannot be mixed into text from the first", async () => {
+    let n = 0;
+    const second = (): ShiftNoteDraft => ({
+      ...draftFixture(),
+      draftId: "draft-2",
+      summary: "She watched TV.",
+      sentences: [{ text: "She watched TV.", sources: [{ key: "S1", kind: "said", text: "watched tv" }], status: "accepted", confidence: "high", flags: [], untraced: [] }],
+      taskSuggestions: [{ ...draftFixture().taskSuggestions[0], levelId: "lvl-no", levelCaption: "No", comment: "" }],
+    });
+    const { container, click, type, saves, drafts } = await render({
+      draftShiftNote: async (input: Record<string, unknown>) => {
+        drafts.push(input);
+        n += 1;
+        return n === 1 ? draftFixture() : second();
+      },
+    });
+    const note = () => container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Progress note"]')!.value;
+    const button = (label: string) => [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
+    await type('textarea[aria-label="Progress note"]', "Typed first.");
+    await click("Draft with AI from your words");
+    await type('textarea[aria-label="Your words"]', "brushed her teeth after one reminder\nwatched tv");
+    await click("Draft note");
+    await click("Add to the note text");
+    assert.equal(note(), "Typed first. She brushed her teeth after one reminder.");
+    // Draft 1's text is in the note: drafting again is blocked …
+    assert.equal(button("Draft again")?.disabled, true, "no second draft while draft 1's text is in the note");
+    assert.match(container.textContent ?? "", /a note links to one draft/);
+    // … also after closing and reopening the panel.
+    await click("Close");
+    await click("Draft with AI from your words");
+    assert.equal(button("Draft note")?.disabled, true, "reopening does not get around the block");
+    assert.equal(drafts.length, 1);
+
+    // The explicit replace: draft 1's text comes out, then draft 2 can be made and used.
+    await click("Take the AI text out to draft again");
+    assert.equal(note(), "Typed first.", "every piece of draft 1 is out before draft 2");
+    await click("Draft note");
+    assert.equal(drafts.length, 2);
+    await click("Use this score");
+    await type('input[aria-label="Begin time"]', "00:00");
+    await React.act(async () => {
+      container.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    assert.equal(saves.length, 1);
+    assert.equal(saves[0].aiDraftId, "draft-2");
+    assert.equal(saves[0].summary, "Typed first.", "no text from draft 1 is signed under draft 2's link");
+    assert.deepEqual(saves[0].scores, [{ taskId: "task-teeth", levelId: "lvl-no", comment: "" }]);
+  });
+
   it("the name reminder uses the scrubber's full list (server check), not just two names", async () => {
     const checks: string[] = [];
     const { container, click, type } = await render({
