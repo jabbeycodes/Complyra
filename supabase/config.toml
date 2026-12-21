@@ -406,3 +406,7 @@ verify_jwt = false
 # authority (the person has no account yet when they open the link).
 [functions.viewer-access]
 verify_jwt = false
+
+# AI Phase 2: shift-note drafting. Caller JWT required; chart reads run as the caller.
+[functions.draft-shift-note]
+verify_jwt = true
