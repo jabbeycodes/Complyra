@@ -125,3 +125,23 @@
 .msh-person-status.msh-discharged-chip {
   gap: 5px;
 }
+
+/* T581: Home's "Find a person" — a search field that opens the
+   Individuals tab with its name search focused. */
+.msh-home-find {
+  width: 100%;
+  min-height: 52px;
+  margin: 0 0 12px;
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card-lg);
+  box-shadow: none;
+  color: var(--color-ink-2);
+  font: 600 1rem var(--font-body, inherit);
+  text-align: left;
+  cursor: pointer;
+}
+.msh-home-find:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 0;
+}

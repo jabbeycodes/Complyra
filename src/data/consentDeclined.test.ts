@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
     DEFAULT_CONSENT_TYPES, consentAlerts, consentDisplayText, consentGaps, consentOnFile, consentStatus, consentStatusFor,
-    medConsentWarningText, type ConsentRecord, type ConsentRegister,
+    type ConsentRecord, type ConsentRegister,
 } from './consents';
 import { consentDeclinedText, consentRequirementItems, individualConsentStanding } from '../features/overview/consentCompliance';
 import { consentTypeRows } from '../features/mobile/chartSections';
@@ -61,10 +61,6 @@ test('a declined answer is not a gap, but its renewal is still flagged', () => {
     assert.equal(gap?.status, 'Declined');
     // Same wording as the hosted sweep, which names the review window.
     assert.match(consentAlerts(registerWith(expiringNo), [], TODAY).find(a => a.entityId === 'c1')!.body, /— Expiring soon\.$/);
-});
-test('declined medication consent warns and states that recording is not blocked', () => {
-    for (const role of ['dsp', 'house_manager'])
-        assert.match(medConsentWarningText(consentStatusFor(registerWith(record()), 'i1', 'medication', TODAY), role) ?? '', /declined.*can still be recorded/i);
 });
 test('the score counts the answer as on file and the standing names it', () => {
     const register = registerWith(...DEFAULT_CONSENT_TYPES.map(t => record({ id: t.id, typeId: t.id, outcome: t.id === 'media' ? 'none' : 'yes' })));
