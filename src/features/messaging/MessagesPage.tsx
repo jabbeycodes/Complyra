@@ -8,19 +8,38 @@
  * someone writes a visible system note in the thread. Messages cannot be
  * edited or deleted after sending; "Hide" only hides the thread for the
  * signed-in user until a newer message arrives.
+ *
+ * Messaging journey (2026-12-21):
+ *   T592 — the open conversation lives in the address (#/messages/<id>).
+ *     The page is driven by `threadId` from the route; opening a thread
+ *     asks the app to change the address, so a reload, Back/Forward and a
+ *     shared link reopen the same conversation.
+ *   T594 — search over conversations (title, people, Individual, latest
+ *     message) and message text (api.searchMessages, participants only).
+ *   T595 — reading a thread announces it, so the nav badge and the bell
+ *     recount at once instead of on the next reload.
+ *   T596 — nothing typed is cut or lost (see ./composer.ts), and the
+ *     "About an Individual" picker carries a privacy note.
  */
-import { useCallback, useEffect, useState } from "react";
-import { EyeOff, MessageSquare, Plus, Send, UserPlus } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { EyeOff, MessageSquare, Plus, Search, Send, UserPlus } from "lucide-react";
 import { Empty } from "../../components";
 import { useData } from "../../data/DataProvider";
 import { plainErrorMessage } from "../../data/plainErrors";
 import {
   HOUSE_GROUP_MEMBERSHIP_NOTE,
+  MESSAGE_SEARCH_MIN,
+  filterThreads,
   houseGroupIntroText,
+  normalizeSearchQuery,
   type MessageContact,
+  type MessageSearchHit,
   type MessageThreadDetail,
   type MessageThreadView,
 } from "../../data/messaging";
+import { announceThreadRead } from "./messageEvents";
+import { canSendText, composerLength, readDraft, writeDraft } from "./composer";
+import MessagePrivacyNote from "./MessagePrivacyNote";
 import "./messaging.css";
 
 function timeLabel(iso: string) {
@@ -32,16 +51,25 @@ function timeLabel(iso: string) {
   });
 }
 
+/** How long typing pauses before the message-text search runs. */
+const SEARCH_DEBOUNCE_MS = 250;
+const NEW_DRAFT_SLOT = "new";
+
+export type ThreadChangeOptions = { replace?: boolean };
+
 export default function MessagesPage({
-  focusThreadId,
-  onFocusHandled,
+  threadId = null,
+  onThreadChange,
   onOpenIndividual,
 }: {
-  focusThreadId?: string | null;
-  onFocusHandled?: () => void;
+  /** T592: the conversation the address names (null = the list). */
+  threadId?: string | null;
+  /** Ask the app to open (id) or close (null) a conversation in the address. */
+  onThreadChange: (threadId: string | null, options?: ThreadChangeOptions) => void;
   onOpenIndividual?: (individualId: string) => void;
 }) {
   const { api, session, workspace } = useData();
+  const userId = session?.userId ?? "";
   const [threads, setThreads] = useState<MessageThreadView[]>([]);
   // T489: the house-group sentence waits for the list, so nobody is
   // promised a group before we know they have one.
@@ -57,7 +85,18 @@ export default function MessagesPage({
   const [picked, setPicked] = useState<string[]>([]);
   const [subject, setSubject] = useState("");
   const [individualId, setIndividualId] = useState("");
-  const [firstBody, setFirstBody] = useState("");
+  const [firstBody, setFirstBody] = useState(() => readDraft(userId, NEW_DRAFT_SLOT));
+  // T594 search.
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<MessageSearchHit[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [foundMessageId, setFoundMessageId] = useState<string | null>(null);
+  const loadGeneration = useRef(0);
+  // The app's callback may be a fresh function each render; a ref keeps the
+  // thread loader (and the effect that runs it) stable.
+  const threadChangeRef = useRef(onThreadChange);
+  threadChangeRef.current = onThreadChange;
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
 
   const reloadThreads = useCallback(async () => {
     try {
@@ -79,26 +118,86 @@ export default function MessagesPage({
     })();
   }, [api, reloadThreads]);
 
-  const openThread = useCallback(
-    async (threadId: string) => {
+  /** Loads a thread into view, marks it read, and tells the badges. */
+  const loadThread = useCallback(
+    async (id: string, { focus }: { focus: boolean }) => {
+      const generation = ++loadGeneration.current;
       setError("");
       try {
-        const opened = await api.getMessageThread(threadId);
+        const opened = await api.getMessageThread(id);
+        if (generation !== loadGeneration.current) return;
         setDetail(opened);
         setShowNew(false);
-        await api.markThreadRead(threadId);
+        await api.markThreadRead(id);
+        announceThreadRead(id);
         await reloadThreads();
+        if (focus) headingRef.current?.focus();
       } catch (err) {
+        if (generation !== loadGeneration.current) return;
+        setDetail(null);
         setError(plainErrorMessage(err, "Couldn't open that conversation. Please try again."));
+        // A thread this person cannot open (or that no longer exists)
+        // leaves the address on the list instead of a dead link.
+        threadChangeRef.current(null, { replace: true });
       }
     },
     [api, reloadThreads],
   );
 
+  // T592: the address is the source of truth for the open conversation.
   useEffect(() => {
-    if (!focusThreadId) return;
-    void openThread(focusThreadId).then(() => onFocusHandled?.());
-  }, [focusThreadId, openThread, onFocusHandled]);
+    if (!threadId) {
+      loadGeneration.current++;
+      setDetail(null);
+      return;
+    }
+    void loadThread(threadId, { focus: true });
+  }, [threadId, loadThread]);
+
+  // T596: each conversation keeps its own reply draft.
+  const detailId = detail?.id ?? null;
+  useEffect(() => {
+    setReply(detailId ? readDraft(userId, detailId) : "");
+    setAddUserId("");
+  }, [detailId, userId]);
+
+  // T594: a found message is scrolled into view once its thread renders.
+  useEffect(() => {
+    if (!foundMessageId || !detail) return;
+    if (!detail.messages.some((message) => message.id === foundMessageId)) return;
+    document
+      .getElementById(`message-${foundMessageId}`)
+      ?.scrollIntoView({ block: "center" });
+  }, [foundMessageId, detail]);
+
+  // T594: message-text search, debounced, participants-only (API-scoped).
+  const searchText = normalizeSearchQuery(query);
+  useEffect(() => {
+    if (searchText.length < MESSAGE_SEARCH_MIN) {
+      setHits([]);
+      setSearching(false);
+      return;
+    }
+    let live = true;
+    setSearching(true);
+    const timer = window.setTimeout(() => {
+      void api
+        .searchMessages(searchText)
+        .then((rows) => {
+          if (live) setHits(rows);
+        })
+        .catch(() => {
+          if (live) setHits([]);
+        })
+        .finally(() => {
+          if (live) setSearching(false);
+        });
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [api, searchText]);
 
   if (!session) return null;
 
@@ -114,9 +213,18 @@ export default function MessagesPage({
     }
   }
 
+  function openThread(id: string, messageId: string | null = null) {
+    setFoundMessageId(messageId);
+    if (id === threadId) {
+      void loadThread(id, { focus: true });
+      return;
+    }
+    onThreadChange(id);
+  }
+
   async function startConversation() {
     await run(async () => {
-      const threadId = await api.createMessageThread({
+      const newId = await api.createMessageThread({
         recipientUserIds: picked,
         subject,
         body: firstBody,
@@ -126,37 +234,40 @@ export default function MessagesPage({
       setSubject("");
       setIndividualId("");
       setFirstBody("");
+      writeDraft(userId, NEW_DRAFT_SLOT, "");
       await reloadThreads();
-      await openThread(threadId);
+      openThread(newId);
     });
   }
 
   async function sendReply() {
-    if (!detail) return;
-    const threadId = detail.id;
+    if (!detail || !canSendText(reply)) return;
+    const id = detail.id;
     await run(async () => {
-      await api.sendMessage(threadId, reply);
+      await api.sendMessage(id, reply);
       setReply("");
-      await openThread(threadId);
+      writeDraft(userId, id, "");
+      await loadThread(id, { focus: false });
     });
   }
 
   async function addParticipant() {
     if (!detail || !addUserId) return;
-    const threadId = detail.id;
+    const id = detail.id;
     await run(async () => {
-      await api.addThreadParticipant(threadId, addUserId);
+      await api.addThreadParticipant(id, addUserId);
       setAddUserId("");
-      await openThread(threadId);
+      await loadThread(id, { focus: false });
     });
   }
 
   async function hideThread() {
     if (!detail) return;
-    const threadId = detail.id;
+    const id = detail.id;
     await run(async () => {
-      await api.hideMessageThread(threadId);
+      await api.hideMessageThread(id);
       setDetail(null);
+      onThreadChange(null, { replace: true });
       await reloadThreads();
     });
   }
@@ -168,6 +279,12 @@ export default function MessagesPage({
           !detail.participants.some((row) => row.userId === contact.userId),
       )
     : [];
+  const visibleThreads = filterThreads(threads, query);
+  const searchActive = searchText.length > 0;
+  const linkedName =
+    (workspace?.individuals ?? []).find((person) => person.id === individualId)?.name ?? null;
+  const replyLength = composerLength(reply);
+  const firstLength = composerLength(firstBody);
 
   return (
     <section aria-labelledby="messages-heading">
@@ -191,9 +308,10 @@ export default function MessagesPage({
         <button
           type="button"
           className="button primary"
+          aria-expanded={showNew}
           onClick={() => {
             setShowNew((value) => !value);
-            setDetail(null);
+            if (threadId) onThreadChange(null);
           }}
         >
           <Plus size={16} /> New conversation
@@ -247,6 +365,7 @@ export default function MessagesPage({
             About an Individual (optional)
             <select
               value={individualId}
+              aria-describedby="message-privacy-note"
               onChange={(event) => setIndividualId(event.target.value)}
             >
               <option value="">Not linked to an Individual</option>
@@ -257,20 +376,35 @@ export default function MessagesPage({
               ))}
             </select>
           </label>
+          <MessagePrivacyNote
+            id="message-privacy-note"
+            className="message-privacy-note"
+            individualName={linkedName}
+          />
           <label>
             First message
             <textarea
               value={firstBody}
               rows={4}
-              maxLength={4000}
-              onChange={(event) => setFirstBody(event.target.value)}
+              aria-describedby="message-first-length"
+              onChange={(event) => {
+                setFirstBody(event.target.value);
+                writeDraft(userId, NEW_DRAFT_SLOT, event.target.value);
+              }}
               placeholder="Write the first message…"
             />
           </label>
+          <p
+            id="message-first-length"
+            className={`message-length${firstLength.over ? " over" : ""}`}
+            aria-live="polite"
+          >
+            {firstLength.label ?? ""}
+          </p>
           <button
             type="submit"
             className="button primary"
-            disabled={busy || picked.length === 0 || !firstBody.trim()}
+            disabled={busy || picked.length === 0 || !canSendText(firstBody)}
           >
             <Send size={16} /> Start conversation
           </button>
@@ -278,47 +412,96 @@ export default function MessagesPage({
       )}
 
       <div className="messages-layout">
-        <div className="messages-list" aria-label="Your conversations">
-          {threads.length === 0 && !showNew && (
-            <Empty
-              title="No conversations yet"
-              text="Start a conversation with another staff member."
-            />
+        <div className="messages-column">
+          <label className="message-search">
+            <span className="message-search-label">Search conversations and messages</span>
+            <span className="message-search-field">
+              <Search size={18} aria-hidden="true" />
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Name, person, or words in a message"
+              />
+            </span>
+          </label>
+          {searchActive && (
+            <p className="message-search-status" role="status">
+              {visibleThreads.length === 0 && hits.length === 0 && !searching
+                ? `Nothing matches “${searchText}”.`
+                : `${visibleThreads.length} conversation${visibleThreads.length === 1 ? "" : "s"}` +
+                  (searchText.length >= MESSAGE_SEARCH_MIN
+                    ? searching
+                      ? " · searching messages…"
+                      : ` · ${hits.length} message${hits.length === 1 ? "" : "s"}`
+                    : "")}
+            </p>
           )}
-          {threads.map((thread) => (
-            <button
-              key={thread.id}
-              type="button"
-              className={`message-thread-row ${detail?.id === thread.id ? "active" : ""}`}
-              onClick={() => void openThread(thread.id)}
-              aria-current={detail?.id === thread.id ? "true" : undefined}
-            >
-              <h3>{thread.title}</h3>
-              <p>
-                {thread.lastMessagePreview ||
-                  (thread.kind === "site_group" ? "No messages yet." : "")}
-              </p>
-              <span className="message-thread-meta">
-                {thread.kind === "site_group" && (
-                  <span className="message-group-label">House group</span>
-                )}
-                <span>{timeLabel(thread.lastMessageAt)}</span>
-                {thread.individualName && (
-                  <span>About {thread.individualName}</span>
-                )}
-                {thread.unreadCount > 0 && (
-                  <span className="message-unread-label">
-                    Unread · {thread.unreadCount}
+          <div className="messages-list" aria-label="Your conversations">
+            {threads.length === 0 && !showNew && threadsLoaded && (
+              <Empty
+                title="No conversations yet"
+                text="Start a conversation with another staff member."
+              />
+            )}
+            {visibleThreads.map((thread) => (
+              <button
+                key={thread.id}
+                type="button"
+                className={`message-thread-row ${detail?.id === thread.id ? "active" : ""}`}
+                onClick={() => openThread(thread.id)}
+                aria-current={detail?.id === thread.id ? "true" : undefined}
+              >
+                <h3>{thread.title}</h3>
+                <p>
+                  {thread.lastMessagePreview ||
+                    (thread.kind === "site_group" ? "No messages yet." : "")}
+                </p>
+                <span className="message-thread-meta">
+                  {thread.kind === "site_group" && (
+                    <span className="message-group-label">House group</span>
+                  )}
+                  <span>{timeLabel(thread.lastMessageAt)}</span>
+                  {thread.individualName && (
+                    <span>About {thread.individualName}</span>
+                  )}
+                  {thread.unreadCount > 0 && (
+                    <span className="message-unread-label">
+                      Unread · {thread.unreadCount}
+                    </span>
+                  )}
+                </span>
+              </button>
+            ))}
+          </div>
+          {hits.length > 0 && (
+            <div className="message-search-hits" aria-label="Messages that match">
+              <h3>Messages that match</h3>
+              {hits.map((hit) => (
+                <button
+                  key={hit.messageId}
+                  type="button"
+                  className="message-hit"
+                  onClick={() => openThread(hit.threadId, hit.messageId)}
+                >
+                  <strong>{hit.threadTitle}</strong>
+                  <span className="message-hit-snippet">
+                    {hit.senderName}: {hit.snippet}
                   </span>
-                )}
-              </span>
-            </button>
-          ))}
+                  <span className="message-thread-meta">
+                    <span>{timeLabel(hit.createdAt)}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {detail && (
           <article className="message-view" aria-labelledby="thread-heading">
-            <h2 id="thread-heading">{detail.title}</h2>
+            <h2 id="thread-heading" ref={headingRef} tabIndex={-1}>
+              {detail.title}
+            </h2>
             {detailIsGroup ? (
               <>
                 <p className="message-participants">
@@ -370,13 +553,19 @@ export default function MessagesPage({
                 ) : (
                   <div
                     key={message.id}
-                    className={`message-bubble ${message.senderId === session.userId ? "mine" : ""}`}
+                    id={`message-${message.id}`}
+                    className={`message-bubble ${message.senderId === session.userId ? "mine" : ""}${message.id === foundMessageId ? " found" : ""}`}
                   >
                     <header>
                       <strong>{message.senderName}</strong>
                       <time dateTime={message.createdAt}>
                         {timeLabel(message.createdAt)}
                       </time>
+                      {message.id === foundMessageId && (
+                        <span className="message-found-label">
+                          <Search size={12} aria-hidden="true" /> Search match
+                        </span>
+                      )}
                     </header>
                     <p>{message.body}</p>
                   </div>
@@ -396,15 +585,25 @@ export default function MessagesPage({
                 <textarea
                   value={reply}
                   rows={3}
-                  maxLength={4000}
-                  onChange={(event) => setReply(event.target.value)}
+                  aria-describedby="message-reply-length"
+                  onChange={(event) => {
+                    setReply(event.target.value);
+                    writeDraft(userId, detail.id, event.target.value);
+                  }}
                   placeholder="Write a reply…"
                 />
               </label>
+              <p
+                id="message-reply-length"
+                className={`message-length${replyLength.over ? " over" : ""}`}
+                aria-live="polite"
+              >
+                {replyLength.label ?? ""}
+              </p>
               <button
                 type="submit"
                 className="button primary"
-                disabled={busy || !reply.trim()}
+                disabled={busy || !canSendText(reply)}
               >
                 <Send size={16} /> Send reply
               </button>
