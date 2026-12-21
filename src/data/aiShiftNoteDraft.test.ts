@@ -14,11 +14,13 @@ import {
   deterministicRawDraft,
   DRAFT_SYSTEM_INSTRUCTION,
   findNames,
+  isPastForm,
   normalizeKey,
   numberFacts,
   parseRawDraft,
   planDraft,
   pronounFromSexCode,
+  renderTokens,
   scrubNames,
   segmentInput,
   stem,
@@ -125,14 +127,16 @@ test("a fully traced sentence is accepted; untraced words are held back; an untr
   assert.equal(v.summary, "She brushed her teeth at 8.");
 });
 
-test("a word said in another segment still traces (the source list is widened, not rejected)", () => {
+test("a word said in another segment still traces (the source list is widened, not rejected — held, since it joins two things said)", () => {
   const plan = planDraft(ctx("she went to the store\nshe bought shampoo"));
   const v = verifyDraft(
     { sentences: [{ text: "She went to the store and bought shampoo.", sources: ["S1"], confidence: "high" }], task_suggestions: [], not_mentioned: [], follow_ups: [] },
     plan,
     ctx(""),
   );
-  assert.equal(v.sentences[0].status, "accepted");
+  // Every word traces, so it is not rejected; joining two things said is not an exact rendering, so it is held.
+  assert.equal(v.sentences[0].status, "check");
+  assert.deepEqual(v.sentences[0].flags, ["reworded"]);
   assert.deepEqual(v.sentences[0].sources.map((s) => s.key), ["S1", "S2"]);
 });
 
@@ -261,7 +265,9 @@ test("item 1: negation, actor, help, frequency and order flips never pass; faith
     ["She set the table after dinner.", ["S8"]],
     ["She refused her shower and said she was tired.", ["S9"]],
   ]);
-  assert.deepEqual(faithful.map((o) => o.status), faithful.map(() => "accepted"), JSON.stringify(faithful));
+  // Exact renderings pass; the last adds an "and" the DSP did not say, so it is held (review 3 gate), never rejected.
+  assert.deepEqual(faithful.map((o) => o.status), ["accepted", "accepted", "accepted", "accepted", "accepted", "check"], JSON.stringify(faithful));
+  assert.deepEqual(faithful[5].flags, ["reworded"]);
 });
 
 test("item 1: 'with no help' means independent — it is neither a negation nor 'with help'", () => {
@@ -271,7 +277,10 @@ test("item 1: 'with no help' means independent — it is neither a negation nor 
     ["She made her bed with help.", ["S1"]],
     ["She brushed her teeth independently.", ["S2"]],
   ]);
-  assert.deepEqual(out.map((o) => o.status), ["accepted", "check", "check"]);
+  // The first traces fully ("with no help" = independently); it only adds a subject, so the review 3 gate holds it.
+  assert.deepEqual(out.map((o) => o.status), ["check", "check", "check"]);
+  assert.deepEqual(out[0].flags, ["reworded"]);
+  assert.ok(out[1].flags.includes("untraced_words") && out[2].flags.includes("untraced_words"));
 });
 
 test("item 2: words from two different things said are never pooled into one claim", () => {
@@ -282,9 +291,10 @@ test("item 2: words from two different things said are never pooled into one cla
     ["She ate her dinner.", ["S5", "S6"]],
   ]);
   for (const o of out) assert.notEqual(o.status, "accepted", `${o.text}: ${o.flags.join(",")}`);
-  // A sentence that joins two things said, each carried whole by its own clause, still passes.
+  // A sentence that joins two things said, each carried whole by its own clause, traces (not rejected) but is held.
   const joined = sentenceStatuses(c, [["She ate lunch at noon and set the table after dinner.", ["S6"]]]);
-  assert.equal(joined[0].status, "accepted");
+  assert.equal(joined[0].status, "check");
+  assert.deepEqual(joined[0].flags, ["reworded"]);
 });
 
 test("item 2: plan wording, level captions and the PCSP goal never ground a sentence", () => {
@@ -348,7 +358,7 @@ test("item 3: a score needs the task done in its own clause — not talked about
 });
 
 test("item 3: a prompt level must be said in full — 'verbal prompts' never supports Gestural prompt", () => {
-  const c = ctx("brushed her teeth after 2 verbal prompts", {
+  const c = ctx("she brushed her teeth after 2 verbal prompts", {
     tasks: [{ id: "teeth", title: "Brushes teeth", levels: [{ id: "v", caption: "Verbal prompt" }, { id: "g", caption: "Gestural prompt" }] }],
   });
   const plan = planDraft(c);
@@ -447,7 +457,7 @@ test("review 2, item 1: order inversion, number swaps, dropped modality and spli
   assert.ok(out[9].flags.includes("untraced_number"), "from 2 to 4 → from 4 to 2");
 });
 
-test("review 2, item 1: faithful restatements of the same words still pass", () => {
+test("review 2, item 1: faithful restatements of the same words are never rejected (exact ones pass, reworded ones are held)", () => {
   const c = ctx(SECOND_WORDS);
   const out = sentenceStatuses(c, [
     ["She ate lunch before her shower.", ["S1"]],
@@ -460,7 +470,10 @@ test("review 2, item 1: faithful restatements of the same words still pass", () 
     ["She did not shower.", ["S10"]],
     ["Her mom visited from 2 to 4.", ["S11"]],
   ]);
-  assert.deepEqual(out.map((o) => o.status), out.map(() => "accepted"), JSON.stringify(out));
+  // Moving "at 3" to the front, or stating one clause of a two-clause segment, is not an exact rendering:
+  // held for the DSP (review 3 gate). None is rejected — the word check finds nothing wrong with them.
+  assert.deepEqual(out.map((o) => o.status), ["accepted", "accepted", "check", "accepted", "accepted", "check", "check", "accepted"], JSON.stringify(out));
+  for (const i of [2, 5, 6]) assert.deepEqual(out[i].flags, ["reworded"], out[i].text);
 });
 
 test("review 2, item 2: a score needs the task's own words and completion tied to the task verb", () => {
@@ -510,10 +523,11 @@ test("review 2, item 2: a score needs the task's own words and completion tied t
   const right = [
     run([suggest("T3", "L1", "S7")])[0], // took a shower
     run([suggest("T1", "L1", "S8")])[0], // staff helped her brush her teeth
-    run([suggest("T4", "L2", "S9")])[0], // needed a verbal prompt to brush her teeth
     run([suggest("T2", "L1", "S10")])[0], // showered independently
   ];
-  assert.deepEqual(right.map((r) => r.status), ["accepted", "accepted", "accepted", "accepted"], JSON.stringify(right));
+  assert.deepEqual(right.map((r) => r.status), ["accepted", "accepted", "accepted"], JSON.stringify(right));
+  // Review 3: "needed a verbal prompt to brush her teeth" does not state the brushing was done — no score (fail closed).
+  assert.equal(run([suggest("T4", "L2", "S9")])[0].status, "rejected");
 });
 
 test("review 2, item 3: the stored suggestion carries the names-replaced task title and level caption", () => {
@@ -533,6 +547,159 @@ test("review 2, item 5: the reservation's request size counts the response schem
   const body = buildDraftRequestBody(planDraft(ctx("she brushed her teeth")), "gemini-3.5-flash-lite");
   assert.equal(requestChars(body), JSON.stringify(body).length);
   assert.ok(requestChars(body) > JSON.stringify([body.systemInstruction, body.contents]).length + JSON.stringify(body.generationConfig).length - 1);
+});
+
+// ---------------------------------------------------------------------------
+// Review 3 (#514, comment 7910506030): the reviewer's exact probe variants.
+// Acceptance is now structural — an exact rendering of one whole thing said —
+// so every variant fails closed without a new word list.
+// ---------------------------------------------------------------------------
+
+const DONE_LEVELS = [{ id: "y", caption: "Done" }, { id: "n", caption: "Not done" }, { id: "r", caption: "Refused" }];
+const SHOWER_TEETH = [
+  { id: "shower", title: "Showers", levels: DONE_LEVELS },
+  { id: "teeth", title: "Brushes teeth", levels: DONE_LEVELS },
+];
+
+/** One sentence and (optionally) one score, both citing S1 of `said`. */
+function probe(said: string, sentence: string | null, score?: { task: string; level: string; comment?: string }) {
+  const c = ctx(said, { tasks: SHOWER_TEETH });
+  const plan = planDraft(c);
+  const v = verifyDraft(
+    {
+      sentences: sentence === null ? [] : [{ text: sentence, sources: ["S1"], confidence: "high" }],
+      task_suggestions: score ? [{ task: score.task, level: score.level, comment: score.comment ?? "", sources: ["S1"], confidence: "high" }] : [],
+      not_mentioned: [],
+      follow_ups: [],
+    },
+    plan,
+    c,
+  );
+  return { sentence: v.sentences[0], score: v.taskSuggestions[0], draft: v };
+}
+
+const MODALITY_PROBES = [
+  "She almost showered.",
+  "She was told to shower.",
+  "She forgot to shower.",
+  "She is about to shower.",
+  "She is scheduled to shower tonight.",
+  "Her shower is tomorrow.",
+  "She showers tomorrow.",
+];
+
+test("review 3, item 1: no modality cue variant supports an accepted 'She showered.' or a Done score", () => {
+  for (const said of MODALITY_PROBES) {
+    const { sentence, score, draft } = probe(said, "She showered.", { task: "T1", level: "L1" });
+    assert.notEqual(sentence.status, "accepted", `${said} → "She showered." must not be accepted (${sentence.flags.join(",")})`);
+    assert.ok(!draft.summary.includes("showered"), `${said}: nothing reaches the note`);
+    assert.equal(score.status, "rejected", `${said} → Showers: Done must be rejected (${score.flags.join(",")})`);
+  }
+});
+
+test("review 3, item 2: every relation word counts — a second relation word is never ignored", () => {
+  const a = probe("She ate lunch before her shower during the day.", "She showered during lunch.");
+  const b = probe("She ate lunch before her shower after breakfast.", "She ate lunch after her shower.");
+  for (const { sentence } of [a, b]) {
+    assert.notEqual(sentence.status, "accepted", `${sentence.text} (${sentence.flags.join(",")})`);
+  }
+  assert.equal(a.draft.summary, "");
+  assert.equal(b.draft.summary, "");
+});
+
+test("review 3, item 3: two numbers sharing a binding can never be swapped (money, clock times, counts)", () => {
+  const cases: Array<[string, string]> = [
+    ["She paid 5 dollars for lunch with 3 dollars for dinner.", "She paid 3 dollars for lunch with 5 dollars for dinner."],
+    ["She paid $5 for lunch with $3 for dinner.", "She paid $3 for lunch with $5 for dinner."],
+    ["She ate breakfast at 7 with her lunch at 12.", "She ate breakfast at 12 with her lunch at 7."],
+    ["She folded 3 shirts with 2 shirts for her roommate.", "She folded 2 shirts with 3 shirts for her roommate."],
+  ];
+  for (const [said, swapped] of cases) {
+    const { sentence, draft } = probe(said, swapped);
+    assert.notEqual(sentence.status, "accepted", `${swapped} (${sentence.flags.join(",")})`);
+    assert.equal(draft.summary, "");
+  }
+});
+
+test("review 3, item 4: a score needs HER as the stated actor and the task object right after its verb", () => {
+  const notHer = ["Her roommate showered.", "Staff showered.", "She did her hair for her shower."];
+  for (const said of notHer) {
+    const { score } = probe(said, null, { task: "T1", level: "L1" });
+    assert.equal(score.status, "rejected", `${said} → Showers: Done (${score.flags.join(",")})`);
+  }
+  const tomorrow = probe("She brushes her teeth tomorrow.", null, { task: "T2", level: "L1" });
+  assert.equal(tomorrow.score.status, "rejected", "brushes her teeth tomorrow is not done");
+  assert.ok(tomorrow.score.flags.includes("no_completion"));
+  // Past tense is read from verbs only: an irregular plural noun is never a past tense.
+  for (const noun of ["teeth", "children", "meds", "clothes"]) assert.equal(isPastForm(noun), false, noun);
+  for (const verb of ["brushed", "showered", "ate", "took", "was"]) assert.equal(isPastForm(verb), true, verb);
+  // A refusal or a "No" by someone else is not hers.
+  assert.equal(probe("Her roommate refused her shower.", null, { task: "T1", level: "L3" }).score.status, "rejected");
+  assert.equal(probe("Her roommate did not shower.", null, { task: "T1", level: "L2" }).score.status, "rejected");
+  // Another day is not this shift.
+  for (const said of ["She took a shower tomorrow.", "She showered yesterday.", "She showered last night."]) {
+    assert.equal(probe(said, null, { task: "T1", level: "L1" }).score.status, "rejected", said);
+  }
+  // A subject-less bullet states no actor: no score.
+  assert.equal(probe("showered", null, { task: "T1", level: "L1" }).score.status, "rejected");
+});
+
+test("review 3: the completion structure still scores plain statements of what she did", () => {
+  const right: Array<[string, string, string]> = [
+    ["She showered.", "T1", "L1"],
+    ["She took a shower.", "T1", "L1"],
+    ["So tonight she brushed her teeth before bed.", "T2", "L1"],
+    ["I helped her brush her teeth.", "T2", "L1"],
+    ["She ate lunch and showered.", "T1", "L1"],
+    ["She refused her shower.", "T1", "L3"],
+    ["She did not shower.", "T1", "L2"],
+    ["She refused to shower and brush her teeth.", "T2", "L3"],
+  ];
+  for (const [said, task, level] of right) {
+    const { score } = probe(said, null, { task, level });
+    assert.equal(score.status, "accepted", `${said} → ${task} ${level} (${score.flags.join(",")})`);
+  }
+  // Her roommate's continuation stays the roommate's.
+  assert.equal(probe("Her roommate ate lunch and showered.", null, { task: "T1", level: "L1" }).score.status, "rejected");
+});
+
+test("review 3: exact renderings are accepted; anything reworded is held for the DSP, never inserted", () => {
+  const exact: Array<[string, string]> = [
+    ["she showered", "She showered."],
+    ["so tonight I helped the individual brush her teeth", "Staff helped her brush her teeth."],
+    ["she didn't shower", "She did not shower."],
+    ["I paid 12 dollars for my lunch", "Staff paid $12 for staff's lunch."],
+    ["her roommate and she watched TV", "A roommate and she watched TV."],
+  ];
+  for (const [said, sentence] of exact) assert.equal(probe(said, sentence).sentence.status, "accepted", `${said} → ${sentence}`);
+  const reworded: Array<[string, string]> = [
+    ["She showers.", "She showered."], // tense is part of the word
+    ["did she shower?", "Did she shower."], // a question stays a question
+    ["walked to the store", "She walked to the store."], // an added subject
+    ["She showered quickly.", "She showered."], // a dropped word
+    ["She ate lunch and showered.", "She showered and ate lunch."], // reordered
+  ];
+  for (const [said, sentence] of reworded) {
+    const { sentence: s } = probe(said, sentence);
+    assert.equal(s.status, "check", `${said} → ${sentence} (${s.flags.join(",")})`);
+    assert.ok(s.flags.includes("reworded"));
+  }
+  assert.notDeepEqual(renderTokens("She showers.", "she"), renderTokens("She showered.", "she"));
+  assert.deepEqual(renderTokens("I paid $5", "she"), renderTokens("Staff paid 5 dollars", "she"));
+});
+
+test("review 3: a score comment that is not an exact rendering is dropped; the score stands on its own checks", () => {
+  const kept = probe("she refused her shower", null, { task: "T1", level: "L3", comment: "She refused her shower." });
+  assert.equal(kept.score.comment, "She refused her shower.");
+  const dropped = probe("she refused her shower said she was tired", null, { task: "T1", level: "L3", comment: "She refused her shower." });
+  assert.equal(dropped.score.comment, "");
+  assert.ok(dropped.score.flags.includes("comment_dropped"));
+  assert.equal(dropped.score.status, "accepted");
+});
+
+test("review 3: the system prompt asks for exact renderings (so the model's sentences can pass the gate)", () => {
+  assert.match(DRAFT_SYSTEM_INSTRUCTION, /exact words, in the same order/);
+  assert.doesNotMatch(DRAFT_SYSTEM_INSTRUCTION, /past tense/);
 });
 
 // ---------------------------------------------------------------------------
@@ -575,5 +742,18 @@ test("EVAL: recorded live model answers replay with 0 invented facts and correct
   const s = summarize(results);
   assert.equal(s.inventedFacts, 0, JSON.stringify(s.results.flatMap((r) => r.invented)));
   assert.equal(s.scoreAccuracy, 1);
-  assert.ok(s.recall >= 0.8, `recall ${s.recall}`);
+  // Recall of what goes in AUTOMATICALLY is low on these answers: they were recorded with prompt
+  // shift-note-v2, which let the model fix grammar and tense, and since review 3 only an exact rendering
+  // is inserted automatically (v3 asks for exact renderings; re-record to measure it). Nothing is lost:
+  // every expected fact is still OFFERED to the DSP, held as "check before adding".
+  assert.ok(s.recall >= 0.3, `recall ${s.recall}`);
+  let offeredHit = 0;
+  let offeredTotal = 0;
+  for (const fixture of ALL_FIXTURES.filter((f) => f.id in recorded.answers)) {
+    const { draft } = runFixture(fixture, recorded.answers[fixture.id]);
+    const offered = draft.sentences.filter((x) => x.status !== "rejected").map((x) => x.text).join(" ");
+    offeredHit += fixture.expected.filter((rx) => rx.test(offered)).length;
+    offeredTotal += fixture.expected.length;
+  }
+  assert.ok(offeredHit / offeredTotal >= 0.95, `offered recall ${offeredHit}/${offeredTotal}`);
 });

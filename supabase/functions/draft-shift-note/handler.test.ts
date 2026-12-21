@@ -132,7 +132,8 @@ function run(
       individual_id: IND,
       program_id: PROG,
       input_mode: "voice",
-      input_text: "Indy brushed her teeth before bed with Rome Mate and Dee Staffer and Dana Guardian and Pella and Fargo",
+      // S1 is what the mocked answer renders exactly; S2 carries the other names the model must never see.
+      input_text: "Indy brushed her teeth. Rome Mate and Dee Staffer and Dana Guardian and Pella and Fargo were home before bed",
       ...opts.body,
     }),
   });
