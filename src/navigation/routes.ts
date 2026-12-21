@@ -76,6 +76,12 @@ export type Route = {
    * viewer; an id it cannot open falls back to the default tab.
    */
   hubTab?: string;
+  /**
+   * T592: the open conversation on the Messages page (`#/messages/<id>`).
+   * Absent = the conversation list. Whether the viewer may read the thread
+   * is decided by the messaging API (participants only), not here.
+   */
+  threadId?: string;
 };
 
 /** The Employee Hub's address segment shape for a tab id. */
@@ -91,6 +97,9 @@ export function routeHash(route: Route): string {
   }
   if (route.page === "Employee Hub" && route.hubTab && HUB_TAB_ID.test(route.hubTab)) {
     return `#/${PAGE_SLUGS["Employee Hub"]}/${route.hubTab}`;
+  }
+  if (route.page === "Messages" && route.threadId) {
+    return `#/${PAGE_SLUGS.Messages}/${encodeURIComponent(route.threadId)}`;
   }
   const slug = PAGE_SLUGS[route.page];
   return slug ? `#/${slug}` : `#${encodeURIComponent(route.page)}`;
@@ -143,6 +152,13 @@ export function parseRouteHash(hash: string): Route | null {
     const hubTab = /^\/hub\/([^/]+)$/.exec(path);
     if (hubTab && HUB_TAB_ID.test(hubTab[1])) {
       return { page: "Employee Hub", hubTab: hubTab[1], anchor };
+    }
+    // T592: a conversation has its own address, so a notification, a
+    // reload or Back reopens that thread instead of the inbox overview.
+    const thread = /^\/messages\/([^/]+)$/.exec(path);
+    if (thread) {
+      const id = decode(thread[1]);
+      return id ? { page: "Messages", threadId: id } : null;
     }
     const exact = PAGE_BY_SLUG[path.slice(1)];
     if (exact) return { page: exact, anchor };
