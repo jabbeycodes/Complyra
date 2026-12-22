@@ -1,3 +1,4 @@
+import { everyStaff } from "../../data/staffDeactivation";
 import { useEffect, useMemo, useState } from "react";
 import { plainErrorMessage } from "../../data/plainErrors";
 import { Download, Eye, Plus, Sparkles, Trash2 } from "lucide-react";
@@ -586,7 +587,7 @@ export default function HmWeeklyChecklistPage() {
             checklist={viewing}
             siteName={workspace.sites.find((s) => s.id === viewing.siteId)?.name ?? "Home"}
             hmName={
-              workspace.staff.find((s) => s.id === viewing.assignedToUserId)?.name ?? "House manager"
+              everyStaff(workspace).find((s) => s.id === viewing.assignedToUserId)?.name ?? "House manager"
             }
             onClose={() => setViewingId(null)}
             onDownloadPdf={() => run(() => download(viewing.id))}

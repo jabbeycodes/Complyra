@@ -1,3 +1,4 @@
+import { everyStaff } from "../../data/staffDeactivation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BadgeCheck,
@@ -309,8 +310,8 @@ export default function MobileShell({
   // deep-links to My Compliance; the hub tile starts at the hub home.
   const [hubStartSection, setHubStartSection] = useState<HubSection>("home");
   const staffNames = useMemo(
-    () => new Map(workspace.staff.map((member) => [member.id, member.name])),
-    [workspace.staff],
+    () => new Map(everyStaff(workspace).map((member) => [member.id, member.name])),
+    [workspace],
   );
   const [ispKey, setIspKey] = useState(0);
   const [ispFormActive, setIspFormActive] = useState(false);
