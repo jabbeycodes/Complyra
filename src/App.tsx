@@ -73,6 +73,7 @@ import NotificationBell from "./features/notifications/NotificationBell";
 import NotificationsPanel from "./features/notifications/NotificationsPanel";
 import { useWorkspaceNotifications } from "./features/notifications/useWorkspaceNotifications";
 import { notificationDestination } from "./features/notifications/notify";
+import { rememberShiftFocus, shiftIdFromLink } from "./data/shiftSafeguards";
 import { arrivalLinkHash, breadcrumbTrail, chartBackLabel, initialPageForHash, isStandaloneHash, OPENED_OVER_SHELL_KEY, parseRouteHash, routeHash, type Route } from "./navigation/routes";
 import {
   Avatar,
@@ -3812,8 +3813,11 @@ function WorkspaceApp() {
                 return;
               }
               if (target.page === "Employee Hub") {
-                const hubSection = /^\/hub\/(candidates|binder|documents|cover-sheets)$/.exec(link)?.[1];
+                // D72: shift notices open My Schedule on that shift
+                // (/hub/schedule#shift-<id>); schedulers land on Team Schedule.
+                const hubSection = /^\/hub\/(candidates|binder|documents|cover-sheets|schedule|team-schedule|open-shifts)(?:#[\w-]+)?$/.exec(link)?.[1];
                 if (hubSection) setHubFocusTab(hubSection);
+                rememberShiftFocus(shiftIdFromLink(link));
               }
               navigate(target.page);
             }} />

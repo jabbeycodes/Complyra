@@ -76,9 +76,13 @@ export default function UnpublishedWeekAlert({ sites, onOpenTeamSchedule }: Prop
       <CalendarX2 size={22} aria-hidden="true" className="unpublished-week-icon" />
       <div className="unpublished-week-body">
         <h2 id="unpublished-week-title">
-          {houses.length === 1
-            ? "This week's schedule is not published"
-            : `This week's schedule is not published at ${houses.length} homes`}
+          {houses.every((house) => house.publishedCount > 0)
+            ? houses.length === 1
+              ? "This week's schedule is only partly published"
+              : `This week's schedule is only partly published at ${houses.length} homes`
+            : houses.length === 1
+              ? "This week's schedule is not published"
+              : `This week's schedule is not fully published at ${houses.length} homes`}
         </h2>
         <p className="unpublished-week-range">Week of {range}</p>
         <ul>
@@ -87,7 +91,7 @@ export default function UnpublishedWeekAlert({ sites, onOpenTeamSchedule }: Prop
           ))}
         </ul>
         <p>
-          Open Team Schedule to add the week&rsquo;s shifts and set each one to Published.
+          Open Team Schedule and use Review and publish. Staff are notified the moment a shift is published to them.
         </p>
         <button type="button" className="button primary" onClick={onOpenTeamSchedule}>
           Open Team Schedule
