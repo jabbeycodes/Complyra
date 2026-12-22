@@ -894,7 +894,9 @@ export function EmployeeHubShell({
           const corrections = await store.listPunchCorrections({}).catch(() => []);
           counts.timecards += corrections.filter((c) => c.status === "pending").length;
           const periods = await store.listPayPeriods().catch(() => []);
-          const latest = periods[0];
+          // T639: the badge counts the same period the Timecards screen opens
+          // on (the current one), never the newest-starting future period.
+          const latest = periods.find((p) => p.id === defaultPayPeriodId(periods, agencyToday()));
           if (latest) {
             const approvals = await Promise.all(
               staffList.map((s) =>
