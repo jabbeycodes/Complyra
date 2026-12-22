@@ -290,6 +290,7 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
           <h2>Not cleared to work alone</h2>
           {roster.allCleared ? (
             <Empty
+              mark="check"
               title="Everyone is cleared"
               text="Every staff member in the roster meets the in-ratio gate."
             />

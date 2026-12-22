@@ -87,7 +87,37 @@ export default function SchedulingPage({ onNavigate }: Props) {
         </div>
       </div>
       <RightNowStrip focusSite={focusSite} sites={sites} onNavigate={onNavigate} />
-      <SiteCoverageBoard siteId={focusedSite?.id ?? null} />
+      {focusedSite ? (
+        <SiteCoverageBoard siteId={focusedSite?.id ?? null} />
+      ) : (
+        // T632: with "All sites" picked, the coverage panel offers the
+        // homes right here (one tap each) instead of pointing back up the
+        // page. Coverage is one home's week, so a home must be picked.
+        <section className="panel coverage-board coverage-pick" aria-label="This week's coverage">
+          <div className="panel-heading">
+            <div>
+              <h2>House coverage</h2>
+              <p>
+                {sites.length === 0
+                  ? "No home is in your scope yet, so there is no coverage to show."
+                  : "Coverage is one home's week. Pick the home to see who works each shift."}
+              </p>
+            </div>
+          </div>
+          <div className="coverage-pick-list" role="group" aria-label="Show coverage for">
+            {sites.map((s) => (
+              <button
+                key={s.id || s.name}
+                type="button"
+                className="button"
+                onClick={() => setSelected(s.name)}
+              >
+                <Building2 size={16} aria-hidden="true" /> {s.name}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
     </>
   );
 }

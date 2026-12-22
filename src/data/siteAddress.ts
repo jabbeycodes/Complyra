@@ -54,9 +54,25 @@ export function siteHasLocality(parts: SiteAddressParts): boolean {
 /** Quiet complete line: street, city, ST zip. */
 export function formatSiteAddressLine(parts: SiteAddressParts): string {
   const street = cleanAddressPart(parts.address);
-  const city = cleanAddressPart(parts.city);
+  let city = cleanAddressPart(parts.city);
   const state = cleanAddressPart(parts.stateCode).toUpperCase();
   const zip = cleanAddressPart(parts.zip);
+  // Empty-states journey (2026-12-21, "MO, MO"): the agency state alone is
+  // not an address. A home with no street, city or zip prints nothing, so
+  // its empty address reads as empty instead of a bare (or doubled) state.
+  if (!street && !city && !zip) return "";
+  // A city field holding the state code is not a second place name.
+  if (city && state && city.toUpperCase() === state) city = "";
+  if (!street && !city && !zip) return "";
+  // A street line typed in full ("…, Columbia, MO 65201") already carries
+  // the state (and maybe the zip): never append them a second time.
+  if (state && !city) {
+    const tail = street.match(/(?:^|[\s,])([A-Za-z]{2})(?:\s+(\d{5}(?:-\d{4})?))?\s*$/);
+    if (tail && tail[1].toUpperCase() === state) {
+      // The zip follows the state on the same line ("…, MO 65201").
+      return zip && !tail[2] ? `${street} ${zip}` : street;
+    }
+  }
   const cityStateZip = [city, [state, zip].filter(Boolean).join(" ")]
     .filter(Boolean)
     .join(", ");

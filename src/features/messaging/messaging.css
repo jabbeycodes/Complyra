@@ -361,3 +361,14 @@
   margin-top: 1px;
   color: var(--color-status-due);
 }
+
+/* T630: the idle reading pane (no conversation open). Hidden on a single
+   column, where the list itself is the screen. */
+.message-view-idle .empty-state {
+  padding: 32px 16px;
+}
+@media (max-width: 860px) {
+  .message-view-idle {
+    display: none;
+  }
+}

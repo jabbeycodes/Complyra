@@ -438,10 +438,18 @@ export default function MessagesPage({
             </p>
           )}
           <div className="messages-list" aria-label="Your conversations">
+            {!threadsLoaded && !error && (
+              <Empty loading title="Loading conversations…" />
+            )}
             {threads.length === 0 && !showNew && threadsLoaded && (
               <Empty
                 title="No conversations yet"
                 text="Start a conversation with another staff member."
+                actions={
+                  <button type="button" className="button" onClick={() => setShowNew(true)}>
+                    <Plus size={16} /> New conversation
+                  </button>
+                }
               />
             )}
             {visibleThreads.map((thread) => (
@@ -646,6 +654,17 @@ export default function MessagesPage({
               </form>
             )}
           </article>
+        )}
+
+        {/* T630: the reading pane is never a blank panel. With nothing
+            open it says what goes there and how to fill it. */}
+        {!threadId && !detail && threadsLoaded && threads.length > 0 && (
+          <div className="message-view message-view-idle">
+            <Empty
+              title="No conversation open"
+              text="Choose a conversation on the left to read it here, or start a new one."
+            />
+          </div>
         )}
       </div>
     </section>

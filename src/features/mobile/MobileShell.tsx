@@ -733,6 +733,7 @@ export default function MobileShell({
               <MobileToday
                 tracking={tracking}
                 queueItems={homeQueueItems}
+                homeName={scopedSite.name}
                 onOpenCategory={openCategory}
                 onOpenTasks={() => setView("tasks")}
                 onOpenMedications={() => setView("health")}

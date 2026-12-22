@@ -111,21 +111,34 @@ export function Modal({
   );
 }
 export function Empty({
-  title = "No matching requirements",
+  title = "No requirements to show",
   text,
-  mark = "check",
+  mark = "quiet",
   actions,
+  loading = false,
 }: {
   title?: string;
   text?: string;
-  /** "check" is the all-clear empty. Filed-nothing states must use quiet/none. */
+  /**
+   * T629: "check" is the all-clear empty and must be asked for explicitly,
+   * only where the page has checked the whole scope and found nothing owed.
+   * The default is "quiet": a filtered-empty, nothing-filed-yet or loading
+   * state must never wear the all-clear check.
+   */
   mark?: "check" | "quiet" | "none";
   actions?: ReactNode;
+  /** Still fetching: announced politely and never drawn as a result. */
+  loading?: boolean;
 }) {
+  const shownMark = loading ? "none" : mark;
   return (
-    <div className={`empty-state${mark === "none" ? " empty-state-bare" : ""}${mark === "quiet" ? " empty-state-quiet" : ""}`}>
-      {mark !== "none" && (
-        <span aria-hidden="true">{mark === "check" ? <Check size={26} /> : null}</span>
+    <div
+      className={`empty-state${shownMark === "none" ? " empty-state-bare" : ""}${shownMark === "quiet" ? " empty-state-quiet" : ""}`}
+      role={loading ? "status" : undefined}
+      aria-busy={loading ? "true" : undefined}
+    >
+      {shownMark !== "none" && (
+        <span aria-hidden="true">{shownMark === "check" ? <Check size={26} /> : null}</span>
       )}
       <h3>{title}</h3>
       {text ? <p>{text}</p> : null}
@@ -159,12 +172,15 @@ export function RequirementTable({
   items,
   onSelect,
   compact = false,
+  empty,
 }: {
   items: Requirement[];
   onSelect: (r: Requirement) => void;
   compact?: boolean;
+  /** T630: the scope-aware empty state the page builds (what is filtered, how to clear it). */
+  empty?: ReactNode;
 }) {
-  if (!items.length) return <Empty />;
+  if (!items.length) return <>{empty ?? <Empty />}</>;
   return (
     <div className="table-scroll">
       <table>
