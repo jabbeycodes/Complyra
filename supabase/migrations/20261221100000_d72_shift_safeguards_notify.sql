@@ -5,7 +5,11 @@
 --
 --  1. Overlap guard (T585): one person is never on two overlapping
 --     non-cancelled shifts (drafts included, any house) unless the
---     scheduler recorded a reason (hr_shifts.overlap_reason).
+--     scheduler recorded a reason (hr_shifts.overlap_reason). The reason
+--     covers the overlap it was written for: a new time, house or person
+--     clears a carried-over reason (overlap_reason_at marks a fresh one).
+--     A per-person advisory lock serialises the check, so two concurrent
+--     overlapping writes for one person cannot both pass.
 --  2. Acknowledgement (T604): the staff member taps "Got it"
 --     (acknowledge_shift); any change of time, house or person clears it.
 --  3. Instant notices (T602): the assigned staff member is notified the
@@ -19,6 +23,10 @@
 --     with a reason, write audit_events.
 --  6. House names (T604): shift_site_names returns the house name for the
 --     caller's own shifts even at a house the caller cannot otherwise read.
+--  7. Swap approval (T585/D72): approve_shift_swap moves both shifts and
+--     marks the swap approved in ONE transaction under the caller's RLS —
+--     all of it lands or none of it does — and each person gets a single
+--     "swap approved" notice.
 --
 -- Times are said on the agency clock (America/Chicago), as the schedule is.
 
@@ -26,7 +34,8 @@ begin;
 
 alter table public.hr_shifts
   add column if not exists acknowledged_at timestamptz,
-  add column if not exists overlap_reason text;
+  add column if not exists overlap_reason text,
+  add column if not exists overlap_reason_at timestamptz;
 
 create index if not exists hr_shifts_agency_staff_starts_idx
   on public.hr_shifts (agency_id, staff_id, starts_at);
@@ -66,11 +75,14 @@ set search_path = public, pg_temp
 as $$
 declare
   v_moved boolean := false;
+  v_relocated boolean := false;
+  v_fresh_reason boolean := false;
   v_clash record;
 begin
   if tg_op = 'INSERT' then
     new.acknowledged_at := null;
     v_moved := true;
+    v_fresh_reason := true;
   else
     -- Only acknowledge_shift may set the acknowledgement.
     if new.acknowledged_at is distinct from old.acknowledged_at
@@ -83,23 +95,39 @@ begin
       or new.site_id is distinct from old.site_id
       or (old.status = 'cancelled' and new.status <> 'cancelled')
       or (old.status = 'scheduled' and new.status = 'published');
+    v_relocated := new.staff_id is distinct from old.staff_id
+      or new.starts_at <> old.starts_at
+      or new.ends_at <> old.ends_at
+      or new.site_id is distinct from old.site_id;
     -- A new time, house or person needs a fresh "Got it".
-    if new.staff_id is distinct from old.staff_id
-       or new.starts_at <> old.starts_at
-       or new.ends_at <> old.ends_at
-       or new.site_id is distinct from old.site_id then
+    if v_relocated then
       new.acknowledged_at := null;
     end if;
-    -- A reason given for one person does not carry to the next.
-    if new.staff_id is distinct from old.staff_id
-       and new.overlap_reason is not distinct from old.overlap_reason then
+    -- A reason justifies the overlap it was written for. A write that
+    -- moves the shift keeps a reason only if it carries a fresh one: new
+    -- words, or the same words with a new overlap_reason_at stamp.
+    v_fresh_reason := new.overlap_reason is distinct from old.overlap_reason
+      or new.overlap_reason_at is distinct from old.overlap_reason_at;
+    if v_relocated and not v_fresh_reason then
       new.overlap_reason := null;
     end if;
   end if;
 
   new.overlap_reason := nullif(btrim(coalesce(new.overlap_reason, '')), '');
+  -- The server stamps when a reason was given; the client's value only
+  -- signals "this one is new".
+  if new.overlap_reason is null then
+    new.overlap_reason_at := null;
+  elsif v_fresh_reason then
+    new.overlap_reason_at := clock_timestamp();
+  end if;
 
   if v_moved and new.status <> 'cancelled' and new.staff_id is not null and new.overlap_reason is null then
+    -- Serialise every check for this person: a concurrent overlapping
+    -- write waits here, then its check sees the first one's row.
+    perform pg_advisory_xact_lock(
+      hashtextextended('hr_shift_guard:' || new.agency_id::text || ':' || new.staff_id::text, 0)
+    );
     select s.starts_at, s.ends_at into v_clash
     from public.hr_shifts s
     where s.agency_id = new.agency_id
@@ -189,6 +217,12 @@ declare
   v_old_visible boolean := false;
   v_new_visible boolean := false;
 begin
+  -- approve_shift_swap moves both shifts in one transaction and sends each
+  -- person one "swap approved" notice (hr_shift_swaps_notify), so the
+  -- per-row cancel + schedule pair is not sent for its writes.
+  if tg_op = 'UPDATE' and coalesce(current_setting('complyrer.shift_swap', true), '') <> '' then
+    return new;
+  end if;
   if tg_op in ('UPDATE', 'DELETE') then
     v_old_visible := old.status = 'published' and old.staff_id is not null;
   end if;
@@ -264,7 +298,9 @@ begin
     );
   end if;
   if new.overlap_reason is not null
-     and (tg_op = 'INSERT' or new.overlap_reason is distinct from old.overlap_reason) then
+     and (tg_op = 'INSERT'
+          or new.overlap_reason is distinct from old.overlap_reason
+          or new.overlap_reason_at is distinct from old.overlap_reason_at) then
     insert into public.audit_events (agency_id, actor_id, action, target_type, target_id, detail, metadata)
     values (
       new.agency_id, auth.uid(), 'shift.overlap_override', 'hr_shift', new.id,
@@ -313,6 +349,158 @@ $$;
 
 revoke all on function public.shift_site_names(uuid[]) from public, anon;
 grant execute on function public.shift_site_names(uuid[]) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 7. Swap approval: one transaction, one notice per person.
+-- ---------------------------------------------------------------------------
+
+-- SECURITY INVOKER: the caller's own row-level security decides what it may
+-- change (hr_shift_swaps_decide, hr_shifts_write), exactly as the separate
+-- client writes did. Any failure raises, which rolls back every write.
+create or replace function public.approve_shift_swap(p_swap_id uuid, p_note text default null)
+returns setof public.hr_shift_swaps
+language plpgsql
+security invoker
+set search_path = public, pg_temp
+as $$
+declare
+  v_swap public.hr_shift_swaps;
+  v_rows integer;
+begin
+  -- FOR UPDATE passes only if the caller may decide this swap (the UPDATE
+  -- policy), and holds it so two approvals cannot race.
+  select * into v_swap from public.hr_shift_swaps where id = p_swap_id for update;
+  if not found then
+    raise exception 'This shift swap was not found, or you cannot decide it.' using errcode = '42501';
+  end if;
+  if v_swap.status <> 'pending' then
+    raise exception 'This shift swap has already been decided.' using errcode = '55000';
+  end if;
+  if v_swap.target_staff_id is null then
+    raise exception 'This swap has no one to assign the shift to.' using errcode = '22023';
+  end if;
+  if not exists (
+    select 1 from public.hr_shifts s
+    where s.id = v_swap.offered_shift_id and s.staff_id = v_swap.requester_id and s.status <> 'cancelled'
+  ) then
+    raise exception 'This swap is out of date: the offered shift is no longer on the requester''s schedule.' using errcode = '55000';
+  end if;
+  if v_swap.requested_shift_id is not null and not exists (
+    select 1 from public.hr_shifts s
+    where s.id = v_swap.requested_shift_id and s.staff_id = v_swap.target_staff_id and s.status <> 'cancelled'
+  ) then
+    raise exception 'This swap is out of date: the requested shift is no longer on the other person''s schedule.' using errcode = '55000';
+  end if;
+
+  perform set_config('complyrer.shift_swap', p_swap_id::text, true);
+
+  if v_swap.requested_shift_id is not null then
+    -- Two people trading same-time shifts would briefly hold both (an
+    -- overlap the guard refuses), so the offered shift is released first.
+    -- Inside this transaction nobody ever sees it unassigned.
+    update public.hr_shifts set staff_id = null
+     where id = v_swap.offered_shift_id and agency_id = v_swap.agency_id;
+    get diagnostics v_rows = row_count;
+    if v_rows <> 1 then
+      raise exception 'You cannot change the offered shift.' using errcode = '42501';
+    end if;
+    update public.hr_shifts set staff_id = v_swap.requester_id
+     where id = v_swap.requested_shift_id and agency_id = v_swap.agency_id;
+    get diagnostics v_rows = row_count;
+    if v_rows <> 1 then
+      raise exception 'You cannot change the requested shift.' using errcode = '42501';
+    end if;
+  end if;
+  update public.hr_shifts set staff_id = v_swap.target_staff_id
+   where id = v_swap.offered_shift_id and agency_id = v_swap.agency_id;
+  get diagnostics v_rows = row_count;
+  if v_rows <> 1 then
+    raise exception 'You cannot change the offered shift.' using errcode = '42501';
+  end if;
+
+  return query
+    update public.hr_shift_swaps
+       set status = 'approved',
+           decided_by = auth.uid(),
+           decided_at = now(),
+           decision_note = nullif(btrim(coalesce(p_note, '')), ''),
+           updated_at = now()
+     where id = p_swap_id
+    returning *;
+  get diagnostics v_rows = row_count;
+  if v_rows <> 1 then
+    raise exception 'You cannot decide this shift swap.' using errcode = '42501';
+  end if;
+  perform set_config('complyrer.shift_swap', '', true);
+end;
+$$;
+
+revoke all on function public.approve_shift_swap(uuid, text) from public, anon;
+grant execute on function public.approve_shift_swap(uuid, text) to authenticated;
+
+-- One notice per person when approve_shift_swap approves a swap. A swap
+-- approved any other way keeps the per-row shift notices instead.
+create or replace function private.hr_shift_swap_notify()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_offered public.hr_shifts;
+  v_requested public.hr_shifts;
+  v_offered_when text;
+  v_requested_when text;
+begin
+  if new.status <> 'approved' or old.status = 'approved'
+     or coalesce(current_setting('complyrer.shift_swap', true), '') <> new.id::text then
+    return new;
+  end if;
+  select * into v_offered from public.hr_shifts where id = new.offered_shift_id;
+  v_offered_when := private.shift_when(v_offered.starts_at, v_offered.ends_at) || private.shift_site_label(v_offered.site_id);
+  if new.requested_shift_id is not null then
+    select * into v_requested from public.hr_shifts where id = new.requested_shift_id;
+    v_requested_when := private.shift_when(v_requested.starts_at, v_requested.ends_at) || private.shift_site_label(v_requested.site_id);
+  end if;
+
+  -- The person who took the offered shift.
+  if v_offered.status = 'published' and new.target_staff_id is not null then
+    perform private.notify_shift_staff(
+      v_offered, new.target_staff_id, 'hr.shift_changed', 'Your shift swap was approved',
+      'You now work ' || v_offered_when
+        || coalesce(' instead of ' || v_requested_when, '')
+        || '. Open it and tap Got it.'
+    );
+  end if;
+
+  -- The person who asked for the swap.
+  if v_requested.id is not null then
+    if v_requested.status = 'published' then
+      perform private.notify_shift_staff(
+        v_requested, new.requester_id, 'hr.shift_changed', 'Your shift swap was approved',
+        'You now work ' || v_requested_when || ' instead of ' || v_offered_when || '. Open it and tap Got it.'
+      );
+    end if;
+  elsif v_offered.status = 'published' then
+    insert into public.notifications (agency_id, user_id, type, title, body, deep_link, entity_type, entity_id, dedupe_key)
+    values (
+      new.agency_id, new.requester_id, 'hr.shift_changed', 'Your shift swap was approved',
+      'You no longer work ' || v_offered_when || '. Someone else works it now.',
+      '/hub/schedule', 'hr_shift', v_offered.id::text,
+      'hr.shift_swapped:' || new.id || ':' || new.requester_id
+    )
+    on conflict (agency_id, dedupe_key) where dedupe_key is not null do nothing;
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function private.hr_shift_swap_notify() from public, anon, authenticated;
+
+drop trigger if exists hr_shift_swaps_notify on public.hr_shift_swaps;
+create trigger hr_shift_swaps_notify
+after update on public.hr_shift_swaps
+for each row execute function private.hr_shift_swap_notify();
 
 -- ---------------------------------------------------------------------------
 -- 4. Reminders (pg_cron, every 15 minutes).

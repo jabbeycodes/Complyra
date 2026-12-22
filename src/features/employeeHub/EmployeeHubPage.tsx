@@ -236,6 +236,7 @@ import {
   notesWithPublishOverride,
   overlapMessage,
   publishGate,
+  publishReadiness,
   safeShiftDefaultDate,
   shiftIdFromLink,
   shiftIsPast,
@@ -243,6 +244,7 @@ import {
   shiftWhen,
   weekPublishState,
   type OverlapShift,
+  type PublishHoldKind,
 } from "../../data/shiftSafeguards";
 import {
   ConfirmShiftRemoval,
@@ -3961,12 +3963,10 @@ function TeamScheduleTab({
     const ready = assigneeReadiness.byStaff.get(s.userId)?.verdict === "not_ready" ? ` — ${READINESS_VERDICT_LABELS.not_ready}` : "";
     return `${s.fullName} — ${role} · ${home}${ready}`;
   };
-  const notReadyReasons = (staffId: string | null | undefined): string[] => {
-    if (!staffId) return [];
-    const readiness = assigneeReadiness.byStaff.get(staffId);
-    if (!readiness || readiness.verdict !== "not_ready") return [];
-    return readiness.reasons.map(readinessReasonText);
-  };
+  // T586 fails closed: null = no verdict yet (loading, failed or never
+  // read), which holds a publish back exactly like NOT READY.
+  const notReadyReasons = (staffId: string | null | undefined): string[] | null =>
+    staffId ? publishReadiness(assigneeReadiness.byStaff, staffId, readinessReasonText) : [];
   const describeShift = (s: HrShift) =>
     `${shiftWhen(s.startsAt, s.endsAt)} · ${staffName(staffList, s.staffId)} · ${siteName(sites, s.siteId)}`;
 
@@ -3976,7 +3976,10 @@ function TeamScheduleTab({
     formSpan && form.staffId && form.status !== "cancelled"
       ? findShiftOverlaps({ id: editing?.id ?? null, staffId: form.staffId, ...formSpan }, overlapPool)
       : [];
-  const formNotReady = form.status === "published" ? notReadyReasons(form.staffId) : [];
+  const formReadiness = form.status === "published" ? notReadyReasons(form.staffId) : [];
+  const formNotReady = formReadiness ?? [];
+  const formUnchecked = formReadiness === null;
+  const formPublishHold: PublishHoldKind[] = formUnchecked ? ["unchecked"] : formNotReady.length > 0 ? ["not_ready"] : [];
   const formIsPast = Boolean(
     formSpan && shiftIsPast(formSpan.startsAt) &&
       (!editing || editing.startsAt !== formSpan.startsAt || editing.status !== form.status),
@@ -4049,6 +4052,14 @@ function TeamScheduleTab({
       setError("This person is already working then. Change the time or the person, or write the reason for the overlap.");
       return;
     }
+    if (formUnchecked && !publishReason.trim()) {
+      setError(
+        assigneeReadiness.loading
+          ? `Still checking ${assigneeName}'s readiness. Try again in a moment, or save it as a draft.`
+          : `${assigneeName}'s readiness could not be checked. Save it as a draft, or write why they should be published anyway.`,
+      );
+      return;
+    }
     if (formNotReady.length > 0 && !publishReason.trim()) {
       setError(`${assigneeName} is NOT READY. Save it as a draft, or write why they should be published anyway.`);
       return;
@@ -4059,8 +4070,8 @@ function TeamScheduleTab({
     try {
       const baseNotes = form.notes.trim() ? form.notes.trim() : null;
       const notes =
-        formNotReady.length > 0 && publishReason.trim()
-          ? notesWithPublishOverride(baseNotes, ["not_ready"], publishReason)
+        formPublishHold.length > 0 && publishReason.trim()
+          ? notesWithPublishOverride(baseNotes, formPublishHold, publishReason)
           : baseNotes;
       const input: HrShiftInput = {
         siteId: form.siteId || null,
@@ -4311,6 +4322,21 @@ function TeamScheduleTab({
               <label className="sched-reason">
                 Reason for the overlap (only if it is truly needed — kept with the shift and in the audit log)
                 <textarea rows={2} value={overlapReason} onChange={(e) => setOverlapReason(e.target.value)} />
+              </label>
+            </div>
+          )}
+          {formUnchecked && assigneeReadiness.loading && (
+            <p className="sched-muted" role="status" data-testid="shift-readiness-checking">
+              Checking {assigneeName}&rsquo;s readiness before this can publish…
+            </p>
+          )}
+          {formUnchecked && !assigneeReadiness.loading && (
+            <div className="sched-overlap" role="alert" data-testid="shift-readiness-unchecked">
+              <p><AlertOctagon size={18} aria-hidden="true" /> Publishing is held: {assigneeName}&rsquo;s readiness could not be checked.</p>
+              <p>Save it as a draft and try again, or write why they should be published anyway.</p>
+              <label className="sched-reason">
+                Reason for publishing before readiness is checked (kept with the shift)
+                <textarea rows={2} value={publishReason} onChange={(e) => setPublishReason(e.target.value)} />
               </label>
             </div>
           )}

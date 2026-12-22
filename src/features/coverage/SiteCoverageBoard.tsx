@@ -23,9 +23,10 @@ import {
 } from "./scheduleChecks";
 import { useAssigneeClearanceWarning } from "../training/clearanceWarning";
 import { AssigneeReadinessFlag } from "../readiness/ReadinessVerdict";
-import { useStaffReadiness } from "../readiness/useStaffReadiness";
+import { readStaffReadiness, useStaffReadiness } from "../readiness/useStaffReadiness";
+import type { ReadinessApi } from "../../data/staffReadiness";
 import { readinessReasonText } from "../../data/staffReadiness";
-import { shiftWhen } from "../../data/shiftSafeguards";
+import { publishReadiness, shiftWhen } from "../../data/shiftSafeguards";
 import { ConfirmShiftRemoval, ShiftAckLine } from "../scheduling/ShiftSafeguards";
 import {
   shiftBlocksForSite,
@@ -209,13 +210,10 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
     .filter((person) => person.roleKey)
     .map((person) => ({ userId: person.id, roleKey: person.roleKey as string }));
   const readiness = useStaffReadiness(canEditSession(session, siteId) ? session : null, readinessSubjects);
-  const notReadyOf = (staffId: string): string[] => {
-    const row = readiness.byStaff.get(staffId);
-    return row && row.verdict === "not_ready" ? row.reasons.map(readinessReasonText) : [];
-  };
-  const notReadyIds = new Set(
-    [...readiness.byStaff.values()].filter((row) => row.verdict === "not_ready").map((row) => row.staffId),
-  );
+  // T586 fails closed: null = no verdict yet (loading, failed or never
+  // read), which needs the same reason as NOT READY and is never "clear".
+  const notReadyOf = (staffId: string): string[] | null =>
+    publishReadiness(readiness.byStaff, staffId, readinessReasonText);
   const loadTicket = useRef(0);
   const savingDraft = useRef(false);
   // T559: the house + week the shown rows were loaded for. Until the picked
@@ -541,6 +539,10 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
 
   async function fillWeek() {
     if (!session || !siteId || !blocks) return;
+    if (readiness.loading) {
+      setError("Still checking each person's readiness. Try again in a moment.");
+      return;
+    }
     if (houseWriters.length === 0) {
       setError("This house has no assigned DSP to put on the usual hours.");
       return;
@@ -563,7 +565,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       unclearedIds,
       lines: overtime,
       nameOf,
-      notReadyIds,
+      readinessOf: notReadyOf,
     });
     setBusy(true);
     setError("");
@@ -595,6 +597,10 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
 
   async function copyLastWeek() {
     if (!session || !siteId) return;
+    if (readiness.loading) {
+      setError("Still checking each person's readiness. Try again in a moment.");
+      return;
+    }
     setBusy(true);
     setError("");
     setNotice("");
@@ -619,6 +625,24 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         setNotice("Last week has no published coverage to copy.");
         return;
       }
+      // T586: last week can carry people from outside this house, whose
+      // readiness the board has not read. Read theirs now; anyone still
+      // without a verdict is left open rather than published unchecked.
+      const unread = people.filter(
+        (person) =>
+          person.roleKey &&
+          !readiness.byStaff.has(person.id) &&
+          rows.some((row) => row.staffId === person.id),
+      );
+      const extra = unread.length
+        ? await readStaffReadiness(
+            store,
+            (api ?? null) as ReadinessApi | null,
+            session,
+            unread.map((person) => ({ userId: person.id, roleKey: person.roleKey as string })),
+          ).catch(() => new Map())
+        : new Map();
+      const copyReadiness = new Map([...readiness.byStaff, ...extra]);
       const plan = planBulkRows({
         rows: rows.flatMap((row) => (row.staffId ? [{ ...row, staffId: row.staffId }] : [])),
         agencyShifts: checkShifts,
@@ -626,7 +650,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         unclearedIds,
         lines: overtime,
         nameOf,
-        notReadyIds,
+        readinessOf: (staffId) => publishReadiness(copyReadiness, staffId, readinessReasonText),
       });
       for (const row of plan.keep) {
         await store.createShift({

@@ -2145,10 +2145,12 @@ export class SupabaseHrStore implements HrStore {
     if (patch.status !== undefined) row.status = patch.status;
     if (patch.notes !== undefined) row.notes = patch.notes;
     const overlapReason = patch.overlapReason?.trim() || null;
-    const movesPerson =
+    const touchesPlacement =
       patch.staffId !== undefined || patch.startsAt !== undefined || patch.endsAt !== undefined ||
-      (patch.status !== undefined && patch.status !== "cancelled");
-    if (movesPerson && patch.status !== "cancelled") {
+      patch.siteId !== undefined;
+    const checksOverlap =
+      touchesPlacement || (patch.status !== undefined && patch.status !== "cancelled");
+    if (overlapReason || (checksOverlap && patch.status !== "cancelled")) {
       const { data: current } = await this.client
         .from("hr_shifts")
         .select("*")
@@ -2163,22 +2165,36 @@ export class SupabaseHrStore implements HrStore {
           startsAt: patch.startsAt ?? before.startsAt,
           endsAt: patch.endsAt ?? before.endsAt,
         };
-        // A reason recorded earlier holds while the same person stays on
-        // the shift; a new person needs their own.
-        const samePerson = candidate.staffId === before.staffId;
-        if (!overlapReason && samePerson && before.overlapReason) {
-          // Keep the recorded reason.
-        } else if (!overlapReason) {
-          if (!samePerson) row.overlap_reason = null;
-          const clashes = await this.shiftOverlaps(candidate);
-          if (clashes.length) throw new ShiftOverlapError(clashes);
-        } else {
+        // T585: a reason justifies the overlap it was written for. A new
+        // time, house or person needs a fresh one (the trigger clears a
+        // carried-over reason the same way it clears "Got it").
+        // Instants, not strings: the database and the form spell the same
+        // time differently ("+00:00" vs ".000Z").
+        const relocated =
+          candidate.staffId !== before.staffId ||
+          Date.parse(candidate.startsAt) !== Date.parse(before.startsAt) ||
+          Date.parse(candidate.endsAt) !== Date.parse(before.endsAt) ||
+          (patch.siteId !== undefined && patch.siteId !== before.siteId);
+        if (overlapReason) {
+          // A freshly written reason: the stamp tells the trigger it is new
+          // even when the words match the old one, so it is audited again.
           row.overlap_reason = overlapReason;
+          row.overlap_reason_at = new Date().toISOString();
           row.notes = notesWithOverlapReason(
             patch.notes !== undefined ? patch.notes : before.notes,
             overlapReason,
           );
+        } else if (patch.status !== "cancelled") {
+          if (relocated) row.overlap_reason = null;
+          const reasonHolds = !relocated && Boolean(before.overlapReason);
+          if (!reasonHolds) {
+            const clashes = await this.shiftOverlaps(candidate);
+            if (clashes.length) throw new ShiftOverlapError(clashes);
+          }
         }
+      } else if (overlapReason) {
+        row.overlap_reason = overlapReason;
+        row.overlap_reason_at = new Date().toISOString();
       }
     }
     const { data, error } = await this.client
@@ -4284,23 +4300,22 @@ export class SupabaseHrStore implements HrStore {
       throw new Error("This shift swap has already been decided.");
     }
     if (approve) {
-      // Reassign through the existing shift-update path.
-      if (swap.requestedShiftId) {
-        if (!swap.targetStaffId) {
-          throw new Error("This swap has no one to assign the shift to.");
-        }
-        // T585: two people trading same-time shifts would briefly hold
-        // both (an overlap the database refuses), so the offered shift is
-        // released first, then each person takes their new one.
-        await this.updateShift(swap.offeredShiftId, { staffId: null });
-        await this.updateShift(swap.requestedShiftId, { staffId: swap.requesterId });
-        await this.updateShift(swap.offeredShiftId, { staffId: swap.targetStaffId });
-      } else {
-        if (!swap.targetStaffId) {
-          throw new Error("This swap has no one to assign the shift to.");
-        }
-        await this.updateShift(swap.offeredShiftId, { staffId: swap.targetStaffId });
+      if (!swap.targetStaffId) {
+        throw new Error("This swap has no one to assign the shift to.");
       }
+      // T585/D72: one transaction (approve_shift_swap) moves both shifts
+      // and marks the swap approved — all of it lands or none of it does,
+      // under the caller's own row-level security. Each person gets one
+      // "swap approved" notice instead of a cancel + schedule pair.
+      const { data, error } = await this.client.rpc("approve_shift_swap", {
+        p_swap_id: id,
+        p_note: note?.trim() ? note.trim() : null,
+      });
+      if (error && isOverlapRefusal(error.message)) throw new ShiftOverlapError([]);
+      throwIf(error, "Could not approve the shift swap");
+      const row = Array.isArray(data) ? data[0] : data;
+      if (!row) throw new Error("Could not approve the shift swap.");
+      return mapShiftSwap(row as Record<string, unknown>);
     }
     const now = nowIso();
     const { data, error } = await this.client
@@ -6293,17 +6308,30 @@ class LocalHrStore implements HrStore {
       const spanProblem = hrShiftSpanProblem(updated.startsAt, updated.endsAt);
       if (spanProblem) throw new Error(spanProblem);
     }
-    // T585: overlap rule (mirrors the hosted store and trigger).
+    // T585: overlap rule (mirrors the hosted store and trigger). A reason
+    // justifies the overlap it was written for: a new time, house or person
+    // clears a carried-over reason and is checked again.
     const overlapReason = patch.overlapReason?.trim() || null;
-    const samePerson = updated.staffId === current.staffId;
-    if (!samePerson && !overlapReason) updated.overlapReason = null;
-    if (updated.status !== "cancelled" && !overlapReason && !(samePerson && current.overlapReason)) {
-      const clashes = findShiftOverlaps(updated, this.agencyShifts());
-      if (clashes.length) throw new ShiftOverlapError(clashes);
-    }
+    const relocated =
+      updated.staffId !== current.staffId ||
+      Date.parse(updated.startsAt) !== Date.parse(current.startsAt) ||
+      Date.parse(updated.endsAt) !== Date.parse(current.endsAt) ||
+      updated.siteId !== current.siteId;
     if (overlapReason) {
       updated.overlapReason = overlapReason;
       updated.notes = notesWithOverlapReason(updated.notes, overlapReason);
+    } else if (relocated) {
+      updated.overlapReason = null;
+    } else {
+      updated.overlapReason = current.overlapReason ?? null;
+    }
+    // Checked when the placement or status changes, as the hosted trigger
+    // does; a notes-only edit never re-judges an older overlap.
+    const checksOverlap =
+      relocated || (patch.status !== undefined && patch.status !== current.status);
+    if (checksOverlap && updated.status !== "cancelled" && !updated.overlapReason) {
+      const clashes = findShiftOverlaps(updated, this.agencyShifts());
+      if (clashes.length) throw new ShiftOverlapError(clashes);
     }
     // D72: a new time, house or person needs a fresh "Got it".
     if (
@@ -8386,19 +8414,38 @@ class LocalHrStore implements HrStore {
         throw new Error("This shift swap has already been decided.");
       }
       if (approve) {
-        // Reassign through the existing shift-update path (in-place here to
-        // keep the whole decide atomic within one bucket mutation).
-        if (swap.requestedShiftId) {
-          if (!swap.targetStaffId) {
-            throw new Error("This swap has no one to assign the shift to.");
-          }
-          this.getShiftLocal(b, swap.offeredShiftId).staffId = swap.targetStaffId;
-          this.getShiftLocal(b, swap.requestedShiftId).staffId = swap.requesterId;
-        } else {
-          if (!swap.targetStaffId) {
-            throw new Error("This swap has no one to assign the shift to.");
-          }
-          this.getShiftLocal(b, swap.offeredShiftId).staffId = swap.targetStaffId;
+        // In place within one bucket mutation, so the whole decide is
+        // atomic: every check runs before anything changes (mirrors the
+        // hosted approve_shift_swap transaction).
+        if (!swap.targetStaffId) {
+          throw new Error("This swap has no one to assign the shift to.");
+        }
+        const offered = this.getShiftLocal(b, swap.offeredShiftId);
+        const requested = swap.requestedShiftId ? this.getShiftLocal(b, swap.requestedShiftId) : null;
+        if (offered.staffId !== swap.requesterId || offered.status === "cancelled") {
+          throw new Error("This swap is out of date: the offered shift is no longer on the requester's schedule.");
+        }
+        if (requested && (requested.staffId !== swap.targetStaffId || requested.status === "cancelled")) {
+          throw new Error("This swap is out of date: the requested shift is no longer on the other person's schedule.");
+        }
+        // T585: neither person may end up on two shifts at once.
+        const traded = new Set([offered.id, requested?.id].filter(Boolean));
+        const others = this.agencyShifts().filter((shift) => !traded.has(shift.id));
+        const targetClash = findShiftOverlaps({ ...offered, staffId: swap.targetStaffId }, others);
+        if (targetClash.length) throw new ShiftOverlapError(targetClash);
+        if (requested) {
+          const requesterClash = findShiftOverlaps({ ...requested, staffId: swap.requesterId }, others);
+          if (requesterClash.length) throw new ShiftOverlapError(requesterClash);
+        }
+        // A new person on each shift: their own fresh "Got it", and a reason
+        // written for the previous person does not carry over.
+        offered.staffId = swap.targetStaffId;
+        offered.acknowledgedAt = null;
+        offered.overlapReason = null;
+        if (requested) {
+          requested.staffId = swap.requesterId;
+          requested.acknowledgedAt = null;
+          requested.overlapReason = null;
         }
       }
       swap.status = approve ? "approved" : "denied";

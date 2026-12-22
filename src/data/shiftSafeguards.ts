@@ -166,7 +166,7 @@ export function shiftIsPast(startsAt: string, now: Date = new Date()): boolean {
 /* Publish gate (T586)                                                 */
 /* ------------------------------------------------------------------ */
 
-export type PublishHoldKind = "not_ready" | "overlap" | "past" | "unassigned";
+export type PublishHoldKind = "not_ready" | "unchecked" | "overlap" | "past" | "unassigned";
 
 export interface PublishHold {
   kind: PublishHoldKind;
@@ -189,14 +189,16 @@ export interface GateResult<T extends GateShift> {
 
 /**
  * Sorts draft shifts into "publishes now" and "held back, here is why".
- * `readiness` maps staff id → unmet requirement labels (empty or missing
- * = READY or not read). `allShifts` is every shift the viewer can read
- * around the week (all houses) for the overlap check.
+ * `notReady` maps staff id → unmet requirement labels: an empty list is
+ * READY. A person with no entry, or `null`, has NOT been checked yet (the
+ * read is still loading, failed, or never ran) and is held back — never
+ * waved through as READY (T586 fails closed). `allShifts` is every shift
+ * the viewer can read around the week (all houses) for the overlap check.
  */
 export function publishGate<T extends GateShift>(input: {
   drafts: readonly T[];
   allShifts: readonly OverlapShift[];
-  notReady: ReadonlyMap<string, string[]>;
+  notReady: ReadonlyMap<string, readonly string[] | null>;
   nameOf: (staffId: string) => string;
   now?: Date;
 }): GateResult<T> {
@@ -214,8 +216,10 @@ export function publishGate<T extends GateShift>(input: {
       });
     }
     if (shift.staffId) {
-      const reasons = input.notReady.get(shift.staffId);
-      if (reasons && reasons.length > 0) {
+      const reasons = input.notReady.get(shift.staffId) ?? null;
+      if (reasons === null) {
+        holds.push({ kind: "unchecked", text: uncheckedReadinessMessage(name), overridable: true });
+      } else if (reasons.length > 0) {
         holds.push({
           kind: "not_ready",
           text: `${name} is NOT READY: ${reasons.slice(0, 3).join("; ")}${reasons.length > 3 ? `; and ${reasons.length - 3} more` : ""}.`,
@@ -233,13 +237,40 @@ export function publishGate<T extends GateShift>(input: {
   return { clear, held };
 }
 
+/** The words for a person whose readiness has not been checked. */
+export function uncheckedReadinessMessage(name: string): string {
+  return `${name || "This person"}'s readiness has not been checked yet, so this shift is held back. Wait a moment and try again, or write why it should publish anyway.`;
+}
+
+/**
+ * One person's readiness for a publish decision, read from a loaded
+ * verdict map: `[]` READY, the unmet reasons when NOT READY, and `null`
+ * when there is no verdict for them yet (loading, failed or never read).
+ * Callers gate `null` exactly like NOT READY: it is never "clear".
+ */
+export function publishReadiness<R>(
+  byStaff: ReadonlyMap<string, { verdict: string; reasons: readonly R[] }>,
+  staffId: string,
+  reasonText: (reason: R) => string,
+): string[] | null {
+  const row = byStaff.get(staffId);
+  if (!row) return null;
+  return row.verdict === "not_ready" ? row.reasons.map(reasonText) : [];
+}
+
 /** Notes after a NOT READY publish override. */
 export const NOT_READY_NOTE_LABEL = "Published while NOT READY";
+/** Notes after publishing someone whose readiness was not checked. */
+export const UNCHECKED_NOTE_LABEL = "Published before readiness was checked";
 
 export function notesWithPublishOverride(notes: string | null, kinds: readonly PublishHoldKind[], reason: string): string {
   let out = (notes ?? "").trim();
   if (kinds.includes("not_ready")) {
     const line = `${NOT_READY_NOTE_LABEL}: ${reason.trim()}`;
+    if (!out.includes(line)) out = out ? `${out} · ${line}` : line;
+  }
+  if (kinds.includes("unchecked")) {
+    const line = `${UNCHECKED_NOTE_LABEL}: ${reason.trim()}`;
     if (!out.includes(line)) out = out ? `${out} · ${line}` : line;
   }
   if (kinds.includes("overlap")) out = notesWithOverlapReason(out, reason);

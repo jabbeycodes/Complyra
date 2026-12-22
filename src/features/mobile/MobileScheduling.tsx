@@ -23,7 +23,15 @@ import {
 import { centralTodayIso, formatCentralTime } from "./mar";
 import MobileSheet from "./MobileSheet";
 import { ConfirmShiftRemoval } from "../scheduling/ShiftSafeguards";
-import { shiftWhen } from "../../data/shiftSafeguards";
+import {
+  notesWithPublishOverride,
+  publishReadiness,
+  shiftWhen,
+  uncheckedReadinessMessage,
+  type PublishHoldKind,
+} from "../../data/shiftSafeguards";
+import { useStaffReadiness } from "../readiness/useStaffReadiness";
+import { readinessReasonText } from "../../data/staffReadiness";
 import { useAssigneeClearanceWarning } from "../training/clearanceWarning";
 import { AssigneeReadinessFlag } from "../readiness/ReadinessVerdict";
 import {
@@ -173,7 +181,11 @@ export default function MobileScheduling({
     }
   }
 
-  async function saveAssignment(shift: HrShift, staffId: string) {
+  async function saveAssignment(
+    shift: HrShift,
+    staffId: string,
+    override?: { kinds: PublishHoldKind[]; reason: string },
+  ) {
     if (!siteId) return;
     setBusy(true);
     setError("");
@@ -183,7 +195,14 @@ export default function MobileScheduling({
         agencyId: session.agencyId,
         userId: session.userId,
       });
-      await store.updateShift(shift.id, { staffId });
+      // T586: a NOT READY (or unchecked) person put on a published shift
+      // carries the manager's reason in the notes, as on the desktop.
+      await store.updateShift(
+        shift.id,
+        override
+          ? { staffId, notes: notesWithPublishOverride(shift.notes, override.kinds, override.reason) }
+          : { staffId },
+      );
       setAssignShift(null);
       setNotice(
         shift.status === "published"
@@ -339,6 +358,7 @@ export default function MobileScheduling({
       {assignShift && (
         <AssignSheet
           api={api}
+          session={session}
           shift={assignShift}
           staff={staff}
           todayIso={todayIso}
@@ -351,7 +371,7 @@ export default function MobileScheduling({
               : null
           }
           onClose={() => setAssignShift(null)}
-          onSave={(staffId) => void saveAssignment(assignShift, staffId)}
+          onSave={(staffId, override) => void saveAssignment(assignShift, staffId, override)}
         />
       )}
     </div>
@@ -365,6 +385,7 @@ export default function MobileScheduling({
  */
 function AssignSheet({
   api,
+  session,
   shift,
   staff,
   todayIso,
@@ -376,6 +397,7 @@ function AssignSheet({
   onSave,
 }: {
   api: ComplyraApi;
+  session: SessionUser;
   shift: HrShift;
   staff: SchedStaffChoice[];
   todayIso: string;
@@ -384,7 +406,7 @@ function AssignSheet({
   busy: boolean;
   currentName: string | null;
   onClose: () => void;
-  onSave: (staffId: string) => void;
+  onSave: (staffId: string, override?: { kinds: PublishHoldKind[]; reason: string }) => void;
 }) {
   const picks = useMemo(
     () => staffPicksForShift({ staff, todayIso, shift, timeOff, allShifts }),
@@ -396,6 +418,22 @@ function AssignSheet({
   const pickedStaff = staff.find((s) => s.id === picked);
   const clearanceWarning = useAssigneeClearanceWarning(api, pickedStaff?.id ?? null, pickedStaff?.roleKey ?? null);
   const dayLabel = dayHeading(chicagoWallClock(shift.startsAt).date);
+  // T586: putting someone on an already-published shift publishes it to
+  // them, so it passes the same readiness gate as a publish. No verdict yet
+  // (loading, failed, never read) holds it exactly like NOT READY.
+  const gated = shift.status === "published" && Boolean(pickedStaff) && picked !== shift.staffId;
+  const readiness = useStaffReadiness(
+    gated ? session : null,
+    gated && pickedStaff?.roleKey ? [{ userId: pickedStaff.id, roleKey: pickedStaff.roleKey }] : [],
+  );
+  const pickedReadiness = gated && pickedStaff
+    ? publishReadiness(readiness.byStaff, pickedStaff.id, readinessReasonText)
+    : [];
+  const holdKinds: PublishHoldKind[] =
+    pickedReadiness === null ? ["unchecked"] : pickedReadiness.length > 0 ? ["not_ready"] : [];
+  const [reason, setReason] = useState("");
+  const checking = gated && readiness.loading;
+  const needsReason = holdKinds.length > 0 && !reason.trim();
 
   return (
     <MobileSheet
@@ -456,6 +494,28 @@ function AssignSheet({
           roleKey={pickedStaff?.roleKey ?? null}
           className="msh-sched-warn readiness-flag"
         />
+        {checking && (
+          <p className="msh-section-note" role="status">
+            Checking {pickedStaff?.name ?? "this person"}&rsquo;s readiness…
+          </p>
+        )}
+        {!checking && holdKinds.length > 0 && (
+          <>
+            {holdKinds[0] === "unchecked" && (
+              <p className="msh-sched-warn" role="alert">
+                {uncheckedReadinessMessage(pickedStaff?.name ?? "")}
+              </p>
+            )}
+            <label className="msh-field">
+              <span>
+                {holdKinds[0] === "unchecked"
+                  ? "Reason for publishing before readiness is checked (kept with the shift)"
+                  : "Reason for publishing while NOT READY (kept with the shift)"}
+              </span>
+              <textarea rows={2} value={reason} onChange={(event) => setReason(event.target.value)} />
+            </label>
+          </>
+        )}
         <div className="msh-form-actions">
           <button type="button" className="msh-button secondary" onClick={onClose}>
             Cancel
@@ -463,8 +523,10 @@ function AssignSheet({
           <button
             type="button"
             className="msh-button primary"
-            disabled={busy || !picked || picked === shift.staffId}
-            onClick={() => onSave(picked)}
+            disabled={busy || !picked || picked === shift.staffId || checking || needsReason}
+            onClick={() =>
+              onSave(picked, holdKinds.length > 0 ? { kinds: holdKinds, reason: reason.trim() } : undefined)
+            }
           >
             {busy ? "Saving…" : "Save assignment"}
           </button>

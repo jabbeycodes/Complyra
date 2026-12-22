@@ -96,7 +96,12 @@ test("T586: the publish gate holds NOT READY, overlapping and past drafts back w
   const result = publishGate({
     drafts,
     allShifts: [...drafts, ...others],
-    notReady: new Map([["dsp-new", ["CPR certificate missing", "TB test expired"]]]),
+    // READY is an explicit empty list; a missing person is "not checked".
+    notReady: new Map<string, string[]>([
+      ["dsp-new", ["CPR certificate missing", "TB test expired"]],
+      ["dsp-ready", []],
+      ["dsp-busy", []],
+    ]),
     nameOf: (id) => ({ "dsp-new": "Sam", "dsp-busy": "Jo", "dsp-ready": "Kim" })[id] ?? "Staff",
     now,
   });
