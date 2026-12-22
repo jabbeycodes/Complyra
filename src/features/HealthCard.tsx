@@ -13,6 +13,7 @@ import {
 import { centralTodayIso } from "../data/menuRecords";
 import type { ConsultationForm } from "../data/consultationForms";
 import {
+  ALLERGY_SEVERITIES,
   allergiesUnchanged,
   allergyEditorRows,
   normalizeAllergies,
@@ -220,7 +221,7 @@ function AllergiesBlock({
               {allergies.map((row) => (
                 <li key={`${row.allergen}-${row.status}`}>
                   <strong>{row.allergen}</strong>
-                  {` (${row.status})`}
+                  {` (${[row.status, row.severity].filter(Boolean).join(", ")})`}
                   {row.reaction ? ` — ${row.reaction}` : ""}
                 </li>
               ))}
@@ -302,6 +303,21 @@ export function AllergyForm({
               }
               placeholder="Optional"
             />
+          </label>
+          <label>
+            Severity
+            <select
+              value={row.severity ?? ""}
+              onChange={(e) => {
+                const severity = ALLERGY_SEVERITIES.find((option) => option.value === e.target.value)?.value;
+                setRows(rows.map((item, i) => (i === index ? { ...item, severity } : item)));
+              }}
+            >
+              <option value="">Not recorded</option>
+              {ALLERGY_SEVERITIES.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
           </label>
           <label>
             Status
