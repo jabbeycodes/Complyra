@@ -11,7 +11,10 @@ permissions:
 jobs:
   application:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The full job takes 11 to 15 minutes depending on the runner. A 15-minute
+    # limit cancelled runs with every test passing (2026-12-22, main included).
+    # Keep this well above the slowest normal run; it is only for a hung job.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
