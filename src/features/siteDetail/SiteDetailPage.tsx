@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { Avatar, Badge, Empty, formatDate } from "../../components";
 import StatusMixDonut from "../../components/StatusMixDonut";
+import QaScoreDonut from "../qa/QaScoreDonut";
 import { useData } from "../../data/DataProvider";
 import { can, pageVisible } from "../../data/status";
 import { canAccessSite, individualsAtSite } from "../../data/dashboard";
@@ -644,6 +645,7 @@ export default function SiteDetailPage({
             items={siteRequirements}
             includesConsents={sitePopulation.includesConsents}
             pending={sitePopulation.final ? undefined : sitePopulation.status}
+            center={sitePopulation.assessed ? { value: `${sitePopulation.score}%`, label: "current" } : undefined}
           />
           <div className="site-hero-scores site-hero-kpis" aria-label={`${site.name} status`}>
             <div className="site-hero-score" aria-busy={sitePopulation.load === "loading"}>
@@ -945,12 +947,8 @@ export default function SiteDetailPage({
               <div className="panel qa-review-badge">
                 <h2>QA Review score</h2>
                 <HowScoredLink section="qa-audit" />
-                <div className="site-kpi-grid">
-                  <div>
-                    <strong>{latestQaPct}%</strong>
-                    <span>{latestQa ? auditPeriodLabel(latestQa) : "Latest review"}</span>
-                  </div>
-                </div>
+                <p className="site-detail-note">{latestQa ? auditPeriodLabel(latestQa) : "Latest review"}</p>
+                {latestQaScore && <QaScoreDonut score={latestQaScore} label="QA Review score" />}
                 {latestQaScore && (
                   <ul className="qa-badge-sections">
                     {QA_SECTIONS.map((s) => {
