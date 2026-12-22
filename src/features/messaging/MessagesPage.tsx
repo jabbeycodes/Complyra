@@ -94,7 +94,18 @@ export default function MessagesPage({
   const [picked, setPicked] = useState<string[]>([]);
   const [subject, setSubject] = useState("");
   const [individualId, setIndividualId] = useState("");
-  const [firstBody, setFirstBody] = useState(() => readDraft(userId, NEW_DRAFT_SLOT));
+  const [firstBody, setFirstBody] = useState(() => readDraft(session, NEW_DRAFT_SLOT));
+  // PR #523 review: drafts belong to one agency + person. If the signed-in
+  // agency or person changes under a mounted page, the new-conversation box
+  // shows that owner's draft (usually none), never the previous one's text.
+  const agencyId = session?.agencyId ?? "";
+  const draftScope = useRef(`${agencyId}:${userId}`);
+  useEffect(() => {
+    const next = `${agencyId}:${userId}`;
+    if (draftScope.current === next) return;
+    draftScope.current = next;
+    setFirstBody(readDraft({ agencyId, userId }, NEW_DRAFT_SLOT));
+  }, [agencyId, userId]);
   // T594 search.
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<MessageSearchHit[]>([]);
@@ -173,9 +184,9 @@ export default function MessagesPage({
   // T596: each conversation keeps its own reply draft.
   const detailId = detail?.id ?? null;
   useEffect(() => {
-    setReply(detailId ? readDraft(userId, detailId) : "");
+    setReply(detailId ? readDraft({ agencyId, userId }, detailId) : "");
     setAddUserId("");
-  }, [detailId, userId]);
+  }, [detailId, agencyId, userId]);
 
   // T594: a found message is scrolled into view once its thread renders.
   useEffect(() => {
@@ -250,7 +261,7 @@ export default function MessagesPage({
       setSubject("");
       setIndividualId("");
       setFirstBody("");
-      writeDraft(userId, NEW_DRAFT_SLOT, "");
+      writeDraft(session, NEW_DRAFT_SLOT, "");
       await reloadThreads();
       openThread(newId);
     });
@@ -262,7 +273,7 @@ export default function MessagesPage({
     await run(async () => {
       await api.sendMessage(id, reply);
       setReply("");
-      writeDraft(userId, id, "");
+      writeDraft(session, id, "");
       await loadThread(id, { focus: false });
     });
   }
@@ -407,7 +418,7 @@ export default function MessagesPage({
               aria-describedby="message-first-length"
               onChange={(event) => {
                 setFirstBody(event.target.value);
-                writeDraft(userId, NEW_DRAFT_SLOT, event.target.value);
+                writeDraft(session, NEW_DRAFT_SLOT, event.target.value);
               }}
               placeholder="Write the first message…"
             />
@@ -629,7 +640,7 @@ export default function MessagesPage({
                   aria-describedby="message-reply-length"
                   onChange={(event) => {
                     setReply(event.target.value);
-                    writeDraft(userId, detail.id, event.target.value);
+                    writeDraft(session, detail.id, event.target.value);
                   }}
                   placeholder="Write a reply…"
                 />

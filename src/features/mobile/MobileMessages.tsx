@@ -8,6 +8,7 @@ import {
   THREAD_SUBJECT_MAX,
   filterThreads,
   houseGroupIntroText,
+  isConversationGone,
   threadMatchReason,
   normalizeSearchQuery,
   type MessageContact,
@@ -100,7 +101,18 @@ export default function MobileMessages({
   const [picked, setPicked] = useState<string[]>([]);
   const [subject, setSubject] = useState("");
   const [individualId, setIndividualId] = useState("");
-  const [firstBody, setFirstBody] = useState(() => readDraft(session.userId, "new"));
+  const [firstBody, setFirstBody] = useState(() => readDraft(session, "new"));
+  // PR #523 review: drafts belong to one agency + person; a change of
+  // either under a mounted inbox loads that owner's draft, never carries
+  // the previous one's text across.
+  const { agencyId, userId } = session;
+  const draftScope = useRef(`${agencyId}:${userId}`);
+  useEffect(() => {
+    const next = `${agencyId}:${userId}`;
+    if (draftScope.current === next) return;
+    draftScope.current = next;
+    setFirstBody(readDraft({ agencyId, userId }, "new"));
+  }, [agencyId, userId]);
   // T594 search.
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<MessageSearchHit[]>([]);
@@ -147,23 +159,32 @@ export default function MobileMessages({
     async (id: string) => {
       const generation = ++loadGeneration.current;
       setError("");
+      let opened: MessageThreadDetail;
       try {
-        const opened = await api.getMessageThread(id);
-        // T620: a slower answer for an earlier tap never replaces this one.
-        if (generation !== loadGeneration.current) return;
-        setDetail(opened);
-        await api.markThreadRead(id);
-        // T595: the bell and badges recount now, not on reload.
-        announceThreadRead(id);
-        await reloadThreads();
+        opened = await api.getMessageThread(id);
       } catch (err) {
         if (generation !== loadGeneration.current) return;
         setDetail(null);
         setError(plainErrorMessage(err, "Couldn't open that conversation. Please try again."));
         // A thread this person cannot open (or that is gone) leaves the
-        // address on the list instead of a dead link (T594 scoping).
-        threadChangeRef.current(null, { replace: true });
+        // address on the list instead of a dead link (T594 scoping). Any
+        // other failure (a network blip) keeps the link, with Try again
+        // (PR #523 review).
+        if (isConversationGone(err)) threadChangeRef.current(null, { replace: true });
+        return;
       }
+      // T620: a slower answer for an earlier tap never replaces this one.
+      if (generation !== loadGeneration.current) return;
+      setDetail(opened);
+      try {
+        await api.markThreadRead(id);
+        // T595: the bell and badges recount now, not on reload.
+        announceThreadRead(id);
+      } catch {
+        // The conversation is open; it simply stays unread until the next
+        // open. Never close what the person is reading over upkeep.
+      }
+      await reloadThreads();
     },
     [api, reloadThreads],
   );
@@ -209,8 +230,8 @@ export default function MobileMessages({
   // T596: each conversation keeps its own reply draft (survives reload).
   const detailId = shownId;
   useEffect(() => {
-    setReply(detailId ? readDraft(session.userId, detailId) : "");
-  }, [detailId, session.userId]);
+    setReply(detailId ? readDraft({ agencyId, userId }, detailId) : "");
+  }, [detailId, agencyId, userId]);
 
   // T594: message-text search, debounced, participants-only (API-scoped).
   const searchText = normalizeSearchQuery(query);
@@ -278,7 +299,7 @@ export default function MobileMessages({
     await run(async () => {
       await api.sendMessage(threadId, reply);
       setReply("");
-      writeDraft(session.userId, threadId, "");
+      writeDraft(session, threadId, "");
       setFoundMessageId(null);
       await loadThread(threadId);
     });
@@ -297,7 +318,7 @@ export default function MobileMessages({
       setSubject("");
       setIndividualId("");
       setFirstBody("");
-      writeDraft(session.userId, "new", "");
+      writeDraft(session, "new", "");
       setContactQuery("");
       await reloadThreads();
       openThread(threadId);
@@ -342,9 +363,18 @@ export default function MobileMessages({
         </button>
         <h3 className="msh-pass-title">{pending?.title ?? "Conversation"}</h3>
         {error ? (
-          <p className="msh-alert" role="alert">
-            {error}
-          </p>
+          <div className="msh-notif-error" role="alert">
+            <p>{error}</p>
+            {threadId && (
+              <button
+                type="button"
+                className="msh-button"
+                onClick={() => void loadThread(threadId)}
+              >
+                Try again
+              </button>
+            )}
+          </div>
         ) : (
           <p className="msh-empty" role="status">
             Opening conversation…
@@ -449,7 +479,7 @@ export default function MobileMessages({
               rows={2}
               onChange={(event) => {
                 setReply(event.target.value);
-                writeDraft(session.userId, detail.id, event.target.value);
+                writeDraft(session, detail.id, event.target.value);
               }}
               placeholder="Write a reply…"
               aria-label="Write a reply"
@@ -622,7 +652,7 @@ export default function MobileMessages({
               rows={4}
               onChange={(event) => {
                 setFirstBody(event.target.value);
-                writeDraft(session.userId, "new", event.target.value);
+                writeDraft(session, "new", event.target.value);
               }}
               placeholder="Write the first message…"
               aria-describedby="msh-first-length"

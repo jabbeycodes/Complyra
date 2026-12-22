@@ -9,16 +9,27 @@ export const NOTIFICATION_SWEEP_INTERVAL_MS = 60_000;
 /**
  * T622 (PR #520 retest, 2026-12-21): on a reload the bell badge went blank
  * while the first read was in flight, then popped back. The last count
- * this tab settled on is remembered (a bare number, per person, in
- * sessionStorage: this tab only, gone when it closes) and shown until the
- * first read of the new page settles. No notice text is stored.
+ * this tab settled on is remembered (a bare number, per agency + person,
+ * in sessionStorage: this tab only, gone when it closes) and shown until
+ * the first read of the new page settles. No notice text is stored.
+ * PR #523 review: keyed by agency as well as person, so the same person in
+ * a second agency never sees the first agency's count.
  */
 const BELL_COUNT_KEY = "complyrer.bellUnread:";
 
-export function rememberedUnread(userId: string | undefined): number | null {
-  if (!userId) return null;
+function bellKey(agencyId: string | undefined, userId: string | undefined): string | null {
+  if (!agencyId || !userId) return null;
+  return `${BELL_COUNT_KEY}${encodeURIComponent(agencyId)}:${encodeURIComponent(userId)}`;
+}
+
+export function rememberedUnread(
+  agencyId: string | undefined,
+  userId: string | undefined,
+): number | null {
+  const key = bellKey(agencyId, userId);
+  if (!key) return null;
   try {
-    const raw = window.sessionStorage.getItem(`${BELL_COUNT_KEY}${userId}`);
+    const raw = window.sessionStorage.getItem(key);
     const value = raw === null ? NaN : Number(raw);
     return Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
   } catch {
@@ -26,12 +37,28 @@ export function rememberedUnread(userId: string | undefined): number | null {
   }
 }
 
-export function rememberUnread(userId: string | undefined, count: number): void {
-  if (!userId) return;
+export function rememberUnread(
+  agencyId: string | undefined,
+  userId: string | undefined,
+  count: number,
+): void {
+  const key = bellKey(agencyId, userId);
+  if (!key) return;
   try {
-    window.sessionStorage.setItem(`${BELL_COUNT_KEY}${userId}`, String(Math.max(0, Math.floor(count))));
+    window.sessionStorage.setItem(key, String(Math.max(0, Math.floor(count))));
   } catch {
     // Storage unavailable: the badge simply waits for the read, as before.
+  }
+}
+
+/** Forgets the remembered count (a first read that failed). */
+export function forgetUnread(agencyId: string | undefined, userId: string | undefined): void {
+  const key = bellKey(agencyId, userId);
+  if (!key) return;
+  try {
+    window.sessionStorage.removeItem(key);
+  } catch {
+    // Nothing stored, nothing to forget.
   }
 }
 
@@ -76,9 +103,11 @@ export function useWorkspaceNotifications() {
   const [notifications, setNotifications] = useState<NotificationRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  // T622: false until this scope's first read lands (the badge shows the
-  // remembered count meanwhile).
-  const [settled, setSettled] = useState(false);
+  // T622: "pending" until this scope's first read lands (the badge shows the
+  // remembered count meanwhile). PR #523 review: a FAILED first read also
+  // settles ("failed"), so a stale remembered count never shows forever;
+  // only a successful read is remembered.
+  const [settled, setSettled] = useState<"pending" | "ok" | "failed">("pending");
   /** Bumped only when the signed-in scope changes (or on unmount). */
   const scope = useRef(0);
   const fastInFlight = useRef<Promise<void> | null>(null);
@@ -98,7 +127,7 @@ export function useWorkspaceNotifications() {
           const rows = await api.listNotifications({ sweep });
           if (scope.current !== request) return;
           setNotifications(applyLocalReads(rows, localReads.current));
-          setSettled(true);
+          setSettled("ok");
           setError(null);
         } catch (err) {
           // A failed sweep is background upkeep — the list already shown
@@ -106,6 +135,8 @@ export function useWorkspaceNotifications() {
           // is what the person asked for, so it says so (with Try again).
           if (!sweep && scope.current === request) {
             setError(err instanceof Error ? err.message : "Could not load notifications.");
+            // The remembered count is no longer known to be true.
+            setSettled((current) => (current === "pending" ? "failed" : current));
           }
         }
       })().finally(() => {
@@ -139,7 +170,7 @@ export function useWorkspaceNotifications() {
     fullInFlight.current = null;
     localReads.current = new Map();
     setNotifications([]);
-    setSettled(false);
+    setSettled("pending");
     setError(null);
     if (!ready) {
       setLoading(false);
@@ -194,13 +225,14 @@ export function useWorkspaceNotifications() {
 
   const listUnread = unreadCount(notifications);
   useEffect(() => {
-    if (settled) rememberUnread(userId, listUnread);
-  }, [settled, listUnread, userId]);
-  const remembered = useMemo(() => rememberedUnread(userId), [userId]);
+    if (settled === "ok") rememberUnread(agencyId, userId, listUnread);
+    else if (settled === "failed") forgetUnread(agencyId, userId);
+  }, [settled, listUnread, agencyId, userId]);
+  const remembered = useMemo(() => rememberedUnread(agencyId, userId), [agencyId, userId]);
 
   return {
     notifications,
-    unread: badgeUnread(settled, listUnread, remembered),
+    unread: badgeUnread(settled !== "pending", listUnread, remembered),
     loading,
     error,
     refresh,

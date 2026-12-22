@@ -409,7 +409,14 @@ export default function MobileShell({
     (threadId: string | null, options: { replace?: boolean } = {}) => {
       const address = messagesHash(threadId);
       if (window.location.hash !== address) {
-        const fromList = Boolean(threadId) && !options.replace && !messageThreadRef.current;
+        // Only a thread tapped on the inbox LIST screen stacks on a list
+        // entry; one opened from another screen (a bell notice) does not,
+        // so its "‹ Conversations" turns into the list in place.
+        const fromList =
+          Boolean(threadId) &&
+          !options.replace &&
+          !messageThreadRef.current &&
+          viewRef.current === "messages";
         const state = fromList
           ? { mobileView: "messages", [OPENED_FROM_LIST]: true }
           : { mobileView: "messages" };
@@ -523,7 +530,10 @@ export default function MobileShell({
         setView("quicklog");
         break;
       case "messages":
-        onMessagesRoute?.(null);
+        // PR #523 review: through the one address writer, so a tap while a
+        // thread is open (view already "messages", no [view] effect) still
+        // moves the URL back to #/messages.
+        changeMessageThread(null);
         setView("messages");
         break;
       case "scheduling":
@@ -1288,8 +1298,10 @@ export default function MobileShell({
                       // T591: a message notice opens its conversation.
                       const threadId = messageNoticeThreadId(row);
                       if (threadId) {
-                        // T592: the inbox entry carries the thread address.
-                        onMessagesRoute?.(threadId);
+                        // T592/T618 (PR #523 review): through the one
+                        // address writer, so the URL names the thread even
+                        // when the inbox screen is already the current one.
+                        changeMessageThread(threadId);
                         setView("messages");
                       }
                       if (unread) void markNotificationsRead(unreadIds);

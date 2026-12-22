@@ -4,7 +4,7 @@
  *   T592/T618 — the phone inbox writes the same #/messages[/<id>] address
  *     as the desktop page; leaving the inbox hands the address back.
  *   T596 follow-up — drafts survive a reload (tab-scoped sessionStorage),
- *     per person + conversation, expire, and clear on send / sign-out.
+ *     per agency + person + conversation, expire, and clear on send / sign-out.
  *   T621 — a conversation that matched by a person says why.
  *   T622 — the bell keeps the last settled count while a reload's first
  *     read is in flight.
@@ -20,9 +20,15 @@ import {
   readMessageDraft,
   writeMessageDraft,
 } from "../../data/messageDrafts";
-import { threadMatchReason, type MessageThreadView } from "../../data/messaging";
+import {
+  CONVERSATION_NOT_FOUND,
+  isConversationGone,
+  threadMatchReason,
+  type MessageThreadView,
+} from "../../data/messaging";
 import {
   badgeUnread,
+  forgetUnread,
   rememberedUnread,
   rememberUnread,
 } from "../notifications/useWorkspaceNotifications";
@@ -95,27 +101,27 @@ test("T592: ‹ Conversations steps back only from a thread opened off the list"
 });
 
 test("T596 follow-up: a draft survives a reload, per person and conversation", () => {
-  writeMessageDraft("u1", "t1", "half a sentence");
-  writeMessageDraft("u1", "t2", "other");
+  writeMessageDraft({ agencyId: "a1", userId: "u1" }, "t1", "half a sentence");
+  writeMessageDraft({ agencyId: "a1", userId: "u1" }, "t2", "other");
   // Stored in this tab's sessionStorage (what a reload keeps).
   assert.ok([...Array(session.length).keys()].some((i) => session.key(i)!.startsWith(DRAFT_KEY_PREFIX)));
-  assert.equal(readMessageDraft("u1", "t1"), "half a sentence");
-  assert.equal(readMessageDraft("u2", "t1"), "", "another person on the device never sees it");
-  writeMessageDraft("u1", "t1", "");
-  assert.equal(readMessageDraft("u1", "t1"), "", "sending clears it");
-  assert.equal(readMessageDraft("u1", "t2"), "other");
+  assert.equal(readMessageDraft({ agencyId: "a1", userId: "u1" }, "t1"), "half a sentence");
+  assert.equal(readMessageDraft({ agencyId: "a1", userId: "u2" }, "t1"), "", "another person on the device never sees it");
+  writeMessageDraft({ agencyId: "a1", userId: "u1" }, "t1", "");
+  assert.equal(readMessageDraft({ agencyId: "a1", userId: "u1" }, "t1"), "", "sending clears it");
+  assert.equal(readMessageDraft({ agencyId: "a1", userId: "u1" }, "t2"), "other");
 });
 
 test("T596 follow-up: drafts expire and sign-out clears every one", () => {
   const now = Date.now();
-  writeMessageDraft("u1", "t1", "old text", now - DRAFT_MAX_AGE_MS - 1);
-  assert.equal(readMessageDraft("u1", "t1", now), "", "an old draft is dropped");
-  writeMessageDraft("u1", "t1", "a");
-  writeMessageDraft("u2", "new", "b");
+  writeMessageDraft({ agencyId: "a1", userId: "u1" }, "t1", "old text", now - DRAFT_MAX_AGE_MS - 1);
+  assert.equal(readMessageDraft({ agencyId: "a1", userId: "u1" }, "t1", now), "", "an old draft is dropped");
+  writeMessageDraft({ agencyId: "a1", userId: "u1" }, "t1", "a");
+  writeMessageDraft({ agencyId: "a1", userId: "u2" }, "new", "b");
   session.setItem("unrelated", "keep");
   clearAllMessageDrafts();
-  assert.equal(readMessageDraft("u1", "t1"), "");
-  assert.equal(readMessageDraft("u2", "new"), "");
+  assert.equal(readMessageDraft({ agencyId: "a1", userId: "u1" }, "t1"), "");
+  assert.equal(readMessageDraft({ agencyId: "a1", userId: "u2" }, "new"), "");
   assert.equal(session.getItem("unrelated"), "keep", "only draft keys are removed");
 });
 
@@ -157,13 +163,73 @@ test("T621: a conversation matched by a person says why", () => {
 });
 
 test("T622: the bell keeps the last settled count until the reload's first read", () => {
-  assert.equal(rememberedUnread("u1"), null);
-  rememberUnread("u1", 3);
-  assert.equal(rememberedUnread("u1"), 3);
-  assert.equal(rememberedUnread("u2"), null, "per person");
+  assert.equal(rememberedUnread("a1", "u1"), null);
+  rememberUnread("a1", "u1", 3);
+  assert.equal(rememberedUnread("a1", "u1"), 3);
+  assert.equal(rememberedUnread("a1", "u2"), null, "per person");
   assert.equal(badgeUnread(false, 0, 3), 3, "loading: the remembered count, not a blank");
   assert.equal(badgeUnread(true, 1, 3), 1, "settled: the fresh count wins");
   assert.equal(badgeUnread(false, 0, null), 0, "nothing remembered: as before");
-  rememberUnread(undefined, 5);
-  assert.equal(rememberedUnread(undefined), null);
+  rememberUnread("a1", undefined, 5);
+  assert.equal(rememberedUnread("a1", undefined), null);
+  rememberUnread(undefined, "u1", 5);
+  assert.equal(rememberedUnread(undefined, "u1"), null, "no agency: nothing read");
+  assert.equal(rememberedUnread("a1", "u1"), 3, "no agency: nothing written over the real count");
+});
+
+test("PR #523 review: the same person in two agencies reads neither the other's new draft nor bell count", () => {
+  const inA = { agencyId: "agency-a", userId: "u1" };
+  const inB = { agencyId: "agency-b", userId: "u1" };
+  writeMessageDraft(inA, "new", "half a note about a resident");
+  writeMessageDraft(inA, "t1", "reply in A");
+  assert.equal(readMessageDraft(inA, "new"), "half a note about a resident");
+  assert.equal(readMessageDraft(inB, "new"), "", "agency B never sees agency A's new-conversation draft");
+  assert.equal(readMessageDraft(inB, "t1"), "", "thread slots are agency-scoped too");
+  writeMessageDraft(inB, "new", "B's own draft");
+  assert.equal(readMessageDraft(inA, "new"), "half a note about a resident", "B's draft does not overwrite A's");
+  assert.equal(readMessageDraft(inB, "new"), "B's own draft");
+  // No agency or no person: nothing is stored or read.
+  writeMessageDraft({ agencyId: "", userId: "u1" }, "new", "x");
+  assert.equal(readMessageDraft({ agencyId: "", userId: "u1" }, "new"), "");
+  assert.equal(readMessageDraft(null, "new"), "");
+
+  rememberUnread("agency-a", "u1", 4);
+  assert.equal(rememberedUnread("agency-a", "u1"), 4);
+  assert.equal(rememberedUnread("agency-b", "u1"), null, "agency B never sees agency A's bell count");
+  rememberUnread("agency-b", "u1", 1);
+  assert.equal(rememberedUnread("agency-a", "u1"), 4);
+  assert.equal(rememberedUnread("agency-b", "u1"), 1);
+});
+
+test("PR #523 review: a failed first bell read forgets the remembered count", () => {
+  rememberUnread("a1", "u1", 7);
+  forgetUnread("a1", "u1");
+  assert.equal(rememberedUnread("a1", "u1"), null);
+  assert.equal(badgeUnread(true, 0, 7), 0, "a settled (even failed) read never shows the old count");
+});
+
+test("PR #523 review: drafts probe storage once, not on every keystroke", () => {
+  let writes = 0;
+  const original = session.setItem.bind(session);
+  session.setItem = (key: string, value: string) => {
+    writes++;
+    original(key, value);
+  };
+  try {
+    const owner = { agencyId: "a1", userId: "u1" };
+    readMessageDraft(owner, "t1");
+    writes = 0;
+    for (const text of ["h", "he", "hel", "hell", "hello"]) writeMessageDraft(owner, "t1", text);
+    assert.equal(writes, 5, "one write per keystroke, no probe writes");
+    assert.equal(readMessageDraft(owner, "t1"), "hello");
+  } finally {
+    session.setItem = original;
+  }
+});
+
+test("PR #523 review: only a definite not-found closes a conversation link", () => {
+  assert.equal(isConversationGone(new Error(CONVERSATION_NOT_FOUND)), true);
+  assert.equal(isConversationGone(new TypeError("Failed to fetch")), false);
+  assert.equal(isConversationGone(new Error("Could not load the conversation.")), false);
+  assert.equal(isConversationGone("Conversation not found."), false);
 });

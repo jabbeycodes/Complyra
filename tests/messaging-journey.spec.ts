@@ -192,3 +192,68 @@ test("T619/T621/T596 phone: a search match lands on its message; drafts survive 
   await page.locator(".msh-list .msh-row").first().click();
   await expect(page.locator(".msh-msg-bubble.found")).toHaveCount(0);
 });
+
+/**
+ * PR #523 review (round 1): every way into a conversation on the phone
+ * goes through the one address writer, including the two that used to
+ * skip it — a bell notice tapped while the inbox screen is current, and
+ * the Messages destination tapped while a thread is open.
+ */
+test("PR #523 phone: a bell notice and the Messages tile keep the address in step", async ({ page }) => {
+  // A second staff member sends a message, so the first has a real
+  // "New message" notice in the bell.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/");
+  await page.getByLabel("Provider code").fill("EVERGREEN-MO");
+  await page.getByLabel("Username").fill("taylor.reed");
+  await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 60_000 });
+  await page.keyboard.press("Escape");
+  await page.goto("/#/messages/thread-showcase-cedar-coverage");
+  const conversation = page.getByRole("article", { name: "Saturday coverage at Cedar House" });
+  const reply = conversation.getByRole("textbox", { name: "Reply" });
+  await expect(reply).toBeVisible({ timeout: 30_000 });
+  await reply.fill("Checking in about Saturday.");
+  await conversation.getByRole("button", { name: "Send reply" }).click();
+  await expect(page.getByText("Checking in about Saturday.").first()).toBeVisible();
+  await page.getByRole("button", { name: "Your profile" }).click();
+  await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByLabel("Provider code")).toBeVisible({ timeout: 30_000 });
+
+  // The recipient, on a phone, with the inbox LIST already open.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByLabel("Provider code").fill("EVERGREEN-MO");
+  await page.getByLabel("Username").fill("sarah.mitchell");
+  await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByText("Select your home")).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("button", { name: /Cedar House/ }).click();
+  await page.getByRole("button", { name: /Messages/ }).first().click();
+  await expect(page).toHaveURL(/#\/messages$/);
+  await expect(page.locator(".msh-list .msh-row").first()).toBeVisible({ timeout: 20_000 });
+
+  // Inbox list open → bell → the message notice: the URL names the thread.
+  await page.getByRole("button", { name: /^Notifications/ }).click();
+  const notice = page.locator(".msh-row", { hasText: /New message from/ }).first();
+  await expect(notice).toBeVisible({ timeout: 20_000 });
+  await notice.click();
+  await expect(page).toHaveURL(/#\/messages\/thread-showcase-cedar-coverage$/);
+  await expect(threadTitle(page)).toContainText("Saturday coverage");
+  // ...so a reload keeps the conversation, not the list.
+  await page.reload();
+  await expect(threadTitle(page)).toContainText("Saturday coverage", { timeout: 30_000 });
+  await expect(page).toHaveURL(/#\/messages\/thread-showcase-cedar-coverage$/);
+
+  // Thread open → More → Messages: the thread closes AND the URL follows.
+  await page.getByRole("navigation", { name: "Mobile" }).getByRole("button", { name: /More/ }).click();
+  await page.locator(".msh-row", { hasText: /^Messages/ }).first().click();
+  await expect(page).toHaveURL(/#\/messages$/);
+  await expect(threadTitle(page)).toHaveCount(0);
+  // ...so a reload does not bring back the thread just left.
+  await page.reload();
+  await expect(page.locator(".msh-list .msh-row").first()).toBeVisible({ timeout: 30_000 });
+  await expect(threadTitle(page)).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/messages$/);
+  await page.screenshot({ path: "test-results/pr523-phone-notice-and-tile.png" });
+});
