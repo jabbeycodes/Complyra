@@ -110,8 +110,11 @@ describe("App loading gates use BrandLoader", () => {
   });
 
   it("both login-shell gates render the full loader with their original text", () => {
-    const full = app.match(/<BrandLoader status="Loading workspace…" \/>/g);
-    assert.equal(full?.length, 2, "two full-variant gates");
+    // T622: both gates return the one `workspaceLoading`: the full loader,
+    // or on a phone the header with its bell over the compact one.
+    const gates = app.match(/return workspaceLoading;/g);
+    assert.equal(gates?.length, 2, "two gates");
+    assert.ok(app.includes('<BrandLoader status="Loading workspace…" />'), "the full loader");
     assert.ok(
       !app.includes('className="login-shell">Loading workspace…'),
       "bare login-shell loading text is gone",
