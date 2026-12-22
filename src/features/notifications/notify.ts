@@ -91,6 +91,7 @@ export type NotificationType =
   | "hr.shift_cancelled"
   | "hr.shift_reminder"
   | "hr.shift_unpublished_soon"
+  | "appointment.reminder"
   | "candidate.submitted"
   | "cover_sheet.manager_requested"
   | "cover_sheet.completed";
@@ -165,6 +166,7 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "hr.shift_cancelled",
   "hr.shift_reminder",
   "hr.shift_unpublished_soon",
+  "appointment.reminder",
   "candidate.submitted",
   "cover_sheet.manager_requested",
   "cover_sheet.completed",
@@ -456,10 +458,62 @@ export const NOTIFICATION_META: Record<
   "physician_order.signature_pending": { status: "late", label: "Signed physician orders not back" },
   "delegation.published": { status: "pending", label: "Delegation training published" },
   "delegation.ack_overdue": { status: "late", label: "Delegation acknowledgment overdue" },
+  "appointment.reminder": { status: "pending", label: "Appointment reminder" },
   "candidate.submitted": { status: "pending", label: "Candidate application received" },
   "cover_sheet.manager_requested": { status: "pending", label: "Cover sheet waiting for your section" },
   "cover_sheet.completed": { status: "compliant", label: "Applicant cover sheet complete" },
 };
+
+/**
+ * T652: the bell's type filter. Every type lands in exactly one group;
+ * anything unlisted (a type newer than this build) reads as "Other".
+ */
+export type NotificationCategory =
+  | "schedule" | "appointments" | "messages" | "medications" | "training" | "records" | "other";
+
+export const NOTIFICATION_CATEGORIES: { id: NotificationCategory; label: string }[] = [
+  { id: "schedule", label: "Shifts and time" },
+  { id: "appointments", label: "Appointments" },
+  { id: "messages", label: "Messages" },
+  { id: "medications", label: "Medications" },
+  { id: "training", label: "Training and certificates" },
+  { id: "records", label: "Records and reviews" },
+  { id: "other", label: "Other" },
+];
+
+const CATEGORY_BY_PREFIX: Record<string, NotificationCategory> = {
+  hr: "schedule",
+  appointment: "appointments",
+  message: "messages",
+  med: "medications",
+  physician_order: "medications",
+  training: "training",
+  certificate: "training",
+  delegation: "training",
+  consent: "records",
+  care: "records",
+  screening: "records",
+  isp: "records",
+  incident: "records",
+  documentation: "records",
+  checklist: "records",
+  qa: "records",
+  review: "records",
+};
+
+export function notificationCategory(type: string): NotificationCategory {
+  return CATEGORY_BY_PREFIX[type.split(".")[0]] ?? "other";
+}
+
+/** The groups present in these rows, in the fixed order, with counts. */
+export function notificationCategoryCounts(rows: { type: string }[]) {
+  return NOTIFICATION_CATEGORIES
+    .map((category) => ({
+      ...category,
+      count: rows.filter((row) => notificationCategory(row.type) === category.id).length,
+    }))
+    .filter((category) => category.count > 0);
+}
 
 export function metaForType(type: NotificationType) {
   return NOTIFICATION_META[type] ?? { status: "pending" as const, label: type };

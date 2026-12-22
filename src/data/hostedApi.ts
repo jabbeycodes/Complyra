@@ -8564,6 +8564,7 @@ export class HostedApi implements ComplyraApi {
         specialty: draft.specialty ?? "",
         reason: draft.reason ?? "",
         visit_address: draft.visitAddress ?? "",
+        reminders: draft.reminders ?? [],
         updated_by: session.userId,
         updated_by_name: session.fullName,
       })
@@ -8798,6 +8799,7 @@ export class HostedApi implements ComplyraApi {
       specialty: draft.specialty ?? "",
       reason: draft.reason ?? "",
       visit_address: draft.visitAddress ?? "",
+      reminders: draft.reminders ?? [],
       created_by: actor.userId,
       created_by_name: actor.fullName,
     };

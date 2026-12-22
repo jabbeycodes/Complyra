@@ -29,9 +29,11 @@ import SiteCoverageBoard from "../coverage/SiteCoverageBoard";
 
 interface Props {
   onNavigate: (page: string) => void;
+  /** Open the Employee Hub on one tab (the open-shift card). */
+  onOpenHubTab?: (tab: string) => void;
 }
 
-export default function SchedulingPage({ onNavigate }: Props) {
+export default function SchedulingPage({ onNavigate, onOpenHubTab }: Props) {
   const { session, workspace } = useData();
 
   const sites = useMemo(
@@ -86,7 +88,7 @@ export default function SchedulingPage({ onNavigate }: Props) {
           </span>
         </div>
       </div>
-      <RightNowStrip focusSite={focusSite} sites={sites} onNavigate={onNavigate} />
+      <RightNowStrip focusSite={focusSite} sites={sites} onNavigate={onNavigate} onOpenHubTab={onOpenHubTab} />
       {focusedSite ? (
         <SiteCoverageBoard siteId={focusedSite?.id ?? null} />
       ) : (
