@@ -76,6 +76,8 @@ import MobileIsp from "./MobileIsp";
 import MobilePeopleList from "./MobilePeopleList";
 import MobileDischargedList from "./MobileDischargedList";
 import UnpublishedWeekAlert from "../overview/UnpublishedWeekAlert";
+import UpcomingShiftHome from "../scheduling/UpcomingShiftHome";
+import { rememberShiftFocus, shiftIdFromLink } from "../../data/shiftSafeguards";
 import MobileOpenPriorities, { openPrioritiesForHome } from "./MobileOpenPriorities";
 import type { Requirement } from "../../domain";
 import "./mobile.css";
@@ -299,6 +301,9 @@ export default function MobileShell({
   const homeHashRef = useRef(homeHash);
   homeHashRef.current = homeHash;
   const [menuOpen, setMenuOpen] = useState(false);
+  // T581: true only when Home's "Find a person" opened the Individuals tab,
+  // so the People tab itself never pops the keyboard up uninvited.
+  const [peopleSearchFocus, setPeopleSearchFocus] = useState(false);
   const [sheetOpen, setSheetOpen] = useState<boolean>(
     () => startSheetOpen ?? false,
   );
@@ -429,6 +434,7 @@ export default function MobileShell({
       setHomeRefreshKey((key) => key + 1);
     }
     previousView.current = view;
+    if (view !== "people") setPeopleSearchFocus(false);
   }, [view]);
 
   const tracking = useTodayTracking({
@@ -764,6 +770,22 @@ export default function MobileShell({
               </button>
             )}
 
+            {/* T581: find a person straight from Home. Opens the
+                Individuals tab with the cursor in its name search. */}
+            {scopedSite && people.length > 1 && canReadPlacements(session) && (
+              <button
+                type="button"
+                className="msh-search msh-home-find"
+                onClick={() => {
+                  setPeopleSearchFocus(true);
+                  setView("people");
+                }}
+              >
+                <Search size={20} aria-hidden="true" />
+                <span>Find a person</span>
+              </button>
+            )}
+
             {/* T561: the same unpublished-week alert the desktop Overview
                 shows, for the home in view (schedule managers only — the
                 component checks hub.manage_schedule itself). */}
@@ -778,10 +800,20 @@ export default function MobileShell({
               />
             )}
 
+            {/* D72/T602: the person's next shift, with Got it. */}
+            <UpcomingShiftHome
+              session={session}
+              sites={workspace.sites}
+              onOpenSchedule={() =>
+                nav.openHubTab ? nav.openHubTab("schedule") : nav.openPage("Employee Hub")
+              }
+            />
+
             {scopedSite && (
               <MobileToday
                 tracking={tracking}
                 queueItems={homeQueueItems}
+                homeName={scopedSite.name}
                 onOpenCategory={openCategory}
                 onOpenTasks={() => setView("tasks")}
                 onOpenMedications={() => setView("health")}
@@ -1183,6 +1215,8 @@ export default function MobileShell({
               onPick={(person) => nav.openPersonChart(person.name)}
               emptyText="No Individuals at this home."
               showCount
+              searchable
+              focusSearch={peopleSearchFocus}
               statusFor={(person) => {
                 const [h, m] = centralNowHhmm().split(":").map(Number);
                 return personMedStatus({
@@ -1259,6 +1293,14 @@ export default function MobileShell({
                         setView("messages");
                       }
                       if (unread) void markNotificationsRead(unreadIds);
+                      // D72: a shift notice opens that shift (staff) or
+                      // Team Schedule (schedulers).
+                      if (row.type.startsWith("hr.shift_")) {
+                        const tab = row.deep_link.startsWith("/hub/team-schedule") ? "team-schedule" : "schedule";
+                        rememberShiftFocus(shiftIdFromLink(row.deep_link));
+                        if (nav.openHubTab) nav.openHubTab(tab);
+                        else nav.openPage("Employee Hub");
+                      }
                     }}
                   >
                     <span className="msh-row-main">

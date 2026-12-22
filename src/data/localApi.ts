@@ -652,6 +652,7 @@ import {
   shiftBlocksForSite,
   consecutiveRefusals,
   alreadyMarkedDoseMessage,
+  MAR_CORRECTION_REASON_MESSAGE,
   marLateRecording,
   marRecordingProblem,
   recordingCostsAPoint,
@@ -1286,6 +1287,8 @@ export interface ComplyraApi {
     status: import("./types").MedDoseMarkStatus;
     lateReason?: string;
     baseMarkedAt?: string;
+    /** T616: required when correcting a recorded dose (baseMarkedAt set). */
+    correctionReason?: string;
   }): Promise<void>;
   // ===== MEDICATION ORDERS + RECONCILIATION =====
   /** Prescriber orders for one Individual, newest first. */
@@ -5430,6 +5433,7 @@ export class LocalApi implements ComplyraApi {
       if (canViewCare(session.roleKey)) await this.sweepCareScreening();
       await this.sweepPhysicianOrderReminders();
       await this.sweepCertificateReminders();
+      await this.sweepShiftNotices();
     }
     return (this.store.db.notifications ?? []).filter(row => !row.type.startsWith('consent.') || canManageConsents(session.roleKey))
       // Wave 7M: an "Unmarked medication" row retires once the sweep in
@@ -8378,6 +8382,27 @@ export class LocalApi implements ComplyraApi {
     return db.medDoseMarks;
   }
 
+  /** T616: every replaced version of a mark (mirrors med_dose_mark_history). */
+  private medDoseMarkHistoryRows(): Array<
+    import("./types").MedDoseMark & {
+      replacedBy: string;
+      replacedAt: string;
+      correctionReason: string;
+    }
+  > {
+    const db = this.store.db as LocalDatabase & {
+      medDoseMarkHistory?: Array<
+        import("./types").MedDoseMark & {
+          replacedBy: string;
+          replacedAt: string;
+          correctionReason: string;
+        }
+      >;
+    };
+    if (!db.medDoseMarkHistory) db.medDoseMarkHistory = [];
+    return db.medDoseMarkHistory;
+  }
+
   private prnDoseLogRows(): import("./types").PrnDoseLog[] {
     const db = this.store.db as LocalDatabase & {
       prnDoseLogs?: import("./types").PrnDoseLog[];
@@ -8962,6 +8987,10 @@ export class LocalApi implements ComplyraApi {
       if (!canCorrectDoseMark(session.roleKey, session.userId, existing)) {
         throw new Error("You can correct only MAR entries you recorded. Ask your house manager or nurse.");
       }
+      // T616: a recorded dose is final; a correction says why.
+      if (!(input.correctionReason ?? "").trim()) {
+        throw new Error(MAR_CORRECTION_REASON_MESSAGE);
+      }
     }
     // A first mark recorded after the dose window ended is stamped Late
     // and must carry a brief reason; corrections keep the original stamp
@@ -8985,7 +9014,14 @@ export class LocalApi implements ComplyraApi {
       lateAfterHours: rules.lateRecordingAfterHours,
     });
     if (existing) {
+      this.medDoseMarkHistoryRows().push({
+        ...existing,
+        replacedBy: session.userId,
+        replacedAt: now,
+        correctionReason: (input.correctionReason ?? "").trim(),
+      });
       existing.status = input.status;
+      existing.correctionReason = (input.correctionReason ?? "").trim();
       existing.markedBy = session.userId;
       existing.markedByName = session.fullName;
       existing.markedAt = now;
@@ -22375,6 +22411,71 @@ export class LocalApi implements ComplyraApi {
     for (const reminder of medicationOrderReminders(order, { name: person.fullName, siteId: person.siteId }, memberships, today, thresholds)) {
       this.notifyRole(reminder);
     }
+  }
+
+  /**
+   * D72 (T602/T603) local mirror of the hosted hr_shifts triggers and the
+   * shift-reminders pg_cron job: the signed-in person's scheduled /
+   * changed / cancelled notices and reminders, plus "starts soon but is a
+   * draft" for schedulers. Rules: data/shiftSafeguards.planShiftNotices.
+   */
+  async sweepShiftNotices(now = new Date()) {
+    const session = assertSession(this.store);
+    const { createHrStore } = await import("./hrStore");
+    const { planShiftNotices } = await import("./shiftSafeguards");
+    const fromIso = new Date(now.getTime() - 2 * 86_400_000).toISOString();
+    const toIso = new Date(now.getTime() + 60 * 86_400_000).toISOString();
+    let shifts: import("./hr").HrShift[];
+    try {
+      shifts = await createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey })
+        .listShifts(fromIso, toIso);
+    } catch {
+      return;
+    }
+    const seenKey = `complyrer.shiftNoticeSeen.v1:${session.agencyId}:${session.userId}`;
+    let seen: Record<string, string> = {};
+    try {
+      seen = JSON.parse(globalThis.localStorage?.getItem(seenKey) ?? "{}") as Record<string, string>;
+    } catch {
+      seen = {};
+    }
+    const role = session.roleKey;
+    const schedulesSites: ReadonlySet<string> | "all" | null =
+      role === "administrator" || role === "program_manager"
+        ? "all"
+        : role === "house_manager" && session.siteId
+          ? new Set([session.siteId])
+          : null;
+    const plan = planShiftNotices({
+      userId: session.userId,
+      shifts,
+      seen,
+      siteNameOf: (siteId) => (siteId ? this.store.db.sites.find((site) => site.id === siteId)?.name ?? null : null),
+      now,
+      schedulesSites,
+      windowFromIso: fromIso,
+    });
+    const before = this.store.db.notifications?.length ?? 0;
+    for (const row of plan.notices) {
+      this.pushRecognitionNotification({
+        agencyId: session.agencyId,
+        userId: row.userId,
+        roleKey: null,
+        type: row.type,
+        title: row.title,
+        body: row.body,
+        deepLink: row.deepLink,
+        entityType: "hr_shift",
+        entityId: row.entityId,
+        dedupeKey: row.dedupeKey,
+      });
+    }
+    try {
+      globalThis.localStorage?.setItem(seenKey, JSON.stringify(plan.seen));
+    } catch {
+      // Storage off: notices still dedupe on their keys.
+    }
+    if ((this.store.db.notifications?.length ?? 0) !== before) await persistMeta(this.store);
   }
 
   async sweepCertificateReminders(today = centralTodayIso()) {

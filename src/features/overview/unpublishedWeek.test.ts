@@ -51,3 +51,23 @@ test("T561: every home published means no alert", () => {
   });
   assert.deepEqual(houses, []);
 });
+
+test("T590: the warning is graded — one published shift does not clear a week of drafts", () => {
+  const houses = unpublishedWeekHouses({
+    sites: sites.slice(0, 1),
+    weekStart: WEEK,
+    shifts: [
+      shift("cedar", "published"),
+      shift("cedar", "scheduled", "2026-12-23"),
+      shift("cedar", "scheduled", "2026-12-24"),
+      shift("cedar", "scheduled", "2026-12-25"),
+    ],
+  });
+  assert.equal(houses.length, 1);
+  assert.equal(houses[0].publishedCount, 1);
+  assert.equal(houses[0].draftCount, 3);
+  assert.equal(
+    unpublishedWeekLine(houses[0]),
+    "Cedar House: 1 of 4 shifts published. 3 drafts staff cannot see yet.",
+  );
+});

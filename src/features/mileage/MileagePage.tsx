@@ -87,6 +87,9 @@ export default function MileagePage() {
   const [tab, setTab] = useState<"weekly" | "monthly" | "yearly">("monthly");
   const [year, setYear] = useState(() => Number(centralTodayIso().slice(0, 4)));
   const [trips, setTrips] = useState<MileageTripView[]>([]);
+  // Empty-states journey: which home + month the trips list answered for,
+  // so "no trips" is only said once that list has loaded.
+  const [tripsFor, setTripsFor] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formErrors, setFormErrors] = useState<string[]>([]);
@@ -164,7 +167,10 @@ export default function MileagePage() {
     api
       .listMileageTrips(activeSiteId, month)
       .then((rows) => {
-        if (live) setTrips(rows);
+        if (live) {
+          setTrips(rows);
+          setTripsFor(`${activeSiteId}|${month}`);
+        }
       })
       .catch((err) => {
         if (live) setError((err as Error).message);
@@ -521,11 +527,22 @@ export default function MileagePage() {
 
   const canDownloadSheets = canDownloadMonthly(session);
 
+  // No home in scope: nothing loads, so nothing is pending.
+  const tripsReady = !activeSiteId || tripsFor === `${activeSiteId}|${month}`;
+
   function sheetActions(kind: "weekly" | "monthly") {
     const printLabel = kind === "weekly" ? "Print weekly" : "Print monthly";
     const pdfLabel = kind === "weekly" ? "Weekly PDF" : "Monthly PDF";
     return (
       <div className="mileage-sheet-actions">
+        {/* Empty-states journey: at zero trips Print and PDF still work (a
+            blank sheet is a real paper log to fill by hand), but they say
+            so instead of looking like a ready report. */}
+        {tripsReady && trips.length === 0 && (
+          <p className="quiet-note mileage-no-print">
+            No trips logged for {monthLabel(month)}: these give a blank sheet to fill in by hand.
+          </p>
+        )}
         <button
           className="button"
           onClick={() => printSheet(kind)}
@@ -910,7 +927,9 @@ export default function MileagePage() {
               </h2>
               {sheetActions("monthly")}
             </div>
-            {trips.length === 0 ? (
+            {!tripsReady && !error ? (
+              <Empty loading title="Loading trips…" />
+            ) : trips.length === 0 ? (
               <Empty title="No trips logged" text="Log the first trip for this month above." />
             ) : (
               <div className="table-scroll">

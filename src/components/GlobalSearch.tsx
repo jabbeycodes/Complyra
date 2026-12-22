@@ -81,6 +81,10 @@ export default function GlobalSearch({
   );
   const sites = directoryHits.filter((h): h is SiteHit => h.kind === "site");
   const hasHits = directoryHits.length > 0 || requirementHits.length > 0;
+  // T584: picking a result leaves the field. On a phone the field grows
+  // over the whole header while it holds focus, so before this a picked
+  // result left the search covering the page header after navigating.
+  const done = () => inputRef.current?.blur();
   return (
     <Command
       className="global-search"
@@ -97,7 +101,13 @@ export default function GlobalSearch({
           onOpenChange(true);
         }
       }}
-      onClick={() => inputRef.current?.focus()}
+      onClick={(e) => {
+        // A tap on the box focuses the field — but not a tap on a result
+        // (T584): that click bubbles here after the result has run, and
+        // refocusing kept the phone's expanded search over the header.
+        if ((e.target as Element | null)?.closest?.(".search-results")) return;
+        inputRef.current?.focus();
+      }}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
           onOpenChange(false);
@@ -125,7 +135,10 @@ export default function GlobalSearch({
                       key={`individual-${h.id}`}
                       value={`individual-${h.id}`}
                       render={<button type="button" />}
-                      onSelect={() => onSelectIndividual(h)}
+                      onSelect={() => {
+                        onSelectIndividual(h);
+                        done();
+                      }}
                     >
                       <Users size={17} />
                       <span>
@@ -147,7 +160,10 @@ export default function GlobalSearch({
                       key={`staff-${h.id}`}
                       value={`staff-${h.id}`}
                       render={<button type="button" />}
-                      onSelect={() => onSelectStaff(h)}
+                      onSelect={() => {
+                        onSelectStaff(h);
+                        done();
+                      }}
                     >
                       <Users size={17} />
                       <span>
@@ -169,7 +185,10 @@ export default function GlobalSearch({
                       key={`site-${h.id}`}
                       value={`site-${h.id}`}
                       render={<button type="button" />}
-                      onSelect={() => onSelectSite(h)}
+                      onSelect={() => {
+                        onSelectSite(h);
+                        done();
+                      }}
                     >
                       <Building2 size={17} />
                       <span>
@@ -191,7 +210,10 @@ export default function GlobalSearch({
                       key={r.id}
                       value={`requirement-${r.id}`}
                       render={<button type="button" />}
-                      onSelect={() => onSelectRequirement(r)}
+                      onSelect={() => {
+                        onSelectRequirement(r);
+                        done();
+                      }}
                     >
                       <FileText size={17} />
                       <span>

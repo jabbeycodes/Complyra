@@ -441,7 +441,7 @@ export default function Dashboard({
                 ))}
               </div>
             ) : (
-              <Empty title="Nothing pending" />
+              <Empty title="Nothing pending" mark="check" />
             )}
           </section>
           {canReadRequirements && (
@@ -496,7 +496,7 @@ export default function Dashboard({
                   </button>
                 ))
               ) : (
-                <Empty title="No overdue items" />
+                <Empty title="No overdue items" mark="check" />
               )}
             </div>
           </section>

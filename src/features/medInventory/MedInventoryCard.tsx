@@ -51,7 +51,19 @@ function statusTone(status: MedInventoryStatus) {
   return "#2f6b3a";
 }
 
-export default function MedInventoryCard({ individualId }: { individualId: string }) {
+export default function MedInventoryCard({
+  individualId,
+  personName,
+}: {
+  individualId: string;
+  /**
+   * Set on the Supply forecast page, which already states what the figures
+   * are once at the top and names each person above their card: the card
+   * then drops its repeated heading and "not a MAR" paragraph and names the
+   * person in its empty state instead.
+   */
+  personName?: string;
+}) {
   const { api, session, workspace, refresh } = useData();
   const [views, setViews] = useState<MedInventoryView[] | null>(null);
   const [error, setError] = useState("");
@@ -154,16 +166,31 @@ export default function MedInventoryCard({ individualId }: { individualId: strin
   }
 
   return (
-    <section className="chart-widget" aria-labelledby="med-inventory-heading">
-      <h2 id="med-inventory-heading">Medication supply forecast</h2>
-      <p className="stack-help">
-        Pills on hand — <strong>not a medication administration record</strong>.{" "}
-        {MED_ON_HAND_EXPLANATION}
-      </p>
+    <section
+      className="chart-widget"
+      aria-labelledby={personName ? undefined : "med-inventory-heading"}
+      aria-label={personName ? `${personName} supply forecast` : undefined}
+    >
+      {!personName && (
+        <>
+          <h2 id="med-inventory-heading">Medication supply forecast</h2>
+          <p className="stack-help">
+            Pills on hand — <strong>not a medication administration record</strong>.{" "}
+            {MED_ON_HAND_EXPLANATION}
+          </p>
+        </>
+      )}
       {error && <p className="form-error">{error}</p>}
-      {views === null && <p>Loading forecast…</p>}
+      {views === null && !error && <p role="status">Loading forecast…</p>}
       {views !== null && views.length === 0 && (
-        <Empty title="No medications" text="No medications are on this chart yet." />
+        <Empty
+          title="No medications"
+          text={
+            personName
+              ? `${personName} has no medications on their chart, so there is no supply to forecast.`
+              : "No medications are on this chart yet."
+          }
+        />
       )}
       {views?.map((view) => {
         // Wave 4C: ONE figure — the on-hand countdown (medOnHand), the
@@ -419,8 +446,9 @@ export default function MedInventoryCard({ individualId }: { individualId: strin
                 }}
               >
                 <p className="stack-help" style={{ margin: 0 }}>
-                  Refused, held, or wasted doses subtract pills from the forecast. This is
-                  recorded permanently — corrections are logged as new rows, never edits.
+                  Only wasted pills come off the forecast — a refused or held dose
+                  stays in the bottle. This is recorded permanently — corrections are
+                  logged as new rows, never edits.
                 </p>
                 <label>
                   What happened

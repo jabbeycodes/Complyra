@@ -51,9 +51,9 @@ select lives_ok(
   'a house manager records a Held mark');
 select throws_ok(
   $$insert into med_dose_marks(agency_id,individual_id,medication_id,dose_date,dose_time,status,marked_by,marked_by_name)
-    values ('a5450000-0000-0000-0000-000000000001','e5450000-0000-0000-0000-000000000001','f5450000-0000-0000-0000-000000000001',current_date - 1,'08:00','wasted','d5450000-0000-0000-0000-000000000002','Test HM')$$,
+    values ('a5450000-0000-0000-0000-000000000001','e5450000-0000-0000-0000-000000000001','f5450000-0000-0000-0000-000000000001',current_date - 1,'08:00','dropped','d5450000-0000-0000-0000-000000000002','Test HM')$$,
   '23514', null,
-  'wasted is not a dose outcome (it stays an inventory exception)');
+  'a status outside the MAR outcomes is refused (T614 made wasted an outcome; see mar_outcomes_t613_t617)');
 
 set local role service_role;
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
@@ -68,8 +68,8 @@ select set_config('t545.id', (select id::text from med_dose_marks
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d5450000-0000-0000-0000-000000000002"}',true);
 select lives_ok(
-  $$select public.correct_med_dose_mark(current_setting('t545.id')::uuid, current_setting('t545.base')::timestamptz, 'given', false, null)$$,
-  'a house manager can correct a Refused mark to Given through the CAS RPC');
+  $$select public.correct_med_dose_mark(current_setting('t545.id')::uuid, current_setting('t545.base')::timestamptz, 'given', false, null, 'Refusal charted in error')$$,
+  'a house manager can correct a Refused mark to Given through the CAS RPC (with a reason, T616)');
 
 set local role service_role;
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);

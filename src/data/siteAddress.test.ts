@@ -113,3 +113,19 @@ test("agency state comes from the agency record or the provider code suffix", ()
   assert.equal(agencyStateCode(null, "EVERGREEN-MO"), "MO");
   assert.equal(agencyStateCode(null, "TEST"), "");
 });
+
+test("empty-states journey: a home with no address never prints a bare or doubled state", () => {
+  assert.equal(formatSiteAddressLine({ stateCode: "MO" }), "");
+  assert.equal(formatSiteAddressLine({ address: "", city: "", zip: "", stateCode: "MO" }), "");
+  assert.equal(formatSiteAddressLine({ address: "MO", stateCode: "MO" }), "MO");
+  assert.equal(formatSiteAddressLine({ city: "MO", stateCode: "MO" }), "");
+  assert.equal(
+    formatSiteAddressLine({ address: "88 Ash Street, Columbia, MO 65201", stateCode: "MO", zip: "65201" }),
+    "88 Ash Street, Columbia, MO 65201",
+  );
+  assert.equal(
+    formatSiteAddressLine({ address: "88 Ash Street, Columbia, MO", stateCode: "MO", zip: "65201" }),
+    "88 Ash Street, Columbia, MO 65201",
+  );
+  assert.deepEqual(siteLocationFields({ name: "Maple House", stateCode: "MO" }), { name: "Maple House" });
+});

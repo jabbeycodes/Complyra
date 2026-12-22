@@ -19,6 +19,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { useData } from "../../data/DataProvider";
 import { canSeeConsents, type ConsentRegister } from "../../data/consents";
+import { settleWithin } from "../../data/settleWithin";
+
+/**
+ * T580: a register that has not arrived by now is reported as failed, so
+ * the score surfaces say "could not load" instead of loading forever.
+ * Generous on purpose — the register is one read, and a slow but working
+ * connection should still get its answer.
+ */
+export const CONSENT_REGISTER_LIMIT_MS = 30_000;
 import {
   consentRequirementItems,
   type ConsentScoreInput,
@@ -43,8 +52,11 @@ export function useConsentRegister(): ConsentRegisterState {
     }
     let live = true;
     setState({ kind: "loading" });
-    api
-      .getConsents()
+    settleWithin(
+      api.getConsents(),
+      CONSENT_REGISTER_LIMIT_MS,
+      "Consent records took too long to load. Check your connection, then open this page again.",
+    )
       .then((register) => {
         if (live) setState({ kind: "ready", register });
       })

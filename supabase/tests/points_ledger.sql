@@ -48,6 +48,7 @@ select pg_temp.dose('2026-09-02','08:00');
 select is(pg_temp.bal('d6100000-0000-0000-0000-000000000001'), 1, 'A dose recorded days later costs a point');
 select is((select count(*) from notifications where user_id='d6100000-0000-0000-0000-000000000001' and type='med.late_recording' and body like '%-1%'), 1::bigint, 'The staff member is told');
 select is((select count(*) from notifications where body ilike '%tablet%'), 0::bigint, 'The notice names no medication');
+select set_config('complyra.mar_correction_reason','Charted the wrong outcome',true); -- T616: corrections carry a reason
 update med_dose_marks set status='missed' where dose_date='2026-09-02';
 select is(pg_temp.bal('d6100000-0000-0000-0000-000000000001'), 1, 'Changing the mark does not charge again');
 select pg_temp.dose('2026-09-03','08:00');
