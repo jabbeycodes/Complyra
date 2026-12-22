@@ -370,6 +370,9 @@ describe("GlobalSearch (slice 10b Command migration)", () => {
     assert.deepEqual(events, ["individual:p2"]);
     assert.deepEqual(state(container), { query: "", open: false });
     assert.equal(panel(container), null);
+    // T584: the field lets go of focus, so a phone's expanded search
+    // folds back instead of covering the header after the jump.
+    assert.notEqual(document.activeElement, input);
     await unmount(root, container);
   });
 
@@ -395,6 +398,8 @@ describe("GlobalSearch (slice 10b Command migration)", () => {
     });
     assert.deepEqual(events, ["site:h1"]);
     assert.deepEqual(state(container), { query: "", open: false });
+    // T584: a tapped result does not pull focus back into the field.
+    assert.notEqual(document.activeElement, input);
     await unmount(root, container);
   });
 

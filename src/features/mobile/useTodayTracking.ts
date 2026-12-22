@@ -39,6 +39,7 @@ import {
   type TrackingSummary,
 } from "./today";
 import type { WorkspaceIndividual } from "./types";
+import { HOME_LOAD_LIMIT_MS, settleWithin } from "../../data/settleWithin";
 
 export interface TodayPass {
   personId: string;
@@ -103,29 +104,30 @@ export function useTodayTracking({
     const canMeds = canSeeMeds(roleKey);
     const canNotes = canSeeShiftNotes(roleKey);
 
+    // T580: every read is bounded and the four parts load side by side,
+    // so the card always resolves (within HOME_LOAD_LIMIT_MS) with whatever
+    // answered. A part that fails or times out simply stays off the card,
+    // as an unreadable part always has.
+    const within = <T,>(promise: Promise<T>) => settleWithin(promise, HOME_LOAD_LIMIT_MS);
+
     void (async () => {
-      const categories: TrackingCategory[] = [];
-      let passes: TodayPass[] = [];
-      let medsLeft: number | null = null;
-
       // Site notes feed the ISP fraction (entries are shift notes).
-      let siteNotes: Awaited<ReturnType<ComplyraApi["getSiteShiftNotes"]>> = [];
-      if (canNotes) {
-        siteNotes = await api.getSiteShiftNotes(siteId).catch(() => []);
-      }
-      const notesToday = siteNotes.filter(
-        (note) => note.noteDate.slice(0, 10) === todayIso,
-      );
+      const notesPart = canNotes
+        ? within(api.getSiteShiftNotes(siteId)).catch(
+            () => [] as Awaited<ReturnType<ComplyraApi["getSiteShiftNotes"]>>,
+          )
+        : Promise.resolve([] as Awaited<ReturnType<ComplyraApi["getSiteShiftNotes"]>>);
 
-      if (canMeds && people.length > 0) {
+      const medsPart = (async () => {
+        if (!(canMeds && people.length > 0)) return null;
         const personDays: MedicationDayPerson[] = [];
         const allPasses: TodayPass[] = [];
         await Promise.all(
           people.map(async (person) => {
             try {
               const [inventory, marks] = await Promise.all([
-                api.getMedInventory(person.id),
-                api.getMedDoseMarks(person.id, todayIso),
+                within(api.getMedInventory(person.id)),
+                within(api.getMedDoseMarks(person.id, todayIso)),
               ]);
               const personPasses = groupPasses(inventory, marks, todayIso);
               // Marks only: pass.recorded counts doses carrying a dose
@@ -156,56 +158,35 @@ export function useTodayTracking({
             }
           }),
         );
-        const medDay = summarizeMedicationDay(personDays);
-        if (medDay.total > 0) {
-          categories.push({
-            id: "medications",
-            label: "Medications",
-            color: MEDICATIONS_COLOR,
-            completed: medDay.completed,
-            total: medDay.total,
-          });
-          medsLeft = medDay.left;
-        }
-        passes = allPasses.sort((a, b) => a.doseTime.localeCompare(b.doseTime));
-      }
+        return {
+          medDay: summarizeMedicationDay(personDays),
+          passes: allPasses.sort((a, b) => a.doseTime.localeCompare(b.doseTime)),
+        };
+      })();
 
-      if (canNotes && people.length > 0) {
-        const withEntryToday = new Set(
-          notesToday.map((note) => note.individualId),
-        );
-        let withActivePlan = 0;
-        let entered = 0;
+      const ispPart = (async () => {
+        if (!(canNotes && people.length > 0)) return null;
+        const activePlanIds: string[] = [];
         await Promise.all(
           people.map(async (person) => {
             try {
-              const data = await api.getIspData(person.id);
+              const data = await within(api.getIspData(person.id));
               const hasActivePlan = data.programs.some(
                 (program) => planStatus(program, todayIso).selectable,
               );
-              if (hasActivePlan) {
-                withActivePlan += 1;
-                if (withEntryToday.has(person.id)) entered += 1;
-              }
+              if (hasActivePlan) activePlanIds.push(person.id);
             } catch {
               // Unreadable plan data excludes the person from the fraction.
             }
           }),
         );
-        if (withActivePlan > 0) {
-          categories.push({
-            id: "ispData",
-            label: "ISP Data",
-            color: ISP_COLOR,
-            completed: entered,
-            total: withActivePlan,
-          });
-        }
-      }
+        return activePlanIds;
+      })();
 
-      if (canChecklist) {
+      const checklistPart = (async () => {
+        if (!canChecklist) return null;
         try {
-          const checklists = await api.listWeeklyChecklists({ siteId });
+          const checklists = await within(api.listWeeklyChecklists({ siteId }));
           const covering = checklists
             .map((checklist) => ({
               checklist,
@@ -216,20 +197,58 @@ export function useTodayTracking({
                 anchor <= todayIso && todayIso <= shiftIsoDate(anchor, 6),
             )
             .sort((a, b) => b.anchor.localeCompare(a.anchor));
-          const current = covering[0]?.checklist;
-          if (current && current.items.length > 0) {
-            categories.push({
-              id: "checklists",
-              label: "Checklists",
-              color: CHECKLIST_COLOR,
-              completed: current.items.filter((item) => item.answer !== null)
-                .length,
-              total: current.items.length,
-            });
-          }
+          return covering[0]?.checklist ?? null;
         } catch {
           // No readable checklist this week — the category stays out.
+          return null;
         }
+      })();
+
+      const [siteNotes, meds, activePlanIds, current] = await Promise.all([
+        notesPart,
+        medsPart,
+        ispPart,
+        checklistPart,
+      ]);
+
+      const categories: TrackingCategory[] = [];
+      let passes: TodayPass[] = [];
+      let medsLeft: number | null = null;
+      if (meds) {
+        if (meds.medDay.total > 0) {
+          categories.push({
+            id: "medications",
+            label: "Medications",
+            color: MEDICATIONS_COLOR,
+            completed: meds.medDay.completed,
+            total: meds.medDay.total,
+          });
+          medsLeft = meds.medDay.left;
+        }
+        passes = meds.passes;
+      }
+      if (activePlanIds && activePlanIds.length > 0) {
+        const withEntryToday = new Set(
+          siteNotes
+            .filter((note) => note.noteDate.slice(0, 10) === todayIso)
+            .map((note) => note.individualId),
+        );
+        categories.push({
+          id: "ispData",
+          label: "ISP Data",
+          color: ISP_COLOR,
+          completed: activePlanIds.filter((id) => withEntryToday.has(id)).length,
+          total: activePlanIds.length,
+        });
+      }
+      if (current && current.items.length > 0) {
+        categories.push({
+          id: "checklists",
+          label: "Checklists",
+          color: CHECKLIST_COLOR,
+          completed: current.items.filter((item) => item.answer !== null).length,
+          total: current.items.length,
+        });
       }
 
       if (!cancelled) {

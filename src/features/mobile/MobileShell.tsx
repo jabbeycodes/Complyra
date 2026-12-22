@@ -269,6 +269,9 @@ export default function MobileShell({
   const [messageFocusId, setMessageFocusId] = useState<string | null>(null);
   const clearMessageFocus = useCallback(() => setMessageFocusId(null), []);
   const [menuOpen, setMenuOpen] = useState(false);
+  // T581: true only when Home's "Find a person" opened the Individuals tab,
+  // so the People tab itself never pops the keyboard up uninvited.
+  const [peopleSearchFocus, setPeopleSearchFocus] = useState(false);
   const [sheetOpen, setSheetOpen] = useState<boolean>(
     () => startSheetOpen ?? false,
   );
@@ -350,6 +353,7 @@ export default function MobileShell({
       setHomeRefreshKey((key) => key + 1);
     }
     previousView.current = view;
+    if (view !== "people") setPeopleSearchFocus(false);
   }, [view]);
 
   const tracking = useTodayTracking({
@@ -681,6 +685,22 @@ export default function MobileShell({
                   </small>
                 </span>
                 <ChevronDown size={20} aria-hidden="true" />
+              </button>
+            )}
+
+            {/* T581: find a person straight from Home. Opens the
+                Individuals tab with the cursor in its name search. */}
+            {scopedSite && people.length > 1 && canReadPlacements(session) && (
+              <button
+                type="button"
+                className="msh-search msh-home-find"
+                onClick={() => {
+                  setPeopleSearchFocus(true);
+                  setView("people");
+                }}
+              >
+                <Search size={20} aria-hidden="true" />
+                <span>Find a person</span>
               </button>
             )}
 
@@ -1102,6 +1122,8 @@ export default function MobileShell({
               onPick={(person) => nav.openPersonChart(person.name)}
               emptyText="No Individuals at this home."
               showCount
+              searchable
+              focusSearch={peopleSearchFocus}
               statusFor={(person) => {
                 const [h, m] = centralNowHhmm().split(":").map(Number);
                 return personMedStatus({
