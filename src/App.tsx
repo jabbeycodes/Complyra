@@ -720,7 +720,12 @@ function WorkspaceApp() {
       // T592/T618: Back (or a link) onto a conversation address, from a
       // desktop page opened over the shell (a chart opened from a thread),
       // returns to the phone inbox that owns that address.
-      if (shellOwnsRoute(route?.page)) {
+      // T653: the phone has its own Scheduling screen, which owns this
+      // address: a link, a reload or Back opens it, not the desktop page.
+      if (
+        shellOwnsRoute(route?.page) ||
+        (route?.page === "Scheduling" && pageVisible(session, "Scheduling"))
+      ) {
         setForceDesktop(false);
         return false;
       }
@@ -1602,6 +1607,8 @@ function WorkspaceApp() {
             setPage("Messages");
             setMessageThreadId(threadId);
           }}
+          scheduleRouted={page === "Scheduling"}
+          onScheduleRoute={(open) => setPage(open ? "Scheduling" : defaultLandingPage(session))}
           nav={{
             openPage: (next) => {
               setForceDesktop(true);
@@ -3164,7 +3171,13 @@ function WorkspaceApp() {
               {/* LIFEPATH-P7-PAGE (mileage tracking) */}
               {page === "Mileage" && <MileagePage />}
               {/* HR-EMPLOYEE-HUB-PAGE (2026-09-16) */}
-              {page === "Scheduling" && <SchedulingPage onNavigate={navigate} />}
+              {page === "Scheduling" && <SchedulingPage
+                  onNavigate={navigate}
+                  onOpenHubTab={(tab) => {
+                    setHubFocusTab(tab);
+                    navigate("Employee Hub");
+                  }}
+                />}
               {page === "Employee Hub" && (
                 <EmployeeHubPage
                   focusTab={hubFocusTab}

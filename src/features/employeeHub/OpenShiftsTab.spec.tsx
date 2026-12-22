@@ -8,7 +8,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { OpenShiftsTab } from "./OpenShiftsTab";
-import { LocalOpenShiftStore } from "../../data/openShiftStore";
+import { LocalOpenShiftStore, type OpenShiftStore } from "../../data/openShiftStore";
+import type { HrOpenShift } from "../../data/openShifts";
 import type { SessionUser } from "../../data/types";
 
 // Slice 11b: the tab now mounts @ui-sdk popups (AppSelect) — jsdom lacks
@@ -68,6 +69,13 @@ const sites = [
   { id: "cedar", name: "Cedar" },
 ];
 
+function stubStore(shifts: HrOpenShift[]): OpenShiftStore {
+  return {
+    listOpenShifts: async () => shifts,
+    listResponses: async () => [],
+  } as unknown as OpenShiftStore;
+}
+
 describe("Open Shifts tab", () => {
   it("an HM posts a shift and a DSP picks it up", async () => {
     const hmStore = new LocalOpenShiftStore({
@@ -112,5 +120,56 @@ describe("Open Shifts tab", () => {
     const pickUp = await screen.findByRole("button", { name: /Pick up Evening 2:30p–10:30p/ });
     fireEvent.click(pickUp);
     await waitFor(() => expect(screen.getByText(/is on your schedule/)).toBeTruthy());
+  });
+
+  // T650 (sim 2026-12-21): a posted shift was missing with no reason.
+  it("shows a posting someone cannot take, with the reason and no Pick up", async () => {
+    const start = new Date(Date.now() + 48 * 3_600_000).toISOString();
+    const shift: HrOpenShift = {
+      id: "blocked", agencyId: "spec-agency", siteId: "lawton", title: "Night cover", kind: "temporary", audience: "site",
+      startsAt: start, endsAt: new Date(Date.parse(start) + 8 * 3_600_000).toISOString(), daysOfWeek: [], startTime: null,
+      endTime: null, startsOn: null, weeklyHours: null, slots: 1, filledCount: 0, pickupMode: "first_come", status: "open",
+      notes: "", postedBy: "hm", createdAt: start,
+    } as unknown as HrOpenShift;
+    const store: OpenShiftStore = {
+      ...stubStore([]),
+      listEligibility: async () => [
+        { shift, siteName: "Lawton", blocker: "Not trained at this program site yet.", wouldBeOvertime: false, weekHours: 0 },
+      ],
+    };
+    render(
+      <OpenShiftsTab
+        session={session({ userId: "dsp9", role: "dsp", roleKey: "dsp", permissions: { "hub.access": true } })}
+        store={store} sites={sites} canPostSite={false} canPostAgency={false}
+      />,
+    );
+    await waitFor(() => expect(screen.getByText(/You need the signed in-home training for this house first/)).toBeTruthy());
+    expect(screen.getByText(/Night cover · Lawton/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Pick up/ })).toBeNull();
+  });
+
+  it("tells the manager when nobody can take a posting, and starts with no house picked", async () => {
+    const start = new Date(Date.now() + 48 * 3_600_000).toISOString();
+    const shift = {
+      id: "p1", agencyId: "spec-agency", siteId: "cedar", title: "Day cover", kind: "temporary", audience: "site",
+      startsAt: start, endsAt: new Date(Date.parse(start) + 8 * 3_600_000).toISOString(), daysOfWeek: [], startTime: null,
+      endTime: null, startsOn: null, weeklyHours: null, slots: 1, filledCount: 0, pickupMode: "first_come", status: "open",
+      notes: "", postedBy: "pm", createdAt: start,
+    } as unknown as HrOpenShift;
+    const store: OpenShiftStore = {
+      ...stubStore([shift]),
+      listCandidates: async () => [
+        { staffId: "x", staffName: "Staff X", blocker: "Not trained at this program site yet.", wouldBeOvertime: false, weekHours: 0 },
+      ],
+    };
+    render(
+      <OpenShiftsTab
+        session={session({ userId: "pm", roleKey: "program_manager", siteId: null })}
+        store={store} sites={sites} canPostSite canPostAgency={false}
+      />,
+    );
+    expect(document.getElementById("open-shift-site")?.querySelector("[data-slot=select-value]")?.textContent).toBe("Choose a program site");
+    fireEvent.click(await screen.findByRole("button", { name: /Who can take this/ }));
+    await waitFor(() => expect(screen.getByText(/Needs the signed in-home training for this house/)).toBeTruthy());
   });
 });

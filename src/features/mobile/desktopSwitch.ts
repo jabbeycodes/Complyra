@@ -47,8 +47,9 @@ export function desktopTargetFor(input: {
 }
 
 /**
- * T592/T618: pages whose address the phone shell renders itself. Only
- * Messages: every other shell screen keeps the landing page's address
+ * T592/T618: pages whose address the phone inbox writes: only Messages.
+ * Scheduling (T653) has its own address too, written by scheduleAddress
+ * below. Every other shell screen keeps the landing page's address
  * (restoredShellView), because their page addresses (#/hub, …) open the
  * desktop page over the shell. A conversation needs a real address on the
  * phone too: a reload, Back/Forward or a copied link must reopen the SAME
@@ -79,9 +80,28 @@ export function opensPageFromPhone(input: {
   // shellOwnsRoute), so a message link, a reload and Back/Forward all land
   // in the phone inbox instead of the desktop page squeezed onto a phone.
   if (shellOwnsRoute(routePage)) return false;
+  // T653: the phone's own Scheduling screen owns #/scheduling.
+  if (routePage === "Scheduling") return false;
   // Chart and home links resolve their own access once data loads.
   if (routePage === "Individual chart" || routePage === "Site detail") return true;
   return canPage(routePage);
+}
+
+/**
+ * T653: the address a phone screen should carry for the schedule. Scheduling
+ * has its own address so a reload, a copied link and Desktop view all name
+ * the screen being looked at; leaving it gives the landing page's address
+ * back. null = leave the address alone.
+ */
+export function scheduleAddress(input: {
+  view: string;
+  currentHash: string;
+  scheduleHash: string;
+  landingHash: string;
+}): string | null {
+  const { view, currentHash, scheduleHash, landingHash } = input;
+  if (view === "scheduling") return currentHash === scheduleHash ? null : scheduleHash;
+  return currentHash === scheduleHash ? landingHash : null;
 }
 
 /**

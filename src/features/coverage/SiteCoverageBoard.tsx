@@ -6,9 +6,10 @@ import { createHrStore } from "../../data/hrStore";
 import { hrShiftSpanProblem, type HrShift } from "../../data/hr";
 import { shiftFormFromSpan, shiftSpanFromForm } from "../../data/shiftForm";
 import { createOpenShiftStore } from "../../data/openShiftStore";
-import type { HrOpenShift } from "../../data/openShifts";
+import { cancelPostingQuestion, postedNotice, type HrOpenShift } from "../../data/openShifts";
 import { useOperatingRules, useOvertimeLines } from "../employeeHub/useOvertimeLines";
 import { Modal } from "../../components";
+import { confirmDialog } from "../../components/ConfirmDialog";
 import {
   checkAssignment,
   formatHours,
@@ -34,7 +35,7 @@ import {
   shiftScheduleProblem,
   shiftScheduleSummary,
 } from "../../data/dueItems";
-import { owedLinesForDay, rowsToCopy, rowsToFill, type PlanShift } from "./coveragePlan";
+import { openBlocksForDay, owedLinesForDay, rowsToCopy, rowsToFill, type PlanShift } from "./coveragePlan";
 import { canEditSiteReview, normalizeSiteFacts, type SiteFacts } from "../../data/siteReview";
 import {
   accountabilityStateLabel,
@@ -169,9 +170,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
   const [draft, setDraft] = useState<Draft | null>(null);
   const [hours, setHours] = useState<SiteFacts | null>(null);
   // T588: the row waiting on "Yes, cancel the shift".
-  const [removing, setRemoving] = useState<
-    { kind: "shift"; shift: HrShift } | { kind: "opening"; shift: HrOpenShift } | null
-  >(null);
+  const [removing, setRemoving] = useState<HrShift | null>(null);
 
   const canEdit = Boolean(
     session && (canEditSiteReview(session.roleKey) || can(session, "hub.manage_schedule")),
@@ -383,6 +382,8 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         })
       : [],
     shifts: shifts.filter((row) => shiftTouchesDate(row.startsAt, row.endsAt, date)),
+    // T650: usual hours still ahead that nobody covers and nobody was offered.
+    uncovered: blocks && date >= today ? openBlocksForDay({ date, blocks, existing: planShifts }) : [],
     openings: openShifts.filter(
       (row) => row.startsAt && row.endsAt && shiftTouchesDate(row.startsAt, row.endsAt, date),
     ),
@@ -406,6 +407,63 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       publishes: !shift || shift.status === "published",
     });
     setError("");
+  }
+
+  // T650: "Not covered" hours are not offered to anyone until they are posted.
+  function offerOpenHours(date: string, hours: { start: string; end: string }) {
+    setDraft({
+      shiftId: null,
+      date,
+      start: hours.start,
+      end: hours.end,
+      staffId: "__open__",
+      reason: "",
+      originalReason: splitShiftReason(null),
+      publishes: true,
+    });
+    setError("");
+  }
+
+  const openShiftStoreFor = (user: NonNullable<typeof session>) =>
+    createOpenShiftStore({
+      agencyId: user.agencyId,
+      userId: user.userId,
+      fullName: user.fullName,
+      canManageSchedule: can(user, "hub.manage_schedule"),
+      readOnly: user.roleKey === "auditor",
+      canPostAgencyWide: false,
+    });
+
+  /** T650: turn an unassigned schedule row into a posting staff can take. */
+  async function offerRow(shift: HrShift) {
+    if (!session || !siteId || busy) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const posted = openShiftStoreFor(session);
+      const id = await posted.postOpenShift({
+        siteId,
+        kind: "temporary",
+        audience: "site",
+        title: shift.title || "Coverage",
+        startsAt: shift.startsAt,
+        endsAt: shift.endsAt,
+        pickupMode: "first_come",
+        slots: 1,
+        notes: "Posted from the house dashboard.",
+      });
+      const reached = postedNotice((await posted.listCandidates?.(id).catch(() => null)) ?? null);
+      // The posting now stands for these hours; the empty row would double it.
+      const store = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
+      const cleared = await store.updateShift(shift.id, { status: "cancelled" }).then(() => true, () => false);
+      setNotice(cleared ? reached : `${reached} The empty row could not be removed. Use Take off on it.`);
+      await loadWeek(weekStart).catch(() => setError("Posted. Could not reload this week's coverage."));
+    } catch (err) {
+      setError((err as Error).message || "Could not post this shift.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function saveDraft() {
@@ -434,15 +492,8 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       const times = draftTimes;
       if (draft.staffId === "__open__") {
         if (draft.shiftId) throw new Error("Take this person off before posting the shift as open.");
-        const posted = createOpenShiftStore({
-          agencyId: session.agencyId,
-          userId: session.userId,
-          fullName: session.fullName,
-          canManageSchedule: can(session, "hub.manage_schedule"),
-      readOnly: session.roleKey === "auditor",
-          canPostAgencyWide: false,
-        });
-        await posted.postOpenShift({
+        const posted = openShiftStoreFor(session);
+        const id = await posted.postOpenShift({
           siteId,
           kind: "temporary",
           audience: "site",
@@ -453,7 +504,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
           slots: 1,
           notes: "Posted from the house dashboard.",
         });
-        setNotice("Posted. A PRN takes it from Open Shifts, and then that person owes the note.");
+        setNotice(postedNotice((await posted.listCandidates?.(id).catch(() => null)) ?? null));
       } else {
         const store = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
         const reason = draft.reason.trim();
@@ -513,22 +564,14 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
   }
 
   async function removeOpening(shift: HrOpenShift) {
-    if (!session) return;
+    if (!session || busy) return;
+    if (!(await confirmDialog(cancelPostingQuestion(shift, site?.name ?? "this house", null)))) return;
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const posted = createOpenShiftStore({
-        agencyId: session.agencyId,
-        userId: session.userId,
-        fullName: session.fullName,
-        canManageSchedule: can(session, "hub.manage_schedule"),
-      readOnly: session.roleKey === "auditor",
-        canPostAgencyWide: false,
-      });
-      await posted.cancelOpenShift(shift.id);
-      setRemoving(null);
-      setNotice("Open shift taken down.");
+      await openShiftStoreFor(session).cancelOpenShift(shift.id);
+      setNotice("Posting cancelled. These hours are no longer offered to staff.");
       await loadWeek(weekStart);
     } catch (err) {
       setError((err as Error).message || "Could not take down this open shift.");
@@ -819,15 +862,18 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                   return (
                     <div key={row.id} className={`coverage-shift${row.staffId ? "" : " is-open"}`}>
                       <div className="coverage-shift-head">
-                        <strong>{row.staffId ? nameOf(row.staffId) : "Open shift"}</strong>
+                        <strong>{row.staffId ? nameOf(row.staffId) : "Open, not offered to staff"}</strong>
                         <span>{shiftTimeOnDate(row.startsAt, row.endsAt, day.date)}</span>
                       </div>
                       {acc && <p className="coverage-accountability">{accountabilityLine(acc)}</p>}
                       <ShiftAckLine shift={row} />
                       {override && <p className="coverage-override">{override}</p>}
                       <span className="coverage-shift-actions">
+                        {!row.staffId && Date.parse(row.startsAt) > Date.now() && (
+                          <button type="button" className="text-button" disabled={busy} onClick={() => void offerRow(row)}>Offer to staff</button>
+                        )}
                         <button type="button" className="text-button" onClick={() => openDraft(day.date, row)}>Change</button>
-                        <button type="button" className="text-button" onClick={() => setRemoving({ kind: "shift", shift: row })}>Take off</button>
+                        <button type="button" className="text-button" onClick={() => setRemoving(row)}>Take off</button>
                       </span>
                     </div>
                   );
@@ -835,7 +881,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                 {day.openings.map((opening) => (
                   <div key={opening.id} className="coverage-shift is-open">
                     <div className="coverage-shift-head">
-                      <strong>Open for a PRN</strong>
+                      <strong>Posted, waiting for someone</strong>
                       <span>
                         {opening.startsAt && opening.endsAt
                           ? shiftTimeOnDate(opening.startsAt, opening.endsAt, day.date)
@@ -843,10 +889,13 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                       </span>
                     </div>
                     <span className="coverage-shift-actions">
-                      <button type="button" className="text-button" onClick={() => setRemoving({ kind: "opening", shift: opening })}>Take off</button>
+                      <button type="button" className="text-button" disabled={busy} onClick={() => void removeOpening(opening)}>Cancel posting</button>
                     </span>
                   </div>
                 ))}
+                {day.uncovered.length > 0 && (
+                  <button type="button" className="coverage-add" onClick={() => offerOpenHours(day.date, day.uncovered[0])}>Offer open hours to staff</button>
+                )}
                 <button type="button" className="coverage-add" onClick={() => openDraft(day.date)}>Add someone</button>
               </div>
             ))}
@@ -855,17 +904,11 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
           )}
           {removing && (
             <ConfirmShiftRemoval
-              description={
-                removing.shift.startsAt && removing.shift.endsAt
-                  ? `${shiftWhen(removing.shift.startsAt, removing.shift.endsAt)} at ${site.name}`
-                  : site.name
-              }
-              staffName={removing.kind === "shift" && removing.shift.staffId ? nameOf(removing.shift.staffId) : null}
-              published={removing.kind === "shift" && removing.shift.status === "published"}
+              description={`${shiftWhen(removing.startsAt, removing.endsAt)} at ${site.name}`}
+              staffName={removing.staffId ? nameOf(removing.staffId) : null}
+              published={removing.status === "published"}
               busy={busy}
-              onConfirm={() =>
-                void (removing.kind === "shift" ? removeShift(removing.shift) : removeOpening(removing.shift))
-              }
+              onConfirm={() => void removeShift(removing)}
               onClose={() => setRemoving(null)}
             />
           )}

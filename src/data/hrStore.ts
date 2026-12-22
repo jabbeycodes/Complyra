@@ -1437,6 +1437,7 @@ function mapShiftSwap(r: Record<string, unknown>): HrShiftSwap {
     decisionNote: r.decision_note == null ? null : String(r.decision_note),
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
+    postedBy: r.posted_by == null ? null : String(r.posted_by),
   };
 }
 
@@ -4178,6 +4179,20 @@ export class SupabaseHrStore implements HrStore {
 
   async createShiftSwap(input: ShiftSwapInput): Promise<HrShiftSwap> {
     this.assertSwapWritable();
+    if (input.onBehalfOfStaffId && input.onBehalfOfStaffId !== this.userId) {
+      // T651: the server checks the manager's scope and every swap rule,
+      // records who posted it and tells both people.
+      const { data, error } = await this.client.rpc("post_shift_swap_for", {
+        p_staff_id: input.onBehalfOfStaffId,
+        p_offered_shift_id: input.offeredShiftId,
+        p_requested_shift_id: input.requestedShiftId ?? null,
+        p_target_staff_id: input.targetStaffId ?? null,
+      });
+      throwIf(error, "Could not post the shift swap");
+      const row = Array.isArray(data) ? data[0] : data;
+      if (!row) throw new Error("Could not post the shift swap.");
+      return mapShiftSwap(row as Record<string, unknown>);
+    }
     const offered = await this.getShiftById(input.offeredShiftId);
     const targetId = input.targetStaffId ?? null;
     if (targetId !== null && targetId === this.userId) {
@@ -8309,8 +8324,26 @@ class LocalHrStore implements HrStore {
     return this.mutate((b) => {
       const offered = this.getShiftLocal(b, input.offeredShiftId);
       const targetId = input.targetStaffId ?? null;
-      if (targetId !== null && targetId === this.userId) {
-        throw new Error("You can't offer a shift swap to yourself.");
+      // T651: a schedule manager may post for someone they schedule.
+      const requesterId = input.onBehalfOfStaffId || this.userId;
+      const onBehalf = requesterId !== this.userId;
+      if (onBehalf) {
+        const role = this.swapScope?.roleKey ?? "";
+        if (
+          !["administrator", "program_manager", "house_manager", "hr"].includes(role) ||
+          !swapTargetVisible(this.swapScope!, this.userId, requesterId)
+        ) {
+          throw new Error("You can post a swap only for shifts at houses you schedule.");
+        }
+        if (offered.staffId !== requesterId || offered.status !== "published") {
+          throw new Error("Only a published shift on this person's schedule can be swapped.");
+        }
+        if (b.swaps.some((s) => s.offeredShiftId === offered.id && s.status === "pending")) {
+          throw new Error("This shift is already offered for swap.");
+        }
+      }
+      if (targetId !== null && targetId === requesterId) {
+        throw new Error(onBehalf ? "Choose a different person to take the shift." : "You can't offer a shift swap to yourself.");
       }
       // Batch 47: same staffVisibleTo rule as the picker and the hosted
       // store — an out-of-scope target is refused, not just hidden.
@@ -8327,8 +8360,8 @@ class LocalHrStore implements HrStore {
       }
       const problems = validateShiftSwap({
         offeredShift: offered,
-        requesterId: this.userId,
-        requesterShifts: b.shifts.filter((s) => s.staffId === this.userId),
+        requesterId,
+        requesterShifts: b.shifts.filter((s) => s.staffId === requesterId),
         claimerId: targetId ?? "unclaimed",
         claimerShifts: targetId
           ? b.shifts.filter((s) => s.staffId === targetId)
@@ -8341,7 +8374,7 @@ class LocalHrStore implements HrStore {
       const swap: HrShiftSwap = {
         id: newId(),
         agencyId: this.agencyId,
-        requesterId: this.userId,
+        requesterId,
         offeredShiftId: input.offeredShiftId,
         requestedShiftId: input.requestedShiftId ?? null,
         targetStaffId: targetId,
@@ -8351,6 +8384,7 @@ class LocalHrStore implements HrStore {
         decisionNote: null,
         createdAt: now,
         updatedAt: now,
+        postedBy: this.userId,
       };
       b.swaps.push(swap);
       return swap;
