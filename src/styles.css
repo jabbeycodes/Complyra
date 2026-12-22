@@ -473,15 +473,16 @@ button:hover:not(:disabled) {
 .page-shell {
   padding-inline: var(--page-inline-start) var(--page-inline-end);
 }
+/* The bar starts at the very top of the screen and carries the status-bar
+   inset once, as its own padding, so nothing can scroll above it. */
 .topbar {
-  height: 73px;
+  height: calc(73px + env(safe-area-inset-top, 0px));
   background: var(--color-h-f3ead8f2);
   border-bottom: 1px solid var(--color-h-d2c2a8);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0;
-  padding-inline: 0;
+  padding: env(safe-area-inset-top, 0px) 0 0;
   gap: 20px;
 }
 .breadcrumb {
@@ -942,12 +943,13 @@ h1 {
   height: auto;
 }
 .status-mix-total {
-  font: 700 16px "Manrope Variable", sans-serif;
-  fill: var(--color-h-241e18);
+  font: 800 23px var(--font-display);
+  letter-spacing: var(--tracking-display);
+  fill: var(--color-ink);
 }
 .status-mix-total-label {
-  font: 500 9px "DM Sans Variable", sans-serif;
-  fill: var(--color-h-6b6257);
+  font: 600 9.5px var(--font-body);
+  fill: var(--color-muted);
 }
 .status-mix-legend {
   list-style: none;
@@ -961,16 +963,11 @@ h1 {
 }
 .status-mix-legend li {
   display: grid;
-  grid-template-columns: 10px minmax(0, 1fr) auto;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
+  gap: 10px;
+  font-size: 14px;
   color: var(--color-h-4a4036);
-}
-.status-mix-legend i {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
 }
 .status-mix-legend strong {
   font-weight: 650;
@@ -1283,26 +1280,26 @@ h1 {
   color: var(--color-h-4a4036);
 }
 .progress-track {
-  height: 5px;
-  background: var(--color-h-f4f3f1);
-  border-radius: 4px;
+  height: 8px;
+  background: var(--meter-track);
+  border-radius: var(--radius-pill);
   overflow: hidden;
 }
 .progress-track > span,
 .progress-track > i {
   height: 100%;
   display: block;
-  background: var(--color-h-5d8353);
-  border-radius: 4px;
+  background: var(--meter-good);
+  border-radius: var(--radius-pill);
 }
 .progress-fill.sand {
-  background: var(--color-h-c4a06a);
+  background: var(--meter-due);
 }
 .progress-fill.done {
-  background: var(--color-h-5d7a52);
+  background: var(--meter-good);
 }
 .progress-fill.clay {
-  background: var(--color-h-8b5e3c);
+  background: var(--meter-missing);
 }
 .category-key {
   padding: 0 var(--panel-inline) 18px;
@@ -4093,7 +4090,7 @@ td {
     display: inline-flex;
   }
   .topbar {
-    height: 62px;
+    height: calc(62px + env(safe-area-inset-top, 0px));
     gap: 5px;
   }
   .breadcrumb {
@@ -7311,7 +7308,7 @@ body.nav-open {
 }
 @media (max-width: 720px) {
   html {
-    scroll-padding-top: 72px;
+    scroll-padding-top: calc(88px + env(safe-area-inset-top, 0px));
   }
   .sidebar {
     width: min(320px, 88vw);
@@ -7333,11 +7330,11 @@ body.nav-open {
   }
   .topbar {
     position: sticky;
-    top: env(safe-area-inset-top, 0px);
+    top: 0;
     z-index: 30;
     height: auto;
-    min-height: 58px;
-    padding: max(8px, env(safe-area-inset-top)) 0 8px;
+    min-height: calc(58px + env(safe-area-inset-top, 0px));
+    padding: calc(8px + env(safe-area-inset-top, 0px)) 0 8px;
     gap: 8px;
   }
   .topbar-actions {
@@ -7472,6 +7469,9 @@ body.nav-open {
     width: 180px;
     max-width: 180px;
     margin-inline: auto;
+  }
+  .status-mix-mini .status-mix-chart {
+    width: 76px;
   }
   main {
     padding: 16px 0 max(24px, env(safe-area-inset-bottom));
@@ -10783,7 +10783,7 @@ html:has(.app-shell.mobile-context) {
 }
 @media (min-width: 721px) {
   .app-shell.mobile-context .topbar {
-    min-height: 73px;
+    min-height: calc(73px + env(safe-area-inset-top, 0px));
   }
   .app-shell.mobile-context .breadcrumb {
     flex: 1 1 0;

@@ -41,6 +41,7 @@ import {
 } from "./complianceBand";
 import type { HouseComplianceRow } from "../overview/houseCompliance";
 import { useConsentScoreInput } from "../consents/useConsentRegister";
+import MeterRing from "../../components/MeterRing";
 
 /* ------------------------------ personal ------------------------------ */
 
@@ -74,6 +75,7 @@ export function MobileComplianceBandPersonal({
             segments={personalComplianceSegments(summary)}
             total={summary.total}
             variant="mini"
+            center={{ value: hasData ? `${summary.percentCurrent}%` : "0", label: "current" }}
           />
         ) : (
           <span className="msh-band-icon" aria-hidden="true">
@@ -148,19 +150,17 @@ export function MobileComplianceBandPersonal({
 
 /* ------------------------------- houses ------------------------------- */
 
-const RING_R = 36;
-const RING_C = 2 * Math.PI * RING_R;
-
 /**
- * The house donut at phone size — the StatusMixDonut ring (same radius,
- * track, slice colors, and center total) drawn from the same statusMix
- * counts, sized to sit in a mini card.
+ * The house donut at phone size — the desktop house donut's ring, slices
+ * and score, sized to sit in a mini card.
  */
 function HouseMiniDonut({
   slices,
+  score,
   includesConsents = false,
 }: {
   slices: HouseSlice[];
+  score: number;
   /**
    * True when the slices were counted from a pool that includes scored
    * consent items — the caller passes
@@ -171,13 +171,6 @@ function HouseMiniDonut({
   includesConsents?: boolean;
 }) {
   const total = houseSliceTotal(slices);
-  let offset = 0;
-  const arcs = slices.map((slice) => {
-    const length = total ? (slice.count / total) * RING_C : 0;
-    const arc = { ...slice, length, offset };
-    offset -= length;
-    return arc;
-  });
   const summary = slices
     .map((slice) => {
       const pct = total ? Math.round((slice.count / total) * 100) : 0;
@@ -185,51 +178,13 @@ function HouseMiniDonut({
     })
     .join(", ");
   return (
-    <svg
+    <MeterRing
+      slices={slices}
+      size={76}
       className="msh-band-house-chart"
-      viewBox="0 0 96 96"
-      width="76"
-      height="76"
-      role="img"
-      aria-label={`${includesConsents ? "Requirements and consents" : "Requirement"} status mix. ${summary}`}
-    >
-      <circle
-        cx="48"
-        cy="48"
-        r={RING_R}
-        fill="none"
-        stroke="#e8dcc8"
-        strokeWidth="14"
-      />
-      {arcs.map((arc) =>
-        arc.length <= 0 ? null : (
-          <circle
-            key={arc.key}
-            cx="48"
-            cy="48"
-            r={RING_R}
-            fill="none"
-            stroke={arc.color}
-            strokeWidth="14"
-            strokeDasharray={`${arc.length} ${RING_C}`}
-            strokeDashoffset={arc.offset}
-            strokeLinecap="butt"
-            transform="rotate(-90 48 48)"
-          />
-        ),
-      )}
-      <text x="48" y="46" textAnchor="middle" className="status-mix-total">
-        {total}
-      </text>
-      <text
-        x="48"
-        y="60"
-        textAnchor="middle"
-        className="status-mix-total-label"
-      >
-        items
-      </text>
-    </svg>
+      center={{ value: `${score}%` }}
+      label={`${includesConsents ? "Requirements and consents" : "Requirement"} status mix. ${summary}`}
+    />
   );
 }
 
@@ -279,6 +234,7 @@ export function MobileComplianceBandHouse({
         <>
           <HouseMiniDonut
             slices={houseSlices(row)}
+            score={row.score}
             includesConsents={requirementPopulation(row.items).includesConsents}
           />
           <span className="msh-band-house-score">

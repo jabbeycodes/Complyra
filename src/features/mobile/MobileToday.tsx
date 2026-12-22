@@ -18,6 +18,7 @@ import {
   upNextSubsetText,
   type TrackingCategoryId,
 } from "./today";
+import MeterRing from "../../components/MeterRing";
 import type { TodayTracking } from "./useTodayTracking";
 
 type UpFilter = "all" | "due" | "done";
@@ -33,55 +34,31 @@ interface UpItem {
   open: () => void;
 }
 
-const RING_R = 57;
-const RING_C = 2 * Math.PI * RING_R;
-
 function DonutChart({ tracking }: { tracking: TodayTracking }) {
   const { summary } = tracking;
   return (
     <div className="msh-donut-wrap">
-      <svg
+      <MeterRing
         className="msh-donut"
-        viewBox="0 0 148 148"
-        role="img"
-        aria-label={
+        size={132}
+        slices={
+          summary.hasData
+            ? summary.arcs.map((arc) => ({
+                key: arc.id,
+                count: arc.length,
+                color: arc.color,
+                blank: arc.color === TRACK_COLOR,
+              }))
+            : []
+        }
+        label={
           summary.hasData
             ? `Today's tracking is ${summary.overallPercent} percent complete: ${summary.segments
                 .map((s) => `${s.label} ${s.fractionText}`)
                 .join(", ")}`
             : "Nothing is scheduled for tracking today"
         }
-      >
-        <circle
-          cx="74"
-          cy="74"
-          r={RING_R}
-          fill="none"
-          stroke={TRACK_COLOR}
-          strokeWidth="21"
-        />
-        {summary.hasData &&
-          summary.arcs
-            .filter((arc) => arc.color !== TRACK_COLOR && arc.length > 0)
-            .map((arc) => {
-              const length = (arc.length / summary.overallTotal) * RING_C;
-              const offset = (arc.start / summary.overallTotal) * RING_C;
-              return (
-                <circle
-                  key={arc.id}
-                  cx="74"
-                  cy="74"
-                  r={RING_R}
-                  fill="none"
-                  stroke={arc.color}
-                  strokeWidth="21"
-                  strokeDasharray={`${length} ${RING_C - length}`}
-                  strokeDashoffset={-offset}
-                  transform="rotate(-90 74 74)"
-                />
-              );
-            })}
-      </svg>
+      />
       <div className="msh-donut-center" aria-hidden="true">
         {/* T633: with nothing scheduled there is no percent to give. "0%"
             read as a failed day; an empty day is "Nothing due", not 0. */}

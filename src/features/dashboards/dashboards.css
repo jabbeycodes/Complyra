@@ -183,10 +183,10 @@
   font-size: 13px;
 }
 
-.fill-attention { background: var(--color-clay); stroke: var(--color-clay); }
-.fill-dueSoon { background: var(--color-h-c49c60); stroke: var(--color-h-c49c60); }
-.fill-upcoming { background: var(--color-h-6f815c); stroke: var(--color-h-6f815c); }
-.fill-complete { background: var(--color-moss-deep); stroke: var(--color-moss-deep); }
+.fill-attention { background: var(--meter-missing); }
+.fill-dueSoon { background: var(--meter-due); }
+.fill-upcoming { background: var(--meter-later); }
+.fill-complete { background: var(--meter-good); }
 
 /* Status tags: icon + text, always. */
 .work-status {
@@ -436,25 +436,6 @@
   width: 150px;
   height: 150px;
   flex: none;
-}
-.dash-donut-track {
-  fill: none;
-  stroke: var(--color-sheet-soft);
-  stroke-width: 16;
-}
-.dash-donut-arc {
-  fill: none;
-  stroke-width: 16;
-}
-.dash-donut-value {
-  font-family: var(--font-display);
-  font-size: 28px;
-  font-weight: 800;
-  fill: var(--color-ink);
-}
-.dash-donut-unit {
-  font-size: 12px;
-  fill: var(--color-text-quiet);
 }
 .dash-legend {
   list-style: none;
