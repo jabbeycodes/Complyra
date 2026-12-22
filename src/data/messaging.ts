@@ -484,6 +484,41 @@ export function filterThreads<T extends MessageThreadView>(threads: T[], query: 
   );
 }
 
+/** The refusal both APIs raise for a conversation that is gone or not yours. */
+export const CONVERSATION_NOT_FOUND = "Conversation not found.";
+
+/**
+ * PR #523 review: only a definite "not found / not yours" answer should
+ * turn a conversation link into the list. A network blip or a server
+ * hiccup keeps the link (and offers Try again) instead of losing it.
+ */
+export function isConversationGone(err: unknown): boolean {
+  return err instanceof Error && err.message === CONVERSATION_NOT_FOUND;
+}
+
+/**
+ * T621 (PR #520 retest): why a conversation matched the search, when the
+ * row does not already show it. A person's name used to match every
+ * conversation they are in ("8 conversations, 0 messages") with nothing on
+ * the rows to say so. Returns null when the visible title, latest message
+ * or "About …" line already explains the match.
+ */
+export function threadMatchReason(thread: MessageThreadView, query: string): string | null {
+  const q = normalizeSearchQuery(query).toLowerCase();
+  if (!q) return null;
+  const has = (field: string | null | undefined) => (field ?? "").toLowerCase().includes(q);
+  if (has(thread.title) || has(thread.lastMessagePreview) || has(thread.lastMessageSenderName)) {
+    return null;
+  }
+  if (has(thread.individualName)) return null;
+  const people = thread.participants.map((row) => row.fullName).filter((name) => has(name));
+  if (people.length > 0) {
+    return `${people.join(", ")} ${people.length > 1 ? "are" : "is"} in this conversation`;
+  }
+  if (has(thread.subject)) return `Subject: ${thread.subject}`;
+  return null;
+}
+
 /** A one-line window of the body around the first match ("…before match after…"). */
 export function searchSnippet(body: string, query: string): string {
   const flat = (body ?? "").replace(/\s+/g, " ").trim();

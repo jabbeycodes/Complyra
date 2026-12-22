@@ -64,7 +64,11 @@ describe("useWorkspaceNotifications (jsdom)", () => {
   let act: typeof import("react").act;
 
   before(async () => {
-    dom = new JSDOM("<!doctype html><html><body></body></html>", { pretendToBeVisual: true });
+    dom = new JSDOM("<!doctype html><html><body></body></html>", {
+      pretendToBeVisual: true,
+      // A real origin, so sessionStorage (the T622 remembered count) works.
+      url: "http://localhost/",
+    });
     const setGlobal = (name: string, value: unknown) =>
       Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
     setGlobal("window", dom.window);
@@ -79,7 +83,11 @@ describe("useWorkspaceNotifications (jsdom)", () => {
   });
   after(() => dom.window.close());
 
-  type Call = { sweep: boolean; resolve: (rows: NotificationRow[]) => void };
+  type Call = {
+    sweep: boolean;
+    resolve: (rows: NotificationRow[]) => void;
+    reject: (err: Error) => void;
+  };
 
   async function mount() {
     const { DataContext } = await import("../../data/DataProvider");
@@ -88,18 +96,19 @@ describe("useWorkspaceNotifications (jsdom)", () => {
     const marks: string[][] = [];
     const api = {
       listNotifications: (options?: { sweep?: boolean }) =>
-        new Promise<NotificationRow[]>((resolve) => {
-          calls.push({ sweep: options?.sweep !== false, resolve });
+        new Promise<NotificationRow[]>((resolve, reject) => {
+          calls.push({ sweep: options?.sweep !== false, resolve, reject });
         }),
       markNotificationsRead: async (ids: string[]) => {
         marks.push(ids);
       },
     };
-    const value = {
-      api,
-      session: { userId: "u", agencyId: "a", mustChangePassword: false },
-      workspace: {},
-    } as unknown as import("../../data/DataProvider").DataContextValue;
+    const valueFor = (agencyId: string) =>
+      ({
+        api,
+        session: { userId: "u", agencyId, mustChangePassword: false },
+        workspace: {},
+      }) as unknown as import("../../data/DataProvider").DataContextValue;
     const state: { current: ReturnType<typeof useWorkspaceNotifications> | null } = { current: null };
     function Probe() {
       state.current = useWorkspaceNotifications();
@@ -108,14 +117,16 @@ describe("useWorkspaceNotifications (jsdom)", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     const root = createRoot(host);
-    await act(async () => {
-      root.render(
-        <DataContext.Provider value={value}>
-          <Probe />
-        </DataContext.Provider>,
-      );
-    });
-    return { calls, marks, state, unmount: () => act(async () => root.unmount()) };
+    const show = (agencyId: string) =>
+      act(async () => {
+        root.render(
+          <DataContext.Provider value={valueFor(agencyId)}>
+            <Probe />
+          </DataContext.Provider>,
+        );
+      });
+    await show("a");
+    return { calls, marks, state, show, unmount: () => act(async () => root.unmount()) };
   }
 
   it("reads fast first (badge on load), then runs the swept read", async () => {
@@ -129,6 +140,34 @@ describe("useWorkspaceNotifications (jsdom)", () => {
     await act(async () => calls[1].resolve([row("a"), row("b"), row("c")]));
     assert.equal(state.current!.unread, 3);
     await unmount();
+  });
+
+  it("T622 / PR #523: shows the remembered count while loading; a failed first read drops it", async () => {
+    // Same agency + person ("a"/"u") as the mounted session; another
+    // agency's count for the same person is never read.
+    window.sessionStorage.setItem("complyrer.bellUnread:other-agency:u", "9");
+    window.sessionStorage.setItem("complyrer.bellUnread:a:u", "4");
+    const first = await mount();
+    assert.equal(first.state.current!.unread, 4, "loading: this agency's remembered count");
+    await act(async () => first.calls[0].reject(new Error("offline")));
+    assert.equal(first.state.current!.unread, 0, "a failed first read never keeps a stale count");
+    assert.equal(window.sessionStorage.getItem("complyrer.bellUnread:a:u"), null, "and forgets it");
+    assert.equal(window.sessionStorage.getItem("complyrer.bellUnread:other-agency:u"), "9");
+    await first.unmount();
+    window.sessionStorage.clear();
+  });
+
+  it("PR #523: changing agency under a mounted bell never files one agency's count under the other", async () => {
+    window.sessionStorage.clear();
+    const { calls, state, show, unmount } = await mount();
+    await act(async () => calls[0].resolve([row("a"), row("b")]));
+    assert.equal(window.sessionStorage.getItem("complyrer.bellUnread:a:u"), "2");
+    await show("b");
+    assert.equal(state.current!.unread, 0, "agency b starts with nothing remembered");
+    assert.equal(window.sessionStorage.getItem("complyrer.bellUnread:b:u"), null);
+    assert.equal(window.sessionStorage.getItem("complyrer.bellUnread:a:u"), "2");
+    await unmount();
+    window.sessionStorage.clear();
   });
 
   it("opening while a read is in flight joins it instead of restarting it", async () => {

@@ -47,6 +47,18 @@ export function desktopTargetFor(input: {
 }
 
 /**
+ * T592/T618: pages whose address the phone shell renders itself. Only
+ * Messages: every other shell screen keeps the landing page's address
+ * (restoredShellView), because their page addresses (#/hub, …) open the
+ * desktop page over the shell. A conversation needs a real address on the
+ * phone too: a reload, Back/Forward or a copied link must reopen the SAME
+ * conversation, on the same #/messages/<id> the desktop uses.
+ */
+export function shellOwnsRoute(routePage: string | null | undefined): boolean {
+  return routePage === "Messages";
+}
+
+/**
  * A link that names a page (a notification, an email, a pasted URL)
  * opened at phone width. It used to stop on the shell's home picker and
  * drop the page. Now it opens that page under the top bar's "Home"
@@ -62,6 +74,11 @@ export function opensPageFromPhone(input: {
   const { routePage, landingPage, canPage } = input;
   if (!routePage) return false;
   if (routePage === landingPage || routePage === "Overview") return false;
+  // T592/T618 (PR #520 retest): the shell has its own Messages screen,
+  // which owns #/messages and #/messages/<id> at phone width (see
+  // shellOwnsRoute), so a message link, a reload and Back/Forward all land
+  // in the phone inbox instead of the desktop page squeezed onto a phone.
+  if (shellOwnsRoute(routePage)) return false;
   // Chart and home links resolve their own access once data loads.
   if (routePage === "Individual chart" || routePage === "Site detail") return true;
   return canPage(routePage);
