@@ -745,6 +745,9 @@ h1 {
   justify-content: flex-end;
   gap: 10px;
 }
+.confirm-actions .button {
+  min-height: 48px;
+}
 .scope-row {
   display: flex;
   justify-content: space-between;

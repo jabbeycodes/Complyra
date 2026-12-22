@@ -137,13 +137,13 @@ test.describe("on a phone-width screen", () => {
     const confirm = page.getByRole("alertdialog", { name: `Deactivate ${WORKER}'s account?` });
     await expect(confirm).toContainText("is clocked in now and will not be able to clock out");
     await expect(confirm).toContainText("The shift happening now stays under their name");
+    await page.waitForTimeout(500); // sizes are only true once the dialog has finished scaling in
     const button = confirm.getByRole("button", { name: "Deactivate account" });
     await button.scrollIntoViewIfNeeded();
     const box = (await button.boundingBox())!;
     expect(box.height).toBeGreaterThanOrEqual(48);
     expect(box.x + box.width).toBeLessThanOrEqual(390);
     expect(box.y + box.height).toBeLessThanOrEqual(844);
-    await page.waitForTimeout(500); // the dialog's fade-in, for the picture only
     await page.screenshot({ path: info.outputPath("phone-confirm-at-work.png") });
   });
 });
