@@ -12,6 +12,18 @@ const SLICES = [
   { key: "upcoming" as const, label: "Upcoming", color: METER_COLORS.later },
 ];
 
+function mixRows(items: Requirement[]) {
+  const mix = statusMix(items);
+  return SLICES.map((slice) => ({ ...slice, count: mix[slice.key] })).filter(
+    (row) => row.key !== "upcoming" || row.count > 0,
+  );
+}
+
+/** The ring alone, for a card that is itself a button and says the rest in text. */
+export function StatusMixRing({ items, score, size }: { items: Requirement[]; score: string; size: number }) {
+  return <MeterRing slices={mixRows(items)} size={size} className="status-mix-ring" center={{ value: score, label: "current" }} label={`${score} current`} />;
+}
+
 export default function StatusMixDonut({
   items,
   includesConsents = false,
@@ -52,11 +64,7 @@ export default function StatusMixDonut({
     );
   }
   const selectedRows = selected ? items.filter(item => selected === "compliant" ? item.status === "Compliant" : selected === "dueSoon" ? item.status === "Due soon" : selected === "overdue" ? ["Overdue", "Expired"].includes(item.status) : selected === "review" ? item.status === "Pending review" : item.status === "Upcoming") : [];
-  const mix = statusMix(items);
-  const rows = SLICES.map((slice) => ({
-    ...slice,
-    count: mix[slice.key],
-  })).filter((row) => row.key !== "upcoming" || row.count > 0);
+  const rows = mixRows(items);
   const total = rows.reduce((sum, row) => sum + row.count, 0);
 
   const summary = rows

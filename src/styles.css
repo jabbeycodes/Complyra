@@ -949,6 +949,7 @@ h1 {
 }
 .status-mix-total-label {
   font: 600 9.5px var(--font-body);
+  letter-spacing: normal;
   fill: var(--color-muted);
 }
 .status-mix-legend {
@@ -1396,15 +1397,14 @@ h1 {
   font-size: 13px;
   color: var(--color-h-d7e2cc);
 }
-.agency-hero-bar {
-  height: 10px;
-  background: var(--color-h-243628);
-  margin: 0;
-}
-.agency-hero-bar span {
+/* The ring's deep Moss would vanish on the Moss panel, so it sits on Paper. */
+.agency-hero-score .status-mix-ring {
   display: block;
-  height: 100%;
-  background: var(--color-h-c4a06a);
+  margin: 0 0 6px auto;
+  padding: 6px;
+  box-sizing: content-box;
+  border-radius: 50%;
+  background: var(--color-sheet);
 }
 .site-score-block {
   padding: 8px 18px 20px;
@@ -4220,6 +4220,9 @@ td {
   }
   .agency-hero-score {
     text-align: left;
+  }
+  .agency-hero-score .status-mix-ring {
+    margin-left: 0;
   }
   .agency-hero-score strong {
     font-size: 44px;
@@ -8333,6 +8336,7 @@ button.qa-row:hover {
 .qa-score-summary {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 24px;
   padding: 16px;
   background: var(--color-h-f7f5f1);
@@ -8342,6 +8346,13 @@ button.qa-row:hover {
 .qa-score-summary > div {
   display: flex;
   flex-direction: column;
+}
+.qa-score-summary .status-mix {
+  flex: 0 1 340px;
+  padding: 0;
+}
+.qa-score-summary .status-mix strong {
+  font-size: 14px;
 }
 .qa-score-label {
   font-size: 12px;
@@ -8700,6 +8711,9 @@ button.qa-row:hover {
   margin: 0 0 16px;
   font-size: 15px;
   line-height: 1.5;
+}
+.qa-review-badge .status-mix {
+  max-width: 460px;
 }
 .qa-review-badge .qa-badge-caption {
   font-size: 12px;

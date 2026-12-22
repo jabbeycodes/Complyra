@@ -47,6 +47,7 @@ import { buildQaAuditPdf, qaFileName } from "../../pdf/qaAuditPdf";
 import { agencyStateCode, siteLocationFrom } from "../../data/siteAddress";
 import { asQaBlockedError } from "./qaApiShim";
 import HowScoredLink from "../scoresGuide/HowScoredLink";
+import QaScoreDonut from "./QaScoreDonut";
 
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -622,6 +623,7 @@ export default function QaAuditDetail({
       {error && <p className="form-error">{error}</p>}
 
       <div className="qa-score-summary">
+        <QaScoreDonut score={score} label={audit.status === "finalized" ? "Final score" : "Score so far"} />
         <div>
           <span className="qa-score-label">{audit.status === "finalized" ? "Final score" : "Score so far"}</span>
           <strong>{score.pct === null ? "—" : `${score.pct}%`}</strong>
