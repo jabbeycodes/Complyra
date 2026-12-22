@@ -7354,46 +7354,6 @@ body.nav-open {
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  /* Icon-only search until focused so hamburger + title + bell stay ≥44px. */
-  .global-search {
-    flex: 0 0 auto;
-    width: 44px;
-    min-width: 44px;
-    max-width: 44px;
-    height: 44px;
-    justify-content: center;
-    overflow: hidden;
-    cursor: pointer;
-  }
-  .global-search input {
-    width: 0;
-    min-width: 0;
-    padding: 0;
-    opacity: 0;
-    font-size: 16px;
-  }
-  .global-search:focus-within {
-    position: absolute;
-    top: max(8px, env(safe-area-inset-top));
-    right: 0;
-    left: 0;
-    width: auto;
-    max-width: none;
-    height: 44px;
-    justify-content: flex-start;
-    gap: 10px;
-    padding: 0 12px;
-    overflow: visible;
-    background: var(--color-h-f3ead8);
-    border: 1px solid var(--color-h-d2c2a8);
-    border-radius: 10px;
-    z-index: 40;
-  }
-  .global-search:focus-within input {
-    width: 100%;
-    opacity: 1;
-    padding: 8px 0;
-  }
   .search-results {
     width: min(360px, calc(100% - 32px));
     max-width: calc(100% - 32px);
@@ -10789,9 +10749,9 @@ html:has(.app-shell.mobile-context) {
    sized off the WINDOW (24vw, up to 320px). On a wide window it no longer
    fit, the action group wrapped to a second row, and the bar's fixed 73px
    height drew its bottom rule straight through the bell, the "99+" badge
-   and the avatar. In the column the capsule is sized off the bar itself
-   (the topbar is already the app-topbar container), the actions never
-   wrap, and the bar grows with its content instead of clipping it. */
+   and the avatar. In the column the search takes its compact form
+   (chrome.css), the actions never wrap, and the bar grows with its
+   content instead of clipping it. */
 .app-shell.mobile-context .topbar {
   height: auto;
 }
@@ -10804,11 +10764,6 @@ html:has(.app-shell.mobile-context) {
   }
   .app-shell.mobile-context .topbar-actions {
     flex-wrap: nowrap;
-    min-width: 0;
-  }
-  .app-shell.mobile-context .global-search {
-    flex: 0 1 auto;
-    width: clamp(160px, 34cqi, 260px);
     min-width: 0;
   }
 }

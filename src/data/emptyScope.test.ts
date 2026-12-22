@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { activeFilterSummary, requirementListEmpty } from "./emptyScope";
+import { activeFilterSummary, requirementListEmpty, scopeHomesText } from "./emptyScope";
 
 test("T629: a filtered Review queue that hides items never reads as all-clear", () => {
   const empty = requirementListEmpty({ page: "Review queue", filters: ["Maple House"], inScope: 1 });
@@ -46,4 +46,18 @@ test("T630: category and audit pages word their own true-empty", () => {
 
 test("activeFilterSummary drops blanks", () => {
   assert.equal(activeFilterSummary([null, "A", "", false, "B", undefined]), "A · B");
+});
+
+test("T657: a hidden count names the homes it covers", () => {
+  assert.equal(scopeHomesText(24, true), "the whole agency");
+  assert.equal(scopeHomesText(2, false), "the 2 homes you can see");
+  assert.equal(scopeHomesText(1, false), "the 1 home you can see");
+  assert.equal(scopeHomesText(0, false), "no homes assigned");
+  const empty = requirementListEmpty({
+    page: "Requirements",
+    filters: ["Cedar House"],
+    inScope: 6,
+    scope: scopeHomesText(2, false),
+  });
+  assert.match(empty.text, /6 requirements in your scope \(the 2 homes you can see\) are outside these filters\./);
 });
