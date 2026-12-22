@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Download } from "lucide-react";
+import { Download, Maximize2 } from "lucide-react";
 import { Modal } from "../../components";
-import { downloadBlob } from "../../data/openFile";
+import { downloadBlob, openBlob } from "../../data/openFile";
+import "./candidateIntake.css";
 
 export interface LoadedDocument {
   bytes: Uint8Array;
@@ -10,6 +11,7 @@ export interface LoadedDocument {
 }
 
 export const HEIC_PREVIEW_NOTE = "This HEIC photo cannot be previewed here. Download it to view it.";
+export const PDF_PREVIEW_NOTE = "This browser cannot show a PDF here. Download it to read it.";
 
 /** Watermark text: whose document, who is viewing it, and when. */
 export function watermarkText(input: { candidateName: string; viewerName: string; at: Date }) {
@@ -26,13 +28,16 @@ const WATERMARK_REPEAT = 40;
  * is revoked when the dialog closes (it is mounted only while open). Image
  * and PDF previews carry a low-opacity watermark naming the candidate, the
  * viewer and the time. Browsers generally cannot render HEIC, so those show a
- * note and keep the Download button.
+ * note and keep the Download button. PDFs use an iframe: the app's security
+ * policy blocks <object> (object-src 'none') and allows blob: frames.
  */
-export default function DocumentPreviewDialog({ title, load, onClose, watermark }: {
+export default function DocumentPreviewDialog({ title, load, onClose, watermark, fullScreen = false }: {
   title: string;
   load: () => Promise<LoadedDocument>;
   onClose: () => void;
   watermark: string;
+  /** Offer the file in its own tab: phone browsers show only a PDF's first page inside a dialog. */
+  fullScreen?: boolean;
 }) {
   const [loaded, setLoaded] = useState<{ url: string; blob: Blob; contentType: string; fileName: string } | null>(null);
   const [error, setError] = useState("");
@@ -56,6 +61,7 @@ export default function DocumentPreviewDialog({ title, load, onClose, watermark 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const noPdfViewer = loaded?.contentType === "application/pdf" && navigator.pdfViewerEnabled === false;
   return (
     <Modal title={title} wide onClose={onClose}>
       <div className="candidate-preview">
@@ -63,21 +69,24 @@ export default function DocumentPreviewDialog({ title, load, onClose, watermark 
         {!loaded && !error && <p role="status">Opening document…</p>}
         {loaded && <>
           <p className="candidate-preview-name">{loaded.fileName}</p>
-          {loaded.contentType === "image/heic"
-            ? <p className="candidate-preview-note">{HEIC_PREVIEW_NOTE}</p>
+          {loaded.contentType === "image/heic" || noPdfViewer
+            ? <p className="candidate-preview-note">{noPdfViewer ? PDF_PREVIEW_NOTE : HEIC_PREVIEW_NOTE}</p>
             : <div className="candidate-preview-frame">
               {loaded.contentType.startsWith("image/")
                 ? <img src={loaded.url} alt={title} />
-                : <object data={loaded.url} type="application/pdf" aria-label={title}>
-                  <p>This browser cannot show the PDF here. Download it to read it.</p>
-                </object>}
+                : <iframe src={loaded.url} title={title} />}
               <div className="candidate-watermark" aria-hidden="true">
                 {Array.from({ length: WATERMARK_REPEAT }, (_, index) => <span key={index}>{watermark}</span>)}
               </div>
             </div>}
-          <button type="button" className="candidate-action" onClick={() => downloadBlob(loaded.fileName, loaded.blob)}>
-            <Download size={18} aria-hidden="true" /> Download
-          </button>
+          <span className="candidate-actions">
+            {fullScreen && <button type="button" className="button candidate-action" onClick={() => openBlob(loaded.fileName, loaded.blob)}>
+              <Maximize2 size={18} aria-hidden="true" /> Open full screen
+            </button>}
+            <button type="button" className="button candidate-action" onClick={() => downloadBlob(loaded.fileName, loaded.blob)}>
+              <Download size={18} aria-hidden="true" /> Download
+            </button>
+          </span>
         </>}
       </div>
     </Modal>
