@@ -104,7 +104,7 @@ describe("Evergreen showcase: medication administration", () => {
       for (const time of row.dose_times as string[]) {
         const today = marks.filter((mark) => mark.medication_id === row.medication_id && mark.dose_date === TODAY && mark.dose_time === time);
         assert.equal(today.length, time <= "12:30" ? 1 : 0, `${time}`);
-        const past = marks.filter((mark) => mark.medication_id === row.medication_id && mark.dose_date < TODAY && mark.dose_time === time);
+        const past = marks.filter((mark) => mark.medication_id === row.medication_id && String(mark.dose_date) < TODAY && mark.dose_time === time);
         assert.equal(past.length, 35);
       }
     }

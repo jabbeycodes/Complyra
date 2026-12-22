@@ -275,9 +275,9 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
     showcaseId(`${table}:${Object.values(key).join(":")}`);
 
   /** Fixture rows as hosted rows: snake_case, uuid ids, hosted staff, no future dates. */
-  const convert = (rows: readonly object[], options: { rename?: Record<string, string>; drop?: string[]; add?: ShowcaseRow; dates?: string[] } = {}): ShowcaseRow[] => {
+  const convert = (rows: readonly object[] | undefined, options: { rename?: Record<string, string>; drop?: string[]; add?: ShowcaseRow; dates?: string[] } = {}): ShowcaseRow[] => {
     const out: ShowcaseRow[] = [];
-    for (const source of rows) {
+    for (const source of rows ?? []) {
       let absent = false;
       const value = (item: unknown): unknown => {
         if (typeof item === "string" && fixtureStaff.has(item)) {
@@ -357,7 +357,7 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
   const scripts = new Map(meds.map(({ med, id, story, rx }) => [id, chartFile(`script-${med.id}`, story, "prescription", `Prescription - ${med.name}`, [`${med.name} ${med.strength}`, `Directions: ${rx.schedule}`, `For: ${rx.reason}`, `Prescriber: ${rx.by} (fictional)`])]));
   push("chart_files", "insert", [...evidence, ...scripts.values()]);
   push("clinical_renewals", "upsert", renewals);
-  const timesOf = (medicationId: string) => [...(db.medInventory.find((row) => row.medicationId === medicationId)?.doseTimes ?? [])].sort();
+  const timesOf = (medicationId: string) => [...(db.medInventory?.find((row) => row.medicationId === medicationId)?.doseTimes ?? [])].sort();
   const nowClock = centralClock(now).slice(11);
   const signedToday = (medicationId: string) => timesOf(medicationId).filter((time) => time <= nowClock).length;
   const counted = (med: (typeof meds)[number]["med"]) => (med.kind === "prn" ? med.remainingPills : 45 * med.pillsPerDay);
@@ -602,7 +602,7 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
   push("mileage_trips", "insert", convert(db.mileageTrips, { drop: ["backfilled"], dates: ["trip_date"] }));
   push("alone_time_windows", "insert", convert(db.aloneTimeWindows));
   // Voided-and-replaced pairs point at each other, so only standing entries are written.
-  const standing = <T extends { voidedAt?: string | null; replacesEntryId?: string | null }>(rows: T[]) => rows.filter((row) => !row.voidedAt).map((row) => ({ ...row, replacesEntryId: null, replacedByEntryId: null }));
+  const standing = <T extends { voidedAt?: string | null; replacesEntryId?: string | null }>(rows: T[] | undefined) => (rows ?? []).filter((row) => !row.voidedAt).map((row) => ({ ...row, replacesEntryId: null, replacedByEntryId: null }));
   push("house_card_entries", "insert", convert(standing(db.houseCardEntries), { dates: ["entry_date"] }));
   push("personal_spending_entries", "insert", convert(standing(db.personalSpendingEntries), { dates: ["entry_date"] }));
   push("ger_reports", "insert", convert(db.gerReports, { dates: ["event_date"], add: { status: "approved", resolution_status: "resolved", reviewed_by_user_id: sarah.id, reviewed_at: at(-1, "16:00"), closure_note: "Reviewed with the team. Supports are in place and no further action is needed." } }));
@@ -706,16 +706,17 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
   const documentIds = STARTER_POLICY_DOCUMENTS.map((doc) => ({ doc, id: idFor("hr_documents", { title: doc.title }) }));
   push("hr_documents", "insert", documentIds.map(({ doc, id }) => ({ id, agency_id: AGENCY_ID, title: doc.title, category: "policy", body: doc.body, requires_ack: true, active: true })));
   push("hr_document_acks", "insert", members.flatMap((member, index) => documentIds.map(({ id }, order) => ({ id: showcaseId(`ack:${member.username}:${id}`), doc_id: id, staff_id: member.id, acked_at: at(-(40 + index * 3 + order)), signature_name: member.name }))), "doc_id,staff_id");
+  // No role list means all staff: the team table marks a role left out in red.
   push("hr_readiness_requirements", "upsert", ([
-    ["cpr", "CPR & First Aid certification", "certificate", 730, "first-aid-cpr-biennial", ["CPR", "CPR & First Aid"], false],
-    ["tb", "TB screening", "certificate", 365, null, [], true],
-    ["driver's license", "Valid driver's license", "certificate", null, null, [], true],
+    ["cpr", "CPR & First Aid certification", "certificate", 730, "first-aid-cpr-biennial", ["CPR", "CPR & First Aid"]],
+    ["tb", "TB screening", "certificate", 365, null, []],
+    ["driver's license", "Valid driver's license", "certificate", null, null, []],
     // Hosted training evidence is named by topic id, so the key is the topic.
-    ["chk-5-13", "Abuse, neglect & exploitation training", "training", 365, "abuse-neglect-training-annual", ["chk-5-13"], false],
-    ["hipaa", "HIPAA & confidentiality acknowledgment", "acknowledgment", 365, null, [], false],
-    ["emergency preparedness", "Emergency preparedness acknowledgment", "acknowledgment", 365, null, [], false],
-  ] as const).map(([key, label, kind, every, dmh, keys, direct]) => ({
-    id: idFor("hr_readiness_requirements", { key }), agency_id: AGENCY_ID, key, label, kind, due_every_days: every, required_role_keys: direct ? ["dsp", "house_manager", "nurse"] : ["administrator", "dsp", "house_manager", "nurse"], active: true, dmh_requirement_id: dmh, dmh_record_keys: [...keys],
+    ["chk-5-13", "Abuse, neglect & exploitation training", "training", 365, "abuse-neglect-training-annual", ["chk-5-13"]],
+    ["hipaa", "HIPAA & confidentiality acknowledgment", "acknowledgment", 365, null, []],
+    ["emergency preparedness", "Emergency preparedness acknowledgment", "acknowledgment", 365, null, []],
+  ] as const).map(([key, label, kind, every, dmh, keys]) => ({
+    id: idFor("hr_readiness_requirements", { key }), agency_id: AGENCY_ID, key, label, kind, due_every_days: every, required_role_keys: [], active: true, dmh_requirement_id: dmh, dmh_record_keys: [...keys],
   })));
   const binderId = (id: string) => idFor("hr_binders", { staff_id: id });
   push("hr_binders", "insert", members.map((member) => ({ id: binderId(member.id), agency_id: AGENCY_ID, staff_id: member.id, sections: DEFAULT_BINDER_TEMPLATE.sections })));
