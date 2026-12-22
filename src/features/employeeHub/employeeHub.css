@@ -151,19 +151,19 @@
   margin-inline: auto;
 }
 @media (min-width: 861px) {
-  .hub-compliance-layout.has-donut {
+  .app-shell:not(.mobile-context) .hub-compliance-layout.has-donut {
     grid-template-columns: minmax(0, 1fr) 280px;
     grid-template-rows: auto 1fr;
     grid-template-areas:
       "verdict donut"
       "body donut";
   }
-  .hub-compliance-layout.has-donut .hub-compliance-donut {
+  .app-shell:not(.mobile-context) .hub-compliance-layout.has-donut .hub-compliance-donut {
     margin-bottom: 0;
   }
   /* The list column is narrower beside the donut: keep each status
      pill on one line so it still reads as one badge. */
-  .hub-compliance-layout.has-donut .hub-list-item > .hub-status {
+  .app-shell:not(.mobile-context) .hub-compliance-layout.has-donut .hub-list-item > .hub-status {
     flex: 0 0 auto;
     white-space: nowrap;
   }
@@ -2214,4 +2214,18 @@ button.hub-chip:focus-visible {
   list-style: none;
   margin: 8px 0 0;
   padding: 0;
+}
+
+/* T670: the mobile view is a phone column at every window width, so the
+   hub keeps its phone form there: one sideways row of tabs (it filled six
+   rows on a wide window) and 16px fields. */
+.app-shell.mobile-context .hub-tabs-wrap {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+.app-shell.mobile-context .hub-tab {
+  flex: none;
+}
+.app-shell.mobile-context .hub-page :is(input, select, textarea) {
+  font-size: 16px;
 }

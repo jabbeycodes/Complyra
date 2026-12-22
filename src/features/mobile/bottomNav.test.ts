@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   activeBottomNavFor,
+  activeBottomNavForPage,
+  currentTileFor,
   bottomNavItems,
   moreSheetTiles,
   shellBottomNavVisible,
@@ -253,7 +255,22 @@ test("each shell screen highlights its pill destination", () => {
   assert.equal(activeBottomNavFor("housecard"), "more");
   assert.equal(activeBottomNavFor("scheduling"), "more");
   assert.equal(activeBottomNavFor("sites"), "more");
-  assert.equal(activeBottomNavFor("notifications"), "more");
+  assert.equal(activeBottomNavFor("notifications"), null, "T671: opened from the bell");
+});
+
+test("T671: a page opened from More keeps More marked; others claim nothing", () => {
+  assert.equal(activeBottomNavForPage("Appointments"), "more");
+  assert.equal(activeBottomNavForPage("Employee Hub"), "more");
+  assert.equal(activeBottomNavForPage("Individual chart"), "people");
+  assert.equal(activeBottomNavForPage("Overview"), "home");
+  assert.equal(activeBottomNavForPage("Dashboard"), "dashboard");
+  assert.equal(activeBottomNavForPage("Settings"), null);
+});
+
+test("T671: the More sheet can mark the screen on view", () => {
+  assert.equal(currentTileFor("scheduling"), "scheduling");
+  assert.equal(currentTileFor("home"), null);
+  assert.equal(currentTileFor("notifications"), null);
 });
 
 test("the More sheet carries the tiles the pill does not", () => {

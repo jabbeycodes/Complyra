@@ -91,7 +91,51 @@ const ACTIVE_BY_VIEW: Record<string, BottomNavId> = {
   housecard: "more",
 };
 
-/** The pill destination a shell screen belongs to (More for utility screens). */
-export function activeBottomNavFor(view: string): BottomNavId {
+/**
+ * The pill destination a shell screen belongs to (More for utility
+ * screens). T671: Notifications opens from the bell, not from any pill
+ * destination, so none is marked there; the bell itself is.
+ */
+export function activeBottomNavFor(view: string): BottomNavId | null {
+  if (view === "notifications") return null;
   return ACTIVE_BY_VIEW[view] ?? "more";
+}
+
+const ACTIVE_BY_PAGE: Record<string, BottomNavId> = {
+  Overview: "home",
+  Dashboard: "dashboard",
+  Individuals: "people",
+  "Individual chart": "people",
+  // T671: the pages the More sheet's tiles open.
+  Appointments: "more",
+  "Employee Hub": "more",
+  "Weekly checklist": "more",
+  "Checklist assignments": "more",
+  "House Card": "more",
+  "Report Library": "more",
+  "QA Review": "more",
+  Messages: "more",
+};
+
+/** The pill destination a full page belongs to; null when it has none. */
+export function activeBottomNavForPage(page: string): BottomNavId | null {
+  return ACTIVE_BY_PAGE[page] ?? null;
+}
+
+const TILE_BY_VIEW: Record<string, MobileTileId> = {
+  isp: "ispData",
+  health: "health",
+  mar: "health",
+  quicklog: "quickLog",
+  messages: "messages",
+  scheduling: "scheduling",
+  hub: "myHub",
+  housecard: "houseCard",
+  reports: "reports",
+  qa: "qaReview",
+};
+
+/** T671: the More row for the screen on view, so the sheet can mark it. */
+export function currentTileFor(view: string): MobileTileId | null {
+  return TILE_BY_VIEW[view] ?? null;
 }

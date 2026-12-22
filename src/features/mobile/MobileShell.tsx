@@ -45,6 +45,7 @@ import { checklistsTilePage, mobileTiles, type MobileTileId } from "./tiles";
 import {
   activeBottomNavFor,
   bottomNavItems,
+  currentTileFor,
   moreSheetTiles,
   shellBottomNavVisible,
   type BottomNavId,
@@ -532,6 +533,16 @@ export default function MobileShell({
     () => sitesVisibleTo(session, workspace.sites, workspace.staff, workspace.assignmentSiteIds),
     [session, workspace],
   );
+  // T672: the house picked on the Scheduling screen, held here so the
+  // header names the house on view. It never changes the home the rest of
+  // the shell records against; it opens on that home.
+  const [schedPickId, setSchedPickId] = useState<string | null>(null);
+  const schedSite =
+    schedSites.find((site) => site.id === schedPickId) ??
+    schedSites.find((site) => site.id === scopedSite?.id) ??
+    schedSites[0] ??
+    null;
+  const headerSite = view === "scheduling" ? schedSite : scopedSite;
 
   // T562: one source with the desktop — same rows, same unread count.
   const notifRows = notifications.notifications;
@@ -556,6 +567,7 @@ export default function MobileShell({
 
   const pickSite = (id: string) => {
     setSiteId(id);
+    setSchedPickId(null);
     try {
       window.localStorage.setItem(siteStorageKey(session.userId), id);
     } catch {
@@ -656,7 +668,8 @@ export default function MobileShell({
     else if (id === "people") setView("people");
   };
 
-  const activeNav: BottomNavId = activeBottomNavFor(view);
+  const activeNav = activeBottomNavFor(view);
+  const currentTile = currentTileFor(view);
 
   // The pill shows on EVERY shell screen (batches 28–30) — see
   // shellBottomNavVisible. In the MAR the pass tab bar stacks above
@@ -726,14 +739,15 @@ export default function MobileShell({
           {!workspace.branding?.logoUrl && (
             <span className="msh-brand-agency">{session.agencyName}</span>
           )}
-          {scopedSite && (
-            <span className="msh-brand-home">• {scopedSite.name}</span>
+          {headerSite && (
+            <span className="msh-brand-home">• {headerSite.name}</span>
           )}
         </div>
         <div className="msh-header-actions">
           <button
             type="button"
             className="msh-bell"
+            aria-current={view === "notifications" ? "page" : undefined}
             aria-label={
               unreadCount > 0
                 ? `Notifications, ${unreadCount} unread`
@@ -1165,7 +1179,8 @@ export default function MobileShell({
             session={session}
             sites={schedSites.map((site) => ({ id: site.id, name: site.name }))}
             staff={workspace.staff}
-            initialSiteId={scopedSite?.id ?? null}
+            siteId={schedSite?.id ?? null}
+            onSiteChange={setSchedPickId}
           />
         )}
 
@@ -1441,6 +1456,7 @@ export default function MobileShell({
                     key={tile.id}
                     type="button"
                     className="msh-row"
+                    aria-current={tile.id === currentTile ? "page" : undefined}
                     onClick={() => {
                       setSheetOpen(false);
                       openTile(tile.id);
@@ -1453,6 +1469,9 @@ export default function MobileShell({
                       <strong>{tile.label}</strong>
                       <small>{tile.hint}</small>
                     </span>
+                    {tile.id === currentTile && (
+                      <span className="msh-current">You are here</span>
+                    )}
                     <span className="msh-chevron" aria-hidden="true">
                       ›
                     </span>

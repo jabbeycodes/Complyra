@@ -65,7 +65,7 @@ import {
 import Dashboard from "./Dashboard";
 import MobileShell, { type ShellView } from "./features/mobile/MobileShell";
 import PlatformBottomNav from "./features/mobile/PlatformBottomNav";
-import type { BottomNavId } from "./features/mobile/bottomNav";
+import { activeBottomNavForPage, type BottomNavId } from "./features/mobile/bottomNav";
 import { desktopTargetFor, opensPageFromPhone, restoredShellView, shellOwnsRoute } from "./features/mobile/desktopSwitch";
 import "./features/mobile/mobile.css";
 import GlobalSearch from "./components/GlobalSearch";
@@ -1181,6 +1181,10 @@ function WorkspaceApp() {
     if (next !== "Individual chart") setChartSection(null);
     if (next !== "Site detail") setDetailSiteId(null);
     if (next === "Messages") setMessageThreadId(null);
+    // T671: on a phone #/scheduling is the shell's own screen (T653). The
+    // menu used to open the desktop board under that same address, so a
+    // reload swapped the screen and took the menu away with it.
+    if (next === "Scheduling" && inMobileContext && !session!.platformAdmin) setForceDesktop(false);
     setPage(next);
     setStatus(nextStatus);
     setQuery("");
@@ -4146,15 +4150,7 @@ function WorkspaceApp() {
           <PlatformBottomNav
             session={session}
             queueCount={personalItems.length}
-            activeId={
-              page === "Individuals" || page === "Individual chart"
-                ? "people"
-                : page === "Overview"
-                  ? "home"
-                  : page === "Dashboard"
-                    ? "dashboard"
-                    : null
-            }
+            activeId={activeBottomNavForPage(page)}
             onDestination={goShellDestination}
           />
         )}

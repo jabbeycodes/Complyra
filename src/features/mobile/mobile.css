@@ -2745,3 +2745,41 @@ button.msh-site-chip:active,
   font: 700 16px var(--font-display);
   cursor: pointer;
 }
+
+/* T669: in the mobile view a long form's own actions park just above the
+   floating navigation while the form is on screen, so the navigation never
+   sits on them. Same idea as the checklist's submit bar (T582). */
+.app-shell.mobile-context .phone-form-actions {
+  position: sticky;
+  bottom: calc(90px + env(safe-area-inset-bottom, 0px));
+  z-index: 5;
+  padding-block: 10px;
+  background: var(--color-sheet);
+  border-top: 1px solid var(--color-line);
+}
+.app-shell.mobile-context .phone-form-actions > button {
+  flex: 1 1 auto;
+  justify-content: center;
+  white-space: nowrap;
+  min-height: 48px;
+}
+/* A panel hides overflow, which would make it the sticky row's scroller and
+   leave the row at the form's end; clipping looks the same without that. */
+.app-shell.mobile-context .panel:has(.phone-form-actions) {
+  overflow: clip;
+}
+/* The row covers fields passing under it, so it wears its form's own color. */
+.app-shell.mobile-context .panel .phone-form-actions {
+  background: var(--color-h-faf6ef);
+}
+.app-shell.mobile-context .hub-inline-form .phone-form-actions {
+  background: var(--color-h-f6f1e6);
+}
+/* A field reached by keyboard stops above that row, not behind it. */
+html:has(.app-shell.mobile-context .phone-form-actions) {
+  scroll-padding-bottom: calc(172px + env(safe-area-inset-bottom, 0px));
+}
+.msh-bell[aria-current="page"] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
