@@ -51,10 +51,46 @@ test("T689: blank columns and sections do not print", () => {
   const { text } = drawn(() => build(sheet({}, {
     medications: [{ name: "Aspirin", strength: "", kind: "scheduled", directions: "" }],
   })));
-  for (const absent of ["(Directions)", "Strength", "Emergency contacts", "Safety and daily support"]) {
+  for (const absent of ["(Directions)", "Strength", "call in this order", "Safety and daily support", "Doctor, pharmacy"]) {
     assert.ok(!text.includes(absent), `leaves out ${absent}`);
   }
   assert.ok(text.includes("Not recorded in the chart"), "the gaps are named instead");
+});
+
+test("T706: a chart with nobody to call says so in its place, with a footer on the page", () => {
+  const { text, pages } = drawn(() => build(sheet({}, { houseTeam: [{ name: "House Lead", role: "House Manager" }] })));
+  assert.equal(pages, 1);
+  assert.match(text, /Emergency contacts: Not recorded/);
+  assert.match(text, /No medicines are recorded\. This does not mean there are none/);
+  assert.ok(text.includes("House Lead"));
+  assert.ok(text.includes("Prepared by Test Preparer") && text.includes("Page 1 of 1"));
+});
+
+test("T706: a sheet that only just runs over is tightened to one page, never a near-blank second one", () => {
+  const plan = { targetBehaviors: "Leaving the house without staff, yelling, throwing small items when upset.",
+    interventions: "Quiet voice, offer the quiet room, give two choices, wait five minutes before asking again.",
+    crisisSteps: "1. Give space\n2. Call the on-call manager\n3. Call 911 if anyone is in danger" };
+  for (const count of [4, 8, 10, 11, 12, 13, 14, 16]) {
+    const doc = build(sheet(FULL, {
+      protocols: ["Seizure protocol"], behaviorPlan: plan,
+      medications: Array.from({ length: count }, (_, i) => ({ name: `Medicine ${i + 1}`, strength: "500 mg", kind: "scheduled" as const, directions: "1 tablet, by mouth, twice a day, at 08:00, 20:00" })),
+    }), RED_PNG);
+    assert.ok(doc.getNumberOfPages() <= 2);
+    if (doc.getNumberOfPages() === 1) continue;
+    const second = (doc.internal as unknown as { pages: string[][] }).pages[2].join("\n");
+    // Baselines from the bottom of the page; the footer sits below 50.
+    const lowest = Math.min(...[...second.matchAll(/([\d.]+) Td/g)].map((m) => Number(m[1])).filter((y) => y > 50));
+    assert.ok(lowest < 792 * 0.7, `${count} medicines: page 2 is used, not a leftover (${lowest})`);
+  }
+});
+
+test("T706: the agency's DMH or license number stays off the sheet", () => {
+  const { text } = drawn(() => buildEmergencySheetPdf({
+    sheet: sheet(FULL), preparedBy: "Test Preparer", generatedAt: "2026-12-22T19:19:00.000Z",
+    brand: { agencyName: "Test Agency", agencyIdentity: { address: "9 Office Park", phone: "573-555-0000", email: "", providerType: "Medicaid waiver", licenseNumber: "LIC-4455", timezone: "" } },
+  }));
+  assert.ok(text.includes("573-555-0000"));
+  assert.ok(!/LIC-4455|DMH|Medicaid/.test(text));
 });
 
 test("T689: pure white page, photo in full color", () => {
