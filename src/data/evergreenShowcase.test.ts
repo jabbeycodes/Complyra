@@ -196,6 +196,7 @@ describe("Evergreen showcase: gaps found on the hosted screens", () => {
       const mine = (table: string) => rowsOf(table).filter((row) => row.individual_id === id);
       for (const type of DEFAULT_CONSENT_TYPES) assert.equal(mine("individual_consents").filter((row) => row.type_id === type.id).length, 1, type.id);
       for (const kind of ["immunization", "vitals", "lab"]) assert.ok(mine("health_track_entries").some((row) => row.kind === kind), kind);
+      assert.ok(mine("adaptive_equipment").length > 0, "equipment");
       assert.ok(mine("life_events").length > 0 && mine("behavior_plans").length === 1);
       assert.ok(mine("shift_notes").some((row) => row.note_date === TODAY));
     }

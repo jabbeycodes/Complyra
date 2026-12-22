@@ -637,8 +637,9 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
   }
   push("emergency_drills", "upsert", drills);
   push("home_safety_reports", "upsert", safety);
-  push("adaptive_equipment", "insert", convert(db.adaptiveEquipment));
-  push("equipment_month_logs", "upsert", db.adaptiveEquipment.flatMap((row) => months.map((key) => {
+  const equipmentOnFile = [...db.adaptiveEquipment, { id: "showcase-reese-shower-chair", agencyId: AGENCY_ID, individualId: person(103), name: "Shower chair", source: "manual" as const, active: true }];
+  push("adaptive_equipment", "insert", convert(equipmentOnFile));
+  push("equipment_month_logs", "upsert", equipmentOnFile.flatMap((row) => months.map((key) => {
     const equipment = showcaseId(row.id);
     const done = `${key}-04` <= today;
     const checker = PEOPLE.find((story) => story.id === row.individualId)!.siteId === CEDAR ? alex : james;
