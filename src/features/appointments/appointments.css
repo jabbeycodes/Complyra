@@ -289,3 +289,28 @@
 .appointment-card.is-agenda .appointment-who { font-size: 14px; color: var(--color-ink-2); }
 .appointment-card.is-agenda .chart-actions { margin-top: 8px; gap: 6px; }
 .appointment-card.is-agenda .chart-actions .button { min-height: 40px; padding: 8px 12px; font-size: 13px; }
+
+/* T589: saved feedback and the visit address on the list card. */
+.appointment-saved {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-chip, 10px);
+  background: var(--color-status-good-bg, #e2ead8);
+  color: var(--color-ink, #241e18);
+  font-weight: 600;
+}
+
+.appointment-saved svg {
+  flex: none;
+  color: var(--color-status-good, #2f5a2c);
+}
+
+.appointment-address {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 4px 0;
+}

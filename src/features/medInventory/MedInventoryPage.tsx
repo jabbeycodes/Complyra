@@ -142,7 +142,7 @@ export default function MedInventoryPage() {
       {people.map((person) => (
         <section key={person.id} aria-label={person.name} style={{ marginBottom: 24 }}>
           <h2 style={{ fontSize: "1.05rem", marginBottom: 8 }}>{person.name}</h2>
-          <MedInventoryCard individualId={person.id} />
+          <MedInventoryCard individualId={person.id} personName={person.name} />
         </section>
       ))}
     </div>

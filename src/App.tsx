@@ -73,6 +73,7 @@ import NotificationBell from "./features/notifications/NotificationBell";
 import NotificationsPanel from "./features/notifications/NotificationsPanel";
 import { useWorkspaceNotifications } from "./features/notifications/useWorkspaceNotifications";
 import { notificationDestination } from "./features/notifications/notify";
+import { rememberShiftFocus, shiftIdFromLink } from "./data/shiftSafeguards";
 import { arrivalLinkHash, breadcrumbTrail, chartBackLabel, initialPageForHash, isStandaloneHash, OPENED_OVER_SHELL_KEY, parseRouteHash, routeHash, type Route } from "./navigation/routes";
 import {
   Avatar,
@@ -226,6 +227,7 @@ import { DEMO_TOUR_SEEN_KEY, isDemoSession } from "./demo/tourSteps";
 // KIOSK-TIME-CLOCK (2026-09-16): standalone punch-only page, no app shell.
 import KioskClockPage from "./features/kiosk/KioskClockPage";
 import { StaffReadinessLoaderCell } from "./features/readiness/ReadinessVerdict";
+import { requirementListEmpty } from "./data/emptyScope";
 
 const KIOSK_HASH_PREFIX = "#/clock/k/";
 
@@ -1100,6 +1102,22 @@ function WorkspaceApp() {
   const filtered = statusPool.filter(
     (r) => status === "All statuses" || matchesStatusTab(r.status, status),
   );
+  // T629/T630: what the list holds with every filter cleared, so an empty
+  // list can say whether filters hide items or the scope truly has none.
+  const requirementPagePool = visibleRequirements.filter(
+    (r) =>
+      (!isCategory || r.category === page) &&
+      (page !== "Review queue" || r.status === "Pending review"),
+  );
+  const requirementEmpty = requirementListEmpty({
+    page,
+    filters: [
+      site !== "All sites" ? site : null,
+      query.trim() ? `search \u201c${query.trim()}\u201d` : null,
+      page !== "Review queue" && status !== "All statuses" ? status : null,
+    ].filter((label): label is string => Boolean(label)),
+    inScope: requirementPagePool.length,
+  });
   const auditItems = scoped.filter(
     (r) =>
       (auditCategory === "All categories" || r.category === auditCategory) &&
@@ -1108,6 +1126,30 @@ function WorkspaceApp() {
       r.due >= auditFrom &&
       r.due <= auditTo,
   );
+  // T630: the audit register says which filters emptied it and clears
+  // them in one tap (dates widen to cover every requirement in scope).
+  const auditEmpty = requirementListEmpty({
+    page: "Audit center",
+    filters: [
+      site !== "All sites" ? site : null,
+      auditPerson !== "All individuals" ? auditPerson : null,
+      auditOwner !== "All staff" ? auditOwner : null,
+      auditCategory !== "All categories" ? auditCategory : null,
+      auditFrom && auditTo ? `due ${formatDate(auditFrom)} to ${formatDate(auditTo)}` : null,
+    ].filter((label): label is string => Boolean(label)),
+    inScope: visibleRequirements.length,
+  });
+  function clearAuditFilters() {
+    setSite("All sites");
+    setAuditPerson("All individuals");
+    setAuditOwner("All staff");
+    setAuditCategory("All categories");
+    const dues = visibleRequirements.map((r) => r.due).filter(Boolean).sort();
+    if (dues.length > 0) {
+      setAuditFrom(dues[0]);
+      setAuditTo(dues[dues.length - 1]);
+    }
+  }
   function scrollWhenPresent(hash: string) {
     const started = Date.now();
     const tick = () => {
@@ -1631,9 +1673,12 @@ function WorkspaceApp() {
                   <Icon size={18} />
                   <span>{name}</span>
                   {name === "Review queue" &&
-                    metrics(data.requirements).review > 0 && (
+                    metrics(visibleRequirements).review > 0 && (
+                      // T629: the badge counts the same scope the queue
+                      // lists (the viewer's visible requirements), never
+                      // the whole agency's.
                       <span className="nav-count">
-                        {metrics(data.requirements).review}
+                        {metrics(visibleRequirements).review}
                       </span>
                     )}
                   {name === "Messages" && messageUnread > 0 && (
@@ -1956,6 +2001,28 @@ function WorkspaceApp() {
                     <RequirementTable
                       items={filtered}
                       onSelect={selectRequirement}
+                      empty={
+                        <Empty
+                          title={requirementEmpty.title}
+                          text={requirementEmpty.text}
+                          mark={requirementEmpty.mark}
+                          actions={
+                            requirementEmpty.filtered ? (
+                              <button
+                                type="button"
+                                className="button"
+                                onClick={() => {
+                                  setQuery("");
+                                  setSite("All sites");
+                                  setStatus("All statuses");
+                                }}
+                              >
+                                Clear filters
+                              </button>
+                            ) : undefined
+                          }
+                        />
+                      }
                     />
                   </section>
                 </>
@@ -2226,11 +2293,37 @@ function WorkspaceApp() {
                       <span className="muted">{visibleStaff.length} team members</span>
                     </div>
                     {visibleStaff.length === 0 ? (
-                      <Empty
-                        title="No matching staff"
-                        text="No team members match your search. Try a different name or clear the search."
-                        mark="quiet"
-                      />
+                      // T630: a filtered-empty names its filters and clears
+                      // them in one tap; a truly empty directory says so.
+                      staff.length > 0 && (query.trim() || site !== "All sites") ? (
+                        <Empty
+                          title="No staff match your search"
+                          text={`Showing only: ${[site !== "All sites" ? site : null, query.trim() ? `search \u201c${query.trim()}\u201d` : null].filter(Boolean).join(" \u00b7 ")}. ${staff.length} team member${staff.length === 1 ? " is" : "s are"} outside these filters.`}
+                          mark="quiet"
+                          actions={
+                            <button
+                              type="button"
+                              className="button"
+                              onClick={() => {
+                                setQuery("");
+                                setSite("All sites");
+                              }}
+                            >
+                              Clear search
+                            </button>
+                          }
+                        />
+                      ) : (
+                        <Empty
+                          title="No team members yet"
+                          text={
+                            canInvite
+                              ? "No staff are in your scope yet. Use Add member to invite the first one."
+                              : "No staff are in your scope yet."
+                          }
+                          mark="quiet"
+                        />
+                      )
                     ) : (
                     <>
                     <p className="table-note">Readiness is the one READY / NOT READY verdict, read from each staff member's readiness requirements and New Hire Binder — the same verdict Team Compliance, My Compliance and the schedule show. Open requirements counts the visible requirement register only; zero open requirements is not an all-clear result.</p>
@@ -2882,6 +2975,20 @@ function WorkspaceApp() {
                     <RequirementTable
                       items={auditItems}
                       onSelect={selectRequirement}
+                      empty={
+                        <Empty
+                          title={auditEmpty.title}
+                          text={auditEmpty.text}
+                          mark={auditEmpty.mark}
+                          actions={
+                            auditEmpty.filtered ? (
+                              <button type="button" className="button" onClick={clearAuditFilters}>
+                                Clear filters
+                              </button>
+                            ) : undefined
+                          }
+                        />
+                      }
                     />
                   </section>
                 </>
@@ -3812,8 +3919,11 @@ function WorkspaceApp() {
                 return;
               }
               if (target.page === "Employee Hub") {
-                const hubSection = /^\/hub\/(candidates|binder|documents|cover-sheets)$/.exec(link)?.[1];
+                // D72: shift notices open My Schedule on that shift
+                // (/hub/schedule#shift-<id>); schedulers land on Team Schedule.
+                const hubSection = /^\/hub\/(candidates|binder|documents|cover-sheets|schedule|team-schedule|open-shifts)(?:#[\w-]+)?$/.exec(link)?.[1];
                 if (hubSection) setHubFocusTab(hubSection);
+                rememberShiftFocus(shiftIdFromLink(link));
               }
               navigate(target.page);
             }} />

@@ -656,7 +656,7 @@ export default function QaAuditDetail({
       )}
 
       {loading ? (
-        <Empty title="Loading audit…" text="Fetching the checklist items." />
+        <Empty loading title="Loading audit…" text="Fetching the checklist items." />
       ) : (
         QA_SECTIONS.map((section) => {
           const sectionItems = items.filter(

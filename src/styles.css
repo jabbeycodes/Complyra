@@ -1565,6 +1565,17 @@ h1 {
   color: var(--color-h-2f4630);
   font-weight: 550;
 }
+/* T632: slow or failed load — the words plus Try again, never an endless
+   "Loading". 48px targets. */
+.right-now-retry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.right-now-retry-actions .button {
+  min-height: 48px;
+}
 .right-now-attention {
   padding: 4px var(--panel-inline) 12px;
   font-size: 13px;
@@ -10899,4 +10910,33 @@ html:has(.app-shell.mobile-context) {
   background: var(--color-paper);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+
+/* #516 retest badge-overlap FAIL: in mobile view on a desktop-width
+   window the main column is 760px, but the desktop search capsule is
+   sized off the WINDOW (24vw, up to 320px). On a wide window it no longer
+   fit, the action group wrapped to a second row, and the bar's fixed 73px
+   height drew its bottom rule straight through the bell, the "99+" badge
+   and the avatar. In the column the capsule is sized off the bar itself
+   (the topbar is already the app-topbar container), the actions never
+   wrap, and the bar grows with its content instead of clipping it. */
+.app-shell.mobile-context .topbar {
+  height: auto;
+}
+@media (min-width: 721px) {
+  .app-shell.mobile-context .topbar {
+    min-height: 73px;
+  }
+  .app-shell.mobile-context .breadcrumb {
+    flex: 1 1 0;
+  }
+  .app-shell.mobile-context .topbar-actions {
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+  .app-shell.mobile-context .global-search {
+    flex: 0 1 auto;
+    width: clamp(160px, 34cqi, 260px);
+    min-width: 0;
+  }
 }

@@ -1135,6 +1135,7 @@ function MyAcknowledgmentsTab({
   if (pairs.length === 0) {
     return (
       <Empty
+        mark="check"
         title="Nothing to acknowledge"
         text="No published delegation training material is waiting for your signature."
       />

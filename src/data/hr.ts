@@ -53,6 +53,13 @@ export interface HrShift {
   status: "scheduled" | "published" | "cancelled";
   notes: string | null;
   createdBy: string;
+  /**
+   * D72: when the assigned staff member tapped "Got it" on this version of
+   * the shift. Cleared whenever the time, house or person changes.
+   */
+  acknowledgedAt?: string | null;
+  /** T585: the scheduler's written reason for an overlapping assignment. */
+  overlapReason?: string | null;
 }
 
 /**

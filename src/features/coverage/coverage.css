@@ -355,3 +355,15 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* T632: the Scheduling page's in-panel home picker ("All sites" picked).
+   Full-size buttons (48px) so a home is one easy tap. */
+.coverage-pick-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 0 4px;
+}
+.coverage-pick-list .button {
+  min-height: 48px;
+}
