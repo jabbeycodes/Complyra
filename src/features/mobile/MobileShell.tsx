@@ -75,6 +75,7 @@ import MobileQaReview from "./MobileQaReview";
 import MobileIsp from "./MobileIsp";
 import MobilePeopleList from "./MobilePeopleList";
 import MobileDischargedList from "./MobileDischargedList";
+import FirstStepsCard from "../firstSteps/FirstStepsCard";
 import UnpublishedWeekAlert from "../overview/UnpublishedWeekAlert";
 import UpcomingShiftHome from "../scheduling/UpcomingShiftHome";
 import { rememberShiftFocus, shiftIdFromLink } from "../../data/shiftSafeguards";
@@ -759,6 +760,17 @@ export default function MobileShell({
                 {session.agencyName}
               </p>
             </section>
+
+            {/* T645: a new agency's first steps, until each is done. */}
+            <FirstStepsCard
+              onOpen={(page) =>
+                page !== "Team schedule"
+                  ? nav.openPage(page)
+                  : nav.openHubTab
+                    ? nav.openHubTab("team-schedule")
+                    : nav.openPage("Employee Hub")
+              }
+            />
 
             {scopedSite && sites.length > 1 && (
               <button
