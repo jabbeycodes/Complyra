@@ -341,10 +341,15 @@ describe("Evergreen showcase: staff compliance and training", () => {
 });
 
 describe("Evergreen showcase: agency records", () => {
-  it("leaves no requirement overdue and no duplicate titles", () => {
+  it("is healthy but not perfect: one late, one in review, the rest in place, no duplicate titles", () => {
     const rows = rowsOf("requirement_definitions");
     assert.ok(rows.length >= 25);
-    assert.ok(rows.every((row) => ["compliant", "due_soon"].includes(String(row.status)) && String(row.due_on) > TODAY));
+    const late = rows.filter((row) => row.status === "overdue");
+    assert.deepEqual(late.map((row) => row.title), ["Check gait belt"]);
+    assert.ok(late.every((row) => String(row.due_on) < TODAY && !row.completed_at));
+    assert.equal(rows.filter((row) => row.status === "pending_review").length, 1);
+    assert.ok(rows.filter((row) => row.status !== "overdue").every((row) => String(row.due_on) > TODAY));
+    assert.ok(rows.filter((row) => row.status === "compliant").length / rows.length >= 0.8);
     const names = rows.map((row) => `${row.title}|${row.individual_id}|${row.site_id}`);
     assert.equal(new Set(names).size, names.length);
     assert.ok(rows.filter((row) => row.status === "due_soon").length <= 3);
@@ -365,7 +370,10 @@ describe("Evergreen showcase: agency records", () => {
         assert.ok(safetyComplete({ lines: safety.lines } as HomeSafetyReport));
       }
       const lists = rowsOf("hm_weekly_checklists").filter((row) => row.site_id === site);
-      assert.ok(lists.length >= 8 && lists.every((row) => row.status === "submitted" && row.submitted_at));
+      const open = lists.filter((row) => row.status !== "submitted");
+      assert.ok(lists.length >= 8 && lists.every((row) => row.status !== "submitted" || row.submitted_at));
+      assert.ok(open.length >= 1 && open.length <= 2, "each home missed one or two weeks, so the score is under 100%");
+      assert.ok(open.every((row) => row.status === "overdue" && !row.submitted_at && !row.attestation));
       assert.ok(rowsOf("qa_audits").some((row) => row.site_id === site && row.status === "finalized"));
       assert.ok(rowsOf("site_reviews").some((row) => row.site_id === site && row.reviewed_on));
     }

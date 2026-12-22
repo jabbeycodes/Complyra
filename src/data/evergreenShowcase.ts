@@ -186,6 +186,19 @@ const PRESCRIBED: Record<string, { schedule: string; route?: string; reason: str
   "Vitamin D": { schedule: "Daily", reason: "Low vitamin D", by: "Dr. Grace Ibarra" },
 };
 
+/**
+ * Healthy, not perfect (founder ruling): the screenshots must show what a
+ * missing item looks like, so no score may read 100%. These few gaps are on
+ * purpose. All are paperwork; no dose, consent or staff clearance is open.
+ */
+const LATE_REQUIREMENT = 736;
+const IN_REVIEW_REQUIREMENT = 709;
+const MISSED_CHECKLISTS: { site: string; weeksAgo: number }[] = [
+  { site: CEDAR, weeksAgo: 3 },
+  { site: WILLOW, weeksAgo: 2 },
+  { site: WILLOW, weeksAgo: 5 },
+];
+
 /** The register, one plain title each. Ids are the seed's own requirement ids. */
 const REQUIREMENTS: [id: number, person: number | null, site: string, title: string, category: string, owner: string, dueIn: number, soon?: boolean][] = [
   [701, 101, CEDAR, "Acknowledge updated PCSP", "PCSP acknowledgments", "alex.morgan", 189],
@@ -652,23 +665,32 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
     service_logs: [{ id: showcaseId(`log:${id}`), kind: "direct_care", detail: "Covered a day-program pickup.", staffName: manager(site).name, dateTime: centralInstant(addDaysIso(week, 2), "10:00"), createdAt: centralInstant(addDaysIso(week, 2), "10:15") }],
     attestation: { signedBy: manager(site).name, signedAt: centralInstant(addDaysIso(week, 6), "15:00"), signatureMark: manager(site).name },
   });
+  const missedChecklist = (row: ReturnType<typeof checklist>) => ({
+    ...row, status: "overdue", submitted_at: null, late: true, late_flagged_at: centralInstant(addDaysIso(row.week_of, 9), "08:00"), items: buildChecklistItems(), service_logs: [], attestation: null,
+  });
   const thisWeek = weekOfSundayIso(today);
+  const missed = new Set(MISSED_CHECKLISTS.map(({ site, weeksAgo }) => `${site}|${addDaysIso(thisWeek, -7 * weeksAgo)}`));
   const lists = [CEDAR, WILLOW].flatMap((site) => Array.from({ length: 8 }, (_, i) => addDaysIso(thisWeek, -7 * (i + 1))).map((week) => checklist(idFor("hm_weekly_checklists", { site_id: site, week_of: week }), site, week)));
   const listed = new Set(lists.map((row) => row.id));
   for (const row of existing.hm_weekly_checklists ?? []) {
     if (listed.has(String(row.id)) || row.status === "submitted" || String(row.week_of) >= thisWeek) continue;
     lists.push(checklist(String(row.id), String(row.site_id), String(row.week_of)));
   }
-  push("hm_weekly_checklists", "upsert", lists);
+  push("hm_weekly_checklists", "upsert", lists.map((row) => (missed.has(`${row.site_id}|${row.week_of}`) ? missedChecklist(row) : row)));
   push("qa_audits", "insert", convert(db.qaAudits), "agency_id,site_id,year,quarter");
   push("qa_audit_items", "insert", convert(db.qaAuditItems, { rename: { key: "item_key" }, add: { scored_at: at(-20) } }), "audit_id,item_key");
   push("qa_schedules", "insert", convert(db.qaSchedules), "agency_id,site_id");
 
   /* ---- requirement register ---- */
-  const register: ShowcaseRow[] = REQUIREMENTS.map(([id, who, site, title, category, owner, dueIn, soon]) => ({
-    id: person(id), agency_id: AGENCY_ID, individual_id: who ? person(who) : null, site_id: site, document_version_id: null, title, category, owner_user_id: staff(owner).id, due_on: day(dueIn), frequency: "Annual", source_page: 1,
-    status: soon ? "due_soon" : "compliant", evidence_note: soon ? "" : "Signed record on file.", completed_at: soon ? null : at(-14),
-  }));
+  const register: ShowcaseRow[] = REQUIREMENTS.map(([id, who, site, title, category, owner, dueIn, soon]) => {
+    const late = id === LATE_REQUIREMENT;
+    const inReview = id === IN_REVIEW_REQUIREMENT;
+    const open = soon || late || inReview;
+    return {
+      id: person(id), agency_id: AGENCY_ID, individual_id: who ? person(who) : null, site_id: site, document_version_id: null, title, category, owner_user_id: staff(owner).id, due_on: day(late ? -4 : dueIn), frequency: "Annual", source_page: 1,
+      status: late ? "overdue" : inReview ? "pending_review" : soon ? "due_soon" : "compliant", evidence_note: open ? "" : "Signed record on file.", completed_at: open ? null : at(-14),
+    };
+  });
   push("requirement_definitions", "upsert", register);
   const named = new Set(register.map((row) => row.id));
   push("requirement_definitions", "update", (existing.requirement_definitions ?? [])
