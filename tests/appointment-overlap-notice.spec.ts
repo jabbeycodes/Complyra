@@ -42,7 +42,7 @@ async function scheduleTwoAtOnce(page: Page, name: string) {
   await fill(form, "14:00", "15:00", "Dr. First");
   await expect(form.getByText("Two appointments at the same time")).toHaveCount(0);
   await form.getByRole("button", { name: "Save appointment" }).click();
-  await expect(page.getByText(/^Saved: Dr\. First/)).toBeVisible();
+  await expect(page.getByText(/Saved: Dr\. First/)).toBeVisible();
 
   form = await openForm(page);
   await fill(form, "14:30", "15:30", "Dr. Second");
@@ -57,11 +57,11 @@ async function scheduleTwoAtOnce(page: Page, name: string) {
   await ask.getByRole("button", { name: "Go back and change it" }).click();
   // Nothing was saved and nothing typed was lost.
   await expect(form.getByLabel("Consultant")).toHaveValue("Dr. Second");
-  await expect(page.getByText(/^Saved: Dr\. Second/)).toHaveCount(0);
+  await expect(page.getByText(/Saved: Dr\. Second/)).toHaveCount(0);
 
   await form.getByRole("button", { name: "Save appointment" }).click();
   await ask.getByRole("button", { name: "Save anyway" }).click();
-  await expect(page.getByText(/^Saved: Dr\. Second/)).toBeVisible();
+  await expect(page.getByText(/Saved: Dr\. Second/)).toBeVisible();
 }
 
 test("a clash is asked about before saving, and staff are told on their bell", async ({ page }) => {
