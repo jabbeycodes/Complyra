@@ -359,13 +359,6 @@
   margin: 0 0 0.375rem;
 }
 
-.cc-card-score {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  margin: 0 0 0.25rem;
-}
-
 .cc-card-facts {
   font-size: 0.9375rem;
   color: var(--color-h-374151);
@@ -567,7 +560,26 @@
   color: var(--color-ink);
 }
 .cc-wrap .cc-score-facts { color: var(--color-muted); }
-.cc-score-ring { flex: none; }
+/* Ring over legend in a narrow column; side by side where there is room. */
+.cc-wrap .cc-score-card { width: 100%; box-sizing: border-box; }
+.cc-wrap .status-mix { padding: 0; gap: 14px; }
+.cc-wrap .cc-score-card .status-mix,
+.cc-wrap .cc-card .status-mix { flex-direction: column; align-items: stretch; width: 100%; }
+.cc-wrap .cc-card .status-mix { margin: 8px 0 12px; }
+.cc-wrap .cc-section > .status-mix { max-width: 460px; margin-bottom: 12px; }
+.cc-wrap .status-mix-chart { width: 160px; align-self: center; }
+.cc-wrap .cc-card .status-mix-chart { width: 112px; }
+.cc-wrap .status-mix-legend { flex: none; }
+.cc-wrap .cc-section > .status-mix .status-mix-legend { flex: 1; }
+.cc-wrap .status-mix-legend li { font-size: 16px; text-align: left; }
+@media (min-width: 64rem) {
+  /* The title gives way so the card stays beside it; an alert keeps its own row. */
+  .cc-wrap .cc-header > div:not(.cc-score-card) { flex: 1 1 20rem; }
+  .cc-wrap .cc-header > .inline-error { flex: 1 0 100%; }
+  .cc-wrap .cc-score-card { width: 480px; }
+  .cc-wrap .cc-score-card .status-mix { flex-direction: row; align-items: center; gap: 24px; }
+  .cc-wrap .cc-score-card .status-mix-legend { flex: 1; }
+}
 .cc-wrap .cc-title { font-family: var(--font-display); letter-spacing: var(--tracking-display); }
 .cc-wrap .cc-item-title { justify-content: flex-start; text-align: left; }
 .cc-wrap .cc-card { min-width: 0; max-width: 100%; box-sizing: border-box; }

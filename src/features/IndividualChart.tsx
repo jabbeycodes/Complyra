@@ -116,6 +116,8 @@ import TrainingSignCard from "./TrainingSignCard";
 // section — sits with the profile/context blocks, before the clinical
 // trackers below).
 import LifeEventsCard from "./lifeEvents/LifeEventsCard";
+import EmergencySheetCard from "./emergencySheet/EmergencySheetCard";
+import { loadEmergencySheet } from "./emergencySheet/loadEmergencySheet";
 import FamilyAccessCard from "./family/FamilyAccessCard";
 // Issue #81: agency-branded Individual face sheet (distinct from the
 // appointment-scoped consultation packet).
@@ -714,6 +716,12 @@ export default function IndividualChart({
             api.updateIndividualDiagnosis(chartPerson.id, diagnosis).then(() => undefined)
           }
           onPrintProfile={printProfile}
+          emergencySheetSlot={
+            <EmergencySheetCard
+              profile={profile}
+              load={() => loadEmergencySheet({ api, session: chartSession, workspace, individualId })}
+            />
+          }
           photoSlot={<ProfilePhoto person={chartPerson} />}
           intakeSlot={
             <IntakeStatus

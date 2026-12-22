@@ -297,6 +297,11 @@
   letter-spacing: -0.02em;
 }
 
+/* My New Hire Binder: air between the ring's legend and the line under it. */
+.binder-donut + .msh-status-text {
+  margin-top: 16px;
+}
+
 /* Personal compliance card (below Today's tracking — a separate clock) */
 .msh-compliance-card {
   display: flex;

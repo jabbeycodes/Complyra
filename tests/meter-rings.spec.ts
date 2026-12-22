@@ -13,6 +13,14 @@ async function signIn(page: Page) {
   await page.getByRole("button", { name: "Sign in" }).click();
 }
 
+async function pickCedar(page: Page) {
+  const cedarHome = page.getByRole("button", { name: /Cedar House/ }).first();
+  const home = page.getByRole("heading", { name: "Today at Cedar House" });
+  await cedarHome.or(home).first().waitFor();
+  if (!(await home.isVisible())) await cedarHome.click();
+  await home.waitFor();
+}
+
 const BRAND = [
   "rgb(47, 70, 48)", // deep Moss: in place
   "rgb(111, 129, 92)", // Sage: waiting for review
@@ -41,17 +49,16 @@ test("desktop: house rings, score cards and audit readiness share the brand ring
   await expect(page.locator(".score-card .status-mix-total")).toHaveCount(3, { timeout: 30_000 });
   await expectBrandRings(page, ".score-card");
   await page.goto("/#/audit-me");
-  await expect(page.getByRole("img", { name: /^Agency score \d+ of 100$/ })).toBeVisible({ timeout: 30_000 });
+  const agency = page.getByRole("figure", { name: /^Agency score \d+ of 100 status mix/ });
+  await expect(agency).toBeVisible({ timeout: 30_000 });
+  await expect(agency.locator(".status-mix-legend li")).toHaveCount(3);
   await expectBrandRings(page, ".cc-wrap");
 });
 
 test("phone: home rings show the score, and a mini ring stays mini", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page);
-  const cedarHome = page.getByRole("button", { name: /Cedar House/ }).first();
-  const home = page.getByRole("heading", { name: "Today at Cedar House" });
-  await cedarHome.or(home).first().waitFor();
-  if (!(await home.isVisible())) await cedarHome.click();
+  await pickCedar(page);
   const house = page.locator(".msh-band-house", { hasText: "Cedar House" });
   await expect(house.locator(".status-mix-total")).toHaveText(
     (await house.locator(".msh-band-house-score strong").textContent())!,
@@ -64,4 +71,37 @@ test("phone: home rings show the score, and a mini ring stays mini", async ({ pa
   const strip = page.locator(".personal-strip .meter-ring");
   await expect(strip).toBeVisible({ timeout: 30_000 });
   expect((await strip.boundingBox())!.width).toBeLessThanOrEqual(80);
+});
+
+test("house page and QA audit rings carry the same score as the text beside them", async ({ page }) => {
+  await signIn(page);
+  const sidebar = page.locator(".sidebar");
+  await sidebar.getByRole("button", { name: "Sites & programs", exact: true }).click();
+  await page.locator(".location-card", { hasText: "Cedar" }).first().click();
+  await expect(page.locator(".site-hero .status-mix-total")).toHaveText(
+    (await page.locator(".site-hero-score strong").textContent())!,
+  );
+  await expectBrandRings(page, ".site-hero");
+  await sidebar.getByRole("button", { name: "QA Review", exact: true }).click();
+  await page.locator(".qa-list button", { hasText: "Cedar House" }).first().click();
+  const summary = page.locator(".qa-score-summary");
+  await expect(summary.locator(".status-mix-total")).toHaveText(/^\d+%$/, { timeout: 30_000 });
+  await expect(summary.locator(".status-mix-total")).toHaveText(
+    (await summary.locator(":scope > div strong").first().textContent())!,
+  );
+  await expectBrandRings(page, ".qa-score-summary");
+});
+
+test("phone: the New Hire Binder opens on its ring", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page);
+  await pickCedar(page);
+  await page.getByRole("button", { name: /My Hub/ }).first().click();
+  const back = page.getByRole("button", { name: "‹ My Hub" });
+  if (await back.isVisible()) await back.click();
+  await page.getByRole("button", { name: /New Hire Binder/ }).first().click();
+  const ring = page.locator(".binder-donut");
+  await expect(ring).toBeVisible({ timeout: 30_000 });
+  await expect(ring.locator(".status-mix-legend li")).not.toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
