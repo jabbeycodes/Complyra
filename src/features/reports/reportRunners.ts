@@ -1,3 +1,4 @@
+import { everyStaff } from "../../data/staffDeactivation";
 import type { ComplyraApi, WorkspaceView } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import { metrics } from "../../domain";
@@ -346,7 +347,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
         location: note.location?.trim() || person.site,
         staffTitle:
           note.staffTitle?.trim() ||
-          ctx.workspace.staff.find((member) => member.id === note.staffUserId)?.role ||
+          everyStaff(ctx.workspace).find((member) => member.id === note.staffUserId)?.role ||
           "",
       }));
     const program =

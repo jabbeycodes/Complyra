@@ -83,6 +83,8 @@ export interface Profile {
   supervisorId?: string | null;
   /** Set when the person deleted their account (Apple 5.1.1(v)). */
   deletedAt?: string | null;
+  /** T664: set while the account is deactivated (sign-in off, records kept). */
+  deactivatedAt?: string | null;
 }
 
 export interface Membership {

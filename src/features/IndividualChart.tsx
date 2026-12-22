@@ -1,3 +1,4 @@
+import { everyStaff } from "../data/staffDeactivation";
 import Consents from "./consents/Consents";
 import CareScreeningSection from "./CareScreeningSection";
 import { canViewIndividualReadiness, useIndividualReadiness } from "./readiness/useIndividualReadiness";
@@ -504,7 +505,7 @@ export default function IndividualChart({
     };
     const { from, to } = printed;
     const titleById = new Map(
-      (workspace.staff ?? []).map((member) => [
+      everyStaff(workspace).map((member) => [
         member.id,
         member.role || roleLabel(member.roleKey),
       ]),
@@ -1445,7 +1446,7 @@ export default function IndividualChart({
               return waiverServiceNames().includes(label) ? label : "";
             })()}
             staffTitles={Object.fromEntries(
-              (workspace?.staff ?? []).map((member) => [
+              everyStaff(workspace).map((member) => [
                 member.id,
                 member.role || roleLabel(member.roleKey),
               ]),
