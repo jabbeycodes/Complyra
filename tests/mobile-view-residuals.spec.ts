@@ -89,6 +89,38 @@ for (const width of [390, 1280]) {
     await closed("picked result");
   });
 
+  // PR #528 review, round 2: a new page used to glide up from where the last
+  // one was scrolled to. For that half second its content passed under the
+  // header, so a tap aimed at the page landed on the open search field.
+  test(`T584 at ${width}px: a page opened from far down starts at the top, so the first outside tap closes search`, async ({ page }) => {
+    await openMobile(page, width);
+    await toPage(page, "Audit center");
+    await expect(page.getByRole("button", { name: "Export audit register" })).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("button", { name: "Open navigation" }).click();
+    const link = page.locator(".sidebar").getByRole("button", { name: "Supply forecast", exact: true });
+    await expect(link).toBeVisible();
+    await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }));
+    expect(await page.evaluate(() => window.scrollY), "the last page was scrolled down").toBeGreaterThan(400);
+    // Read in the page, on the first frame that names the new one: a script
+    // out here is too slow to see the glide every time.
+    const seen = await link.evaluate(async (el: HTMLElement) => {
+      el.click();
+      const named = () => document.querySelector(".breadcrumb strong")?.textContent === "Supply forecast";
+      while (!named()) await new Promise(requestAnimationFrame);
+      const first = window.scrollY;
+      await new Promise(requestAnimationFrame);
+      return [first, window.scrollY];
+    });
+    expect(seen, "at the top from the first frame").toEqual([0, 0]);
+
+    const search = page.locator(".topbar .global-search");
+    await search.click();
+    await expect(search).toHaveAttribute("data-expanded", "");
+    const heading = (await page.getByRole("heading", { level: 1 }).boundingBox())!;
+    await page.mouse.click(heading.x + 20, heading.y + heading.height / 2);
+    await expect(search).not.toHaveAttribute("data-expanded");
+  });
+
   test(`T634/T636/T655 at ${width}px: tables and buttons stay inside the column`, async ({ page }) => {
     await openMobile(page, width);
     await toPage(page, "Checklist assignments");

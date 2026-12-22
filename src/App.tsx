@@ -1179,6 +1179,12 @@ function WorkspaceApp() {
     };
     window.setTimeout(tick, 50);
   }
+  // A page that opens starts at the top at once. Gliding there took half a
+  // second in which its content passed under the header, so a tap aimed at
+  // the page landed on the header instead (PR #528: on the open search).
+  function startAtTop() {
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
   function navigate(next: string, nextStatus = "All statuses") {
     if (!pageVisible(session!, next)) return;
     if (next !== "Individual chart") setPerson(null);
@@ -1190,7 +1196,7 @@ function WorkspaceApp() {
     setQuery("");
     setMobileOpen(false);
     pushRoute(routeHash({ page: next }));
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    startAtTop();
   }
   // NAV-AUDIT: each page change is a history entry, so the browser's Back
   // and Forward buttons move between pages instead of leaving the app.
@@ -1291,7 +1297,7 @@ function WorkspaceApp() {
     const id = individuals.find((p) => p.name === name)?.id ??
       workspace?.dischargedIndividuals?.find((p) => p.name === name)?.id;
     if (id) pushRoute(routeHash({ page: "Individual chart", individualId: id }));
-    if (!sectionId) window.scrollTo({ top: 0, behavior: "smooth" });
+    if (!sectionId) startAtTop();
   }
   function closePersonChart() {
     const back = chartReturn;
@@ -1321,7 +1327,7 @@ function WorkspaceApp() {
     setQuery("");
     setMobileOpen(false);
     pushRoute(routeHash({ page: "Site detail", siteId }));
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    startAtTop();
   }
   function selectRequirement(r: Requirement) {
     setSelectedId(r.id);
