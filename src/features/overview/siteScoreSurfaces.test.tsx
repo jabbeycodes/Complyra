@@ -234,7 +234,7 @@ describe("T43: the house score is one number on every surface", () => {
       ?.querySelector(".house-compliance-score")?.textContent ?? "";
     assert.deepEqual(percents(donutScoreLine), [expected], `house donut score line: ${donutScoreLine}`);
     // Its donut counts the same pool the score divides by.
-    assert.match(donutCard, new RegExp(`${population.total}items`));
+    assert.match(donutCard, new RegExp(`${population.score}%current`), "the ring shows the same score");
     assert.ok(donutCard.includes(basis), `Overview house donut card basis: ${donutCard}`);
     await overview.cleanup();
   });

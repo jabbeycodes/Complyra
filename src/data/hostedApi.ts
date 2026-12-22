@@ -3649,7 +3649,7 @@ export class HostedApi implements ComplyraApi {
     }
     const { data, error } = await this.client
       .from("agencies")
-      .select("id, name, agency_code, state_code, provisioned_by, status")
+      .select("id, name, agency_code, state_code, provisioned_by, status, email, phone")
       .order("name");
     throwIf(error, "Could not load agencies.");
     return (data ?? []).map((row) => ({
@@ -3659,6 +3659,8 @@ export class HostedApi implements ComplyraApi {
       stateCode: String(row.state_code),
       provisionedBy: row.provisioned_by === "platform" ? "platform" : "self",
       status: row.status as AgencyStatus,
+      email: String(row.email ?? ""),
+      phone: String(row.phone ?? ""),
     }));
   }
 
@@ -3669,7 +3671,7 @@ export class HostedApi implements ComplyraApi {
     }
     const { data, error } = await this.client
       .from("agencies")
-      .select("id, name, agency_code, state_code, provisioned_by, status")
+      .select("id, name, agency_code, state_code, provisioned_by, status, email, phone")
       .eq("status", "pending")
       .order("name");
     throwIf(error, "Could not load pending agencies.");
@@ -3680,6 +3682,8 @@ export class HostedApi implements ComplyraApi {
       stateCode: String(row.state_code),
       provisionedBy: row.provisioned_by === "platform" ? "platform" : "self",
       status: "pending",
+      email: String(row.email ?? ""),
+      phone: String(row.phone ?? ""),
     }));
   }
 
@@ -16307,6 +16311,21 @@ export class HostedApi implements ComplyraApi {
       .order("created_at", { ascending: false });
     throwIf(error, "Could not load medication orders.");
     return ((data ?? []) as Record<string, unknown>[]).map(mapMedicationOrder);
+  }
+
+  async hasActiveMedicationOrder(): Promise<boolean> {
+    const session = await this.requireSession();
+    if (!canViewMedicationOrders(session.roleKey)) {
+      throw new Error("You cannot view medication orders.");
+    }
+    const { data, error } = await this.client
+      .from("medication_orders")
+      .select("id")
+      .eq("agency_id", session.agencyId)
+      .eq("status", "active")
+      .limit(1);
+    throwIf(error, "Could not check medication orders.");
+    return (data ?? []).length > 0;
   }
 
   async listMedicationOrderWorklist(): Promise<MedicationOrderView[]> {

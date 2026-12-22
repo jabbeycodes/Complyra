@@ -1,3 +1,4 @@
+import { METER_COLORS } from "../../components/meterTones";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { PlanStackView } from "../../data/planStack";
@@ -237,9 +238,9 @@ test("tile segments wear the house-donut palette with renamable labels", () => {
   assert.deepEqual(
     segs.map((s) => [s.label, s.count, s.color]),
     [
-      ["Ready", 3, "#4d6b42"],
-      ["Due soon", 1, "#c49c60"],
-      ["Not ready", 2, "#b56a4e"],
+      ["Ready", 3, METER_COLORS.good],
+      ["Due soon", 1, METER_COLORS.due],
+      ["Not ready", 2, METER_COLORS.missing],
     ],
   );
 });

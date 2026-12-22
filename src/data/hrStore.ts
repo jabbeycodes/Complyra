@@ -560,6 +560,8 @@ export interface KioskTestSeed {
 export interface HrStore {
   /* Shifts */
   listShifts(fromIso: string, toIso: string, siteId?: string): Promise<HrShift[]>;
+  /** T645: whether the agency has any shift that is not cancelled. */
+  hasAnyShift(): Promise<boolean>;
   createShift(input: HrShiftInput): Promise<HrShift>;
   updateShift(id: string, patch: Partial<HrShiftInput>): Promise<HrShift>;
   deleteShift(id: string): Promise<void>;
@@ -2065,6 +2067,17 @@ export class SupabaseHrStore implements HrStore {
     if (!swapTargetVisible(scope, this.userId, targetStaffId)) {
       throw new Error(SWAP_TARGET_OUT_OF_SCOPE);
     }
+  }
+
+  async hasAnyShift(): Promise<boolean> {
+    const { data, error } = await this.client
+      .from("hr_shifts")
+      .select("id")
+      .eq("agency_id", this.agencyId)
+      .neq("status", "cancelled")
+      .limit(1);
+    throwIf(error, "Could not check shifts");
+    return (data ?? []).length > 0;
   }
 
   async listShifts(fromIso: string, toIso: string, siteId?: string): Promise<HrShift[]> {
@@ -6270,6 +6283,10 @@ class LocalHrStore implements HrStore {
       if (!byId.has(shift.id)) byId.set(shift.id, shift);
     }
     return [...byId.values()];
+  }
+
+  async hasAnyShift(): Promise<boolean> {
+    return this.agencyShifts().some((s) => s.status !== "cancelled");
   }
 
   async listShifts(fromIso: string, toIso: string, siteId?: string): Promise<HrShift[]> {

@@ -286,6 +286,9 @@ export interface PendingAgency {
   stateCode: string;
   provisionedBy: AgencyProvisionedBy;
   status: AgencyStatus;
+  /** T646: how the reviewer reaches the applicant, when they gave it. */
+  email?: string;
+  phone?: string;
 }
 
 export interface PacketDetail {
