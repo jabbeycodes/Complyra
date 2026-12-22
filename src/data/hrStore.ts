@@ -166,6 +166,17 @@ import {
   TIMECARD_NOTHING_TO_SUBMIT,
   type HrTimecardDoubleApproval,
 } from "./payrollIntegrity";
+import {
+  PAY_PERIOD_NOT_STARTED_LOCK,
+  closeRefusalMessage,
+  payDateProblem,
+  payPeriodCloseBlockers,
+  type PayPeriodCloseInput,
+  type PayrollBlocker,
+  type PayrollBlockerCode,
+  type PayrollCloseStage,
+  type PayrollLabels,
+} from "./payrollCloseCheck";
 import { summarizePayPeriod } from "./payPeriod";
 import { notifyReadinessChanged } from "./readinessSignal";
 import {
@@ -589,9 +600,25 @@ export interface HrStore {
   ): Promise<HrPunchCorrection>;
   /* Pay periods + timecard approvals */
   listPayPeriods(): Promise<HrPayPeriod[]>;
-  createPayPeriod(startsOn: string, endsOn: string): Promise<HrPayPeriod>;
-  lockPayPeriod(id: string): Promise<HrPayPeriod>;
-  markPayPeriodExported(id: string): Promise<HrPayPeriod>;
+  /** T639: an optional pay date (on or after the period's last day, within 31 days). */
+  createPayPeriod(startsOn: string, endsOn: string, payDate?: string | null): Promise<HrPayPeriod>;
+  /**
+   * T638: lock / export are refused while the period has unfinished items
+   * (checkPayPeriodClose) unless `close.overrideReason` says why; the reason
+   * and the items are stored and logged.
+   */
+  lockPayPeriod(id: string, close?: PayPeriodCloseInput): Promise<HrPayPeriod>;
+  markPayPeriodExported(id: string, close?: PayPeriodCloseInput): Promise<HrPayPeriod>;
+  /**
+   * T638: what is still unfinished before a lock or export, in plain words
+   * (public.pay_period_close_check). `labels` names people and houses for
+   * the local store; the hosted store reads names server-side.
+   */
+  checkPayPeriodClose?(
+    periodId: string,
+    stage: PayrollCloseStage,
+    labels?: PayrollLabels,
+  ): Promise<PayrollBlocker[]>;
   /**
    * D64 / T443: reopen a locked or exported period. The reason is required
    * (the database refuses a reopen without one) and is written to the
@@ -1076,6 +1103,15 @@ function mapPeriod(r: Record<string, unknown>): HrPayPeriod {
     reopenReason: r.reopen_reason == null ? null : String(r.reopen_reason),
     reopenedBy: r.reopened_by == null ? null : String(r.reopened_by),
     reopenedAt: r.reopened_at == null ? null : String(r.reopened_at),
+    payDate: r.pay_date == null ? null : String(r.pay_date),
+    lockOverrideReason: r.lock_override_reason == null ? null : String(r.lock_override_reason),
+    lockOverrideBy: r.lock_override_by == null ? null : String(r.lock_override_by),
+    lockOverrideAt: r.lock_override_at == null ? null : String(r.lock_override_at),
+    lockOverrideBlockers: Array.isArray(r.lock_override_blockers) ? r.lock_override_blockers.map(String) : null,
+    exportOverrideReason: r.export_override_reason == null ? null : String(r.export_override_reason),
+    exportOverrideBy: r.export_override_by == null ? null : String(r.export_override_by),
+    exportOverrideAt: r.export_override_at == null ? null : String(r.export_override_at),
+    exportOverrideBlockers: Array.isArray(r.export_override_blockers) ? r.export_override_blockers.map(String) : null,
   };
 }
 
@@ -2343,7 +2379,9 @@ export class SupabaseHrStore implements HrStore {
     return (data ?? []).map(mapPeriod);
   }
 
-  async createPayPeriod(startsOn: string, endsOn: string): Promise<HrPayPeriod> {
+  async createPayPeriod(startsOn: string, endsOn: string, payDate?: string | null): Promise<HrPayPeriod> {
+    const payProblem = payDateProblem(endsOn, payDate);
+    if (payProblem) throw new Error(payProblem);
     const { data, error } = await this.client
       .from("hr_pay_periods")
       .insert({
@@ -2351,6 +2389,7 @@ export class SupabaseHrStore implements HrStore {
         starts_on: startsOn,
         ends_on: endsOn,
         status: "open",
+        ...(payDate ? { pay_date: payDate } : {}),
       })
       .select()
       .single();
@@ -2368,10 +2407,19 @@ export class SupabaseHrStore implements HrStore {
     id: string,
     status: HrPayPeriod["status"],
     reopenReason?: string,
+    overrideReason?: string,
   ): Promise<HrPayPeriod> {
+    // T638: the close gate (private.guard_hr_pay_period_close) reads the
+    // override reason once and clears it; without one, a period with
+    // unfinished items is refused with the list.
+    const note = overrideReason?.trim();
     const { data, error } = await this.client
       .from("hr_pay_periods")
-      .update(status === "open" ? { status, reopen_reason: reopenReason ?? null } : { status })
+      .update(
+        status === "open"
+          ? { status, reopen_reason: reopenReason ?? null }
+          : { status, ...(note ? { close_override_note: note } : {}) },
+      )
       .eq("id", id)
       .eq("agency_id", this.agencyId)
       .select()
@@ -2380,12 +2428,25 @@ export class SupabaseHrStore implements HrStore {
     return mapPeriod(data as Record<string, unknown>);
   }
 
-  async lockPayPeriod(id: string): Promise<HrPayPeriod> {
-    return this.setPeriodStatus(id, "locked");
+  async lockPayPeriod(id: string, close?: PayPeriodCloseInput): Promise<HrPayPeriod> {
+    return this.setPeriodStatus(id, "locked", undefined, close?.overrideReason);
   }
 
-  async markPayPeriodExported(id: string): Promise<HrPayPeriod> {
-    return this.setPeriodStatus(id, "exported");
+  async markPayPeriodExported(id: string, close?: PayPeriodCloseInput): Promise<HrPayPeriod> {
+    return this.setPeriodStatus(id, "exported", undefined, close?.overrideReason);
+  }
+
+  async checkPayPeriodClose(periodId: string, stage: PayrollCloseStage): Promise<PayrollBlocker[]> {
+    const { data, error } = await this.client.rpc("pay_period_close_check", {
+      p_period_id: periodId,
+      p_stage: stage,
+    });
+    throwIf(error, "Could not check this pay period");
+    return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+      code: String(r.code) as PayrollBlockerCode,
+      staffId: r.staff_id == null ? null : String(r.staff_id),
+      message: String(r.message),
+    }));
   }
 
   async reopenPayPeriod(id: string, reason: string): Promise<HrPayPeriod> {
@@ -6516,9 +6577,11 @@ class LocalHrStore implements HrStore {
     return [...this.load().periods].sort((a, b) => (a.startsOn < b.startsOn ? 1 : -1));
   }
 
-  async createPayPeriod(startsOn: string, endsOn: string): Promise<HrPayPeriod> {
+  async createPayPeriod(startsOn: string, endsOn: string, payDate?: string | null): Promise<HrPayPeriod> {
     return this.mutate((b) => {
       if (endsOn < startsOn) throw new Error("The end date can't be before the start date.");
+      const payProblem = payDateProblem(endsOn, payDate);
+      if (payProblem) throw new Error(payProblem);
       // T457: mirrors private.guard_hr_pay_period_overlap.
       const other = overlappingPayPeriod(b.periods, startsOn, endsOn);
       if (other) throw new Error(payPeriodOverlapMessage(other));
@@ -6530,14 +6593,23 @@ class LocalHrStore implements HrStore {
         status: "open",
         lockedBy: null,
         lockedAt: null,
+        payDate: payDate || null,
       };
       b.periods.push(period);
       return period;
     });
   }
 
-  /** Mirrors private.guard_hr_pay_period's transition rules (D64). */
-  private setPeriodStatus(id: string, status: HrPayPeriod["status"], reopenReason?: string): HrPayPeriod {
+  /**
+   * Mirrors private.guard_hr_pay_period's transition rules (D64) and the
+   * T638 close gate (private.guard_hr_pay_period_close).
+   */
+  private setPeriodStatus(
+    id: string,
+    status: HrPayPeriod["status"],
+    reopenReason?: string,
+    close?: PayPeriodCloseInput,
+  ): HrPayPeriod {
     return this.mutate((b) => {
       const p = b.periods.find((x) => x.id === id);
       if (!p) throw new Error("Pay period not found.");
@@ -6547,7 +6619,38 @@ class LocalHrStore implements HrStore {
       if (status === "locked" && p.status === "exported") {
         throw new Error("An exported pay period can only be reopened.");
       }
+      const stage: PayrollCloseStage | null =
+        status === "locked" && p.status === "open" ? "lock" : status === "exported" ? "export" : null;
+      if (stage) {
+        if (stage === "lock" && p.startsOn > agencyToday()) throw new Error(PAY_PERIOD_NOT_STARTED_LOCK);
+        const blockers = this.closeBlockers(b, p, stage, close?.labels);
+        const note = close?.overrideReason?.trim() ?? "";
+        if (blockers.length > 0) {
+          if (!note) throw new Error(closeRefusalMessage(stage, blockers));
+          if (note.length > 1000) throw new Error("Keep the reason under 1,000 characters.");
+          const at = nowIso();
+          if (stage === "lock") {
+            p.lockOverrideReason = note;
+            p.lockOverrideBy = this.userId;
+            p.lockOverrideAt = at;
+            p.lockOverrideBlockers = blockers.map((x) => x.message);
+          } else {
+            p.exportOverrideReason = note;
+            p.exportOverrideBy = this.userId;
+            p.exportOverrideAt = at;
+            p.exportOverrideBlockers = blockers.map((x) => x.message);
+          }
+        }
+      }
       if (status === "open" && p.status !== "open") {
+        p.lockOverrideReason = null;
+        p.lockOverrideBy = null;
+        p.lockOverrideAt = null;
+        p.lockOverrideBlockers = null;
+        p.exportOverrideReason = null;
+        p.exportOverrideBy = null;
+        p.exportOverrideAt = null;
+        p.exportOverrideBlockers = null;
         const why = (reopenReason ?? "").trim();
         if (!why) throw new Error("Say why this pay period is being reopened.");
         p.reopenReason = why;
@@ -6567,12 +6670,45 @@ class LocalHrStore implements HrStore {
     });
   }
 
-  async lockPayPeriod(id: string): Promise<HrPayPeriod> {
-    return this.setPeriodStatus(id, "locked");
+  async lockPayPeriod(id: string, close?: PayPeriodCloseInput): Promise<HrPayPeriod> {
+    return this.setPeriodStatus(id, "locked", undefined, close);
   }
 
-  async markPayPeriodExported(id: string): Promise<HrPayPeriod> {
-    return this.setPeriodStatus(id, "exported");
+  async markPayPeriodExported(id: string, close?: PayPeriodCloseInput): Promise<HrPayPeriod> {
+    return this.setPeriodStatus(id, "exported", undefined, close);
+  }
+
+  async checkPayPeriodClose(
+    periodId: string,
+    stage: PayrollCloseStage,
+    labels?: PayrollLabels,
+  ): Promise<PayrollBlocker[]> {
+    const b = this.load();
+    const p = b.periods.find((x) => x.id === periodId);
+    if (!p) throw new Error("Pay period not found.");
+    return this.closeBlockers(b, p, stage, labels);
+  }
+
+  /** T638: mirrors private.pay_period_close_blockers. */
+  private closeBlockers(
+    b: LocalBucket,
+    period: HrPayPeriod,
+    stage: PayrollCloseStage,
+    labels?: PayrollLabels,
+  ): PayrollBlocker[] {
+    return payPeriodCloseBlockers({
+      period,
+      stage,
+      periods: b.periods,
+      approvals: b.approvals,
+      punches: b.punches,
+      rates: b.payRates ?? [],
+      labels: labels ?? {
+        staffName: (id) => b.kioskDisplayNames?.[id] || "A staff member",
+        siteName: () => "a house",
+      },
+      today: agencyToday(),
+    });
   }
 
   async reopenPayPeriod(id: string, reason: string): Promise<HrPayPeriod> {

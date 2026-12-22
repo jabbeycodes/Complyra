@@ -100,19 +100,8 @@ export function approvedSiteSplit(
   options: PayPeriodOptions = {},
 ): SiteHours[] | null {
   const frozen = approvedTimecardSummary(approval, period, options);
-  if (!frozen || !approval?.approvedPunches) return null;
-  const siteOf = new Map(livePunches.map((p) => [p.id, p.siteId]));
-  const snapshot: HrPunch[] = approval.approvedPunches.map((p) => ({
-    id: p.id,
-    agencyId: "",
-    siteId: siteOf.get(p.id) ?? null,
-    staffId: approval.staffId,
-    kind: p.kind,
-    punchedAt: p.punchedAt,
-    source: "approved",
-    note: null,
-    shiftId: null,
-  }));
+  const snapshot = approvedSnapshotPunches(approval, livePunches);
+  if (!frozen || !snapshot) return null;
   const split = splitPayPeriodBySite(snapshot, period, options);
   const sum = split.reduce(
     (acc, s) => ({
@@ -125,6 +114,103 @@ export function approvedSiteSplit(
     return null;
   }
   return split;
+}
+
+/**
+ * An approval's frozen punch snapshot as punches, each carrying the site of
+ * the live punch with the same id (the snapshot stores no site). Null when
+ * the timecard is not approved or has no snapshot.
+ */
+export function approvedSnapshotPunches(
+  approval: HrTimecardApproval | null,
+  livePunches: readonly HrPunch[],
+): HrPunch[] | null {
+  if (approval?.status !== "approved" || !approval.approvedPunches) return null;
+  const siteOf = new Map(livePunches.map((p) => [p.id, p.siteId]));
+  return approval.approvedPunches.map((p) => ({
+    id: p.id,
+    agencyId: "",
+    siteId: siteOf.get(p.id) ?? null,
+    staffId: approval.staffId,
+    kind: p.kind,
+    punchedAt: p.punchedAt,
+    source: "approved",
+    note: null,
+    shiftId: null,
+  }));
+}
+
+/** T640: one work week where someone worked at two or more pay rates and earned overtime. */
+export interface WeightedRateWeek {
+  /** First and last day of the work week inside the period (YYYY-MM-DD). */
+  startsOn: string;
+  endsOn: string;
+  /** The distinct rates worked that week, as stored ("16.00"). */
+  rates: string[];
+  /** Straight-time pay for the week ÷ hours worked (29 CFR 778.115). */
+  regularRate: number;
+  overtimeMinutes: number;
+  /** 1.5 × the weighted regular rate. */
+  overtimeRate: number;
+}
+
+function addDaysIso(date: string, days: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * T640: a PREVIEW of the weighted-average regular rate for each work week
+ * in which a person worked at two or more different rates and earned
+ * overtime. FLSA: overtime is due per work week (29 CFR 778.104), and with
+ * several straight-time rates the regular rate is the week's straight-time
+ * pay divided by its hours (29 CFR 778.115). Complyrer does not run payroll:
+ * this is shown so the person exporting can sanity-check what the payroll
+ * processor will calculate. Weeks with a missing rate are skipped (no
+ * honest estimate exists). Hours in the same week before the period starts
+ * count toward overtime but are not part of this period's average.
+ */
+export function weightedRatePreview(input: {
+  punches: readonly HrPunch[];
+  staffId: string;
+  period: PayPeriodRange;
+  options?: PayPeriodOptions;
+  rates: readonly Pick<HrStaffSitePayRate, "staffId" | "siteId" | "hourlyRate">[];
+}): WeightedRateWeek[] {
+  const options = input.options ?? {};
+  const weekday = new Date(`${input.period.startsOn}T00:00:00Z`).getUTCDay();
+  let weekStart = addDaysIso(
+    input.period.startsOn,
+    -(options.weekStartsOn === "monday" ? (weekday + 6) % 7 : weekday),
+  );
+  const out: WeightedRateWeek[] = [];
+  while (weekStart <= input.period.endsOn) {
+    const weekEnd = addDaysIso(weekStart, 6);
+    const range = {
+      startsOn: weekStart < input.period.startsOn ? input.period.startsOn : weekStart,
+      endsOn: weekEnd > input.period.endsOn ? input.period.endsOn : weekEnd,
+    };
+    const split = splitPayPeriodBySite([...input.punches], range, options).filter((s) => s.totalMinutes > 0);
+    const priced = split.map((s) => ({ s, rate: payRateFor(input.rates, input.staffId, s.siteId) }));
+    const overtime = split.reduce((a, s) => a + s.overtimeMinutes, 0);
+    const distinct = [...new Set(priced.map((p) => p.rate).filter((r): r is string => r !== null))];
+    if (overtime > 0 && distinct.length >= 2 && priced.every((p) => p.rate !== null)) {
+      const minutes = priced.reduce((a, p) => a + p.s.totalMinutes, 0);
+      const straight = priced.reduce((a, p) => a + Number(p.rate) * (p.s.totalMinutes / 60), 0);
+      const regularRate = straight / (minutes / 60);
+      out.push({
+        startsOn: range.startsOn,
+        endsOn: range.endsOn,
+        rates: distinct,
+        regularRate,
+        overtimeMinutes: overtime,
+        overtimeRate: regularRate * 1.5,
+      });
+    }
+    weekStart = addDaysIso(weekStart, 7);
+  }
+  return out;
 }
 
 export interface StaffPayrollInput {

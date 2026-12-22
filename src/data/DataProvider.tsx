@@ -5,6 +5,7 @@ import { LoadStallWatchdog, workspaceLoadPending } from "./loadWatchdog";
 import type { LoginInput, SessionUser } from "./types";
 import { LOGIN_NO_MEMBERSHIP_MESSAGE } from "./types";
 import type { ViewerHome } from "./familyAccess";
+import { clearSessionEnded, markSessionEnded } from "../auth/sessionEndedNotice";
 
 export interface DataContextValue {
   api: ComplyraApi;
@@ -86,7 +87,17 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setLoading(false);
   }
 
-  useEffect(() => api.watchSessionLoss?.(clearSession), [api]);
+  // A deliberate sign-out also ends the session; only a session that ended
+  // on its own leaves the "your session ended" note for the sign-in screen.
+  const signingOut = useRef(false);
+  useEffect(
+    () =>
+      api.watchSessionLoss?.(() => {
+        if (!signingOut.current) markSessionEnded();
+        clearSession();
+      }),
+    [api],
+  );
 
   async function refresh(nextSession?: SessionUser | null) {
     const request = ++requestId.current;
@@ -200,8 +211,16 @@ export function DataProvider({ children }: { children: ReactNode }) {
           await refresh(ready).catch(() => {});
         },
         signOut: async () => {
+          signingOut.current = true;
+          clearSessionEnded();
           clearSession();
-          await api.signOut();
+          try {
+            await api.signOut();
+          } finally {
+            setTimeout(() => {
+              signingOut.current = false;
+            }, 1000);
+          }
         },
         deleteAccount: async () => {
           await api.deleteMyAccount();

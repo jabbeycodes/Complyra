@@ -904,7 +904,8 @@ describe("settled time stays settled, and nobody decides their own", () => {
     const p = await period();
     const c = await store.requestPunchCorrection(punch.id, {
       requestedKind: "in", requestedAt: todayAt(7), reason: "Earlier" });
-    await store.lockPayPeriod(p.id);
+    // T638: today's period hasn't ended, so locking it needs a stated reason.
+    await store.lockPayPeriod(p.id, { overrideReason: "Locking a running period for this test" });
     await assert.rejects(() => store.decidePunchCorrection(c.id, true), /locked/);
     await assert.rejects(() => store.submitTimecard(p.id), /locked/);
     // D64 / T443: a reopen needs a reason.
@@ -940,8 +941,11 @@ describe("settled time stays settled, and nobody decides their own", () => {
       );
       // D64: a period is locked before it is exported (the database refuses open → exported).
       await assert.rejects(() => reviewer().markPayPeriodExported(p.id), /Lock the pay period/);
-      await reviewer().lockPayPeriod(p.id);
-      await reviewer().markPayPeriodExported(p.id);
+      // T638: today's period hasn't ended, so locking it needs a stated reason.
+      await reviewer().lockPayPeriod(p.id, { overrideReason: "Locking a running period for this test" });
+      // T638: the manual punches carry no house, so the export names a blank pay rate first.
+      await assert.rejects(() => reviewer().markPayPeriodExported(p.id), /blank pay rate/);
+      await reviewer().markPayPeriodExported(p.id, { overrideReason: "No rate needed for this test" });
       await assert.rejects(
         () => reviewer().decideTimecard(p.id, SEED.staffId, "changes_requested", "x"),
         /sent to payroll/,

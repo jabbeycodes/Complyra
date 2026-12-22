@@ -148,6 +148,20 @@ export interface HrPayPeriod {
   reopenReason?: string | null;
   reopenedBy?: string | null;
   reopenedAt?: string | null;
+  /** T639: the day staff are paid for this period (optional). */
+  payDate?: string | null;
+  /**
+   * T638: set when the period was locked / exported past unfinished items:
+   * the reason, who, when, and the items it covered (cleared on reopen).
+   */
+  lockOverrideReason?: string | null;
+  lockOverrideBy?: string | null;
+  lockOverrideAt?: string | null;
+  lockOverrideBlockers?: string[] | null;
+  exportOverrideReason?: string | null;
+  exportOverrideBy?: string | null;
+  exportOverrideAt?: string | null;
+  exportOverrideBlockers?: string[] | null;
 }
 
 export interface HrTimecardApproval {

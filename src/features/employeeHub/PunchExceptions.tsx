@@ -619,11 +619,14 @@ export function PunchExceptions({
       })()}
       {candidates.length > 0 && (
         <div style={{ marginTop: 16 }}>
-          <h3>Auto clock-out candidates ({candidates.length})</h3>
+          <h3>Still clocked in after their shift ({candidates.length})</h3>
           <p className="hub-sub">
+            {/* T640: nothing closes these automatically yet. Saying it did let a
+                missed clock-out pair with the next clock-out days later. */}
             Still clocked in past their shift end plus the auto-clock-out
-            buffer. The system closes these automatically; no action needed
-            unless the time is wrong.
+            buffer. Complyrer does not clock anyone out on its own: add the
+            clock-out on their timecard now, or the next clock-out will be
+            paired with this one and count every hour in between.
           </p>
           <ul className="hub-list">
             {candidates.map((c) => (
@@ -635,7 +638,7 @@ export function PunchExceptions({
                     (shift ended {fmtTime(c.shift.endsAt)}) · closes at {fmtTime(c.clockOutAt)}
                   </span>
                 </div>
-                <span className="hub-status locked">Auto clock-out</span>
+                <span className="hub-status overdue">Needs a clock-out</span>
               </li>
             ))}
           </ul>

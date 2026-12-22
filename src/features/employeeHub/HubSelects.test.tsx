@@ -636,6 +636,194 @@ describe("Hub selects migration (slice 11b)", () => {
     await unmount(locked.root, locked.container);
   });
 
+  it("T638: Lock asks first, lists what is unfinished, and needs a reason to go ahead", async () => {
+    const locks: { id: string; reason?: string }[] = [];
+    const checks: string[] = [];
+    const blocker = {
+      code: "submitted",
+      staffId: "user-alex",
+      message: "Alex Rivera's timecard is submitted but not approved. Unapproved hours are left out of the export.",
+    };
+    const { container, root } = await mountHub("payroll", {
+      listPayPeriods: async () => [period("open")],
+      getOvertimeRules: async () => null,
+      checkPayPeriodClose: async (id: string, stage: string) => {
+        checks.push(`${id}:${stage}`);
+        return [blocker];
+      },
+      lockPayPeriod: async (id: string, close?: { overrideReason?: string }) => {
+        locks.push({ id, reason: close?.overrideReason });
+        return { ...period("locked"), lockOverrideReason: close?.overrideReason, lockOverrideBlockers: [blocker.message] };
+      },
+    }, { ...reviewer, permissions: { ...reviewer.permissions, "payroll.lock_period": true } });
+    await click(button(container, "Lock period")!);
+    for (let i = 0; i < 3; i += 1) await React.act(async () => { await settle(); });
+    assert.equal(locks.length, 0, "the first click only asks");
+    assert.deepEqual(checks, ["pp-1:lock"], "the database check is read before anything is written");
+    const panel = container.querySelector('[data-testid="payroll-close-lock"]');
+    assert.ok(panel, "the lock step opens");
+    assert.ok(panel!.textContent?.includes("Lock Nov 1 – Nov 14, 2026 (open)?"), "names the period");
+    assert.ok(panel!.textContent?.includes("1 thing to look at first"), "counts what is unfinished");
+    assert.ok(panel!.textContent?.includes(blocker.message), "names each item in plain words");
+    assert.equal(button(container, "Lock anyway")!.disabled, true, "no reason, no lock");
+    await setFieldValue(panel!.querySelector("textarea")!, "  Payroll is due today  ");
+    assert.equal(button(container, "Lock anyway")!.disabled, false, "a reason enables it");
+    await click(button(container, "Lock anyway")!);
+    assert.deepEqual(locks, [{ id: "pp-1", reason: "Payroll is due today" }], "the trimmed reason reaches the store");
+    assert.ok(container.textContent?.includes("Locked with 1 unfinished item. Reason: Payroll is due today"), "the decision shows on the period");
+    await unmount(root, container);
+  });
+
+  it("T638: a finished period locks with one confirm and no reason", async () => {
+    const locks: { id: string; reason?: string }[] = [];
+    const { container, root } = await mountHub("payroll", {
+      listPayPeriods: async () => [period("open")],
+      getOvertimeRules: async () => null,
+      checkPayPeriodClose: async () => [],
+      lockPayPeriod: async (id: string, close?: { overrideReason?: string }) => {
+        locks.push({ id, reason: close?.overrideReason });
+        return period("locked");
+      },
+    }, { ...reviewer, permissions: { ...reviewer.permissions, "payroll.lock_period": true } });
+    await click(button(container, "Lock period")!);
+    for (let i = 0; i < 3; i += 1) await React.act(async () => { await settle(); });
+    assert.ok(container.textContent?.includes("Every timecard is approved and unchanged"), "says it is ready");
+    assert.equal(container.querySelector('[data-testid="payroll-close-lock"] textarea'), null, "no reason asked");
+    await click(button(container, "Yes, lock this period")!);
+    assert.deepEqual(locks, [{ id: "pp-1", reason: undefined }]);
+    await unmount(root, container);
+  });
+
+  it("T638: Export shows the file first, and the period is marked exported before the file downloads", async () => {
+    const events: string[] = [];
+    const g = globalThis as unknown as { URL: { createObjectURL?: unknown; revokeObjectURL?: unknown } };
+    const created = g.URL.createObjectURL;
+    const revoked = g.URL.revokeObjectURL;
+    g.URL.createObjectURL = () => {
+      events.push("download");
+      return "blob:t638";
+    };
+    g.URL.revokeObjectURL = () => {};
+    const approvalFor = (staffId: string) =>
+      staffId === "user-alex"
+        ? {
+            id: "ap-1", payPeriodId: "pp-1", staffId, status: "approved", submittedAt: "2026-11-15T00:00:00Z",
+            decidedBy: "user-hr", decidedAt: "2026-11-15T01:00:00Z", note: null,
+            approvedMinutes: 480, approvedOvertimeMinutes: 0, approvedPunchIds: ["in-1", "out-1"],
+            approvedPunches: [
+              { id: "in-1", kind: "in", punchedAt: "2026-11-03T14:00:00.000Z" },
+              { id: "out-1", kind: "out", punchedAt: "2026-11-03T22:00:00.000Z" },
+            ],
+          }
+        : {
+            id: "ap-2", payPeriodId: "pp-1", staffId, status: "submitted", submittedAt: "2026-11-15T00:00:00Z",
+            decidedBy: null, decidedAt: null, note: null,
+          };
+    const punchesFor = (staffId: string) =>
+      staffId === "user-alex"
+        ? [
+            { id: "in-1", agencyId: "agency-1", siteId: "site-1", staffId, kind: "in", punchedAt: "2026-11-03T14:00:00.000Z", source: "web", note: null, shiftId: null },
+            { id: "out-1", agencyId: "agency-1", siteId: "site-1", staffId, kind: "out", punchedAt: "2026-11-03T22:00:00.000Z", source: "web", note: null, shiftId: null },
+          ]
+        : [
+            { id: "in-2", agencyId: "agency-1", siteId: "site-1", staffId, kind: "in", punchedAt: "2026-11-04T14:00:00.000Z", source: "web", note: null, shiftId: null },
+            { id: "out-2", agencyId: "agency-1", siteId: "site-1", staffId, kind: "out", punchedAt: "2026-11-04T18:00:00.000Z", source: "web", note: null, shiftId: null },
+          ];
+    const blocker = {
+      code: "submitted",
+      staffId: "user-pat",
+      message: "Pat Morgan's timecard is submitted but not approved. Unapproved hours are left out of the export.",
+    };
+    try {
+      const { container, root } = await mountHub("payroll", {
+        listPayPeriods: async () => [period("locked")],
+        getOvertimeRules: async () => null,
+        listTimeOffRequests: async () => [],
+        listSitePayRates: async () => [],
+        listPunches: async (staffId: string) => punchesFor(staffId),
+        getTimecardApproval: async (_p: string, staffId: string) => approvalFor(staffId),
+        listEmployeeNumbers: async () => [{ staffId: "user-alex", employeeNumber: 101 }],
+        ensureEmployeeNumbers: async () => [],
+        checkPayPeriodClose: async () => [blocker],
+        markPayPeriodExported: async (_id: string, close?: { overrideReason?: string }) => {
+          events.push(`mark:${close?.overrideReason ?? ""}`);
+          return { ...period("exported"), exportOverrideReason: close?.overrideReason, exportOverrideBlockers: [blocker.message] };
+        },
+      }, { ...reviewer, permissions: { ...reviewer.permissions, "payroll.export": true } });
+      await click(button(container, "Export CSV")!);
+      for (let i = 0; i < 4; i += 1) await React.act(async () => { await settle(); });
+      assert.deepEqual(events, [], "the first click only shows the file");
+      const preview = container.querySelector('[data-testid="payroll-export-preview"]');
+      assert.ok(preview, "the preview renders");
+      assert.ok(preview!.textContent?.includes("In the file: 1 person, 1 row"), "people and rows");
+      assert.ok(preview!.textContent?.includes("Regular 8.00 h"), "regular total");
+      assert.ok(preview!.textContent?.includes("Overtime 0.00 h"), "overtime total");
+      assert.ok(preview!.textContent?.includes("1 row has no pay rate."), "the blank-rate row is counted");
+      assert.ok(preview!.textContent?.includes("Pat Morgan — submitted, waiting for approval (4.00 h recorded)"), "who is left out, and why");
+      assert.ok(container.textContent?.includes(blocker.message), "the blocker is listed");
+      assert.equal(button(container, "Export anyway")!.disabled, true, "no reason, no export");
+      await setFieldValue(container.querySelector('[data-testid="payroll-close-export"] textarea')!, "Pat is paid next period");
+      await click(button(container, "Export anyway")!);
+      for (let i = 0; i < 3; i += 1) await React.act(async () => { await settle(); });
+      assert.deepEqual(events, ["mark:Pat is paid next period", "download"], "the database accepts the export before the file is made");
+      assert.ok(container.textContent?.includes("Exported with 1 unfinished item. Reason: Pat is paid next period"));
+      await unmount(root, container);
+    } finally {
+      g.URL.createObjectURL = created;
+      g.URL.revokeObjectURL = revoked;
+    }
+  });
+
+  it("T638: a refused export downloads nothing", async () => {
+    const events: string[] = [];
+    const g = globalThis as unknown as { URL: { createObjectURL?: unknown; revokeObjectURL?: unknown } };
+    const created = g.URL.createObjectURL;
+    g.URL.createObjectURL = () => {
+      events.push("download");
+      return "blob:t638";
+    };
+    try {
+      const { container, root } = await mountHub("payroll", {
+        listPayPeriods: async () => [period("locked")],
+        getOvertimeRules: async () => null,
+        listTimeOffRequests: async () => [],
+        listSitePayRates: async () => [],
+        listPunches: async () => [],
+        getTimecardApproval: async () => null,
+        checkPayPeriodClose: async () => [],
+        markPayPeriodExported: async () => {
+          throw new Error("This pay period isn't ready to export. Say why you are going ahead anyway, or fix these first: X.");
+        },
+      }, { ...reviewer, permissions: { ...reviewer.permissions, "payroll.export": true } });
+      await click(button(container, "Export CSV")!);
+      for (let i = 0; i < 4; i += 1) await React.act(async () => { await settle(); });
+      await click(button(container, "Download file and mark exported")!);
+      for (let i = 0; i < 3; i += 1) await React.act(async () => { await settle(); });
+      assert.deepEqual(events, [], "no file");
+      assert.ok(container.textContent?.includes("isn't ready to export"), "the refusal is shown");
+      await unmount(root, container);
+    } finally {
+      g.URL.createObjectURL = created;
+    }
+  });
+
+  it("T639: the new-period form follows the last period, warns on overlap, and shows frequency and work week", async () => {
+    const { container, root } = await mountHub("payroll", {
+      listPayPeriods: async () => [period("open")],
+      getOvertimeRules: async () => null,
+    }, { ...reviewer, permissions: { ...reviewer.permissions, "payroll.create_period": true } });
+    const dates = [...container.querySelectorAll<HTMLInputElement>('.hub-inline-form input[type="date"]')];
+    assert.equal(dates[0].value, "2026-11-15", "starts the day after the last period");
+    assert.equal(dates[1].value, "2026-11-28", "same length as the last period");
+    assert.ok(container.textContent?.includes("Every two weeks (14 days) · Work week starts Sunday"), "frequency and work week");
+    assert.equal(container.querySelector('[data-testid="payroll-new-period-overlap"]'), null, "no overlap by default");
+    await setFieldValue(dates[0], "2026-11-10");
+    assert.ok(container.querySelector('[data-testid="payroll-new-period-overlap"]'), "an overlap is warned before creating");
+    assert.equal(button(container, "Create period")!.disabled, true, "and cannot be created");
+    assert.ok(container.textContent?.includes("How hours and overtime are worked out"), "the overtime rules are explained");
+    await unmount(root, container);
+  });
+
   it("T457: Payroll reports time approved in two overlapping periods, without changing it", async () => {
     const hr: Partial<SessionUser> = {
       ...reviewer,

@@ -16,6 +16,7 @@ import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import InHomeTrainingHubTab from "../training/InHomeTrainingHubTab";
 import {
   AlertOctagon,
+  AlertTriangle,
   ArrowLeftRight,
   CalendarCheck,
   CalendarDays,
@@ -141,10 +142,24 @@ import {
   hasPaidLeaveInPeriod,
   overlappingPayPeriod,
   payPeriodOverlapMessage,
+  payrollDate,
   payrollIntro,
   timecardGate,
   type HrTimecardDoubleApproval,
 } from "../../data/payrollIntegrity";
+import {
+  defaultPayPeriodId,
+  overlappingPeriodPairs,
+  payDateProblem,
+  payPeriodFrequencyLabel,
+  suggestNextPayPeriod,
+  weekStartLabel,
+  workWeekAlignmentNote,
+  type PayrollBlocker,
+  type PayrollCloseStage,
+  type PayrollLabels,
+} from "../../data/payrollCloseCheck";
+import { PayPeriodClosePanel, type PayrollExportPreview } from "./PayPeriodClosePanel";
 import { useOperatingRules, useOvertimeLines } from "./useOvertimeLines";
 import { shiftFormFromSpan, shiftSpanFromForm } from "../../data/shiftForm";
 import { addIsoDays, coverageQueryWindow, currentWeekStart, dayHeading, shiftTimeOnDate, shiftTouchesDate, weekDates } from "../coverage/coverageWeek";
@@ -157,9 +172,12 @@ import {
 } from "./TimecardDecisionRecord";
 import {
   approvedSiteSplit,
+  approvedSnapshotPunches,
   payrollRowsForStaff,
   splitPayPeriodBySite,
+  weightedRatePreview,
   type StaffPayrollInput,
+  type WeightedRateWeek,
 } from "../../data/payrollSites";
 import {
   paidLeaveHours,
@@ -2040,7 +2058,8 @@ function MyTimecardTab({
       .listPayPeriods()
       .then((p) => {
         setPeriods(p);
-        if (p.length && !periodId) setPeriodId(p[0].id);
+        // T639: open on the current pay period, never a future one.
+        if (p.length && !periodId) setPeriodId(defaultPayPeriodId(p, agencyToday()));
       })
       .catch(() => setPeriods([]));
   }, [store]);
@@ -4415,7 +4434,8 @@ function TimecardsTab({
       .listPayPeriods()
       .then((p) => {
         setPeriods(p);
-        if (p.length && !periodId) setPeriodId(p[0].id);
+        // T639: open on the current pay period, never a future one.
+        if (p.length && !periodId) setPeriodId(defaultPayPeriodId(p, agencyToday()));
       })
       .catch(() => setPeriods([]));
   }, [store]);
@@ -5094,6 +5114,76 @@ export function TeamComplianceTab({
 
 /* --------------------------------- Payroll -------------------------------- */
 
+/** One person's export inputs (T638: read once for the preview and the file). */
+interface ExportInput {
+  input: Omit<StaffPayrollInput, "employeeNumber">;
+  approval: HrTimecardApproval | null;
+  weightedWeeks: WeightedRateWeek[];
+}
+
+const LEFT_OUT_STATE: Record<string, string> = {
+  not_submitted: "not submitted",
+  pending: "not submitted",
+  submitted: "submitted, waiting for approval",
+  changes_requested: "sent back for changes",
+};
+
+/**
+ * T638: what the export file will hold, before anything is written. Only
+ * approved timecards are in the file (the export's rule); everyone else with
+ * a timecard or hours is listed as left out.
+ */
+export function buildExportPreview(inputs: readonly ExportInput[]): PayrollExportPreview {
+  const preview: PayrollExportPreview = {
+    people: [],
+    rowCount: 0,
+    blankRateRows: 0,
+    totals: { regular: 0, overtime: 0, leave: 0, total: 0 },
+    leftOut: [],
+  };
+  for (const r of inputs) {
+    if (r.approval?.status !== "approved") {
+      if (r.approval || r.input.summary.totalMinutes > 0) {
+        const state = LEFT_OUT_STATE[timecardState(r.approval)] ?? "not approved";
+        preview.leftOut.push({
+          name: r.input.employeeName,
+          state: `${state} (${(r.input.summary.totalMinutes / 60).toFixed(2)} h recorded)`,
+        });
+      }
+      continue;
+    }
+    const rows = payrollRowsForStaff({ ...r.input, employeeNumber: 0 });
+    const sum = (f: (row: PayrollRow) => number) => rows.reduce((a, row) => a + f(row), 0);
+    const leave = sum((row) => row.ptoHours + row.sickHours + row.vacationHours + row.bereavementHours);
+    const person = {
+      staffId: r.input.employeeId,
+      name: r.input.employeeName,
+      regularHours: sum((row) => row.regularHours),
+      overtimeHours: sum((row) => row.overtimeHours),
+      leaveHours: leave,
+      totalHours: sum((row) => row.totalHours),
+      lines: rows
+        .filter((row) => row.regularHours + row.overtimeHours > 0)
+        .map((row) => ({
+          siteName: row.siteName ?? null,
+          payRate: row.payRate ?? null,
+          hours: row.regularHours + row.overtimeHours,
+        })),
+      weightedWeeks: r.weightedWeeks,
+    };
+    preview.people.push(person);
+    preview.rowCount += rows.length;
+    preview.blankRateRows += rows.filter((row) => !row.payRate && row.regularHours + row.overtimeHours > 0).length;
+    preview.totals.regular += person.regularHours;
+    preview.totals.overtime += person.overtimeHours;
+    preview.totals.leave += leave;
+    preview.totals.total += person.totalHours;
+  }
+  preview.people.sort((a, b) => a.name.localeCompare(b.name));
+  preview.leftOut.sort((a, b) => a.name.localeCompare(b.name));
+  return preview;
+}
+
 
 function PayrollTab({
   session,
@@ -5122,7 +5212,25 @@ function PayrollTab({
   const [busy, setBusy] = useState(false);
   const [startsOn, setStartsOn] = useState(dayStamp(addDays(new Date(), -14)));
   const [endsOn, setEndsOn] = useState(dayStamp(addDays(new Date(), -1)));
+  // T639: the new-period form starts on the day after the last period, with
+  // the same length, until someone edits the dates.
+  const [datesTouched, setDatesTouched] = useState(false);
+  const [payDate, setPayDate] = useState("");
   const { weekStartsOn } = useOvertimeLines(session);
+  // T638: the lock / export step: what is unfinished, and (export) the file preview.
+  const [closing, setClosing] = useState<{ periodId: string; stage: PayrollCloseStage } | null>(null);
+  const [closeBlockers, setCloseBlockers] = useState<PayrollBlocker[] | null>(null);
+  const [closePreview, setClosePreview] = useState<PayrollExportPreview | null>(null);
+  const [closeInputs, setCloseInputs] = useState<ExportInput[] | null>(null);
+  const [closeError, setCloseError] = useState("");
+  const labels: PayrollLabels = useMemo(
+    () => ({
+      staffName: (id: string) => staffName(staffList, id),
+      siteName: (id: string) =>
+        sites.find((x) => x.id === id)?.name ?? staffList.find((x) => x.siteId === id && x.siteName)?.siteName ?? "a house",
+    }),
+    [staffList, sites],
+  );
   const [overtimeRules, setOvertimeRules] = useState<HrOvertimeRules | null>(null);
   // T457: time approved in two overlapping pay periods before the guard
   // existed. Reported, never rewritten.
@@ -5152,9 +5260,24 @@ function PayrollTab({
 
   useEffect(load, [store]);
 
+  useEffect(() => {
+    if (datesTouched || loading) return;
+    const next = suggestNextPayPeriod(periods, weekStartsOn, agencyToday());
+    setStartsOn(next.startsOn);
+    setEndsOn(next.endsOn);
+  }, [periods, weekStartsOn, datesTouched, loading]);
+
+  const newPeriodClash = endsOn >= startsOn ? overlappingPayPeriod(periods, startsOn, endsOn) : null;
+  const newPayDateProblem = endsOn >= startsOn ? payDateProblem(endsOn, payDate) : null;
+  const existingOverlaps = overlappingPeriodPairs(periods);
+
   const create = async () => {
     if (endsOn < startsOn) {
       setError("The end date can't be before the start date.");
+      return;
+    }
+    if (newPayDateProblem) {
+      setError(newPayDateProblem);
       return;
     }
     // T457: the database refuses an overlapping period; say so before asking.
@@ -5166,24 +5289,14 @@ function PayrollTab({
     setBusy(true);
     setError("");
     try {
-      const p = await store.createPayPeriod(startsOn, endsOn);
+      const p = await store.createPayPeriod(startsOn, endsOn, payDate || null);
       setPeriods((prev) =>
         [p, ...prev].sort((a, b) => (a.startsOn < b.startsOn ? 1 : a.startsOn > b.startsOn ? -1 : 0)),
       );
+      setDatesTouched(false);
+      setPayDate("");
     } catch (err) {
       setError(errMessage(err, "Could not create the pay period."));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const lock = async (id: string) => {
-    setBusy(true);
-    try {
-      const updated = await store.lockPayPeriod(id);
-      setPeriods((prev) => prev.map((p) => (p.id === id ? updated : p)));
-    } catch (err) {
-      setError(errMessage(err, "Could not lock the period."));
     } finally {
       setBusy(false);
     }
@@ -5209,41 +5322,37 @@ function PayrollTab({
     }
   };
 
-  const exportCsv = async (period: HrPayPeriod) => {
-    setBusy(true);
-    setError("");
-    try {
-      // A leave list that fails to load must stop the export: a file without
-      // it would leave approved paid time off unpaid. D53: the same for the
-      // per-site pay rates — a file silently missing every rate would send
-      // multi-site weeks to the processor at the default rate.
-      const [timeOff, payRates] = await Promise.all([
-        store.listTimeOffRequests({}),
-        store.listSitePayRates(),
-      ]);
-      const punchWindow = payPeriodPunchWindow(period, { weekStartsOn });
-      const siteLabel = (siteId: string) =>
-        sites.find((x) => x.id === siteId)?.name ??
-        staffList.find((x) => x.siteId === siteId && x.siteName)?.siteName ??
-        "";
-      const perStaff: { input: Omit<StaffPayrollInput, "employeeNumber">; approvalStatus: string }[] =
-        await Promise.all(
-        staffList.map(async (s) => {
-          const [punches, approval] = await Promise.all([
-            store.listPunches(s.userId, punchWindow.from, punchWindow.to),
-            store.getTimecardApproval(period.id, s.userId),
-          ]);
-          // T136: an approved timecard exports the hours its approval
-          // covers — never a punch recorded after it (that is an amendment
-          // until it is re-approved).
-          const options = timecardOptions(overtimeRules, weekStartsOn);
-          const approvedSummary = approvedTimecardSummary(approval, period, options);
-          const summary = approvedSummary ?? summarizePayPeriod(punches, period, options);
-          // D53: the same hours split by the site they were worked at.
-          const siteHours = approvedSummary
-            ? approvedSiteSplit(approval, punches, period, options)
-            : splitPayPeriodBySite(punches, period, options);
-          const input = {
+  /**
+   * What the export reads for each person. A leave list or pay-rate list
+   * that fails to load stops the export: a file without it would leave
+   * approved paid time off unpaid, or send multi-site weeks at the default
+   * rate (D53).
+   */
+  const collectExportInputs = async (period: HrPayPeriod): Promise<ExportInput[]> => {
+    const [timeOff, payRates] = await Promise.all([
+      store.listTimeOffRequests({}),
+      store.listSitePayRates(),
+    ]);
+    const punchWindow = payPeriodPunchWindow(period, { weekStartsOn });
+    const options = timecardOptions(overtimeRules, weekStartsOn);
+    return Promise.all(
+      staffList.map(async (s) => {
+        const [punches, approval] = await Promise.all([
+          store.listPunches(s.userId, punchWindow.from, punchWindow.to),
+          store.getTimecardApproval(period.id, s.userId),
+        ]);
+        // T136: an approved timecard exports the hours its approval
+        // covers — never a punch recorded after it (that is an amendment
+        // until it is re-approved).
+        const approvedSummary = approvedTimecardSummary(approval, period, options);
+        const summary = approvedSummary ?? summarizePayPeriod(punches, period, options);
+        // D53: the same hours split by the site they were worked at.
+        const siteHours = approvedSummary
+          ? approvedSiteSplit(approval, punches, period, options)
+          : splitPayPeriodBySite(punches, period, options);
+        const snapshot = approvedSnapshotPunches(approval, punches);
+        return {
+          input: {
             employeeId: s.userId,
             employeeEmail: s.email,
             employeeName: s.fullName,
@@ -5252,15 +5361,71 @@ function PayrollTab({
             siteHours,
             leave: paidLeaveHours(timeOff, s.userId, period),
             rates: payRates,
-            siteName: siteLabel,
-          };
-          return { input, approvalStatus: approval?.status ?? "pending" };
-        }),
-      );
-      const approvedStaff = perStaff.filter((r) => r.approvalStatus === "approved");
+            siteName: (siteId: string) => labels.siteName(siteId),
+          },
+          approval,
+          // T640: weighted-rate preview for weeks worked at two rates with overtime.
+          weightedWeeks: snapshot
+            ? weightedRatePreview({ punches: snapshot, staffId: s.userId, period, options, rates: payRates })
+            : [],
+        };
+      }),
+    );
+  };
+
+  /** T638: open the lock / export step and load what it checks. */
+  const startClose = async (period: HrPayPeriod, stage: PayrollCloseStage) => {
+    setClosing({ periodId: period.id, stage });
+    setCloseBlockers(null);
+    setClosePreview(null);
+    setCloseInputs(null);
+    setCloseError("");
+    setError("");
+    try {
+      const [blockers, inputs] = await Promise.all([
+        store.checkPayPeriodClose ? store.checkPayPeriodClose(period.id, stage, labels) : Promise.resolve([]),
+        stage === "export" ? collectExportInputs(period) : Promise.resolve(null),
+      ]);
+      setCloseBlockers(blockers);
+      if (inputs) {
+        setCloseInputs(inputs);
+        setClosePreview(buildExportPreview(inputs));
+      }
+    } catch (err) {
+      setCloseBlockers([]);
+      setCloseError(errMessage(err, stage === "lock" ? "Could not check this pay period." : "Could not prepare the export."));
+    }
+  };
+
+  const cancelClose = () => {
+    setClosing(null);
+    setCloseBlockers(null);
+    setClosePreview(null);
+    setCloseInputs(null);
+    setCloseError("");
+  };
+
+  const confirmClose = async (period: HrPayPeriod, stage: PayrollCloseStage, reason: string) => {
+    setBusy(true);
+    setCloseError("");
+    try {
+      const close = { overrideReason: reason || undefined, labels };
+      if (stage === "lock") {
+        const updated = await store.lockPayPeriod(period.id, close);
+        setPeriods((prev) => prev.map((p) => (p.id === period.id ? updated : p)));
+        cancelClose();
+        return;
+      }
+      const inputs = closeInputs ?? (await collectExportInputs(period));
+      const approvedStaff = inputs.filter((r) => r.approval?.status === "approved");
+      // T638: the database decides first (blockers, reason, permission). Only
+      // an accepted export downloads a file, so a refused export never
+      // leaves a file behind that looks sent.
+      const updated = await store.markPayPeriodExported(period.id, close);
       // T261: employee_id carries each person's employee number. Anyone
       // without one is given the next number by the server (persisted and
-      // logged) before the file is built; if that fails, nothing exports.
+      // logged) before the file is built; if that fails, nothing downloads
+      // and exporting again is safe.
       const employeeNumbers = await resolvePayrollEmployeeNumbers(
         store,
         approvedStaff.map((r) => r.input.employeeId),
@@ -5278,10 +5443,10 @@ function PayrollTab({
         buildPayrollCsvExport(approved),
         "text/csv;charset=utf-8",
       );
-      const updated = await store.markPayPeriodExported(period.id);
       setPeriods((prev) => prev.map((p) => (p.id === period.id ? updated : p)));
+      cancelClose();
     } catch (err) {
-      setError(errMessage(err, "Could not export payroll."));
+      setCloseError(errMessage(err, stage === "lock" ? "Could not lock the period." : "Could not export payroll."));
     } finally {
       setBusy(false);
     }
@@ -5311,21 +5476,109 @@ function PayrollTab({
           </ul>
         </div>
       )}
+      {existingOverlaps.length > 0 && (
+        <div className="hub-error" role="status" data-testid="payroll-existing-overlaps">
+          <strong>
+            <AlertTriangle size={18} aria-hidden="true" /> Pay periods that overlap
+          </strong>
+          <p>
+            These periods were created before overlaps were stopped. Time on the days they share could be paid twice,
+            so locking or exporting either one asks you to confirm first.
+          </p>
+          <ul>
+            {existingOverlaps.map(([a, b]) => (
+              <li key={`${a.id}:${b.id}`}>
+                {describePayPeriod(a)} and {describePayPeriod(b)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <details className="payroll-rules" data-testid="payroll-overtime-rules">
+        <summary>How hours and overtime are worked out</summary>
+        <ul>
+          <li>
+            Work week: {weekStartLabel(weekStartsOn)} 12:00 AM to the next {weekStartLabel(weekStartsOn)} 12:00 AM,
+            agency time. It stays fixed whatever the schedule (federal rule 29 CFR 778.105).
+          </li>
+          <li>
+            {overtimeRules
+              ? describeOvertimeRules(overtimeRules)
+              : "Overtime after 40 hours worked in one work week."}{" "}
+            Weeks are never averaged, even in a two-week pay period.
+          </li>
+          <li>
+            A shift crossing the start of a work week counts each part in the week it was worked. Paid leave is not
+            hours worked, so it never adds to overtime.
+          </li>
+          <li>
+            Someone who works at two pay rates in one week gets one row per house, each with its rate and hours. The
+            overtime rate is then the weighted average of those rates for that week (29 CFR 778.115). The export
+            preview shows an estimate; your payroll company calculates the pay, including bonuses and shift
+            differentials, which also count toward the overtime rate.
+          </li>
+          <li>
+            The "approaching overtime" alerts on Timecards and Scheduling are planning limits only. They never change
+            what anyone is paid.
+          </li>
+        </ul>
+      </details>
       {canCreatePeriod && (
       <div className="hub-inline-form" style={{ marginBottom: 20 }}>
         <h3>New pay period</h3>
         <div className="hub-form">
           <label>
             Starts on
-            <input type="date" value={startsOn} onChange={(e) => setStartsOn(e.target.value)} />
+            <input
+              type="date"
+              value={startsOn}
+              onChange={(e) => {
+                setDatesTouched(true);
+                setStartsOn(e.target.value);
+              }}
+            />
           </label>
           <label>
             Ends on
-            <input type="date" value={endsOn} onChange={(e) => setEndsOn(e.target.value)} />
+            <input
+              type="date"
+              value={endsOn}
+              onChange={(e) => {
+                setDatesTouched(true);
+                setEndsOn(e.target.value);
+              }}
+            />
+          </label>
+          <label>
+            Pay date (optional)
+            <input type="date" value={payDate} min={endsOn} onChange={(e) => setPayDate(e.target.value)} />
           </label>
         </div>
+        {endsOn >= startsOn && (
+          <p className="hub-sub" data-testid="payroll-new-period-facts">
+            {payPeriodFrequencyLabel({ startsOn, endsOn })} · Work week starts {weekStartLabel(weekStartsOn)}
+            {payDate && !newPayDateProblem ? ` · Paid ${payrollDate(payDate)}` : ""}
+          </p>
+        )}
+        {endsOn >= startsOn && workWeekAlignmentNote(startsOn, weekStartsOn) && (
+          <p className="hub-sub">{workWeekAlignmentNote(startsOn, weekStartsOn)}</p>
+        )}
+        {newPeriodClash && (
+          <p className="hub-error" role="alert" data-testid="payroll-new-period-overlap">
+            <AlertTriangle size={18} aria-hidden="true" /> {payPeriodOverlapMessage(newPeriodClash)}
+          </p>
+        )}
+        {newPayDateProblem && (
+          <p className="hub-error" role="alert">
+            <AlertTriangle size={18} aria-hidden="true" /> {newPayDateProblem}
+          </p>
+        )}
         <div className="hub-form-actions">
-          <button className="hub-btn primary" disabled={busy} onClick={create}>
+          <button
+            className="hub-btn primary"
+            disabled={busy || !!newPeriodClash || !!newPayDateProblem || endsOn < startsOn}
+            onClick={create}
+          >
             <Plus size={16} /> Create period
           </button>
         </div>
@@ -5358,17 +5611,41 @@ function PayrollTab({
                         ? "Not started yet"
                         : "Open — timecards still being submitted"}
                 </span>
+                <span className="hub-item-sub">
+                  {payPeriodFrequencyLabel(p)}
+                  {p.payDate ? ` · Pay date ${payrollDate(p.payDate)}` : ""}
+                </span>
+                {p.status !== "open" && p.lockOverrideReason && (
+                  <span className="hub-item-sub" data-testid="payroll-lock-override">
+                    <AlertTriangle size={14} aria-hidden="true" /> Locked with{" "}
+                    {p.lockOverrideBlockers?.length ?? 0} unfinished{" "}
+                    {(p.lockOverrideBlockers?.length ?? 0) === 1 ? "item" : "items"}. Reason: {p.lockOverrideReason}
+                  </span>
+                )}
+                {p.status === "exported" && p.exportOverrideReason && (
+                  <span className="hub-item-sub" data-testid="payroll-export-override">
+                    <AlertTriangle size={14} aria-hidden="true" /> Exported with{" "}
+                    {p.exportOverrideBlockers?.length ?? 0} unfinished{" "}
+                    {(p.exportOverrideBlockers?.length ?? 0) === 1 ? "item" : "items"}. Reason:{" "}
+                    {p.exportOverrideReason}
+                  </span>
+                )}
               </div>
               <div className="hub-row">
                 <span className={statusClass(p.status)}>{p.status}</span>
-                {p.status === "open" && canLockPeriod && (
-                  <button className="hub-btn" disabled={busy} onClick={() => lock(p.id)}>
+                {p.status === "open" && canLockPeriod && closing?.periodId !== p.id && (
+                  <button
+                    className="hub-btn"
+                    disabled={busy || p.startsOn > agencyToday()}
+                    title={p.startsOn > agencyToday() ? "This period hasn't started yet." : undefined}
+                    onClick={() => void startClose(p, "lock")}
+                  >
                     <Lock size={16} /> Lock period
                   </button>
                 )}
                 {p.status !== "open" && reopeningId !== p.id && (
                   <>
-                    {canReopenPeriod && (
+                    {canReopenPeriod && closing?.periodId !== p.id && (
                       <button
                         className="hub-btn"
                         disabled={busy}
@@ -5380,8 +5657,8 @@ function PayrollTab({
                         Reopen period
                       </button>
                     )}
-                    {canExportPayroll && (
-                      <button className="hub-btn primary" disabled={busy} onClick={() => exportCsv(p)}>
+                    {canExportPayroll && closing?.periodId !== p.id && (
+                      <button className="hub-btn primary" disabled={busy} onClick={() => void startClose(p, "export")}>
                         <Download size={16} /> Export CSV
                       </button>
                     )}
@@ -5390,6 +5667,19 @@ function PayrollTab({
               </div>
               {p.status === "open" && p.reopenReason && (
                 <span className="hub-item-sub">Reopened: {p.reopenReason}</span>
+              )}
+              {closing?.periodId === p.id && (
+                <PayPeriodClosePanel
+                  key={`${p.id}:${closing.stage}`}
+                  stage={closing.stage}
+                  period={p}
+                  blockers={closeBlockers}
+                  preview={closePreview}
+                  error={closeError}
+                  busy={busy}
+                  onConfirm={(reason) => void confirmClose(p, closing.stage, reason)}
+                  onCancel={cancelClose}
+                />
               )}
               {reopeningId === p.id && canReopenPeriod && (
                 <div className="hub-inline-form">
@@ -5491,7 +5781,13 @@ export function PayPeriodTimecards({
       {!rows && !error ? (
         <p className="hub-sub">Loading timecards…</p>
       ) : rows && rows.length === 0 ? (
-        <p className="hub-sub">No timecards submitted or decided yet.</p>
+        <p className="hub-sub">
+          {period.status === "exported"
+            ? "No timecards were submitted or approved in this period, so its export file had no hours."
+            : period.status === "locked"
+              ? "No timecards were submitted or approved in this period before it was locked."
+              : "No timecards submitted or decided yet."}
+        </p>
       ) : (
         <ul className="hub-list">
           {(rows ?? [])
@@ -5518,7 +5814,10 @@ export function PayPeriodTimecards({
                     {a.amendmentStatus && (
                       <span className="hub-item-sub">
                         {amendmentNotice(a)}
-                        {live ? ` Hours now: ${fmtHours(live.totalMinutes)}.` : ""}
+                        {/* T640: the current regular / overtime split, not only the total. */}
+                        {live
+                          ? ` Hours now, not approved: ${fmtHours(live.totalMinutes)} (${fmtHours(live.regularMinutes)} regular · ${fmtHours(live.overtimeMinutes)} OT).`
+                          : ""}
                       </span>
                     )}
                   </div>
