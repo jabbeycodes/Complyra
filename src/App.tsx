@@ -111,6 +111,7 @@ import AgencyLogoStep from "./auth/AgencyLogoStep";
 import { logoStepSkipped, needsLogoStep, rememberLogoStepSkipped } from "./auth/logoStep";
 import ChangePasswordScreen from "./auth/ChangePasswordScreen";
 import PendingAgencyScreen from "./auth/PendingAgencyScreen";
+import { signatureCount } from "./pdf/acknowledgmentPdf";
 import AcknowledgmentSheet from "./features/AcknowledgmentSheet";
 import AddIndividualForm from "./features/AddIndividualForm";
 import IntakeWorkspace from "./features/intake/IntakeWorkspace";
@@ -3062,8 +3063,7 @@ function WorkspaceApp() {
                             <tr>
                               <th>Individual</th>
                               <th>Document</th>
-                              <th>Signed</th>
-                              <th>Pending</th>
+                              <th>Signatures</th>
                               <th>Status</th>
                               <th />
                             </tr>
@@ -3085,16 +3085,11 @@ function WorkspaceApp() {
                                       {item.individual.fullName}
                                     </button>
                                     <span className="cell-sub">
-                                      DOB {formatDate(item.individual.dateOfBirth)}
+                                      DOB {formatDateLong(item.individual.dateOfBirth)}
                                     </span>
                                   </td>
                                   <td>{item.packet.whatAcknowledging}</td>
-                                  <td>
-                                    {item.rows.filter((row) => row.signedAt).length}
-                                  </td>
-                                  <td>
-                                    {item.rows.filter((row) => !row.signedAt).length}
-                                  </td>
+                                  <td>{signatureCount(item.rows)}</td>
                                   <td>
                                     <Badge
                                       status={
@@ -3249,6 +3244,7 @@ function WorkspaceApp() {
                 <ExtractionReviewPage
                   initialUploadId={extractionUploadId}
                   onSelectUpload={setExtractionUploadId}
+                  onOpenChart={(name, sectionId) => openPersonChart(name, sectionId)}
                 />
               )}
               {/* QA-AUDIT-PAGE (2026-09-14) */}

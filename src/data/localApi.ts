@@ -491,6 +491,7 @@ import {
   ISP_SCALES,
   computeReadiness,
   configurationGoalSummary,
+  distributionStatus,
   grantOverlay,
   hasCurrentAcknowledgement,
   isPipelineGrantableKey,
@@ -514,6 +515,9 @@ import {
   publishedSummary,
   type ConfigRevisionInput,
 } from "./ispConfiguration";
+import {
+  addDiagnosis, allergyEntry, allergyKey, blankCoverDates, diagnosisEntry, planDates, removeDiagnosis,
+} from "./planPlacement";
 import {
   canManageFamilyAccess,
   validateFamilyAccessGrant,
@@ -2522,6 +2526,12 @@ export interface ComplyraApi {
    * Decline is removeTrackableItem().
    */
   acceptTrackableItem(itemId: string): Promise<TrackableItem>;
+  /** T697: put a diagnosis or allergy that was added before this reached the chart on the chart now. */
+  placeTrackableItemOnChart(itemId: string): Promise<TrackableItem>;
+  /** T697: fill the cover page's BLANK plan dates from an approved PCSP. Resolves to the dates written. */
+  placePlanDates(uploadId: string): Promise<{ implementationStart?: string; implementationEnd?: string }>;
+  /** T699: add staff who work with this Individual now to an open signature sheet. Never removes anyone. */
+  updatePacketRoster(packetId: string): Promise<void>;
   /** Undo what an added item placed (provider, DRAFT order, draft tasks). */
   removePlacedRecord(itemId: string): Promise<TrackableItem>;
   /**
@@ -4007,7 +4017,11 @@ function assignedUserIds(store: MemoryStore, individual: IndividualRecord) {
       assignment.startsOn <= centralTodayIso() &&
       (!assignment.endsOn || assignment.endsOn >= centralTodayIso());
     if (!active) continue;
-    if (assignment.individualId === individual.id) {
+    // T699: since D68 staff also reach a person through their house.
+    if (
+      assignment.individualId === individual.id ||
+      (!assignment.individualId && assignment.siteId === individual.siteId)
+    ) {
       ids.add(assignment.userId);
     }
   }
@@ -21242,6 +21256,11 @@ export class LocalApi implements ComplyraApi {
       }
     }
 
+    // T697: a diagnosis or allergy goes on the chart (deduped).
+    if ((item.itemType === "diagnosis" || item.itemType === "allergy") && individual) {
+      item.detail = { ...item.detail, ...this.placePlanFact(session, item, individual) };
+    }
+
     // Stage 2b: a medication becomes a DRAFT order (deduped; never active).
     if (item.itemType === "medication" && individual) {
       const d = item.detail;
@@ -21412,6 +21431,110 @@ export class LocalApi implements ComplyraApi {
     return this.activateTrackableItem(itemId);
   }
 
+  /** T697 parity with private.place_plan_fact(): returns what to record on the item. */
+  private placePlanFact(
+    session: SessionUser,
+    item: TrackableItem,
+    individual: IndividualRecord,
+  ): Record<string, unknown> {
+    const profile = normalizeProfile(individual, individual.profile);
+    const who = `accepted by ${session.fullName} on ${centralTodayIso()}`;
+    const skipped = (what: string) =>
+      log(this.store, session, "pcsp.duplicate_skipped",
+        `${what}, so it was not added again. Checked by ${session.fullName}.`, "individual", individual.id);
+    const placed = { placed_by_name: session.fullName, placed_on: centralTodayIso() };
+
+    if (item.itemType === "diagnosis") {
+      const entry = diagnosisEntry(item);
+      if (!entry) throw new Error("Name the diagnosis before adding it.");
+      const next = addDiagnosis(profile.diagnosis, entry);
+      if (next.already) {
+        skipped(`${entry} is already on ${individual.fullName}'s chart`);
+        return { already_on_chart: true };
+      }
+      individual.profile = { ...profile, diagnosis: next.text };
+      log(this.store, session, "pcsp.diagnosis_added",
+        `Diagnosis ${entry} added to ${individual.fullName}'s chart. From PCSP extraction, ${who}.`, "individual", individual.id);
+      return { chart_entry: entry, ...placed };
+    }
+
+    const entry = allergyEntry(item);
+    if (!entry) {
+      throw new Error('This is not an allergy. Record "no known allergies" on the chart\'s Health section.');
+    }
+    const same = profile.allergies.filter((row) => allergyKey(row.allergen) === allergyKey(entry.allergen));
+    if (same.length > 0) {
+      const status = same.some((row) => row.status === "active") ? "active" : "resolved";
+      skipped(`Allergy ${entry.allergen} is already on ${individual.fullName}'s chart (${status})`);
+      return { already_on_chart: true, existing_status: status };
+    }
+    individual.profile = {
+      ...profile,
+      allergies: [...profile.allergies, entry],
+      allergiesStamp: nextAllergiesStamp(profile.allergiesStamp, session, new Date().toISOString()),
+    };
+    log(this.store, session, "pcsp.allergy_added",
+      `Allergy ${entry.allergen} added to ${individual.fullName}'s chart. From PCSP extraction, ${who}.`, "individual", individual.id);
+    return { chart_entry: entry.allergen, chart_reaction: entry.reaction, ...placed };
+  }
+
+  async placeTrackableItemOnChart(itemId: string): Promise<TrackableItem> {
+    const session = assertSession(this.store);
+    assertCan(session, "documents.review");
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    const item = db.documentTrackableItems.find((i) => i.id === itemId && i.agencyId === session.agencyId);
+    if (!item) throw new Error("Trackable item not found.");
+    this.assertExtractionAccess(session, item.extractionId);
+    const extraction = db.documentExtractions.find((e) => e.id === item.extractionId);
+    const upload = db.documentUploads.find((u) => u.id === extraction?.uploadId);
+    const individual = db.individuals.find((p) => p.id === upload?.individualId);
+    if (upload?.status === "rejected") {
+      throw new Error("This upload was rejected. Nothing from it can be added.");
+    }
+    if (!individual || distributionStatus(item)?.state !== "confirmed_only") {
+      throw new Error("There is nothing left to put on the chart from this item.");
+    }
+    item.detail = { ...item.detail, ...this.placePlanFact(session, item, individual) };
+    await persistMeta(this.store);
+    return item;
+  }
+
+  async placePlanDates(uploadId: string) {
+    const session = assertSession(this.store);
+    assertCan(session, "documents.review");
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    const upload = db.documentUploads.find((u) => u.id === uploadId && u.agencyId === session.agencyId);
+    if (!upload) throw new Error("Upload not found.");
+    const individual = accessibleIndividual(this.store, session, upload.individualId);
+    if (upload.documentType !== "pcsp" || (upload.status !== "approved" && upload.status !== "activated")) {
+      throw new Error("Approve the PCSP before using its dates.");
+    }
+    const profile = normalizeProfile(individual, individual.profile);
+    const patch = blankCoverDates(
+      profile, planDates(db.documentExtractions.find((e) => e.uploadId === uploadId)?.extractedData),
+    );
+    if (Object.keys(patch).length > 0) {
+      individual.profile = { ...profile, ...patch };
+      log(this.store, session, "pcsp.plan_dates_added",
+        `Plan dates from the PCSP added to ${individual.fullName}'s cover page by ${session.fullName}.`,
+        "individual", individual.id);
+      await persistMeta(this.store);
+    }
+    return patch;
+  }
+
+  async updatePacketRoster(packetId: string) {
+    const session = assertSession(this.store);
+    assertCan(session, "acknowledgments.manage");
+    const packet = this.store.db.packets.find((p) => p.id === packetId && p.agencyId === session.agencyId);
+    if (!packet || packet.status !== "open") throw new Error("This acknowledgment sheet is locked.");
+    accessibleIndividual(this.store, session, packet.individualId);
+    syncPacketRoster(this.store, packet);
+    await persistMeta(this.store);
+  }
+
   async removePlacedRecord(itemId: string): Promise<TrackableItem> {
     const session = assertSession(this.store);
     assertCan(session, "documents.review");
@@ -21444,6 +21567,25 @@ export class LocalApi implements ComplyraApi {
     if (typeof item.detail.provider_contact_id === "string" && individual) {
       const profile = normalizeProfile(individual, individual.profile);
       profile.providerContacts = profile.providerContacts.filter((c) => c.id !== item.detail.provider_contact_id);
+      individual.profile = profile;
+      removed += 1;
+    }
+    if (typeof item.detail.chart_entry === "string" && individual) {
+      const changed = "This was changed on the chart since it was added. Edit it on the chart.";
+      const entry = item.detail.chart_entry;
+      const profile = normalizeProfile(individual, individual.profile);
+      if (item.itemType === "diagnosis") {
+        const next = removeDiagnosis(profile.diagnosis, entry);
+        if (next === null) throw new Error(changed);
+        profile.diagnosis = next;
+      } else {
+        const at = profile.allergies.map((row) =>
+          row.allergen === entry && row.status === "active" && row.reaction === (item.detail.chart_reaction ?? ""),
+        ).lastIndexOf(true);
+        if (at < 0) throw new Error(changed);
+        profile.allergies = profile.allergies.filter((_, index) => index !== at);
+        profile.allergiesStamp = nextAllergiesStamp(profile.allergiesStamp, session, new Date().toISOString());
+      }
       individual.profile = profile;
       removed += 1;
     }

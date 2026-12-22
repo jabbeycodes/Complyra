@@ -9322,7 +9322,8 @@ export class HostedApi implements ComplyraApi {
       .from("staff_assignments")
       .select("user_id, starts_on, ends_on")
       .eq("agency_id", session.agencyId)
-      .eq("individual_id", individualId);
+      // T699: this person, or their whole house (D68).
+      .or(`individual_id.eq.${individualId},and(individual_id.is.null,site_id.eq.${siteId})`);
     for (const assignment of assignments ?? []) {
       const active =
         String(assignment.starts_on).slice(0, 10) <= today &&
@@ -18880,6 +18881,30 @@ export class HostedApi implements ComplyraApi {
     const result = data as { item?: Record<string, unknown> } | null;
     if (!result?.item) throw new Error("Could not add the item.");
     return mapTrackableItem(result.item);
+  }
+
+  async placeTrackableItemOnChart(itemId: string): Promise<TrackableItem> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "documents.review");
+    const { data, error } = await this.client.rpc("place_trackable_item_on_chart", { p_item_id: itemId });
+    throwIf(error, "Could not put this on the chart.");
+    if (!data) throw new Error("Could not put this on the chart.");
+    return mapTrackableItem(data as Record<string, unknown>);
+  }
+
+  async placePlanDates(uploadId: string) {
+    const session = await this.requireSession();
+    this.requirePermission(session, "documents.review");
+    const { data, error } = await this.client.rpc("place_plan_dates", { p_upload_id: uploadId });
+    throwIf(error, "Could not add the plan dates to the cover page.");
+    return (data ?? {}) as { implementationStart?: string; implementationEnd?: string };
+  }
+
+  async updatePacketRoster(packetId: string) {
+    const session = await this.requireSession();
+    this.requirePermission(session, "acknowledgments.manage");
+    const { error } = await this.client.rpc("sync_packet_roster", { p_packet_id: packetId });
+    throwIf(error, "Could not update the staff list.");
   }
 
   async removePlacedRecord(itemId: string): Promise<TrackableItem> {

@@ -30,6 +30,7 @@
  * workstream — it is referenced by string here so this UI does not touch the
  * shared permissions.ts.
  */
+import { formatDateLong } from "../../components";
 import type { SessionUser } from "../../data/types";
 import { can } from "../../data/status";
 import type { PermissionKey } from "../../data/permissions";
@@ -534,6 +535,10 @@ export interface DocumentsLibraryApi {
   declineTrackableItem(itemId: string): Promise<TrackableItem>;
   /** Undo what an added item placed (provider, DRAFT order, draft tasks). */
   removePlacedRecord(itemId: string): Promise<TrackableItem>;
+  /** T697: put an earlier "Added" diagnosis or allergy on the chart. */
+  placeOnChart(itemId: string): Promise<TrackableItem>;
+  /** T697: fill the cover page's blank plan dates from this approved PCSP. */
+  placePlanDates(uploadId: string): Promise<void>;
   /** Field-by-field edit before Add (Stage 2 — editable proposals). */
   updateTrackableItemFields(
     itemId: string,
@@ -666,7 +671,17 @@ function detailToString(detail: Record<string, unknown>): string {
   if (keys.length === 1 && typeof d.text === "string") return d.text;
   if (keys.length === 1 && typeof d.description === "string")
     return d.description;
-  return JSON.stringify(d);
+  // T698: words, never raw JSON.
+  return keys
+    .flatMap((key) => {
+      const value = d[key];
+      const said = Array.isArray(value)
+        ? value.filter((v) => typeof v === "string" && v.trim()).join(", ")
+        : typeof value === "string" ? value.trim() : typeof value === "number" ? String(value) : "";
+      const label = key.replaceAll("_", " ");
+      return said ? [`${label.charAt(0).toUpperCase()}${label.slice(1)}: ${said}`] : [];
+    })
+    .join(". ");
 }
 
 /**
@@ -814,7 +829,7 @@ function mapStructuredData(
     behavioralSupports: behavioralSupportList(pcsp.behavioral_supports),
     trainingRequirements: (pcsp.staff_training_requirements ?? []).map((t) => ({
       title: t.topic?.trim() || "Training requirement",
-      detail: t.due_date?.trim() ? `Due ${t.due_date.trim()}` : undefined,
+      detail: t.due_date?.trim() ? `Due ${saidDate(t.due_date.trim())}` : undefined,
       confidence: t.confidence ?? null,
     })),
     physicianOrders: (pcsp.physician_orders ?? []).map((o) => ({
@@ -833,6 +848,9 @@ function mapStructuredData(
 
 /** Behavioral supports: one entry per support (current schema) or the single
  *  `{ description }` object older extractions recorded. */
+/** A calendar date in words with its year; anything else as the document wrote it. */
+const saidDate = (value: string) => (/^\d{4}-\d{2}-\d{2}$/.test(value) ? formatDateLong(value) : value);
+
 function behavioralSupportList(
   value: BackendPcspExtraction["behavioral_supports"],
 ): ExtractionListItem[] {
@@ -1157,6 +1175,15 @@ export function getDocumentsApi(
     async removePlacedRecord(itemId: string): Promise<TrackableItem> {
       const undone = await api.removePlacedRecord(itemId);
       return mapTrackableItem(undone, remember(itemId, undone.title));
+    },
+
+    async placeOnChart(itemId: string): Promise<TrackableItem> {
+      const placed = await api.placeTrackableItemOnChart(itemId);
+      return mapTrackableItem(placed, remember(itemId, placed.title));
+    },
+
+    async placePlanDates(uploadId: string): Promise<void> {
+      await api.placePlanDates(uploadId);
     },
 
     async updateTrackableItemFields(itemId, patch): Promise<TrackableItem> {
