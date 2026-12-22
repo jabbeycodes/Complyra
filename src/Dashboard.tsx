@@ -41,6 +41,7 @@ import type { SiteReview } from "./data/siteReview";
 import { isSiteReviewInPlace, normalizeSiteFacts } from "./data/siteReview";
 import { todayIso } from "./data/chart";
 import SiteCoverageBoard from "./features/coverage/SiteCoverageBoard";
+import FirstStepsCard from "./features/firstSteps/FirstStepsCard";
 import UnpublishedWeekAlert from "./features/overview/UnpublishedWeekAlert";
 import HouseComplianceDonuts from "./features/overview/HouseComplianceDonuts";
 import {
@@ -243,6 +244,14 @@ export default function Dashboard({
           </span>
         )}
       </div>
+      {/* T645: a new agency's first steps, until each is done. */}
+      <FirstStepsCard
+        onOpen={(page) =>
+          page === "Team schedule"
+            ? (onOpenTeamSchedule ?? (() => onNavigate("Employee Hub")))()
+            : onNavigate(page)
+        }
+      />
       {/* Personal compliance (2026-10-29): manager roles get the slim strip
           pinned above House compliance; every other role gets the full
           card as the Overview's lead element. Each self-gates by role, and

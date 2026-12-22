@@ -1,3 +1,4 @@
+import { normalizeReminders } from "./appointmentReminders";
 import type { Appointment } from "./appointments";
 import type {
   DelegationForm,
@@ -260,6 +261,7 @@ export function mapAppointment(row: Row): Appointment {
     completedAt: isoDateTime(row.completed_at),
     visitComments: str(row.visit_comments),
     consultationFileId: strOrNull(row.consultation_file_id),
+    reminders: normalizeReminders(row.reminders),
   };
 }
 

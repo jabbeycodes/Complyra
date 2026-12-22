@@ -257,3 +257,53 @@ test("PR #523 phone: a bell notice and the Messages tile keep the address in ste
   await expect(page).toHaveURL(/#\/messages$/);
   await page.screenshot({ path: "test-results/pr523-phone-notice-and-tile.png" });
 });
+
+/**
+ * #523 gave the phone inbox its own address and #527 gave the phone
+ * schedule one. Moving straight between the two must leave each address on
+ * its own screen, through Back, Forward, a reload and a followed link.
+ */
+test("T592/T653 phone: Messages and Scheduling each keep their own address when crossing", async ({ page }) => {
+  await signInPhoneInbox(page);
+  await page.locator(".msh-list .msh-row").first().click();
+  await expect(page).toHaveURL(/#\/messages\/[^/]+$/);
+  const threadUrl = page.url();
+  const title = (await threadTitle(page).textContent())!.trim();
+  const schedule = page.getByRole("button", { name: "This week" });
+  const fromMore = async (name: RegExp) => {
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("dialog", { name: "More" }).getByRole("button", { name }).click();
+  };
+
+  // An open conversation → Scheduling.
+  await fromMore(/^Scheduling/);
+  await expect(schedule).toBeVisible();
+  await expect(page).toHaveURL(/#\/scheduling$/);
+
+  // Back → the same conversation; Forward → the schedule.
+  await page.goBack();
+  await expect(threadTitle(page)).toHaveText(title);
+  expect(page.url()).toBe(threadUrl);
+  await page.goForward();
+  await expect(schedule).toBeVisible();
+  await expect(page).toHaveURL(/#\/scheduling$/);
+  await page.reload();
+  await expect(schedule).toBeVisible({ timeout: 30_000 });
+  await expect(page).toHaveURL(/#\/scheduling$/);
+
+  // Scheduling → Messages opens the list, and a reload stays there.
+  await fromMore(/^Messages/);
+  await expect(page.locator(".msh-list .msh-row").first()).toBeVisible();
+  await expect(page).toHaveURL(/#\/messages$/);
+  await page.reload();
+  await expect(page.locator(".msh-list .msh-row").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page).toHaveURL(/#\/messages$/);
+
+  // A link followed while the other screen is up.
+  await page.evaluate(() => { window.location.hash = "#/scheduling"; });
+  await expect(schedule).toBeVisible();
+  await expect(page).toHaveURL(/#\/scheduling$/);
+  await page.evaluate((url) => { window.location.hash = new URL(url).hash; }, threadUrl);
+  await expect(threadTitle(page)).toHaveText(title);
+  expect(page.url()).toBe(threadUrl);
+});

@@ -33,9 +33,12 @@
 /* ---------------------------------------------------------------- *
  * 1. Header band — the desktop topbar becomes a frosted sticky band.
  * ---------------------------------------------------------------- */
+/* Pinned at 0, never at the inset: pinned lower, content showed through the
+ * strip above it, under the iPhone clock (founder report, 2026-12-22). The
+ * inset is padding inside the bar (styles.css), as in .msh-header. */
 .topbar {
   position: sticky;
-  top: env(safe-area-inset-top, 0px);
+  top: 0;
   z-index: 30;
   background: var(--glass-paper);
   -webkit-backdrop-filter: var(--glass-filter);
@@ -49,6 +52,11 @@
 @media (max-width: 900px) {
   .topbar {
     background: var(--glass-paper);
+  }
+}
+@media (max-width: 720px) {
+  .topbar .global-search:focus-within {
+    top: calc(8px + env(safe-area-inset-top, 0px));
   }
 }
 

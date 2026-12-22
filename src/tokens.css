@@ -48,6 +48,14 @@
   --text-display-sm: 1.05rem;
   --text-figure: clamp(1.6rem, 1.3rem + 1.2vw, 2.1rem);
 
+  /* Compliance rings and bars (components/meterTones.ts says why). */
+  --meter-good: var(--color-moss-deep);
+  --meter-review: #6f815c;
+  --meter-due: #c49c60;
+  --meter-missing: var(--color-clay);
+  --meter-later: #d6c6a8;
+  --meter-track: var(--color-paper-2);
+
   /* Shape */
   --radius-pill: 999px;
   --radius-chip: 10px;

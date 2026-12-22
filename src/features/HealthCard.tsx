@@ -1,3 +1,4 @@
+import { AppointmentReminderFields } from "./appointments/AppointmentReminders";
 import { useState } from "react";
 import { Pencil, Plus } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
@@ -369,6 +370,7 @@ function toDraft(row: Appointment): AppointmentDraft {
     specialty: row.specialty,
     reason: row.reason,
     visitAddress: row.visitAddress,
+    reminders: row.reminders,
   };
 }
 
@@ -478,6 +480,10 @@ function AppointmentForm({
           placeholder="Defaults to the Individual’s home address"
         />
       </label>
+      <AppointmentReminderFields
+        value={draft.reminders}
+        onChange={(reminders) => setDraft({ ...draft, reminders })}
+      />
       <div className="chart-actions">
         <button className="button primary" type="submit" disabled={busy}>
           Save appointment

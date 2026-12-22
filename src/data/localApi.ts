@@ -847,6 +847,7 @@ import {
   buildAgencyCode,
   validateAgencyCodeParts,
 } from "./agencyCode";
+import { AgencySetupError } from "./agencySetupErrors";
 import {
   ADOPTED_SIGNATURE_MARK,
   assertAdoptableSignature,
@@ -1295,6 +1296,8 @@ export interface ComplyraApi {
   listMedicationOrders(
     individualId: string,
   ): Promise<import("./types").MedicationOrder[]>;
+  /** T645: whether any order is active in the agency (the new-agency list's last step). */
+  hasActiveMedicationOrder(): Promise<boolean>;
   /** Draft + active orders across every Individual the caller may read (review worklist + expiring report). */
   listMedicationOrderWorklist(): Promise<
     import("./types").MedicationOrderView[]
@@ -5434,6 +5437,7 @@ export class LocalApi implements ComplyraApi {
       await this.sweepPhysicianOrderReminders();
       await this.sweepCertificateReminders();
       await this.sweepShiftNotices();
+      await this.sweepAppointmentReminders();
     }
     return (this.store.db.notifications ?? []).filter(row => !row.type.startsWith('consent.') || canManageConsents(session.roleKey))
       // Wave 7M: an "Unmarked medication" row retires once the sweep in
@@ -6201,7 +6205,10 @@ export class LocalApi implements ComplyraApi {
         (row) => row.agencyCode === agencyCode && row.status !== "rejected",
       )
     ) {
-      throw new Error("That agency code is already in use. Try a different short name.");
+      throw new AgencySetupError(
+        "That agency code is already in use. Try a different short name.",
+        "code_in_use",
+      );
     }
     const username = normalizeUsername(input.adminUsername);
     if (!USERNAME_PATTERN.test(username)) {
@@ -6953,6 +6960,8 @@ export class LocalApi implements ComplyraApi {
         stateCode: row.stateCode,
         provisionedBy: row.provisionedBy ?? "self",
         status: row.status,
+        email: row.email ?? "",
+        phone: row.phone ?? "",
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }
@@ -6971,6 +6980,8 @@ export class LocalApi implements ComplyraApi {
         stateCode: row.stateCode,
         provisionedBy: row.provisionedBy ?? "self",
         status: row.status,
+        email: row.email ?? "",
+        phone: row.phone ?? "",
       }));
   }
 
@@ -9198,6 +9209,16 @@ export class LocalApi implements ComplyraApi {
       )
       .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
       .map((row) => ({ ...row }));
+  }
+
+  async hasActiveMedicationOrder(): Promise<boolean> {
+    const session = assertSession(this.store);
+    if (!canViewMedicationOrders(session.roleKey)) {
+      throw new Error("You cannot view medication orders.");
+    }
+    return this.medOrderRows().some(
+      (row) => row.agencyId === session.agencyId && row.status === "active",
+    );
   }
 
   async listMedicationOrderWorklist(): Promise<MedicationOrderView[]> {
@@ -22474,6 +22495,65 @@ export class LocalApi implements ComplyraApi {
       globalThis.localStorage?.setItem(seenKey, JSON.stringify(plan.seen));
     } catch {
       // Storage off: notices still dedupe on their keys.
+    }
+    if ((this.store.db.notifications?.length ?? 0) !== before) await persistMeta(this.store);
+  }
+
+  /**
+   * T652 demo mirror of private.sweep_appointment_reminders, for the
+   * signed-in person: the visit's scheduler, the home's house manager, or
+   * someone on a published shift at the home during the visit.
+   */
+  async sweepAppointmentReminders(now = new Date()) {
+    const session = assertSession(this.store);
+    const { appointmentReminderNotice, appointmentSpan, dueReminderKinds } = await import("./appointmentReminders");
+    const due = (this.store.db.appointments ?? [])
+      .filter((row) => row.agencyId === session.agencyId)
+      .map((row) => ({ row, kinds: dueReminderKinds(row, now) }))
+      .filter(({ kinds }) => kinds.length > 0);
+    if (due.length === 0) return;
+    const { createHrStore } = await import("./hrStore");
+    const shifts = await createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey })
+      .listShifts(
+        new Date(now.getTime() - 2 * 86_400_000).toISOString(),
+        new Date(now.getTime() + 5 * 86_400_000).toISOString(),
+      )
+      .catch(() => [] as import("./hr").HrShift[]);
+    const before = this.store.db.notifications?.length ?? 0;
+    for (const { row, kinds } of due) {
+      let person: ReturnType<typeof accessibleIndividual>;
+      try {
+        person = accessibleIndividual(this.store, session, row.individualId);
+      } catch {
+        continue;
+      }
+      if (person.status === "discharged") continue;
+      const span = appointmentSpan(row);
+      const reminded =
+        row.createdBy === session.userId ||
+        (session.roleKey === "house_manager" && session.siteId === person.siteId) ||
+        shifts.some(
+          (shift) =>
+            shift.staffId === session.userId &&
+            shift.siteId === person.siteId &&
+            shift.status === "published" &&
+            Date.parse(shift.startsAt) < span.endMs &&
+            Date.parse(shift.endsAt) > span.startMs,
+        );
+      if (!reminded) continue;
+      for (const kind of kinds) {
+        this.pushRecognitionNotification({
+          agencyId: session.agencyId,
+          userId: session.userId,
+          roleKey: null,
+          type: "appointment.reminder",
+          ...appointmentReminderNotice(row, kind, person.fullName, now),
+          deepLink: `/plans/${encodeURIComponent(row.individualId)}#chart-appointments`,
+          entityType: "appointment",
+          entityId: row.id,
+          dedupeKey: `appointment_reminder:${row.id}:${kind}:${Math.floor(span.startMs / 1000)}:${session.userId}`,
+        });
+      }
     }
     if ((this.store.db.notifications?.length ?? 0) !== before) await persistMeta(this.store);
   }

@@ -4,6 +4,9 @@ import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import type { HrShift, HrTimeOffRequest } from "../../data/hr";
 import { createHrStore } from "../../data/hrStore";
+import { createOpenShiftStore } from "../../data/openShiftStore";
+import { cancelPostingQuestion, type HrOpenShift } from "../../data/openShifts";
+import { confirmDialog } from "../../components/ConfirmDialog";
 import { AppSelect } from "../../components/AppSelect";
 import { can } from "../../data/status";
 import { canEditSiteReview } from "../../data/siteReview";
@@ -18,6 +21,7 @@ import {
   currentWeekStart,
   dayHeading,
   shiftTimeOnDate,
+  shiftTouchesDate,
   weekDates,
 } from "../coverage/coverageWeek";
 import { centralTodayIso, formatCentralTime } from "./mar";
@@ -83,6 +87,8 @@ export default function MobileScheduling({
   const [accountability, setAccountability] = useState<
     Map<string, ShiftAccountability>
   >(new Map());
+  // T653: the same postings the desktop board shows. Null = not read.
+  const [postings, setPostings] = useState<HrOpenShift[] | null>([]);
   const [timeOff, setTimeOff] = useState<HrTimeOffRequest[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
@@ -102,6 +108,19 @@ export default function MobileScheduling({
     [staff],
   );
 
+  const openShiftStore = useMemo(
+    () =>
+      createOpenShiftStore({
+        agencyId: session.agencyId,
+        userId: session.userId,
+        fullName: session.fullName,
+        canManageSchedule: can(session, "hub.manage_schedule"),
+        readOnly: session.roleKey === "auditor",
+        canPostAgencyWide: false,
+      }),
+    [session],
+  );
+
   const load = useCallback(
     async (forSiteId: string, forWeekStart: string) => {
       const ticket = ++loadTicket.current;
@@ -111,8 +130,16 @@ export default function MobileScheduling({
       });
       const range = coverageQueryWindow(forWeekStart);
       try {
-        const rows = await store.listShifts(range.fromIso, range.toIso, forSiteId);
+        const [rows, openings] = await Promise.all([
+          store.listShifts(range.fromIso, range.toIso, forSiteId),
+          openShiftStore.listOpenShifts().catch(() => null),
+        ]);
         if (ticket !== loadTicket.current) return;
+        setPostings(
+          openings?.filter(
+            (row) => row.siteId === forSiteId && row.kind === "temporary" && row.status === "open" && row.startsAt && row.endsAt,
+          ) ?? null,
+        );
         setShifts(rows.filter((row) => row.status !== "cancelled"));
         // Accountability reads the same local coverage buckets the shift
         // list just loaded (the demo seed lands with that load), so it
@@ -138,7 +165,7 @@ export default function MobileScheduling({
         if (ticket === loadTicket.current) setLoaded(true);
       }
     },
-    [api, session],
+    [api, session, openShiftStore],
   );
 
   useEffect(() => {
@@ -176,6 +203,23 @@ export default function MobileScheduling({
       setError(
         err instanceof Error ? err.message : "Could not take this shift off.",
       );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancelPosting(posting: HrOpenShift) {
+    if (!siteId || busy) return;
+    if (!(await confirmDialog(cancelPostingQuestion(posting, site?.name ?? "this house", null)))) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await openShiftStore.cancelOpenShift(posting.id);
+      setNotice("Posting cancelled. These hours are no longer offered to staff.");
+      await load(siteId, weekStart);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not cancel this posting.");
     } finally {
       setBusy(false);
     }
@@ -282,16 +326,24 @@ export default function MobileScheduling({
         </p>
       )}
 
+      {loaded && postings === null && (
+        <p className="msh-alert" role="alert">
+          Shifts offered to staff could not be read, so they are missing below.
+        </p>
+      )}
+
       {!loaded ? (
         <p className="msh-empty">Loading this week's coverage…</p>
       ) : (
-        days.map((day) => (
+        days.map((day) => {
+          const offered = (postings ?? []).filter((row) => shiftTouchesDate(row.startsAt!, row.endsAt!, day.date));
+          return (
           <section key={day.date} className="msh-day-group">
             <h3 className="msh-day-heading">
               {day.heading}
               {day.isToday ? " · Today" : ""}
             </h3>
-            {day.rows.length === 0 && (
+            {day.rows.length === 0 && offered.length === 0 && (
               <p className="msh-section-note">No shifts published.</p>
             )}
             <div className="msh-list">
@@ -301,7 +353,7 @@ export default function MobileScheduling({
                   : null;
                 return (
                   <div key={shift.id} className="msh-sched-card">
-                    <strong>{assignee ?? "Open shift"}</strong>
+                    <strong>{assignee ?? "Open, not offered to staff"}</strong>
                     <small>
                       {shift.title ? `${shift.title} · ` : ""}
                       {shiftTimeOnDate(shift.startsAt, shift.endsAt, day.date)}
@@ -340,9 +392,34 @@ export default function MobileScheduling({
                   </div>
                 );
               })}
+              {offered.map((posting) => (
+                <div key={posting.id} className="msh-sched-card">
+                  <strong>Posted, waiting for someone</strong>
+                  <small>
+                    {posting.title ? `${posting.title} · ` : ""}
+                    {shiftTimeOnDate(posting.startsAt!, posting.endsAt!, day.date)}
+                  </small>
+                  <p className="msh-sched-acc">
+                    {posting.slots - posting.filledCount} of {posting.slots} {posting.slots === 1 ? "place" : "places"} still open
+                  </p>
+                  {canManage && (
+                    <div className="msh-sched-actions">
+                      <button
+                        type="button"
+                        className="msh-chip-button"
+                        disabled={busy}
+                        onClick={() => void cancelPosting(posting)}
+                      >
+                        Cancel posting
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
             </div>
           </section>
-        ))
+          );
+        })
       )}
 
       {removing && (

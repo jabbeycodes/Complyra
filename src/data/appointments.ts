@@ -1,5 +1,6 @@
 import { assertCalendarDate } from "./access";
 import { canSeeMeds } from "./chart";
+import { normalizeReminders, reminderTimesText, type AppointmentReminderKind } from "./appointmentReminders";
 
 /** IANA zone printed on consultation packets. Missouri agencies default Central. */
 export const DEFAULT_APPOINTMENT_TIMEZONE = "America/Chicago";
@@ -39,6 +40,8 @@ export interface Appointment {
   completedAt: string | null;
   visitComments: string;
   consultationFileId: string | null;
+  /** T652: when reminders go out. Absent on rows saved before reminders. */
+  reminders?: AppointmentReminderKind[];
 }
 
 /** UI and filters use Scheduled vs Completed — never "upcoming". */
@@ -60,6 +63,7 @@ export type AppointmentDraft = {
   specialty?: string;
   reason?: string;
   visitAddress?: string;
+  reminders?: AppointmentReminderKind[];
 };
 
 export type HealthActor = {
@@ -129,6 +133,7 @@ export function validateAppointmentDraft(input: AppointmentDraft): AppointmentDr
     specialty: input.specialty?.trim() ?? "",
     reason: input.reason?.trim() ?? "",
     visitAddress: input.visitAddress?.trim() ?? "",
+    reminders: normalizeReminders(input.reminders),
   };
 }
 
@@ -411,6 +416,9 @@ export function appointmentChangeDetail(before: Appointment, after: AppointmentD
     if (from === to) return [];
     return [`${label}: ${from || "(blank)"} → ${to || "(blank)"}`];
   });
+  const remindersFrom = reminderTimesText(before.reminders);
+  const remindersTo = reminderTimesText(after.reminders);
+  if (remindersFrom !== remindersTo) changes.push(`Reminders: ${remindersFrom} → ${remindersTo}`);
   return changes.length ? changes.join("; ") : "Appointment updated";
 }
 
