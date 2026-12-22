@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { Building2, ChevronRight, FileText, Search, Users, X } from "lucide-react";
 import {
   Command,
@@ -54,6 +55,12 @@ type SiteHit = Extract<DirectoryHit, { kind: "site" }>;
  * It now closes on a picked result, Escape, a tap anywhere else, tabbing
  * out, or its own Close button. While open it takes its own row in the
  * header, so it never covers the bell, its count or the avatar.
+ *
+ * That row goes away on closing and the page moves up by its height. So a
+ * tap on the page only closes the search: a clear layer over the page
+ * takes the whole tap, and nothing that moved up under the finger can be
+ * pressed by it. Header controls sit above the layer, do not move, and
+ * work on the first tap.
  */
 const PHONE_BAR = "(max-width: 720px)";
 
@@ -114,6 +121,8 @@ export default function GlobalSearch({
   const compact = mobileView || phoneBar;
   const [expanded, setExpanded] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const openButtonRef = useRef<HTMLButtonElement | null>(null);
+  const returnFocus = useRef(false);
   const close = () => {
     onOpenChange(false);
     setExpanded(false);
@@ -122,27 +131,42 @@ export default function GlobalSearch({
   };
   // Picking a result leaves the field (T584), whichever part holds focus.
   const done = close;
+  // Escape and Close put focus back on the search icon, not the page body.
+  const closeToIcon = () => {
+    returnFocus.current = true;
+    close();
+  };
+  useEffect(() => {
+    if (expanded || !returnFocus.current) return;
+    returnFocus.current = false;
+    openButtonRef.current?.focus();
+  }, [expanded]);
   const closeRef = useRef(close);
   closeRef.current = close;
   useEffect(() => {
     if (!compact || !expanded) return;
-    const onPointerDown = (event: Event) => {
+    // click, not pointerdown: by then the tap already belongs to the thing
+    // that was under the finger, so closing cannot redirect it.
+    const onClick = (event: Event) => {
       if (!rootRef.current?.contains(event.target as Node | null)) closeRef.current();
     };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
   }, [compact, expanded]);
   return (
+    <>
+    {compact && expanded &&
+      createPortal(<div className="global-search-scrim" aria-hidden="true" />, document.body)}
     <Command
       ref={rootRef}
       className="global-search"
       data-compact={compact ? "" : undefined}
       data-expanded={compact && expanded ? "" : undefined}
       onKeyDownCapture={(e) => {
-        if (compact && e.key === "Escape") {
+        if (compact && expanded && e.key === "Escape") {
           e.preventDefault();
           e.stopPropagation();
-          close();
+          closeToIcon();
         }
       }}
       filter={false}
@@ -176,9 +200,17 @@ export default function GlobalSearch({
         setExpanded(false);
       }}
     >
-      <Search size={16} aria-hidden="true" />
+      {compact && !expanded ? (
+        // Its click reaches the box, which focuses the field and opens it.
+        <button ref={openButtonRef} type="button" className="global-search-open" aria-label="Open search">
+          <Search size={16} aria-hidden="true" />
+        </button>
+      ) : (
+        <Search size={16} aria-hidden="true" />
+      )}
       <CommandInput
         ref={inputRef}
+        tabIndex={compact && !expanded ? -1 : undefined}
         placeholder="Search anything…"
         aria-label="Search people, homes, and requirements"
         onFocus={() => {
@@ -195,7 +227,7 @@ export default function GlobalSearch({
           onClick={(e) => {
             // The box's own click focuses the field; closing must not.
             e.stopPropagation();
-            close();
+            closeToIcon();
           }}
         >
           <X size={20} aria-hidden="true" />
@@ -318,5 +350,6 @@ export default function GlobalSearch({
         </div>
       )}
     </Command>
+    </>
   );
 }

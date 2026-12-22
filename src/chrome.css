@@ -54,11 +54,6 @@
     background: var(--glass-paper);
   }
 }
-@media (max-width: 720px) {
-  .topbar .global-search:focus-within {
-    top: calc(8px + env(safe-area-inset-top, 0px));
-  }
-}
 
 /* The phone/Capacitor overflow guard (styles.css) uses overflow-x:hidden,
  * which quietly turns body and the shells into scroll containers that
@@ -169,6 +164,7 @@
   flex: 1 0 100%;
   justify-content: flex-start;
   gap: 10px;
+  height: auto;
   margin-block: 4px;
   padding: 0 0 0 16px;
   background: var(--color-sheet);
@@ -179,9 +175,18 @@
 .topbar .global-search[data-expanded] input {
   flex: 1 1 auto;
   min-width: 0;
-  min-height: 44px;
+  min-height: var(--tap-min);
   font-size: 16px;
 }
+/* Just under the header (z-index 30): the page's taps land here. The
+ * pointer cursor also makes iOS Safari send it a click. */
+.global-search-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 29;
+  cursor: pointer;
+}
+.global-search-open,
 .global-search-close {
   flex: none;
   display: inline-flex;
@@ -195,12 +200,20 @@
   color: var(--color-ink);
   cursor: pointer;
 }
+.global-search-open:focus-visible,
 .global-search-close:focus-visible {
   outline: 3px solid var(--color-focus);
   outline-offset: -3px;
 }
 .topbar:has(.global-search[data-expanded]) {
   flex-wrap: wrap;
+}
+/* The wide bar centres one 48px row in 73px. Two rows fill it, so the same
+ * 12px is held as padding, or the bell jumps up as the search opens. */
+@media (min-width: 721px) {
+  .topbar:has(.global-search[data-expanded]) {
+    padding-block: calc(12px + env(safe-area-inset-top, 0px)) 8px;
+  }
 }
 .topbar:has(.global-search[data-expanded]) .topbar-actions {
   display: contents;
