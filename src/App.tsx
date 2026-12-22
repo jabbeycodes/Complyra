@@ -66,6 +66,8 @@ import PlatformBottomNav from "./features/mobile/PlatformBottomNav";
 import { activeBottomNavForPage, currentTileForPage, tileTarget, type BottomNavId } from "./features/mobile/bottomNav";
 import type { MobileTileId } from "./features/mobile/tiles";
 import { desktopTargetFor, opensPageFromPhone, PAGE_OVER_SHELL, restoredShellView, shellOwnsRoute, staysOpenInMobileView } from "./features/mobile/desktopSwitch";
+import { desktopRouteForPhoneView } from "./features/mobile/phoneRoutes";
+import MobileLoading from "./features/mobile/MobileLoading";
 import "./features/mobile/mobile.css";
 import GlobalSearch from "./components/GlobalSearch";
 import NotificationBell from "./features/notifications/NotificationBell";
@@ -511,6 +513,21 @@ function WorkspaceApp() {
   // desktop layout, with no mobile context, exactly as picked.
   const inMobileContext =
     viewMode === "mobile" || (viewMode === "auto" && narrowViewport);
+  // T658: where the phone shell can open its own addresses (#/health, …).
+  const phoneLayout = inMobileContext && !session?.platformAdmin;
+  const phoneLayoutRef = useRef(phoneLayout);
+  phoneLayoutRef.current = phoneLayout;
+  const settlePhoneAddress = useRef<(shellView: string) => void>(() => {});
+  settlePhoneAddress.current = (shellView) => {
+    if (!session) return;
+    const route = desktopRouteForPhoneView(shellView, {
+      canPage: (next) => pageVisible(session, next),
+      landingPage: defaultLandingPage(session),
+    });
+    setPage(route.page);
+    if (route.hubTab) setHubFocusTab(route.hubTab);
+    window.history.replaceState(null, "", routeHash(route));
+  };
   // A desktop page opened from the phone shell (a tile, a task, the
   // bottom nav): the top bar carries the way back to the shell.
   const returnToShell =
@@ -520,7 +537,6 @@ function WorkspaceApp() {
   // this once at mount; it remounts on every return from a deep link.
   const [shellStart, setShellStart] = useState<{
     view: ShellView;
-    hubSection?: "timeclock";
   }>(() => ({
     // T171 shell leg: a reload comes back to the shell screen it left
     // (kept in the reloaded entry's history.state, see restoredShellView).
@@ -557,8 +573,8 @@ function WorkspaceApp() {
   };
   // A screen picked in the More sheet over a full page. The page keeps its
   // own history entry, so Back returns to it.
-  const openShellFromPage = (view: ShellView, hubSection?: "timeclock") => {
-    setShellStart({ view, hubSection });
+  const openShellFromPage = (view: ShellView) => {
+    setShellStart({ view });
     setMessageThreadId(null);
     window.history.pushState(null, "", window.location.hash);
     giveAddressToShell();
@@ -567,7 +583,7 @@ function WorkspaceApp() {
   const openTileFromPage = (id: MobileTileId) => {
     const target = tileTarget(id, (next) => pageVisible(session!, next));
     if ("view" in target) {
-      openShellFromPage(target.view as ShellView, target.hubSection);
+      openShellFromPage(target.view as ShellView);
       return;
     }
     if (target.hubTab) setHubFocusTab(target.hubTab);
@@ -686,6 +702,16 @@ function WorkspaceApp() {
   }, [session, page, api, operating.certificationReminderDays]);
   useEffect(() => {
     if (!session) return;
+    const shellView = parseRouteHash(window.location.hash)?.shellView;
+    if (shellView) {
+      // T658: the address names a phone screen. The phone shell reads it
+      // itself, so only the page behind the shell settles here; a computer
+      // opens the matching desktop page instead.
+      if (phoneLayout) {
+        if (!pageVisible(session, page)) setPage(defaultLandingPage(session));
+      } else settlePhoneAddress.current(shellView);
+      return;
+    }
     if (!pageVisible(session, page)) {
       // NAV-AUDIT: a refused direct URL is replaced (not stacked), so the
       // address bar shows where the user actually is and Back does not
@@ -697,7 +723,7 @@ function WorkspaceApp() {
       // The first page after sign-in gets its address too.
       window.history.replaceState(null, "", routeHash({ page }));
     }
-  }, [session, page]);
+  }, [session, page, phoneLayout]);
   // A link that names a page, opened at phone width (on arrival or while
   // the shell is up), opens that page under the top bar's "Home" return
   // instead of stopping on the shell's home picker.
@@ -783,6 +809,10 @@ function WorkspaceApp() {
         setForceDesktop(true);
         return true;
       }
+      // T658: a phone screen's own address, followed while a full page is
+      // open over the shell, reopens the shell, which reads the address.
+      // (Back onto one of the shell's entries is the T727 handler below.)
+      if (route?.shellView) setForceDesktop(false);
       return false;
     };
     if (arrivalHash.current) {
@@ -859,13 +889,17 @@ function WorkspaceApp() {
       setPerson(null);
       setChartSection(null);
       setDetailSiteId(null);
+      // Back from a sheet closes it; its own address opens it.
+      setPacket(null);
+      setPendingSheetId(route.packetId ?? null);
+      if (route.shellView && !phoneLayoutRef.current) {
+        settlePhoneAddress.current(route.shellView);
+        return;
+      }
       setPage(route.page);
       if (route.hubTab) setHubFocusTab(route.hubTab);
       if (route.page === "Messages") setMessageThreadId(route.threadId ?? null);
       if (route.page === "Extraction review") setExtractionUploadId(route.uploadId ?? null);
-      // Back from a sheet closes it; its own address opens it.
-      setPacket(null);
-      setPendingSheetId(route.packetId ?? null);
       if (route.page === "Event report") setEventReportId(route.reportId ?? null);
       // Old label bookmarks and notification paths settle on the page's slug.
       const canonical = routeHash(route);
@@ -974,6 +1008,17 @@ function WorkspaceApp() {
   if (kioskToken !== null) {
     return <KioskClockPage token={kioskToken} />;
   }
+  // T622: on a phone the header, with the bell and its last known count,
+  // stays up while the workspace loads.
+  const workspaceLoading =
+    session &&
+    phoneLayout &&
+    !session.mustChangePassword &&
+    session.agencyStatus === "active" ? (
+      <MobileLoading agencyName={session.agencyName} unread={notifications.unread} />
+    ) : (
+      <BrandLoader status="Loading workspace…" />
+    );
   if (loading) {
     if (loadStalled) {
       return (
@@ -983,7 +1028,7 @@ function WorkspaceApp() {
         />
       );
     }
-    return <BrandLoader status="Loading workspace…" />;
+    return workspaceLoading;
   }
   // PHASE 8: a family-access viewer gets the read-only family view and
   // nothing else — no staff shell, no navigation, no write controls.
@@ -1029,7 +1074,7 @@ function WorkspaceApp() {
         />
       );
     }
-    return <BrandLoader status="Loading workspace…" />;
+    return workspaceLoading;
   }
   if (
     needsLogoStep(session, workspace) &&
@@ -1299,13 +1344,12 @@ function WorkspaceApp() {
   // NAV-AUDIT: each page change is a history entry, so the browser's Back
   // and Forward buttons move between pages instead of leaving the app.
   function pushRoute(hash: string) {
+    const overShell = inMobileContext && restoredShellView(window.history.state) !== null;
     if (window.location.hash === hash) {
       // T727: the phone shell shares the landing page's address, so opening
       // that page over the shell is a new entry all the same. Without one,
       // Back skipped the screen it was opened from.
-      if (inMobileContext && restoredShellView(window.history.state)) {
-        window.history.pushState({ [PAGE_OVER_SHELL]: true }, "", hash);
-      }
+      if (overShell) window.history.pushState({ [PAGE_OVER_SHELL]: true }, "", hash);
       return;
     }
     // T171 tab leg: the hub keeps its tab in the address (#/hub/payroll).
@@ -1317,7 +1361,11 @@ function WorkspaceApp() {
     ) {
       return;
     }
-    window.history.pushState(null, "", hash);
+    // T658: a shell screen with its own address (#/tasks) opens the landing
+    // page under another one. It needs the same mark, or Forward would show
+    // the shell's Home instead of the page.
+    const landing = overShell && session && hash === routeHash({ page: defaultLandingPage(session) });
+    window.history.pushState(landing ? { [PAGE_OVER_SHELL]: true } : null, "", hash);
   }
   // T591/T592: open one conversation on the Messages page, with its own
   // address. From another page this is a new history entry; inside
@@ -1747,7 +1795,6 @@ function WorkspaceApp() {
             }
           }}
           startView={shellStart.view}
-          startHubSection={shellStart.hubSection}
           // T592/T618: the phone inbox reads and writes the same route state
           // as the desktop Messages page (#/messages/<id>).
           messagesRouted={page === "Messages"}
@@ -1755,7 +1802,8 @@ function WorkspaceApp() {
           homeHash={routeHash({ page: defaultLandingPage(session) })}
           onMessagesRoute={(threadId) => {
             if (threadId === undefined) {
-              if (page === "Messages") setPage(defaultLandingPage(session));
+              // The shell's address no longer names this page (T658).
+              setPage(defaultLandingPage(session));
               setMessageThreadId(null);
               return;
             }
@@ -3457,6 +3505,7 @@ function WorkspaceApp() {
               {page === "Settings" && !session.platformAdmin && (
                 <AgencySettings
                   session={session}
+                  phone={inMobileContext}
                   content={{
                     organization: (
                       <>
@@ -4383,6 +4432,7 @@ function WorkspaceApp() {
             currentTile={() => currentTileForPage(page, parseRouteHash(window.location.hash)?.hubTab)}
             onTile={openTileFromPage}
             onSwitchHome={shellSites(session, workspace).length > 1 ? () => openShellFromPage("sites") : undefined}
+            onSettings={() => navigate("Settings")}
             onDesktopView={() => pickViewMode("desktop")}
             onSignOut={() => void signOut()}
           />
