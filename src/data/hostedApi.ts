@@ -13460,6 +13460,21 @@ export class HostedApi implements ComplyraApi {
     return sortGerReports(rows);
   }
 
+  /** T663: one report by id; null when it is gone or outside this person's access. */
+  async getGerReport(id: string): Promise<GerReport | null> {
+    const session = await this.requireSession();
+    if (!canViewGerReports(session)) return null;
+    // A mistyped address is a missing report, not a database error.
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+    try {
+      return await this.fetchGerReportRow(session, id);
+    } catch (err) {
+      // A failed read must not look like a missing report.
+      if (err instanceof Error && err.message === "Event report not found.") return null;
+      throw err;
+    }
+  }
+
   async listAgencyGerReports(): Promise<GerReport[]> {
     const session = await this.requireSession();
     if (!canViewGerReports(session)) return [];

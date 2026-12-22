@@ -9386,6 +9386,46 @@ button.qa-row:hover {
   background: var(--surface, #fff);
   color: inherit;
 }
+/* T663: the report a notice opened, and the open row in a home's list. */
+.ger-detail.is-opened {
+  border-left: 4px solid var(--color-h-3f5c3b);
+}
+.ger-detail h3:focus {
+  outline: none;
+}
+.record-row.is-open {
+  background: var(--color-h-f6f8f4);
+  box-shadow: inset 4px 0 0 var(--color-h-3f5c3b);
+}
+.ger-status-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+}
+.ger-overdue {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  color: var(--color-h-8f5237);
+}
+.event-report-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+}
+@media (max-width: 640px) {
+  .event-report-page .ger-fields {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .event-report-page .ger-fields dd {
+    margin-bottom: 10px;
+  }
+}
 .ger-fields {
   display: grid;
   grid-template-columns: 160px 1fr;

@@ -67,7 +67,9 @@ test("all notification types are known contract types", () => {
   // cancelled, reminder, unpublished-soon), written by the hr_shifts
   // triggers and the shift-reminders sweep.
   // 78: T652 adds appointment.reminder, written by the appointment sweep.
-  assert.equal(NOTIFICATION_TYPES.length, 78);
+  // 81: T663 names the three document.* notices the document tables already
+  // write, which used to show as their raw code.
+  assert.equal(NOTIFICATION_TYPES.length, 81);
   for (const t of NOTIFICATION_TYPES) {
     assert.ok(isNotificationType(t), t);
   }
@@ -596,4 +598,42 @@ test("unread badge text is capped at 99+ on every bell (mobile remainders: 177 v
   assert.equal(unreadBadgeText(100), "99+");
   assert.equal(unreadBadgeText(177), "99+");
   assert.equal(unreadBadgeText(12.7), "12");
+});
+
+test("T663: an event report notice names its report, whatever its stored link says", async () => {
+  const { eventReportNoticeId } = await import("./notify");
+  const notice = { type: "incident.followup", deep_link: "/plans/person-1", entity_type: "ger_report", entity_id: "ger-1" };
+  // Rows already stored (local, hosted, and the database sweep) link to the chart.
+  assert.equal(eventReportNoticeId(notice), "ger-1");
+  assert.equal(eventReportNoticeId({ ...notice, entity_type: "incident" }), null);
+  assert.equal(eventReportNoticeId({ ...notice, entity_id: null }), null);
+  assert.equal(eventReportNoticeId({ ...notice, type: "consent.missing", entity_type: "consent" }), null);
+});
+
+test("T663: no notice ever shows a raw code as its label", () => {
+  for (const type of ["document.extraction_ready", "document.extraction_approved", "document.item_activated"] as const) {
+    assert.ok(NOTIFICATION_TYPES.includes(type), `${type} is a known type`);
+    assert.doesNotMatch(metaForType(type).label, /[._]/);
+  }
+  // A type newer than this build still reads as words.
+  assert.equal(metaForType("something.brand_new" as never).label, "Update");
+});
+
+test("T663: consent notices about different people fold into one row per kind", () => {
+  const missing = Array.from({ length: 5 }, (_, i) =>
+    row({ id: `c-${i}`, type: "consent.missing", title: "Consent needs attention", body: `Person ${i}: Service consent — Missing.`, deep_link: "/consents", entity_type: "consent", entity_id: `consent-${i}`, read_at: i === 0 ? "2026-10-31T10:00:00.000Z" : null }),
+  );
+  const expiring = row({ id: "x-1", type: "consent.expiring", title: "Consent expiring soon", deep_link: "/consents", entity_type: "consent", entity_id: "consent-9" });
+  const event = row({ id: "ger", type: "incident.followup", entity_type: "ger_report", entity_id: "ger-1" });
+  const groups = groupNotifications([missing[0], expiring, ...missing.slice(1), event]);
+  assert.equal(groups.length, 3);
+  assert.equal(groups[0].rows.length, 5);
+  assert.equal(groups[0].unreadCount, 4);
+  assert.equal(groups[0].head.title, "Consents need attention");
+  assert.doesNotMatch(groups[0].head.body, /Person 0/, "the summary never names just one person");
+  assert.equal(groups[0].head.deep_link, "/consents");
+  assert.equal(groups[0].rows[0].body, missing[0].body, "each notice keeps its own words");
+  // One consent notice is not a summary.
+  assert.equal(groups[1].head.title, "Consent expiring soon");
+  assert.equal(groups[2].head.id, "ger");
 });

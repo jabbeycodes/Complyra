@@ -115,6 +115,8 @@ interface Props {
   onNavigate: (page: string, status?: string) => void;
   onRequirement: (r: Requirement) => void;
   onOpenPerson: (name: string) => void;
+  /** T663: one event report (GER) on its own page. */
+  onOpenEventReport?: (reportId: string) => void;
   /** Open a house's detail page (the "Your houses" cards). */
   onOpenHouse?: (siteId: string) => void;
   onCopilot: () => void;
@@ -151,6 +153,7 @@ export default function Dashboard({
   onNavigate,
   onRequirement,
   onOpenPerson,
+  onOpenEventReport,
   onOpenHouse,
   onCopilot,
   onActivity,
@@ -808,7 +811,7 @@ export default function Dashboard({
         <CareScreeningAttention siteId={focusedSite?.id ?? null} onOpenPerson={onOpenPerson} />
         <MonthlyCheckAttention site={site} onOpenSite={(name) => { onSite(name); onNavigate("Sites & programs"); }} onOpenPerson={onOpenPerson} />
         {/* THERAP-CORE-GAPS-1: event reports awaiting review + open follow-up. */}
-        <GerDashboardSections onOpenPerson={onOpenPerson} siteId={focusedSite?.id ?? null} />
+        <GerDashboardSections onOpenPerson={onOpenPerson} onOpenReport={onOpenEventReport} siteId={focusedSite?.id ?? null} />
         {showCoverageBoard && (
           <SiteCoverageBoard siteId={focusedSite?.id ?? null} />
         )}
