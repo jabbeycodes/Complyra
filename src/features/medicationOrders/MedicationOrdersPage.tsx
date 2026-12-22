@@ -135,7 +135,7 @@ export default function MedicationOrdersPage({
   }
 
   return (
-    <div>
+    <div className="medication-orders-page">
       <PageHeading
         title="Medication orders"
         description="Draft orders awaiting RN activation and active orders due for prescriber review."

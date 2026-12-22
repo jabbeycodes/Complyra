@@ -134,6 +134,9 @@ test.describe("phone", () => {
     await posting.first().getByRole("button", { name: "Cancel posting" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Yes, cancel the posting" }).click();
     await expect(posting).toHaveCount(0);
+    // The posting goes while the confirm is still fading, and the dialog
+    // ignores a tap on its fading backdrop; tap Home once it has closed.
+    await expect(page.locator(".modal-backdrop")).toHaveCount(0);
 
     await page.getByRole("button", { name: "‹ Home", exact: true }).click();
     await expect(page).not.toHaveURL(/scheduling/);
