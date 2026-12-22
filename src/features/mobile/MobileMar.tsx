@@ -66,7 +66,7 @@ const RECORD_GROUPS: {
   choices: { value: RecordChoice; label: string }[];
 }[] = [
   {
-    legend: "Dose marks",
+    legend: "Given or not due",
     choices: [
       { value: "given", label: "Given" },
       { value: "missed", label: "Missed" },
@@ -75,7 +75,7 @@ const RECORD_GROUPS: {
     ],
   },
   {
-    legend: "Exceptions",
+    legend: "Not given — reason needed",
     choices: [
       { value: "refused", label: "Refused" },
       { value: "held", label: "Held" },
@@ -85,13 +85,13 @@ const RECORD_GROUPS: {
 ];
 
 /**
- * T545: every choice except Wasted records the dose itself on the MAR (a
+ * T545/T614: every choice records the dose itself on the MAR (a
  * med_dose_marks row for this exact slot), so the pass shows it at once,
  * a reload shows it, the unmarked-dose sweep stops counting it, and a
- * second save is refused with "Already marked … by". Refused and Held
- * also log the exception (reason, pills, refusal streak). Wasted is a
- * pill event, not a dose outcome: it logs the exception only and the
- * dose stays open to be given.
+ * second save is refused with "Already marked … by". Refused, Held and
+ * (T614) Wasted are MAR outcomes too: each records the dose slot and also
+ * logs the exception (reason, pills, refusal streak). Only Wasted pills
+ * leave the supply count (T615).
  */
 const RECORD_LABEL = Object.fromEntries(
   RECORD_GROUPS.flatMap((group) => group.choices.map((choice) => [choice.value, choice.label])),
@@ -103,7 +103,7 @@ function savedDoseText(
   med: MedInventoryView,
   doseTime: string,
 ): string {
-  const what = choice === "wasted" ? "Wasted pills logged" : `${RECORD_LABEL[choice]} recorded`;
+  const what = `${RECORD_LABEL[choice]} recorded`;
   return `${what} · ${med.medicationName} ${med.strength} · ${formatDoseTime(doseTime)} pass`;
 }
 

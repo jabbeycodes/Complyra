@@ -1,5 +1,4 @@
 import Consents from "./consents/Consents";
-import MedConsentWarningGate from "./consents/MedConsentWarning";
 import CareScreeningSection from "./CareScreeningSection";
 import { canViewIndividualReadiness, useIndividualReadiness } from "./readiness/useIndividualReadiness";
 import { IndividualReadinessPanel } from "./readiness/IndividualReadinessSummary";
@@ -687,11 +686,10 @@ export default function IndividualChart({
 
       {error && <p className="form-error">{error}</p>}
 
-      {/* Founder decision 2026-11-11: an expired/missing/revoked
-          medication consent warns loudly at the top of the chart
-          and never blocks anything. Renders nothing while the
-          consent register loads. */}
-      <MedConsentWarningGate individualId={individualId} />
+      {/* T597 (founder, 2026-12-21): no medication-consent banner on the
+          chart header. A consent gap shows in the chart's Consents and
+          readiness lists and the consent register; it never blocks a dose
+          (D65), and no banner appears on the MAR either. */}
 
       <ChartSectionNav rootRef={chartRootRef} />
 

@@ -257,6 +257,31 @@
   }
 }
 
+/* T582: in the mobile view the bottom navigation stays on this page, so
+   the sign-&-submit shortcut floats just above it as a full-width button
+   instead of replacing it with a desktop-style footer bar. */
+.app-shell.mobile-context .checklist-sticky-bar {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+  z-index: 34;
+  max-width: 728px;
+  margin: 0 auto;
+  padding: 0;
+  background: transparent;
+  border-top: 0;
+}
+.app-shell.mobile-context .checklist-sticky-bar .button {
+  width: 100%;
+  min-height: 52px;
+  border-radius: 999px;
+  box-shadow: 0 10px 26px rgba(36, 30, 24, 0.22);
+}
+.app-shell.mobile-context [data-tour="hm-checklist"] {
+  padding-bottom: 84px;
+}
+
 /* The sticky bar never appears on desktop widths. */
 @media (min-width: 861px) {
   .checklist-sticky-bar {

@@ -23,6 +23,7 @@ import { Empty, PageHeading, formatDateLong } from "../../components";
 import { useData } from "../../data/DataProvider";
 import { canManageMedicationOrders, canViewMedicationOrders } from "../../data/permissions";
 import MedicationScriptLink from "./MedicationScriptLink";
+import { orderActiveWithoutScript } from "../../data/medicationOrders";
 import { openPrintable } from "../../data/openFile";
 import {
   buildMedicationOrdersReportPdf,
@@ -91,6 +92,11 @@ export default function MedicationOrdersPage({
 
   const drafts = useMemo(
     () => (orders ?? []).filter((order) => order.status === "draft"),
+    [orders],
+  );
+  // T613: legacy active orders with no script (flagged, never deactivated).
+  const missingScript = useMemo(
+    () => (orders ?? []).filter((order) => orderActiveWithoutScript(order)),
     [orders],
   );
   const expiring = useMemo(
@@ -192,6 +198,43 @@ export default function MedicationOrdersPage({
           </article>
         ))}
       </section>
+
+      {missingScript.length > 0 && (
+        <section aria-labelledby="orders-missing-script-heading" style={{ marginBottom: 24 }}>
+          <div className="chart-widget-head">
+            <h2 id="orders-missing-script-heading">
+              <FileWarning size={18} aria-hidden="true" /> Active orders missing a script (
+              {missingScript.length})
+            </h2>
+          </div>
+          <p className="stack-help">
+            {isRn
+              ? "These were activated before scripts were required. They stay active so no dose is interrupted. Open the chart and upload each prescription (script)."
+              : "These were activated before scripts were required. They stay active; an RN needs to upload each prescription (script)."}
+          </p>
+          {missingScript.map((order) => (
+            <article key={order.id} className="obligation-card med-card">
+              <header>
+                <span className="kind-pill scheduled">Script missing</span>
+                <h3>
+                  {order.medicationName} {order.dose}
+                </h3>
+              </header>
+              <p>
+                <button className="table-title" onClick={() => onOpenPerson(order.individualName)}>
+                  {order.individualName}
+                </button>
+                {order.siteName ? ` · ${order.siteName}` : ""} · Active
+              </p>
+              <div className="chart-actions">
+                <button className="button" onClick={() => onOpenPerson(order.individualName)}>
+                  {isRn ? "Open chart to upload the script" : "Open chart"}
+                </button>
+              </div>
+            </article>
+          ))}
+        </section>
+      )}
 
       <section aria-labelledby="orders-drafts-heading">
         <div className="chart-widget-head">

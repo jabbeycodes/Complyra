@@ -670,6 +670,7 @@ import {
   shiftBlocksForSite,
   consecutiveRefusals,
   alreadyMarkedDoseMessage,
+  MAR_CORRECTION_REASON_MESSAGE,
   marLateRecording,
   marRecordingProblem,
   recordingCostsAPoint,
@@ -1319,6 +1320,8 @@ export interface ComplyraApi {
     status: import("./types").MedDoseMarkStatus;
     lateReason?: string;
     baseMarkedAt?: string;
+    /** T616: required when correcting a recorded dose (baseMarkedAt set). */
+    correctionReason?: string;
   }): Promise<void>;
   // ===== MEDICATION ORDERS + RECONCILIATION =====
   /** Prescriber orders for one Individual, newest first. */
@@ -8432,6 +8435,27 @@ export class LocalApi implements ComplyraApi {
     return db.medDoseMarks;
   }
 
+  /** T616: every replaced version of a mark (mirrors med_dose_mark_history). */
+  private medDoseMarkHistoryRows(): Array<
+    import("./types").MedDoseMark & {
+      replacedBy: string;
+      replacedAt: string;
+      correctionReason: string;
+    }
+  > {
+    const db = this.store.db as LocalDatabase & {
+      medDoseMarkHistory?: Array<
+        import("./types").MedDoseMark & {
+          replacedBy: string;
+          replacedAt: string;
+          correctionReason: string;
+        }
+      >;
+    };
+    if (!db.medDoseMarkHistory) db.medDoseMarkHistory = [];
+    return db.medDoseMarkHistory;
+  }
+
   private prnDoseLogRows(): import("./types").PrnDoseLog[] {
     const db = this.store.db as LocalDatabase & {
       prnDoseLogs?: import("./types").PrnDoseLog[];
@@ -9016,6 +9040,10 @@ export class LocalApi implements ComplyraApi {
       if (!canCorrectDoseMark(session.roleKey, session.userId, existing)) {
         throw new Error("You can correct only MAR entries you recorded. Ask your house manager or nurse.");
       }
+      // T616: a recorded dose is final; a correction says why.
+      if (!(input.correctionReason ?? "").trim()) {
+        throw new Error(MAR_CORRECTION_REASON_MESSAGE);
+      }
     }
     // A first mark recorded after the dose window ended is stamped Late
     // and must carry a brief reason; corrections keep the original stamp
@@ -9039,7 +9067,14 @@ export class LocalApi implements ComplyraApi {
       lateAfterHours: rules.lateRecordingAfterHours,
     });
     if (existing) {
+      this.medDoseMarkHistoryRows().push({
+        ...existing,
+        replacedBy: session.userId,
+        replacedAt: now,
+        correctionReason: (input.correctionReason ?? "").trim(),
+      });
       existing.status = input.status;
+      existing.correctionReason = (input.correctionReason ?? "").trim();
       existing.markedBy = session.userId;
       existing.markedByName = session.fullName;
       existing.markedAt = now;

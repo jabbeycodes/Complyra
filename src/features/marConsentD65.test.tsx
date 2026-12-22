@@ -24,9 +24,8 @@ import type { WorkspaceIndividual } from "./mobile/types";
  *    is missing, expired, or declined — and neither surface even reads
  *    the consent register;
  *  - a dose still records Given from the MAR in that state;
- *  - the chart's consent surface (MedConsentWarningGate, mounted at the
- *    top of the Individual chart, outside the MAR card) still shows the
- *    gap, unchanged.
+ *  - T597 (founder, 2026-12-21): the chart header banner is gone too;
+ *    the gap shows only in lists (Consents, readiness, the register).
  */
 
 const TODAY = centralTodayIso();
@@ -115,7 +114,6 @@ describe("D65: no medication-consent banner on the MAR (rendered)", () => {
   let DataContext: typeof import("../data/DataProvider").DataContext;
   let MarCard: typeof import("./MarCard").default;
   let MobileMar: typeof import("./mobile/MobileMar").default;
-  let MedConsentWarningGate: typeof import("./consents/MedConsentWarning").default;
 
   before(async () => {
     dom = new JSDOM("<!doctype html><html><body></body></html>", {
@@ -148,7 +146,6 @@ describe("D65: no medication-consent banner on the MAR (rendered)", () => {
     ({ DataContext } = await import("../data/DataProvider"));
     MarCard = (await import("./MarCard")).default;
     MobileMar = (await import("./mobile/MobileMar")).default;
-    MedConsentWarningGate = (await import("./consents/MedConsentWarning")).default;
   });
 
   after(() => {
@@ -299,20 +296,13 @@ describe("D65: no medication-consent banner on the MAR (rendered)", () => {
     });
   }
 
-  it("the chart's consent surface still shows the medication-consent gap", async () => {
-    const [, missing] = GAPS[0];
-    const [, expired] = GAPS[1];
-    for (const register of [missing, expired]) {
-      const { api } = stubApi(register, viewFixture("08:00"));
-      const { container, root } = await mount(
-        React.createElement(MedConsentWarningGate, { individualId: "ind-1" }),
-        api,
-      );
-      const banner = container.querySelector('[role="alert"]');
-      assert.ok(banner, "chart consent alert present");
-      assert.ok(banner!.textContent?.includes("Medication consent:"));
-      await React.act(async () => root.unmount());
-      container.remove();
-    }
+  it("T597: the chart header carries no medication-consent banner either", async () => {
+    // Founder, 2026-12-21: the amber banner at the top of the Individual
+    // chart is gone on desktop and phone. The gap still shows in the
+    // chart's Consents list, readiness, and the consent register.
+    const { readFileSync, existsSync } = await import("node:fs");
+    const chart = readFileSync(new URL("./IndividualChart.tsx", import.meta.url), "utf8");
+    assert.doesNotMatch(chart, /MedConsentWarning|Medication consent:/);
+    assert.equal(existsSync(new URL("./consents/MedConsentWarning.tsx", import.meta.url)), false);
   });
 });

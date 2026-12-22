@@ -87,7 +87,7 @@ function exception(overrides: Record<string, unknown> = {}) {
 
 // ---------- P0-6: dose exceptions in the supply forecast ----------
 
-test("dose exceptions subtract pills from the forecast", () => {
+test("wasted dose exceptions subtract pills from the forecast", () => {
   const base = projectMedInventory({
     med: med(),
     inventory: null,
@@ -101,12 +101,33 @@ test("dose exceptions subtract pills from the forecast", () => {
     inventory: null,
     deliveries: [],
     prnDoses: [],
-    doseExceptions: [exception()],
+    doseExceptions: [exception({ kind: "wasted" })],
     today: "2026-09-13",
   });
   assert.equal(withException.currentCount, base.currentCount - 4);
   assert.equal(withException.doseExceptions.length, 1);
   assert.equal(withException.daysRemaining, (base.daysRemaining ?? 0) - 2); // 2 pills/day
+});
+
+test("T615: refused and held exceptions leave the forecast alone (the pills stay on hand)", () => {
+  const base = projectMedInventory({
+    med: med(),
+    inventory: null,
+    deliveries: [],
+    prnDoses: [],
+    doseExceptions: [],
+    today: "2026-09-13",
+  });
+  const withRefusals = projectMedInventory({
+    med: med(),
+    inventory: null,
+    deliveries: [],
+    prnDoses: [],
+    doseExceptions: [exception(), exception({ id: "exc-2", kind: "held" })],
+    today: "2026-09-13",
+  });
+  assert.equal(withRefusals.currentCount, base.currentCount);
+  assert.equal(withRefusals.doseExceptions.length, 2, "both stay on the history list");
 });
 
 test("dose exceptions before the delivery date are ignored", () => {

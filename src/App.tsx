@@ -3976,15 +3976,15 @@ function WorkspaceApp() {
       )}
       {/* Platform bottom navigation (mobile context only): the same
           role-gated pill the shell carries, across the regular pages.
-          Hidden on the Weekly checklist — its own sticky sign-&-submit
-          bar owns the bottom there — and whenever a dialog is open, so
-          it can never cover a save action. */}
+          T582: it stays on the Weekly checklist too (hiding it made the
+          page read as leaving the phone view); the checklist's sign-&-submit
+          bar floats just above it. Hidden whenever a dialog is open, so it
+          can never cover a save action. */}
       {inMobileContext && session.platformAdmin && modal === null && confirm === null && !mobileOpen && (
         <OperatorBottomNav page={page} onNavigate={navigate} onMore={() => setMobileOpen(true)} />
       )}
       {inMobileContext &&
         !session.platformAdmin &&
-        page !== "Weekly checklist" &&
         modal === null &&
         confirm === null &&
         editDraft === null &&
