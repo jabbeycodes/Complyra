@@ -20,6 +20,9 @@ import { todayIso } from "../../data/chart";
 import { hasPermission } from "../../data/permissions";
 import BinderDonut from "../newHireBinder/BinderDonut";
 import { binderDonutSegments, binderStatusCounts } from "../newHireBinder/binderBoardStats";
+import PrintDownloadButtons from "../../components/PrintDownloadButtons";
+import { useData } from "../../data/DataProvider";
+import { binderFile } from "../newHireBinder/binderPrint";
 import {
   canEditObtainedDate,
   obtainedDateForUpload,
@@ -49,6 +52,7 @@ export default function MobileBinder({
   session: SessionUser;
   onBack: () => void;
 }) {
+  const { workspace } = useData();
   const [derived, setDerived] = useState<DerivedBinder | null>(null);
   const [contact, setContact] = useState<StaffEmergencyContact | null>(null);
   const [loading, setLoading] = useState(true);
@@ -190,6 +194,16 @@ export default function MobileBinder({
               ? ` · ${derived.awaitingVerification} awaiting verification`
               : ""}
           </p>
+          <div className="print-download-row">
+            <PrintDownloadButtons
+              what="your binder"
+              className="msh-button secondary"
+              load={() => binderFile(
+                { agencyName: session.agencyName, logoUrl: workspace?.branding?.logoUrl },
+                { staffName: session.fullName, roleKey: session.roleKey, derived },
+              )}
+            />
+          </div>
           {derived.sections.map((section) => (
             <div key={section.section.key}>
               <h4 className="msh-day-heading">{section.section.title}</h4>

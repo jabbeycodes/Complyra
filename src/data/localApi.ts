@@ -3926,6 +3926,7 @@ function mapPlan(store: MemoryStore, version: DocumentVersion): Plan {
     pages: version.pageCount,
     individualId: individual.id,
     uploadedAt: version.createdAt ?? null,
+    hasFile: Boolean(version.storagePath),
   };
 }
 

@@ -144,7 +144,8 @@ import { DeleteAccountSection } from "./features/settings/DeleteAccountSection";
 import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
-import { documentDateLabel } from "./features/documents/documentRecords";
+import { documentDateLabel, versionsOf } from "./features/documents/documentRecords";
+import DocumentFileActions, { EarlierNameNote } from "./features/documents/DocumentFileActions";
 import PipelineGrantsControl from "./features/roles/PipelineGrantsControl";
 import { DISCHARGE_GRANT_KEYS, INTAKE_GRANT_KEYS, PAYROLL_GRANT_KEYS, PROTECTED_VALUE_GRANT_KEYS, STAFF_ASSIGNMENT_GRANT_KEYS, TIME_EXCEPTION_GRANT_KEYS, TIMECLOCK_GRANT_KEYS, TRANSFER_GRANT_KEYS } from "./data/ispConfiguration";
 import {
@@ -3689,7 +3690,9 @@ function WorkspaceApp() {
             {plan.person} · {plan.site} · {plan.pages} {plan.pages === 1 ? "page" : "pages"} · Effective{" "}
             {documentDateLabel(plan.effective)} · Uploaded {documentDateLabel(plan.uploadedAt)}
           </p>
-          {demoMode && (
+          <EarlierNameNote plan={plan} />
+          <DocumentFileActions key={plan.id} plan={plan} />
+          {demoMode && !plan.hasFile && (
           <div className="review-callout">
             <FileText size={22} />
             <div>
@@ -3704,9 +3707,7 @@ function WorkspaceApp() {
           )}
           <h3 className="section-label">Version history</h3>
           <div className="version-list">
-            {data.plans
-              .filter((p) => p.name === plan.name)
-              .sort((a, b) => b.effective.localeCompare(a.effective))
+            {versionsOf(data.plans, plan)
               .map((p) => (
                 <div key={p.id}>
                   <span>
