@@ -32,13 +32,15 @@ async function toPage(page: Page, name: string) {
 
 /** Nothing in the page or the header runs past the column's right edge. */
 async function expectNoClip(page: Page, label: string) {
-  const past = await page.evaluate(() => {
+  // Polled: a table takes its stacked form in the frame after it is added
+  // (narrowLayout.ts), before it paints but not before a script can look.
+  const past = () => page.evaluate(() => {
     const right = document.querySelector(".main-shell")!.getBoundingClientRect().right;
     return [...document.querySelectorAll("main table, main td, main .button, .topbar *")]
       .filter((el) => !el.closest(".sr-only") && el.getBoundingClientRect().right > right + 1)
       .map((el) => `${el.tagName} ${el.textContent?.slice(0, 30)}`);
   });
-  expect(past, `${label}: runs off the right`).toEqual([]);
+  await expect.poll(past, { message: `${label}: runs off the right`, timeout: 5_000 }).toEqual([]);
 }
 
 for (const width of [390, 1280]) {
