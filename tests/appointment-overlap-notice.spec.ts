@@ -37,6 +37,9 @@ async function fill(form: ReturnType<Page["locator"]>, start: string, end: strin
 
 const PERSON = "Ellis Hart";
 
+// Two sign-ins and four saves: more than one default 30 s budget on CI.
+test.slow();
+
 async function scheduleTwoAtOnce(page: Page, name: string) {
   let form = await openForm(page);
   await fill(form, "14:00", "15:00", "Dr. First");
@@ -55,6 +58,7 @@ async function scheduleTwoAtOnce(page: Page, name: string) {
   await expect(ask.getByText(clash)).toBeVisible();
   await shot(page, `ask-${name}`);
   await ask.getByRole("button", { name: "Go back and change it" }).click();
+  await expect(ask).toHaveCount(0);
   // Nothing was saved and nothing typed was lost.
   await expect(form.getByLabel("Consultant")).toHaveValue("Dr. Second");
   await expect(page.getByText(/Saved: Dr\. Second/)).toHaveCount(0);
