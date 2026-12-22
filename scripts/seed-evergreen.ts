@@ -10,6 +10,7 @@ import { createClient } from "@supabase/supabase-js";
 import { AGENCY_ID, createEvergreenSeed } from "../src/data/seed.ts";
 import { isHostedRosterRename } from "../src/data/evergreenSiteAddress.ts";
 import { siteFactsFrom } from "../src/data/siteReview.ts";
+import { seedEvergreenShowcase } from "./seed-evergreen-showcase.ts";
 import { repairEvergreenSiteLocality } from "./repair-site-addresses.ts";
 import { requirementStatusToDb } from "../src/data/status.ts";
 import { DEMO_PASSWORD } from "../src/data/types.ts";
@@ -367,6 +368,9 @@ async function main() {
       `repair_evergreen_demo_roster: ${rosterError.message}. Run npx supabase db push first.`,
     );
   }
+
+  // Medications, schedule, training, annuals, photos and the rest of the walkthrough.
+  await seedEvergreenShowcase(admin, url, serviceKey);
 
   console.log(
     `Seeded Evergreen Care (${AGENCY_ID}). Demo login: agency EVERGREEN-MO / sarah.mitchell / ${DEMO_PASSWORD}`,
