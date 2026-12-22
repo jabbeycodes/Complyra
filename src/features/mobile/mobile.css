@@ -456,25 +456,35 @@
   font-size: 13px;
   color: var(--muted);
 }
+/* T649: every house is on screen. The row used to scroll sideways with its
+   scrollbar hidden, so a third house was cut off with nothing saying so. */
 .msh-band-houses {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr));
   gap: 10px;
-  overflow-x: auto;
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid rgba(36, 30, 24, 0.08);
-  scrollbar-width: none;
 }
-.msh-band-houses::-webkit-scrollbar {
-  display: none;
+.msh-band-more {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 8px;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
 }
 .msh-band-house {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  flex: none;
-  width: 148px;
+  min-width: 0;
   text-align: center;
   background: none;
   border: 0;

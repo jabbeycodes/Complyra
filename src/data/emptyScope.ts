@@ -38,9 +38,21 @@ export interface RequirementEmptyInput {
   filters: string[];
   /** Items in the viewer's scope for this page with every filter cleared. */
   inScope: number;
+  /** T657: which homes the count covers (scopeHomesText). */
+  scope?: string;
 }
 
-export function requirementListEmpty({ page, filters, inScope }: RequirementEmptyInput): ScopedEmpty {
+/**
+ * T657: the same page shows different hidden counts to different people (a
+ * program manager's two homes against the whole agency). Naming the homes
+ * beside the count says why, on a phone and on a desktop alike.
+ */
+export function scopeHomesText(homes: number, agencyWide: boolean): string {
+  if (agencyWide) return "the whole agency";
+  return homes === 0 ? "no homes assigned" : `the ${homes === 1 ? "1 home" : `${homes} homes`} you can see`;
+}
+
+export function requirementListEmpty({ page, filters, inScope, scope }: RequirementEmptyInput): ScopedEmpty {
   const review = page === "Review queue";
   const audit = page === "Audit center";
   const noun = review
@@ -50,7 +62,7 @@ export function requirementListEmpty({ page, filters, inScope }: RequirementEmpt
   if (filters.length > 0 && inScope > 0) {
     return {
       title: review ? "Nothing waiting for review matches these filters" : "No requirements match these filters",
-      text: `Showing only: ${activeFilterSummary(filters)}. ${noun(inScope)} in your scope ${inScope === 1 ? "is" : "are"} outside these filters.`,
+      text: `Showing only: ${activeFilterSummary(filters)}. ${noun(inScope)} in your scope${scope ? ` (${scope})` : ""} ${inScope === 1 ? "is" : "are"} outside these filters.`,
       filtered: true,
       mark: "quiet",
     };

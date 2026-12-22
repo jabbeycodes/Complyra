@@ -1,5 +1,5 @@
-import type { RefObject } from "react";
-import { Building2, ChevronRight, FileText, Search, Users } from "lucide-react";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { Building2, ChevronRight, FileText, Search, Users, X } from "lucide-react";
 import {
   Command,
   CommandEmpty,
@@ -45,7 +45,33 @@ type SiteHit = Extract<DirectoryHit, { kind: "site" }>;
  *   the old input's Escape closed the panel and kept the query.
  *   The wrapper vetoes the escape-key query change and closes
  *   the panel instead, reproducing the old transition exactly.
+ *
+ * Compact form (T583/T584): in the mobile view, and on any phone-wide
+ * window, the field is an icon until opened. Open or closed is explicit
+ * state, not CSS :focus-within: focus alone never closed it, because a
+ * touch browser keeps focus in a field when plain page is tapped, and
+ * Escape only reached the primitive while there was a query to clear.
+ * It now closes on a picked result, Escape, a tap anywhere else, tabbing
+ * out, or its own Close button. While open it takes its own row in the
+ * header, so it never covers the bell, its count or the avatar.
  */
+const PHONE_BAR = "(max-width: 720px)";
+
+function usePhoneBar(): boolean {
+  const [phone, setPhone] = useState(
+    () => typeof window !== "undefined" && Boolean(window.matchMedia?.(PHONE_BAR).matches),
+  );
+  useEffect(() => {
+    const query = window.matchMedia?.(PHONE_BAR);
+    if (!query) return;
+    const read = () => setPhone(query.matches);
+    read();
+    query.addEventListener("change", read);
+    return () => query.removeEventListener("change", read);
+  }, []);
+  return phone;
+}
+
 export default function GlobalSearch({
   inputRef,
   query,
@@ -58,6 +84,7 @@ export default function GlobalSearch({
   onSelectStaff,
   onSelectSite,
   onSelectRequirement,
+  mobileView = false,
 }: {
   inputRef: RefObject<HTMLInputElement | null>;
   query: string;
@@ -72,6 +99,8 @@ export default function GlobalSearch({
   onSelectStaff: (hit: StaffHit) => void;
   onSelectSite: (hit: SiteHit) => void;
   onSelectRequirement: (hit: Requirement) => void;
+  /** The page shows in the mobile view (any window width). */
+  mobileView?: boolean;
 }) {
   const individuals = directoryHits.filter(
     (h): h is IndividualHit => h.kind === "individual",
@@ -81,13 +110,41 @@ export default function GlobalSearch({
   );
   const sites = directoryHits.filter((h): h is SiteHit => h.kind === "site");
   const hasHits = directoryHits.length > 0 || requirementHits.length > 0;
-  // T584: picking a result leaves the field. On a phone the field grows
-  // over the whole header while it holds focus, so before this a picked
-  // result left the search covering the page header after navigating.
-  const done = () => inputRef.current?.blur();
+  const phoneBar = usePhoneBar();
+  const compact = mobileView || phoneBar;
+  const [expanded, setExpanded] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const close = () => {
+    onOpenChange(false);
+    setExpanded(false);
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && rootRef.current?.contains(focused)) focused.blur();
+  };
+  // Picking a result leaves the field (T584), whichever part holds focus.
+  const done = close;
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  useEffect(() => {
+    if (!compact || !expanded) return;
+    const onPointerDown = (event: Event) => {
+      if (!rootRef.current?.contains(event.target as Node | null)) closeRef.current();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [compact, expanded]);
   return (
     <Command
+      ref={rootRef}
       className="global-search"
+      data-compact={compact ? "" : undefined}
+      data-expanded={compact && expanded ? "" : undefined}
+      onKeyDownCapture={(e) => {
+        if (compact && e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          close();
+        }
+      }}
       filter={false}
       query={query}
       onQueryChange={(next, details) => {
@@ -109,9 +166,14 @@ export default function GlobalSearch({
         inputRef.current?.focus();
       }}
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-          onOpenChange(false);
-        }
+        const next = e.relatedTarget as Node | null;
+        if (e.currentTarget.contains(next)) return;
+        // Compact: focus going nowhere is a tap (the outside-tap listener
+        // decides) or the keyboard being put away; neither closes it here,
+        // or the list would vanish under a finger landing on a result.
+        if (compact && !next) return;
+        onOpenChange(false);
+        setExpanded(false);
       }}
     >
       <Search size={16} aria-hidden="true" />
@@ -119,9 +181,26 @@ export default function GlobalSearch({
         ref={inputRef}
         placeholder="Search anything…"
         aria-label="Search people, homes, and requirements"
-        onFocus={() => onOpenChange(true)}
+        onFocus={() => {
+          setExpanded(true);
+          onOpenChange(true);
+        }}
       />
       <kbd>⌘ K</kbd>
+      {compact && expanded && (
+        <button
+          type="button"
+          className="global-search-close"
+          aria-label="Close search"
+          onClick={(e) => {
+            // The box's own click focuses the field; closing must not.
+            e.stopPropagation();
+            close();
+          }}
+        >
+          <X size={20} aria-hidden="true" />
+        </button>
+      )}
       {open && query && (
         <div className="search-results">
           <CommandList>

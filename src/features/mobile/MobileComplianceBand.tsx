@@ -16,7 +16,7 @@ import { requirementPopulation } from "../overview/requirementPopulation";
  * (the full breakdown); a house card scopes the whole mobile home to
  * that house, the shell's per-site view.
  */
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import type { WorkspaceView } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
@@ -316,6 +316,44 @@ export function MobileComplianceBandHouse({
   );
 }
 
+/** T649: how many houses show before "Show all" (two rows on a phone). */
+const HOUSES_SHOWN = 4;
+
+/** The house cards, wrapped so none is cut off at the screen edge. */
+export function MobileComplianceBandHouses({
+  houses,
+  onOpen,
+}: {
+  houses: HouseComplianceRow[];
+  onOpen: (siteId: string) => void;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const shown = showAll ? houses : houses.slice(0, HOUSES_SHOWN);
+  return (
+    <>
+      <div className="msh-band-houses" role="group" aria-label="House compliance">
+        {shown.map((row) => (
+          <MobileComplianceBandHouse
+            key={row.siteId || row.siteName}
+            row={row}
+            onOpen={onOpen}
+          />
+        ))}
+      </div>
+      {houses.length > HOUSES_SHOWN && (
+        <button
+          type="button"
+          className="msh-band-more"
+          aria-expanded={showAll}
+          onClick={() => setShowAll((value) => !value)}
+        >
+          {showAll ? "Show fewer houses" : `Show all ${houses.length} houses`}
+        </button>
+      )}
+    </>
+  );
+}
+
 /* -------------------------------- band -------------------------------- */
 
 export default function MobileComplianceBand({
@@ -355,15 +393,7 @@ export default function MobileComplianceBand({
         (houses.length === 0 ? (
           <p className="msh-band-note">No houses in your scope yet.</p>
         ) : (
-          <div className="msh-band-houses" role="group" aria-label="House compliance">
-            {houses.map((row) => (
-              <MobileComplianceBandHouse
-                key={row.siteId || row.siteName}
-                row={row}
-                onOpen={onOpenSite}
-              />
-            ))}
-          </div>
+          <MobileComplianceBandHouses houses={houses} onOpen={onOpenSite} />
         ))}
     </section>
   );

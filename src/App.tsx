@@ -214,7 +214,7 @@ import FamilyView from "./features/family/FamilyView";
 import { furthestReminderDay } from "./data/rules";
 import { useOperatingRules } from "./features/employeeHub/useOvertimeLines";
 import { individualsInScope } from "./data/siteCapacity";
-import { individualsAtSite, packetsVisibleTo, personalQueue, requirementsVisibleTo, sitesVisibleTo, staffVisibleTo } from "./data/dashboard";
+import { individualsAtSite, isAgencyWideViewer, packetsVisibleTo, personalQueue, requirementsVisibleTo, sitesVisibleTo, staffVisibleTo } from "./data/dashboard";
 import StaffAssignmentsControl from "./features/roles/StaffAssignmentsControl";
 import { canResetSampleWorkspace } from "./data/workspaceReset";
 import { can, defaultLandingPage, pageVisible, roleLabel } from "./data/status";
@@ -227,7 +227,7 @@ import { DEMO_TOUR_SEEN_KEY, isDemoSession } from "./demo/tourSteps";
 // KIOSK-TIME-CLOCK (2026-09-16): standalone punch-only page, no app shell.
 import KioskClockPage from "./features/kiosk/KioskClockPage";
 import { StaffReadinessLoaderCell } from "./features/readiness/ReadinessVerdict";
-import { requirementListEmpty } from "./data/emptyScope";
+import { requirementListEmpty, scopeHomesText } from "./data/emptyScope";
 
 const KIOSK_HASH_PREFIX = "#/clock/k/";
 
@@ -1116,6 +1116,9 @@ function WorkspaceApp() {
       (!isCategory || r.category === page) &&
       (page !== "Review queue" || r.status === "Pending review"),
   );
+  // T657: hidden counts follow the signed-in person's homes, never the
+  // screen size, so each count says which homes it covers.
+  const scopeHomes = scopeHomesText(sites.length, isAgencyWideViewer(session));
   const requirementEmpty = requirementListEmpty({
     page,
     filters: [
@@ -1124,6 +1127,7 @@ function WorkspaceApp() {
       page !== "Review queue" && status !== "All statuses" ? status : null,
     ].filter((label): label is string => Boolean(label)),
     inScope: requirementPagePool.length,
+    scope: scopeHomes,
   });
   const auditItems = scoped.filter(
     (r) =>
@@ -1145,6 +1149,7 @@ function WorkspaceApp() {
       auditFrom && auditTo ? `due ${formatDate(auditFrom)} to ${formatDate(auditTo)}` : null,
     ].filter((label): label is string => Boolean(label)),
     inScope: visibleRequirements.length,
+    scope: scopeHomes,
   });
   function clearAuditFilters() {
     setSite("All sites");
@@ -1853,6 +1858,7 @@ function WorkspaceApp() {
           </div>
           <div className="topbar-actions">
             <GlobalSearch
+              mobileView={inMobileContext}
               inputRef={searchRef}
               query={globalQuery}
               onQueryChange={setGlobalQuery}
@@ -2325,7 +2331,7 @@ function WorkspaceApp() {
                       staff.length > 0 && (query.trim() || site !== "All sites") ? (
                         <Empty
                           title="No staff match your search"
-                          text={`Showing only: ${[site !== "All sites" ? site : null, query.trim() ? `search \u201c${query.trim()}\u201d` : null].filter(Boolean).join(" \u00b7 ")}. ${staff.length} team member${staff.length === 1 ? " is" : "s are"} outside these filters.`}
+                          text={`Showing only: ${[site !== "All sites" ? site : null, query.trim() ? `search \u201c${query.trim()}\u201d` : null].filter(Boolean).join(" \u00b7 ")}. ${staff.length} team member${staff.length === 1 ? "" : "s"} in your scope (${scopeHomes}) ${staff.length === 1 ? "is" : "are"} outside these filters.`}
                           mark="quiet"
                           actions={
                             <button
@@ -2940,6 +2946,13 @@ function WorkspaceApp() {
                         onChange={(e) => setAuditTo(e.target.value)}
                       />
                     </label>
+                    {/* T655: beside the filters it clears, so it is never
+                        down the page under the floating navigation. */}
+                    {auditItems.length < visibleRequirements.length && (
+                      <button type="button" className="button audit-filters-clear" onClick={clearAuditFilters}>
+                        Clear audit filters
+                      </button>
+                    )}
                   </section>
                   {auditFrom > auditTo && (
                     <div className="inline-error">

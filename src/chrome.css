@@ -128,15 +128,86 @@
     transform: translateY(-1px);
   }
 }
-/* Phone: the focused, expanded field gets the same capsule. */
-@media (max-width: 720px) {
-  .global-search:focus-within {
-    height: var(--tap-min);
-    border-radius: var(--radius-pill);
-    background: var(--color-sheet);
-    border-color: var(--color-accent);
-    box-shadow: 0 0 0 3px var(--color-focus), var(--glass-depth);
-  }
+/* Compact form (T583/T584): the mobile view at any window width, and any
+ * phone-wide window. GlobalSearch sets both attributes. Closed it is one
+ * round 48px icon; open it takes a full row of its own under the header's
+ * controls, so the bell, its count and the avatar stay clear and usable. */
+.topbar .global-search[data-compact] {
+  flex: 0 0 auto;
+  justify-content: center;
+  width: var(--tap-min);
+  min-width: var(--tap-min);
+  height: var(--tap-min);
+  padding: 0;
+  gap: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+  cursor: pointer;
+}
+.topbar .global-search[data-compact] kbd {
+  display: none;
+}
+.topbar .global-search[data-compact]:not([data-expanded]) input {
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  opacity: 0;
+}
+.topbar .global-search[data-compact][data-expanded] {
+  order: 9;
+  flex: 1 0 100%;
+  justify-content: flex-start;
+  gap: 10px;
+  margin-block: 4px;
+  padding: 0 0 0 16px;
+  background: var(--color-sheet);
+  border: 1px solid var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-focus);
+  cursor: text;
+}
+.topbar .global-search[data-expanded] input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  font-size: 16px;
+}
+.global-search-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tap-min);
+  height: var(--tap-min);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-ink);
+  cursor: pointer;
+}
+.global-search-close:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: -3px;
+}
+.topbar:has(.global-search[data-expanded]) {
+  flex-wrap: wrap;
+}
+.topbar:has(.global-search[data-expanded]) .topbar-actions {
+  display: contents;
+}
+.topbar:has(.global-search[data-expanded]) .notif-bell {
+  margin-inline-start: auto;
+}
+.topbar .global-search[data-expanded] .search-results {
+  left: 0;
+  right: 0;
+  width: auto;
+  max-width: none;
+  max-height: min(60dvh, 460px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* Results: a solid sheet (it is a list to read, so no glass behind the

@@ -15,7 +15,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { Requirement } from "../../domain";
 import { houseComplianceRows } from "../overview/houseCompliance";
 import { CONSENT_ITEM_CATEGORY } from "../overview/consentCompliance";
-import { MobileComplianceBandHouse } from "./MobileComplianceBand";
+import { MobileComplianceBandHouse, MobileComplianceBandHouses } from "./MobileComplianceBand";
 
 function req(id: string, site: string, status: Requirement["status"]): Requirement {
   return {
@@ -102,4 +102,18 @@ test("house card: combined requirement-and-consent pool names both in the mini d
     <MobileComplianceBandHouse row={row} onOpen={noop} />,
   );
   assert.match(html, /aria-label="Requirements and consents status mix\./);
+});
+
+test("T649: three houses all show; a long list offers the rest by name and count", () => {
+  const rows = (names: string[]) =>
+    names.map((name) => rowFor({ id: `site-${name}`, name }, [req(`${name}-1`, name, "Compliant")]));
+  const three = renderToStaticMarkup(
+    <MobileComplianceBandHouses houses={rows(["Cedar", "Maple", "Willow"])} onOpen={noop} />,
+  );
+  for (const name of ["Cedar", "Maple", "Willow"]) assert.ok(three.includes(`>${name}<`), name);
+  assert.ok(!three.includes("Show all"));
+  const six = renderToStaticMarkup(
+    <MobileComplianceBandHouses houses={rows(["A1", "B2", "C3", "D4", "E5", "F6"])} onOpen={noop} />,
+  );
+  assert.match(six, /aria-expanded="false"[^>]*>Show all 6 houses</);
 });

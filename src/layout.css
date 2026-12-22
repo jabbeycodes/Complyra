@@ -165,8 +165,16 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
 /* A table that has less room than its columns need becomes one block per
    row: the first cell is the title, the others read "label  value". The
    labels come from the table's own header (narrowLayout.ts). The roles
-   set there keep it a table for assistive technology. */
-@container (max-width: 640px) {
+   set there keep it a table for assistive technology.
+   T634/T655: the mobile view is a 760px column on a wide window, which
+   leaves a table about 662px: past 640px, so it kept its wide form and
+   lost its last columns off the right. The mobile view now always stacks,
+   asked for through an inherited property (a style query) so no desktop
+   table changes. A browser without style queries keeps the width rule. */
+.app-shell.mobile-context {
+  --stack-tables: 1;
+}
+@container (max-width: 640px) or style(--stack-tables: 1) {
   table[data-stack] {
     width: 100%;
     min-width: 0;
@@ -256,10 +264,10 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
     grid-row: 1;
     align-self: center;
   }
-  table[data-stack] > tbody > tr:not(:has(> :last-child:not([data-label]):has(> :is(button, a):only-child))) > :first-child {
+  table[data-stack] > tbody > tr:not(:has(> :last-child:not([data-label]):has(> :is(button, a, svg):only-child))) > :first-child {
     grid-column: 1 / -1;
   }
-  table[data-stack] > tbody > tr > :last-child:not([data-label], :first-child):has(> :is(button, a):only-child) {
+  table[data-stack] > tbody > tr > :last-child:not([data-label], :first-child):has(> :is(button, a, svg):only-child) {
     grid-column: 2;
     grid-row: 1;
     align-self: center;
@@ -285,6 +293,12 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
   }
   table[data-stack] :is(th, td):first-child {
     padding-left: var(--stack-inline, 8px);
+  }
+}
+/* The in-between padding above is for the wide form only. */
+@container style(--stack-tables: 1) {
+  .app-shell.mobile-context table[data-stack] > :is(tbody, tfoot) > tr > :is(td, th) {
+    padding-inline: 0;
   }
 }
 /* Staff by requirement is a real grid: it scrolls, with the names held. */
@@ -584,4 +598,59 @@ main .checkbox-row input[type="checkbox"],
   .status-mix-legend li .text-button::after {
     inset: -6px 0;
   }
+}
+
+/* ---- 8. Mobile view remainders (T636, T655) ---- */
+.audit-filters-clear {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+.app-shell.mobile-context .audit-filters-clear {
+  justify-self: stretch;
+  min-height: var(--tap-min);
+}
+/* The two export buttons sat on one line with the three totals and ran off
+   the right of the 760px column. */
+.app-shell.mobile-context .audit-summary {
+  flex-wrap: wrap;
+  gap: 16px 32px;
+}
+.app-shell.mobile-context .audit-summary > div span {
+  font-size: 14px;
+}
+.app-shell.mobile-context .audit-summary > .button {
+  flex: 1 1 240px;
+  margin-left: 0;
+  min-height: var(--tap-min);
+}
+/* Medication orders: names, labels and actions at reading size; long
+   medication names wrap under the label instead of being squeezed. */
+.app-shell.mobile-context .medication-orders-page .obligation-card {
+  padding: 16px;
+}
+.app-shell.mobile-context .medication-orders-page .obligation-card h3 {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-size: 18px;
+  overflow-wrap: break-word;
+}
+.app-shell.mobile-context .medication-orders-page :is(.obligation-card p, .table-title, .stack-help) {
+  font-size: 16px;
+  line-height: 1.45;
+}
+.app-shell.mobile-context .medication-orders-page .kind-pill {
+  font-size: 13px;
+  padding: 4px 10px;
+}
+.app-shell.mobile-context .medication-orders-page .chart-actions > .button {
+  flex: 1 1 200px;
+  min-height: var(--tap-min);
+}
+/* Staff readiness: the reason someone is NOT READY is read whole in the
+   mobile view ("Staff training…" was cut off beside the badge). */
+.app-shell.mobile-context table[data-stack] .readiness-reasons-inline {
+  max-width: none;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
 }
