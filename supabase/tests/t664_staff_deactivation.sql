@@ -4,11 +4,13 @@
 -- name, frees their future shifts, and is reversible; only a holder of
 -- members.deactivate with a live session in the same agency can do it, never
 -- to themselves, never to an administrator unless they are one, never to the
--- last administrator; and both actions are Activity-logged and unforgeable.
+-- last administrator or the platform owner, never to someone still working at
+-- another agency (an ended membership there does not count); and both actions
+-- are Activity-logged and unforgeable.
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(52);
+select plan(74);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -203,5 +205,118 @@ select is((select active from profiles where id='f6640000-0000-0000-0000-0000000
   'Reactivating them goes back to not started; it does not skip setup');
 select is((select count(*)::int from memberships where user_id='f6640000-0000-0000-0000-000000000016'), 1,
   'A deactivated administrator keeps their membership row');
+-- 11. Another agency on the same sign-in: only work still in effect there counts.
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+create function pg_temp.today() returns date language sql as $$ select (now() at time zone 'America/Chicago')::date $$;
+insert into auth.users(id,email,encrypted_password)
+select ('f6640000-0000-0000-0000-0000000000' || n)::uuid, 't664-' || n || '@example.invalid', 'hash'
+from unnest(array['18','19','20']) n;
+select set_config('complyra.allow_identity_update', 'on', true);
+update profiles p set must_change_password=false, home_agency_id='f6640000-0000-0000-0000-000000000001',
+  full_name=v.name, username=v.username, platform_admin=v.owner
+from (values
+ ('f6640000-0000-0000-0000-000000000018','Works At Both','t664.both',false),
+ ('f6640000-0000-0000-0000-000000000019','Left The Other','t664.left',false),
+ ('f6640000-0000-0000-0000-000000000020','Platform Owner','t664.owner',true)
+) v(id, name, username, owner) where p.id = v.id::uuid;
+select set_config('complyra.allow_identity_update', 'off', true);
+insert into memberships(agency_id,user_id,role,role_key,site_id,expires_on) values
+ ('f6640000-0000-0000-0000-000000000001','f6640000-0000-0000-0000-000000000018','dsp','dsp','f6640000-0000-0000-0000-0000000000b1',null),
+ ('f6640000-0000-0000-0000-000000000002','f6640000-0000-0000-0000-000000000018','hr','hr',null,null),
+ ('f6640000-0000-0000-0000-000000000001','f6640000-0000-0000-0000-000000000019','dsp','dsp','f6640000-0000-0000-0000-0000000000b1',null),
+ ('f6640000-0000-0000-0000-000000000002','f6640000-0000-0000-0000-000000000019','hr','hr',null,pg_temp.today() - 1),
+ ('f6640000-0000-0000-0000-000000000001','f6640000-0000-0000-0000-000000000020','hr','hr',null,null);
+insert into auth.sessions(id,user_id) values
+ ('f6640000-0000-0000-0000-000000000119','f6640000-0000-0000-0000-000000000019');
+insert into hr_shifts(id,agency_id,site_id,staff_id,title,starts_at,ends_at,status,created_by) values
+ ('f6640000-0000-0000-0000-0000000000c4','f6640000-0000-0000-0000-000000000001','f6640000-0000-0000-0000-0000000000b1','f6640000-0000-0000-0000-000000000019','Now',now()-interval '2 hours',now()+interval '6 hours','published','f6640000-0000-0000-0000-000000000015');
+insert into hr_punches(id,agency_id,site_id,staff_id,kind,punched_at,created_by) values
+ ('f6640000-0000-0000-0000-0000000000d2','f6640000-0000-0000-0000-000000000001','f6640000-0000-0000-0000-0000000000b1','f6640000-0000-0000-0000-000000000019','in',now()-interval '2 hours','f6640000-0000-0000-0000-000000000019');
+insert into storage.objects(bucket_id,name) values
+ ('user-signatures','f6640000-0000-0000-0000-000000000019/signature.png');
+
+select pg_temp.act_as('12'); set local role authenticated;
+select throws_ok($$select deactivate_staff('f6640000-0000-0000-0000-000000000018','Left',true)$$,
+  'P0001', 'This person also works for another agency with the same sign-in. Contact Complyrer support.',
+  'Someone still working at another agency is refused');
+reset role;
+update memberships set expires_on = pg_temp.today()
+  where user_id='f6640000-0000-0000-0000-000000000018' and agency_id='f6640000-0000-0000-0000-000000000002';
+select pg_temp.act_as('12'); set local role authenticated;
+select throws_ok($$select deactivate_staff('f6640000-0000-0000-0000-000000000018','Left',true)$$,
+  'P0001', 'This person also works for another agency with the same sign-in. Contact Complyrer support.',
+  'Their last day at the other agency still counts');
+select is(staff_account_status('f6640000-0000-0000-0000-000000000019') ->> 'blocked', null,
+  'An ended membership at another agency does not block the change');
+
+-- 12. The platform owner, even for an administrator.
+select throws_ok($$select deactivate_staff('f6640000-0000-0000-0000-000000000020','Left',true)$$,
+  'P0001', 'The platform owner account cannot be deactivated here.', 'HR cannot deactivate the platform owner');
+select pg_temp.act_as('15');
+select throws_ok($$select deactivate_staff('f6640000-0000-0000-0000-000000000020','Left',true)$$,
+  'P0001', 'The platform owner account cannot be deactivated here.', 'nor can an administrator');
+reset role;
+select ok((select active and deactivated_at is null from profiles where id='f6640000-0000-0000-0000-000000000020'),
+  'The platform owner stays active');
+
+-- 13. A leaver who is at work now, and whose login was already on hold.
+update auth.users set banned_until = '2090-01-01 00:00+00' where id='f6640000-0000-0000-0000-000000000019';
+select pg_temp.act_as('19'); set local role authenticated;
+select is((select count(*)::int from storage.objects where bucket_id='user-signatures'), 1, 'With a live session a person opens their own files');
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"f6640000-0000-0000-0000-000000000019"}',true);
+select is((select count(*)::int from storage.objects where bucket_id='user-signatures'), 1,
+  'A token that carries no session_id is not refused for that alone (the same rule as private.has_agency)');
+select pg_temp.act_as('12');
+select is(staff_account_status('f6640000-0000-0000-0000-000000000019') -> 'clockedIn', 'true'::jsonb,
+  'The confirmation can say they are clocked in');
+select is(staff_account_status('f6640000-0000-0000-0000-000000000019') -> 'shiftInProgress', 'true'::jsonb,
+  'and that a shift of theirs is under way');
+select is(staff_account_status('f6640000-0000-0000-0000-000000000018') -> 'clockedIn', 'false'::jsonb,
+  'Someone who is not clocked in is not said to be');
+select is(deactivate_staff('f6640000-0000-0000-0000-000000000019','Resigned',true) ->> 'releasedShifts', '0',
+  'A person who left another agency can be deactivated; the shift under way is not opened up');
+reset role;
+select is((select staff_id from hr_shifts where id='f6640000-0000-0000-0000-0000000000c4'),
+  'f6640000-0000-0000-0000-000000000019'::uuid, 'The shift under way stays under their name');
+select pg_temp.act_as('19'); set local role authenticated;
+select is((select count(*)::int from storage.objects where bucket_id='user-signatures'), 0, 'A token whose session ended opens no files');
+select throws_ok($$insert into storage.objects(bucket_id,name) values ('user-signatures','f6640000-0000-0000-0000-000000000019/new.png')$$,
+  '42501', null, 'and stores none');
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"f6640000-0000-0000-0000-000000000019"}',true);
+select is((select count(*)::int from storage.objects where bucket_id='user-signatures'), 0,
+  'Leaving session_id out does not get a deactivated person back to their files');
+select pg_temp.act_as('15');
+select lives_ok($$insert into hr_punches(agency_id,site_id,staff_id,kind,punched_at,created_by) values
+  ('f6640000-0000-0000-0000-000000000001','f6640000-0000-0000-0000-0000000000b1','f6640000-0000-0000-0000-000000000019','out',now(),'f6640000-0000-0000-0000-000000000015')$$,
+  'Someone who reviews timecards can add the missing clock-out afterwards');
+select is(staff_account_status('f6640000-0000-0000-0000-000000000019') -> 'clockedIn', 'false'::jsonb, 'which closes the clock-in');
+
+-- 14. Reactivation follows the same other-agency rule, and gives back only what deactivation took.
+reset role;
+update memberships set expires_on = null
+  where user_id='f6640000-0000-0000-0000-000000000019' and agency_id='f6640000-0000-0000-0000-000000000002';
+select pg_temp.act_as('12'); set local role authenticated;
+select throws_ok($$select reactivate_staff('f6640000-0000-0000-0000-000000000019','Rehired',true)$$,
+  'P0001', 'This person also works for another agency with the same sign-in. Contact Complyrer support.',
+  'Reactivation is refused while they work at another agency');
+reset role;
+update memberships set expires_on = pg_temp.today() - 1
+  where user_id='f6640000-0000-0000-0000-000000000019' and agency_id='f6640000-0000-0000-0000-000000000002';
+select pg_temp.act_as('12'); set local role authenticated;
+select is(reactivate_staff('f6640000-0000-0000-0000-000000000019','Rehired',true) -> 'signInHeld', 'true'::jsonb,
+  'Once that has ended they can be reactivated, and the caller is told the login is still on hold');
+reset role;
+select is((select banned_until from auth.users where id='f6640000-0000-0000-0000-000000000019'), '2090-01-01 00:00+00'::timestamptz,
+  'A hold placed before the deactivation is put back, not lifted');
+update auth.users set banned_until = null where id='f6640000-0000-0000-0000-000000000019';
+select pg_temp.act_as('12'); set local role authenticated;
+select deactivate_staff('f6640000-0000-0000-0000-000000000019','Left again',true);
+reset role;
+update auth.users set banned_until = '2095-01-01 00:00+00' where id='f6640000-0000-0000-0000-000000000019';
+select pg_temp.act_as('12'); set local role authenticated;
+select reactivate_staff('f6640000-0000-0000-0000-000000000019','Back',true);
+reset role;
+select is((select banned_until from auth.users where id='f6640000-0000-0000-0000-000000000019'), '2095-01-01 00:00+00'::timestamptz,
+  'A hold placed while they were deactivated is left alone');
 select * from finish();
 rollback;

@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { confirmDialog } from "../components/ConfirmDialog";
 import { useData } from "../data/DataProvider";
-import { deactivationPoints, type StaffAccountView } from "../data/staffDeactivation";
+import { deactivationPoints, reactivatedMessage, type StaffAccountView } from "../data/staffDeactivation";
 import StaffStatusBadge from "./StaffStatusBadge";
 
 const when = (iso: string) =>
@@ -42,7 +42,7 @@ export function StaffAccountPanel({
         }
       : {
           title: `Deactivate ${name}'s account?`,
-          points: deactivationPoints(name, view.upcomingShifts),
+          points: deactivationPoints(name, view),
           confirmLabel: action,
         });
     if (!confirmed) return;
@@ -155,10 +155,7 @@ export default function StaffAccountControl({
       view={view}
       onChange={async (reason) => {
         if (view.status === "deactivated") {
-          const { accessEnded } = await api.reactivateStaff(userId, reason, true);
-          onChanged(accessEnded
-            ? `${name}'s account is reactivated, but their access end date has passed. Set a new one under Role and home so they can sign in.`
-            : `${name}'s account is reactivated.`);
+          onChanged(reactivatedMessage(name, await api.reactivateStaff(userId, reason, true)));
         } else {
           const { releasedShifts } = await api.deactivateStaff(userId, reason, true);
           onChanged(`${name}'s account is deactivated.` + (releasedShifts

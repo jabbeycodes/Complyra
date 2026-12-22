@@ -8,13 +8,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { HostedApi } from "./hostedApi";
+import { createHrStore, type HrShiftInput } from "./hrStore";
 import { LocalApi, MemoryStore } from "./localApi";
+import { centralTodayIso } from "./menuRecords";
 import { defaultPermissions } from "./permissions";
 import { createEvergreenSeed, DEMO_ADMIN_USERNAME, DEMO_AGENCY_CODE, DEMO_DSP_USERNAME } from "./seed";
 import {
   canDeactivateStaff,
   deactivationPoints,
   everyStaff,
+  reactivatedMessage,
   staffAccountStatus,
   staffForFilter,
 } from "./staffDeactivation";
@@ -120,6 +123,49 @@ test("guards: a reason, never yourself, HR never an administrator, no permission
   assert.ok(pm);
 });
 
+test("guards: work still in effect at another agency blocks both changes, ended work does not; the platform owner is never changed", async () => {
+  const { store, api, dsp } = await setup();
+  const mine = store.db.memberships.find((row) => row.userId === dsp.id)!;
+  const other = { ...mine, id: "t664-other", agencyId: "t664-other-agency", expiresOn: null as string | null };
+  store.db.memberships.push(other);
+  await assert.rejects(() => api.deactivateStaff(dsp.id, "Left", true), /works for another agency/);
+  other.expiresOn = centralTodayIso();
+  await assert.rejects(() => api.deactivateStaff(dsp.id, "Left", true), /works for another agency/, "the last day there still counts");
+  other.expiresOn = "2020-01-01";
+  assert.equal((await api.getStaffAccountStatus(dsp.id)).blocked, null);
+  await api.deactivateStaff(dsp.id, "Left", true);
+  other.expiresOn = null;
+  await assert.rejects(() => api.reactivateStaff(dsp.id, "Back", true), /works for another agency/);
+  other.expiresOn = "2020-01-01";
+  await api.reactivateStaff(dsp.id, "Back", true);
+  store.db.profiles.find((row) => row.id === dsp.id)!.platformAdmin = true;
+  await assert.rejects(() => api.deactivateStaff(dsp.id, "Left", true), /platform owner/);
+});
+
+test("the account view says when the person is at work now", async () => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const kept = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+    removeItem: (key: string) => void kept.delete(key),
+  } });
+  try {
+    const { api, admin, dsp } = await setup();
+    const before = await api.getStaffAccountStatus(dsp.id);
+    assert.deepEqual([before.clockedIn, before.shiftInProgress], [false, false]);
+    const hub = createHrStore({ agencyId: admin.agencyId, userId: admin.userId, roleKey: admin.roleKey });
+    const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+    await hub.addPunchForStaff({ staffId: dsp.id, siteId: dsp.siteId, kind: "in", punchedAt: at(-1), reason: "Tablet was down" });
+    await hub.createShift({ staffId: dsp.id, siteId: dsp.siteId!, title: "Now", startsAt: at(-1), endsAt: at(5), status: "published" } as HrShiftInput);
+    const during = await api.getStaffAccountStatus(dsp.id);
+    assert.deepEqual([during.clockedIn, during.shiftInProgress, during.upcomingShifts], [true, true, before.upcomingShifts]);
+  } finally {
+    if (saved) Object.defineProperty(globalThis, "localStorage", saved);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
+});
+
 test("a deactivated administrator does not count as the agency's administrator", async () => {
   const { store, api, admin } = await setup();
   for (const row of store.db.memberships) {
@@ -155,9 +201,20 @@ test("status wording inputs and the status filter", () => {
 });
 
 test("the confirmation names the consequences, and the shifts only when there are any", () => {
-  assert.equal(deactivationPoints("Test Worker", 0).some((point) => /shift/.test(point)), false);
-  assert.ok(deactivationPoints("Test Worker", 1).some((point) => /^1 upcoming shift becomes an open shift/.test(point)));
-  assert.ok(deactivationPoints("Test Worker", 3).some((point) => /^3 upcoming shifts become open shifts/.test(point)));
+  const points = (upcomingShifts: number, atWork = {}) =>
+    deactivationPoints("Test Worker", { upcomingShifts, clockedIn: false, shiftInProgress: false, ...atWork });
+  assert.equal(points(0).some((point) => /shift|clock out/.test(point)), false);
+  assert.ok(points(1).some((point) => /^1 upcoming shift becomes an open shift/.test(point)));
+  assert.ok(points(3).some((point) => /^3 upcoming shifts become open shifts/.test(point)));
+  assert.ok(points(0, { clockedIn: true }).some((point) =>
+    /is clocked in now and will not be able to clock out\. A manager must add the clock-out/.test(point)));
+  assert.ok(points(0, { shiftInProgress: true }).some((point) => /^The shift happening now stays under their name/.test(point)));
+});
+
+test("the reactivated message says when the person still cannot sign in", () => {
+  assert.equal(reactivatedMessage("Test Worker", { accessEnded: false, signInHeld: false }), "Test Worker's account is reactivated.");
+  assert.match(reactivatedMessage("Test Worker", { accessEnded: true, signInHeld: false }), /access end date has passed/);
+  assert.match(reactivatedMessage("Test Worker", { accessEnded: true, signInHeld: true }), /on a separate hold/);
 });
 
 /** Hosted: the rules live in the database functions; the client passes through and surfaces their words. */
@@ -172,10 +229,10 @@ test("hosted: deactivate and reactivate call the server functions and return wha
   const calls: unknown[] = [];
   const api = hosted((name, args) => {
     calls.push([name, args]);
-    return { data: name === "deactivate_staff" ? { releasedShifts: 2 } : { accessEnded: true }, error: null };
+    return { data: name === "deactivate_staff" ? { releasedShifts: 2 } : { accessEnded: true, signInHeld: true }, error: null };
   });
   assert.deepEqual(await api.deactivateStaff("u1", "Left", true), { releasedShifts: 2 });
-  assert.deepEqual(await api.reactivateStaff("u1", "Back", true), { accessEnded: true });
+  assert.deepEqual(await api.reactivateStaff("u1", "Back", true), { accessEnded: true, signInHeld: true });
   assert.deepEqual(calls, [
     ["deactivate_staff", { p_target: "u1", p_reason: "Left", p_confirmed: true }],
     ["reactivate_staff", { p_target: "u1", p_reason: "Back", p_confirmed: true }],

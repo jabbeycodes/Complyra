@@ -6,7 +6,7 @@ import StaffStatusBadge from "./StaffStatusBadge";
 import type { StaffAccountView } from "../data/staffDeactivation";
 
 const view = (patch: Partial<StaffAccountView> = {}): StaffAccountView =>
-  ({ status: "active", blocked: null, upcomingShifts: 0, history: [], ...patch });
+  ({ status: "active", blocked: null, upcomingShifts: 0, clockedIn: false, shiftInProgress: false, history: [], ...patch });
 const render = (status: StaffAccountView) => renderToStaticMarkup(
   <StaffAccountPanel name="Test Worker" view={status} onChange={async () => {}} />,
 );

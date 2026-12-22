@@ -30,7 +30,8 @@
 -- switchable per role; seeded by 20261222060100); same agency; never
 -- yourself; an administrator only by an administrator; never the agency's
 -- last working administrator; never the platform owner; never someone who
--- also belongs to another agency (the login is shared).
+-- still works at another agency (the login is shared). Memberships are ended,
+-- not deleted, so one that has ended elsewhere does not count.
 --
 -- The reason is personnel information. It is kept in private.staff_deactivations
 -- and shown only to holders of members.deactivate, not in the Activity log.
@@ -56,6 +57,8 @@ create table if not exists private.staff_deactivations (
   was_active boolean not null,
   prior_expires_on date,
   ended_on date not null,
+  prior_banned_until timestamptz,
+  banned_until timestamptz not null,
   paused_pattern_ids uuid[] not null default '{}',
   released_shifts integer not null default 0,
   reactivated_by uuid references public.profiles (id) on delete set null,
@@ -129,13 +132,36 @@ before insert or update of staff_id, status, ends_at on public.hr_shifts
 for each row execute function private.refuse_deactivated_shift_staff();
 
 -- Storage requests do not pass through PostgREST's pre-request check, and a
--- few file policies read the role without checking the session. Same rule as
--- private.has_agency: a token whose session has ended opens no files.
+-- few file policies read the role or the file path without checking the
+-- session. Same rule as private.has_agency: a token whose session has ended
+-- opens no files, and neither does a deactivated account.
+--
+-- A token with NO session_id claim is let past the session check, on purpose,
+-- as in has_agency and require_live_auth_session. The auth server puts a
+-- session_id in every token it issues for a sign-in, so no browser holds one
+-- without it; only a caller with the signing key can make one. It still has to
+-- satisfy each bucket's own policy. Some of those (a person's own signature
+-- image) look only at the file path, so the account is checked here as well.
+create or replace function private.storage_access_live()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select ((select auth.jwt()->>'session_id') is null or (select public.password_session_active()))
+    and not exists (
+      select 1 from public.profiles p
+      where p.id = (select auth.uid()) and p.deactivated_at is not null
+    );
+$$;
+revoke all on function private.storage_access_live() from public, anon;
+grant execute on function private.storage_access_live() to authenticated;
 drop policy if exists storage_live_session_required on storage.objects;
 create policy storage_live_session_required on storage.objects as restrictive
 for all to authenticated
-using ((select auth.jwt()->>'session_id') is null or (select public.password_session_active()))
-with check ((select auth.jwt()->>'session_id') is null or (select public.password_session_active()));
+using ((select private.storage_access_live()))
+with check ((select private.storage_access_live()));
 
 -- ---------------------------------------------------------------------------
 -- Who may act on whom.
@@ -197,7 +223,11 @@ begin
      ) then
     return 'This is the agency''s only administrator. Give someone else the administrator role first.';
   end if;
-  if exists (select 1 from public.memberships where user_id = p_target and agency_id <> p_agency) then
+  if exists (
+    select 1 from public.memberships m
+    where m.user_id = p_target and m.agency_id <> p_agency
+      and (m.expires_on is null or m.expires_on >= today)
+  ) then
     return 'This person also works for another agency with the same sign-in. Contact Complyrer support.';
   end if;
   return null;
@@ -217,6 +247,24 @@ as $$
     and s.status <> 'cancelled' and s.starts_at > now();
 $$;
 revoke all on function private.staff_upcoming_shifts(uuid, uuid) from public, anon, authenticated;
+
+-- Clocked in now: the latest clock-in or clock-out is a clock-in. Same rule
+-- and 8-day window as the kiosk (public.kiosk_punch_state).
+create or replace function private.staff_clocked_in(p_agency uuid, p_target uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce((
+    select p.kind = 'in' from public.hr_punches p
+    where p.agency_id = p_agency and p.staff_id = p_target and p.kind in ('in', 'out')
+      and p.punched_at between now() - interval '8 days' and now()
+    order by p.punched_at desc, p.created_at desc limit 1
+  ), false);
+$$;
+revoke all on function private.staff_clocked_in(uuid, uuid) from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------------
 -- Status and history for the access panel.
@@ -241,6 +289,11 @@ begin
       'deactivatedAt', p.deactivated_at,
       'blocked', private.staff_deactivation_block(agency, auth.uid(), p_target),
       'upcomingShifts', private.staff_upcoming_shifts(agency, p_target),
+      'clockedIn', private.staff_clocked_in(agency, p_target),
+      'shiftInProgress', exists (
+        select 1 from public.hr_shifts s
+        where s.agency_id = agency and s.staff_id = p_target and s.status <> 'cancelled'
+          and s.starts_at <= now() and s.ends_at > now()),
       'history', coalesce((
         select jsonb_agg(jsonb_build_object(
           'id', d.id, 'reason', d.reason, 'deactivatedBy', d.deactivated_by_name,
@@ -302,6 +355,8 @@ declare
   actor_name text;
   target public.profiles%rowtype;
   prior_end date;
+  prior_ban timestamptz;
+  ban timestamptz := now() + interval '100 years';
   patterns uuid[];
   released integer;
 begin
@@ -312,7 +367,8 @@ begin
   select coalesce(nullif(btrim(full_name), ''), 'An administrator') into actor_name
     from public.profiles where id = actor;
 
-  update auth.users set banned_until = now() + interval '100 years', recovery_token = '', updated_at = now()
+  select banned_until into prior_ban from auth.users where id = p_target for update;
+  update auth.users set banned_until = ban, recovery_token = '', updated_at = now()
     where id = p_target;
   if not found then
     raise exception 'This person has no sign-in to turn off.' using errcode = 'P0001';
@@ -350,9 +406,9 @@ begin
 
   insert into private.staff_deactivations
     (agency_id, user_id, reason, deactivated_by, deactivated_by_name, was_active,
-     prior_expires_on, ended_on, paused_pattern_ids, released_shifts)
+     prior_expires_on, ended_on, prior_banned_until, banned_until, paused_pattern_ids, released_shifts)
   values (agency, p_target, btrim(p_reason), actor, actor_name, target.active,
-    prior_end, yesterday, patterns, released);
+    prior_end, yesterday, prior_ban, ban, patterns, released);
 
   insert into public.audit_events (agency_id, actor_id, action, target_type, target_id, detail, metadata)
   values (agency, actor, 'member.deactivated', 'profile', p_target,
@@ -378,6 +434,7 @@ declare
   target public.profiles%rowtype;
   episode private.staff_deactivations%rowtype;
   end_date date;
+  held_until timestamptz;
 begin
   select * into target from public.profiles where id = p_target for update;
   select * into episode from private.staff_deactivations
@@ -388,7 +445,11 @@ begin
   select coalesce(nullif(btrim(full_name), ''), 'An administrator') into actor_name
     from public.profiles where id = actor;
 
-  update auth.users set banned_until = null, updated_at = now() where id = p_target;
+  -- Lift only our own hold: one that was already there comes back, and one
+  -- placed since then stays.
+  update auth.users set banned_until = episode.prior_banned_until, updated_at = now()
+    where id = p_target and banned_until = episode.banned_until;
+  select banned_until into held_until from auth.users where id = p_target;
 
   -- Put their own end date back, unless someone set a new one meanwhile.
   update public.memberships set expires_on = episode.prior_expires_on
@@ -413,7 +474,9 @@ begin
   values (agency, actor, 'member.reactivated', 'profile', p_target,
     actor_name || ' reactivated ' || target.full_name || '''s account.',
     jsonb_build_object('actor_name', actor_name, 'target_name', target.full_name));
-  return jsonb_build_object('accessEnded', end_date is not null and end_date < today);
+  return jsonb_build_object(
+    'accessEnded', end_date is not null and end_date < today,
+    'signInHeld', held_until is not null and held_until > now());
 end;
 $$;
 

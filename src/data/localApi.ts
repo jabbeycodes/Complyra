@@ -277,7 +277,7 @@ import {
   signInFailedMessage,
   type SignInLockStatus,
 } from "./signInLockout";
-import { accessEnded, canDeactivateStaff, type StaffAccountView } from "./staffDeactivation";
+import { accessEnded, canDeactivateStaff, type StaffAccountView, type StaffReactivation } from "./staffDeactivation";
 import { assignedSiteIds, canAccessSite, isAgencyWideViewer } from "./dashboard";
 import { trainingRosterEntries } from "./trainingRosterScope";
 import {
@@ -995,7 +995,7 @@ export interface ComplyraApi {
   /** T664: turn a leaver's sign-in off now; every record is kept (members.deactivate; Activity-logged). */
   deactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<{ releasedShifts: number }>;
   /** T664: turn sign-in back on. accessEnded = their own access end date has passed. */
-  reactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<{ accessEnded: boolean }>;
+  reactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<import("./staffDeactivation").StaffReactivation>;
   watchSessionLoss?(onLoss: () => void): () => void;
   listPendingAgencies(): Promise<PendingAgency[]>;
   /** Operator only: every agency, any status (for the Rules console). */
@@ -6983,6 +6983,8 @@ export class LocalApi implements ComplyraApi {
     const isAdmin = (row: Membership) => (row.roleKey ?? row.role) === "administrator";
     const otherAdmin = this.store.db.memberships.some((row) => row.agencyId === session.agencyId &&
       row.userId !== userId && isAdmin(row) && !accessEnded(row.expiresOn, today));
+    const worksElsewhere = this.store.db.memberships.some((row) => row.userId === userId &&
+      row.agencyId !== session.agencyId && !accessEnded(row.expiresOn, today));
     const blocked = userId === session.userId
       ? "You cannot deactivate your own account. Ask another administrator."
       : profile.platformAdmin
@@ -6991,7 +6993,9 @@ export class LocalApi implements ComplyraApi {
           ? "Only an administrator can deactivate or reactivate an administrator."
           : isAdmin(membership) && !profile.deactivatedAt && !otherAdmin
             ? "This is the agency's only administrator. Give someone else the administrator role first."
-            : null;
+            : worksElsewhere
+              ? "This person also works for another agency with the same sign-in. Contact Complyrer support."
+              : null;
     return { session, membership, profile, blocked, today };
   }
 
@@ -7004,22 +7008,31 @@ export class LocalApi implements ComplyraApi {
     return target;
   }
 
-  /** The demo's shifts live in the hub store: this person's future ones. */
-  private async upcomingStaffShifts(session: SessionUser, userId: string) {
-    const { createHrStore } = await import("./hrStore");
+  /** The demo's shifts and punches live in the hub store: this person's future shifts, and whether they are at work now. */
+  private async staffHubState(session: SessionUser, userId: string) {
+    const { createHrStore, kioskStateFromPunches, KIOSK_STATE_WINDOW_DAYS } = await import("./hrStore");
     const hub = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
     const now = new Date().toISOString();
-    const rows = (await hub.listShifts(now, "9999-12-31T00:00:00.000Z"))
-      .filter((row) => row.staffId === userId && row.status !== "cancelled" && row.startsAt > now);
-    return { hub, rows };
+    const windowStart = new Date(Date.parse(now) - KIOSK_STATE_WINDOW_DAYS * 86_400_000).toISOString();
+    const shifts = (await hub.listShifts(windowStart, "9999-12-31T00:00:00.000Z"))
+      .filter((row) => row.staffId === userId && row.status !== "cancelled");
+    return {
+      hub,
+      rows: shifts.filter((row) => row.startsAt > now),
+      shiftInProgress: shifts.some((row) => row.startsAt <= now && row.endsAt > now),
+      clockedIn: kioskStateFromPunches(userId, await hub.listPunches(userId, windowStart, now)).clockedIn,
+    };
   }
 
   async getStaffAccountStatus(userId: string): Promise<StaffAccountView> {
     const { session, profile, blocked } = this.staffAccountTarget(userId);
+    const { rows, clockedIn, shiftInProgress } = await this.staffHubState(session, userId);
     return {
       status: profile.deactivatedAt ? "deactivated" : "active",
       blocked,
-      upcomingShifts: (await this.upcomingStaffShifts(session, userId)).rows.length,
+      upcomingShifts: rows.length,
+      clockedIn,
+      shiftInProgress,
       history: (this.store.db.staffDeactivations ?? [])
         .filter((row) => row.agencyId === session.agencyId && row.userId === userId)
         .map(({ agencyId: _a, userId: _u, priorExpiresOn: _p, endedOn: _e, ...row }) => row)
@@ -7030,7 +7043,7 @@ export class LocalApi implements ComplyraApi {
   async deactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<{ releasedShifts: number }> {
     const { session, membership, profile, today } = this.staffAccountChange(userId, reason, confirmed);
     if (profile.deactivatedAt) throw new Error("This account is already deactivated.");
-    const { hub, rows } = await this.upcomingStaffShifts(session, userId);
+    const { hub, rows } = await this.staffHubState(session, userId);
     for (const row of rows) await hub.updateShift(row.id, { staffId: null });
     const now = new Date().toISOString();
     const yesterday = new Date(Date.parse(`${today}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
@@ -7054,7 +7067,7 @@ export class LocalApi implements ComplyraApi {
     return { releasedShifts: released };
   }
 
-  async reactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<{ accessEnded: boolean }> {
+  async reactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<StaffReactivation> {
     const { session, membership, profile, today } = this.staffAccountChange(userId, reason, confirmed);
     const episode = (this.store.db.staffDeactivations ?? [])
       .find((row) => row.agencyId === session.agencyId && row.userId === userId && !row.reactivatedAt);
@@ -7068,7 +7081,8 @@ export class LocalApi implements ComplyraApi {
       `${session.fullName} reactivated ${profile.fullName}'s account.`, "profile", userId,
       { actor_name: session.fullName, target_name: profile.fullName });
     await persistMeta(this.store);
-    return { accessEnded: accessEnded(membership.expiresOn, today) };
+    // The demo has no auth server, so nothing else can hold a sign-in.
+    return { accessEnded: accessEnded(membership.expiresOn, today), signInHeld: false };
   }
 
   async listAgencies(): Promise<PendingAgency[]> {

@@ -171,7 +171,7 @@ import {
 } from "./types";
 import { canResetStaffPassword } from "./passwordRecovery";
 import { canUnlockSignIn, type SignInLockStatus } from "./signInLockout";
-import { accessEnded, type StaffAccountView } from "./staffDeactivation";
+import { accessEnded, type StaffAccountView, type StaffReactivation } from "./staffDeactivation";
 import { canAccessSite, isAgencyWideViewer } from "./dashboard";
 import { trainingRosterEntries } from "./trainingRosterScope";
 import type { IndividualPhoto } from "./individualPhotos";
@@ -3633,13 +3633,14 @@ export class HostedApi implements ComplyraApi {
     return { releasedShifts: Number((data as { releasedShifts?: number } | null)?.releasedShifts ?? 0) };
   }
 
-  async reactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<{ accessEnded: boolean }> {
+  async reactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<StaffReactivation> {
     await this.requireSession();
     const { data, error } = await this.client.rpc("reactivate_staff", {
       p_target: userId, p_reason: reason, p_confirmed: confirmed,
     });
     throwIf(error, "Could not reactivate this account.");
-    return { accessEnded: (data as { accessEnded?: boolean } | null)?.accessEnded === true };
+    const result = data as Partial<StaffReactivation> | null;
+    return { accessEnded: result?.accessEnded === true, signInHeld: result?.signInHeld === true };
   }
 
   async listAgencies(): Promise<PendingAgency[]> {

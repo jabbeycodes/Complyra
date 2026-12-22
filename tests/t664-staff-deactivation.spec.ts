@@ -110,4 +110,40 @@ test.describe("on a phone-width screen", () => {
     await page.screenshot({ path: info.outputPath("phone-panel.png") });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
+
+  test("the confirmation says a person at work now cannot clock out, and fits", async ({ page }, info) => {
+    await openStaff(page);
+    // The demo worker clocked in an hour ago and is on a shift until later today.
+    await page.evaluate(() => {
+      const agency = "00000000-0000-4000-8000-000000000001";
+      const admin = "00000000-0000-4000-8000-000000000201";
+      const staffId = "00000000-0000-4000-8000-000000000203";
+      const siteId = "00000000-0000-4000-8000-000000000011";
+      const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+      const root = JSON.parse(localStorage.getItem("complyrer.hr.v1") ?? "{}");
+      const bucket = ((root[agency] ??= {})[admin] ??= {});
+      (bucket.shifts ??= []).push({ id: "t664-now", agencyId: agency, siteId, staffId, title: "Now",
+        startsAt: at(-1), endsAt: at(5), status: "published", createdBy: admin });
+      (bucket.punches ??= []).push({ id: "t664-in", agencyId: agency, siteId, staffId, kind: "in",
+        punchedAt: at(-1), source: "manager", note: null, shiftId: null, verificationMethod: "web" });
+      localStorage.setItem("complyrer.hr.v1", JSON.stringify(root));
+    });
+    await page.getByLabel("Search staff").fill(WORKER);
+    await page.getByRole("button", { name: `Manage access for ${WORKER}` }).click();
+    const panel = page.getByRole("dialog", { name: `Access for ${WORKER}` });
+    await panel.getByRole("button", { name: "Deactivate account" }).click();
+    await panel.getByRole("textbox", { name: "Reason" }).fill("Walked out");
+    await panel.getByRole("button", { name: "Continue" }).click();
+    const confirm = page.getByRole("alertdialog", { name: `Deactivate ${WORKER}'s account?` });
+    await expect(confirm).toContainText("is clocked in now and will not be able to clock out");
+    await expect(confirm).toContainText("The shift happening now stays under their name");
+    const button = confirm.getByRole("button", { name: "Deactivate account" });
+    await button.scrollIntoViewIfNeeded();
+    const box = (await button.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(48);
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+    expect(box.y + box.height).toBeLessThanOrEqual(844);
+    await page.waitForTimeout(500); // the dialog's fade-in, for the picture only
+    await page.screenshot({ path: info.outputPath("phone-confirm-at-work.png") });
+  });
 });

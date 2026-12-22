@@ -29,6 +29,10 @@ export interface StaffAccountView {
   /** Why this account cannot be changed by the viewer, in plain words. */
   blocked: string | null;
   upcomingShifts: number;
+  /** Clocked in now: they will not be able to clock out once deactivated. */
+  clockedIn: boolean;
+  /** A shift of theirs is under way: it stays under their name. */
+  shiftInProgress: boolean;
   history: StaffAccountEpisode[];
 }
 
@@ -68,10 +72,37 @@ export function staffForFilter<T>(filter: StaffStatusFilter, current: T[], deact
   return filter === "current" ? current : filter === "deactivated" ? deactivated : [...current, ...deactivated];
 }
 
+export interface StaffReactivation {
+  /** Their own access end date has passed, so they still cannot sign in. */
+  accessEnded: boolean;
+  /** The sign-in was already on hold before the deactivation, and still is. */
+  signInHeld: boolean;
+}
+
+/** What the screen says once an account is reactivated. */
+export function reactivatedMessage(name: string, { accessEnded, signInHeld }: StaffReactivation): string {
+  if (signInHeld) {
+    return `${name}'s account is reactivated, but their sign-in is on a separate hold. Contact Complyrer support so they can sign in.`;
+  }
+  if (accessEnded) {
+    return `${name}'s account is reactivated, but their access end date has passed. Set a new one under Role and home so they can sign in.`;
+  }
+  return `${name}'s account is reactivated.`;
+}
+
 /** What the confirmation says will happen. */
-export function deactivationPoints(name: string, upcomingShifts: number): string[] {
+export function deactivationPoints(
+  name: string,
+  { upcomingShifts, clockedIn, shiftInProgress }: Pick<StaffAccountView, "upcomingShifts" | "clockedIn" | "shiftInProgress">,
+): string[] {
   return [
     `${name} is signed out everywhere now and cannot sign in or clock in.`,
+    ...(clockedIn
+      ? [`${name} is clocked in now and will not be able to clock out. A manager must add the clock-out on their timecard.`]
+      : []),
+    ...(shiftInProgress
+      ? ["The shift happening now stays under their name. If they are leaving it, arrange cover."]
+      : []),
     ...(upcomingShifts > 0
       ? [upcomingShifts === 1
           ? "1 upcoming shift becomes an open shift. Someone else needs to cover it."
