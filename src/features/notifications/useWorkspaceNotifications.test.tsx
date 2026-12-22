@@ -103,11 +103,12 @@ describe("useWorkspaceNotifications (jsdom)", () => {
         marks.push(ids);
       },
     };
-    const value = {
-      api,
-      session: { userId: "u", agencyId: "a", mustChangePassword: false },
-      workspace: {},
-    } as unknown as import("../../data/DataProvider").DataContextValue;
+    const valueFor = (agencyId: string) =>
+      ({
+        api,
+        session: { userId: "u", agencyId, mustChangePassword: false },
+        workspace: {},
+      }) as unknown as import("../../data/DataProvider").DataContextValue;
     const state: { current: ReturnType<typeof useWorkspaceNotifications> | null } = { current: null };
     function Probe() {
       state.current = useWorkspaceNotifications();
@@ -116,14 +117,16 @@ describe("useWorkspaceNotifications (jsdom)", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     const root = createRoot(host);
-    await act(async () => {
-      root.render(
-        <DataContext.Provider value={value}>
-          <Probe />
-        </DataContext.Provider>,
-      );
-    });
-    return { calls, marks, state, unmount: () => act(async () => root.unmount()) };
+    const show = (agencyId: string) =>
+      act(async () => {
+        root.render(
+          <DataContext.Provider value={valueFor(agencyId)}>
+            <Probe />
+          </DataContext.Provider>,
+        );
+      });
+    await show("a");
+    return { calls, marks, state, show, unmount: () => act(async () => root.unmount()) };
   }
 
   it("reads fast first (badge on load), then runs the swept read", async () => {
@@ -151,6 +154,19 @@ describe("useWorkspaceNotifications (jsdom)", () => {
     assert.equal(window.sessionStorage.getItem("complyrer.bellUnread:a:u"), null, "and forgets it");
     assert.equal(window.sessionStorage.getItem("complyrer.bellUnread:other-agency:u"), "9");
     await first.unmount();
+    window.sessionStorage.clear();
+  });
+
+  it("PR #523: changing agency under a mounted bell never files one agency's count under the other", async () => {
+    window.sessionStorage.clear();
+    const { calls, state, show, unmount } = await mount();
+    await act(async () => calls[0].resolve([row("a"), row("b")]));
+    assert.equal(window.sessionStorage.getItem("complyrer.bellUnread:a:u"), "2");
+    await show("b");
+    assert.equal(state.current!.unread, 0, "agency b starts with nothing remembered");
+    assert.equal(window.sessionStorage.getItem("complyrer.bellUnread:b:u"), null);
+    assert.equal(window.sessionStorage.getItem("complyrer.bellUnread:a:u"), "2");
+    await unmount();
     window.sessionStorage.clear();
   });
 

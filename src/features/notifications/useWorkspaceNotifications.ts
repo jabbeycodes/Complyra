@@ -106,8 +106,11 @@ export function useWorkspaceNotifications() {
   // T622: "pending" until this scope's first read lands (the badge shows the
   // remembered count meanwhile). PR #523 review: a FAILED first read also
   // settles ("failed"), so a stale remembered count never shows forever;
-  // only a successful read is remembered.
-  const [settled, setSettled] = useState<"pending" | "ok" | "failed">("pending");
+  // only a successful read is remembered. The answer names the agency +
+  // person it belongs to, so on the render where that changes the old
+  // list is already "pending" and is never filed under the new owner.
+  const [answer, setAnswer] = useState<{ owner: string; status: "ok" | "failed" } | null>(null);
+  const answerOwner = useRef("");
   /** Bumped only when the signed-in scope changes (or on unmount). */
   const scope = useRef(0);
   const fastInFlight = useRef<Promise<void> | null>(null);
@@ -115,6 +118,8 @@ export function useWorkspaceNotifications() {
   const localReads = useRef(new Map<string, string>());
   const userId = session?.userId;
   const agencyId = session?.agencyId;
+  const owner = `${agencyId ?? ""}:${userId ?? ""}`;
+  const settled = answer?.owner === owner ? answer.status : "pending";
   const ready = Boolean(workspace && session && !session.mustChangePassword);
 
   const read = useCallback(
@@ -127,7 +132,7 @@ export function useWorkspaceNotifications() {
           const rows = await api.listNotifications({ sweep });
           if (scope.current !== request) return;
           setNotifications(applyLocalReads(rows, localReads.current));
-          setSettled("ok");
+          setAnswer({ owner: answerOwner.current, status: "ok" });
           setError(null);
         } catch (err) {
           // A failed sweep is background upkeep — the list already shown
@@ -136,7 +141,7 @@ export function useWorkspaceNotifications() {
           if (!sweep && scope.current === request) {
             setError(err instanceof Error ? err.message : "Could not load notifications.");
             // The remembered count is no longer known to be true.
-            setSettled((current) => (current === "pending" ? "failed" : current));
+            setAnswer((current) => current ?? { owner: answerOwner.current, status: "failed" });
           }
         }
       })().finally(() => {
@@ -170,7 +175,8 @@ export function useWorkspaceNotifications() {
     fullInFlight.current = null;
     localReads.current = new Map();
     setNotifications([]);
-    setSettled("pending");
+    answerOwner.current = owner;
+    setAnswer(null);
     setError(null);
     if (!ready) {
       setLoading(false);
@@ -186,8 +192,8 @@ export function useWorkspaceNotifications() {
       scope.current++;
       clearInterval(timer);
     };
-    // userId/agencyId: a different person or agency is a new scope.
-  }, [refresh, read, ready, userId, agencyId]);
+    // owner (agency + person): a different person or agency is a new scope.
+  }, [refresh, read, ready, owner]);
 
   // T595: reading a conversation clears its "New message" bell entries at
   // once, on every surface reading this hook (desktop bell, phone shell).
