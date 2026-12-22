@@ -83,8 +83,19 @@ function DonutChart({ tracking }: { tracking: TodayTracking }) {
             })}
       </svg>
       <div className="msh-donut-center" aria-hidden="true">
-        <strong>{summary.overallPercent}%</strong>
-        <span>of today&rsquo;s tracking</span>
+        {/* T633: with nothing scheduled there is no percent to give. "0%"
+            read as a failed day; an empty day is "Nothing due", not 0. */}
+        {summary.hasData ? (
+          <>
+            <strong>{summary.overallPercent}%</strong>
+            <span>of today&rsquo;s tracking</span>
+          </>
+        ) : (
+          <>
+            <strong className="msh-donut-none">&mdash;</strong>
+            <span>Nothing due today</span>
+          </>
+        )}
       </div>
     </div>
   );
@@ -101,7 +112,15 @@ export default function MobileToday({
   yourShift,
   complianceBand,
   medWindowAfterMinutes = 60,
+  homeName,
 }: {
+  /**
+   * T633: the home in view. Up next lists this home's med passes and
+   * tasks plus the person's own tasks (no home); it says so in words, and
+   * each own task is labelled, so a personal item never reads as this
+   * home's.
+   */
+  homeName?: string;
   /** The agency's dose window after the dose time (medication.window_after_minutes). */
   medWindowAfterMinutes?: number;
   tracking: TodayTracking;
@@ -174,7 +193,9 @@ export default function MobileToday({
       tone: item.tone,
       timeLabel: "To do",
       title: item.title,
-      detail: item.siteName ? `${item.detail} · ${item.siteName}` : item.detail,
+      detail: item.siteName
+        ? `${item.detail} · ${item.siteName}`
+        : `${item.detail} · Your own task`,
       open: () => onOpenQueueItem(item),
     }));
     const open = [...duePasses, ...queue];
@@ -250,8 +271,23 @@ export default function MobileToday({
             ))}
           </ToggleGroup>
         )}
-        {items.length === 0 && (
-          <p className="msh-empty">Everything due is done.</p>
+        {homeName && (
+          <p className="msh-section-note msh-upnext-scope">
+            At {homeName}, plus your own tasks.
+          </p>
+        )}
+        {/* T633: while today's passes load, an empty list is not a result. */}
+        {items.length === 0 && tracking.loading && (
+          <p className="msh-empty" role="status">
+            Loading what is due&hellip;
+          </p>
+        )}
+        {items.length === 0 && !tracking.loading && (
+          <p className="msh-empty">
+            {homeName
+              ? `Nothing is due at ${homeName} or for you right now.`
+              : "Nothing is due for you right now."}
+          </p>
         )}
         {items.length > 0 && visibleItems.length === 0 && (
           <p className="msh-empty">

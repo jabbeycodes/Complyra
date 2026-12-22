@@ -174,6 +174,9 @@ function ReportEntryCard({
   const [individualId, setIndividualId] = useState<string>("");
   const [recordId, setRecordId] = useState<string>("");
   const [recordOptions, setRecordOptions] = useState<ReportRecordOption[]>([]);
+  // Empty-states journey: "Nothing on file yet" is only said once the
+  // record list has answered; until then the picker is still loading.
+  const [recordsLoaded, setRecordsLoaded] = useState(false);
   const [staffUserId, setStaffUserId] = useState<string>("");
   const [monthKey, setMonthKey] = useState<string>(() => monthKeyFrom(centralTodayIso()));
   const [allMonths, setAllMonths] = useState(false);
@@ -199,16 +202,21 @@ function ReportEntryCard({
   useEffect(() => {
     if (!def.recordKind) return;
     let live = true;
+    setRecordsLoaded(false);
     listReportRecordOptions(ctx, def, { siteId: siteId || null, individualId: individualId || null })
       .then((options) => {
         if (!live) return;
         setRecordOptions(options);
+        setRecordsLoaded(true);
         setRecordId((current) =>
           options.some((option) => option.id === current) ? current : (options[0]?.id ?? ""),
         );
       })
       .catch(() => {
-        if (live) setRecordOptions([]);
+        if (live) {
+          setRecordOptions([]);
+          setRecordsLoaded(true);
+        }
       });
     return () => {
       live = false;
@@ -241,6 +249,11 @@ function ReportEntryCard({
   }
 
   const monthOptional = (def.id === "hm-checklists" || def.id === "service-logs");
+  // Empty-states journey: a record report with nothing on file has nothing
+  // to download or print, so its buttons say so instead of looking ready.
+  const recordReport = has("record") && Boolean(def.recordKind);
+  const nothingOnFile = recordReport && recordsLoaded && recordOptions.length === 0;
+  const recordsPending = recordReport && !recordsLoaded;
 
   return (
     <article className="panel report-card">
@@ -304,7 +317,9 @@ function ReportEntryCard({
                       ? "Delegation"
                       : "Checklist"}
             <select value={recordId} onChange={(event) => setRecordId(event.target.value)}>
-              {recordOptions.length === 0 && <option value="">Nothing on file yet</option>}
+              {recordOptions.length === 0 && (
+                <option value="">{recordsLoaded ? "Nothing on file yet" : "Loading…"}</option>
+              )}
               {recordOptions.map((option) => (
                 <option key={option.id} value={option.id}>
                   {option.label}
@@ -370,11 +385,25 @@ function ReportEntryCard({
       )}
       {done && !error && <p className="quiet-note">{done}</p>}
 
+      {nothingOnFile && (
+        <p className="quiet-note">
+          Nothing is on file for this choice yet, so there is nothing to download or print. Pick
+          another home or Individual, or file one first.
+        </p>
+      )}
       <div className="report-card-actions">
-        <button className="button primary" disabled={busy} onClick={() => void run("download")}>
+        <button
+          className="button primary"
+          disabled={busy || nothingOnFile || recordsPending}
+          onClick={() => void run("download")}
+        >
           <Download size={16} /> Download PDF
         </button>
-        <button className="button" disabled={busy} onClick={() => void run("print")}>
+        <button
+          className="button"
+          disabled={busy || nothingOnFile || recordsPending}
+          onClick={() => void run("print")}
+        >
           <Printer size={16} /> Print
         </button>
       </div>

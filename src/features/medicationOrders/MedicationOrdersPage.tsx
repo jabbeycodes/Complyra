@@ -151,10 +151,41 @@ export default function MedicationOrdersPage({
         </p>
       )}
 
+      {/* T631: the page tells its four states apart. Until the worklist
+          answers, no section (and no "(0)") is drawn: zero is a result, and
+          an unloaded list has none. A load failure says so with a retry.
+          An empty worklist says plainly that no orders exist in scope. */}
+      {orders === null && !error && (
+        <Empty
+          loading
+          title="Loading medication orders…"
+          text="Checking every Individual you can see for draft and active orders."
+        />
+      )}
+      {orders === null && error && (
+        <Empty
+          title="Medication orders couldn't be loaded"
+          text="Nothing below is a result yet: the list did not load. Try again."
+          actions={
+            <button className="button" onClick={() => void load()} disabled={loading}>
+              <RefreshCw size={16} aria-hidden="true" /> Try again
+            </button>
+          }
+        />
+      )}
+      {orders !== null && orders.length === 0 && (
+        <Empty
+          title="No medication orders in your scope"
+          text="No Individual you can see has a draft or active medication order. Orders appear here once one is written on a chart."
+        />
+      )}
+
+      {orders !== null && orders.length > 0 && (
+      <>
       <section aria-labelledby="orders-expiring-heading" style={{ marginBottom: 24 }}>
         <div className="chart-widget-head">
           <h2 id="orders-expiring-heading">
-            <TriangleAlert size={18} aria-hidden="true" /> Due for review (
+            {expiring.length > 0 && <TriangleAlert size={18} aria-hidden="true" />} Due for review (
             {expiring.length})
           </h2>
           {expiring.length > 0 && (
@@ -168,7 +199,7 @@ export default function MedicationOrdersPage({
             </div>
           )}
         </div>
-        {orders && expiring.length === 0 && (
+        {expiring.length === 0 && (
           <Empty
             mark="check"
             title="No orders due for review"
@@ -240,12 +271,14 @@ export default function MedicationOrdersPage({
         <div className="chart-widget-head">
           <h2 id="orders-drafts-heading">Draft orders awaiting RN activation ({drafts.length})</h2>
         </div>
-        <p className="stack-help">
-          {isRn
-            ? "Open the chart to check the draft against its prescription (script) and activate it. A draft cannot activate until its script is uploaded."
-            : "Only an RN activates medication orders. These drafts are waiting for an RN."}
-        </p>
-        {orders && drafts.length === 0 && (
+        {drafts.length > 0 && (
+          <p className="stack-help">
+            {isRn
+              ? "Open the chart to check the draft against its prescription (script) and activate it. A draft cannot activate until its script is uploaded."
+              : "Only an RN activates medication orders. These drafts are waiting for an RN."}
+          </p>
+        )}
+        {drafts.length === 0 && (
           <Empty
             mark="none"
             title="No draft orders"
@@ -291,6 +324,8 @@ export default function MedicationOrdersPage({
           </article>
         ))}
       </section>
+      </>
+      )}
     </div>
   );
 }
