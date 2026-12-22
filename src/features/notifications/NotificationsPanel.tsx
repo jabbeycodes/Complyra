@@ -51,6 +51,9 @@ function iconForType(type: NotificationType) {
       return FileWarning;
     case "med.low_stock":
       return Pill;
+    case "appointment.scheduled":
+    case "appointment.changed":
+    case "appointment.cancelled":
     case "appointment.reminder":
       return CalendarDays;
     case "checklist.assigned":

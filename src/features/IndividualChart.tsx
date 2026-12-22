@@ -18,7 +18,7 @@ import {
   unchartedDosesNote,
   unchartedDosesSinceCount,
 } from "../data/medInventory";
-import { scrollToSectionId } from "./sectionLinks";
+import { APPOINTMENTS_TAB_ID, scrollToSectionId } from "./sectionLinks";
 import { formatCentralTime } from "./mobile/mar";
 import type {
   MedDoseMark,
@@ -71,7 +71,10 @@ import {
   canCompleteAppointments,
   canManageAppointments,
   canSeeAppointments,
+  caseloadAppointmentsFromWorkspace,
+  type AppointmentDraft,
 } from "../data/appointments";
+import { findAppointmentOverlaps, saveCheckingOverlap } from "../data/appointmentSafeguards";
 import { openPrintable } from "../data/openFile";
 import { imageDataUrlForPdf } from "../data/pdfImage";
 import {
@@ -395,6 +398,24 @@ export default function IndividualChart({
     const ok = await run(() => action().then(() => undefined));
     await isp.reload();
     return ok;
+  }
+
+  // T687: the same overlap check as the Appointments page.
+  const appointmentOverlaps = (id: string | null, draft: AppointmentDraft) =>
+    findAppointmentOverlaps(
+      { ...draft, id, individualId, siteId: chartPerson.siteId },
+      caseloadAppointmentsFromWorkspace(workspace?.planStacks ?? [], workspace?.individuals ?? []),
+    );
+  async function saveAppointment(
+    id: string | null,
+    draft: AppointmentDraft,
+    save: (overlapConfirmed: boolean) => Promise<unknown>,
+  ): Promise<boolean> {
+    let saved = false;
+    const ok = await run(async () => {
+      saved = await saveCheckingOverlap({ overlaps: appointmentOverlaps(id, draft), confirm: confirmDialog, save });
+    });
+    return ok && saved;
   }
 
   async function run(action: () => Promise<void>): Promise<boolean> {
@@ -955,15 +976,18 @@ export default function IndividualChart({
             profile={profile}
             canManage={manageAppointments}
             canComplete={completeAppointments}
+            overlapsFor={appointmentOverlaps}
+            startOnAppointments={initialSection === APPOINTMENTS_TAB_ID}
             onCreate={(draft) =>
-              run(() =>
-                api.createAppointment({
-                  individualId,
-                  ...draft,
-                }).then(() => undefined),
-              ).then(() => undefined)
+              saveAppointment(null, draft, (overlapConfirmed) =>
+                api.createAppointment({ individualId, ...draft, overlapConfirmed }),
+              )
             }
-            onUpdate={(id, draft) => run(() => api.updateAppointment(id, draft)).then(() => undefined)}
+            onUpdate={(id, draft) =>
+              saveAppointment(id, draft, (overlapConfirmed) =>
+                api.updateAppointment(id, { ...draft, overlapConfirmed }),
+              )
+            }
             onDelete={(id) => run(() => api.deleteAppointment(id)).then(() => undefined)}
             onGenerate={generatePacket}
             buildPacketFile={async (appointment, visit) => {

@@ -1,5 +1,7 @@
 import { AppointmentReminderFields } from "./appointments/AppointmentReminders";
-import { useState } from "react";
+import { AppointmentOverlapWarning } from "./appointments/AppointmentOverlapWarning";
+import type { AppointmentOverlaps } from "../data/appointmentSafeguards";
+import { useEffect, useState } from "react";
 import { Pencil, Plus } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import {
@@ -41,6 +43,8 @@ export default function HealthCard({
   onOpenConsultation,
   onSaveAllergies,
   buildPacketFile,
+  overlapsFor,
+  startOnAppointments = false,
 }: {
   individualName: string;
   defaultVisitAddress: string;
@@ -48,8 +52,13 @@ export default function HealthCard({
   profile: IndividualProfile;
   canManage: boolean;
   canComplete: boolean;
-  onCreate: (draft: AppointmentDraft) => Promise<void>;
-  onUpdate: (id: string, draft: AppointmentDraft) => Promise<void>;
+  /** Resolves false when nothing was saved; the form then stays open. */
+  onCreate: (draft: AppointmentDraft) => Promise<boolean>;
+  onUpdate: (id: string, draft: AppointmentDraft) => Promise<boolean>;
+  /** T687: the visits this draft would clash with. */
+  overlapsFor: (id: string | null, draft: AppointmentDraft) => AppointmentOverlaps;
+  /** T688: open on Appointments (an appointment notice was followed here). */
+  startOnAppointments?: boolean;
   onDelete: (id: string) => Promise<void>;
   onGenerate: (appointment: Appointment, mode: "download" | "print") => Promise<void>;
   onComplete: (appointment: Appointment, file: File, comments: string) => Promise<void>;
@@ -57,7 +66,10 @@ export default function HealthCard({
   onSaveAllergies: (allergies: Allergy[]) => Promise<void>;
   buildPacketFile?: (appointment: Appointment, visit: ConsultationForm | null) => Promise<File>;
 }) {
-  const [tab, setTab] = useState<"overview" | "appointments">("overview");
+  const [tab, setTab] = useState<"overview" | "appointments">(startOnAppointments ? "appointments" : "overview");
+  useEffect(() => {
+    if (startOnAppointments) setTab("appointments");
+  }, [startOnAppointments]);
   const [editingId, setEditingId] = useState<string | "new" | null>(null);
   const [editingAllergies, setEditingAllergies] = useState(false);
 
@@ -125,10 +137,10 @@ export default function HealthCard({
         <AppointmentForm
           title="New appointment"
           initial={blankDraft(defaultVisitAddress)}
+          overlapsFor={(draft) => overlapsFor(null, draft)}
           onCancel={() => setEditingId(null)}
           onSave={async (draft) => {
-            await onCreate(draft);
-            setEditingId(null);
+            if (await onCreate(draft)) setEditingId(null);
           }}
         />
       )}
@@ -153,10 +165,10 @@ export default function HealthCard({
               <AppointmentForm
                 title="Edit appointment"
                 initial={toDraft(row)}
+                overlapsFor={(draft) => overlapsFor(row.id, draft)}
                 onCancel={() => setEditingId(null)}
                 onSave={async (draft) => {
-                  await onUpdate(row.id, draft);
-                  setEditingId(null);
+                  if (await onUpdate(row.id, draft)) setEditingId(null);
                 }}
               />
             ) : (
@@ -377,9 +389,11 @@ function toDraft(row: Appointment): AppointmentDraft {
 function AppointmentForm({
   title,
   initial,
+  overlapsFor,
   onSave,
   onCancel,
 }: {
+  overlapsFor: (draft: AppointmentDraft) => AppointmentOverlaps;
   title: string;
   initial: AppointmentDraft;
   onSave: (draft: AppointmentDraft) => Promise<void>;
@@ -447,6 +461,7 @@ function AppointmentForm({
           ))}
         </select>
       </label>
+      <AppointmentOverlapWarning overlaps={overlapsFor(draft)} />
       <label>
         Consultant
         <input

@@ -73,6 +73,7 @@ import NotificationBell from "./features/notifications/NotificationBell";
 import NotificationsPanel from "./features/notifications/NotificationsPanel";
 import { useWorkspaceNotifications } from "./features/notifications/useWorkspaceNotifications";
 import { notificationDestination } from "./features/notifications/notify";
+import { APPOINTMENTS_TAB_ID } from "./features/sectionLinks";
 import { rememberShiftFocus, shiftIdFromLink } from "./data/shiftSafeguards";
 import { arrivalLinkHash, breadcrumbTrail, chartBackLabel, initialPageForHash, isStandaloneHash, OPENED_OVER_SHELL_KEY, parseRouteHash, routeHash, type Route } from "./navigation/routes";
 import {
@@ -3971,6 +3972,10 @@ function WorkspaceApp() {
                   openMessageThread(threadId);
                   return;
                 }
+              }
+              if (person && row.type.startsWith("appointment.")) {
+                openPersonChart(person.name, APPOINTMENTS_TAB_ID);
+                return;
               }
               if (person) {
                 openPersonChart(person.name);
