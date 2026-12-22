@@ -1,3 +1,5 @@
+import MeterRing from "./MeterRing";
+import { METER_COLORS } from "./meterTones";
 import { Modal } from "../components";
 import { auditSourceRecords, selectAuditSources } from "../data/auditSourceRecords";
 import { centralTodayIso } from "../data/menuRecords";
@@ -572,7 +574,14 @@ export function CommandCenterView({
           <span className="cc-score-label">Agency score</span>
           {agencyScore && scoreBand ? (
             <>
-              <span className="cc-score-number">{agencyScore.score}</span>
+              <MeterRing
+                className="cc-score-ring"
+                size={132}
+                slices={[{ key: "score", count: agencyScore.score, color: METER_COLORS.good }]}
+                total={100}
+                center={{ value: String(agencyScore.score), label: "of 100" }}
+                label={`Agency score ${agencyScore.score} of 100`}
+              />
               <span className={`cc-badge ${scoreBand.className}`}>
                 <span aria-hidden="true">{scoreBand.icon}</span>
                 <span>{scoreBand.label}</span>
@@ -676,7 +685,14 @@ export function CommandCenterView({
                   <h3 className="cc-card-title">{site.siteName ?? "Unknown site"}</h3>
                   <button type="button" className="text-button" onClick={() => setSourceIds(sourceRecords.filter(row => row.scoreFact && row.siteId === site.siteId).map(row => row.key))}>View source records for {site.siteName ?? "Unassigned"}</button>
                   <p className="cc-card-score">
-                    <span className="cc-score-number cc-score-number-sm">{site.score}</span>
+                    <MeterRing
+                      className="cc-score-ring"
+                      size={76}
+                      slices={[{ key: "score", count: site.score, color: METER_COLORS.good }]}
+                      total={100}
+                      center={{ value: String(site.score) }}
+                      label={`${site.siteName ?? "Site"} score ${site.score} of 100`}
+                    />
                     <span className={`cc-badge ${meta.className}`}>
                       <span aria-hidden="true">{meta.icon}</span>
                       <span>{meta.label}</span>

@@ -422,7 +422,8 @@
   height: 10px;
   border-radius: 999px;
   overflow: hidden;
-  background: #e8dcc8;
+  gap: 2px;
+  background: var(--meter-track);
   margin-top: 12px;
 }
 .msh-band-bar-seg {
@@ -2122,7 +2123,8 @@ button.msh-site-chip:active,
  * timeline scrolls, so the current balance is one glance away. */
 .mq-pin {
   position: sticky;
-  top: calc(46px + env(safe-area-inset-top, 0px));
+  /* The shell header is one 48px row plus 16px of padding (chrome.css). */
+  top: calc(var(--tap-min) + 24px + env(safe-area-inset-top, 0px));
   z-index: 15;
   background: var(--white);
   border-radius: 18px;
