@@ -2,7 +2,6 @@ import type { RefObject } from "react";
 import { Building2, ChevronRight, FileText, Search, Users } from "lucide-react";
 import {
   Command,
-  CommandEmpty,
   CommandGroup,
   CommandGroupLabel,
   CommandInput,
@@ -238,9 +237,11 @@ export default function GlobalSearch({
               )}
           </CommandList>
           {!hasHits && (
-            <CommandEmpty>
+            // Not CommandEmpty: its fixed role="status" would say this twice,
+            // once here and once from the status line below.
+            <div data-slot="command-empty">
               No matching records. Try a name or site.
-            </CommandEmpty>
+            </div>
           )}
         </div>
       )}

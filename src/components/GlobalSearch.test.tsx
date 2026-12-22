@@ -472,7 +472,9 @@ describe("GlobalSearch (slice 10b Command migration)", () => {
     await React.act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 750));
     });
-    const status = container.querySelector('.global-search [role="status"]');
+    const statuses = container.querySelectorAll('.global-search [role="status"]');
+    assert.equal(statuses.length, 1, "one status line, so it is said once");
+    const status = statuses[0];
     assert.equal(status?.textContent, "No matching records");
     await React.act(async () => {
       (container.querySelector("[data-outside]") as HTMLButtonElement).focus();
