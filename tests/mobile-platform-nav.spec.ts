@@ -193,11 +193,15 @@ test("platform nav: present on Individuals and Appointments, absent where the bo
   await drawerTo(page, "Appointments");
   await expect(nav).toBeVisible();
 
-  // The Weekly checklist's sticky sign-&-submit bar owns the bottom on
-  // that screen — the pill stays away entirely.
+  // T582: the Weekly checklist keeps the pill (hiding it read as leaving
+  // the phone view); its sign-&-submit bar floats above the pill.
   await drawerTo(page, "Weekly checklist");
-  await expect(page.locator(".checklist-sticky-bar")).toBeVisible();
-  await expect(nav).toHaveCount(0);
+  const bar = page.locator(".checklist-sticky-bar");
+  await expect(bar).toBeVisible();
+  await expect(nav).toBeVisible();
+  const barBox = await bar.boundingBox();
+  const navBox = await nav.boundingBox();
+  expect(barBox && navBox && barBox.y + barBox.height <= navBox.y).toBeTruthy();
 
   // Back in the shell (the deep link's "Home" return in the top bar), the
   // shell's own pill is on EVERY screen — the MAR flow and the ISP entry

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, Search } from "lucide-react";
 import "./peoplePhone.css";
 import { centralTodayIso } from "./mar";
@@ -46,7 +46,10 @@ export function PersonAvatar({
 /**
  * Scoped people picker shared by the phone flows (Individuals, MAR, ISP,
  * Health, Quick log, Site notes): the Individuals of the home picked in
- * the shell, on one sheet, with search when the list is long.
+ * the shell, on one sheet, with search when the list is long — and always
+ * on the Individuals tab (T581: the phone had no way to find a person by
+ * name; the hosted homes hold 7 Individuals, under the old 6+ threshold
+ * only by one).
  *
  * The row's second line is the Individual's age (and their home only when
  * the list spans homes — inside one home it would repeat itself). A caller
@@ -60,6 +63,8 @@ export default function MobilePeopleList({
   trailingFor,
   statusFor,
   showCount = false,
+  searchable = false,
+  focusSearch = false,
 }: {
   people: WorkspaceIndividual[];
   onPick: (person: WorkspaceIndividual) => void;
@@ -74,12 +79,26 @@ export default function MobilePeopleList({
   statusFor?: (person: WorkspaceIndividual) => PersonStatus | null;
   /** Show "N Individuals · Home" above the sheet. */
   showCount?: boolean;
+  /** Always offer the name search (the Individuals tab), not only past 6. */
+  searchable?: boolean;
+  /** Put the cursor in the search field on arrival (Home's "Find a person"). */
+  focusSearch?: boolean;
 }) {
   const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const showSearch = people.length > 6 || (searchable && people.length > 1);
+  useEffect(() => {
+    if (focusSearch && showSearch) searchRef.current?.focus();
+  }, [focusSearch, showSearch]);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return people;
-    return people.filter((person) => person.name.toLowerCase().includes(q));
+    // Name first; across homes the home's name finds its people too.
+    return people.filter(
+      (person) =>
+        person.name.toLowerCase().includes(q) ||
+        (person.site ?? "").toLowerCase().includes(q),
+    );
   }, [people, query]);
   const todayIso = centralTodayIso();
   const homes = new Set(people.map((person) => person.site));
@@ -93,19 +112,27 @@ export default function MobilePeopleList({
           {oneHome && people[0].site ? ` · ${people[0].site}` : ""}
         </p>
       )}
-      {people.length > 6 && (
+      {showSearch && (
         <label className="msh-search msh-people-search">
-          <Search size={18} aria-hidden="true" />
+          <Search size={20} aria-hidden="true" />
           <input
+            ref={searchRef}
             type="search"
+            enterKeyHint="search"
+            autoComplete="off"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search Individuals"
-            aria-label="Search Individuals"
+            placeholder="Find by name"
+            aria-label="Find an Individual by name"
           />
         </label>
       )}
-      {filtered.length === 0 && <p className="msh-empty">{emptyText}</p>}
+      {people.length === 0 && <p className="msh-empty">{emptyText}</p>}
+      {people.length > 0 && filtered.length === 0 && (
+        <p className="msh-empty" role="status">
+          No one here matches “{query.trim()}”.
+        </p>
+      )}
       {filtered.length > 0 && (
         <div className="msh-list msh-people-sheet">
           {filtered.map((person) => {
