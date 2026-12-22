@@ -48,16 +48,24 @@ export default function IspReadinessPanel({
       )}
       {readiness && (
         <>
-          <p className="isp-readiness-summary">
-            {readiness.acknowledgedCount} acknowledged · {readiness.pendingCount} still pending
-          </p>
+          {readiness.rows.length > 0 && (
+            <p className="isp-readiness-summary">
+              {readiness.acknowledgedCount} acknowledged · {readiness.pendingCount} still pending
+            </p>
+          )}
           {readiness.blocking.map((reason) => (
             <p key={reason} className="doc-hint">
               <AlertTriangle size={14} aria-hidden /> {reason}
             </p>
           ))}
           {readiness.rows.length === 0 ? (
-            <p className="doc-hint">No staff are assigned to this Individual&apos;s house yet.</p>
+            // T665: only the roles that write shift notes acknowledge. Others
+            // (a program manager, say) may hold a training sheet on the chart,
+            // so this never says the house has no staff.
+            <p className="doc-hint">
+              No direct support staff, nurse or house manager works with this Individual yet. They are the
+              staff who acknowledge the plan.
+            </p>
           ) : (
             <ul className="isp-readiness-list">
               {readiness.rows.map((row) => (

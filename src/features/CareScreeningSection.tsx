@@ -59,9 +59,12 @@ const blankItem = () => ({
   review_on: ''
 });
 export default function CareScreeningSection({
-  individualId
+  individualId,
+  pcspOnFile = false
 }: {
   individualId: string;
+  /** T665: the chart has a current PCSP, so "no nursing care plan" never reads as "no plan". */
+  pcspOnFile?: boolean;
 }) {
   const {
     session,
@@ -84,10 +87,10 @@ export default function CareScreeningSection({
   const hasDraft = data.plans.some(p => p.status === 'draft');
   const names = (id: string) => session.userId === id ? session.fullName : workspace?.staff.find(s => s.id === id)?.name ?? 'Staff member';
   return <section className="chart-widget care-records" id="chart-care-plans" aria-label="Care plans and health screenings">
-    <h2>Care plans</h2>
+    <h2>Nursing care plans</h2>
     {error && <p className="form-error" role="alert">{error}</p>}
     {busy && <p role="status">Saving care record…</p>}
-    {!active && <p>No active care plan.</p>}
+    {!active && <p>No nursing care plan yet.{pcspOnFile ? ' The PCSP is on file, under “Care plan document”.' : ''}</p>}
     {manage && !hasDraft && !draft && <button className="button" onClick={() => {
       setPrevious(active?.id);
       setDraft(active ? {

@@ -201,7 +201,10 @@ export interface PlanStackView {
   required: ObligationView[];
   checked: ObligationView[];
   renewals: ClinicalRenewalView[];
+  /** The current PCSP, answered by the document record (chartCarePlan, T665). */
   carePlan: import("./chart").CarePlanView | null;
+  /** T665: no current plan, but a filed PCSP is waiting for approval. */
+  carePlanWaiting?: boolean;
   medications: import("./chart").MedicationView[];
   staffTraining: import("./chart").TrainingRowView[];
   /**

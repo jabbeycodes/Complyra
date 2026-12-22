@@ -73,6 +73,7 @@ export default function GlobalSearch({
   onSelectSite: (hit: SiteHit) => void;
   onSelectRequirement: (hit: Requirement) => void;
 }) {
+  const hitCount = directoryHits.length + requirementHits.length;
   const individuals = directoryHits.filter(
     (h): h is IndividualHit => h.kind === "individual",
   );
@@ -90,6 +91,11 @@ export default function GlobalSearch({
       className="global-search"
       filter={false}
       query={query}
+      // T665: the kit's own "No results" goes into a region on document.body
+      // that nothing clears, so it stayed on every later page and on the
+      // signed-out page. The count is announced from inside the search
+      // instead (below), and leaves with the panel.
+      announcement={() => null}
       onQueryChange={(next, details) => {
         if (details.reason === "escape-key") {
           details.cancel();
@@ -238,6 +244,13 @@ export default function GlobalSearch({
           )}
         </div>
       )}
+      <span className="sr-only" role="status">
+        {open && query.trim()
+          ? hitCount === 0
+            ? "No matching records"
+            : `${hitCount} ${hitCount === 1 ? "result" : "results"}`
+          : ""}
+      </span>
     </Command>
   );
 }

@@ -460,6 +460,30 @@ describe("GlobalSearch (slice 10b Command migration)", () => {
     await unmount(root, container);
   });
 
+  it("T665: 'no matches' is said inside the search and leaves with it; nothing stays on the page after", async () => {
+    const { container, root } = await mount(<Harness events={[]} directoryHits={[]} requirementHits={[]} />);
+    const input = container.querySelector("input")!;
+    await React.act(async () => {
+      input.focus();
+      await settle();
+    });
+    await type(input, "handoff");
+    // The kit waits 500ms, then 100ms more, before it writes its own message.
+    await React.act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 750));
+    });
+    const status = container.querySelector('.global-search [role="status"]');
+    assert.equal(status?.textContent, "No matching records");
+    await React.act(async () => {
+      (container.querySelector("[data-outside]") as HTMLButtonElement).focus();
+      await settle();
+    });
+    assert.equal(status?.textContent, "", "closing the panel clears the message");
+    await unmount(root, container);
+    const left = [...document.querySelectorAll("[data-ui-sdk-announcer]")].map((el) => el.textContent).join("");
+    assert.equal(left, "", "no message is left on the page (the signed-out page included)");
+  });
+
   it("focus leaving the container closes the panel; focus inside it does not", async () => {
     const events: string[] = [];
     const { container, root } = await mount(<Harness events={events} />);
