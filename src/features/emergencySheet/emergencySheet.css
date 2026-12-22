@@ -28,3 +28,8 @@
 .emergency-sheet .print-download-row {
   margin: 0;
 }
+
+/* The chart's phone rule drops buttons to 44px; these stay full size. */
+.emergency-sheet .print-download-row .button {
+  min-height: var(--tap-min);
+}
