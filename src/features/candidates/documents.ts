@@ -217,35 +217,93 @@ export const recordStateLabels: Record<RecordState, string> = {
 
 export function candidateRecordState(row: PipelineFields & { revoked_at: string | null; expires_at: string }, now = Date.now()): RecordState | null {
   const pipeline = candidatePipeline(row);
-  if (!pipeline || pipeline === "interview_passed") return pipeline;
+  return pipeline && withLinkState(pipeline, row, now);
+}
+
+/** A sent link that was revoked or ran out says so instead of its stage. */
+function withLinkState(
+  pipeline: PipelineState, row: { revoked_at?: string | null; expires_at?: string | null }, now: number,
+): RecordState {
+  if (pipeline === "interview_passed") return pipeline;
   if (row.revoked_at) return "revoked";
-  if (Date.parse(row.expires_at) <= now) return "expired";
+  if (row.expires_at && Date.parse(row.expires_at) <= now) return "expired";
   return pipeline;
+}
+
+// ── One status per row (T676) ───────────────────────────────────────────
+
+export const applicationStatusLabels = {
+  submitted: "Application Submitted",
+  review: "Under Review",
+  additional_info: "Additional Information Required",
+  hired: "Approved / Hired",
+  rejected: "Rejected",
+  withdrawn: "Withdrawn",
+};
+export type ApplicationStatus = keyof typeof applicationStatusLabels;
+
+/**
+ * T676: the one status of a row in the candidate list. The summary, the
+ * filter chips and the cards all read it through candidateStage, so a
+ * revoked link can no longer be counted as "Link sent" beside a card that
+ * says "Link revoked". Every row has exactly one stage, so the counts add
+ * up to the number of records. How far a hired person's onboarding has got
+ * is a separate fact, counted over the Employee onboarding list only.
+ */
+export type CandidateStage = RecordState | ApplicationStatus | "document_request";
+export const candidateStageLabels: Record<CandidateStage, string> = {
+  ...recordStateLabels,
+  ...applicationStatusLabels,
+  document_request: "Document requests",
+};
+export const candidateStages = Object.keys(candidateStageLabels) as CandidateStage[];
+
+export interface StageFields {
+  status: string | null;
+  pipeline?: PipelineState | null;
+  follow_up?: boolean;
+  submitted_at?: string | null;
+  opened_at?: string | null;
+  revoked_at?: string | null;
+  expires_at?: string | null;
+}
+
+export function candidateStage(row: StageFields, now = Date.now()): CandidateStage {
+  if (row.follow_up) return "document_request";
+  if (row.status && row.status in applicationStatusLabels) return row.status as ApplicationStatus;
+  if (row.submitted_at) return "submitted";
+  // Links from before candidate records carry no pipeline: they were sent when made.
+  return withLinkState(row.pipeline ?? (row.opened_at ? "packet_in_progress" : "link_sent"), row, now);
+}
+
+export function candidateStageCounts(rows: readonly StageFields[], now = Date.now()): Record<CandidateStage, number> {
+  const counts = Object.fromEntries(candidateStages.map((stage) => [stage, 0])) as Record<CandidateStage, number>;
+  for (const row of rows) counts[candidateStage(row, now)] += 1;
+  return counts;
 }
 
 // ── HR list search and filters ──────────────────────────────────────────
 
-export interface SearchableRow {
-  status: string | null;
+export interface SearchableRow extends StageFields {
   candidate_name: string | null;
   position: string | null;
   email?: string | null;
   invited_name?: string | null;
   invited_email?: string | null;
   invited_position?: string | null;
-  /** Server-derived pre-submission stage; only candidate records carry one. */
-  pipeline?: PipelineState | null;
 }
 
 /**
  * Search (every typed word must match name, position or email, including the
- * invited identity of a record that has not submitted yet) and one filter: an
- * application status or a pre-submission pipeline stage.
+ * invited identity of a record that has not submitted yet) and one filter: the
+ * row's stage, the same one the counts and the cards show.
  */
-export function filterCandidateRows<T extends SearchableRow>(rows: readonly T[], query: string, status: string | "all") {
+export function filterCandidateRows<T extends SearchableRow>(
+  rows: readonly T[], query: string, stage: CandidateStage | "all", now = Date.now(),
+) {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return rows.filter((row) => {
-    if (status !== "all" && row.status !== status && row.pipeline !== status) return false;
+    if (stage !== "all" && candidateStage(row, now) !== stage) return false;
     if (!words.length) return true;
     const haystack = [row.candidate_name, row.position, row.email, row.invited_name, row.invited_position, row.invited_email]
       .filter(Boolean).join(" ").toLowerCase();

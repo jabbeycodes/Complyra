@@ -4338,6 +4338,7 @@ export class HostedApi implements ComplyraApi {
             pages: version.pageCount,
             individualId: individual.id,
             uploadedAt: version.createdAt ?? null,
+            hasFile: Boolean(version.storagePath),
           } satisfies Plan,
         ];
       }),

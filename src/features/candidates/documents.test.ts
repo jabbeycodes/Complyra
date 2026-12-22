@@ -5,6 +5,9 @@ import {
   autoFilePlan,
   candidatePipeline,
   candidateRecordState,
+  candidateStage,
+  candidateStageCounts,
+  candidateStageLabels,
   fileExtension,
   filingStatus,
   filingTarget,
@@ -210,5 +213,46 @@ describe("candidate record pipeline", () => {
     assert.deepEqual(filterCandidateRows(rows, "", "interview_passed").map((row) => row.id), ["a"]);
     assert.deepEqual(filterCandidateRows(rows, "", "link_sent").map((row) => row.id), ["b"]);
     assert.deepEqual(filterCandidateRows(rows, "", "review").map((row) => row.id), ["c"]);
+  });
+});
+
+describe("T676 one status per candidate row", () => {
+  const now = Date.parse("2026-12-22T12:00:00Z");
+  const past = "2026-12-20T12:00:00Z";
+  const future = "2026-12-28T12:00:00Z";
+  const row = (over: object) => ({
+    status: null, pipeline: null, follow_up: false, submitted_at: null, opened_at: null, revoked_at: null,
+    expires_at: future, candidate_name: "Test Person", position: null, ...over,
+  });
+  const rows = [
+    row({ pipeline: "interview_passed", expires_at: past }),
+    row({ pipeline: "link_sent", link_sent_at: past }),
+    row({ pipeline: "link_sent", link_sent_at: past, revoked_at: past }),
+    row({ pipeline: "packet_in_progress", link_sent_at: past, opened_at: past, expires_at: past }),
+    row({ status: "submitted", submitted_at: past, revoked_at: past }),
+    ...[1, 2, 3].map(() => row({ status: "hired", submitted_at: past })),
+    row({ follow_up: true, revoked_at: past }),
+    row({ revoked_at: past }),
+  ];
+
+  it("a revoked link is counted as revoked, not as sent", () => {
+    const counts = candidateStageCounts(rows, now);
+    assert.equal(counts.link_sent, 1);
+    assert.equal(counts.revoked, 2);
+    assert.equal(counts.expired, 1);
+    assert.equal(counts.hired, 3);
+    assert.equal(counts.document_request, 1);
+  });
+
+  it("every count equals what its filter shows, and the counts add up to all rows", () => {
+    const counts = candidateStageCounts(rows, now);
+    const stages = Object.keys(candidateStageLabels) as (keyof typeof candidateStageLabels)[];
+    for (const stage of stages) assert.equal(filterCandidateRows(rows, "", stage, now).length, counts[stage], stage);
+    assert.equal(stages.reduce((sum, stage) => sum + counts[stage], 0), rows.length);
+  });
+
+  it("the card of a candidate record says the same status", () => {
+    const record = { submitted_at: null, link_sent_at: past, opened_at: null, revoked_at: past, expires_at: future };
+    assert.equal(candidateRecordState(record, now), candidateStage(row({ ...record, pipeline: "link_sent" }), now));
   });
 });
