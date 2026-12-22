@@ -1015,6 +1015,173 @@ test("review 5, item 3: an adverb chain never ends the task phrase on its own", 
 });
 
 // ---------------------------------------------------------------------------
+// Review 6 (#514, head 3b2d4c69): the hold is INVERTED. A first-person word
+// holds the sentence unless it is positively the DSP's own subject or the
+// listener of the leading verb; a score clause after an asyndetic join holds
+// unless what precedes it is only an adjunct. Nothing has to be parsed for the
+// hold to fire. Plus head-of-phrase on every level, and weekdays held.
+// ---------------------------------------------------------------------------
+
+/** Every one of these auto-inserted with "staff" as the actor on 3b2d4c69. */
+const R6_UNPARSED_SUBJECTS = [
+  "That one noted I hurt her.",
+  "One of them noted I hurt her.",
+  "Both of them noted I hurt her.",
+  "She, after dinner, noted I hurt her.",
+  "She, at 7, noted I hurt her.",
+  "She kept on mumbling I hurt her.",
+  // Same class, shapes no exemption could ever list.
+  "Someone from day program noted I hurt her.",
+  "The lady at the store kept insisting I took her phone.",
+  "Each of her roommates remarked I took her phone.",
+  "She noted; I hurt her.",
+  "According to the nurse I gave her meds.",
+  "After she noted it, I hurt her.",
+  "I heard her say I hurt her.",
+  "My coworker noted my shift ran late.",
+];
+
+test("review 6, item 1: first person after any third-person material is held, whatever the subject shape", () => {
+  for (const said of R6_UNPARSED_SUBJECTS) {
+    const flipped = said.replace(/\bI\b/g, "staff").replace(/\bmy\b/g, "staff's").replace(/\bMy\b/g, "Staff's");
+    const { sentence: s, draft } = probe(said, flipped);
+    assert.equal(reportedFirstPerson(said), true, said);
+    assert.equal(s.status, "check", `${said} → ${flipped} (${s.flags.join(",")})`);
+    assert.ok(s.flags.includes("reported_speech"), `${said}: ${s.flags.join(",")}`);
+    assert.equal(draft.summary, "", `${said}: nothing reaches the note`);
+  }
+});
+
+test("review 6, item 1 controls: the DSP as direct subject, and the leading verb's listener, still go in", () => {
+  const faithful: Array<[string, string]> = [
+    ["I showered her.", "Staff showered her."],
+    ["So tonight I helped her shower.", "So tonight staff helped her shower."],
+    ["After dinner I helped her shower.", "After dinner staff helped her shower."],
+    ["This morning I helped her shower.", "This morning staff helped her shower."],
+    ["At 7 pm I gave her meds.", "At 7 pm staff gave her meds."],
+    ["I paid 12 dollars for my lunch.", "Staff paid $12 for staff's lunch."],
+    ["I gave her my jacket.", "Staff gave her staff's jacket."],
+    ["She and I walked to the store.", "She and staff walked to the store."],
+    ["She told me she showered.", "She told staff she showered."],
+    ["She did not tell me she was tired.", "She did not tell staff she was tired."],
+    ["She said to me she was hungry.", "She said to staff she was hungry."],
+    ["She helped me make dinner.", "She helped staff make dinner."],
+    ["Her roommate thanked me.", "A roommate thanked staff."],
+  ];
+  for (const [said, sentence] of faithful) {
+    const { sentence: s } = probe(said, sentence);
+    assert.equal(reportedFirstPerson(said), false, said);
+    assert.equal(s.status, "accepted", `${said} → ${sentence} (${s.flags.join(",")})`);
+  }
+});
+
+test("review 6, item 2: a score after any non-adjunct clause joined by a comma, semicolon or colon is held", () => {
+  const framed = [
+    "She remarked to her roommate, she showered.",
+    "She noted to the nurse, she showered.",
+    "She noted after dinner, she showered.",
+    "She noted at 7, she showered.",
+    "She noted twice, she showered.",
+    "That one noted, she showered.",
+    "She said; she showered.",
+    "She noted; she showered.",
+    "One of them noted: she showered.",
+    // Postposed frames: what came before them is the report.
+    "She showered, she noted.",
+    "She showered she noted.",
+    // No punctuation at all: a subject opening its own clause mid-clause.
+    "She remarked to her roommate she showered.",
+    "She noted at 7 she showered.",
+  ];
+  for (const said of framed) {
+    const score = showersProbe(said);
+    assert.notEqual(score.status, "accepted", `${said} → Showers: Yes (${score.flags.join(",")})`);
+  }
+  // The same frames never support a No or a Refused either.
+  for (const [said, level] of [
+    ["She noted at 7, she did not shower.", "L2"],
+    ["She noted twice, she refused her shower.", "L3"],
+    ["She noted after dinner she did not shower.", "L2"],
+  ] as Array<[string, string]>) {
+    const { score } = probe(said, null, { task: "T1", level });
+    assert.notEqual(score.status, "accepted", `${said} → ${level} (${score.flags.join(",")})`);
+  }
+});
+
+test("review 6, item 2 controls: a leading adjunct, an adverbial clause and a plain continuation still score", () => {
+  const faithful = [
+    "After dinner, she showered.",
+    "This morning, she showered.",
+    "Tonight, she showered.",
+    "She showered after she ate.",
+    "She took a shower with staff help.",
+    "She ate lunch and showered.",
+    "She showered, she was happy.",
+  ];
+  for (const said of faithful) {
+    const score = showersProbe(said);
+    assert.equal(score.status, "accepted", `${said} → Showers: Yes (${score.flags.join(",")})`);
+  }
+});
+
+test("review 6, item 3: the task word must head its phrase on Not done and Refused too", () => {
+  const leaks: Array<[string, string, string]> = [
+    ["She refused the shower chair.", "T1", "L3"],
+    ["She did not shower the dog.", "T1", "L2"],
+    ["She did not brush her teeth guard.", "T2", "L2"],
+    ["She declined the shower chair.", "T1", "L3"],
+    ["She refused her shower supplies.", "T1", "L3"],
+    ["She did not take a shower chair.", "T1", "L2"],
+    ["She never showered the dog.", "T1", "L2"],
+    ["She refused to shower the dog.", "T1", "L3"],
+    ["She would not take the shower chair.", "T1", "L3"],
+    ["She did not shower him.", "T1", "L2"],
+    // Another day is not this shift on the negative levels either.
+    ["She did not shower yesterday.", "T1", "L2"],
+    ["She refused her shower last night.", "T1", "L3"],
+  ];
+  for (const [said, task, level] of leaks) {
+    const { score } = probe(said, null, { task, level });
+    assert.equal(score.status, "rejected", `${said} → ${task} ${level} must be rejected (${score.flags.join(",")})`);
+  }
+  const faithful: Array<[string, string, string]> = [
+    ["She refused her shower.", "T1", "L3"],
+    ["She refused the shower.", "T1", "L3"],
+    ["She refused to shower.", "T1", "L3"],
+    ["She declined to brush her teeth.", "T2", "L3"],
+    ["She would not shower.", "T1", "L3"],
+    ["She refused to shower and brush her teeth.", "T2", "L3"],
+    ["She did not shower.", "T1", "L2"],
+    ["She didn't shower.", "T1", "L2"],
+    ["She never showered.", "T1", "L2"],
+    ["She did not take a shower.", "T1", "L2"],
+    ["She did not brush her teeth before bed.", "T2", "L2"],
+    ["she refused her shower said she was tired", "T1", "L3"],
+  ];
+  for (const [said, task, level] of faithful) {
+    const { score } = probe(said, null, { task, level });
+    assert.equal(score.status, "accepted", `${said} → ${task} ${level} (${score.flags.join(",")})`);
+  }
+  // "Didn't want to" and "would not" are refusals, never a plain No.
+  assert.equal(probe("She didn't want to shower.", null, { task: "T1", level: "L2" }).score.status, "rejected");
+  assert.equal(probe("She would not shower.", null, { task: "T1", level: "L2" }).score.status, "rejected");
+});
+
+test("review 6, item 4: a weekday name holds the score for the DSP to check, on every level", () => {
+  for (const [said, level] of [
+    ["She showered on Tuesday morning.", "L1"],
+    ["She showered Tuesday.", "L1"],
+    ["She did not shower on Monday.", "L2"],
+    ["She refused her shower on Friday.", "L3"],
+  ] as Array<[string, string]>) {
+    const { score } = probe(said, null, { task: "T1", level });
+    assert.notEqual(score.status, "accepted", `${said} → ${level} (${score.flags.join(",")})`);
+    assert.ok(score.flags.includes("day_named"), `${said}: ${score.flags.join(",")}`);
+  }
+  assert.equal(probe("She showered this morning.", null, { task: "T1", level: "L1" }).score.status, "accepted");
+});
+
+// ---------------------------------------------------------------------------
 // Eval gate (runs in CI): invented-fact rate must be zero.
 // ---------------------------------------------------------------------------
 

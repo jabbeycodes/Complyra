@@ -869,6 +869,10 @@ interface Clause {
    * reported, not what the DSP saw. Never completion evidence on its own.
    */
   reported: boolean;
+  /** Where the reported part starts (word index): 0 when the whole clause is reported. Only words from here on are someone's report. */
+  reportFrom: number;
+  /** Negation / refusal / modality was carried over from the clause it continues ("She refused to shower AND brush her teeth"). */
+  carriedScope: boolean;
 }
 
 /** Discourse words skipped before a stated subject ("so tonight she …"). */
@@ -1056,6 +1060,8 @@ function analyzeClause(text: string, pronoun: DraftPronoun | null, question = fa
     boundNumbers: bindNumbers(words),
     subject: statedSubject(words, pronoun),
     reported: false,
+    reportFrom: 0,
+    carriedScope: false,
   };
 }
 
@@ -1081,7 +1087,11 @@ interface ClausePart {
  */
 function splitClauses(text: string): ClausePart[] {
   const merged: ClausePart[] = [];
-  const sentences = normalizeForCheck(text).split(/(?<=[.;:!?])\s+|[.;:!]+$/);
+  // A semicolon joins two clauses of ONE sentence, like a comma ("She said;
+  // she showered" is the comma frame, not two separate statements).
+  const sentences = normalizeForCheck(text)
+    .replace(/;+(?=\s|$)/g, ",")
+    .split(/(?<=[.:!?])\s+|[.:!]+$/);
   for (const [sentenceIndex, sentence] of sentences.entries()) {
     if (!/[A-Za-z0-9]/.test(sentence)) continue;
     const question = /\?\s*$/.test(sentence);
@@ -1255,33 +1265,135 @@ function afterListener(words: string[], v: number, objects: boolean): number {
   return j;
 }
 
+// ---- Reported first person: INVERTED (review 6) -----------------------------
+//
+// The hold is the default. Every first-person word in a sentence holds it for
+// the DSP's check UNLESS that word is positively shown to be the DSP speaking
+// directly — and each exemption is a small, closed structure that must match
+// in full. When a sentence does not fit an exemption (an unusual subject such
+// as "That one" / "One of them", a parenthetical "She, after dinner, noted
+// …", a verb chain like "kept on mumbling"), nothing has to be recognized for
+// the hold to fire: a parse that fails can only hold, never insert.
+
+/** Prepositions that open a leading time/place adjunct ("After dinner I …", "At 7 I …"). */
+const ADJUNCT_PREP = new Set("after before during at around about by in on until till since from following".split(" "));
+/** Determiners allowed inside a leading adjunct ("after THE shower", "after HER bath", "THIS morning"). */
+const ADJUNCT_DET = new Set(["the", "a", "an", "her", "his", "their", "this"]);
+/** Time words that may stand in a leading adjunct without being a referent. */
+const ADJUNCT_TIME = /^(?:am|pm|a\.m|p\.m|o'clock|oclock|noon|midnight|morning|afternoon|evening|night|tonight|today|earlier|later|first|finally|next|then|again)$/;
 /**
- * A sentence of `text` has a third-person subject, a verb — ANY verb — and
- * then first-person words (I/my/we/our/me …) after it. There the I → staff
- * rendering can invent the actor ("She noted I brushed her teeth" → "She noted
- * staff brushed her teeth"), so the text is held for the DSP to check, never
- * inserted. Adverbs and auxiliaries around the verb do not hide the frame
- * ("She really just kept noting I …"), any third party counts ("The nurse
- * noted I …", "Staff noted I …"), and a frame later in the sentence counts
- * ("I heard the nurse say I …"). Exempt: the verb's own immediate listener
- * — "She told me she showered", "She said to me …", "She helped me make
- * dinner", "She walked with me" — because that "me" is outside any report.
- * The secondary reporting-verb list still applies ("According to her, I …").
+ * Inside a DSP-led sentence, what could introduce someone else's clause: a
+ * nominative or indefinite person, an article/demonstrative opening a noun
+ * phrase, a complementizer, or a listed reporting verb. Closed function-word
+ * classes; anything here between the DSP's "I" and a later first-person word
+ * holds the sentence.
+ */
+const GAP_RISK = new Set(
+  ("she he they you who it there one ones someone somebody everyone everybody anyone anybody nobody " +
+    "the a an this that these those both each either neither another every all some any " +
+    "if whether how what why where which").split(" "),
+);
+/** Joining words after which "I"/"we" starts a new DSP clause ("… and then I cleaned up"). */
+const CLAUSE_JOIN = new Set(["and", "but", "so", "then"]);
+
+/** The words before index `f` are only a leading adjunct (filler, a clock time, "after dinner"): `f` is the sentence's direct subject. */
+function directSubjectAt(words: string[], f: number): boolean {
+  let j = 0;
+  while (j < f) {
+    const w = words[j];
+    if (SUBJECT_FILLER.has(w) || ADJUNCT_TIME.test(w) || /^\$?\d/.test(w) || NUMBER_WORDS[w]) {
+      j += 1;
+      continue;
+    }
+    if (w === "this" && ADJUNCT_TIME.test(words[j + 1] ?? "")) {
+      j += 2;
+      continue;
+    }
+    if (!ADJUNCT_PREP.has(w)) return false;
+    j += 1;
+    if (ADJUNCT_DET.has(words[j] ?? "")) j += 1;
+    while (j < f && ADJUNCT_TIME.test(words[j])) j += 1;
+    // At most ONE content noun after the preposition: "after the nurse noted I …" is two, so it holds.
+    const noun = words[j] ?? "";
+    if (j < f && isContentToken(noun) && !actorOf(noun, null) && !FIRST_PERSON.test(noun)) j += 1;
+  }
+  return j === f;
+}
+
+/** "She and I walked …" / "My coworker and I …": I/we as half of a compound subject at the sentence start. */
+function compoundSubjectAt(words: string[], f: number): boolean {
+  if (!/^(?:i|we)$/.test(words[f]) || words[f - 1] !== "and") return false;
+  let k = 0;
+  while (k < words.length && SUBJECT_FILLER.has(words[k])) k += 1;
+  return subjectEnd(words, k, true) === f - 1;
+}
+
+/** "me"/"us" is the immediate listener of the sentence's own leading verb: "She told me …", "She said to me …", "Her roommate thanked me". */
+function leadingListenerAt(words: string[], f: number): boolean {
+  if (!/^(?:me|us)$/.test(words[f])) return false;
+  let k = 0;
+  while (k < words.length && SUBJECT_FILLER.has(words[k])) k += 1;
+  const s = subjectEnd(words, k, true);
+  if (s < 0) return false;
+  const v = frameVerb(words, s);
+  if (v < 0) return false;
+  return afterListener(words, v, false) === f + 1;
+}
+
+/**
+ * A later first-person word in a sentence the DSP opened ("I paid 12 dollars
+ * for my lunch", "I asked her to help me", "… and then I cleaned up"): exempt
+ * only when nothing between the DSP's own subject and it could introduce
+ * someone else's clause — no other subject, no noun phrase opening, no
+ * complementizer, no reporting verb, no "her say" small clause.
+ */
+function dspContinuationAt(words: string[], f: number, from: number): boolean {
+  if (/^(?:i|we|i'm|i've|i'd|i'll|we're|we've|we'd|we'll)$/.test(words[f]) && !CLAUSE_JOIN.has(words[f - 1] ?? "")) return false;
+  for (let j = from + 1; j < f; j += 1) {
+    const w = words[j];
+    if (FIRST_PERSON.test(w)) continue;
+    if (GAP_RISK.has(w) || NOMINATIVE.has(w) || isReportingVerb(w)) return false;
+    if (actorOf(w, null) && !["her", "him", "them"].includes(w)) return false;
+    // "I heard her say …": an object pronoun straight before a verb is the subject of a clause of its own.
+    if (/^(?:her|him|them)$/.test(w) && verbSlot(words[j + 1]) && !isMannerAdverb(words[j + 1])) return false;
+  }
+  return true;
+}
+
+/**
+ * Does `text` put first-person words (I/my/we/our/me …) where the I → staff
+ * rendering could invent the actor? "She noted I brushed her teeth" would
+ * become "She noted staff brushed her teeth" — but the DSP's "I" may be the
+ * person quoted. Held for the DSP's check, never inserted.
+ *
+ * Inverted: any first-person word holds the sentence unless it is
+ *  - the sentence's direct subject: "I showered her", "After dinner I …",
+ *    "She and I walked …";
+ *  - the immediate listener of the sentence's leading verb: "She told me she
+ *    showered", "She said to me …", "Her roommate thanked me";
+ *  - a later word in a sentence the DSP opened, with nothing between that
+ *    could start someone else's clause: "I paid for my lunch", "I asked her
+ *    to help me".
+ * A sentence ends at . ! ? — a comma, colon or semicolon does not end a report.
  */
 export function reportedFirstPerson(text: string): boolean {
-  for (const sentence of normalizeForCheck(text).split(/(?<=[.;!?])\s+/)) {
+  for (const sentence of normalizeForCheck(text).split(/(?<=[.!?])\s+/)) {
     const words = tokens(sentence);
-    let start = 0;
-    while (start < words.length && SUBJECT_FILLER.has(words[start])) start += 1;
-    for (let k = 0; k < words.length; k += 1) {
-      const s = subjectEnd(words, k, k === start);
-      if (s < 0) continue;
-      const v = frameVerb(words, s);
-      if (v < 0) continue;
-      if (words.slice(afterListener(words, v, false)).some((w) => FIRST_PERSON.test(w))) return true;
+    let dspSubject = -1;
+    for (let f = 0; f < words.length; f += 1) {
+      if (!FIRST_PERSON.test(words[f])) continue;
+      if (directSubjectAt(words, f) || compoundSubjectAt(words, f)) {
+        // Only a nominative I/we makes it the DSP's own sentence: "My coworker
+        // noted my …" is the coworker's sentence, so a later "my" still holds.
+        if (dspSubject < 0 && /^(?:i|we|i'm|i've|i'd|i'll|we're|we've|we'd|we'll)$/.test(words[f])) dspSubject = f;
+        continue;
+      }
+      if (leadingListenerAt(words, f)) continue;
+      if (dspSubject >= 0 && dspContinuationAt(words, f, dspSubject)) {
+        continue;
+      }
+      return true;
     }
-    const r = words.findIndex(isReportingVerb);
-    if (r >= 0 && words.slice(afterListener(words, r, false)).some((w) => FIRST_PERSON.test(w))) return true;
   }
   return false;
 }
@@ -1296,7 +1408,7 @@ export function reportedFirstPerson(text: string): boolean {
  *    a shower". The rest of the clause is the report.
  * A first-person subject ("I helped her …") is the DSP speaking, never a frame.
  */
-function reportingFrame(words: string[]): "bare" | "embedded" | null {
+function reportingFrame(words: string[]): { kind: "bare" | "embedded"; at: number } | null {
   let k = 0;
   while (k < words.length && SUBJECT_FILLER.has(words[k])) k += 1;
   const s = subjectEnd(words, k, true);
@@ -1304,9 +1416,8 @@ function reportingFrame(words: string[]): "bare" | "embedded" | null {
   const v = frameVerb(words, s);
   if (v < 0) return null;
   const j = skipFrameFiller(words, afterListener(words, v, true));
-  if (j >= words.length) return "bare";
-  if (words[j] === "that") return "embedded";
-  if (opensReport(words, j)) return "embedded";
+  if (j >= words.length) return { kind: "bare", at: j };
+  if (words[j] === "that" || opensReport(words, j)) return { kind: "embedded", at: j };
   return null;
 }
 
@@ -1334,39 +1445,106 @@ export function isPastForm(word: string): boolean {
   return word.length > 3 && /ed$/.test(word) && !NOT_PAST_ED.has(word);
 }
 
+/**
+ * Words after which a subject word is not opening a report: an adverbial
+ * opener ("She showered AFTER she ate") or a preposition, whose "staff" /
+ * "her" is its object ("took a shower WITH staff help").
+ */
+const SUBORDINATOR = new Set(
+  ("after before when whenever while until till since because as once though although unless and or but so then " +
+    "with without to for at by from of in on into onto about around near toward towards beside behind like than").split(" "),
+);
+
+/**
+ * A postposed reporting frame starts at `j` and runs to the end: [subject]
+ * [verb] (listener) (adverbs) with no auxiliary — "…, she noted", "… she told
+ * me quietly". What came BEFORE it is the report. An auxiliary or copula
+ * ("she was tired", "she has gone") is a predicate of its own, not a frame.
+ */
+function postposedFrame(words: string[], j: number): boolean {
+  const s = subjectEnd(words, j, true);
+  if (s < 0) return false;
+  let v = s;
+  while (v < words.length && isMannerAdverb(words[v])) v += 1;
+  if (!verbSlot(words[v]) || FRAME_AUX.has(words[v])) return false;
+  let e = afterListener(words, v, true);
+  while (e < words.length && (isMannerAdverb(words[e]) || FRAME_DEGREE.has(words[e]))) e += 1;
+  return e >= words.length;
+}
+
+/**
+ * Inverted embedded report: past the clause's first word, a subject opens a
+ * clause of its own ("She remarked to her roommate she showered", "That one
+ * noted she showered") anywhere — not only right after a recognized
+ * [subject] [verb] frame. Only an adverbial opener (after / when / because …)
+ * right before it exempts it.
+ */
+function embeddedReport(words: string[]): number {
+  let k = 0;
+  while (k < words.length && SUBJECT_FILLER.has(words[k])) k += 1;
+  for (let j = k + 1; j < words.length; j += 1) {
+    if (SUBORDINATOR.has(words[j - 1])) continue;
+    // Only a leading adjunct before it ("At 7 she showered"): that is the clause's own subject.
+    if (directSubjectAt(words, j)) continue;
+    // A nominative opener only: "her shower" after a verb is its object, not a new subject.
+    if (!/^(?:she|he|they|you|who|i|we|it|there|staff|dsp)$/.test(words[j])) continue;
+    if (opensReport(words, j)) return postposedFrame(words, j) ? 0 : j;
+  }
+  return -1;
+}
+
 export function clausesOf(text: string, pronoun: DraftPronoun | null): Clause[] {
   const out: Clause[] = [];
   let reportingSentence = -1;
-  /** A bare frame was the clause before: the next clause, if it opens its own report, is reported. */
-  let bareFrame: { sentence: number; colon: boolean } | null = null;
+  let prevPart: ClausePart | null = null;
+  const partsSentence: number[] = [];
   for (const part of splitClauses(text)) {
     const clause = analyzeClause(part.text, pronoun, part.question);
     const prev = out.at(-1);
-    // Reported content, read by STRUCTURE, whatever the verb is:
-    //  - an embedded report ("She noted she showered and brushed her teeth"):
-    //    the frame's own clause and every clause after it in the sentence;
-    //  - a bare frame ("She mumbled, she showered"; "She added: she
-    //    showered"): the next clause when it opens with its own subject (or
-    //    "that") after a comma, or the sentence after a colon — and every
-    //    clause after it in that sentence.
-    // The secondary reporting-verb list still marks the rest of its sentence.
+    // Reported content, read by STRUCTURE and INVERTED (review 6): the hold
+    // does not wait for a frame to be recognized.
+    //  - Asyndetic join: a clause that opens with its own subject straight
+    //    after a comma / semicolon in the same sentence, or as the sentence
+    //    after a colon, is reported UNLESS the clause before it is only a
+    //    leading adjunct ("After dinner, she showered"). Whatever the clause
+    //    before it says — "She noted at 7," / "She remarked to her roommate,"
+    //    / "That one noted," / "She noted twice," — it may be a frame, so the
+    //    score is held.
+    //  - Embedded: a subject opening a clause of its own anywhere after the
+    //    clause's first word (not after an adverbial "after / when …").
+    // Every clause after a reported one in its sentence is reported too, and
+    // the secondary reporting-verb list still marks the rest of its sentence.
     if (reportingSentence === part.sentence) clause.reported = true;
-    if (bareFrame && !clause.reported) {
-      const opens = opensReport(clause.words, clause.words.findIndex((w) => !SUBJECT_FILLER.has(w)));
-      const follows =
-        (bareFrame.sentence === part.sentence && part.afterComma) || (bareFrame.colon && part.sentence === bareFrame.sentence + 1);
-      if (opens && follows) {
+    // A trailing bare frame after a comma ("She showered, she noted.") reports
+    // what came before it in the sentence.
+    const frame = reportingFrame(clause.words);
+    const leadWord = clause.words.findIndex((w) => !SUBJECT_FILLER.has(w));
+    if (part.afterComma && leadWord >= 0 && postposedFrame(clause.words, leadWord)) {
+      for (const [i, earlier] of out.entries()) {
+        if (partsSentence[i] === part.sentence) {
+          earlier.reported = true;
+          earlier.reportFrom = 0;
+        }
+      }
+    }
+    if (!clause.reported && prev && prevPart) {
+      const asyndetic =
+        (prevPart.sentence === part.sentence && part.afterComma) || (prevPart.colon && part.sentence === prevPart.sentence + 1);
+      const first = clause.words.findIndex((w) => !SUBJECT_FILLER.has(w));
+      const opensOwn = clause.subject !== null || (first >= 0 && opensReport(clause.words, first));
+      if (asyndetic && opensOwn && !directSubjectAt(prev.words, prev.words.length)) {
         clause.reported = true;
         reportingSentence = part.sentence;
       }
     }
-    bareFrame = null;
-    const frame = reportingFrame(clause.words);
-    if (frame === "embedded") {
-      clause.reported = true;
-      reportingSentence = part.sentence;
-    } else if (frame === "bare") {
-      bareFrame = { sentence: part.sentence, colon: part.colon };
+    prevPart = part;
+    if (!clause.reported) {
+      const starts = [frame?.kind === "embedded" ? frame.at : -1, embeddedReport(clause.words)].filter((n) => n >= 0);
+      if (starts.length) {
+        clause.reported = true;
+        clause.reportFrom = Math.min(...starts);
+        reportingSentence = part.sentence;
+      }
     }
     if (clause.words.some(isReportingVerb)) reportingSentence = part.sentence;
     // Scope carries over a coordinated clause with no subject of its own that
@@ -1394,9 +1572,11 @@ export function clausesOf(text: string, pronoun: DraftPronoun | null): Clause[] 
         }
         if (prev.irrealis) clause.irrealis = true;
         if (prev.refused) clause.refused = true;
+        if (prev.negated || prev.irrealis || prev.refused) clause.carriedScope = true;
       }
     }
     out.push(clause);
+    partsSentence.push(part.sentence);
   }
   return out;
 }
@@ -1781,6 +1961,7 @@ export type SuggestionFlag =
   | "level_not_stated"
   | "level_contradicted"
   | "no_completion"
+  | "day_named"
   | "comment_dropped";
 
 export interface DraftTaskSuggestion {
@@ -1891,6 +2072,11 @@ const DONE_VERBS = new Set(["did", "completed", "finished", "took", "had", "got"
 const HELP_DONE = /^(?:helped|assisted|supported|aided)$/;
 /** Words that place a clause outside this shift: a score is for this shift only. */
 const OTHER_DAY = /^(?:yesterday|tomorrow|last|next|upcoming|scheduled|weekend|week|month)$/;
+/**
+ * A weekday name. The verifier has no shift date, so "on Tuesday" may or may
+ * not be this shift: fail closed — the score is held for the DSP to check.
+ */
+const WEEKDAY = /^(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues|weds|thur|thurs|fri)s?$/;
 /** Skipped between a verb and its object ("brushed her teeth", "took a shower"). */
 const OBJECT_SKIP = new Set(["a", "an", "the", "her", "his", "their", "its", "some"]);
 
@@ -1920,6 +2106,13 @@ const TASK_PHRASE_MODIFIER = new Set(
     "independently alone quickly slowly well safely fully thoroughly too also"
   ).split(" "),
 );
+/**
+ * Undpunctuated dictation runs clauses together ("she refused her shower
+ * said she was tired"): a nominative pronoun or one of the reporting verbs
+ * the stop-word list holds starts the next clause. Never a noun, so never a
+ * modifier of the task word; object pronouns ("showered HIM") are not here.
+ */
+const TASK_PHRASE_NEW_CLAUSE = /^(?:she|he|they|i|we|it|there|said|told|asked|stated|reported|shared|mentioned)$/;
 /** "this morning", "that evening": a time phrase modifier; "this chair" is not. */
 const TIME_NOUN = /^(?:morning|afternoon|evening|night|time)$/;
 
@@ -1938,9 +2131,9 @@ function taskPhraseEnds(w: string[], j: number): boolean {
   if (OBJECT_SKIP.has(w[j - 1] ?? "")) return false;
   for (;;) {
     if (j >= w.length) return true;
-    if (TASK_PHRASE_MODIFIER.has(w[j])) j += 1;
+    if (TASK_PHRASE_MODIFIER.has(w[j]) || WEEKDAY.test(w[j])) j += 1;
     else if ((w[j] === "this" || w[j] === "that") && TIME_NOUN.test(w[j + 1] ?? "")) j += 2;
-    else return TASK_PHRASE_CONNECTOR.has(w[j]);
+    else return TASK_PHRASE_CONNECTOR.has(w[j]) || TASK_PHRASE_NEW_CLAUSE.test(w[j]);
   }
 }
 
@@ -1971,34 +2164,8 @@ function taskDone(clause: Clause, keyWords: string[], pronoun: DraftPronoun | nu
   if ([...clause.actors].some((a) => a !== "IND" && a !== "STAFF")) return false;
   const w = clause.words;
   if (w.some((word) => OTHER_DAY.test(word))) return false;
-  const isKey = (word: string | undefined) => !!word && isContentToken(word) && keyWords.some((k) => sameWord(word, k));
-  // Where the predicate starts: right after the stated subject, or at the
-  // start of a continuation that carries its subject from the clause before.
-  let i = 0;
-  for (;;) {
-    if (SUBJECT_FILLER.has(w[i] ?? "")) i += 1;
-    else if (w[i] === "this" && /^(?:morning|afternoon|evening)$/.test(w[i + 1] ?? "")) i += 2;
-    else break;
-  }
-  if ((w[i] === "the" || w[i] === "a" || w[i] === "an" || POSSESSIVE_DETERMINERS.has(w[i] ?? "")) && actorOf(w[i + 1] ?? "", pronoun)) i += 2;
-  else if (actorOf(w[i] ?? "", pronoun) && !["her", "him", "them", "me", "us"].includes(w[i])) i += 1;
-  /** Task words straight from `from`, skipping only determiners; true when every key word is covered. */
-  const objectRun = (from: number, firstIsPastVerb: boolean): boolean => {
-    const matched: string[] = [];
-    let j = from;
-    if (firstIsPastVerb) {
-      if (!isKey(w[j]) || !isPastForm(w[j])) return false;
-      matched.push(w[j]);
-      j += 1;
-    }
-    while (j < w.length) {
-      if (OBJECT_SKIP.has(w[j])) j += 1;
-      else if (isKey(w[j])) matched.push(w[j++]);
-      else break;
-    }
-    if (!(matched.length > 0 && keyWords.every((k) => matched.some((m) => sameWord(m, k))))) return false;
-    return taskPhraseEnds(w, j);
-  };
+  let i = predicateStart(w, pronoun);
+  const objectRun = (from: number, firstIsPastVerb: boolean): boolean => taskPhraseAt(w, from, keyWords, firstIsPastVerb ? "past" : "object");
   if (clause.subject === "IND") {
     if (w[i] === "independently") i += 1;
     return objectRun(i, true) || (DONE_VERBS.has(w[i] ?? "") && objectRun(i + 1, false));
@@ -2013,6 +2180,133 @@ function taskDone(clause: Clause, keyWords: string[], pronoun: DraftPronoun | nu
     return objectRun(i, false);
   }
   return false;
+}
+
+/** The task's own words sit in the reported part of the clause (from `reportFrom` on). */
+function reportedTask(clause: Clause, keyWords: string[]): boolean {
+  if (!clause.reported) return false;
+  return clause.words.some((w, i) => i >= clause.reportFrom && isContentToken(w) && keyWords.some((k) => sameWord(w, k)));
+}
+
+/** Where the predicate starts: right after the stated subject, or at the start of a continuation that carries its subject from the clause before. */
+function predicateStart(w: string[], pronoun: DraftPronoun | null): number {
+  let i = 0;
+  for (;;) {
+    if (SUBJECT_FILLER.has(w[i] ?? "")) i += 1;
+    else if (w[i] === "this" && /^(?:morning|afternoon|evening)$/.test(w[i + 1] ?? "")) i += 2;
+    else break;
+  }
+  if ((w[i] === "the" || w[i] === "a" || w[i] === "an" || POSSESSIVE_DETERMINERS.has(w[i] ?? "")) && actorOf(w[i + 1] ?? "", pronoun)) i += 2;
+  else if (actorOf(w[i] ?? "", pronoun) && !["her", "him", "them", "me", "us"].includes(w[i])) i += 1;
+  return i;
+}
+
+/**
+ * The task phrase starts at `from` and every key word is in it, with the task
+ * word as the HEAD of its phrase (`taskPhraseEnds`). `verb`: "past" — the
+ * first word is the task verb in the past tense ("showered"); "any" — the
+ * task verb in any form ("did not SHOWER", "never SHOWERED"); "object" — no
+ * verb, determiners and task words only ("a shower", "her teeth").
+ */
+function taskPhraseAt(w: string[], from: number, keyWords: string[], verb: "past" | "any" | "object"): boolean {
+  const isKey = (word: string | undefined) => !!word && isContentToken(word) && keyWords.some((k) => sameWord(word, k));
+  const matched: string[] = [];
+  let j = from;
+  if (verb !== "object") {
+    if (!isKey(w[j]) || (verb === "past" && !isPastForm(w[j]))) return false;
+    matched.push(w[j]);
+    j += 1;
+  }
+  while (j < w.length) {
+    if (OBJECT_SKIP.has(w[j])) j += 1;
+    else if (isKey(w[j])) matched.push(w[j++]);
+    else break;
+  }
+  if (!(matched.length > 0 && keyWords.every((k) => matched.some((m) => sameWord(m, k))))) return false;
+  return taskPhraseEnds(w, j);
+}
+
+/** Verbs that carry a task object, in any form ("did not TAKE a shower", "never HAD her shower"). */
+const DONE_VERB_ANY = /^(?:do|does|did|done|take|takes|took|taken|have|has|had|get|gets|got|complete|completes|completed|finish|finishes|finished)$/;
+/** Auxiliaries inside a not-done chain ("DID not", "WAS not"); modal ones ("WOULD not") make it a refusal, not a "No". */
+const CHAIN_AUX = new Set(["did", "does", "do", "was", "is", "has", "had", "have", "just", "even", "really", "still", "again", "ever"]);
+const CHAIN_MODAL = new Set(["would", "will", "could", "can"]);
+
+/**
+ * The clause says SHE did not do / refused THIS task — the same constrained,
+ * fail-closed structure as `taskDone`, for the negative levels:
+ *
+ *   [the individual] [not-chain] [task verb (any form)] [task object]     "She did not shower", "She never brushed her teeth"
+ *   [the individual] [not-chain] [take/have/do/get …]   [task object]     "She did not take a shower"
+ *   [the individual] [refused/declined] (to) [task verb | task object]    "She refused her shower", "She declined to shower"
+ *
+ * The not-chain is a closed run of auxiliaries and negators straight after
+ * the subject (did / not / never / n't …; would / will make it a refusal;
+ * "didn't want to" is a refusal). The task word must be the HEAD of its
+ * phrase, as on the positive levels: "She refused the shower chair", "She did
+ * not shower the dog" and "She did not brush her teeth guard" are about
+ * something else and never score. A word placing it on another day fails it;
+ * a reported clause is held by the caller. A continuation that carries the
+ * refusal or negation from the clause before ("She refused to shower and
+ * brush her teeth") needs only the task phrase at its start.
+ */
+function taskNotDone(clause: Clause, keyWords: string[], pronoun: DraftPronoun | null, want: "negative" | "refusal"): boolean {
+  if (clause.subject !== "IND") return false;
+  if ([...clause.actors].some((a) => a !== "IND" && a !== "STAFF")) return false;
+  const w = clause.words;
+  if (w.some((word) => OTHER_DAY.test(word))) return false;
+  if (want === "negative" && QUESTION_START.test(clause.text.trim().toLowerCase())) return false;
+  let i = predicateStart(w, pronoun);
+  let neg = false;
+  let refuse = false;
+  let modal = false;
+  let desire = false;
+  let objectOk = false; // "refused HER SHOWER": the object straight after the refusal verb
+  for (;;) {
+    const x = w[i] ?? "";
+    if (CHAIN_AUX.has(x)) i += 1;
+    else if (CHAIN_MODAL.has(x)) {
+      modal = true;
+      i += 1;
+    } else if (isNegationWord(x) && !NEGATION_STEM.test(x) && x !== "without" && x !== "no" && x !== "none" && x !== "nothing") {
+      neg = true;
+      if (MODAL_NEGATED.test(x.replace(/’/g, "'")) || /^(?:wont|cant|wouldnt|couldnt)$/.test(x)) modal = true;
+      i += 1;
+    } else if (NEGATION_STEM.test(x) && /^(?:refus|declin)(?:e|es|ed|ing)?$/.test(x)) {
+      refuse = true;
+      i += 1;
+      objectOk = true;
+      if (w[i] === "to") {
+        i += 1;
+        objectOk = false;
+      }
+      break;
+    } else if (neg && /^want(?:s|ed)?$/.test(x) && w[i + 1] === "to") {
+      desire = true;
+      i += 2;
+      break;
+    } else if (x === "said" && w[i + 1] === "no" && w[i + 2] === "to") {
+      refuse = true;
+      objectOk = true;
+      i += 3;
+      break;
+    } else break;
+  }
+  const chained = neg || refuse;
+  if (!chained) {
+    // Only a continuation that inherited the scope may skip the chain.
+    if (!clause.carriedScope) return false;
+    neg = clause.negated;
+    refuse = clause.refused;
+    modal = clause.irrealis;
+  }
+  const phrase =
+    taskPhraseAt(w, i, keyWords, "any") ||
+    (DONE_VERB_ANY.test(w[i] ?? "") && taskPhraseAt(w, i + 1, keyWords, "object")) ||
+    (objectOk && taskPhraseAt(w, i, keyWords, "object"));
+  if (!phrase) return false;
+  if (want === "refusal") return refuse || (neg && (modal || desire));
+  return (neg || refuse) && !modal && !desire && !clause.irrealis;
 }
 
 function capitalizeSentence(text: string): string {
@@ -2156,8 +2450,12 @@ export function verifyDraft(raw: RawDraft, plan: DraftPlan, ctx: Pick<DraftConte
     // A score read from reported speech ("She said, I helped her brush her
     // teeth"; "She said, she showered") is someone's report, not what the DSP
     // saw — and the DSP's "I" may be the person quoted. Held, never applied.
-    if (taskClauses.some((c) => c.reported)) {
+    if (taskClauses.some((c) => reportedTask(c, titleWords))) {
       flags.push("reported_speech");
+    }
+    // A weekday may or may not be this shift: held for the DSP, whatever the level.
+    if (taskClauses.some((c) => c.words.some((x) => WEEKDAY.test(x)))) {
+      flags.push("day_named");
     }
     if (level && taskClauses.length) {
       const kind = levelKind(level.caption);
@@ -2165,10 +2463,11 @@ export function verifyDraft(raw: RawDraft, plan: DraftPlan, ctx: Pick<DraftConte
       // The task's own words must sit under the negation / refusal.
       const taskWordsIn = (c: Clause) => c.content.filter((w) => titleWords.some((t) => sameWord(w, t)));
       // A refusal or a "No" is about HER only when she is the stated subject ("her roommate refused to shower" is not).
-      const refused = taskClauses.some((c) => c.subject === "IND" && c.refused && negatedOver(c, taskWordsIn(c)));
+      // Both read by structure, with the task word as the head of its phrase (`taskNotDone`).
+      const refused = taskClauses.some((c) => taskNotDone(c, titleWords, pronoun, "refusal"));
       // A "No" needs a statement that it was not done ("she did not shower", "she refused her shower") —
       // never "she will not" / "she didn't want to" (those can only support Refused).
-      const negated = taskClauses.some((c) => c.subject === "IND" && !c.irrealis && negatedOver(c, taskWordsIn(c)));
+      const negated = taskClauses.some((c) => taskNotDone(c, titleWords, pronoun, "negative"));
       const done = taskClauses.some((c) => taskDone(c, titleWords, pronoun));
       if (kind === "refusal" && !refused) flags.push("level_contradicted");
       if (kind === "negative" && !negated) flags.push("level_contradicted");
@@ -2222,7 +2521,7 @@ export function verifyDraft(raw: RawDraft, plan: DraftPlan, ctx: Pick<DraftConte
     let status: ClaimStatus = "accepted";
     if (flags.some((f) => f === "unknown_level" || f === "no_source" || f === "unrelated_source" || f === "level_contradicted" || f === "no_completion")) {
       status = "rejected";
-    } else if (flags.some((f) => f === "level_not_stated" || f === "name_removed" || f === "untraced_words" || f === "reported_speech")) {
+    } else if (flags.some((f) => f === "level_not_stated" || f === "name_removed" || f === "untraced_words" || f === "reported_speech" || f === "day_named")) {
       status = "check";
     }
     // What is shown and stored is the names-replaced title and caption, never the raw plan text.
@@ -2338,15 +2637,14 @@ export function deterministicRawDraft(plan: DraftPlan): RawDraft {
       not_mentioned.push(taskKey);
       continue;
     }
-    const taskWords = found.clause.content.filter((w) => titleWords.some((t) => sameWord(w, t)));
-    const negated = found.clause.subject === "IND" && negatedOver(found.clause, taskWords);
-    const refused = negated && found.clause.refused;
+    // Same structures the verifier reads, so the baseline never suggests what it would refuse.
+    const refused = found.clause.refused && taskNotDone(found.clause, titleWords, plan.pronoun, "refusal");
+    const negated = taskNotDone(found.clause, titleWords, plan.pronoun, "negative");
     const done = taskDone(found.clause, titleWords, plan.pronoun);
-    const statement = !found.clause.irrealis;
     const pick = [...levels].find(([, level]) => {
       const kind = levelKind(level.caption);
       if (refused) return kind === "refusal";
-      if (negated) return statement && kind === "negative";
+      if (negated) return kind === "negative";
       return done && kind === "positive";
     });
     if (!pick) {
@@ -2474,4 +2772,6 @@ export const CLAIM_FLAG_TEXT: Record<string, string> = {
   too_long: "Long sentence — check it reads right",
   level_not_stated: "You did not say how much help — choose the score yourself",
   reworded: "Worded differently from what you said — check it still means the same",
+  reported_speech: "Someone else's words — check who did it before you use it",
+  day_named: "Names a day — check it was this shift before you use it",
 };
