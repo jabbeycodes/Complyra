@@ -7,7 +7,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { desktopTargetFor, opensPageFromPhone, restoredShellView } from "./desktopSwitch";
+import { desktopTargetFor, opensPageFromPhone, restoredShellView, shellOwnsRoute } from "./desktopSwitch";
 
 const allPages = () => true;
 const noPages = () => false;
@@ -87,6 +87,16 @@ test("a link to a page opens that page from the phone, not the home picker", () 
   // A page this person cannot open, or no route at all, stays put.
   assert.equal(opens("Settings"), false);
   assert.equal(opens(null), false);
+});
+
+// T592/T618 (PR #520 retest, 2026-12-21): the phone inbox owns the
+// conversation addresses, so a message link stays in the shell.
+test("a Messages link stays in the phone shell, which owns its address (T592/T618)", () => {
+  const can = () => true;
+  assert.equal(opensPageFromPhone({ routePage: "Messages", landingPage: "Overview", canPage: can }), false);
+  assert.equal(shellOwnsRoute("Messages"), true);
+  assert.equal(shellOwnsRoute("Employee Hub"), false);
+  assert.equal(shellOwnsRoute(null), false);
 });
 
 // T171 shell leg (partner retest, 2026-12-11): a reload on the shell's

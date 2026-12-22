@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import type { ReactNode } from "react";
 import { createApi, isSupabaseConfigured, type ComplyraApi, type WorkspaceView } from "./index";
 import { LoadStallWatchdog, workspaceLoadPending } from "./loadWatchdog";
+import { clearAllMessageDrafts } from "./messageDrafts";
 import type { LoginInput, SessionUser } from "./types";
 import { LOGIN_NO_MEMBERSHIP_MESSAGE } from "./types";
 import type { ViewerHome } from "./familyAccess";
@@ -79,6 +80,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   function clearSession() {
     requestId.current++;
+    // T596 follow-up: message drafts outlive a reload, never a session.
+    clearAllMessageDrafts();
     setSession(null);
     setViewer(null);
     setWorkspace(null);

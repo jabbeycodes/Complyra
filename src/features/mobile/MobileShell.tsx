@@ -60,6 +60,7 @@ import MobileHealth from "./MobileHealth";
 import MobileQuickLog from "./MobileQuickLog";
 import MobileMessages from "./MobileMessages";
 import { messageNoticeThreadId } from "../notifications/notify";
+import { messagesHash, OPENED_FROM_LIST, openedFromList, shellEntryHash } from "./messageRoute";
 import MobileScheduling, { MobileYourShiftDetail } from "./MobileScheduling";
 import { useYourShift } from "./useYourShift";
 import { yourShiftText } from "./scheduling";
@@ -174,6 +175,10 @@ export default function MobileShell({
   nav,
   startView,
   startSheetOpen,
+  messageThreadId = null,
+  messagesRouted = false,
+  homeHash,
+  onMessagesRoute,
 }: {
   api: ComplyraApi;
   session: SessionUser;
@@ -209,6 +214,22 @@ export default function MobileShell({
   startView?: ShellView;
   /** Open the More sheet on arrival (the pill's More destination). */
   startSheetOpen?: boolean;
+  /**
+   * T592/T618: the conversation the address names (#/messages/<id>), from
+   * App's single route state; null = the inbox list. The phone inbox and
+   * the desktop page read the same value, so they cannot disagree.
+   */
+  messageThreadId?: string | null;
+  /** T592/T618: the address names the Messages page (#/messages[/<id>]). */
+  messagesRouted?: boolean;
+  /** The shell's own address (the landing page), for leaving Messages. */
+  homeHash?: string;
+  /**
+   * T592/T618: the shell moved the address into the inbox (a thread id, or
+   * null for the list) or out of it (undefined). App keeps its route state
+   * in step; the shell has already written the history entry.
+   */
+  onMessagesRoute?: (threadId: string | null | undefined) => void;
 }) {
   // The agency's operating rules (dose window for Up next).
   const operatingRules = useOperatingRules(session);
@@ -244,10 +265,15 @@ export default function MobileShell({
   );
   // Multi-home users with no remembered home pick one first (the shell's
   // home-first rule); single-home users skip straight in.
+  // T592: an address naming Messages (a reload, Back, a message link)
+  // opens the phone inbox straight away. Messages are not house-scoped, so
+  // the home picker does not stand in front of a conversation.
   const [view, setView] = useState<ShellView>(() =>
-    (sites.length > 1 && !storedSite) || (!scopedSite && sites.length > 0)
-      ? "sites"
-      : (startView ?? "home"),
+    messagesRouted
+      ? "messages"
+      : (sites.length > 1 && !storedSite) || (!scopedSite && sites.length > 0)
+        ? "sites"
+        : (startView ?? "home"),
   );
   const [siteQuery, setSiteQuery] = useState("");
   const [ispPersonId, setIspPersonId] = useState<string | null>(null);
@@ -267,9 +293,13 @@ export default function MobileShell({
   const [ispKey, setIspKey] = useState(0);
   const [ispFormActive, setIspFormActive] = useState(false);
   const [messagesInThread, setMessagesInThread] = useState(false);
-  // T591: the conversation a tapped message notice should open.
-  const [messageFocusId, setMessageFocusId] = useState<string | null>(null);
-  const clearMessageFocus = useCallback(() => setMessageFocusId(null), []);
+  // T592/T618: read inside the history effect without re-running it.
+  const messageThreadRef = useRef(messageThreadId);
+  messageThreadRef.current = messageThreadId;
+  const onMessagesRouteRef = useRef(onMessagesRoute);
+  onMessagesRouteRef.current = onMessagesRoute;
+  const homeHashRef = useRef(homeHash);
+  homeHashRef.current = homeHash;
   const [menuOpen, setMenuOpen] = useState(false);
   // T581: true only when Home's "Find a person" opened the Individuals tab,
   // so the People tab itself never pops the keyboard up uninvited.
@@ -323,31 +353,87 @@ export default function MobileShell({
   // URL, view in history.state), so the browser's Back button and the
   // Android hardware Back button step back through screens instead of
   // leaving the app from wherever the user is.
+  // T592/T618: the entry also carries an ADDRESS when the screen is the
+  // inbox (#/messages[/<id>]) or leaves it (back to the landing page), so
+  // a reload, Back/Forward and a copied link name what is on screen.
   const viewFromHistory = useRef(false);
+  const viewRef = useRef(view);
+  viewRef.current = view;
   useEffect(() => {
     if (viewFromHistory.current) {
       viewFromHistory.current = false;
       return;
     }
     const current = (window.history.state as { mobileView?: string } | null)?.mobileView;
-    if (current === view) return;
-    if (current === undefined) {
-      window.history.replaceState({ mobileView: view }, "");
-    } else {
-      window.history.pushState({ mobileView: view }, "");
+    const address = shellEntryHash({
+      view,
+      threadId: messageThreadRef.current,
+      currentHash: window.location.hash,
+      homeHash: homeHashRef.current ?? window.location.hash,
+    });
+    const sameAddress = address === undefined || address === window.location.hash;
+    if (current !== view || !sameAddress) {
+      if (current === undefined) {
+        window.history.replaceState({ mobileView: view }, "", address);
+      } else {
+        window.history.pushState({ mobileView: view }, "", address);
+      }
     }
+    if (view === "messages") onMessagesRouteRef.current?.(messageThreadRef.current);
+    else if (address !== undefined) onMessagesRouteRef.current?.(undefined);
   }, [view]);
   useEffect(() => {
     const onPop = (event: PopStateEvent) => {
       const next = (event.state as { mobileView?: ShellView } | null)?.mobileView;
       if (!next) return;
-      viewFromHistory.current = true;
       setMenuOpen(false);
+      // Back between two inbox entries (a thread and its list) keeps the
+      // screen; only the address (App's thread id) changes. Flagging it
+      // anyway would swallow the NEXT real screen change's history entry.
+      if (next === viewRef.current) return;
+      viewFromHistory.current = true;
       setView(next);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
+  // T592: a message link pasted or followed while the shell is up (App
+  // reads the address and names the Messages page) opens the inbox.
+  useEffect(() => {
+    if (messagesRouted && viewRef.current !== "messages") setView("messages");
+  }, [messagesRouted]);
+  // T592/T618: open (id) or close (null) a conversation in the inbox. The
+  // address changes with it, so the URL never names another thread than
+  // the one on screen.
+  const changeMessageThread = useCallback(
+    (threadId: string | null, options: { replace?: boolean } = {}) => {
+      const address = messagesHash(threadId);
+      if (window.location.hash !== address) {
+        // Only a thread tapped on the inbox LIST screen stacks on a list
+        // entry; one opened from another screen (a bell notice) does not,
+        // so its "‹ Conversations" turns into the list in place.
+        const fromList =
+          Boolean(threadId) &&
+          !options.replace &&
+          !messageThreadRef.current &&
+          viewRef.current === "messages";
+        const state = fromList
+          ? { mobileView: "messages", [OPENED_FROM_LIST]: true }
+          : { mobileView: "messages" };
+        if (options.replace) window.history.replaceState(state, "", address);
+        else window.history.pushState(state, "", address);
+      }
+      onMessagesRouteRef.current?.(threadId);
+    },
+    [],
+  );
+  // "‹ Conversations": a thread opened from the list steps back to that
+  // list entry, exactly like the system Back; a thread reached by a link
+  // or a reload turns into the list in place.
+  const backToMessageList = useCallback(() => {
+    if (openedFromList(window.history.state)) window.history.back();
+    else changeMessageThread(null, { replace: true });
+  }, [changeMessageThread]);
   const [homeRefreshKey, setHomeRefreshKey] = useState(0);
   const previousView = useRef(view);
   useEffect(() => {
@@ -444,6 +530,10 @@ export default function MobileShell({
         setView("quicklog");
         break;
       case "messages":
+        // PR #523 review: through the one address writer, so a tap while a
+        // thread is open (view already "messages", no [view] effect) still
+        // moves the URL back to #/messages.
+        changeMessageThread(null);
         setView("messages");
         break;
       case "scheduling":
@@ -1004,8 +1094,9 @@ export default function MobileShell({
               if (person) nav.openPersonChart(person.name);
             }}
             onThreadOpenChange={setMessagesInThread}
-            focusThreadId={messageFocusId}
-            onFocusHandled={clearMessageFocus}
+            threadId={messageThreadId}
+            onThreadChange={changeMessageThread}
+            onBackToList={backToMessageList}
           />
         )}
 
@@ -1207,7 +1298,10 @@ export default function MobileShell({
                       // T591: a message notice opens its conversation.
                       const threadId = messageNoticeThreadId(row);
                       if (threadId) {
-                        setMessageFocusId(threadId);
+                        // T592/T618 (PR #523 review): through the one
+                        // address writer, so the URL names the thread even
+                        // when the inbox screen is already the current one.
+                        changeMessageThread(threadId);
                         setView("messages");
                       }
                       if (unread) void markNotificationsRead(unreadIds);
