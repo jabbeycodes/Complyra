@@ -21,7 +21,7 @@ export default function PrintChoices({ workspace, value, onChange, maxMonth }: {
   return (
     <section className="panel print-choices" aria-labelledby="print-choices-heading">
       <h2 id="print-choices-heading">Print for</h2>
-      <p>Choose once. Every report below follows, and you can still change any one of them.</p>
+      <p>Choose once. Every report that asks for a home, Individual or month follows, and you can still change any one of them.</p>
       <div className="print-choices-row">
         <label>
           Home for all reports

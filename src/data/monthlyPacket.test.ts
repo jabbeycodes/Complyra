@@ -15,7 +15,7 @@ const mark = (day: string, status: string) => ({ id: day, medicationId: "m1", do
 const mar = (marks: MedDoseMark[], today = "2026-12-01") => buildMarMonth({ month: "2026-11", inventory: [med], marks, prnLogs: [], todayIso: today, nowMinutes: 600, windowAfterMinutes: 60 });
 
 const input = (over: Partial<MonthlyPacketInput> = {}): MonthlyPacketInput => ({
-  month: "2026-11", today: "2026-12-05", individualId: "i1", name: "Sample Person", dateOfBirth: "1980-02-03", siteName: "Sample Home",
+  month: "2026-11", today: "2026-12-05", individualId: "i1", name: "Sample Person", dateOfBirth: "1980-02-03", siteName: "Sample Home", agencyName: "Sample Agency", preparedBy: "Test Preparer",
   profile: emptyProfile({ id: "i1", fullName: "Sample Person" } as IndividualRecord),
   mar: mar([]), prnDoses: [], orders: [], health: [], appointments: [], events: [], notes: [], levelLabels: {}, ...over,
 });
@@ -33,12 +33,13 @@ test("doses are counted by what happened; a dose with no record is never called 
 });
 
 test("a part that could not be read says so, and is never printed as none", () => {
-  const packet = buildMonthlyPacket(input({ mar: null, prnDoses: null, health: null, events: null, notes: null, orders: null }));
-  for (const part of [packet.medicines, packet.missedDoses, packet.prn, packet.orderChanges, packet.health, packet.events, packet.notes, packet.goals]) {
+  const packet = buildMonthlyPacket(input({ mar: null, prnDoses: null, health: null, appointments: null, events: null, notes: null, orders: null }));
+  for (const part of [packet.medicines, packet.missedDoses, packet.prn, packet.orderChanges, packet.health, packet.events, packet.notes, packet.goals, packet.appointments, packet.upcoming]) {
     assert.equal(part.state, "unavailable", part.title);
   }
   assert.equal(glance(packet, "Scheduled doses given"), "Could not be read");
   assert.equal(glance(packet, "Event reports"), "Could not be read");
+  assert.equal(glance(packet, "Appointments"), "Could not be read");
 });
 
 test("an empty part says nothing was recorded", () => {
@@ -134,4 +135,19 @@ test("this person's Medicaid and DMH numbers are taken out of every note", () =>
   const printed = JSON.stringify(packet);
   assert.ok(!printed.includes("7788990") && !printed.includes("55221"), printed);
   assert.match(packet.notes.rows[0][3], /number removed/);
+});
+
+test("names in the heading, the MAR and the lists go through the same cleaner, housemates' numbers included", () => {
+  const profile = { ...emptyProfile({ id: "i1", fullName: "Sample Person" } as IndividualRecord), medicaidNumber: "MO7788990", dmhId: "4821" };
+  const inventory = [{ ...med, medicationName: "Medicine A (card MO 7788 990)", strength: "5 mg 123 45 6789" }] as MedInventoryView[];
+  const packet = buildMonthlyPacket(input({
+    profile, others: [{ medicaidNumber: "44332211", dmhId: "990417" }],
+    name: "Sample Person 123456789", siteName: "Sample Home DMH 4821", agencyName: "Sample Agency 44332211", preparedBy: "Test Preparer 123-45-6789",
+    mar: buildMarMonth({ month: "2026-11", inventory, marks: [], prnLogs: [], todayIso: "2026-12-01", nowMinutes: 600, windowAfterMinutes: 60 }),
+    notes: [{ id: "n", noteDate: "2026-11-03", shift: "7a", staffName: "Test Staff", summary: "Rode with a housemate, 4433 2211.", scores: [] }] as unknown as ShiftNoteView[],
+  }));
+  const printed = JSON.stringify(packet);
+  for (const secret of [/7788/, /123 45 6789/, /123456789/, /123-45-6789/, /4821/, /4433/]) assert.doesNotMatch(printed, secret);
+  assert.match(packet.mar!.rows[0].medicationName, /^Medicine A \(card \[number removed\]\)$/);
+  assert.equal(packet.mar!.rows[0].cells.length, 30, "the grid itself is unchanged");
 });

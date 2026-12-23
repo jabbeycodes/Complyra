@@ -6,7 +6,8 @@ const CENTRAL = "America/Chicago";
 const DAY = { month: "short", day: "numeric", year: "numeric" } as const;
 
 const TIMESTAMP = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})/g;
-const CALENDAR_DAY = /(?<![\w-])\d{4}-\d{2}-\d{2}(?![\w-])/g;
+/** What comes before is matched too: a lookbehind is a syntax error on iOS 15, which the app supports. */
+const CALENDAR_DAY = /(^|[^\w-])(\d{4}-\d{2}-\d{2})(?![\w-])/g;
 
 /** An instant in Central time. Anything that is not an instant is returned as it is. */
 export function printedStamp(iso: string): string {
@@ -25,5 +26,5 @@ function printedDay(day: string): string {
 
 /** Rewrites every ISO date and timestamp inside a line of text. */
 export function plainDates(value: string): string {
-  return value.replace(TIMESTAMP, printedStamp).replace(CALENDAR_DAY, printedDay);
+  return value.replace(TIMESTAMP, printedStamp).replace(CALENDAR_DAY, (_, before: string, day: string) => before + printedDay(day));
 }

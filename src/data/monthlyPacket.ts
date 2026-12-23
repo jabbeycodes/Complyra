@@ -8,11 +8,13 @@
  *   - A part that could not be read is named as unread. It is never "none".
  *   - A dose with no record is not called given or missed.
  *   - Event reports can name other people, so the packet gives the date, type
- *     and follow-up, and leaves the story in the chart. DMH, Medicaid and
- *     Social Security numbers never reach it.
+ *     and follow-up, and leaves the story in the chart.
+ *   - Everything printed goes through one cleaner that takes out identity
+ *     numbers (see cleaner in emergencySheet.ts): the lists, the names in the
+ *     heading, and the MAR grid.
  */
 import { addCalendarDays, formatClock, isAppointmentRemoved, type Appointment } from "./appointments";
-import { ageOn, cleaner, diagnosisList, isNoKnownAllergy } from "./emergencySheet";
+import { ageOn, cleaner, diagnosisList, isNoKnownAllergy, type IdentityNumbers } from "./emergencySheet";
 import type { GerReport } from "./ger";
 import {
   HEALTH_TRACK_KINDS, HEALTH_TRACK_KIND_LABELS, glucoseOutOfRange, healthEntryNeedsAlert, healthTrackTitle, vitalsConcerns,
@@ -43,14 +45,19 @@ export interface MonthlyPacketInput {
   name: string;
   dateOfBirth: string;
   siteName: string;
+  agencyName: string;
+  /** Who made the packet. */
+  preparedBy: string;
   profile: IndividualProfile;
+  /** The other Individuals' filed numbers, so a housemate's never prints here. */
+  others?: readonly IdentityNumbers[];
   /** For each part, null means it could not be read just now. */
   mar: MarMonth | null;
   prnDoses: (PrnDoseLog & { medicationName: string })[] | null;
   /** "hidden" when the preparer's role may not read orders. */
   orders: MedicationOrder[] | "hidden" | null;
   health: HealthTrackEntry[] | null;
-  appointments: Appointment[];
+  appointments: Appointment[] | null;
   events: GerReport[] | null;
   notes: ShiftNoteView[] | null;
   /** Score level id to the words staff see. */
@@ -61,9 +68,13 @@ export interface MonthlyPacket {
   month: string;
   name: string;
   legalName: string;
+  /** The name staff look for, used for the file. */
+  rosterName: string;
   dateOfBirth: string;
   age: number | null;
   siteName: string;
+  agencyName: string;
+  preparedBy: string;
   /** Said under the title while the month is still running. */
   coverage: string;
   diagnoses: string[];
@@ -127,8 +138,11 @@ function allergyLine(profile: IndividualProfile, clean: (value: string) => strin
 }
 
 export function buildMonthlyPacket(input: MonthlyPacketInput): MonthlyPacket {
-  const { month, today, mar, profile } = input;
-  const clean = cleaner(profile);
+  const { month, today, profile } = input;
+  const clean = cleaner(profile, input.others);
+  const mar = input.mar && {
+    ...input.mar, rows: input.mar.rows.map((row) => ({ ...row, medicationName: clean(row.medicationName), strength: clean(row.strength) })),
+  };
   const part = <T,>(title: string, empty: string, source: readonly T[] | null, row: (item: T) => string[]): PacketPart => {
     if (source === null) return { title, state: "unavailable", empty: `${NOT_READ} when this packet was made. Check the chart.`, rows: [] };
     return { title, state: source.length ? "listed" : "empty", empty, rows: source.map((item) => row(item).map(clean)) };
@@ -153,10 +167,10 @@ export function buildMonthlyPacket(input: MonthlyPacketInput): MonthlyPacket {
     && (row.status === "submitted" || row.status === "approved") && inMonth(row.eventDate),
   ).sort(byDay((row) => row.eventDate)) ?? null;
   const notes = input.notes?.filter((note) => inMonth(note.noteDate) && !note.deletedAt).sort(byDay((note) => `${note.noteDate}${note.beginTime ?? ""}`)) ?? null;
-  const visits = input.appointments.filter((row) => !isAppointmentRemoved(row)).sort(byDay((row) => `${row.startsOn}${row.startTime}`));
-  const seen = visits.filter((row) => inMonth(row.startsOn));
+  const visits = input.appointments?.filter((row) => !isAppointmentRemoved(row)).sort(byDay((row) => `${row.startsOn}${row.startTime}`)) ?? null;
+  const seen = visits?.filter((row) => inMonth(row.startsOn)) ?? null;
   const monthEnd = days[days.length - 1];
-  const upcoming = visits.filter((row) => !row.completedAt && row.startsOn > monthEnd && row.startsOn >= today && row.startsOn <= addCalendarDays(today, 90));
+  const upcoming = visits?.filter((row) => !row.completedAt && row.startsOn > monthEnd && row.startsOn >= today && row.startsOn <= addCalendarDays(today, 90)) ?? null;
   const visitRow = (row: Appointment) => [row.startsOn, [row.consultant, row.specialty].filter(Boolean).join(", "), row.reason];
 
   const changes = input.orders === "hidden" ? [] : input.orders?.filter((order) => order.status !== "draft" && !order.discardedAt).flatMap((order) => {
@@ -186,9 +200,12 @@ export function buildMonthlyPacket(input: MonthlyPacketInput): MonthlyPacket {
     month,
     name: clean(profile.goesBy) || clean(input.name),
     legalName: clean(profile.legalName) || clean(input.name),
+    rosterName: clean(input.name),
     dateOfBirth: input.dateOfBirth,
     age: ageOn(input.dateOfBirth, today),
-    siteName: input.siteName,
+    siteName: clean(input.siteName),
+    agencyName: clean(input.agencyName),
+    preparedBy: clean(input.preparedBy),
     coverage: running ? `Covers the month so far, through ${shortDay(today)}. This month is not finished.` : "",
     diagnoses: diagnosisList(clean(profile.diagnosis)),
     allergies: allergyLine(profile, clean),

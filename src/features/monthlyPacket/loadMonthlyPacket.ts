@@ -3,7 +3,8 @@
  * chart and the Report Library both come through here, so the two can never
  * print different packets.
  */
-import { isAppointmentRemoved } from "../../data/appointments";
+import { canViewGerReports } from "../../data/ger";
+import { canViewHealthTrack } from "../../data/healthTrack";
 import type { ComplyraApi, WorkspaceView } from "../../data/localApi";
 import { buildMarMonth, monthDays, type MarMonth } from "../../data/marMonth";
 import { centralTodayIso } from "../../data/menuRecords";
@@ -39,22 +40,24 @@ export async function loadMonthlyPacket({ api, session, workspace, individualId,
   if (problem) throw new Error(problem);
   const byId = (row: { id: string }) => row.id === individualId;
   const person = workspace.individuals.find(byId) ?? workspace.dischargedIndividuals?.find(byId);
-  const stack = [...workspace.planStacks, ...(workspace.dischargedPlanStacks ?? [])].find((row) => row.individualId === individualId);
+  const stacks = [...workspace.planStacks, ...(workspace.dischargedPlanStacks ?? [])];
+  const stack = stacks.find((row) => row.individualId === individualId);
   if (!person || !stack) throw new Error("That Individual's chart is not loaded. Reload the page and try again.");
   const days = monthDays(month);
   const [from, to] = [days[0], days[days.length - 1]];
   const orNull = <T,>(read: Promise<T>): Promise<T | null> => read.catch(() => null);
 
-  const [inventory, marks, prnLogs, orders, isp, health, events, windowAfterMinutes, photoDataUrl, logoDataUrl] = await Promise.all([
+  const [inventory, marks, prnLogs, orders, isp, health, events, appointments, windowAfterMinutes, photoDataUrl, logoDataUrl] = await Promise.all([
     orNull(api.getMedInventory(individualId)),
-    // About a week at a time, so a chart with many medicines never reaches the row limit.
-    orNull(Promise.all([0, 8, 16, 24].map((at) =>
-      api.getMedDoseMarksInRange(individualId, days[at], days[Math.min(at + 7, days.length - 1)]))).then((weeks) => weeks.flat())),
+    // Reads given these dates return every row or fail (readAllRows). PRN doses are read newest first, so they are checked here.
+    orNull(api.getMedDoseMarksInRange(individualId, from, to)),
     orNull(api.listPrnDoses(individualId).then((rows) => reachesBackTo(rows, from, (row) => row.givenOn))),
     canViewMedicationOrders(session.roleKey) ? orNull(api.listMedicationOrders(individualId)) : Promise.resolve("hidden" as const),
     orNull(api.getIspData(individualId, { from, to })),
-    orNull(api.listHealthTrackEntries({ individualId }).then((rows) => reachesBackTo(rows, from, (row) => row.occurredOn))),
-    orNull(api.listGerReports({ siteId: person.siteId })),
+    // Someone who may not open these gets an empty list from the read, which would print as "none".
+    !canViewHealthTrack(session) ? null : orNull(api.listHealthTrackEntries({ individualId, range: { from, to } })),
+    !canViewGerReports(session) ? null : orNull(api.listGerReports({ siteId: person.siteId, individualId, from, to })),
+    orNull(api.listAppointments(individualId)),
     medWindow(session),
     imageDataUrlForPdf(person.photoUrl),
     imageDataUrlForPdf(workspace.branding.logoUrl),
@@ -78,24 +81,26 @@ export async function loadMonthlyPacket({ api, session, workspace, individualId,
     name: person.name,
     dateOfBirth: person.dateOfBirth,
     siteName: person.site,
+    agencyName: session.agencyName,
+    preparedBy: session.fullName,
+    others: stacks.flatMap((row) => (row.profile && row.individualId !== individualId ? [row.profile] : [])),
     profile: stack.profile ?? person.profile ?? emptyProfile({ id: person.id, fullName: person.name } as IndividualRecord),
     mar,
     prnDoses: prnLogs?.map((dose: PrnDoseLog) => ({ ...dose, medicationName: medicineNames.get(dose.medicationId) ?? "Medicine no longer on the MAR" })) ?? null,
     orders,
     health,
-    appointments: stack.appointments.filter((row) => !isAppointmentRemoved(row)),
+    appointments,
     events,
     notes: isp?.notes ?? null,
     levelLabels: Object.fromEntries((isp?.scoringMethods ?? []).flatMap((method) => method.levels.map((level) => [level.id, level.caption || level.shortLabel]))),
   });
   const doc = buildMonthlyPacketPdf({
     packet,
-    brand: { agencyName: session.agencyName, agencyIdentity: session.agencyIdentity, logoDataUrl },
+    brand: { agencyIdentity: session.agencyIdentity, logoDataUrl },
     photoDataUrl,
-    preparedBy: session.fullName,
     generatedAt: new Date().toISOString(),
   });
-  return { name: monthlyPacketFileName(person.name, month), blob: doc.output("blob") };
+  return { name: monthlyPacketFileName(packet.rosterName, month), blob: doc.output("blob") };
 }
 
 /** The agency's dose window, as the MAR itself uses it; the platform default when it cannot be read. */

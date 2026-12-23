@@ -31,14 +31,14 @@ export function monthlyPacketFileName(name: string, month: string): string {
 
 export interface MonthlyPacketPdfInput {
   packet: MonthlyPacket;
-  brand: ReportBrand;
+  /** The agency name comes from the packet, already cleaned. */
+  brand: Omit<ReportBrand, "agencyName">;
   photoDataUrl?: string | null;
-  preparedBy: string;
   generatedAt: string;
 }
 
-export function buildMonthlyPacketPdf({ packet, brand, photoDataUrl, preparedBy, generatedAt }: MonthlyPacketPdfInput): jsPDF {
-  const start = startBrandedDoc(TITLE, brand);
+export function buildMonthlyPacketPdf({ packet, brand, photoDataUrl, generatedAt }: MonthlyPacketPdfInput): jsPDF {
+  const start = startBrandedDoc(TITLE, { ...brand, agencyName: packet.agencyName });
   const { doc, margin } = start;
   let y = start.y;
 
@@ -91,7 +91,7 @@ export function buildMonthlyPacketPdf({ packet, brand, photoDataUrl, preparedBy,
   text(`${packet.name} · ${monthLabel(packet.month)}`, { bold: true, size: 16, width: beside });
   if (packet.legalName !== packet.name) text(`Legal name: ${packet.legalName}`, { width: beside });
   text([packet.dateOfBirth ? `Born ${packet.dateOfBirth}` : "Date of birth: not recorded", packet.age === null ? "" : `Age ${packet.age}`, `Lives at ${packet.siteName}`].filter(Boolean).join(" · "), { width: beside });
-  text(`Prepared by ${preparedBy}, ${printedStamp(generatedAt)}. Confidential health information.`, { muted: true, size: 9, width: beside });
+  text(`Prepared by ${packet.preparedBy}, ${printedStamp(generatedAt)}. Confidential health information.`, { muted: true, size: 9, width: beside });
   if (packet.coverage) text(packet.coverage, { bold: true, width: beside });
   y = Math.max(y, photoBottom) + 6;
   text(`Allergies: ${packet.allergies}`, { bold: true });
@@ -129,19 +129,49 @@ export function buildMonthlyPacketPdf({ packet, brand, photoDataUrl, preparedBy,
   if (packet.mar?.rows.length) drawMarGrid(doc, packet.mar);
   stampRecordMark(doc, {
     documentId: `packet-${packet.month}`, generatedAt, margin,
-    running: printable(`${TITLE} · ${packet.legalName} · ${monthLabel(packet.month)} · ${brand.agencyName}`),
+    running: printable(`${TITLE} · ${packet.legalName} · ${monthLabel(packet.month)} · ${packet.agencyName}`),
   });
   return doc;
 }
 
 const NAME_WIDTH = 164;
-const ROWS_PER_PAGE = 17;
+/** Room for rows on one landscape page, under the heading and the row of dates. */
+const GRID_HEIGHT = 440;
+const GRID_LINE = 9;
+/** The height renderTable gives a row: its lines, plus 8, and never less than 25. */
+const gridRowHeight = (label: string) => Math.max(25, label.split("\n").length * GRID_LINE + 8);
+
+/** A medicine and its time. A long name takes a second line; past that it ends in "..." so a cut is never silent. */
+function gridLabel(doc: jsPDF, row: MarMonth["rows"][number]): string {
+  const width = NAME_WIDTH - 6;
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8.5);
+  const [first, second, ...rest] = doc.splitTextToSize(printable([row.medicationName, row.strength].filter(Boolean).join(" ")), width) as string[];
+  let last = second;
+  if (rest.length) {
+    while (last && doc.getTextWidth(`${last}...`) > width) last = last.slice(0, -1);
+    last = `${last.trimEnd()}...`;
+  }
+  return [first, last, row.kind === "prn" ? "as needed" : formatClock(row.doseTime ?? "")].filter(Boolean).join("\n");
+}
 
 function drawMarGrid(doc: jsPDF, mar: MarMonth) {
   const margin = 40;
   const dayWidth = (792 - margin * 2 - NAME_WIDTH) / mar.days.length;
   const legend = MAR_LEGEND.filter((status) => MAR_CELL_CODE[status]).map((status) => `${MAR_CELL_CODE[status]} = ${MAR_CELL_LABEL[status]}`).join("     ");
-  for (let from = 0; from < mar.rows.length; from += ROWS_PER_PAGE) {
+  const pages: string[][][] = [];
+  let room = 0;
+  for (const row of mar.rows) {
+    const label = gridLabel(doc, row);
+    const height = gridRowHeight(label);
+    if (height > room) {
+      pages.push([]);
+      room = GRID_HEIGHT;
+    }
+    room -= height;
+    pages[pages.length - 1].push([label, ...row.cells.map((cell) => (cell.prnCount > 1 ? `P${cell.prnCount}` : cell.code))]);
+  }
+  for (const rows of pages) {
     doc.addPage("letter", "landscape");
     doc.setFont("helvetica", "bold");
     doc.setFontSize(13);
@@ -151,13 +181,7 @@ function drawMarGrid(doc: jsPDF, mar: MarMonth) {
     doc.text(legend, margin, 72);
     doc.text("A blank box means no dose was due. P with a number means that many as-needed doses. Who gave each dose is on the full MAR in the chart.", margin, 85);
     renderTable(doc, 94, [{ label: "Medicine", width: NAME_WIDTH }, ...mar.days.map((day) => ({ label: String(Number(day.slice(8))), width: dayWidth }))],
-      mar.rows.slice(from, from + ROWS_PER_PAGE).map((row) => {
-        const when = row.kind === "prn" ? "as needed" : formatClock(row.doseTime ?? "");
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(8.5);
-        const name = (doc.splitTextToSize(printable([row.medicationName, row.strength].filter(Boolean).join(" ")), NAME_WIDTH - 6) as string[])[0];
-        return [`${name}\n${when}`, ...row.cells.map((cell) => (cell.prnCount > 1 ? `P${cell.prnCount}` : cell.code))];
-      }),
-      { ...TABLE, margin, fontSize: 8.5, headerFontSize: 8.5, lineHeight: 9, minRowHeight: 25, cellPadding: 3, pageBottom: 572 });
+      rows,
+      { ...TABLE, margin, fontSize: 8.5, headerFontSize: 8.5, lineHeight: GRID_LINE, minRowHeight: 25, cellPadding: 3, pageBottom: 572 });
   }
 }

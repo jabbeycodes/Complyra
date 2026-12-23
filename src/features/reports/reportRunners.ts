@@ -108,6 +108,9 @@ function siteOf(ctx: ReportRunContext, scope: ReportScopeSelection) {
   return site;
 }
 
+/** The logo as something a PDF can hold. Hosted agencies store it as a link, which jsPDF cannot draw. */
+const logoOf = (ctx: ReportRunContext) => imageDataUrlForPdf(ctx.workspace.branding.logoUrl);
+
 function personOf(ctx: ReportRunContext, scope: ReportScopeSelection) {
   const individualId = need(scope.individualId, "Choose an Individual first.");
   const person = ctx.workspace.individuals.find((row) => row.id === individualId);
@@ -213,7 +216,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
       requirements: items,
       demoMode: isDemoSession(ctx.session),
       agencyIdentity: ctx.session.agencyIdentity,
-      logoDataUrl: ctx.workspace.branding.logoUrl,
+      logoDataUrl: await logoOf(ctx),
     });
     return docFile(doc, complianceReportPdfName(ctx.session.agencyName, asOf));
   },
@@ -332,7 +335,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
       generatedByName: ctx.session.fullName,
       generatedAt,
       agencyIdentity: ctx.session.agencyIdentity,
-      logoDataUrl: ctx.workspace.branding.logoUrl ?? null,
+      logoDataUrl: await logoOf(ctx),
       photoDataUrl: await imageDataUrlForPdf(person.photoUrl),
     });
     return docFile(doc, individualProfileFileName(person.name, generatedAt));
@@ -349,7 +352,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
     const doc = buildMedicationOrdersReportPdf({
       agencyName: ctx.session.agencyName,
       agencyIdentity: ctx.session.agencyIdentity,
-      logoDataUrl: ctx.workspace.branding.logoUrl,
+      logoDataUrl: await logoOf(ctx),
       orders,
       generatedByName: ctx.session.fullName,
       generatedAt,
@@ -411,7 +414,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
       generatedByName: ctx.session.fullName,
       generatedAt,
       agencyIdentity: ctx.session.agencyIdentity,
-      logoDataUrl: ctx.workspace.branding.logoUrl ?? null,
+      logoDataUrl: await logoOf(ctx),
     });
     return docFile(doc, shiftNotesFileName(person.name, from, to));
   },
@@ -444,7 +447,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
       generatedByName: ctx.session.fullName,
       generatedAt: new Date().toISOString(),
       agencyIdentity: ctx.session.agencyIdentity,
-      logoDataUrl: ctx.workspace.branding.logoUrl ?? null,
+      logoDataUrl: await logoOf(ctx),
     });
     return docFile(doc, consultationPacketFileName(person.name, appointment.startsOn));
   },
@@ -484,7 +487,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
       audit,
       items,
       agencyIdentity: ctx.session.agencyIdentity,
-      logoDataUrl: ctx.workspace.branding.logoUrl,
+      logoDataUrl: await logoOf(ctx),
       siteLocation: siteLocationFrom(siteRow, agencyStateCode(null, ctx.session.agencyCode)),
     });
     return docFile(doc, qaFileName(site.name, audit.year, audit.quarter));
@@ -500,7 +503,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
     const doc = buildMileageMonthPdf({
       agencyName: ctx.session.agencyName,
       agencyIdentity: ctx.session.agencyIdentity,
-      logoDataUrl: ctx.workspace.branding.logoUrl,
+      logoDataUrl: await logoOf(ctx),
       siteName: site.name,
       monthKey,
       people: people.map((row) => ({ id: row.id, name: row.name })),
@@ -524,7 +527,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
     const doc = buildMileageWeekPdf({
       agencyName: ctx.session.agencyName,
       agencyIdentity: ctx.session.agencyIdentity,
-      logoDataUrl: ctx.workspace.branding.logoUrl,
+      logoDataUrl: await logoOf(ctx),
       siteName: site.name,
       monthKey,
       people: people.map((row) => ({ id: row.id, name: row.name })),
@@ -543,7 +546,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
     const doc = buildMileageYearPdf({
       agencyName: ctx.session.agencyName,
       agencyIdentity: ctx.session.agencyIdentity,
-      logoDataUrl: ctx.workspace.branding.logoUrl,
+      logoDataUrl: await logoOf(ctx),
       siteName: site.name,
       year,
       people: people.map((row) => ({ id: row.id, name: row.name })),
@@ -559,7 +562,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
     const doc = buildStaffTrainingChecklistPdf({
       agencyName: ctx.session.agencyName,
       agencyIdentity: ctx.session.agencyIdentity,
-      logoDataUrl: ctx.workspace.branding.logoUrl,
+      logoDataUrl: await logoOf(ctx),
       staffName: profile.fullName,
       siteNames: profile.siteNames,
       hoursTotal: profile.hoursTotal,

@@ -39,6 +39,13 @@ for (const width of [1440, 390]) {
     await expect(card(page, "Monthly home safety check").getByLabel("Home").locator("option:checked")).toHaveText("Willow House");
     await expect(card(page, "Monthly home safety check").getByLabel("Month")).toHaveValue("2026-08");
 
+    // "Choose in each report" lets go of the shared home and person.
+    await choices.getByLabel("Home for all reports").selectOption({ label: "Choose in each report" });
+    await expect(card(page, "Monthly home safety check").getByLabel("Home").locator("option:checked")).not.toHaveText("Willow House");
+    await expect(packet.getByLabel("Individual").locator("option:checked")).not.toHaveText("Reese Lang");
+    await choices.getByLabel("Individual for all reports").selectOption({ label: "Reese Lang" });
+    await expect(packet.getByLabel("Individual").locator("option:checked")).toHaveText("Reese Lang");
+
     // One report can still be changed on its own.
     await packet.getByLabel("Month").fill("2026-09");
     await expect(card(page, "Monthly home safety check").getByLabel("Month")).toHaveValue("2026-08");

@@ -726,6 +726,7 @@ import {
   validateGerDraft,
   validateGerResolution,
   type GerReport,
+  type GerReportFilter,
   type GerReportDraft,
   type GerResolutionPatch,
 } from "./ger";
@@ -1676,6 +1677,8 @@ export interface ComplyraApi {
   readmitIndividual(input: ReadmitInput): Promise<ReadmitResult>;
   /** T456: the person's discharge / re-admission history (newest first). */
   listDischargeHistory(individualId: string): Promise<DischargeHistoryRow[]>;
+  /** T690: every appointment on one Individual's chart, for a printed record. Fails rather than come back short. */
+  listAppointments(individualId: string): Promise<Appointment[]>;
   createAppointment(
     input: AppointmentDraft & { individualId: string },
   ): Promise<{ id: string }>;
@@ -1848,8 +1851,8 @@ export interface ComplyraApi {
   /** Resolve an action: stamps resolved_at (correctiveActions.manage). */
   resolveCorrectiveAction(id: string): Promise<CorrectiveAction>;
   // ===== THERAP-CORE-GAPS-1 API (event reports / GER) =====
-  /** Reports at one site the session may read (site scope enforced). */
-  listGerReports(input: { siteId: string }): Promise<GerReport[]>;
+  /** Reports at one site the session may read (site scope enforced). Every match, or an error. */
+  listGerReports(input: GerReportFilter): Promise<GerReport[]>;
   /** Submitted/approved reports across the session's sites (dashboard). */
   listAgencyGerReports(): Promise<GerReport[]>;
   createGerReport(draft: GerReportDraft): Promise<GerReport>;
@@ -1870,9 +1873,11 @@ export interface ComplyraApi {
   ): Promise<BehaviorPlan>;
   // D69 (2026-12-18): the behavior log was removed — no entry methods.
   // ===== THERAP-CORE-GAPS-1 API (health trackers) =====
+  /** With `range` (T690, a printed record): every entry in those days, or an error. */
   listHealthTrackEntries(input: {
     individualId: string;
     kind?: HealthTrackKind;
+    range?: { from: string; to: string };
   }): Promise<HealthTrackEntry[]>;
   addHealthTrackEntry(
     individualId: string,
@@ -12479,6 +12484,15 @@ export class LocalApi implements ComplyraApi {
       }));
   }
 
+  async listAppointments(individualId: string): Promise<Appointment[]> {
+    const session = assertSession(this.store);
+    accessibleIndividual(this.store, session, individualId);
+    return visibleAppointments(
+      (this.store.db.appointments ?? []).filter((row) => row.agencyId === session.agencyId && row.individualId === individualId),
+      canManageAppointments(session.roleKey),
+    );
+  }
+
   async createAppointment(input: AppointmentDraft & { individualId: string }) {
     const session = assertSession(this.store);
     if (!canManageAppointments(session.roleKey)) {
@@ -15359,14 +15373,17 @@ export class LocalApi implements ComplyraApi {
     }
   }
 
-  async listGerReports(input: { siteId: string }): Promise<GerReport[]> {
+  async listGerReports(input: GerReportFilter): Promise<GerReport[]> {
     const session = assertSession(this.store);
     if (!canViewGerReports(session)) return [];
     if (!this.canAccessGerSite(session, input.siteId)) return [];
     const rows = this.gerReportsOf().filter(
-      (row) => row.agencyId === session.agencyId && row.siteId === input.siteId,
+      (row) =>
+        row.agencyId === session.agencyId && row.siteId === input.siteId &&
+        (!input.individualId || row.individualId === input.individualId || row.linkedIndividualIds.includes(input.individualId)) &&
+        (!input.from || row.eventDate >= input.from) && (!input.to || row.eventDate <= input.to),
     );
-    for (const row of rows) this.queueGerOverdueNotifications(session, row);
+    if (!input.individualId) for (const row of rows) this.queueGerOverdueNotifications(session, row);
     return sortGerReports(rows);
   }
 
@@ -15765,6 +15782,7 @@ export class LocalApi implements ComplyraApi {
   async listHealthTrackEntries(input: {
     individualId: string;
     kind?: HealthTrackKind;
+    range?: { from: string; to: string };
   }): Promise<HealthTrackEntry[]> {
     const session = assertSession(this.store);
     if (!canViewHealthTrack(session)) return [];
@@ -15775,20 +15793,24 @@ export class LocalApi implements ComplyraApi {
           row.agencyId === session.agencyId &&
           row.individualId === input.individualId &&
           (!input.kind || row.kind === input.kind) &&
+          (!input.range || (row.occurredOn >= input.range.from && row.occurredOn <= input.range.to)) &&
           // T493: a voided entry stays on the record but leaves the list.
           !row.voidedAt,
       )
       .map((row) => ({
         ...row,
         recordedByName: this.healthProfileName(row.recordedByUserId),
-      }));
+      }))
+      .sort((a, b) => b.occurredOn.localeCompare(a.occurredOn));
+    // Printing one month raises no alerts; opening the records does.
+    if (input.range) return rows;
     // Time-based alert: an overdue immunization alerts once (deduped).
     for (const row of rows) {
       if (isImmunizationOverdue(row, rows)) this.queueHealthAlert(session, row);
     }
     // Time-based alert: a finished day with very low fluids alerts once.
     this.queueLowFluidAlerts(session, input.individualId);
-    return rows.sort((a, b) => b.occurredOn.localeCompare(a.occurredOn));
+    return rows;
   }
 
   async addHealthTrackEntry(

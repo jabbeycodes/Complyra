@@ -25,8 +25,10 @@ export function useReportRun(def: ReportDefinition, ctx: ReportRunContext) {
     setError("");
     setDone("");
     try {
-      const file = await printableWithin(() => REPORT_RUNNERS[def.id](ctx, scope));
-      const pages = await pdfPageCount(file.blob);
+      const { file, pages } = await printableWithin(async () => {
+        const made = await REPORT_RUNNERS[def.id](ctx, scope);
+        return { file: made, pages: await pdfPageCount(made.blob) };
+      });
       if (mode !== "preview") {
         setDone(`${printableDoneMessage(mode, await openPrintable(file.name, file.blob, mode))}${pagesText(pages)}`);
       } else if (isNativeApp()) {

@@ -167,9 +167,8 @@ function ReportEntryCard({
   const has = (kind: ReportDefinition["scopes"][number]) => def.scopes.includes(kind);
   const siteOptional = has("agency"); // agency reports may run for all homes
   const sites = workspace.sites;
-  const [siteId, setSiteId] = useState<string>(
-    shared.siteId || (siteOptional ? "" : (sites[0]?.id ?? "")),
-  );
+  const startSiteId = shared.siteId || (siteOptional ? "" : (sites[0]?.id ?? ""));
+  const [siteId, setSiteId] = useState<string>(startSiteId);
   const individuals = useMemo(
     () =>
       workspace.individuals.filter((person) => !siteId || person.siteId === siteId),
@@ -190,12 +189,14 @@ function ReportEntryCard({
   const { run: make, busy, error, done, preview } = useReportRun(def, ctx);
 
   // The page's "Print for" choices reach every report; a report changed on
-  // its own keeps that change until the shared choice moves again.
+  // its own keeps that change until the shared choice moves again. "Choose in
+  // each report" puts every report back where it started.
   useEffect(() => {
-    if (shared.siteId) setSiteId(shared.siteId);
+    setSiteId(startSiteId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shared.siteId]);
   useEffect(() => {
-    if (shared.individualId) setIndividualId(shared.individualId);
+    setIndividualId(shared.individualId);
   }, [shared.individualId]);
   useEffect(() => {
     setMonthKey(shared.monthKey);

@@ -73,16 +73,73 @@ export interface EmergencySheet {
   gaps: string[];
 }
 
-const SSN = /\b\d{3}-\d{2}-\d{4}\b/g;
-/** "Medicaid ID: 12345678", "DCN 87654321". A phone number after the word stays. */
-const LABELED_ID = /\b(medicaid|medicare|mo ?healthnet|dcn|dmh|ssn|social security)((?:\s+(?:id|number|no\.?))*\s*[:#]?\s*)(?!\(?\d{3}\)?[-. ]?\d{3}[-. ]\d{4}\b)(?=[a-z-]{0,5}\d)[a-z0-9][a-z0-9-]{4,}/gi;
+const REMOVED = "[number removed]";
+/** Between the parts of a number: a space, or a dash or dot with or without spaces. */
+const GAP = "(?:[ \\t\\u00a0]*[-.\\u2010-\\u2015][ \\t\\u00a0]*|[ \\t\\u00a0]+)";
+/** 123-45-6789, 123 45 6789, 123.45.6789. A phone number is grouped 3-3-4, so it stays. */
+const SSN = new RegExp(`\\d{3}${GAP}\\d{2}${GAP}\\d{4}(?!\\d)`, "g");
+/** 5735550144 or 15735550144: ten digits in a row are read as a phone number. */
+const PHONE = "1?[2-9]\\d{2}[2-9]\\d{6}(?!\\d)";
+/** Eight or more digits in a row: an undashed Social Security number, or a Medicaid number with no label. */
+const LONG_NUMBER = new RegExp(`(?!${PHONE})\\d{8,}(?!\\d|\\s*(?:units?|iu|cfu|mg|mcg|ml)\\b)`, "gi");
+/** "MO7788990", "IL-2345678": the way states letter their Medicaid numbers. Capitals only; "RX" is a prescription. */
+const LETTERED_NUMBER = new RegExp(`(?!RX)[A-Z]{2}[- ]?(?!${PHONE})\\d{6,12}(?!\\d)`, "g");
+const LABEL = "\\b(medicaid|medicare|mo ?healthnet|dcn|dmh|ssn|social security)((?:\\s+(?:id|number|no\\.?))*\\s*[:#-]?\\s*)";
+/** "Medicaid ID: 12345678", "DCN 87654321", "Medicaid 1234 5678". A phone number after the word stays. */
+const LABELED_ID = new RegExp(`${LABEL}(?!\\(?\\d{3}\\)?[-. ]?\\d{3}[-. ]\\d{4}\\b)(?:(?=\\d(?: ?\\d){7})\\d{2,}(?: \\d{2,}){1,3}\\b|(?=[a-z-]{0,5}\\d)[a-z0-9][a-z0-9-]{4,})`, "gi");
+/** "DMH 4821". "DMH 2026 review" is a year. */
+const LABELED_SHORT_ID = new RegExp(`${LABEL}(?!(?:19|20)\\d{2}\\b)\\d{3,4}(?![\\w-])`, "gi");
 
-/** Free text as printed: trimmed, and with Social Security, Medicaid and DMH numbers taken out. */
-export function cleaner(profile: IndividualProfile): (value: string | null | undefined) => string {
-  const own = [profile.medicaidNumber, profile.dmhId].map((id) => id?.trim() ?? "").filter((id) => id.length >= 5)
-    .map((id) => new RegExp(`(?<![\\w-])${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "gi"));
-  return (value) => [SSN, ...own].reduce((text, id) => text.replace(id, "[number removed]"), (value ?? "").trim())
-    .replace(LABELED_ID, "$1$2[number removed]");
+/**
+ * Takes out each match, unless `notAfter` fits what comes just before it. The
+ * check is made here because a lookbehind in the pattern is a syntax error on
+ * the older iPhones the app supports (iOS 15). Patterns here have no capture groups.
+ */
+function takeOut(text: string, pattern: RegExp, notAfter: RegExp): string {
+  return text.replace(pattern, (match: string, at: number, whole: string) =>
+    (notAfter.test(whole.slice(Math.max(0, at - 2), at)) ? match : REMOVED));
+}
+
+/** Whose numbers to take out. */
+export type IdentityNumbers = Pick<IndividualProfile, "medicaidNumber" | "dmhId">;
+
+/** One filed number, however it is spaced or hyphenated, and without its letters when the digits alone would give it away. */
+function filedNumber(id: string): string[] {
+  const spelled = (value: string) => [...value].join("[\\s\\u2010-\\u2015-]{0,3}");
+  const digits = id.replace(/^[a-z]+|[a-z]+$/gi, "");
+  return digits !== id && /^\d{5,}$/.test(digits) ? [spelled(id), spelled(digits)] : [spelled(id)];
+}
+
+/**
+ * Free text as printed: trimmed, and with Social Security, Medicaid and DMH
+ * numbers taken out. Pass the other Individuals the reader can see, so a
+ * housemate's number typed into this person's note goes too.
+ *
+ * A number of three characters or fewer is taken out only after a word such as
+ * "DMH" or "ID": "100" may be a DMH number, but it is also a dose.
+ */
+export function cleaner(profile: IdentityNumbers, others: readonly IdentityNumbers[] = []): (value: string | null | undefined) => string {
+  // "pending" or "N/A" in the box is a word, not a number.
+  const filed = (people: readonly IdentityNumbers[]) => [...new Set(people.flatMap((row) => [row.medicaidNumber, row.dmhId])
+    .map((id) => (id ?? "").replace(/[^a-z0-9]/gi, "")).filter((id) => /\d/.test(id)))];
+  const own = filed([profile]);
+  const all = filed([profile, ...others]);
+  const long = all.filter((id) => id.length >= 5).flatMap(filedNumber).sort((a, b) => b.length - a.length);
+  const short = all.filter((id) => id.length < 5);
+  const bare = own.filter((id) => /^(?!19|20)\d{4}$/.test(id));
+  const patterns: [RegExp, RegExp][] = [
+    ...(long.length ? [[new RegExp(`(?:${long.join("|")})(?![a-z0-9])`, "gi"), /[a-z0-9]$/i] as [RegExp, RegExp]] : []),
+    ...(bare.length ? [[new RegExp(`(?:${bare.join("|")})(?![\\w:/-]|[.,]\\d|\\s*(?:%|(?:mg|mcg|g|ml|l|oz|lbs?|iu|units?|steps|k?cal|calories)\\b))`, "gi"), /[\w.,:/$-]$/] as [RegExp, RegExp]] : []),
+    [SSN, /\d$/], [LETTERED_NUMBER, /[a-z0-9]$/i], [LONG_NUMBER, /[\d+]$|\d[.,]$/],
+  ];
+  const labeledShort = short.length
+    ? new RegExp(`\\b((?:dmh|medicaid|dcn|id|case|file|client|consumer|record|chart)(?:[\\s.:#-]+(?:id|number|no|is))*[\\s.:#-]*)(?:${short.join("|")})(?![\\w-])`, "gi")
+    : null;
+  return (value) => {
+    let text = patterns.reduce((words, [id, notAfter]) => takeOut(words, id, notAfter), (value ?? "").trim());
+    if (labeledShort) text = text.replace(labeledShort, `$1${REMOVED}`);
+    return text.replace(LABELED_ID, `$1$2${REMOVED}`).replace(LABELED_SHORT_ID, `$1$2${REMOVED}`);
+  };
 }
 
 export function ageOn(dateOfBirth: string, today: string): number | null {
