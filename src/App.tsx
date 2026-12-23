@@ -66,7 +66,7 @@ import Dashboard from "./Dashboard";
 import MobileShell, { type ShellView } from "./features/mobile/MobileShell";
 import PlatformBottomNav from "./features/mobile/PlatformBottomNav";
 import type { BottomNavId } from "./features/mobile/bottomNav";
-import { desktopTargetFor, opensPageFromPhone, restoredShellView, shellOwnsRoute } from "./features/mobile/desktopSwitch";
+import { desktopTargetFor, opensPageFromPhone, PAGE_OVER_SHELL, restoredShellView, shellOwnsRoute } from "./features/mobile/desktopSwitch";
 import "./features/mobile/mobile.css";
 import GlobalSearch from "./components/GlobalSearch";
 import NotificationBell from "./features/notifications/NotificationBell";
@@ -77,6 +77,8 @@ import EventReportPage from "./features/ger/EventReportPage";
 import type { SiteDetailTabId } from "./features/siteDetail/siteTabs";
 import { APPOINTMENTS_TAB_ID } from "./features/sectionLinks";
 import { rememberShiftFocus, shiftIdFromLink } from "./data/shiftSafeguards";
+import { startAtTop } from "./navigation/scrollPlace";
+import { plainText } from "./data/plainText";
 import { arrivalLinkHash, breadcrumbTrail, chartBackLabel, initialPageForHash, isStandaloneHash, OPENED_OVER_SHELL_KEY, parseRouteHash, routeHash, type Route } from "./navigation/routes";
 import {
   Avatar,
@@ -781,6 +783,26 @@ function WorkspaceApp() {
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, [session, viewMode, narrowViewport]);
+  // T727: Back from a full page opened over the phone shell reopens the shell
+  // on the screen it was opened from. The address alone cannot say so: the
+  // shell shares the landing page's address, so the desktop page used to stay
+  // up under it. Forward onto that page opens the page again.
+  useEffect(() => {
+    if (!session || session.platformAdmin || !inMobileContext) return;
+    const onPop = (event: PopStateEvent) => {
+      const state = event.state as { mobileView?: string; [PAGE_OVER_SHELL]?: boolean } | null;
+      if (state?.[PAGE_OVER_SHELL]) setForceDesktop(true);
+      if (!state?.mobileView || !forceDesktop) return;
+      const restored = restoredShellView(state) as ShellView | null;
+      // A screen that needs a person picked in memory cannot come back.
+      if (!restored) window.history.replaceState({ mobileView: "home" }, "");
+      shellRestorePending.current = restored !== null && restored !== "home";
+      setShellStart({ view: restored ?? "home", sheet: false });
+      setForceDesktop(false);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [session, inMobileContext, forceDesktop]);
   // NAV-AUDIT (2026-12-01): the address bar is the source of truth for the
   // page. Back/Forward (popstate), pasted links and old label bookmarks all
   // resolve through parseRouteHash; a hash that is not a route (an in-page
@@ -1213,12 +1235,6 @@ function WorkspaceApp() {
     };
     window.setTimeout(tick, 50);
   }
-  // A page that opens starts at the top at once. Gliding there took half a
-  // second in which its content passed under the header, so a tap aimed at
-  // the page landed on the header instead (PR #528: on the open search).
-  function startAtTop() {
-    window.scrollTo({ top: 0, behavior: "instant" });
-  }
   function navigate(next: string, nextStatus = "All statuses") {
     if (!pageVisible(session!, next)) return;
     if (next !== "Individual chart") setPerson(null);
@@ -1236,7 +1252,15 @@ function WorkspaceApp() {
   // NAV-AUDIT: each page change is a history entry, so the browser's Back
   // and Forward buttons move between pages instead of leaving the app.
   function pushRoute(hash: string) {
-    if (window.location.hash === hash) return;
+    if (window.location.hash === hash) {
+      // T727: the phone shell shares the landing page's address, so opening
+      // that page over the shell is a new entry all the same. Without one,
+      // Back skipped the screen it was opened from.
+      if (inMobileContext && restoredShellView(window.history.state)) {
+        window.history.pushState({ [PAGE_OVER_SHELL]: true }, "", hash);
+      }
+      return;
+    }
     // T171 tab leg: the hub keeps its tab in the address (#/hub/payroll).
     // Opening the hub while it is open is not a new page; its tab (and a
     // focus intent beside this call) settle the address in place.
@@ -1326,6 +1350,8 @@ function WorkspaceApp() {
       setChartReturn({ page, siteId: page === "Site detail" ? detailSiteId : null });
     }
     setTaskPage(null);
+    // T728: a name read outside the workspace may still carry typed tags.
+    name = plainText(name);
     setPerson(name);
     setChartSection(sectionId ?? null);
     setPage("Individual chart");
@@ -1366,7 +1392,7 @@ function WorkspaceApp() {
     setQuery("");
     setMobileOpen(false);
     pushRoute(routeHash({ page: "Event report", reportId }));
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    startAtTop();
   }
   function openSiteDetail(siteId: string, from: string | null = null, tab?: SiteDetailTabId) {
     setSiteStartTab(tab);
@@ -3211,7 +3237,7 @@ function WorkspaceApp() {
                                       className="table-title"
                                       onClick={() => setPacket(item)}
                                     >
-                                      {item.individual.fullName}
+                                      {plainText(item.individual.fullName)}
                                     </button>
                                     <span className="cell-sub">
                                       DOB {formatDateLong(item.individual.dateOfBirth)}

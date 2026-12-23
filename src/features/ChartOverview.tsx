@@ -16,6 +16,7 @@
  * Contacts are never invented: only stored contacts render, and an empty
  * provider list shows "No providers yet".
  */
+import { plainText } from "../data/plainText";
 import { useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 import { Download, Pencil, Plus, Printer } from "lucide-react";
@@ -245,7 +246,7 @@ export default function ChartOverview({
     | null
   >(null);
 
-  const legalName = profile.legalName.trim() || person.name;
+  const legalName = plainText(profile.legalName.trim() || person.name);
   const dmhId = profile.dmhId.trim();
 
   const openEditor = (kind: "guardian" | "provider", index: number | null) => {
@@ -397,7 +398,7 @@ export default function ChartOverview({
           {profile.goesBy.trim() && profile.goesBy.trim() !== legalName ? (
             <div>
               <dt>Goes by</dt>
-              <dd>{profile.goesBy.trim()}</dd>
+              <dd>{plainText(profile.goesBy.trim())}</dd>
             </div>
           ) : null}
           {dmhId ? (

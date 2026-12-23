@@ -13,7 +13,7 @@ import {
   Wallet,
   type LucideIcon,
 } from "lucide-react";
-import { startAtTop } from "./startAtTop";
+import { startAtTop } from "../../navigation/scrollPlace";
 import type { SessionUser } from "../../data/types";
 import { createHrStore } from "../../data/hrStore";
 import { hasHubTeamPermission } from "../../data/permissions";

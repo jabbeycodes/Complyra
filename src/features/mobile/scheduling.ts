@@ -177,6 +177,37 @@ export function accountabilityLine(
   return `${head} · ${counts} · ${verb}: ${labels.join("; ")}${more}`;
 }
 
+/**
+ * T724: where the week's shifts are. The phone board shows one house, while
+ * Team Schedule lists every house, so an empty house read as "nothing is
+ * published" beside "4 of 4 published". Counts the same shifts Team Schedule
+ * does: not cancelled, touching a day of the week, in a house on `sites`.
+ * `noHouse` is shifts saved without a house, which no house's board shows.
+ */
+export function weekShiftsByHouse(input: {
+  sites: readonly { id: string; name: string }[];
+  shifts: readonly HrShift[];
+  dates: readonly string[];
+}): { houses: { id: string; name: string; count: number }[]; noHouse: number } {
+  const week = input.shifts.filter(
+    (shift) =>
+      shift.status !== "cancelled" &&
+      input.dates.some((date) => shiftTouchesDate(shift.startsAt, shift.endsAt, date)),
+  );
+  return {
+    houses: input.sites.map((site) => ({
+      ...site,
+      count: week.filter((shift) => shift.siteId === site.id).length,
+    })),
+    noHouse: week.filter((shift) => !shift.siteId).length,
+  };
+}
+
+/** "1 shift", "4 shifts". */
+export function shiftCountText(count: number): string {
+  return `${count} ${count === 1 ? "shift" : "shifts"}`;
+}
+
 export interface DayShifts {
   date: string;
   heading: string;
