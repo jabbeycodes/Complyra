@@ -1095,6 +1095,8 @@ interface ClausePart {
   sequence: boolean;
   /** Joined by "so" ("She showered, so I heard"). */
   afterSo: boolean;
+  /** Joined by any other joining word: "or", "and", "but", "because" … ("She showered, but only her roommate says"). */
+  afterConj: boolean;
   /** Its sentence ended in ":" ("She noted: she showered" — the next sentence is the report). */
   colon: boolean;
 }
@@ -1140,10 +1142,12 @@ function splitClauses(text: string): ClausePart[] {
     let carryComma = false;
     let carrySequence = false;
     let carrySo = false;
+    let carryConj = false;
     let first = true;
     for (const raw of pieces) {
       const isSequence = !first && raw.startsWith("q ");
       const isSo = !first && raw.startsWith("s ");
+      const isConj = !first && /^[cx] /.test(raw);
       const comma = isSequence || (!first && raw.startsWith("k "));
       const coordinated = comma || (!first && raw.startsWith("c "));
       const part = (first ? raw : raw.slice(2)).replace(/\s+/g, " ").trim();
@@ -1154,21 +1158,26 @@ function splitClauses(text: string): ClausePart[] {
       const joinedComma: boolean = carry ? carryComma : comma;
       const sequence: boolean = carry ? carrySequence : isSequence;
       const afterSo: boolean = carry ? carrySo : isSo;
+      const afterConj: boolean = carry ? carryConj : isConj;
       if (contentWords(joined).length === 0) {
         carry = joined;
         carryCoordinated = joinedCoordinated;
         carryComma = joinedComma;
         carrySequence = sequence;
         carrySo = afterSo;
+        carryConj = afterConj;
         continue;
       }
       const sameSentence = merged.at(-1)?.sentence === sentenceIndex;
-      merged.push({ text: joined, question, sentence: sentenceIndex, coordinated: joinedCoordinated && merged.length > 0, afterComma: joinedComma && sameSentence, sequence, afterSo: afterSo && sameSentence, colon });
+      merged.push({ text: joined, question, sentence: sentenceIndex, coordinated: joinedCoordinated && merged.length > 0, afterComma: joinedComma && sameSentence, sequence, afterSo: afterSo && sameSentence, afterConj: afterConj && sameSentence, colon });
       carry = "";
     }
     if (carry) {
-      if (merged.length) merged[merged.length - 1] = { ...merged[merged.length - 1], text: `${merged[merged.length - 1].text} ${carry}` };
-      else merged.push({ text: carry, question, sentence: sentenceIndex, coordinated: false, afterComma: false, sequence: false, afterSo: false, colon });
+      // "…, so staff say": no content word, but a subject of its own. Merged into the clause before it, the "so" would be lost.
+      if (carrySo && merged.at(-1)?.sentence === sentenceIndex && subjectEnd(carry.toLowerCase().split(" "), 0, false) >= 0) {
+        merged.push({ text: carry, question, sentence: sentenceIndex, coordinated: false, afterComma: false, sequence: false, afterSo: true, afterConj: false, colon });
+      } else if (merged.length) merged[merged.length - 1] = { ...merged[merged.length - 1], text: `${merged[merged.length - 1].text} ${carry}` };
+      else merged.push({ text: carry, question, sentence: sentenceIndex, coordinated: false, afterComma: false, sequence: false, afterSo: false, afterConj: false, colon });
     }
   }
   return merged;
@@ -1661,6 +1670,85 @@ function plainContinuation(words: string[], prev: Clause): boolean {
   return rest.every((x) => OBJECT_SKIP.has(x) || isContentToken(x));
 }
 
+// ---- "(or) so <someone> says": INVERTED (review 8) --------------------------
+//
+// "She showered, so her roommate says" attributes the shower; "She showered,
+// so she was clean" gives its result. Who is named and which verb follows are
+// open classes, so what follows "so" holds everything before it UNLESS it is
+// positively one of the closed plain results in `plainResult`.
+
+/** "so it was clear", "so that was official": how sure someone is of the statement, not a result of it. */
+const CERTAINTY = /^(?:sure|certain|adamant|positive|clear|obvious|official)$/;
+
+/** "her hair was wet", "it was a good night": how a THING was. A person as the subject, or anything written or said, may be the source. */
+function plainThingState(words: string[]): boolean {
+  const c = words.findIndex((w) => STATE_COPULA.test(w));
+  if (c < 1) return false;
+  const subject = words.slice(0, c);
+  const thing =
+    (c === 1 && /^(?:it|that|this)$/.test(subject[0])) ||
+    (SUBJECT_DETERMINERS.has(subject[0]) &&
+      (c === 2 || c === 3) &&
+      subject.slice(1).every((w) => isContentToken(w) && !actorOf(w, null) && !PERSON_NOUN.test(w) && !STATEMENT_NOUN.test(w)));
+  if (!thing) return false;
+  const state = words.slice(skipFrameFiller(words, c + 1));
+  if (!state.length || (isPastForm(state[0]) && !STATE_PARTICIPLE.test(state[0]))) return false;
+  return !opensSource(state) && !state.some((w) => /ing$/.test(w) || CERTAINTY.test(w) || SOURCE_PARTICIPLE.test(w) || STATEMENT_NOUN.test(w));
+}
+
+/**
+ * What stands after "so" is plainly the result — a closed set, and anything
+ * else holds what came before it:
+ *  - a plain continuation ("she was clean", "I helped her", "no problems");
+ *  - how a thing was ("her hair was wet", "it was a good night");
+ *  - what it was for: "so that she could go out";
+ *  - no subject and at most one describing word: "so quickly", "so ready for bed".
+ */
+function plainResult(words: string[], prev: Clause): boolean {
+  if (plainContinuation(words, prev) || plainThingState(words)) return true;
+  if (words[0] === "that" && /^(?:she|he|they)$/.test(words[1] ?? "") && /^(?:could|can|would|will)$/.test(words[2] ?? "")) return !opensSource(words.slice(3));
+  const end = words.length > 2 && words.at(-1) === "bed" && words.at(-2) === "for" ? words.length - 2 : words.length;
+  const rest = words
+    .slice(0, end)
+    .filter((w) => !FRAME_DEGREE.has(w) && !isMannerAdverb(w) && !TASK_PHRASE_MODIFIER.has(w) && !ADJUNCT_TIME.test(w) && !/^(?:all|much|many)$/.test(w));
+  return rest.length <= 1 && rest.every((w) => isContentToken(w) && !opensSource([w]) && !SOURCE_PARTICIPLE.test(w) && !actorOf(w, null) && !PERSON_NOUN.test(w) && !STATEMENT_NOUN.test(w));
+}
+
+/** Verbs that are something the person DID, not a way of saying what the note says ("but her roommate complained"). */
+const OUTBURST_VERB = /^(?:ask|yell|shout|scream|repl|answer|respond|announc|whisper|complain|exclaim|text)/;
+
+/** People named by no noun at all ("so EVERYONE says"). */
+const INDEFINITE_PERSON = /^(?:every|some|any|no)(?:one|body)$|^(?:people|others)$/;
+
+/**
+ * [someone] [says] and nothing else, on a joining word that is not "so" or in
+ * a sentence of its own ("…, but only her roommate says" / "Her roommate
+ * says."). Here a subject and its verb is usually the next event ("and her
+ * roommate left"), so the verb must be one of saying.
+ */
+function saysFrame(words: string[]): boolean {
+  let k = 0;
+  while (k < words.length && (SUBJECT_FILLER.has(words[k]) || /^(?:or|at|least|only|just)$/.test(words[k]))) k += 1;
+  const s = INDEFINITE_PERSON.test(words[k] ?? "") ? k + 1 : subjectEnd(words, k, false);
+  if (s < 0) return false;
+  const v = skipFrameFiller(words, s);
+  const verb = words[v] ?? "";
+  // "The nurse was told" is what happened to the nurse, not what the nurse says.
+  if (isPastForm(verb) && words.slice(s, v).some((w) => /^(?:is|was|are|were|be|been|being)$/.test(w))) return false;
+  if (!(isReportingVerb(verb) || SOURCE_PARTICIPLE.test(verb)) || OUTBURST_VERB.test(verb)) return false;
+  return words.slice(afterListener(words, v, true)).every((w) => isMannerAdverb(w) || FRAME_DEGREE.has(w));
+}
+
+/** "So says her roommate." / "So claims the nurse." (the verb right after "so", turned onto its speaker), "So goes the story.", "Or so it seems." */
+function invertedSo(words: string[], k: number): boolean {
+  if (words[k - 1] !== "so") return false;
+  if (words[k] === "goes" || (words[k] === "it" && /^(?:seems?|seemed|appears?|appeared|goes)$/.test(words[k + 1] ?? "") && words.length === k + 2)) return true;
+  if (!(isReportingVerb(words[k]) || SOURCE_PARTICIPLE.test(words[k]))) return false;
+  const j = SUBJECT_DETERMINERS.has(words[k + 1] ?? "") ? k + 2 : k + 1;
+  const who = words[j] ?? "";
+  return PERSON_NOUN.test(who) || INDEFINITE_PERSON.test(who) || actorOf(who, null) !== null;
+}
+
 /** "… said the nurse", "… noted her roommate": the verb turned onto its speaker, ending the clause. A stated subject before it makes it a plain verb. */
 function invertedFrame(words: string[]): boolean {
   return words.some((w, i) => {
@@ -1713,6 +1801,7 @@ function attributionFragment(text: string): boolean {
   let k = 0;
   while (k < words.length && (SUBJECT_FILLER.has(words[k]) || words[k] === "or")) k += 1;
   if (k >= words.length) return false;
+  if (saysFrame(words) || (k > 0 && invertedSo(words, k))) return true;
   if (k > 0 && words[k - 1] === "so" && /^(?:i|we|she|he|they)$/.test(words[k])) return words.slice(k + 1).some((w) => isReportingVerb(w) || SOURCE_PARTICIPLE.test(w));
   // "The nurse told me." / "I was told." / "Her roommate noted.": a source and its verb, nothing said.
   if (/^(?:i|we)$/.test(words[k]) && words.slice(k + 1).every((w) => FRAME_AUX.has(w) || SOURCE_PARTICIPLE.test(w)) && SOURCE_PARTICIPLE.test(words.at(-1) ?? "")) return true;
@@ -1768,7 +1857,8 @@ export function clausesOf(text: string, pronoun: DraftPronoun | null): Clause[] 
       // After a leading adjunct only ("After dinner, she …") there is nothing before it to report.
       if (!directSubjectAt(prev.words, prev.words.length)) holdEarlier(prevPart!.sentence);
     }
-    if (sameSentence && part.afterSo && /^(?:i|we|it|she|he|they)$/.test(clause.words[0] ?? "") && opensSource(clause.words.slice(1).concat(clause.words[0])) && !plainOwnSubject(clause.words, 0)) {
+    // "(or) so <someone> says" (review 8), inverted the same way: only a plain result does not attribute.
+    if (sameSentence && ((part.afterSo && !plainResult(clause.words, prev)) || (part.afterConj && saysFrame(clause.words)))) {
       holdEarlier(part.sentence);
     }
     // A phrase that names a source attributes its whole sentence, wherever it stands.

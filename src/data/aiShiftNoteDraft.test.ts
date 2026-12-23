@@ -1371,6 +1371,118 @@ test("review 7, item 2 controls: clock times, shifts and look-alike words are no
 });
 
 // ---------------------------------------------------------------------------
+// Review 8 (#514, head 5604cc52): "(or) so <someone> says" after the task.
+// The "so" join is inverted like the comma was in review 7: what follows it
+// holds the score unless it is plainly a result ("so she was clean").
+// ---------------------------------------------------------------------------
+
+test("review 8: a trailing \"(or) so <someone> says\" holds the score, on every level", () => {
+  const verdict = [
+    "She showered, so her roommate says.",
+    "She showered, or so her roommate says.",
+    "She showered, so the nurse says.",
+    "She did not shower, so her roommate says.",
+    "She refused her shower, so her roommate says.",
+  ];
+  const levels = ["She showered", "She did not shower", "She refused her shower"];
+  const tails = [
+    ", or so the nurse says.",
+    " so her roommate says.",
+    " or so her roommate says.",
+    "; so her roommate says.",
+    " - or so her roommate says.",
+    " (or so her roommate says).",
+    // Whichever verb, tense or adverb: the subject decides, not the verb.
+    ", so her roommate claims.",
+    ", so her roommate reckons.",
+    ", so her roommate noted.",
+    ", so her roommate always says.",
+    ", so her roommate is saying.",
+    ", so her roommate keeps saying.",
+    ", so her roommate said at dinner.",
+    ", so her roommate told the nurse.",
+    // Whoever the someone is.
+    ", so the night nurse says.",
+    ", so one of the aides says.",
+    ", so everyone says.",
+    ", so staff say.",
+    ", so mom says.",
+    ", so Rome Mate says.",
+    ", so the log says.",
+    ", so the story goes.",
+    ", so it seems.",
+    // Turned round.
+    ", so says her roommate.",
+    ", so said the nurse.",
+    // Everything before it in the sentence is attributed.
+    " and ate lunch, so her roommate says.",
+    " at 7, so the nurse says.",
+    // A sentence of its own.
+    ". So her roommate says.",
+    ". Or so the nurse claims.",
+    ". So says her roommate.",
+    ". Her roommate says.",
+    // The same attribution on the other joining words.
+    ", or at least so her roommate says.",
+    ", or at least her roommate says.",
+    ", but only her roommate says.",
+    ", though only the nurse says.",
+    ", and the nurse says.",
+    ", but everyone says.",
+    " because the nurse says.",
+    ". So everyone says.",
+    ". So says everyone.",
+    ". So goes the story.",
+    ". Or so it seems.",
+  ];
+  for (const said of [...verdict, ...levels.flatMap((l) => tails.map((t) => l + t))]) {
+    const score = r7Score(said);
+    assert.equal(score.status, "check", `${said} (${score.flags.join(",")})`);
+    assert.ok(score.flags.includes("reported_speech"), `${said}: ${score.flags.join(",")}`);
+  }
+});
+
+test("review 8 controls: a plain result after \"so\" still scores", () => {
+  for (const said of [
+    "She showered, so she was clean.",
+    "She showered so she was clean.",
+    "She showered, so she felt better.",
+    "She showered, so no problems.",
+    "She showered, so she was ready for bed.",
+    "She showered, so she did well.",
+    "She showered, so I helped her dress.",
+    "She showered, so staff helped her dress.",
+    "She showered, so her hair was wet.",
+    "She showered, so the bathroom floor was wet.",
+    "She showered, so it was a good night.",
+    "She showered, so that was good.",
+    "She showered, so all good.",
+    "She showered, so ready for bed.",
+    "She showered so that she could go out.",
+    "She showered so quickly.",
+    "She showered so well today.",
+    "She showered and was so happy.",
+    "She did not shower, so she was tired.",
+    "She refused her shower, so she was upset.",
+    // "so" leading into the task: the shower is the result, not what is attributed.
+    "She was dirty, so she showered.",
+    "It was hot, so she showered.",
+    "So tonight she showered.",
+    "She showered. So she was clean.",
+    "She showered. So the nurse checked her skin.",
+    "She refused her shower. The nurse was told.",
+    "She did not shower. Staff told the nurse.",
+    // Someone else's own doing on another joining word is not an attribution.
+    "She showered, and her roommate left.",
+    "She showered, but her roommate complained.",
+    "She showered because her skin itches.",
+  ]) {
+    const score = r7Score(said);
+    assert.equal(score.status, "accepted", `${said} (${score.flags.join(",")})`);
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Eval gate (runs in CI): invented-fact rate must be zero.
 // ---------------------------------------------------------------------------
 
