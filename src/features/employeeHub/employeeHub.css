@@ -2184,6 +2184,21 @@ button.hub-chip:focus-visible {
   cursor: pointer;
 }
 
+/* A pay period: its dates and buttons share the first line; the lock / export
+   step, the reopen form and the timecards each get a full line under it. */
+@media (min-width: 641px) {
+  .payroll-period {
+    flex-wrap: wrap;
+  }
+  .payroll-period > .hub-item-main {
+    flex: 1 1 320px;
+  }
+  .payroll-period > :not(.hub-item-main, .hub-row) {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+}
+
 /* T638: the pay-period lock / export step. */
 .payroll-close {
   margin-top: 12px;

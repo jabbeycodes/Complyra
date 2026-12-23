@@ -6153,7 +6153,7 @@ function PayrollTab({
       ) : (
         <ul className="hub-list">
           {periods.map((p) => (
-            <li className="hub-list-item" key={p.id}>
+            <li className="hub-list-item payroll-period" key={p.id}>
               <div className="hub-item-main">
                 <span className="hub-item-title">
                   {fmtDate(p.startsOn)} – {fmtDate(p.endsOn)}
