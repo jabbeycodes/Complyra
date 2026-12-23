@@ -1,11 +1,11 @@
 /**
- * The hosted Evergreen showcase layer, judged by the app's OWN rules: the
- * score model, chart readiness, binder, requirement roll-up and training gate
+ * The hosted Evergreen showcase layer, judged by the app's OWN rules: chart
+ * readiness, binder, requirement roll-up and training gate
  * all run over the rows the seed would write.
  */
 import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
-import { buildEvergreenShowcase, showcaseId, type ShowcaseInput, type ShowcaseRow } from "./evergreenShowcase";
+import { buildEvergreenShowcase, SHOWCASE_FRESH_DAYS, showcaseId, type ShowcaseInput, type ShowcaseRow } from "./evergreenShowcase";
 import { createEvergreenSeed } from "./seed";
 import { DEFAULT_CONSENT_TYPES } from "./consents";
 import { rollupCompliance, type HrReadinessRequirement } from "./hr";
@@ -62,7 +62,7 @@ describe("Evergreen showcase: identity and scope", () => {
   });
 
   it("reuses the row already on file instead of adding a second one", () => {
-    const again = buildEvergreenShowcase(input({ existing: { clinical_renewals: [{ id: pad(9001), individual_id: PEOPLE[0], kind: "vision" }] } }));
+    const again = buildEvergreenShowcase(input({ existing: { clinical_renewals: [{ id: pad(9001), individual_id: PEOPLE[0], kind: "vision", next_due_on: "2027-06-01", file_id: null }] } }));
     const vision = rowsOf("clinical_renewals", again).filter((row) => row.individual_id === PEOPLE[0] && row.kind === "vision");
     assert.deepEqual(vision.map((row) => row.id), [pad(9001)]);
   });
@@ -78,6 +78,51 @@ describe("Evergreen showcase: identity and scope", () => {
     const db = createEvergreenSeed();
     assert.ok(db.ispPrograms.some((program) => program.status === "draft"));
   });
+});
+
+describe("Evergreen showcase: a later run", () => {
+  /** The rows on file after a run, by the writer's own rules: insert keeps, upsert replaces, update patches. */
+  const apply = (file: Map<string, Map<string, ShowcaseRow>>, from: typeof built) => {
+    for (const { table, mode, conflict, rows } of [...from.writes, ...from.asNurse]) {
+      const held = file.get(table) ?? file.set(table, new Map()).get(table)!;
+      for (const row of rows) {
+        const same = [...held.values()].find((old) => old.id === row.id && row.id) ?? [...held.values()].find((old) => mode !== "update" && conflict.split(",").every((column) => old[column] === row[column]));
+        if (mode === "insert" && same) continue;
+        const next = mode === "insert" || !same ? row : { ...same, ...row };
+        held.set(String(next.id ?? conflict.split(",").map((column) => next[column]).join("|")), next);
+      }
+    }
+    return file;
+  };
+  for (const days of [1, 60, SHOWCASE_FRESH_DAYS]) {
+    it(`leaves nothing lapsed and nothing duplicated when run again ${days} days later`, () => {
+      const file = apply(new Map(), built);
+      const later = new Date(NOW.getTime() + days * 86_400_000);
+      mock.timers.setTime(later.getTime());
+      const again = buildEvergreenShowcase(input({ now: later, existing: Object.fromEntries([...file].map(([table, rows]) => [table, [...rows.values()]])) }));
+      mock.timers.setTime(NOW.getTime());
+      apply(file, again);
+      const on = later.toISOString().slice(0, 10);
+      const rows = (table: string) => [...file.get(table)!.values()];
+      for (const [table, column] of [["clinical_renewals", "next_due_on"], ["medication_orders", "end_review_date"], ["staff_certificates", "expires_on"], ["individual_health_screenings", "due_on"]] as const) {
+        assert.ok(rows(table).length && rows(table).every((row) => String(row[column]) > on), `${table}.${column}`);
+      }
+      const done = new Set(rows("training_course_completions").map((row) => `${row.course_id}|${row.user_id}`));
+      assert.ok(rows("training_course_assignments").every((row) => done.has(`${row.course_id}|${row.user_id}`) || String(row.due_on) > on), "course due dates");
+      assert.ok(rows("training_signoffs").every((row) => !row.next_due_on || String(row.next_due_on) > on), "annual training");
+      assert.ok(rows("individual_consents").every((row) => String((row.details as ShowcaseRow).reviewOn) > on), "consents");
+      // The date on a chart and the date printed on its evidence stay the same date.
+      const printed = new Map([...built.files, ...again.files].map((item) => [item.path, item.pdf?.lines.join(" ") ?? ""]));
+      for (const row of rows("clinical_renewals")) {
+        const evidence = rows("chart_files").find((item) => item.id === row.file_id)!;
+        assert.match(printed.get(String(evidence.storage_path))!, new RegExp(`Next due: ${row.next_due_on}`));
+      }
+      for (const [table, key] of [["clinical_renewals", ["individual_id", "kind"]], ["training_course_assignments", ["course_id", "user_id"]], ["med_dose_marks", ["medication_id", "dose_date", "dose_time"]], ["hr_shifts", ["site_id", "starts_at"]], ["hm_weekly_checklists", ["site_id", "week_of"]], ["emergency_drills", ["site_id", "month_key", "drill_type"]]] as const) {
+        const names = rows(table).map((row) => key.map((column) => row[column]).join("|"));
+        assert.equal(new Set(names).size, names.length, table);
+      }
+    });
+  }
 });
 
 describe("Evergreen showcase: medication administration", () => {

@@ -174,6 +174,13 @@ export const PERMISSION_KEYS = [
   // any agency can switch it on for another role in Roles & Access. Read live
   // by public.unlock_staff_sign_in (20261218200000); every unlock is logged.
   "members.unlock_sign_in",
+  // T664 (2026-12-22): deactivate / reactivate a staff account (a leaver's
+  // sign-in is revoked on the server; records are kept). Administrator + HR
+  // by default, switchable per role in Roles & Access. Read live by
+  // public.deactivate_staff / reactivate_staff (20261222060000), which also
+  // refuse yourself, the last administrator, and HR acting on an
+  // administrator; every change is logged.
+  "members.deactivate",
   // Time exception system (2026-12-18, Paycor study build #1/#2): work the
   // time exception queue — see the critical / non-critical exceptions for
   // the houses in the holder's scope (house assignment scope, the roster's
@@ -500,6 +507,8 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       "members.reset_password",
       // T495: HR clears sign-in lockouts with the administrator.
       "members.unlock_sign_in",
+      // T664: HR turns a leaver's sign-in off (never an administrator's).
+      "members.deactivate",
       "hr.view_staff",
       "certificates.manage",
       // T269: HR owns the training course catalog with the administrator,
@@ -724,6 +733,8 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   "intake.activate": "Activate a completed intake as a live Individual",
   // T495
   "members.unlock_sign_in": "Unlock a staff member's sign-in after too many failed tries (every unlock is logged)",
+  // T664
+  "members.deactivate": "Deactivate or reactivate a staff account (turns sign-in off or on, keeps every record; each change is logged)",
   // Time exception system
   "timeclock.manage_exceptions": "Work the time exception queue (see exceptions for your houses, acknowledge them with a note; every acknowledgment is logged)",
   // T455

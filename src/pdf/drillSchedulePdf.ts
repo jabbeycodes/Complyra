@@ -7,6 +7,7 @@ import {
   type ScheduleMonthSummary,
 } from "../data/drillSchedule";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { plainDates } from "./printText";
 import { drawSiteLocationFields } from "./siteLocation";
 import type { SiteAddressParts } from "../data/siteAddress";
 import { reserve } from "./layout";
@@ -29,7 +30,7 @@ function line(doc: import("jspdf").jsPDF, label: string, value: string, x: numbe
   doc.setFontSize(10);
   doc.text(`${label}:`, x, y);
   doc.setFont("helvetica", "normal");
-  doc.text(value || "—", x + 110, y, { maxWidth: 430 });
+  doc.text(plainDates(value) || "—", x + 110, y, { maxWidth: 394 });
 }
 
 function statusLabel(status: "complete" | "late" | "not_logged"): string {

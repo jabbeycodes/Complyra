@@ -32,6 +32,7 @@ import {
   FolderCheck,
   FolderOpen,
   GraduationCap,
+  Info,
   Lock,
   MonitorSmartphone,
   Pencil,
@@ -280,6 +281,7 @@ import { isKioskStoreAvailable } from "./kioskContracts";
 import { PunchRulesConfig } from "./PunchRulesConfig";
 import { KioskAdmin } from "./KioskAdmin";
 import { OpenShiftsTab } from "./OpenShiftsTab";
+import { swapClaimBlocker, swapOffer, swapOfferNote } from "../../data/swapEligibility";
 import { createOpenShiftStore, type OpenShiftStore } from "../../data/openShiftStore";
 import { scheduledVsActual } from "./punchInsights";
 import {
@@ -300,6 +302,9 @@ export interface HubStaffEntry {
    *  resolve it — the Binder Board labels homes from this, never from
    *  the viewer's own site list alone. */
   siteName?: string | null;
+  /** T664: account deactivated. Kept here for their timecards, pay and names;
+   *  never offered for new work or counted in readiness (workingStaff). */
+  deactivated?: boolean;
 }
 
 export interface HubSite {
@@ -762,6 +767,10 @@ export function EmployeeHubShell({
   onTabChange,
 }: EmployeeHubShellProps) {
   const can = (key: PermissionKey) => hasPermission(session, key);
+  // T664: a leaver stays in staffList (their last timecard still has to be
+  // approved and paid, and old rows need their name). Anything that offers
+  // people new work, or counts readiness, reads workingStaff.
+  const workingStaff = useMemo(() => staffList.filter((s) => !s.deactivated), [staffList]);
   const phoneClockCheck = useMemo(
     () => (api ? () => api.phoneClockAllowed() : undefined),
     [api],
@@ -789,10 +798,10 @@ export function EmployeeHubShell({
   // site-scoped viewers (see hubSchedulingFormScope). Display lists and
   // every other tab keep the full lists.
   const formScope = useMemo(
-    () => hubSchedulingFormScope(session, staffList, sites, assignmentSiteIds ?? []),
-    [session, staffList, sites, assignmentSiteIds],
+    () => hubSchedulingFormScope(session, workingStaff, sites, assignmentSiteIds ?? []),
+    [session, workingStaff, sites, assignmentSiteIds],
   );
-  const formStaffList = formScope?.staffList ?? staffList;
+  const formStaffList = formScope?.staffList ?? workingStaff;
   const formSites = formScope?.sites ?? sites;
   const shiftStore = useMemo(
     () =>
@@ -1023,7 +1032,7 @@ export function EmployeeHubShell({
         <TabsPanel value="in-home-training">
           {tab === "in-home-training" && (
             <InHomeTrainingHubTab
-              staff={staffList}
+              staff={workingStaff}
               showTeam={can("hub.view_team") || session.roleKey === "hr"}
             />
           )}
@@ -1066,7 +1075,7 @@ export function EmployeeHubShell({
             <BinderBoardTab
               session={session}
               store={store}
-              staffList={staffList}
+              staffList={workingStaff}
               sites={sites}
               initialView={focusSubview === "templates" ? "templates" : undefined}
               onOpenBinder={(staffId) => {
@@ -1147,7 +1156,7 @@ export function EmployeeHubShell({
           <TeamComplianceTab
             session={session}
             store={store}
-            staffList={staffList}
+            staffList={workingStaff}
             canManage={can("hub.manage_documents")}
           />
         
@@ -1157,7 +1166,7 @@ export function EmployeeHubShell({
         
         }</TabsPanel>
         <TabsPanel value="kiosk">{(can("timeclock.manage_kiosk_credentials") || can("hub.manage_pay_settings")) && 
-          <KioskAdmin session={session} store={store} sites={sites} staffList={staffList} />
+          <KioskAdmin session={session} store={store} sites={sites} staffList={workingStaff} />
         
         }</TabsPanel>
       </div>
@@ -1390,7 +1399,11 @@ function MyScheduleTab({
                       </span>
                       <span className="hub-item-sub">
                         {shiftSite(s.siteId)}
-                        {s.staffId === null ? " · Open shift" : ""}
+                        {s.staffId !== null
+                    ? ""
+                    : Date.parse(s.startsAt) > Date.now()
+                      ? " · Open shift, not offered for pick up yet. Ask your manager."
+                      : " · Open shift"}
                         {s.notes ? ` · ${shiftNotesForDisplay(s.notes)}` : ""}
                       </span>
                       {s.staffId === session.userId && <ShiftAckLine shift={s} />}
@@ -1473,6 +1486,8 @@ function SwapBoard({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [offeredId, setOfferedId] = useState("");
+  const [onBehalfId, setOnBehalfId] = useState("");
+  const [notice, setNotice] = useState("");
   const [requestedId, setRequestedId] = useState("");
   const [targetId, setTargetId] = useState("");
   const [targetShifts, setTargetShifts] = useState<HrShift[]>([]);
@@ -1540,10 +1555,12 @@ function SwapBoard({
   }, [store, targetId]);
 
   const shiftById = new Map(shifts.map((s) => [s.id, s]));
-  const nowIso = new Date().toISOString();
-  const myUpcoming = shifts.filter(
-    (s) => s.staffId === session.userId && s.status === "published" && s.startsAt > nowIso,
-  );
+  // T651: a schedule manager can post for someone they schedule.
+  const canPostForStaff = !readOnlyAuditor && hasPermission(session, "hub.manage_schedule");
+  const posterId = canPostForStaff && onBehalfId ? onBehalfId : session.userId;
+  const forStaff = posterId !== session.userId;
+  const offer = swapOffer({ shifts, swaps, staffId: posterId });
+  const offerNote = swapOfferNote(offer, forStaff ? staffName(staffList, posterId) : null);
   const openSwaps = swaps.filter(
     (s) =>
       s.status === "pending" &&
@@ -1574,14 +1591,22 @@ function SwapBoard({
       offeredShiftId: offeredId,
       requestedShiftId: requestedId || null,
       targetStaffId: targetId || null,
+      ...(forStaff ? { onBehalfOfStaffId: posterId } : {}),
     };
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       // The store validates the swap (past shifts, overlaps, self-target)
       // and throws user-facing errors, shown inline below.
       const created = await store.createShiftSwap(input);
-      notifyManagers(created.id, shiftById.get(created.offeredShiftId));
+      // For someone else, the server tells that person and the target.
+      if (!forStaff) notifyManagers(created.id, shiftById.get(created.offeredShiftId));
+      setNotice(
+        forStaff
+          ? `Posted for ${staffName(staffList, posterId)}. They still work the shift until the swap is approved in Team Schedule.`
+          : "Posted. You still work the shift until a manager approves the swap.",
+      );
       setOfferedId("");
       setRequestedId("");
       setTargetId("");
@@ -1666,18 +1691,42 @@ function SwapBoard({
           Auditors can view the swap board but cannot post, claim, or cancel swaps.
         </p>
       )}
+      {notice && <p className="sched-saved" role="status"><Check size={18} aria-hidden="true" /> {notice}</p>}
       {!readOnlyAuditor && (
       <div className="hub-inline-form" style={{ marginBottom: 20 }}>
         <h3>Post a shift for swap</h3>
+        <p className="hub-sub">
+          A shift can be offered when it is published and has not started. A manager approves before anyone&rsquo;s schedule changes.
+        </p>
         <div className="hub-form">
+          {canPostForStaff && (
+            <label>
+              Whose shift
+              <AppSelect
+                value={onBehalfId}
+                onChange={(next) => {
+                  setOnBehalfId(next);
+                  setOfferedId("");
+                  setRequestedId("");
+                  setTargetId("");
+                }}
+                options={[
+                  { value: "", label: "My own shift" },
+                  ...targetChoices
+                    .filter((s) => s.userId !== session.userId)
+                    .map((s) => ({ value: s.userId, label: s.fullName })),
+                ]}
+              />
+            </label>
+          )}
           <label>
-            My shift to offer
+            {forStaff ? "Their shift to offer" : "My shift to offer"}
             <AppSelect
               value={offeredId}
               onChange={setOfferedId}
               options={[
                 { value: "", label: "Pick a shift…" },
-                ...myUpcoming.map((s) => ({ value: s.id, label: describeShift(s) })),
+                ...offer.eligible.map((s) => ({ value: s.id, label: describeShift(s) })),
               ]}
             />
           </label>
@@ -1703,11 +1752,12 @@ function SwapBoard({
               options={[
                 { value: "", label: "Open to everyone" },
                 ...targetChoices
-                  .filter((s) => s.userId !== session.userId)
+                  .filter((s) => s.userId !== posterId)
                   .map((s) => ({ value: s.userId, label: s.fullName })),
               ]}
             />
           </label>
+          {!loading && offerNote && <p className="hub-form-wide hub-sub" role="status">{offerNote}</p>}
           <p className="hub-form-wide hub-sub">
             {targetId === ""
               ? "Choose a target coworker above to request a direct two-shift exchange."
@@ -1728,7 +1778,9 @@ function SwapBoard({
         <Empty title="No open swaps" text="Nothing posted for swap right now." mark="quiet" />
       ) : (
         <ul className="hub-list">
-          {openSwaps.map((s) => (
+          {openSwaps.map((s) => {
+            const blocker = readOnlyAuditor ? null : swapClaimBlocker({ swap: s, shifts, userId: session.userId });
+            return (
             <li className="hub-list-item" key={s.id}>
               <div className="hub-item-main">
                 <span className="hub-item-title">
@@ -1739,18 +1791,23 @@ function SwapBoard({
                     ? `Wants in exchange: ${describeShift(shiftById.get(s.requestedShiftId))}`
                     : "Open claim — pick up this shift"}
                   {s.targetStaffId ? ` · Targeted at you` : ""}
+                  {s.postedBy && s.postedBy !== s.requesterId ? " · Posted by a manager" : ""}
                 </span>
+                {blocker && (
+                  <span className="open-shift-why"><Info size={18} aria-hidden="true" /> {blocker}</span>
+                )}
               </div>
               <div className="hub-row">
                 <span className={statusClass(s.status)}>{s.status}</span>
-                {!readOnlyAuditor && swapClaimable(s, session.userId) && (
+                {!readOnlyAuditor && !blocker && swapClaimable(s, session.userId) && (
                   <button className="hub-btn primary" disabled={busy} onClick={() => claim(s)}>
                     <Check size={16} /> Claim
                   </button>
                 )}
               </div>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
       <h3 style={{ marginTop: 20 }}>My swap requests</h3>
@@ -4571,7 +4628,11 @@ function SwapApprovalList({
                     : s.status === "pending"
                       ? " · Open to everyone"
                       : ""}
+                  {s.postedBy && s.postedBy !== s.requesterId ? ` · Posted by ${reviewerName(staffList, s.postedBy)}` : ""}
                 </span>
+                {s.status === "pending" && !s.targetStaffId && (
+                  <span className="open-shift-why"><Info size={18} aria-hidden="true" /> Waiting for someone to claim it. You can approve after that.</span>
+                )}
                 {decidingId === s.id ? (
                   <div className="hub-inline-form" style={{ marginTop: 8 }}>
                     <label>
@@ -4583,7 +4644,7 @@ function SwapApprovalList({
                       />
                     </label>
                     <div className="hub-form-actions">
-                      <button className="hub-btn primary" disabled={busy} onClick={() => decide(s, true)}>
+                      <button className="hub-btn primary" disabled={busy || !s.targetStaffId} onClick={() => decide(s, true)}>
                         <Check size={16} /> Approve
                       </button>
                       <button className="hub-btn danger" disabled={busy} onClick={() => decide(s, false)}>
@@ -5022,7 +5083,10 @@ function TimecardsTab({
           <AppSelect
             value={staffId}
             onChange={setStaffId}
-            options={staffList.map((s) => ({ value: s.userId, label: s.fullName }))}
+            options={staffList.map((s) => ({
+              value: s.userId,
+              label: s.deactivated ? `${s.fullName} (deactivated)` : s.fullName,
+            }))}
           />
         </label>
       </div>
@@ -6844,13 +6908,17 @@ export default function EmployeeHubPage({
       // roles keep the full directory. T170: read through the shared
       // team-readiness population so Team Compliance and the Overview's
       // house cards count the same staff.
-      teamReadinessPopulation(session, workspace).map((s) => ({
+      [
+        ...teamReadinessPopulation(session, workspace),
+        ...(session ? staffVisibleTo(session, workspace?.deactivatedStaff ?? [], workspace?.assignmentSiteIds ?? []) : []),
+      ].map((s) => ({
         userId: s.id,
         fullName: s.name,
         email: s.email,
         roleKey: s.roleKey,
         siteId: s.siteId,
         siteName: s.siteName,
+        deactivated: s.accountStatus === "deactivated",
       })),
     [workspace, session],
   );

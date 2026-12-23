@@ -7,7 +7,8 @@ import type { HrStore } from "../../data/hrStore";
 import { notifyReadinessChanged } from "../../data/readinessSignal";
 
 export const onboardingLabels = {
-  hired: "Approved / Hired",
+  // T676: "Approved / Hired" is the application's status; this is the next step.
+  hired: "Hired, account not activated yet",
   partial: "Partially Onboarded",
   complete: "Fully Onboarded",
 };

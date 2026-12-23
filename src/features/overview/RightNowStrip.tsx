@@ -80,6 +80,8 @@ interface Props {
   /** Sites visible on this Overview (id + name). */
   sites: { id: string; name: string }[];
   onNavigate: (page: string) => void;
+  /** Open the Employee Hub on one tab; without it the card opens the hub. */
+  onOpenHubTab?: (tab: string) => void;
 }
 
 function asOfLabel(d: Date): string {
@@ -90,7 +92,7 @@ function asOfLabel(d: Date): string {
   })} CT`;
 }
 
-export default function RightNowStrip({ focusSite, sites, onNavigate }: Props) {
+export default function RightNowStrip({ focusSite, sites, onNavigate, onOpenHubTab }: Props) {
   const { api, session, workspace } = useData();
   // T559: every result is tagged with the scope it was built for. When the
   // site filter changes, a result for the old scope (e.g. every house) is
@@ -272,6 +274,8 @@ export default function RightNowStrip({ focusSite, sites, onNavigate }: Props) {
   if (!session || !isManager) return null;
 
   const goHub = () => onNavigate("Employee Hub");
+  // T650: the open-shift card opens the open shifts, not the hub's first tab.
+  const goOpenShifts = () => (onOpenHubTab ? onOpenHubTab("open-shifts") : goHub());
 
   return (
     <section className="panel right-now" aria-label="Right now at your home">
@@ -428,7 +432,7 @@ export default function RightNowStrip({ focusSite, sites, onNavigate }: Props) {
             <ChevronRight size={14} className="right-now-chevron" />
           </button>
 
-          <button type="button" className="right-now-segment" onClick={goHub}>
+          <button type="button" className="right-now-segment" onClick={goOpenShifts}>
             <span className="right-now-seg-head">
               <Users size={15} /> Open shifts today
               <span className="count-pill">{model.openShiftsToday.length}</span>

@@ -530,7 +530,9 @@ export default function MileagePage() {
   // No home in scope: nothing loads, so nothing is pending.
   const tripsReady = !activeSiteId || tripsFor === `${activeSiteId}|${month}`;
 
-  function sheetActions(kind: "weekly" | "monthly") {
+  // T656: the toolbar and the sheet both carry these buttons, so only the
+  // toolbar's copy (always shown first) explains the blank sheet.
+  function sheetActions(kind: "weekly" | "monthly", explainBlank = false) {
     const printLabel = kind === "weekly" ? "Print weekly" : "Print monthly";
     const pdfLabel = kind === "weekly" ? "Weekly PDF" : "Monthly PDF";
     return (
@@ -538,7 +540,7 @@ export default function MileagePage() {
         {/* Empty-states journey: at zero trips Print and PDF still work (a
             blank sheet is a real paper log to fill by hand), but they say
             so instead of looking like a ready report. */}
-        {tripsReady && trips.length === 0 && (
+        {explainBlank && tripsReady && trips.length === 0 && (
           <p className="quiet-note mileage-no-print">
             No trips logged for {monthLabel(month)}: these give a blank sheet to fill in by hand.
           </p>
@@ -650,7 +652,7 @@ export default function MileagePage() {
             <span className="mileage-toolbar-stat">
               {summary.tripCount} trip{summary.tripCount === 1 ? "" : "s"} · {summary.totalMiles} mi
             </span>
-            {sheetActions(tab)}
+            {sheetActions(tab, true)}
           </>
         )}
       </div>

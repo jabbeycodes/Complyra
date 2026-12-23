@@ -7,7 +7,7 @@ import {
   monthKeyFrom,
   siteSafetyView,
 } from "../data/monthlyChecks";
-import { openPrintable } from "../data/openFile";
+import { openPrintable, printableWithin } from "../data/openFile";
 import {
   SERVICE_TYPE_LABELS,
   SITE_REVIEW_LINE_DEFS,
@@ -123,7 +123,7 @@ export default function SiteReviewPanel({ siteId }: { siteId: string }) {
             className="button"
             onClick={() =>
               run(async () => {
-                const file = await api.downloadSiteReviewPdf(siteId);
+                const file = await printableWithin(() => api.downloadSiteReviewPdf(siteId));
                 await openPrintable(file.name, file.blob, "download");
               })
             }
@@ -134,7 +134,7 @@ export default function SiteReviewPanel({ siteId }: { siteId: string }) {
             className="button"
             onClick={() =>
               run(async () => {
-                const file = await api.downloadPreSurveyPdf(siteId);
+                const file = await printableWithin(() => api.downloadPreSurveyPdf(siteId));
                 await openPrintable(file.name, file.blob, "download");
               })
             }

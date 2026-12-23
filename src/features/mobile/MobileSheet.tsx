@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
+import { X } from "lucide-react";
 import {
   Drawer,
   DrawerBackdrop,
@@ -32,13 +33,16 @@ import {
  * forms — a stray drag must never throw away in-progress entries.
  * Reviewer block on PR #290; parity with the old sheet is the
  * ruling, so the gesture is not adopted at all rather than gated
- * per-surface.
+ * per-surface. That is also why there is no drag handle: a handle would
+ * promise a gesture the sheet refuses. `closeButton` puts a visible Close
+ * beside the title instead, for a sheet with no Cancel of its own.
  */
 export default function MobileSheet({
   title,
   backdropLabel,
   className,
   initialFocus,
+  closeButton = false,
   onClose,
   children,
 }: {
@@ -55,6 +59,8 @@ export default function MobileSheet({
    * focusable element and override it). Omit for the default.
    */
   initialFocus?: string;
+  /** Show a labelled Close beside the title (the More sheet). */
+  closeButton?: boolean;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -102,9 +108,19 @@ export default function MobileSheet({
         initialFocus={initialFocus}
         finalFocus={() => returnFocusTo}
       >
-        <DrawerTitle render={<h3 className="msh-sheet-title" />}>
-          {title}
-        </DrawerTitle>
+        {closeButton ? (
+          <div className="msh-sheet-title msh-sheet-head">
+            <DrawerTitle render={<h3 />}>{title}</DrawerTitle>
+            <button type="button" className="msh-sheet-close" onClick={onClose}>
+              <X size={20} aria-hidden="true" />
+              Close
+            </button>
+          </div>
+        ) : (
+          <DrawerTitle render={<h3 className="msh-sheet-title" />}>
+            {title}
+          </DrawerTitle>
+        )}
         {children}
       </DrawerContent>
     </Drawer>

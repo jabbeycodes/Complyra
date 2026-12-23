@@ -367,3 +367,9 @@
 .coverage-pick-list .button {
   min-height: 48px;
 }
+
+/* T650: the day's add/offer buttons and the row actions are full-size targets. */
+.coverage-add,
+.coverage-shift-actions .text-button {
+  min-height: 48px;
+}

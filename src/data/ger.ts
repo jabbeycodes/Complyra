@@ -386,6 +386,16 @@ export function gerNeedsFollowUp(
 }
 
 /** Unaddressed first, then overdue, then in progress; newest events first. */
+/** One home's reports, or (T690) only one Individual's, in a range of event dates. */
+export interface GerReportFilter {
+  siteId: string;
+  /** Reports about this Individual, or that name them as also involved. */
+  individualId?: string;
+  /** YYYY-MM-DD, both ends included. */
+  from?: string;
+  to?: string;
+}
+
 export function sortGerReports<T extends GerReport>(reports: T[]): T[] {
   const rank: Record<GerResolutionDisplay, number> = {
     unaddressed: 0,

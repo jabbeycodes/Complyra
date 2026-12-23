@@ -38,6 +38,11 @@
   gap: 16px 28px;
   align-items: center;
 }
+/* The mobile view is a 760px column on any window, so the window's width must
+   not open the two-column hero inside it: the legend had 180px left. */
+.app-shell.mobile-context .site-hero-dash {
+  grid-template-columns: minmax(0, 1fr);
+}
 
 .site-hero .status-mix {
   padding: 0;

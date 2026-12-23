@@ -19,6 +19,8 @@
  */
 import { ArrowUpRight, CircleAlert, CircleCheck, Clock3, CalendarClock } from "lucide-react";
 import type { ReactNode } from "react";
+import MeterRing from "../../components/MeterRing";
+import { METER_COLORS } from "../../components/meterTones";
 import {
   TIMELINE_LABELS,
   type HouseRow,
@@ -43,6 +45,15 @@ export function chartCount(counts: StatusCounts, key: ChartStatus): number {
 
 const pct = (n: number, total: number) => (total ? Math.round((n / total) * 100) : 0);
 
+/* The shared ring order and colours (components/meterTones.ts). */
+const RING_ORDER: ChartStatus[] = ["complete", "upcoming", "dueSoon", "attention"];
+const RING_COLORS: Record<ChartStatus, string> = {
+  complete: METER_COLORS.good,
+  upcoming: METER_COLORS.later,
+  dueSoon: METER_COLORS.due,
+  attention: METER_COLORS.missing,
+};
+
 /** Part-to-whole donut; each legend row narrows the lists to that status. */
 export function StatusDonut({
   counts,
@@ -51,40 +62,15 @@ export function StatusDonut({
   counts: StatusCounts;
   onPick: (statuses: WorkStatus[]) => void;
 }) {
-  const r = 52;
-  const c = 2 * Math.PI * r;
-  const gap = counts.total > 1 ? 2 : 0;
-  let offset = 0;
-  const arcs = CHART_STATUS.map((s) => {
-    const n = chartCount(counts, s.key);
-    const len = counts.total ? (n / counts.total) * c : 0;
-    const arc = { key: s.key, dash: Math.max(0, len - gap), offset };
-    offset += len;
-    return arc;
-  }).filter((a) => a.dash > 0);
   return (
     <div className="dash-donut">
-      <svg viewBox="0 0 140 140" className="dash-donut-svg" role="img" aria-label={`${counts.open} open of ${counts.total} items`}>
-        <circle cx="70" cy="70" r={r} className="dash-donut-track" />
-        {arcs.map((a) => (
-          <circle
-            key={a.key}
-            cx="70"
-            cy="70"
-            r={r}
-            className={`dash-donut-arc fill-${a.key}`}
-            strokeDasharray={`${a.dash} ${c - a.dash}`}
-            strokeDashoffset={-a.offset}
-            transform="rotate(-90 70 70)"
-          />
-        ))}
-        <text x="70" y="68" textAnchor="middle" className="dash-donut-value">
-          {counts.open}
-        </text>
-        <text x="70" y="88" textAnchor="middle" className="dash-donut-unit">
-          open
-        </text>
-      </svg>
+      <MeterRing
+        className="dash-donut-svg"
+        size={160}
+        slices={RING_ORDER.map((key) => ({ key, count: chartCount(counts, key), color: RING_COLORS[key] }))}
+        center={{ value: String(counts.open), label: "open" }}
+        label={`${counts.open} open of ${counts.total} items`}
+      />
       <ul className="dash-legend">
         {CHART_STATUS.map((s) => {
           const n = chartCount(counts, s.key);

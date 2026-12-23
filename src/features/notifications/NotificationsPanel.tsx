@@ -20,6 +20,7 @@ import {
   BellOff,
   CheckCheck,
   CircleAlert,
+  CalendarDays,
   Clock,
   FileWarning,
   GraduationCap,
@@ -27,8 +28,10 @@ import {
   RefreshCw,
   X,
 } from "lucide-react";
-import type { NotificationType } from "./notify";
+import type { NotificationCategory, NotificationType } from "./notify";
 import {
+  notificationCategory,
+  notificationCategoryCounts,
   groupNotifications,
   isUnread,
   metaForType,
@@ -48,6 +51,8 @@ function iconForType(type: NotificationType) {
       return FileWarning;
     case "med.low_stock":
       return Pill;
+    case "appointment.reminder":
+      return CalendarDays;
     case "checklist.assigned":
       return Clock;
     case "checklist.late":
@@ -113,9 +118,16 @@ export default function NotificationsPanel({
 }: NotificationsPanelProps) {
   const [showUnreadOnly, setShowUnreadOnly] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
-  const visible = showUnreadOnly
-    ? notifications.filter(isUnread)
-    : notifications;
+  // T652: one type at a time. A type whose last notice went away falls
+  // back to all types instead of an empty list under a missing choice.
+  const [pickedType, setPickedType] = useState<NotificationCategory | "all">("all");
+  const types = notificationCategoryCounts(notifications);
+  const typeFilter = types.some((type) => type.id === pickedType) ? pickedType : "all";
+  const visible = notifications.filter(
+    (row) =>
+      (!showUnreadOnly || isUnread(row)) &&
+      (typeFilter === "all" || notificationCategory(row.type) === typeFilter),
+  );
   // Batches 51/52/58: collapse repeats about one subject into a single
   // counted row; the members stay individually reachable via expansion.
   const groups = groupNotifications(visible);
@@ -170,10 +182,23 @@ export default function NotificationsPanel({
   }
 
   return (
-    <div className="notif-panel" role="region" aria-label="Notifications">
+    <div className={`notif-panel${onClose ? "" : " is-hosted"}`} role="region" aria-label="Notifications">
       <div className={`notif-panel-head${onClose ? "" : " is-hosted"}`}>
         {onClose && <h2>Notifications</h2>}
         <div className="notif-panel-actions">
+          {types.length > 1 && (
+            <select
+              className="notif-type-filter"
+              aria-label="Show notification type"
+              value={typeFilter}
+              onChange={(event) => setPickedType(event.target.value as NotificationCategory | "all")}
+            >
+              <option value="all">All types ({notifications.length})</option>
+              {types.map((type) => (
+                <option key={type.id} value={type.id}>{type.label} ({type.count})</option>
+              ))}
+            </select>
+          )}
           <Toggle
             className="notif-filter-toggle"
             pressed={showUnreadOnly}
@@ -223,7 +248,11 @@ export default function NotificationsPanel({
       ) : visible.length === 0 ? (
         <div className="notif-state">
           <BellOff size={22} aria-hidden="true" />
-          <p>{showUnreadOnly ? "No unread notifications." : "You're all caught up."}</p>
+          <p>
+            {!showUnreadOnly
+              ? "You're all caught up."
+              : typeFilter === "all" ? "No unread notifications." : "No unread notifications of this type."}
+          </p>
           <small>
             {showUnreadOnly
               ? "Everything here has been read."

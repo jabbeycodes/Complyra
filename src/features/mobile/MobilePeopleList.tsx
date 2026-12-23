@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { plainText } from "../../data/plainText";
 import { ChevronRight, Search } from "lucide-react";
 import "./peoplePhone.css";
 import { centralTodayIso } from "./mar";
@@ -151,7 +152,7 @@ export default function MobilePeopleList({
               >
                 <PersonAvatar person={person} size={48} />
                 <span className="msh-row-main">
-                  <strong>{person.name}</strong>
+                  <strong>{plainText(person.name)}</strong>
                   {meta.length > 0 && <small>{meta.join(" · ")}</small>}
                   {status && (
                     <small className={`msh-person-status is-${status.tone}`}>

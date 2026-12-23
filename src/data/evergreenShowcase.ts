@@ -11,6 +11,11 @@
  * never imports this file. Rows are matched to what is already on file through
  * `existing`, staff are matched by username (hosted staff ids differ from the
  * fixture's), and staff seats that are not in `users` are left untouched.
+ *
+ * Run it again any time within SHOWCASE_FRESH_DAYS of the first run and nothing
+ * lapses. After that, records the database will not let anyone edit (active
+ * medication orders, signed consents, signed training) reach their own review
+ * dates, as real ones would.
  */
 import { createHash } from "node:crypto";
 import { PACKET_COPY_VERSION, PACKET_ITEMS, PACKET_SECTIONS, HEALTH_SCOPE } from "./consentPackets";
@@ -56,7 +61,7 @@ export interface ShowcaseInput {
 
 /** What the writer reads first, so a row on file is reused, never duplicated. */
 export const SHOWCASE_EXISTING: Record<string, string> = {
-  clinical_renewals: "id,individual_id,kind",
+  clinical_renewals: "id,individual_id,kind,next_due_on,file_id",
   emergency_drills: "id,site_id,month_key,drill_type",
   equipment_month_logs: "id,equipment_id,month_key",
   hm_weekly_checklists: "id,site_id,week_of,status",
@@ -74,6 +79,8 @@ export const SHOWCASE_EXISTING: Record<string, string> = {
   training_checklists: "id,individual_id,staff_user_id,items",
   training_requirements: "id,user_id,topic_id,site_id,individual_id,status",
 };
+
+export const SHOWCASE_FRESH_DAYS = 90;
 
 /** Staff seats of the published demo. */
 export const SHOWCASE_USERNAMES = [
@@ -344,7 +351,10 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
   const evidence: ShowcaseRow[] = [];
   PEOPLE.forEach((story, index) => annuals.forEach(([kind, title, ago, evidenceKind]) => {
     const done = day(-ago - index * 9);
-    const file = chartFile(`annual-${story.key}-${kind}`, story, "renewal", `${title} ${done.slice(0, 4)}`, [`Completed: ${done}`, `Next due: ${addMonths(done, 12)}`, "Result: No new concerns. Continue the current plan."], { evidence_kind: evidenceKind });
+    // Keep an annual that is still current, so its dates go on matching the PDF behind it.
+    const kept = existing.clinical_renewals?.find((row) => row.individual_id === story.id && row.kind === kind && row.file_id && String(row.next_due_on ?? "") > day(45));
+    if (kept) return;
+    const file = chartFile(`annual-${story.key}-${kind}-${done}`, story, "renewal", `${title} ${done.slice(0, 4)}`, [`Completed: ${done}`, `Next due: ${addMonths(done, 12)}`, "Result: No new concerns. Continue the current plan."], { evidence_kind: evidenceKind });
     evidence.push(file);
     renewals.push({
       id: idFor("clinical_renewals", { individual_id: story.id, kind }), agency_id: AGENCY_ID, individual_id: story.id, kind, title, interval_months: 12,
@@ -792,7 +802,8 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
     id: showcaseId(`course:${key}`), agency_id: AGENCY_ID, title, description, category, credit_hours: hours, delivery_type: delivery, status: "published", created_by: sarah.id, created_at: at(-100), published_at: at(-99),
   })));
   const assigned = roster.flatMap((member, person_) => COURSES.map((course, index) => ({ member, course, index, open: index >= 7 && (person_ + index) % 2 === 0 })));
-  push("training_course_assignments", "insert", assigned.map(({ member, course, index, open }) => ({
+  // Refreshed, so a course still to do never slips past its due date between runs.
+  push("training_course_assignments", "upsert", assigned.map(({ member, course, index, open }) => ({
     id: showcaseId(`assignment:${member.username}:${course[0]}`), agency_id: AGENCY_ID, course_id: showcaseId(`course:${course[0]}`), user_id: member.id, due_on: open ? day(30 + index) : day(-20), assigned_by: sarah.id, assigned_by_name: sarah.name, assigned_at: at(-98),
   })), "course_id,user_id");
   push("training_course_completions", "insert", assigned.filter((row) => !row.open).map(({ member, course: [key, title, , hours, delivery], index }) => {

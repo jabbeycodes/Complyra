@@ -8,6 +8,7 @@
  * Display line is `street, city, ST zip`. Empty parts are omitted so a
  * missing zip never prints "undefined".
  */
+import { US_STATES } from "./usStates";
 
 export type SiteAddressParts = {
   name?: string | null;
@@ -51,12 +52,31 @@ export function siteHasLocality(parts: SiteAddressParts): boolean {
   );
 }
 
+/** City, state and zip that were typed into the street line, taken off its end. */
+const TYPED_ZIP = /[\s,]+(\d{5}(?:-\d{4})?)$/;
+function splitTypedLocality(line: string, city: string): { street: string; state: string; zip: string; otherPlace: boolean } {
+  const zip = line.match(TYPED_ZIP)?.[1] ?? "";
+  let street = zip ? line.replace(TYPED_ZIP, "") : line;
+  const named = US_STATES.find((row) => new RegExp(`[\\s,]${row.code}$|[\\s,]${row.name}$`, "i").test(street));
+  // "Missouri Ave" and "100 Columbia" are streets: a state needs a comma, a zip or the city beside it.
+  const beforeState = named ? street.replace(new RegExp(`[\\s,]+(?:${named.code}|${named.name})$`, "i"), "") : street;
+  const endsWithCity = (text: string) => fold(text).endsWith(fold(city)) && /[\s,]$/.test(text.slice(0, text.length - city.length));
+  if (named && endsWithCity(beforeState)) {
+    return { street: beforeState.slice(0, -city.length).replace(/[\s,]+$/, ""), state: named.code, zip, otherPlace: false };
+  }
+  if (named && zip) return { street: line, state: "", zip: "", otherPlace: true };
+  if (endsWithCity(street) && (zip || /,\s*$/.test(street.slice(0, -city.length)))) {
+    street = street.slice(0, -city.length).replace(/[\s,]+$/, "");
+  }
+  return { street, state: "", zip, otherPlace: false };
+}
+
 /** Quiet complete line: street, city, ST zip. */
 export function formatSiteAddressLine(parts: SiteAddressParts): string {
-  const street = cleanAddressPart(parts.address);
+  let street = cleanAddressPart(parts.address);
   let city = cleanAddressPart(parts.city);
-  const state = cleanAddressPart(parts.stateCode).toUpperCase();
-  const zip = cleanAddressPart(parts.zip);
+  let state = cleanAddressPart(parts.stateCode).toUpperCase();
+  let zip = cleanAddressPart(parts.zip);
   // Empty-states journey (2026-12-21, "MO, MO"): the agency state alone is
   // not an address. A home with no street, city or zip prints nothing, so
   // its empty address reads as empty instead of a bare (or doubled) state.
@@ -64,6 +84,15 @@ export function formatSiteAddressLine(parts: SiteAddressParts): string {
   // A city field holding the state code is not a second place name.
   if (city && state && city.toUpperCase() === state) city = "";
   if (!street && !city && !zip) return "";
+  // T706: the same city, state or zip typed into the street line and kept in
+  // its own field is written once. If the two disagree, the typed line stands.
+  if (street && city) {
+    const typed = splitTypedLocality(street, city);
+    if (typed.otherPlace || (typed.zip && zip && typed.zip.slice(0, 5) !== zip.slice(0, 5))) return street;
+    street = typed.street;
+    state = state || typed.state;
+    zip = typed.zip.length > zip.length ? typed.zip : zip;
+  }
   // A street line typed in full ("…, Columbia, MO 65201") already carries
   // the state (and maybe the zip): never append them a second time.
   if (state && !city) {

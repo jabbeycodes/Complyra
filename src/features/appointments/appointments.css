@@ -314,3 +314,42 @@
   align-items: center;
   margin: 4px 0;
 }
+
+/* ---- Reminders (T652) ---- */
+.appointment-reminders {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--color-rule);
+  border-radius: 14px;
+}
+.appointment-reminders legend {
+  padding: 0 6px;
+  font-weight: 700;
+}
+.appointment-reminder-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+.appointment-form .appointment-reminder-option {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  cursor: pointer;
+}
+.appointment-form .appointment-reminder-option input {
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  margin: 0;
+  flex: none;
+  accent-color: var(--color-h-3f5c3b);
+}
+.appointment-reminder-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
