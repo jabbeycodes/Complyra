@@ -1455,14 +1455,62 @@ button.msh-site-chip:active,
   flex: 1;
 }
 
-/* T691: Close, Preview, Download and Print, two to a row on a phone. */
+/* T733: Preview, Download and Print in one row, with Close at the top of the
+   card. Two rows held above the navigation covered the Month field on a short
+   phone. Larger text still wraps. */
 .report-run-actions {
   flex-wrap: wrap;
+  gap: 8px;
 }
 
 .report-run-actions .msh-button {
-  flex: 1 1 40%;
+  flex: 1 1 5.5rem;
   min-height: var(--tap-min);
+  padding-inline: 6px;
+}
+
+.report-scope-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.report-scope-head .msh-button {
+  flex: none;
+  width: auto;
+  min-height: var(--tap-min);
+  padding-inline: 18px;
+}
+
+/* T732: what the reports below are set to, and the way to let go of it. */
+.msh-print-for {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--color-rule);
+  border-radius: 16px;
+  background: var(--color-h-faf6ef);
+}
+
+.msh-print-for p {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 10rem;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.msh-print-for .msh-button {
+  flex: none;
+  width: auto;
+  min-height: var(--tap-min);
+  padding-inline: 18px;
 }
 
 /* The MAR's own tab bar — a pill segmented control. Batches 28–30:
@@ -1799,13 +1847,20 @@ html:has(.msh-bottomnav-remnant) {
 .app-shell.mobile-context .panel:has(.clear-of-nav) {
   overflow: clip;
 }
+/* An opened report starts right under the header. Up to 720px the page's own
+   scroll padding already clears the header; adding to it wasted a quarter of
+   a short phone (T733). */
 .report-scope-card {
   scroll-margin-top: calc(84px + env(safe-area-inset-top, 0px));
 }
-/* A field reached by keyboard stops above that row (two lines of buttons),
-   not behind it. */
+@media (max-width: 720px) {
+  .report-scope-card {
+    scroll-margin-top: 0;
+  }
+}
+/* A field reached by keyboard stops above that row, not behind it. */
 .msh-main.with-nav .report-scope-card :is(input, select, button) {
-  scroll-margin-bottom: calc(230px + env(safe-area-inset-bottom, 0px));
+  scroll-margin-bottom: calc(172px + env(safe-area-inset-bottom, 0px));
 }
 
 /* More sheet */

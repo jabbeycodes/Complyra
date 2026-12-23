@@ -124,6 +124,7 @@ import LifeEventsCard from "./lifeEvents/LifeEventsCard";
 import EmergencySheetCard from "./emergencySheet/EmergencySheetCard";
 import { emergencySheetFacts, loadEmergencySheet } from "./emergencySheet/loadEmergencySheet";
 import MonthlyPacketCard from "./monthlyPacket/MonthlyPacketCard";
+import { readPrintChoices, rememberPrint, type PrintFields } from "../data/printChoices";
 import { loadMonthlyPacket } from "./monthlyPacket/loadMonthlyPacket";
 import { canAccessReportLibrary } from "./reports/reportLibrary";
 import FamilyAccessCard from "./family/FamilyAccessCard";
@@ -442,11 +443,17 @@ export default function IndividualChart({
     }
   }
 
+  // T732: what is printed (or picked to print) here is what the Report
+  // Library opens on. Only looking at a chart changes nothing.
+  const printingHere = (patch: Partial<PrintFields> = {}) =>
+    rememberPrint(chartSession, { individualId, ...patch }, workspace?.individuals ?? []);
+
   // Issue #81: "Print profile" — agency-branded Individual face sheet with the
   // Overview content. Kept distinct from "Generate consultation", which is
   // appointment-scoped.
   async function printProfile(mode: "print" | "download" = "print") {
     if (!workspace) return;
+    printingHere();
     const file = await printableWithin(makeProfile);
     // T600: report what really happened (printed or downloaded) so the
     // Overview can say so; a silent tap was the defect.
@@ -582,6 +589,7 @@ export default function IndividualChart({
       agencyIdentity: chartSession.agencyIdentity,
       logoDataUrl: workspace.branding.logoUrl ?? null,
     });
+    printingHere({ from, to });
     await openPrintable(shiftNotesFileName(chartPerson.name, from, to), doc.output("blob") as Blob, mode);
   }
 
@@ -775,11 +783,19 @@ export default function IndividualChart({
               <EmergencySheetCard
                 profile={profile}
                 facts={emergencySheetFacts(chartPerson, chartStack)}
-                load={() => loadEmergencySheet({ api, session: chartSession, workspace, individualId })}
+                load={() => {
+                  printingHere();
+                  return loadEmergencySheet({ api, session: chartSession, workspace, individualId });
+                }}
               />
               {canAccessReportLibrary(chartSession.roleKey) && (
                 <MonthlyPacketCard
-                  load={(month) => loadMonthlyPacket({ api, session: chartSession, workspace, individualId, month })}
+                  chosenMonth={readPrintChoices(chartSession).shared.monthKey}
+                  onMonth={(monthKey) => printingHere({ monthKey })}
+                  load={(month) => {
+                    printingHere({ monthKey: month });
+                    return loadMonthlyPacket({ api, session: chartSession, workspace, individualId, month });
+                  }}
                 />
               )}
             </>

@@ -9305,6 +9305,10 @@ button.qa-row:hover {
   min-width: 0;
   font-size: 1rem;
 }
+.button.print-choices-clear {
+  margin-top: 12px;
+  min-height: var(--tap-min);
+}
 /* THERAP-CORE-GAPS-1: event reports, behavior supports, health trackers.
    Solid high-contrast surfaces only — status is always carried by text. */
 .record-list {

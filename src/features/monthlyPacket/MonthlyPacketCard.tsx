@@ -11,19 +11,23 @@ export function defaultPacketMonth(today: string): string {
 }
 
 /** T690: the clinician monthly packet on the chart Overview. */
-export default function MonthlyPacketCard({ load }: {
+export default function MonthlyPacketCard({ load, chosenMonth = "", onMonth }: {
+  /** T732: the month already chosen for printing, if any. */
+  chosenMonth?: string;
+  onMonth?: (month: string) => void;
   load: (month: string) => Promise<{ name: string; blob: Blob }>;
 }) {
   const today = centralTodayIso();
-  const [month, setMonth] = useState(() => defaultPacketMonth(today));
+  const months = Array.from({ length: 12 }, (_, back) => shiftMonth(today.slice(0, 7), -back));
+  const [month, setMonth] = useState(() => (months.includes(chosenMonth) ? chosenMonth : defaultPacketMonth(today)));
   return (
     <section className="monthly-packet" aria-labelledby="monthly-packet-heading">
       <h3 id="monthly-packet-heading">Clinician monthly packet</h3>
       <p>One month of medicines, health records, visits and notes, with space for the doctor or nurse to write and sign.</p>
       <label>
         Month
-        <select value={month} onChange={(event) => setMonth(event.target.value)}>
-          {Array.from({ length: 12 }, (_, back) => shiftMonth(today.slice(0, 7), -back)).map((key, back) => (
+        <select value={month} onChange={(event) => { setMonth(event.target.value); onMonth?.(event.target.value); }}>
+          {months.map((key, back) => (
             <option key={key} value={key}>{monthLabel(key)}{back === 0 ? " (so far)" : ""}</option>
           ))}
         </select>
