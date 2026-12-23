@@ -1,7 +1,7 @@
 import { AppointmentReminderFields } from "./AppointmentReminders";
 import { AppointmentOverlapWarning } from "./AppointmentOverlapWarning";
 import { confirmDialog } from "../../components/ConfirmDialog";
-import { findAppointmentOverlaps, saveCheckingOverlap, type AppointmentOverlaps } from "../../data/appointmentSafeguards";
+import { findAppointmentOverlaps, overlapsToConfirm, saveCheckingOverlap, type AppointmentOverlaps } from "../../data/appointmentSafeguards";
 import { Fragment, useMemo, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, MapPin, Plus } from "lucide-react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
@@ -498,7 +498,7 @@ export default function AppointmentsPage({
                   const ok = await run(
                     () =>
                       saveCheckingOverlap({
-                        overlaps: overlapsFor(row.id, row.individualId, draft),
+                        overlaps: overlapsToConfirm(row, draft, overlapsFor(row.id, row.individualId, draft)),
                         confirm: confirmDialog,
                         save: (overlapConfirmed) => api.updateAppointment(row.id, { ...draft, overlapConfirmed }),
                       }),

@@ -9,8 +9,10 @@ import {
   AppointmentOverlapError,
   appointmentAudience,
   appointmentNotice,
+  appointmentWhen,
   findAppointmentOverlaps,
   overlapLines,
+  overlapsToConfirm,
   saveCheckingOverlap,
   visitsOverlap,
 } from "./appointmentSafeguards";
@@ -45,8 +47,8 @@ test("T687: the warning says who and when; another home does not count", () => {
   const elsewhere = visit({ id: "v3", individualId: "p3", siteId: "oak" });
   const lines = overlapLines(findAppointmentOverlaps(candidate(), [visit(), housemate, elsewhere]));
   assert.deepEqual(lines, [
-    "Person One already sees Dr. Example on Tue, Mar 10, 2:00 PM to 3:00 PM.",
-    "Person Two, also at Maple House, sees Dr. Example on Tue, Mar 10, 2:00 PM to 3:00 PM. One staff member cannot go to both.",
+    "Person One already sees Dr. Example on Tue, Mar 10, 2099, 2:00 PM to 3:00 PM.",
+    "Person Two, also at Maple House, sees Dr. Example on Tue, Mar 10, 2099, 2:00 PM to 3:00 PM. One staff member cannot go to both.",
   ]);
 });
 
@@ -74,6 +76,23 @@ test("T687: nothing is saved over a clash without a yes, and a stale screen stil
   );
 });
 
+test("T687: a words-only edit of a clashing visit does not ask again; any new time does", () => {
+  const overlaps = findAppointmentOverlaps(candidate(), [visit()]);
+  const saved = candidate();
+  assert.equal(overlapsToConfirm(saved, candidate({ consultant: "Dr. Renamed" }), overlaps).samePerson.length, 0);
+  for (const moved of [{ startsOn: "2099-03-11" }, { startTime: "14:15" }, { endTime: "15:45" }, { timezone: "America/Denver" }]) {
+    assert.equal(overlapsToConfirm(saved, candidate(moved), overlaps).samePerson.length, 1, JSON.stringify(moved));
+  }
+  // A new visit has nothing to compare with: it always asks.
+  assert.equal(overlapsToConfirm(undefined, candidate(), overlaps).samePerson.length, 1);
+});
+
+test("T688: a visit outside Central time names its zone", () => {
+  assert.equal(appointmentWhen(visit()), "Tue, Mar 10, 2099, 2:00 PM to 3:00 PM");
+  assert.equal(appointmentWhen(visit({ timezone: "America/Denver" })), "Tue, Mar 10, 2099, 2:00 PM to 3:00 PM Mountain time");
+  assert.equal(appointmentWhen(visit({ timezone: "UTC" })), "Tue, Mar 10, 2099, 2:00 PM to 3:00 PM UTC");
+});
+
 const member = (userId: string, roleKey: string, siteId: string | null): Membership =>
   ({ id: userId, agencyId: "a", userId, role: "dsp", roleKey, siteId, expiresOn: null }) as Membership;
 const members = [
@@ -95,7 +114,7 @@ test("T688: staff on shift, the house manager and the scheduler are told; the ho
 test("T688: a change says the new time and the old one", () => {
   const { title, body } = appointmentNotice("appointment.changed", "Person One", visit({ startTime: "16:00", endTime: "17:00", visitAddress: "1 Main St" }), visit());
   assert.equal(title, "Appointment changed");
-  assert.equal(body, "Person One now sees Dr. Example on Tue, Mar 10, 4:00 PM to 5:00 PM. Visit at 1 Main St. Before: Dr. Example on Tue, Mar 10, 2:00 PM to 3:00 PM.");
+  assert.equal(body, "Person One now sees Dr. Example on Tue, Mar 10, 2099, 4:00 PM to 5:00 PM. Visit at 1 Main St. Before: Dr. Example on Tue, Mar 10, 2099, 2:00 PM to 3:00 PM.");
 });
 
 const login = (username: string) => ({ agencyCode: DEMO_AGENCY_CODE, username, password: DEMO_PASSWORD });

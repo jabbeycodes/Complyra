@@ -35,15 +35,26 @@ exception when invalid_parameter_value then
 end;
 $$;
 
--- "Tue, Dec 22, 2:00 PM to 3:00 PM", on the visit's own clock.
+-- "Tue, Dec 22, 2026, 2:00 PM to 3:00 PM", on the visit's own clock. A zone
+-- other than Central is named; labels match AGENCY_TIMEZONES in the app.
 create or replace function private.appointment_when(p_row public.appointments)
 returns text
 language sql
 stable
 set search_path = public, pg_temp
 as $$
-  select to_char(p_row.starts_on + p_row.start_time, 'Dy, Mon FMDD, FMHH12:MI AM')
-      || ' to ' || to_char(p_row.starts_on + p_row.end_time, 'FMHH12:MI AM');
+  select to_char(p_row.starts_on + p_row.start_time, 'Dy, Mon FMDD, YYYY, FMHH12:MI AM')
+      || ' to ' || to_char(p_row.starts_on + p_row.end_time, 'FMHH12:MI AM')
+      || case coalesce(nullif(p_row.timezone, ''), 'America/Chicago')
+           when 'America/Chicago' then ''
+           when 'America/New_York' then ' Eastern time'
+           when 'America/Denver' then ' Mountain time'
+           when 'America/Phoenix' then ' Arizona time'
+           when 'America/Los_Angeles' then ' Pacific time'
+           when 'America/Anchorage' then ' Alaska time'
+           when 'Pacific/Honolulu' then ' Hawaii time'
+           else ' ' || p_row.timezone
+         end;
 $$;
 
 create or replace function private.appointment_line(p_row public.appointments)

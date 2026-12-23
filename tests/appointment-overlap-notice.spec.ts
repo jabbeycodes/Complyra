@@ -49,7 +49,7 @@ async function scheduleTwoAtOnce(page: Page, name: string) {
 
   form = await openForm(page);
   await fill(form, "14:30", "15:30", "Dr. Second");
-  const clash = `${PERSON} already sees Dr. First on Fri, Sep 18, 2:00 PM to 3:00 PM.`;
+  const clash = `${PERSON} already sees Dr. First on Fri, Sep 18, 2026, 2:00 PM to 3:00 PM.`;
   await expect(form.getByText(clash)).toBeVisible();
   await shot(page, `form-${name}`);
   await form.getByRole("button", { name: "Save appointment" }).click();
@@ -68,17 +68,30 @@ async function scheduleTwoAtOnce(page: Page, name: string) {
   await expect(page.getByText(/Saved: Dr\. Second/)).toBeVisible();
 }
 
+/** The yes already covers these times, so changing only the reason saves without asking. */
+async function editWordsOnly(page: Page) {
+  const card = page.locator("article.appointment-card").filter({ hasText: "Dr. Second" });
+  await card.getByRole("button", { name: /Edit/ }).click();
+  const form = page.locator("form.appointment-form");
+  await expect(form.getByText("Two appointments at the same time")).toBeVisible();
+  await form.getByLabel("Reason").fill("Follow-up");
+  await form.getByRole("button", { name: /^Save/ }).click();
+  await expect(page.getByText(/Changes saved: Dr\. Second/)).toBeVisible();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+}
+
 test("a clash is asked about before saving, and staff are told on their bell", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("complyrer.viewMode", "desktop"));
   await page.goto("/");
   await signIn(page, "sarah.mitchell");
   await scheduleTwoAtOnce(page, "desktop");
+  await editWordsOnly(page);
 
   await page.getByRole("button", { name: /Sign out/ }).first().click();
   await signIn(page, "alex.morgan");
   await page.getByRole("button", { name: /notifications/i }).first().click();
   const bell = page.getByRole("dialog", { name: "Notifications" });
-  const notice = bell.getByText(`${PERSON} sees Dr. First on Fri, Sep 18, 2:00 PM to 3:00 PM.`);
+  const notice = bell.getByText(`${PERSON} sees Dr. First on Fri, Sep 18, 2026, 2:00 PM to 3:00 PM.`);
   await expect(notice).toBeVisible();
   await shot(page, "bell-desktop");
   await notice.click();

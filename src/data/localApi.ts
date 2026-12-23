@@ -12544,11 +12544,9 @@ export class LocalApi implements ComplyraApi {
     const draft = validateAppointmentDraft(patch);
     const detail = appointmentChangeDetail(row, draft);
     const before = { ...row };
-    const retimed =
-      before.startsOn !== draft.startsOn || before.startTime !== draft.startTime ||
-      before.endTime !== draft.endTime || before.timezone !== draft.timezone;
+    const { appointmentMoved, visitRetimed } = await import("./appointmentSafeguards");
     const overlap =
-      retimed && (await this.assertAppointmentFree(draft, row.individualId, row.id, patch.overlapConfirmed));
+      visitRetimed(before, draft) && (await this.assertAppointmentFree(draft, row.individualId, row.id, patch.overlapConfirmed));
     const now = new Date().toISOString();
     Object.assign(row, draft, {
       updatedBy: session.userId,
@@ -12557,7 +12555,6 @@ export class LocalApi implements ComplyraApi {
     });
     log(this.store, session, "appointment.updated", detail, "appointment", row.id);
     if (overlap) this.logAppointmentOverlap(session, row);
-    const { appointmentMoved } = await import("./appointmentSafeguards");
     if (appointmentMoved(before, row)) await this.notifyAppointment(session, "appointment.changed", row, before);
     await persistMeta(this.store);
   }

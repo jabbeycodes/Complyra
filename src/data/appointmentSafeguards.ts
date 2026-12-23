@@ -13,18 +13,25 @@
  *    removed, and in what words. Reminders after that are T652's.
  */
 import { appointmentSpan } from "./appointmentReminders";
-import { formatClock, type Appointment, type AppointmentDraft, type CaseloadAppointment } from "./appointments";
+import { AGENCY_TIMEZONES } from "./agencyIdentity";
+import { DEFAULT_APPOINTMENT_TIMEZONE, formatClock, type Appointment, type AppointmentDraft, type CaseloadAppointment } from "./appointments";
 import type { HrShift } from "./hr";
 import type { Membership, StaffAssignment } from "./types";
 
 type VisitTimes = Pick<Appointment, "startsOn" | "startTime" | "endTime" | "timezone">;
 
-/** "Tue, Dec 22, 2:00 PM to 3:00 PM", on the visit's own clock. */
-export function appointmentWhen(row: Pick<VisitTimes, "startsOn" | "startTime" | "endTime">): string {
+/** " Mountain time" for a visit outside Central; Central is the everyday clock and goes unsaid. */
+function zoneSuffix(timezone: string): string {
+  if (!timezone || timezone === DEFAULT_APPOINTMENT_TIMEZONE) return "";
+  return ` ${AGENCY_TIMEZONES.find((zone) => zone.value === timezone)?.label ?? timezone}`;
+}
+
+/** "Tue, Dec 22, 2026, 2:00 PM to 3:00 PM", on the visit's own clock. */
+export function appointmentWhen(row: VisitTimes): string {
   const day = new Date(`${row.startsOn}T12:00:00Z`).toLocaleDateString("en-US", {
-    timeZone: "UTC", weekday: "short", month: "short", day: "numeric",
+    timeZone: "UTC", weekday: "short", month: "short", day: "numeric", year: "numeric",
   });
-  return `${day}, ${formatClock(row.startTime)} to ${formatClock(row.endTime)}`;
+  return `${day}, ${formatClock(row.startTime)} to ${formatClock(row.endTime)}${zoneSuffix(row.timezone)}`;
 }
 
 /** Null while the form's date or times are still incomplete. */
@@ -60,6 +67,25 @@ export function findAppointmentOverlaps(
       (row) => row.individualId !== candidate.individualId && row.siteId === candidate.siteId && !row.completedAt,
     ),
   };
+}
+
+/** Whether an edit changes when the visit is; private.appointment_guard compares the same four. */
+export function visitRetimed(before: VisitTimes, after: VisitTimes): boolean {
+  return (
+    before.startsOn !== after.startsOn ||
+    before.startTime !== after.startTime ||
+    before.endTime !== after.endTime ||
+    before.timezone !== after.timezone
+  );
+}
+
+/** The clashes to ask about on save: none when a saved visit keeps its times. */
+export function overlapsToConfirm(
+  before: VisitTimes | undefined,
+  after: VisitTimes,
+  overlaps: AppointmentOverlaps,
+): AppointmentOverlaps {
+  return before && !visitRetimed(before, after) ? { samePerson: [], sameHome: [] } : overlaps;
 }
 
 /** One plain sentence per clash: who, with whom, when. */
@@ -139,10 +165,7 @@ function visitLine(row: NoticeVisit): string {
 /** Whether an edit changes anything the staff going would act on. */
 export function appointmentMoved(before: NoticeVisit, after: NoticeVisit | AppointmentDraft): boolean {
   return (
-    before.startsOn !== after.startsOn ||
-    before.startTime !== after.startTime ||
-    before.endTime !== after.endTime ||
-    before.timezone !== after.timezone ||
+    visitRetimed(before, after) ||
     before.consultant !== after.consultant ||
     (before.visitAddress ?? "").trim() !== (after.visitAddress ?? "").trim()
   );

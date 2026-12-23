@@ -75,7 +75,7 @@ import {
   caseloadAppointmentsFromWorkspace,
   type AppointmentDraft,
 } from "../data/appointments";
-import { findAppointmentOverlaps, saveCheckingOverlap } from "../data/appointmentSafeguards";
+import { findAppointmentOverlaps, overlapsToConfirm, saveCheckingOverlap } from "../data/appointmentSafeguards";
 import { openPrintable } from "../data/openFile";
 import { imageDataUrlForPdf } from "../data/pdfImage";
 import {
@@ -404,19 +404,20 @@ export default function IndividualChart({
   }
 
   // T687: the same overlap check as the Appointments page.
+  const caseloadVisits = () =>
+    caseloadAppointmentsFromWorkspace(workspace?.planStacks ?? [], workspace?.individuals ?? []);
   const appointmentOverlaps = (id: string | null, draft: AppointmentDraft) =>
-    findAppointmentOverlaps(
-      { ...draft, id, individualId, siteId: chartPerson.siteId },
-      caseloadAppointmentsFromWorkspace(workspace?.planStacks ?? [], workspace?.individuals ?? []),
-    );
+    findAppointmentOverlaps({ ...draft, id, individualId, siteId: chartPerson.siteId }, caseloadVisits());
   async function saveAppointment(
     id: string | null,
     draft: AppointmentDraft,
     save: (overlapConfirmed: boolean) => Promise<unknown>,
   ): Promise<boolean> {
     let saved = false;
+    const before = caseloadVisits().find((row) => row.id === id);
+    const overlaps = overlapsToConfirm(before, draft, appointmentOverlaps(id, draft));
     const ok = await run(async () => {
-      saved = await saveCheckingOverlap({ overlaps: appointmentOverlaps(id, draft), confirm: confirmDialog, save });
+      saved = await saveCheckingOverlap({ overlaps, confirm: confirmDialog, save });
     });
     return ok && saved;
   }
