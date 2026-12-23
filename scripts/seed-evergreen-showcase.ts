@@ -5,7 +5,8 @@
  * account and never writes outside the Evergreen agency.
  *
  * With a service key (local or CI; seed:evergreen calls this for you):
- *   SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… npm run seed:evergreen-showcase
+ *   SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… SUPABASE_ANON_KEY=… npm run seed:evergreen-showcase
+ * The public key is for the staff steps: they run signed in, under the same access rules as the app.
  *
  * Through the Management API's SQL endpoint, when no service key is at hand:
  *   npm run -s seed:evergreen-showcase -- --read-sql           prints the query for what is on file
@@ -24,7 +25,7 @@ import { DEMO_PASSWORD } from "../src/data/types.ts";
 
 interface OnFile {
   users: Record<string, string>;
-  others: { id: string; name: string }[];
+  others: { id: string; name: string; dspSite?: string | null }[];
   existing: Record<string, ShowcaseRow[]>;
 }
 
@@ -61,6 +62,26 @@ async function uploadFiles(client: SupabaseClient, files: ShowcaseFile[]) {
   console.log(`Evergreen showcase files: ${added} added, ${files.length - added} already there.`);
 }
 
+/** Every id about to be written, by table, for tables that carry an agency. */
+export function plannedIds(writes: ShowcaseWrite[]): Map<string, string[]> {
+  const ids = new Map<string, Set<string>>();
+  for (const { table, rows } of writes) {
+    for (const row of rows) if (row.id && row.agency_id) ids.set(table, (ids.get(table) ?? new Set()).add(String(row.id)));
+  }
+  return new Map([...ids].map(([table, set]) => [table, [...set]]));
+}
+
+/** An upsert by id would take over another agency's row, so stop before the first write if any id is theirs. */
+export async function refuseForeignRows(client: SupabaseClient, writes: ShowcaseWrite[]) {
+  for (const [table, ids] of plannedIds(writes)) {
+    for (let from = 0; from < ids.length; from += 100) {
+      const { data, error } = await client.from(table).select("id").in("id", ids.slice(from, from + 100)).neq("agency_id", AGENCY_ID).limit(1);
+      if (error) throw new Error(`${table}: ${error.message}`);
+      if (data.length) throw new Error(`${table}: row ${data[0].id} belongs to another agency. Nothing was written.`);
+    }
+  }
+}
+
 async function writeRows(client: SupabaseClient, writes: ShowcaseWrite[]) {
   for (const write of writes) {
     for (const rows of byColumns(write.rows)) {
@@ -74,11 +95,12 @@ async function writeRows(client: SupabaseClient, writes: ShowcaseWrite[]) {
 }
 
 /** Signs in as one fictional staff member with the published demo password. */
-async function asStaff<T>(url: string, key: string, username: string, work: (client: SupabaseClient, userId: string) => Promise<T>): Promise<T> {
-  const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+async function asStaff<T>(url: string, publicKey: string, username: string, expectedId: string, work: (client: SupabaseClient, userId: string) => Promise<T>): Promise<T> {
+  const client = createClient(url, publicKey, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data, error } = await client.auth.signInWithPassword({ email: emailFor(username.replace(".", " ")), password: DEMO_PASSWORD });
   if (error) throw new Error(`Demo sign-in ${username}: ${error.message}`);
   try {
+    if (data.user.id !== expectedId) throw new Error(`Demo sign-in ${username} is not the person on file. Read what is on file again.`);
     return await work(client, data.user.id);
   } finally {
     await client.auth.signOut({ scope: "local" });
@@ -86,11 +108,11 @@ async function asStaff<T>(url: string, key: string, username: string, work: (cli
 }
 
 /** What only the person can do: the nurse signs the reconciliations, and staff confirm their published shifts. */
-async function staffSteps(url: string, key: string, asNurse: ShowcaseWrite[]) {
-  if (asNurse.length) await asStaff(url, key, "cameron.price", (client) => writeRows(client, asNurse));
+async function staffSteps(url: string, publicKey: string, users: Record<string, string>, asNurse: ShowcaseWrite[]) {
+  if (asNurse.length) await asStaff(url, publicKey, "cameron.price", users["cameron.price"], (client) => writeRows(client, asNurse));
   let confirmed = 0;
   for (const username of SHOWCASE_USERNAMES) {
-    await asStaff(url, key, username, async (client, userId) => {
+    await asStaff(url, publicKey, username, users[username], async (client, userId) => {
       const { data, error } = await client.from("hr_shifts").select("id").eq("agency_id", AGENCY_ID).eq("staff_id", userId).eq("status", "published").is("acknowledged_at", null);
       if (error) throw new Error(`hr_shifts: ${error.message}`);
       for (const shift of data) {
@@ -103,28 +125,32 @@ async function staffSteps(url: string, key: string, asNurse: ShowcaseWrite[]) {
   console.log(`Evergreen showcase staff steps: ${asNurse[0]?.rows.length ?? 0} reconciliations signed, ${confirmed} shifts confirmed.`);
 }
 
-export async function seedEvergreenShowcase(admin: SupabaseClient, url: string, key: string, now = new Date()) {
+export async function seedEvergreenShowcase(admin: SupabaseClient, url: string, publicKey: string | undefined, now = new Date()) {
+  if (!publicKey) throw new Error("Set SUPABASE_ANON_KEY: the staff steps sign in with the public key.");
   const started = new Date().toISOString();
-  const members = await admin.from("memberships").select("user_id").eq("agency_id", AGENCY_ID);
+  const members = await admin.from("memberships").select("user_id,role_key,site_id").eq("agency_id", AGENCY_ID);
   if (members.error) throw new Error(`memberships: ${members.error.message}`);
   const { data: profiles, error } = await admin.from("profiles").select("id,username,full_name").in("id", members.data.map((row) => row.user_id)).order("username");
   if (error) throw new Error(`profiles: ${error.message}`);
   const people = profiles.filter((row) => (SHOWCASE_USERNAMES as readonly string[]).includes(row.username));
-  const others = profiles.filter((row) => String(row.username).startsWith(TESTER_PREFIX)).map((row) => ({ id: row.id as string, name: row.full_name as string }));
+  const others = profiles.filter((row) => String(row.username).startsWith(TESTER_PREFIX))
+    .map((row) => ({ id: row.id as string, name: row.full_name as string, dspSite: members.data.find((seat) => seat.user_id === row.id && seat.role_key === "dsp")?.site_id ?? null }));
   const existing: OnFile["existing"] = {};
   for (const [table, columns] of Object.entries(SHOWCASE_EXISTING)) {
     existing[table] = [];
     for (let from = 0; ; from += 1000) {
-      const page = await admin.from(table).select(columns).eq("agency_id", AGENCY_ID).order("id").range(from, from + 999);
+      const page = await admin.from(table).select(columns).eq("agency_id", AGENCY_ID).order(columns.split(",")[0]).range(from, from + 999);
       if (page.error) throw new Error(`${table}: ${page.error.message}`);
       existing[table].push(...(page.data as unknown as ShowcaseRow[]));
       if (page.data.length < 1000) break;
     }
   }
-  const { writes, files, asNurse } = buildEvergreenShowcase({ now, users: Object.fromEntries(people.map((row) => [row.username, row.id])), others, existing });
+  const users = Object.fromEntries(people.map((row) => [row.username, row.id]));
+  const { writes, files, asNurse } = buildEvergreenShowcase({ now, users, others, existing });
+  await refuseForeignRows(admin, [...writes, ...asNurse]);
   await uploadFiles(admin, files);
   await writeRows(admin, writes);
-  await staffSteps(url, key, asNurse);
+  await staffSteps(url, publicKey, users, asNurse);
   const notices = await admin.from("notifications").update({ read_at: now.toISOString() }).eq("agency_id", AGENCY_ID).is("read_at", null).in("type", SEED_NOTICES).gte("created_at", started);
   if (notices.error) throw new Error(`notifications: ${notices.error.message}`);
   console.log(`Evergreen showcase: ${writes.reduce((sum, write) => sum + write.rows.length, 0)} rows across ${new Set(writes.map((write) => write.table)).size} tables.`);
@@ -141,11 +167,25 @@ export function readSql(): string {
   const usernames = SHOWCASE_USERNAMES.map(quote).join(", ");
   return `select jsonb_build_object(
   'users', (select jsonb_object_agg(p.username, p.id) from public.profiles p join public.memberships m on m.user_id = p.id where m.agency_id = ${quote(AGENCY_ID)} and p.username in (${usernames})),
-  'others', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'name', p.full_name) order by p.username), '[]') from public.profiles p join public.memberships m on m.user_id = p.id where m.agency_id = ${quote(AGENCY_ID)} and p.username like ${quote(`${TESTER_PREFIX}%`)}),
+  'others', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'name', p.full_name, 'dspSite', case when m.role_key = 'dsp' then m.site_id end) order by p.username), '[]') from public.profiles p join public.memberships m on m.user_id = p.id where m.agency_id = ${quote(AGENCY_ID)} and p.username like ${quote(`${TESTER_PREFIX}%`)}),
   'existing', jsonb_build_object(${tables.join(",\n    ")})) as on_file;`;
 }
 
-export function applySql(writes: ShowcaseWrite[]): string {
+/** Stops the whole transaction when the file is stale: a person who is not that Evergreen member, or an id another agency holds. */
+function guardSql(writes: ShowcaseWrite[], { users, others }: Pick<OnFile, "users" | "others">): string {
+  const agency = quote(AGENCY_ID);
+  const people = [...Object.entries(users).map(([name, id]) => ({ id, name })), ...others.map(({ id }) => ({ id, name: null }))];
+  const checks = [...plannedIds(writes)].map(([table, ids]) =>
+    `  if exists (select 1 from public.${table} where agency_id <> ${agency} and id = any (${quote(`{${ids.join(",")}}`)}::uuid[])) then raise exception '${table}: a row belongs to another agency'; end if;`);
+  return `do $guard$ begin
+  if exists (select 1 from jsonb_to_recordset(${quote(JSON.stringify(people))}::jsonb) as f(id uuid, name text) where not exists (
+    select 1 from public.memberships m join public.profiles p on p.id = m.user_id
+    where m.agency_id = ${agency} and p.id = f.id and case when f.name is null then p.username like ${quote(`${TESTER_PREFIX}%`)} else p.username = f.name end)) then raise exception 'on-file staff are not the current Evergreen members'; end if;
+${checks.join("\n")}
+end $guard$;`;
+}
+
+export function applySql(writes: ShowcaseWrite[], people: Pick<OnFile, "users" | "others">): string {
   const statements = writes.flatMap((write) => byColumns(write.rows).map((rows) => {
     const columns = Object.keys(rows[0]);
     const from = `jsonb_populate_recordset(null::public.${write.table}, ${quote(JSON.stringify(rows))}::jsonb) r`;
@@ -158,7 +198,7 @@ export function applySql(writes: ShowcaseWrite[]): string {
       : `${insert} on conflict (${write.conflict}) do update set ${columns.filter((name) => name !== "id").map((name) => `${name} = excluded.${name}`).join(", ")} where t.agency_id = ${quote(AGENCY_ID)};`;
   }));
   const notices = `update public.notifications set read_at = now() where agency_id = ${quote(AGENCY_ID)} and read_at is null and type in (${SEED_NOTICES.map(quote).join(", ")}) and created_at >= transaction_timestamp();`;
-  return ["begin;", ...statements, notices, "commit;"].join("\n"); // All or nothing.
+  return ["begin;", guardSql(writes, people), ...statements, notices, "commit;"].join("\n"); // All or nothing.
 }
 
 /** Accepts the plain object or the SQL endpoint's [{ on_file }] reply. */
@@ -170,15 +210,22 @@ function onFile(path: string): OnFile {
 async function main() {
   const [mode, path] = process.argv.slice(2);
   if (mode === "--read-sql") return console.log(readSql());
-  if (mode === "--sql") return console.log(applySql(buildEvergreenShowcase({ now: new Date(), ...onFile(path) }).writes));
+  if (mode === "--sql") {
+    const found = onFile(path);
+    return console.log(applySql(buildEvergreenShowcase({ now: new Date(), ...found }).writes, found));
+  }
   const url = process.env.SUPABASE_URL ?? process.env.VITE_SUPABASE_URL;
-  const publicKey = mode === "--files" || mode === "--staff";
-  const key = publicKey ? process.env.SUPABASE_ANON_KEY : process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) throw new Error(`Set SUPABASE_URL and ${publicKey ? "SUPABASE_ANON_KEY" : "SUPABASE_SERVICE_ROLE_KEY"} first.`);
-  if (!publicKey) return seedEvergreenShowcase(createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } }), url, key);
-  const { files, asNurse } = buildEvergreenShowcase({ now: new Date(), ...onFile(path) });
-  if (mode === "--staff") return staffSteps(url, key, asNurse);
-  await asStaff(url, key, "sarah.mitchell", (client) => uploadFiles(client, files));
+  const publicKey = process.env.SUPABASE_ANON_KEY;
+  if (!url || !publicKey) throw new Error("Set SUPABASE_URL and SUPABASE_ANON_KEY first.");
+  if (mode !== "--files" && mode !== "--staff") {
+    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!serviceKey) throw new Error("Set SUPABASE_SERVICE_ROLE_KEY first.");
+    return seedEvergreenShowcase(createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } }), url, publicKey);
+  }
+  const found = onFile(path);
+  const { files, asNurse } = buildEvergreenShowcase({ now: new Date(), ...found });
+  if (mode === "--staff") return staffSteps(url, publicKey, found.users, asNurse);
+  await asStaff(url, publicKey, "sarah.mitchell", found.users["sarah.mitchell"], (client) => uploadFiles(client, files));
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {

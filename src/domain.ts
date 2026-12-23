@@ -56,6 +56,8 @@ export interface Plan {
   individualId?: string;
   /** T572: when this version was uploaded (ISO), when the record knows it. */
   uploadedAt?: string | null;
+  /** T675: whether the original file is stored with this version (some older records hold details only). */
+  hasFile?: boolean;
 }
 export const DEMO_DATE = "2026-09-11";
 export const categories: Category[] = [

@@ -333,6 +333,9 @@ export interface SignatureAreaOptions extends FlowOptions {
   lineOffset?: number;
 }
 
+/** What a heading above a signature row must keep with it (see `keepWith`). */
+export const SIGNATURE_ROW_HEIGHT = WRITE_IN_LINE_GAP + 16;
+
 /**
  * A row of labeled signature / date lines (e.g. Signature | Date). Reserves the
  * whole row so it never splits across a page break. Returns the y after the
@@ -398,6 +401,40 @@ export interface TableOptions extends FlowOptions {
   minRowHeight?: number;
   /** Draw vertical separators between columns (full grid) rather than just an outer box. */
   grid?: boolean;
+}
+
+/** Width of each character at 1pt, per font: measuring is slow, and a sheet measures the same letters thousands of times. */
+const GLYPHS = new Map<string, Map<string, number>>();
+
+function drawnWidth(doc: jsPDF, line: string): number {
+  const size = doc.getFontSize();
+  const { fontName, fontStyle } = doc.getFont();
+  // The scale factor is in the key because widths come back in the document's own unit.
+  const key = `${fontName}|${fontStyle}|${doc.internal.scaleFactor}`;
+  const glyphs = GLYPHS.get(key) ?? new Map<string, number>();
+  GLYPHS.set(key, glyphs);
+  let sum = 0;
+  for (const char of line) {
+    let width = glyphs.get(char);
+    if (width === undefined) glyphs.set(char, (width = doc.getTextWidth(char) / size));
+    sum += width;
+  }
+  return sum * size;
+}
+
+/**
+ * Wrap text to a width it really fits. `splitTextToSize` measures with kerning,
+ * but the PDF is drawn without it, so a line full of pairs like "To" or "AV"
+ * came out up to 15pt too long and crossed the table border (T706).
+ */
+export function wrapText(doc: jsPDF, text: string, width: number): string[] {
+  let target = width;
+  for (;;) {
+    const lines = doc.splitTextToSize(text, target) as string[];
+    const over = Math.max(0, ...lines.map((line) => drawnWidth(doc, line))) - width;
+    if (over <= 0 || target <= width * 0.8) return lines;
+    target -= Math.max(over, 1);
+  }
 }
 
 function drawColumnBorders(
@@ -483,7 +520,7 @@ export function renderTable(
     doc.setFont("helvetica", "normal");
     doc.setFontSize(fontSize);
     const wrapped = columns.map((col, i) =>
-      doc.splitTextToSize(row[i] ?? "", col.width - padding * 2),
+      wrapText(doc, row[i] ?? "", col.width - padding * 2),
     );
     const rowHeight = Math.max(
       minRowHeight,

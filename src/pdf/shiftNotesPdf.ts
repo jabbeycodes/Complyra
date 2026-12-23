@@ -57,10 +57,6 @@ function paintRow(
   }
   let cursor = x;
   cells.forEach((cell, index) => {
-    if (cell.header) {
-      doc.setFillColor(236, 236, 236);
-      doc.rect(cursor, top, cell.width, measured.height, "F");
-    }
     doc.setDrawColor(60, 60, 60);
     doc.setLineWidth(0.4);
     doc.rect(cursor, top, cell.width, measured.height);
@@ -89,10 +85,8 @@ function paintSignature(
     top = margin;
   }
   const labelWidth = 148;
-  doc.setFillColor(236, 236, 236);
   doc.setDrawColor(60, 60, 60);
   doc.setLineWidth(0.4);
-  doc.rect(x, top, labelWidth, height, "F");
   doc.rect(x, top, labelWidth, height);
   doc.rect(x + labelWidth, top, width - labelWidth, height);
   doc.setFont("helvetica", "bold");
@@ -120,9 +114,8 @@ function titleBar(doc: jsPDF, text: string, x: number, y: number, width: number,
     doc.addPage();
     top = margin;
   }
-  doc.setFillColor(232, 232, 232);
   doc.setDrawColor(60, 60, 60);
-  doc.rect(x, top, width, 18, "FD");
+  doc.rect(x, top, width, 18);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(11);
   doc.setTextColor(20, 20, 20);
@@ -209,6 +202,11 @@ export function buildShiftNotesPdf(input: {
     const times = clinicianTimes(note);
     const place = note.location?.trim() || input.siteName;
     y += 8;
+    // A note's heading rows stay with its first scored task.
+    if (y + 96 > PAGE_BOTTOM) {
+      doc.addPage();
+      y = margin;
+    }
     y = paintRow(doc, margin, y, [
       { text: `Date:  ${formatTherapDate(note.noteDate)}`, width: quarter },
       { text: `Begin Time:  ${times.beginLabel || "—"}`, width: quarter },

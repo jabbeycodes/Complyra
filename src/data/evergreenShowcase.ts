@@ -11,16 +11,23 @@
  * never imports this file. Rows are matched to what is already on file through
  * `existing`, staff are matched by username (hosted staff ids differ from the
  * fixture's), and staff seats that are not in `users` are left untouched.
+ *
+ * Run it again any time within SHOWCASE_FRESH_DAYS of the first run and nothing
+ * lapses. After that, records the database will not let anyone edit (active
+ * medication orders, signed consents, signed training) reach their own review
+ * dates, as real ones would.
  */
 import { createHash } from "node:crypto";
 import { PACKET_COPY_VERSION, PACKET_ITEMS, PACKET_SECTIONS, HEALTH_SCOPE } from "./consentPackets";
 import { DEFAULT_BINDER_TEMPLATE } from "./newHireBinder";
 import { addDaysIso, buildChecklistItems, weekOfSundayIso } from "./hmChecklist";
-import { centralTodayIso } from "./menuRecords";
-import { blankSafetyLines, drillsForMonth, type DrillType } from "./monthlyChecks";
+import { centralTodayIso, type MealSlot } from "./menuRecords";
+import { blankSafetyLines, drillsForMonth, monthDueOn, type DrillType } from "./monthlyChecks";
 import { addMonths, type IndividualProfile } from "./planStack";
 import { RIGHTS_PACKET_COPY_VERSION } from "./rightsPackets";
 import { AGENCY_ID, createEvergreenSeed } from "./seed";
+import { MEAL_DUE_MINUTES } from "./shiftAccountability";
+import { siteFactsFrom } from "./siteReview";
 import { blankDelegationForm, blankDelegationRoster, DELEGATION_COMPETENCY_ITEMS } from "./types";
 import { STARTER_POLICY_DOCUMENTS } from "./starterDocuments";
 import { SELF_PACED_ATTESTATION } from "../features/training/courseCatalog";
@@ -49,14 +56,14 @@ export interface ShowcaseInput {
   /** username → auth user id. Only these staff receive records. */
   users: Record<string, string>;
   /** Extra Evergreen seats (the QA tester sign-ins): their staff files are completed, but they get no shifts or courses. */
-  others?: { id: string; name: string }[];
+  others?: { id: string; name: string; /** The home this seat works at as a DSP, if it does. */ dspSite?: string | null }[];
   /** Rows on file, by table, with the columns in SHOWCASE_EXISTING. */
   existing: Record<string, ShowcaseRow[]>;
 }
 
 /** What the writer reads first, so a row on file is reused, never duplicated. */
 export const SHOWCASE_EXISTING: Record<string, string> = {
-  clinical_renewals: "id,individual_id,kind",
+  clinical_renewals: "id,individual_id,kind,next_due_on,file_id",
   emergency_drills: "id,site_id,month_key,drill_type",
   equipment_month_logs: "id,equipment_id,month_key",
   hm_weekly_checklists: "id,site_id,week_of,status",
@@ -69,11 +76,16 @@ export const SHOWCASE_EXISTING: Record<string, string> = {
   hr_staffing_patterns: "id,notes",
   medication_reconciliations: "id,status",
   notifications: "id,type,read_at",
+  med_dose_marks: "id,medication_id,dose_date,dose_time",
   requirement_definitions: "id,status,due_on",
+  shift_notes: "id,deleted_at",
+  site_facts: "site_id,facts",
   site_reviews: "id,site_id",
   training_checklists: "id,individual_id,staff_user_id,items",
   training_requirements: "id,user_id,topic_id,site_id,individual_id,status",
 };
+
+export const SHOWCASE_FRESH_DAYS = 90;
 
 /** Staff seats of the published demo. */
 export const SHOWCASE_USERNAMES = [
@@ -106,11 +118,15 @@ function centralClock(at: Date): string {
   return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}`;
 }
 
+/** The day note keeps the id it had before evening and overnight notes were added. */
+const noteKey = (person: string, date: string, block: string) => `note:${person}:${date}${block === "day" ? "" : `:${block}`}`;
 const snake = (key: string) => key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
 const CEDAR = "00000000-0000-4000-8000-000000000011";
 const WILLOW = "00000000-0000-4000-8000-000000000012";
 const person = (n: number) => `00000000-0000-4000-8000-000000000${n}`;
 const DAY = "7a–3p";
+const EVENING = "3p–11p";
+const OVERNIGHT = "11p–7a";
 
 interface PersonStory {
   id: string; key: string; name: string; siteId: string; doctor: string; practice: string; signer: string; authority: string; relationship: string;
@@ -174,6 +190,18 @@ const PEOPLE: PersonStory[] = [
   },
 ];
 
+/** Meals for the two people the walkthrough fixture has none for. */
+const MENUS: Record<string, Record<MealSlot, string[]>> = {
+  morgan: {
+    breakfast: ["Oatmeal, a banana, and milk", "Scrambled eggs, wheat toast, and juice", "Yogurt, granola, and berries"], lunch: ["Turkey sandwich, apple slices, and water", "Chicken soup, crackers, and grapes"],
+    dinner: ["Baked chicken, rice, and green beans", "Spaghetti with meat sauce and salad", "Fish tacos, corn, and slaw"], snack: ["Popcorn and water", "Cheese and crackers"],
+  },
+  harper: {
+    breakfast: ["Whole-grain cereal, berries, and milk", "Egg-white omelet and toast", "Peach slices, toast, and yogurt"], lunch: ["Low-salt vegetable soup and half a sandwich", "Grilled chicken salad and fruit"],
+    dinner: ["Baked fish, brown rice, and broccoli", "Turkey meatloaf, sweet potato, and peas", "Bean chili, no added salt, and cornbread"], snack: ["Apple slices", "Unsalted nuts and water"],
+  },
+};
+
 const PRESCRIBED: Record<string, { schedule: string; route?: string; reason: string; by: string }> = {
   Levetiracetam: { schedule: "Twice a day", reason: "Seizure control", by: "Dr. Priya Shah" },
   Lorazepam: { schedule: "As needed", reason: "Seizure lasting over five minutes or severe anxiety", by: "Dr. Priya Shah" },
@@ -187,17 +215,30 @@ const PRESCRIBED: Record<string, { schedule: string; route?: string; reason: str
 };
 
 /**
- * Healthy, not perfect (founder ruling): the screenshots must show what a
- * missing item looks like, so no score may read 100%. These few gaps are on
- * purpose. All are paperwork; no dose, consent or staff clearance is open.
+ * Healthy, not perfect (founder ruling, 2026-12-22): the agency and audit
+ * scores read in the high 80s to low 90s, and people can see what a missing
+ * item looks like. The app works the scores out from these records; nothing
+ * here writes a score. Every gap is on purpose, and a later run closes the
+ * older ones and opens new ones, as a real home's would move.
+ *
+ * One DSP also has one Shift note and one dose record missing (see `slip`).
+ * Consents, plans, annuals and staff clearance are all in place.
  */
-const LATE_REQUIREMENT = 736;
-const IN_REVIEW_REQUIREMENT = 709;
+const LATE_REQUIREMENTS: Record<number, number> = { 736: -4, 738: -6, 807: -9 };
+const IN_REVIEW_REQUIREMENTS = [709, 809];
+/** The equipment behind the two late equipment checks: its newest monthly check is not on file either. */
+const UNCHECKED_EQUIPMENT = [{ person: "Morgan Pruitt", name: "Gait belt" }, { person: "Harper Soto", name: "Shower chair" }];
 const MISSED_CHECKLISTS: { site: string; weeksAgo: number }[] = [
   { site: CEDAR, weeksAgo: 3 },
+  { site: CEDAR, weeksAgo: 6 },
   { site: WILLOW, weeksAgo: 2 },
   { site: WILLOW, weeksAgo: 5 },
+  { site: WILLOW, weeksAgo: 7 },
 ];
+/** One scheduled drill not run at each home. Never the fire or medical drill. */
+const MISSED_DRILLS: { site: string; monthsAgo: number }[] = [{ site: CEDAR, monthsAgo: 1 }, { site: WILLOW, monthsAgo: 2 }];
+/** Willow's site review found one thing to fix. */
+const REVIEW_FINDING = { site: WILLOW, line: "ext-grounds", comment: "Back gate latch sticks. Repair requested." };
 
 /** The register, one plain title each. Ids are the seed's own requirement ids. */
 const REQUIREMENTS: [id: number, person: number | null, site: string, title: string, category: string, owner: string, dueIn: number, soon?: boolean][] = [
@@ -276,6 +317,29 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
   const homeOf = (username: string) => (team[WILLOW].includes(username) ? WILLOW : CEDAR);
   const manager = (site: string) => (site === WILLOW ? james : sarah);
   const fixtureStaff = new Map(db.profiles.map((row) => [row.id, input.users[row.username] ?? null]));
+
+  /* ---- who is on shift, and the one slip ---- */
+  const thisWeek = weekOfSundayIso(today);
+  const nowClock = centralClock(now).slice(11);
+  /** The schedule starts this week, and always holds yesterday: a note is owed only for a shift someone worked. */
+  const scheduleFrom = [thisWeek, day(-1)].sort()[0];
+  const cover: Record<string, [weekday: string, evening: string, float: string]> = { [CEDAR]: ["alex.morgan", "taylor.reed", "cameron.price"], [WILLOW]: ["jordan.lee", "casey.adams", "james.wilson"] };
+  const weekdayOf = (date: string) => new Date(`${date}T12:00:00Z`).getUTCDay(); // 0 = Sunday
+  const onShift = (site: string, date: string) => {
+    const [first, second, float] = cover[site];
+    const weekday = weekdayOf(date);
+    return { day: staff(weekday >= 1 && weekday <= 5 ? first : float), evening: staff(weekday === 1 || weekday === 2 ? float : second) };
+  };
+  /** Nobody is scheduled overnight, so the app asks one of the home's DSPs for that note: the third turn through the list by name. */
+  const overnightWriter = (site: string) => {
+    const dsps = [...cover[site].slice(0, 2).map(staff), ...(input.others ?? []).filter((seat) => seat.dspSite === site)].sort((a, b) => a.name.localeCompare(b.name));
+    return dsps[2 % dsps.length];
+  };
+  /** The shift a Cedar DSP works each day, and the note and dose record that shift can leave behind. */
+  const slip = (date: string) => (weekdayOf(date) >= 1 && weekdayOf(date) <= 5
+    ? { block: "day", ends: "15:00", medication: "Sertraline", time: "08:00" } as const
+    : { block: "evening", ends: "23:00", medication: "Levetiracetam", time: "20:00" } as const);
+  const SLIP_PERSON = "morgan";
 
   const initials = (name: string) => name.split(" ").map((part) => part[0]).join("");
 
@@ -357,7 +421,10 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
   const evidence: ShowcaseRow[] = [];
   PEOPLE.forEach((story, index) => annuals.forEach(([kind, title, ago, evidenceKind]) => {
     const done = day(-ago - index * 9);
-    const file = chartFile(`annual-${story.key}-${kind}`, story, "renewal", `${title} ${done.slice(0, 4)}`, [`Completed: ${done}`, `Next due: ${addMonths(done, 12)}`, "Result: No new concerns. Continue the current plan."], { evidence_kind: evidenceKind });
+    // Keep an annual that is still current, so its dates go on matching the PDF behind it.
+    const kept = existing.clinical_renewals?.find((row) => row.individual_id === story.id && row.kind === kind && row.file_id && String(row.next_due_on ?? "") > day(45));
+    if (kept) return;
+    const file = chartFile(`annual-${story.key}-${kind}-${done}`, story, "renewal", `${title} ${done.slice(0, 4)}`, [`Completed: ${done}`, `Next due: ${addMonths(done, 12)}`, "Result: No new concerns. Continue the current plan."], { evidence_kind: evidenceKind });
     evidence.push(file);
     renewals.push({
       id: idFor("clinical_renewals", { individual_id: story.id, kind }), agency_id: AGENCY_ID, individual_id: story.id, kind, title, interval_months: 12,
@@ -371,8 +438,15 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
   push("chart_files", "insert", [...evidence, ...scripts.values()]);
   push("clinical_renewals", "upsert", renewals);
   const timesOf = (medicationId: string) => [...(db.medInventory?.find((row) => row.medicationId === medicationId)?.doseTimes ?? [])].sort();
-  const nowClock = centralClock(now).slice(11);
-  const signedToday = (medicationId: string) => timesOf(medicationId).filter((time) => time <= nowClock).length;
+  const doseKey = (medication: unknown, date: unknown, time: unknown) => `${medication}|${date}|${time}`;
+  const slipDose = (date: string) => ({ medication: meds.find(({ med }) => med.name === slip(date).medication)!.id, date, time: slip(date).time });
+  // A signed dose can never be taken back, so the open one is the newest slip that is past its hour and not signed on file.
+  // Today's is left alone either way: signing it now would leave nothing to show later in the day.
+  const marked = new Set((existing.med_dose_marks ?? []).map((row) => doseKey(row.medication_id, row.dose_date, row.dose_time)));
+  const openDose = [0, -1, -2, -3].map((offset) => slipDose(day(offset)))
+    .find(({ medication, date, time }) => Date.parse(centralInstant(date, time)) + 3_600_000 < now.getTime() && !marked.has(doseKey(medication, date, time)));
+  const unsigned = new Set([slipDose(today), ...(openDose ? [openDose] : [])].map(({ medication, date, time }) => doseKey(medication, date, time)));
+  const signedToday = (medicationId: string) => timesOf(medicationId).filter((time) => time <= nowClock && !unsigned.has(doseKey(showcaseId(medicationId), today, time))).length;
   const counted = (med: (typeof meds)[number]["med"]) => (med.kind === "prn" ? med.remainingPills : 45 * med.pillsPerDay);
   push("medications", "upsert", meds.map(({ med, id }) => ({
     id, agency_id: AGENCY_ID, individual_id: med.individualId, name: med.name, strength: med.strength, kind: med.kind, controlled: med.controlled, pills_per_day: med.pillsPerDay,
@@ -408,9 +482,8 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
     id: showcaseId(`delivery:${med.id}`), agency_id: AGENCY_ID, medication_id: id, counted_on: day(-1), remaining_pills: counted(med), pills_per_day: med.pillsPerDay, recorded_by: nurse.id, created_at: at(-1, "22:30"),
   })));
   push("med_dose_marks", "insert", scheduled.flatMap(({ med, id, story }) => {
-    const givers = team[story.siteId].slice(0, 2).map(staff);
-    return Array.from({ length: 36 }, (_, i) => i - 35).flatMap((offset) => timesOf(med.id).filter((time) => offset < 0 || time <= nowClock).map((time) => {
-      const giver = givers[(Math.abs(offset) + (time < "12:00" ? 0 : 1)) % givers.length];
+    return Array.from({ length: 36 }, (_, i) => i - 35).flatMap((offset) => timesOf(med.id).filter((time) => (offset < 0 || time <= nowClock) && !unsigned.has(doseKey(id, day(offset), time))).map((time) => {
+      const giver = onShift(story.siteId, day(offset))[time < "15:00" ? "day" : "evening"];
       const due = Date.parse(at(offset, time));
       return {
         id: showcaseId(`mark:${med.id}:${day(offset)}:${time}`), agency_id: AGENCY_ID, individual_id: story.id, medication_id: id, dose_date: day(offset), dose_time: time, status: "given",
@@ -566,24 +639,39 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
   push("isp_programs", "insert", convert(db.ispPrograms, { add: { effective_on: PLAN.implementationStart, expires_on: PLAN.implementationEnd, status: "approved", approved_by: sarah.id, approved_by_name: sarah.name, approved_at: "2026-06-25T15:00:00.000Z" } }));
   push("isp_program_tasks", "insert", convert(db.ispProgramTasks));
   const alex = staff("alex.morgan");
-  const jordan = staff("jordan.lee");
-  // One missing day in the fixture, and today's note once the day shift is under way.
-  const added = [
-    { story: PEOPLE[1], offset: -1, summary: "Day: Morgan left for work on time and called when the shift ended. Lunch was packed the night before." },
-    ...(nowClock < "09:00" ? [] : PEOPLE.map((story) => ({ story, offset: 0, summary: `Day: ${story.name.split(" ")[0]} worked on "${story.goals[0].toLowerCase()}" with support. Mood was good and meals went well.` }))),
-  ].map(({ story, offset, summary }) => {
-    const program = db.ispPrograms.find((row) => row.individualId === story.id)!;
-    const author = story.siteId === CEDAR ? alex : jordan;
-    const written = new Date(Math.min(Date.parse(at(offset, "14:40")), now.getTime())).toISOString();
-    return {
-      program,
-      note: {
-        id: showcaseId(`note:${story.key}:${day(offset)}`), agency_id: AGENCY_ID, individual_id: story.id, program_id: showcaseId(program.id), note_date: day(offset), shift: DAY, summary,
-        time_spent_minutes: 75, staff_user_id: author.id, staff_name: author.name, created_at: written, updated_at: written, deleted_at: null,
-      },
-    };
-  });
-  const notes = convert(db.shiftNotes.filter((row) => !row.deletedAt), { dates: ["note_date"] });
+  // Every shift of the last week has its note, from the person who worked it, but for the one slip.
+  const notesFrom = day(-7);
+  const slipNote = (date: string) => showcaseId(noteKey(SLIP_PERSON, date, slip(date).block));
+  const passed = (date: string, time: string, hours: number) => Date.parse(centralInstant(date, time)) + hours * 3_600_000 <= now.getTime();
+  const worked = Array.from({ length: 8 }, (_, i) => day(i - 7)).flatMap((date) => PEOPLE.flatMap((story) => {
+    const people = onShift(story.siteId, date);
+    const first = story.name.split(" ")[0];
+    const goal = story.goals[weekdayOf(date) % story.goals.length].toLowerCase();
+    return ([
+      { block: "day", label: DAY, starts: "07:00", author: people.day, summary: `Day: ${first} worked on "${goal}" with support. Mood was good and meals went well.` },
+      { block: "evening", label: EVENING, starts: "15:00", author: people.evening, summary: `Evening: ${first} had dinner with the household and chose the evening activity. Settled well after.` },
+      { block: "overnight", label: OVERNIGHT, starts: "23:00", author: overnightWriter(story.siteId), summary: `Overnight: ${first} slept through. Checks were done on time with nothing to report.` },
+    ] as const).filter(({ starts }) => passed(date, starts, 2)).map(({ block, label, author, summary }) => {
+      const program = db.ispPrograms.find((row) => row.individualId === story.id)!;
+      const ends = block === "day" ? centralInstant(date, "14:40") : block === "evening" ? centralInstant(date, "22:40") : centralInstant(addDaysIso(date, 1), "06:40");
+      const written = new Date(Math.min(Date.parse(ends), now.getTime())).toISOString();
+      return {
+        program,
+        note: {
+          id: showcaseId(noteKey(story.key, date, block)), agency_id: AGENCY_ID, individual_id: story.id, program_id: showcaseId(program.id), note_date: date, shift: label, summary,
+          time_spent_minutes: 75, staff_user_id: author.id, staff_name: author.name, created_at: written, updated_at: written, deleted_at: null,
+        },
+      };
+    });
+  }));
+  // Yesterday's slip is the missing note. Today's is only not due yet, so it stays unwritten until its shift ends.
+  const missingNotes = new Set([slipNote(day(-1)), ...(passed(today, slip(today).ends, 0) ? [] : [slipNote(today)])]);
+  const added = worked.filter(({ note }) => !missingNotes.has(note.id));
+  const noteOnFile = new Map((existing.shift_notes ?? []).map((row) => [row.id, row.deleted_at]));
+  // An earlier run may have written yesterday's note, or taken back one that is no longer the slip.
+  push("shift_notes", "update", worked.filter(({ note }) => noteOnFile.has(note.id) && Boolean(noteOnFile.get(note.id)) !== missingNotes.has(note.id))
+    .map(({ note }) => ({ id: note.id, deleted_at: missingNotes.has(note.id) ? now.toISOString() : null })));
+  const notes = convert(db.shiftNotes.filter((row) => !row.deletedAt && row.noteDate < notesFrom), { dates: ["note_date"] });
   push("shift_notes", "insert", [...notes, ...added.map((row) => row.note)]);
   const noteIds = new Set(notes.map((row) => row.id));
   const levelOf = (methodId: string | null | undefined) => (db.ispScoringMethods.find((row) => row.id === methodId) ?? db.ispScoringMethods[0]).levels[0].id;
@@ -593,7 +681,20 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
       id: showcaseId(`score:${note.id}:${task.id}`), note_id: note.id, task_id: showcaseId(task.id), level_id: levelOf((task as { scoringMethodId?: string | null }).scoringMethodId ?? (program as { scoringMethodId?: string | null }).scoringMethodId), comment: "",
     }))),
   ]);
-  push("menu_entries", "insert", convert(db.menuEntries, { dates: ["entry_date"] }));
+  // The fixture has meals for two of the four. Nothing is recorded for a meal still to come.
+  const served = (date: string, slot: MealSlot) => date < today || (date === today && MEAL_DUE_MINUTES[slot] <= Number(nowClock.slice(0, 2)) * 60 + Number(nowClock.slice(3)));
+  push("menu_entries", "insert", convert((db.menuEntries ?? []).filter((row) => served(row.entryDate, row.mealSlot)), { dates: ["entry_date"] }));
+  push("menu_entries", "insert", PEOPLE.filter((story) => MENUS[story.key]).flatMap((story) => Array.from({ length: 10 }, (_, i) => day(i - 9)).flatMap((date) =>
+    (Object.keys(MENUS[story.key]) as MealSlot[]).filter((slot) => served(date, slot)).map((slot) => {
+      const minutes = MEAL_DUE_MINUTES[slot];
+      const recorder = onShift(story.siteId, date)[minutes < 900 ? "day" : "evening"];
+      const choices = MENUS[story.key][slot];
+      const eatenAt = centralInstant(date, `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`);
+      return {
+        id: showcaseId(`menu:${story.key}:${date}:${slot}`), agency_id: AGENCY_ID, site_id: story.siteId, individual_id: story.id, entry_date: date, meal_slot: slot, food_text: choices[weekdayOf(date) % choices.length], amount_eaten: "all", note: "",
+        recorded_by: recorder.id, recorded_by_name: recorder.name, recorded_by_role: recorder.id === nurse.id ? "nurse" : recorder.id === james.id ? "house_manager" : "dsp", created_at: eatenAt, updated_at: eatenAt,
+      };
+    }))));
   push("health_track_entries", "insert", convert(db.healthTrackEntries, { dates: ["occurred_on"] }));
   const tracked = (story: PersonStory, kind: string, ago: number, title: string, details: Record<string, string>) => ({
     id: showcaseId(`track:${story.key}:${kind}:${title}`), agency_id: AGENCY_ID, individual_id: story.id, kind, occurred_on: day(-ago), title, details, flagged_abnormal: false, note: "", recorded_by_user_id: nurse.id, created_at: at(-ago, "10:30"),
@@ -628,6 +729,10 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
   const months = [3, 2, 1, 0].map((back) => addMonths(`${month}-01`, -back).slice(0, 7));
   const drills: ShowcaseRow[] = [];
   const safety: ShowcaseRow[] = [];
+  const missedDrill = new Set(MISSED_DRILLS.map(({ site, monthsAgo }) => {
+    const key = months[months.length - 1 - monthsAgo];
+    return `${site}|${key}|${drillsForMonth(key).filter((type) => type !== "fire" && type !== "medical_emergency").at(-1)}`;
+  }));
   for (const site of [CEDAR, WILLOW]) {
     const lead = site === CEDAR ? alex : james;
     const household = [...team[site].slice(0, 2).map((username) => staff(username).name), ...PEOPLE.filter((row) => row.siteId === site).map((row) => row.name)].join(", ");
@@ -635,7 +740,7 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
       const extra = (existing.emergency_drills ?? []).filter((row) => row.site_id === site && row.month_key === key).map((row) => row.drill_type as DrillType);
       [...new Set([...drillsForMonth(key), ...extra])].forEach((type, index) => {
         const date = `${key}-${String(2 + index * 3).padStart(2, "0")}`;
-        const done = date <= today;
+        const done = date <= today && !missedDrill.has(`${site}|${key}|${type}`);
         drills.push({
           id: idFor("emergency_drills", { site_id: site, month_key: key, drill_type: type }), agency_id: AGENCY_ID, site_id: site, month_key: key, drill_type: type, date: done ? date : null, time: done ? "14:10" : null, evac_time: done ? "2:15" : null,
           leader_name: done ? lead.name : null, participants: done ? household : "", awake_or_sleep: done ? "awake" : "",
@@ -652,15 +757,25 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
   push("home_safety_reports", "upsert", safety);
   const equipmentOnFile = [...db.adaptiveEquipment, { id: "showcase-reese-shower-chair", agencyId: AGENCY_ID, individualId: person(103), name: "Shower chair", source: "manual" as const, active: true }];
   push("adaptive_equipment", "insert", convert(equipmentOnFile));
+  const lastCheckDue = months.filter((key) => monthDueOn(key) < today).at(-1);
   push("equipment_month_logs", "upsert", equipmentOnFile.flatMap((row) => months.map((key) => {
     const equipment = showcaseId(row.id);
-    const done = `${key}-04` <= today;
-    const checker = PEOPLE.find((story) => story.id === row.individualId)!.siteId === CEDAR ? alex : james;
+    const owner = PEOPLE.find((story) => story.id === row.individualId)!;
+    const done = `${key}-04` <= today && !(key === lastCheckDue && UNCHECKED_EQUIPMENT.some((gap) => gap.person === owner.name && gap.name === row.name));
+    const checker = owner.siteId === CEDAR ? alex : james;
     return { id: idFor("equipment_month_logs", { equipment_id: equipment, month_key: key }), agency_id: AGENCY_ID, equipment_id: equipment, month_key: key, checked_on: done ? `${key}-04` : null, initials: done ? checker.name.split(" ").map((part) => part[0]).join("") : null, checked_by_user_id: done ? checker.id : null, comments: done ? "In good repair." : "" };
   })));
-  push("site_reviews", "upsert", convert(db.siteReviews, { drop: ["updatedAt", "createdAt"] }).map((row) => ({ ...row, id: idFor("site_reviews", { site_id: row.site_id }), reviewed_on: day(-12) })));
+  push("site_reviews", "upsert", convert(db.siteReviews, { drop: ["updatedAt", "createdAt"] }).map((row) => ({
+    ...row, id: idFor("site_reviews", { site_id: row.site_id }), reviewed_on: day(-12),
+    lines: (row.lines as ShowcaseRow[]).map((line) => (row.site_id === REVIEW_FINDING.site && line.id === REVIEW_FINDING.line ? { ...line, status: "unsatisfactory", comment: REVIEW_FINDING.comment } : line)),
+  })));
+  // The homes' own shift hours match the shifts they publish, so each shift owes its own note and no one else's.
+  push("site_facts", "upsert", db.sites.map((site) => ({
+    site_id: site.id, agency_id: AGENCY_ID,
+    facts: { ...((existing.site_facts?.find((row) => row.site_id === site.id)?.facts as ShowcaseRow | undefined) ?? siteFactsFrom(site)), dayShiftStart: "07:00", dayShiftEnd: "15:00", eveningShiftStart: "15:00", eveningShiftEnd: "23:00", overnightShiftStart: "23:00", overnightShiftEnd: "07:00" },
+  })), "site_id");
   const checklist = (id: string, site: string, week: string) => ({
-    id, agency_id: AGENCY_ID, site_id: site, week_of: week, assigned_to_user_id: manager(site).id, assigned_by_user_id: sarah.id, status: "submitted", submitted_at: centralInstant(addDaysIso(week, 6), "15:00"), late: false, late_flagged_at: null,
+    id, agency_id: AGENCY_ID, site_id: site, week_of: week, week_start: addDaysIso(week, 1), due_at: `${addDaysIso(week, 7)}T23:59:00.000Z`, assigned_to_user_id: manager(site).id, assigned_by_user_id: sarah.id, status: "submitted", submitted_at: centralInstant(addDaysIso(week, 6), "15:00"), late: false, late_flagged_at: null,
     items: buildChecklistItems().map((item) => ({ ...item, answer: "Y", note: "" })),
     service_logs: [{ id: showcaseId(`log:${id}`), kind: "direct_care", detail: "Covered a day-program pickup.", staffName: manager(site).name, dateTime: centralInstant(addDaysIso(week, 2), "10:00"), createdAt: centralInstant(addDaysIso(week, 2), "10:15") }],
     attestation: { signedBy: manager(site).name, signedAt: centralInstant(addDaysIso(week, 6), "15:00"), signatureMark: manager(site).name },
@@ -668,7 +783,6 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
   const missedChecklist = (row: ReturnType<typeof checklist>) => ({
     ...row, status: "overdue", submitted_at: null, late: true, late_flagged_at: centralInstant(addDaysIso(row.week_of, 9), "08:00"), items: buildChecklistItems(), service_logs: [], attestation: null,
   });
-  const thisWeek = weekOfSundayIso(today);
   const missed = new Set(MISSED_CHECKLISTS.map(({ site, weeksAgo }) => `${site}|${addDaysIso(thisWeek, -7 * weeksAgo)}`));
   const lists = [CEDAR, WILLOW].flatMap((site) => Array.from({ length: 8 }, (_, i) => addDaysIso(thisWeek, -7 * (i + 1))).map((week) => checklist(idFor("hm_weekly_checklists", { site_id: site, week_of: week }), site, week)));
   const listed = new Set(lists.map((row) => row.id));
@@ -683,11 +797,11 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
 
   /* ---- requirement register ---- */
   const register: ShowcaseRow[] = REQUIREMENTS.map(([id, who, site, title, category, owner, dueIn, soon]) => {
-    const late = id === LATE_REQUIREMENT;
-    const inReview = id === IN_REVIEW_REQUIREMENT;
+    const late = id in LATE_REQUIREMENTS;
+    const inReview = IN_REVIEW_REQUIREMENTS.includes(id);
     const open = soon || late || inReview;
     return {
-      id: person(id), agency_id: AGENCY_ID, individual_id: who ? person(who) : null, site_id: site, document_version_id: null, title, category, owner_user_id: staff(owner).id, due_on: day(late ? -4 : dueIn), frequency: "Annual", source_page: 1,
+      id: person(id), agency_id: AGENCY_ID, individual_id: who ? person(who) : null, site_id: site, document_version_id: null, title, category, owner_user_id: staff(owner).id, due_on: day(late ? LATE_REQUIREMENTS[id] : dueIn), frequency: "Annual", source_page: 1,
       status: late ? "overdue" : inReview ? "pending_review" : soon ? "due_soon" : "compliant", evidence_note: open ? "" : "Signed record on file.", completed_at: open ? null : at(-14),
     };
   });
@@ -698,12 +812,9 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
     .map((row) => ({ id: row.id, status: "compliant", due_on: day(180), evidence_note: "Signed record on file.", completed_at: at(-14) })));
 
   /* ---- published schedule: this week and the next three ---- */
-  const cover: Record<string, [weekday: string, evening: string, float: string]> = { [CEDAR]: ["alex.morgan", "taylor.reed", "cameron.price"], [WILLOW]: ["jordan.lee", "casey.adams", "james.wilson"] };
-  push("hr_shifts", "insert", Object.entries(cover).flatMap(([site, [first, second, float]]) => Array.from({ length: 28 }, (_, i) => addDaysIso(thisWeek, i)).flatMap((date, index) => {
-    const weekday = index % 7; // 0 = Sunday
-    const dayPerson = staff(weekday >= 1 && weekday <= 5 ? first : float);
-    const eveningPerson = staff(weekday === 1 || weekday === 2 ? float : second);
-    return ([["Day shift", dayPerson, "07:00", "15:00"], ["Evening shift", eveningPerson, "15:00", "23:00"]] as const).map(([title, member, start, end]) => ({
+  push("hr_shifts", "insert", Object.keys(cover).flatMap((site) => [...new Set([scheduleFrom, ...Array.from({ length: 28 }, (_, i) => addDaysIso(thisWeek, i))])].flatMap((date) => {
+    const people = onShift(site, date);
+    return ([["Day shift", people.day, "07:00", "15:00"], ["Evening shift", people.evening, "15:00", "23:00"]] as const).map(([title, member, start, end]) => ({
       id: showcaseId(`shift:${site}:${date}:${start}`), agency_id: AGENCY_ID, site_id: site, staff_id: member.id, title, starts_at: centralInstant(date, start), ends_at: centralInstant(date, end), status: "published", notes: null, created_by: manager(site).id,
     }));
   })));
@@ -721,10 +832,11 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
   const roster = SHOWCASE_USERNAMES.map((username) => ({ username: username as string, ...staff(username) }));
   const members = [...roster, ...(input.others ?? []).map((seat) => ({ username: `seat-${seat.id}`, ...seat }))];
   push("staff_certificates", "upsert", members.flatMap((member, index) => ([
-    ["CPR & First Aid", 730, 300], ["Level 1 Medication Aide (L1MA)", 730, 500], ["Insulin Administration", 730, 450], ["Crisis Prevention (CPI)", 730, member.username === "casey.adams" ? 26 : 380],
+    ["CPR & First Aid", 730, 300], ["Level 1 Medication Aide (L1MA)", 730, 500], ["Insulin Administration", 730, 450], ["CPI", 730, member.username === "casey.adams" ? 26 : 380], ["PBS", 730, 410],
     ["Relias Driving Certificate", 365, 240], ["Driver's License", 1460, 600], ["TB Screening", 365, 200],
   ] as const).map(([name, term, left]) => ({
-    id: showcaseId(`certificate:${member.username}:${name}`), agency_id: AGENCY_ID, user_id: member.id, cert_name: name, issued_on: day(left + index - term), expires_on: day(left + index), entered_by: member.id === sarah.id ? james.id : sarah.id,
+    // Audit Me looks for these two by the app's own short names; the CPI row keeps the id it was first given.
+    id: showcaseId(`certificate:${member.username}:${name === "CPI" ? "Crisis Prevention (CPI)" : name}`), agency_id: AGENCY_ID, user_id: member.id, cert_name: name, issued_on: day(left + index - term), expires_on: day(left + index), entered_by: member.id === sarah.id ? james.id : sarah.id,
   }))));
   const documentIds = STARTER_POLICY_DOCUMENTS.map((doc) => ({ doc, id: idFor("hr_documents", { title: doc.title }) }));
   push("hr_documents", "insert", documentIds.map(({ doc, id }) => ({ id, agency_id: AGENCY_ID, title: doc.title, category: "policy", body: doc.body, requires_ack: true, active: true })));
@@ -814,7 +926,8 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
     id: showcaseId(`course:${key}`), agency_id: AGENCY_ID, title, description, category, credit_hours: hours, delivery_type: delivery, status: "published", created_by: sarah.id, created_at: at(-100), published_at: at(-99),
   })));
   const assigned = roster.flatMap((member, person_) => COURSES.map((course, index) => ({ member, course, index, open: index >= 7 && (person_ + index) % 2 === 0 })));
-  push("training_course_assignments", "insert", assigned.map(({ member, course, index, open }) => ({
+  // Refreshed, so a course still to do never slips past its due date between runs.
+  push("training_course_assignments", "upsert", assigned.map(({ member, course, index, open }) => ({
     id: showcaseId(`assignment:${member.username}:${course[0]}`), agency_id: AGENCY_ID, course_id: showcaseId(`course:${course[0]}`), user_id: member.id, due_on: open ? day(30 + index) : day(-20), assigned_by: sarah.id, assigned_by_name: sarah.name, assigned_at: at(-98),
   })), "course_id,user_id");
   push("training_course_completions", "insert", assigned.filter((row) => !row.open).map(({ member, course: [key, title, , hours, delivery], index }) => {

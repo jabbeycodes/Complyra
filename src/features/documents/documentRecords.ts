@@ -27,6 +27,30 @@ export function plansForIndividual(plans: readonly Plan[], individualId: string,
     .sort((a, b) => (b.uploadedAt ?? b.effective ?? "").localeCompare(a.uploadedAt ?? a.effective ?? ""));
 }
 
+/** Every version of this document, newest first. Two people can hold documents with the same title. */
+export function versionsOf(plans: readonly Plan[], plan: Plan): Plan[] {
+  return plans
+    .filter((row) => row.name === plan.name
+      && (plan.individualId && row.individualId ? row.individualId === plan.individualId : row.person === plan.person))
+    .sort((a, b) => b.effective.localeCompare(a.effective));
+}
+
+/**
+ * T675 QA: a PCSP is titled with the person's name when it is filed
+ * ("Name · PCSP"). When the legal name is corrected later the title keeps
+ * the earlier name, so it reads as someone else's document. Returns that
+ * earlier name, or null. The title itself is left as filed.
+ */
+export function earlierNameInTitle(plan: Pick<Plan, "name" | "person">): string | null {
+  const filedAs = /^(.+?) · PCSP(?: \d{4})?$/.exec(plan.name)?.[1].trim();
+  return filedAs && filedAs.toLowerCase() !== plan.person.trim().toLowerCase() ? filedAs : null;
+}
+
+/** The name a document is downloaded under: its title and version. */
+export function documentFileName(plan: Pick<Plan, "name" | "version">): string {
+  return `${`${plan.name} ${plan.version}`.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "-").trim()}.pdf`;
+}
+
 export type SigningLinkState = "not_sent" | "sent" | "opened" | "expired" | "signed";
 
 export const signingLinkLabels: Record<SigningLinkState, string> = {

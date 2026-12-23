@@ -1,3 +1,4 @@
+import { everyStaff } from "../../data/staffDeactivation";
 import Packets from "./Packets";
 import RightsPackets from "./RightsPackets";
 import { useEffect, useRef, useState } from 'react';
@@ -165,7 +166,7 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
         ? [data && consentRegisterPerson(data, individualId)].filter((p): p is NonNullable<typeof p> => Boolean(p))
         : data?.individuals.filter(p => !site || p.siteId === site)) ?? [];
     const versionNumbers = data ? consentVersionNumbers(data) : new Map<string, number>();
-    const staffName = (userId: string) => workspace?.staff.find(s => s.id === userId)?.name ?? (userId === session?.userId ? session?.fullName : undefined) ?? 'A team member';
+    const staffName = (userId: string) => everyStaff(workspace).find(s => s.id === userId)?.name ?? (userId === session?.userId ? session?.fullName : undefined) ?? 'A team member';
     const standingFor = (personId: string) => {
         // The chart's per-Individual verdict (founder decision,
         // 2026-11-02): consent currency counts, so an Individual

@@ -14,6 +14,7 @@ import {
   type PermissionKey,
 } from "./permissions";
 import { canSeeAppointments } from "./appointments";
+import { canViewGerReports } from "./ger";
 import { centralTodayIso } from "./menuRecords";
 import { roleDashboardKind } from "./dashboard";
 
@@ -77,6 +78,9 @@ export function pageVisible(session: SessionUser, page: string) {
   if (page === "Site detail") {
     return true;
   }
+  // T663: one event report (GER), opened from a notice or its link. Which
+  // reports a person may read is the event report API's call.
+  if (page === "Event report") return canViewGerReports(session);
   // D62: Intake is the intake.save_draft / intake.activate capabilities
   // (role default or per-person grant) — not a role list.
   if (page === "Intake") {

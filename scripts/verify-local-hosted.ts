@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createClient } from '@supabase/supabase-js';
 import { HostedApi } from '../src/data/hostedApi';
+import { readEvergreenScores, standingProblems } from './evergreen-scores';
 const config = JSON.parse(execFileSync('supabase', ['status', '-o', 'json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
 assert.match(config.API_URL, /^http:\/\/(127\.0\.0\.1|localhost):/, 'Only the disposable local backend may be tested');
 const usernames = ['sarah.mitchell', 'james.wilson', 'alex.morgan', 'cameron.price'];
@@ -27,6 +28,10 @@ for (const username of usernames) {
 const client = createClient(config.API_URL, config.ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 const api = new HostedApi(client);
 const session = await api.signIn({ agencyCode: 'EVERGREEN-MO', username: 'sarah.mitchell', password: 'Evergreen!demo1' });
+// Before this check adds records of its own: the seeded demo reads healthy but not perfect, from the records alone.
+const standing = await readEvergreenScores(api, session);
+assert.deepEqual(standingProblems(standing), []);
+console.log(`PASS demo standing: Audit Me ${standing.audit.score}, Agency ${standing.combined.agency.score}, DMH ${standing.combined.dmh.score}, QA ${standing.combined.qa.score}`);
 const suffix = Date.now();
 const site = await api.createSite({ name: `Audit test ${suffix}`, address: '100 Fictional Lane', programName: 'Audit verification' });
 const person = await api.createIndividual({ fullName: `Fictional audit ${suffix}`, dateOfBirth: '1990-03-01', siteId: site.id });

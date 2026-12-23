@@ -47,6 +47,7 @@
  * so a filtered number is always a true subset of the roll-up, and the
  * missing-items list is available at every level.
  */
+import { METER_COLORS } from "../../components/meterTones";
 import type { Requirement } from "../../domain";
 import type { ConsentScoreInput } from "../overview/consentCompliance";
 import type { PlanStackView, ClinicalRenewalKind } from "../../data/planStack";
@@ -735,9 +736,9 @@ export function scoreRollup(
 /** Segments for the shared donut (ReadinessDonut grammar). */
 export function poolSegments(pool: ScorePool) {
   return [
-    { key: "current" as const, label: "In place", count: pool.met + pool.expiring, color: "#4d6b42" },
-    { key: "dueSoon" as const, label: "Due / in review", count: pool.open, color: "#c49c60" },
-    { key: "missingOrExpired" as const, label: "Missing or overdue", count: pool.missing, color: "#b56a4e" },
+    { key: "current" as const, label: "In place", count: pool.met + pool.expiring, color: METER_COLORS.good },
+    { key: "dueSoon" as const, label: "Due / in review", count: pool.open, color: METER_COLORS.due },
+    { key: "missingOrExpired" as const, label: "Missing or overdue", count: pool.missing, color: METER_COLORS.missing },
   ];
 }
 

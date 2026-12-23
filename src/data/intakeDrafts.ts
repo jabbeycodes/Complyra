@@ -184,7 +184,7 @@ export function intakeDraftSaveProblem(fields: IntakeDraftFields, today: string)
  */
 export function intakeDraftMissing(fields: IntakeDraftFields): string[] {
   const missing: string[] = [];
-  if (!fields.fullName) missing.push("legal name");
+  if (!fields.fullName.trim()) missing.push("legal name");
   if (!fields.dateOfBirth) missing.push("date of birth");
   if (!fields.siteId) missing.push("program site");
   missing.push(...admissionEssentialsMissing(admissionDetailsOf({ ...emptyIntakeDraftFields(), ...fields })));

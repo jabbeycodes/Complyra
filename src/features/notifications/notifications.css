@@ -46,6 +46,22 @@
   min-width: min(520px, 84vw);
 }
 
+/* T663: inside the dialog, the dialog is the one thing that scrolls. A
+   second scroll box here cut a notice in half under "Open priorities". */
+.notif-panel.is-hosted {
+  max-height: none;
+  min-width: 0;
+}
+.notif-panel.is-hosted .notif-list {
+  overflow: visible;
+  padding-inline: 0;
+}
+.notif-priorities-title {
+  margin: 16px 0 4px;
+  padding-top: 20px;
+  border-top: 1px solid var(--color-h-e0dcd6);
+}
+
 .notif-panel-head {
   display: flex;
   align-items: center;
@@ -83,7 +99,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 44px;
+  min-height: 48px;
   padding: 0 12px;
   border-radius: 8px;
   border: 1px solid var(--color-h-e0dcd6);
@@ -234,7 +250,8 @@
 .notif-group-toggle {
   flex: none;
   align-self: center;
-  padding: 6px 8px;
+  min-height: 48px;
+  padding: 6px 12px;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -383,4 +400,18 @@
     flex-wrap: wrap;
     justify-content: flex-end;
   }
+}
+
+/* T652: the notification type picker, in the Unread toggle's shape. */
+.notif-type-filter {
+  min-height: 48px;
+  max-width: 100%;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--color-h-e0dcd6);
+  background: var(--color-h-fff);
+  color: var(--color-h-4a4036);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
 }

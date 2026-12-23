@@ -82,6 +82,8 @@ export type Route = {
    * is decided by the messaging API (participants only), not here.
    */
   threadId?: string;
+  /** T663: the event report on the "Event report" page (`#/event-reports/<id>`). */
+  reportId?: string;
 };
 
 /** The Employee Hub's address segment shape for a tab id. */
@@ -100,6 +102,9 @@ export function routeHash(route: Route): string {
   }
   if (route.page === "Messages" && route.threadId) {
     return `#/${PAGE_SLUGS.Messages}/${encodeURIComponent(route.threadId)}`;
+  }
+  if (route.page === "Event report" && route.reportId) {
+    return `#/event-reports/${encodeURIComponent(route.reportId)}`;
   }
   const slug = PAGE_SLUGS[route.page];
   return slug ? `#/${slug}` : `#${encodeURIComponent(route.page)}`;
@@ -159,6 +164,14 @@ export function parseRouteHash(hash: string): Route | null {
     if (thread) {
       const id = decode(thread[1]);
       return id ? { page: "Messages", threadId: id } : null;
+    }
+    // T663: an event report has its own address, so a notification, a
+    // reload or a shared link opens that report. Who may read it is decided
+    // by the event report API, not here.
+    const report = /^\/event-reports\/([^/]+)$/.exec(path);
+    if (report) {
+      const id = decode(report[1]);
+      return id ? { page: "Event report", reportId: id } : null;
     }
     const exact = PAGE_BY_SLUG[path.slice(1)];
     if (exact) return { page: exact, anchor };
@@ -271,6 +284,16 @@ export function breadcrumbTrail(input: {
     return [
       { label: "Sites & programs", page: "Sites & programs" },
       { label: siteName(detailSiteId) ?? "Site" },
+    ];
+  }
+  // T663: an event report belongs to its home, whatever page the reader was
+  // on when the notice came in.
+  if (page === "Event report") {
+    const home = siteName(detailSiteId);
+    return [
+      { label: "Sites & programs", page: "Sites & programs" },
+      ...(home && detailSiteId ? [{ label: home, page: "Site detail", siteId: detailSiteId }] : []),
+      { label: "Event report (GER)" },
     ];
   }
   if (isCategory) {

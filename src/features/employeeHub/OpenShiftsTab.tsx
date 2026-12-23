@@ -6,27 +6,36 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
-import { Check, Send, X } from "lucide-react";
+import { CalendarDays, Check, CircleSlash, Send, Users, X } from "lucide-react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { Empty } from "../../components";
+import { confirmDialog } from "../../components/ConfirmDialog";
 import { AppSelect } from "../../components/AppSelect";
 import type { SessionUser } from "../../data/types";
 import { centralTodayIso } from "../../data/menuRecords";
 import {
+  blockerHelp,
+  cancelPostingQuestion,
+  candidateReason,
   describeOpenShiftWhen,
   isOpenForResponses,
+  postedNotice,
   permanentWeeklyHours,
   shiftHours,
   slotsLeft,
   validateOpenShiftInput,
   type HrOpenShift,
   type HrOpenShiftResponse,
+  type OpenShiftCandidate,
+  type OpenShiftEligibility,
   type OpenShiftInput,
   type OpenShiftKind,
   type OpenShiftPickupMode,
 } from "../../data/openShifts";
 import type { OpenShiftStore } from "../../data/openShiftStore";
 import { STAFFING_DAY_LABELS } from "../../data/hr";
+import { pageVisible } from "../../data/status";
+import { routeHash } from "../../navigation/routes";
 import {
   describePickupHours,
   formatHours,
@@ -130,7 +139,16 @@ export function OpenShiftsTab({
 
   // Post form
   const [kind, setKind] = useState<OpenShiftKind>("temporary");
-  const [siteId, setSiteId] = useState(session.siteId ?? sites[0]?.id ?? "");
+  // T650: never start on a house the person did not pick. Their own home,
+  // or the only one there is; otherwise they choose.
+  const [siteId, setSiteId] = useState(
+    session.siteId && sites.some((s) => s.id === session.siteId)
+      ? session.siteId
+      : sites.length === 1 ? sites[0].id : "",
+  );
+  // T650: null = the reasons could not be read; the list then shows as before.
+  const [eligibility, setEligibility] = useState<OpenShiftEligibility[] | null>(null);
+  const [candidates, setCandidates] = useState<Record<string, OpenShiftCandidate[] | null>>({});
   const [agencyWide, setAgencyWide] = useState(false);
   const [title, setTitle] = useState("");
   const [date, setDate] = useState(todayStamp(new Date(Date.now() + 86_400_000)));
@@ -150,10 +168,15 @@ export function OpenShiftsTab({
 
   const load = () => {
     setLoading(true);
-    Promise.all([store.listOpenShifts(), store.listResponses()])
-      .then(([s, r]) => {
+    Promise.all([
+      store.listOpenShifts(),
+      store.listResponses(),
+      store.listEligibility?.().catch(() => null) ?? null,
+    ])
+      .then(([s, r, e]) => {
         setShifts(s);
         setResponses(r);
+        setEligibility(e);
         setLoading(false);
       })
       .catch((err) => {
@@ -167,8 +190,24 @@ export function OpenShiftsTab({
     responses.find((r) => r.openShiftId === shiftId && r.staffId === session.userId);
 
   const now = new Date();
+  const ruleById = new Map((eligibility ?? []).map((row) => [row.shift.id, row]));
+  const answered = (shiftId: string) => {
+    const row = mine(shiftId);
+    return row?.response === "picked_up" || row?.decision === "approved";
+  };
   const available = shifts.filter(
-    (s) => s.postedBy !== session.userId && isOpenForResponses(s, now),
+    (s) =>
+      s.postedBy !== session.userId &&
+      isOpenForResponses(s, now) &&
+      (answered(s.id) || !ruleById.get(s.id)?.blocker),
+  );
+  // T650: postings this person's record keeps them from taking, with why.
+  const notYet = (readOnlyAuditor ? [] : eligibility ?? []).filter(
+    (row) =>
+      row.blocker !== null &&
+      row.shift.postedBy !== session.userId &&
+      isOpenForResponses(row.shift, now) &&
+      !answered(row.shift.id),
   );
   const managed = shifts.filter(
     (s) => s.postedBy === session.userId || (s.audience === "agency" ? canPostAgency : canPostSite),
@@ -187,6 +226,23 @@ export function OpenShiftsTab({
     } finally {
       setBusy(false);
     }
+  };
+
+  const loadCandidates = async (shiftId: string) => {
+    const rows = (await store.listCandidates?.(shiftId).catch(() => null)) ?? null;
+    setCandidates((prev) => ({ ...prev, [shiftId]: rows }));
+    return rows;
+  };
+
+  // T650: name what cancelling does before it happens.
+  const cancelPosting = async (shift: HrOpenShift) => {
+    const waiting = responses.filter((r) => r.openShiftId === shift.id && r.response === "requested" && !r.decision).length;
+    const confirmed = await confirmDialog(cancelPostingQuestion(shift, siteName(shift.siteId), waiting));
+    if (!confirmed) return;
+    await run(async () => {
+      await store.cancelOpenShift(shift.id);
+      return `${shift.title} was cancelled. Anyone already assigned keeps the shift.`;
+    });
   };
 
   const respond = (shift: HrOpenShift, response: "pick_up" | "decline") =>
@@ -225,9 +281,12 @@ export function OpenShiftsTab({
     run(async () => {
       const problems = validateOpenShiftInput(draft);
       if (problems.length) throw new Error(problems.join(" "));
-      await store.postOpenShift(draft);
+      const id = await store.postOpenShift(draft);
       setTitle("");
       setNotes("");
+      // T650: say who the posting actually reached, not who it was meant for.
+      const people = await loadCandidates(id);
+      if (people) return postedNotice(people);
       return draft.audience === "agency"
         ? "Posted to everyone in the agency. Eligible staff were notified."
         : `Posted. Staff trained at ${siteName(siteId)} were notified.`;
@@ -254,7 +313,9 @@ export function OpenShiftsTab({
       {loading ? (
         <p>Loading…</p>
       ) : available.length === 0 ? (
-        <Empty title="No open shifts right now" text="When a manager posts coverage you can take, it shows here and you get a notification." mark="quiet" />
+        <Empty title="No open shifts right now" text={notYet.length > 0
+          ? "Nothing you can take right now. The shifts below are open, with the reason you can't take each one."
+          : "When a manager posts coverage you can take, it shows here and you get a notification."} mark="quiet" />
       ) : (
         <ul className="hub-list">
           {available.map((s) => {
@@ -297,8 +358,36 @@ export function OpenShiftsTab({
         </ul>
       )}
 
+      {!loading && notYet.length > 0 && (
+        <>
+          <h3 style={{ marginTop: 24 }}>Open, but not to you yet</h3>
+          <ul className="hub-list" aria-label="Open shifts you cannot take yet">
+            {notYet.map(({ shift, siteName: name, blocker }) => (
+              <li className="hub-list-item" key={shift.id}>
+                <div className="hub-item-main">
+                  <span className="hub-item-title">{shift.title} · {name ?? siteName(shift.siteId)}</span>
+                  <span className="hub-item-sub">{describeOpenShiftWhen(shift)} · {kindLabel(shift)}</span>
+                  <span className="open-shift-why">
+                    <CircleSlash size={18} aria-hidden="true" /> {blockerHelp(blocker ?? "")}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
       {canPost && (
         <>
+          <p className="open-shift-pointer">
+            <CalendarDays size={18} aria-hidden="true" />
+            <span>
+              Hours that read &ldquo;Open&rdquo; or &ldquo;Not covered&rdquo; on Scheduling are not offered to staff until you post them.{" "}
+              {pageVisible(session, "Scheduling") && (
+                <a href={routeHash({ page: "Scheduling" })}>See uncovered hours on Scheduling</a>
+              )}
+            </span>
+          </p>
           <div className="hub-inline-form" style={{ marginTop: 24, marginBottom: 20 }}>
             <h3>Post coverage</h3>
             <div className="hub-form">
@@ -320,7 +409,10 @@ export function OpenShiftsTab({
                   id="open-shift-site"
                   value={siteId}
                   onChange={setSiteId}
-                  options={sites.map((s) => ({ value: s.id, label: s.name }))}
+                  options={[
+                    ...(sites.length > 1 ? [{ value: "", label: "Choose a program site" }] : []),
+                    ...sites.map((s) => ({ value: s.id, label: s.name })),
+                  ]}
                 />
               </label>
               {kind === "permanent" && canPostAgency && (
@@ -502,12 +594,17 @@ export function OpenShiftsTab({
                     <p className="hub-sub" style={{ margin: "8px 0 0" }}>
                       {declined.length > 0 ? `Declined: ${declined.map((r) => r.staffName).join(", ")}` : "No declines yet."}
                     </p>
+                    {open && s.id in candidates && (
+                      <CandidateList rows={candidates[s.id]} siteName={siteName(s.siteId)} />
+                    )}
                     {s.status === "open" && open && (
                       <div className="hub-form-actions">
-                        <button className="hub-btn" disabled={busy} onClick={() => run(async () => {
-                          await store.cancelOpenShift(s.id);
-                          return `${s.title} was cancelled. Anyone already assigned keeps the shift.`;
-                        })}>
+                        {store.listCandidates && !candidates[s.id] && (
+                          <button className="hub-btn" disabled={busy} onClick={() => void loadCandidates(s.id)}>
+                            <Users size={16} /> Who can take this?
+                          </button>
+                        )}
+                        <button className="hub-btn" disabled={busy} onClick={() => void cancelPosting(s)}>
                           <X size={16} /> Cancel posting
                         </button>
                       </div>
@@ -520,5 +617,29 @@ export function OpenShiftsTab({
         </>
       )}
     </section>
+  );
+}
+
+/** T650: who a posting reached, and what keeps the others from taking it. */
+function CandidateList({ rows, siteName }: { rows: OpenShiftCandidate[] | null; siteName: string }) {
+  if (rows === null) {
+    return <p className="hub-sub" role="status">Who can take this could not be read. Try again.</p>;
+  }
+  if (rows.length === 0) {
+    return (
+      <p className="open-shift-why" role="status">
+        <CircleSlash size={18} aria-hidden="true" /> Nobody can take it yet: no other staff work at or have the signed in-home training for {siteName}.
+      </p>
+    );
+  }
+  return (
+    <ul className="open-shift-candidates" aria-label="Who can take this shift">
+      {rows.map((row) => (
+        <li key={row.staffId}>
+          {row.blocker ? <CircleSlash size={18} aria-hidden="true" /> : <Check size={18} aria-hidden="true" />}
+          <strong>{row.staffName}</strong> {candidateReason(row)}
+        </li>
+      ))}
+    </ul>
   );
 }

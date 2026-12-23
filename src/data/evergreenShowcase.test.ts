@@ -1,11 +1,11 @@
 /**
- * The hosted Evergreen showcase layer, judged by the app's OWN rules: the
- * score model, chart readiness, binder, requirement roll-up and training gate
+ * The hosted Evergreen showcase layer, judged by the app's OWN rules: chart
+ * readiness, binder, requirement roll-up and training gate
  * all run over the rows the seed would write.
  */
 import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
-import { buildEvergreenShowcase, showcaseId, type ShowcaseInput, type ShowcaseRow } from "./evergreenShowcase";
+import { buildEvergreenShowcase, SHOWCASE_FRESH_DAYS, showcaseId, type ShowcaseInput, type ShowcaseRow } from "./evergreenShowcase";
 import { createEvergreenSeed } from "./seed";
 import { DEFAULT_CONSENT_TYPES } from "./consents";
 import { rollupCompliance, type HrReadinessRequirement } from "./hr";
@@ -62,7 +62,7 @@ describe("Evergreen showcase: identity and scope", () => {
   });
 
   it("reuses the row already on file instead of adding a second one", () => {
-    const again = buildEvergreenShowcase(input({ existing: { clinical_renewals: [{ id: pad(9001), individual_id: PEOPLE[0], kind: "vision" }] } }));
+    const again = buildEvergreenShowcase(input({ existing: { clinical_renewals: [{ id: pad(9001), individual_id: PEOPLE[0], kind: "vision", next_due_on: "2027-06-01", file_id: null }] } }));
     const vision = rowsOf("clinical_renewals", again).filter((row) => row.individual_id === PEOPLE[0] && row.kind === "vision");
     assert.deepEqual(vision.map((row) => row.id), [pad(9001)]);
   });
@@ -78,6 +78,51 @@ describe("Evergreen showcase: identity and scope", () => {
     const db = createEvergreenSeed();
     assert.ok(db.ispPrograms.some((program) => program.status === "draft"));
   });
+});
+
+describe("Evergreen showcase: a later run", () => {
+  /** The rows on file after a run, by the writer's own rules: insert keeps, upsert replaces, update patches. */
+  const apply = (file: Map<string, Map<string, ShowcaseRow>>, from: typeof built) => {
+    for (const { table, mode, conflict, rows } of [...from.writes, ...from.asNurse]) {
+      const held = file.get(table) ?? file.set(table, new Map()).get(table)!;
+      for (const row of rows) {
+        const same = [...held.values()].find((old) => old.id === row.id && row.id) ?? [...held.values()].find((old) => mode !== "update" && conflict.split(",").every((column) => old[column] === row[column]));
+        if (mode === "insert" && same) continue;
+        const next = mode === "insert" || !same ? row : { ...same, ...row };
+        held.set(String(next.id ?? conflict.split(",").map((column) => next[column]).join("|")), next);
+      }
+    }
+    return file;
+  };
+  for (const days of [1, 60, SHOWCASE_FRESH_DAYS]) {
+    it(`leaves nothing lapsed and nothing duplicated when run again ${days} days later`, () => {
+      const file = apply(new Map(), built);
+      const later = new Date(NOW.getTime() + days * 86_400_000);
+      mock.timers.setTime(later.getTime());
+      const again = buildEvergreenShowcase(input({ now: later, existing: Object.fromEntries([...file].map(([table, rows]) => [table, [...rows.values()]])) }));
+      mock.timers.setTime(NOW.getTime());
+      apply(file, again);
+      const on = later.toISOString().slice(0, 10);
+      const rows = (table: string) => [...file.get(table)!.values()];
+      for (const [table, column] of [["clinical_renewals", "next_due_on"], ["medication_orders", "end_review_date"], ["staff_certificates", "expires_on"], ["individual_health_screenings", "due_on"]] as const) {
+        assert.ok(rows(table).length && rows(table).every((row) => String(row[column]) > on), `${table}.${column}`);
+      }
+      const done = new Set(rows("training_course_completions").map((row) => `${row.course_id}|${row.user_id}`));
+      assert.ok(rows("training_course_assignments").every((row) => done.has(`${row.course_id}|${row.user_id}`) || String(row.due_on) > on), "course due dates");
+      assert.ok(rows("training_signoffs").every((row) => !row.next_due_on || String(row.next_due_on) > on), "annual training");
+      assert.ok(rows("individual_consents").every((row) => String((row.details as ShowcaseRow).reviewOn) > on), "consents");
+      // The date on a chart and the date printed on its evidence stay the same date.
+      const printed = new Map([...built.files, ...again.files].map((item) => [item.path, item.pdf?.lines.join(" ") ?? ""]));
+      for (const row of rows("clinical_renewals")) {
+        const evidence = rows("chart_files").find((item) => item.id === row.file_id)!;
+        assert.match(printed.get(String(evidence.storage_path))!, new RegExp(`Next due: ${row.next_due_on}`));
+      }
+      for (const [table, key] of [["clinical_renewals", ["individual_id", "kind"]], ["training_course_assignments", ["course_id", "user_id"]], ["med_dose_marks", ["medication_id", "dose_date", "dose_time"]], ["hr_shifts", ["site_id", "starts_at"]], ["hm_weekly_checklists", ["site_id", "week_of"]], ["emergency_drills", ["site_id", "month_key", "drill_type"]]] as const) {
+        const names = rows(table).map((row) => key.map((column) => row[column]).join("|"));
+        assert.equal(new Set(names).size, names.length, table);
+      }
+    });
+  }
 });
 
 describe("Evergreen showcase: medication administration", () => {
@@ -99,9 +144,12 @@ describe("Evergreen showcase: medication administration", () => {
     }
   });
 
-  it("signs every dose already due, in Central time, and leaves later ones scheduled", () => {
+  it("signs every dose already due but one, in Central time, and leaves later ones scheduled", () => {
+    const sertraline = meds.find((med) => med.name === "Sertraline")!.id;
+    assert.ok(!marks.some((mark) => mark.medication_id === sertraline && mark.dose_date === TODAY), "this morning's Sertraline is the open one");
     for (const row of inventory) {
       for (const time of row.dose_times as string[]) {
+        if (row.medication_id === sertraline) continue;
         const today = marks.filter((mark) => mark.medication_id === row.medication_id && mark.dose_date === TODAY && mark.dose_time === time);
         assert.equal(today.length, time <= "12:30" ? 1 : 0, `${time}`);
         const past = marks.filter((mark) => mark.medication_id === row.medication_id && String(mark.dose_date) < TODAY && mark.dose_time === time);
@@ -116,6 +164,11 @@ describe("Evergreen showcase: medication administration", () => {
       assert.ok(Date.parse(String(mark.marked_at)) <= NOW.getTime());
       assert.notEqual(mark.status, "missed");
     }
+  });
+
+  it("counts the open dose as still in the bottle", () => {
+    const left = (name: string) => Number(meds.find((med) => med.name === name)!.remaining_pills);
+    assert.deepEqual([left("Sertraline"), left("Omeprazole")], [45, 44]);
   });
 
   it("keeps supply above the reorder line", () => {
@@ -198,7 +251,8 @@ describe("Evergreen showcase: gaps found on the hosted screens", () => {
       for (const kind of ["immunization", "vitals", "lab"]) assert.ok(mine("health_track_entries").some((row) => row.kind === kind), kind);
       assert.ok(mine("adaptive_equipment").length > 0, "equipment");
       assert.ok(mine("life_events").length > 0 && mine("behavior_plans").length === 1);
-      assert.ok(mine("shift_notes").some((row) => row.note_date === TODAY));
+      // Morgan's note for today is Alex's, and it is not due until the shift ends.
+      assert.equal(mine("shift_notes").some((row) => row.note_date === TODAY), id !== PEOPLE[1]);
     }
   });
   it("has the administrator's signature on every plan item at both homes", () => {
@@ -272,6 +326,7 @@ describe("Evergreen showcase: staff compliance and training", () => {
     for (const [username, id] of Object.entries(USERS)) {
       const mine = (table: string, key = "staff_id") => rowsOf(table).filter((row) => row[key] === id);
       const certs = mine("staff_certificates", "user_id");
+      for (const kind of ["CPI", "PBS"]) assert.ok(certs.some((row) => row.cert_name === kind), `${username}: ${kind}`);
       const acks = mine("hr_document_acks").map((row) => ({ docKey: titles.get(row.doc_id as string)!, ackedAt: String(row.acked_at) }));
       const lines = mine("training_requirements", "user_id");
       const signoffs = new Map(rowsOf("training_signoffs").map((row) => [row.requirement_id, row]));
@@ -341,15 +396,15 @@ describe("Evergreen showcase: staff compliance and training", () => {
 });
 
 describe("Evergreen showcase: agency records", () => {
-  it("is healthy but not perfect: one late, one in review, the rest in place, no duplicate titles", () => {
+  it("is healthy but not perfect: three late, two in review, the rest in place, no duplicate titles", () => {
     const rows = rowsOf("requirement_definitions");
     assert.ok(rows.length >= 25);
     const late = rows.filter((row) => row.status === "overdue");
-    assert.deepEqual(late.map((row) => row.title), ["Check gait belt"]);
+    assert.deepEqual(late.map((row) => row.title).sort(), ["Check gait belt", "Check shower chair", "Review annual plan meeting notes"]);
     assert.ok(late.every((row) => String(row.due_on) < TODAY && !row.completed_at));
-    assert.equal(rows.filter((row) => row.status === "pending_review").length, 1);
+    assert.equal(rows.filter((row) => row.status === "pending_review").length, 2);
     assert.ok(rows.filter((row) => row.status !== "overdue").every((row) => String(row.due_on) > TODAY));
-    assert.ok(rows.filter((row) => row.status === "compliant").length / rows.length >= 0.8);
+    assert.ok(rows.filter((row) => row.status === "compliant").length / rows.length >= 0.7);
     const names = rows.map((row) => `${row.title}|${row.individual_id}|${row.site_id}`);
     assert.equal(new Set(names).size, names.length);
     assert.ok(rows.filter((row) => row.status === "due_soon").length <= 3);
@@ -360,24 +415,34 @@ describe("Evergreen showcase: agency records", () => {
     assert.equal(row.status, "compliant");
     assert.ok(String(row.due_on) > TODAY);
   });
-  it("completes drills, home safety, equipment, weekly checklists and a QA audit at both homes", () => {
+  it("completes drills, home safety, weekly checklists and a QA audit at both homes, but for the gaps on purpose", () => {
+    const missed = new Set([`${pad(11)} 2026-11 severe_weather`, `${pad(12)} 2026-10 tornado`]);
     for (const site of [pad(11), pad(12)]) {
       for (const month of ["2026-09", "2026-10", "2026-11", "2026-12"]) {
         const drills = rowsOf("emergency_drills").filter((row) => row.site_id === site && row.month_key === month);
-        for (const type of drillsForMonth(month)) assert.ok(drills.some((row) => row.drill_type === type && row.date), `${month} ${type}`);
-        assert.equal(new Set(drills.map((row) => row.date)).size, drills.length, "one drill a day");
+        for (const type of drillsForMonth(month)) assert.equal(drills.some((row) => row.drill_type === type && row.date), !missed.has(`${site} ${month} ${type}`), `${month} ${type}`);
+        const dates = drills.flatMap((row) => row.date ?? []);
+        assert.equal(new Set(dates).size, dates.length, "one drill a day");
         const safety = rowsOf("home_safety_reports").find((row) => row.site_id === site && row.month_key === month)!;
         assert.ok(safetyComplete({ lines: safety.lines } as HomeSafetyReport));
       }
       const lists = rowsOf("hm_weekly_checklists").filter((row) => row.site_id === site);
       const open = lists.filter((row) => row.status !== "submitted");
       assert.ok(lists.length >= 8 && lists.every((row) => row.status !== "submitted" || row.submitted_at));
-      assert.ok(open.length >= 1 && open.length <= 2, "each home missed one or two weeks, so the score is under 100%");
+      assert.equal(open.length, site === pad(11) ? 2 : 3);
+      assert.ok(lists.every((row) => row.due_at && (!row.submitted_at || String(row.submitted_at) <= String(row.due_at))), "handed in by its due time");
       assert.ok(open.every((row) => row.status === "overdue" && !row.submitted_at && !row.attestation));
       assert.ok(rowsOf("qa_audits").some((row) => row.site_id === site && row.status === "finalized"));
       assert.ok(rowsOf("site_reviews").some((row) => row.site_id === site && row.reviewed_on));
     }
     assert.ok(rowsOf("ger_reports").every((row) => row.resolution_status === "resolved"));
+  });
+  it("leaves the newest equipment check open for the two late equipment requirements, and one finding on Willow's review", () => {
+    const names = new Map(rowsOf("adaptive_equipment").map((row) => [row.id, `${row.name} ${row.individual_id}`]));
+    const open = rowsOf("equipment_month_logs").filter((row) => !row.checked_on);
+    assert.deepEqual(open.map((row) => `${row.month_key} ${names.get(row.equipment_id)}`).sort(), [`2026-12 Gait belt ${PEOPLE[1]}`, `2026-12 Shower chair ${PEOPLE[3]}`]);
+    const findings = rowsOf("site_reviews").flatMap((row) => (row.lines as { id: string; status: string }[]).filter((line) => line.status === "unsatisfactory").map((line) => `${row.site_id} ${line.id}`));
+    assert.deepEqual(findings, [`${pad(12)} ext-grounds`]);
   });
   it("submits an old checklist left open on file", () => {
     const again = buildEvergreenShowcase(input({ existing: { hm_weekly_checklists: [{ id: pad(9301), site_id: pad(12), week_of: "2026-09-13", status: "overdue" }] } }));
@@ -390,5 +455,64 @@ describe("Evergreen showcase: agency records", () => {
     mock.timers.setTime(NOW.getTime());
     for (const row of rowsOf("emergency_drills", early)) if (row.date) assert.ok(String(row.date) <= "2027-01-01");
     assert.ok(rowsOf("med_dose_marks", early).every((row) => row.dose_date !== "2027-01-01"));
+  });
+});
+
+describe("Evergreen showcase: the one slip", () => {
+  const run = (iso: string, existing: ShowcaseInput["existing"] = {}) => {
+    mock.timers.setTime(Date.parse(iso));
+    const out = buildEvergreenShowcase(input({ now: new Date(iso), existing }));
+    mock.timers.setTime(NOW.getTime());
+    return out;
+  };
+  const shiftsOf = (from: typeof built) => rowsOf("hr_shifts", from).map((row) => ({ ...row, from: centralOf(String(row.starts_at)) }) as ShowcaseRow & { from: string });
+  const LABEL: Record<string, string> = { "07:00": "7a–3p", "15:00": "3p–11p" };
+  /** Every published shift already over, and the people it has no note for. */
+  const unwritten = (from: typeof built, iso: string) => shiftsOf(from).filter((row) => String(row.ends_at) <= new Date(iso).toISOString()).flatMap((shift) => {
+    const people = shift.site_id === pad(11) ? PEOPLE.slice(0, 2) : PEOPLE.slice(2);
+    return people.filter((id) => !rowsOf("shift_notes", from).some((note) => note.individual_id === id && note.staff_user_id === shift.staff_id && note.note_date === shift.from.slice(0, 10) && note.shift === LABEL[shift.from.slice(11)]))
+      .map((id) => `${shift.from} ${Object.keys(USERS).find((name) => USERS[name] === shift.staff_id)} ${id.slice(-3)}`);
+  });
+
+  for (const [when, iso, expected] of [
+    ["a Tuesday at noon", "2026-12-22T18:30:00.000Z", ["2026-12-21 07:00 alex.morgan 102"]],
+    ["a Saturday afternoon", "2026-12-26T20:00:00.000Z", ["2026-12-25 07:00 alex.morgan 102"]],
+    ["a Sunday, when the week has just turned", "2026-12-27T18:00:00.000Z", ["2026-12-26 15:00 taylor.reed 102"]],
+    ["a Monday before the morning doses", "2026-12-28T13:30:00.000Z", ["2026-12-27 15:00 taylor.reed 102"]],
+  ] as const) {
+    it(`is one Shift note, owed by a named DSP: ${when}`, () => assert.deepEqual(unwritten(run(iso), iso), expected));
+  }
+
+  it("falls back to the last unsigned dose until this morning's is overdue, and never signs this morning's", () => {
+    const sertraline = rowsOf("medications").find((row) => row.name === "Sertraline")!.id;
+    const signed = (from: typeof built) => new Set(rowsOf("med_dose_marks", from).filter((row) => row.medication_id === sertraline).map((row) => row.dose_date));
+    const early = signed(run("2026-12-22T14:30:00.000Z")); // 8:30 a.m.
+    assert.deepEqual([early.has("2026-12-22"), early.has("2026-12-21"), early.has("2026-12-18")], [false, false, true]);
+    const later = signed(run("2026-12-22T15:30:00.000Z")); // 9:30 a.m.
+    assert.deepEqual([later.has("2026-12-22"), later.has("2026-12-21")], [false, true]);
+  });
+
+  it("takes back a note an earlier run wrote for that shift, and restores it once the slip has moved on", () => {
+    const note = rowsOf("shift_notes", run("2026-12-22T22:00:00.000Z")).find((row) => row.note_date === "2026-12-22" && row.individual_id === PEOPLE[1] && row.staff_user_id === USERS["alex.morgan"])!;
+    const change = (iso: string, deleted_at: string | null) => run(iso, { shift_notes: [{ id: note.id, deleted_at }] }).writes.filter((write) => write.table === "shift_notes" && write.mode === "update").flatMap((write) => write.rows);
+    assert.deepEqual(change("2026-12-23T18:00:00.000Z", null).map((row) => [row.id, Boolean(row.deleted_at)]), [[note.id, true]]);
+    assert.deepEqual(change("2026-12-23T18:00:00.000Z", "2026-12-23T17:00:00Z"), []);
+    assert.deepEqual(change("2026-12-24T18:00:00.000Z", "2026-12-23T17:00:00Z"), [{ id: note.id, deleted_at: null }]);
+  });
+
+  it("asks the DSP the app asks for the overnight note, a tester seat included", () => {
+    const seat = { id: pad(9300), name: "Aaron Tester", dspSite: pad(11) };
+    const night = (from: typeof built) => new Set(rowsOf("shift_notes", from).filter((row) => row.shift === "11p–7a" && [PEOPLE[0], PEOPLE[1]].includes(String(row.individual_id)) && row.note_date === "2026-12-21").map((row) => row.staff_user_id));
+    assert.deepEqual([...night(built)], [USERS["alex.morgan"]]);
+    assert.deepEqual([...night(buildEvergreenShowcase(input({ others: [seat] })))], [USERS["taylor.reed"]]);
+  });
+
+  it("never leaves out the fire or medical drill, in any month", () => {
+    for (let month = 0; month < 12; month += 1) {
+      const from = run(new Date(Date.UTC(2027, month, 20, 18)).toISOString());
+      const open = rowsOf("emergency_drills", from).filter((row) => !row.date);
+      assert.equal(open.length, 2, `month ${month + 1}`);
+      assert.ok(open.every((row) => !["fire", "medical_emergency"].includes(String(row.drill_type))));
+    }
   });
 });

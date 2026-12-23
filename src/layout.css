@@ -256,10 +256,10 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
     grid-row: 1;
     align-self: center;
   }
-  table[data-stack] > tbody > tr:not(:has(> :last-child:not([data-label]):has(> :is(button, a):only-child))) > :first-child {
+  table[data-stack] > tbody > tr:not(:has(> :last-child:not([data-label]):has(> :is(button, a, svg):only-child))) > :first-child {
     grid-column: 1 / -1;
   }
-  table[data-stack] > tbody > tr > :last-child:not([data-label], :first-child):has(> :is(button, a):only-child) {
+  table[data-stack] > tbody > tr > :last-child:not([data-label], :first-child):has(> :is(button, a, svg):only-child) {
     grid-column: 2;
     grid-row: 1;
     align-self: center;
@@ -286,6 +286,114 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
   table[data-stack] :is(th, td):first-child {
     padding-left: var(--stack-inline, 8px);
   }
+}
+/* T634/T655: the mobile view always stacks, whatever its width. It is a
+   760px column on a wide window, which leaves a table about 662px: past
+   640px, so it kept its wide form and lost its last columns off the right.
+   These are the 640px rules above under the mobile view's own class, kept
+   apart from them on purpose: one shared "width or style()" condition is
+   dropped whole by an engine without style queries, phones included.
+   :where() adds no weight, so page overrides win here as they do above.
+   layoutStack.test.ts fails if the two copies drift. */
+:where(.app-shell.mobile-context) table[data-stack] {
+  width: 100%;
+  min-width: 0;
+  white-space: normal;
+  table-layout: auto;
+}
+:where(.app-shell.mobile-context) table[data-stack],
+:where(.app-shell.mobile-context) table[data-stack] > tbody,
+:where(.app-shell.mobile-context) table[data-stack] > tfoot {
+  display: block;
+}
+:where(.app-shell.mobile-context) table[data-stack] > thead {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+:where(.app-shell.mobile-context) table[data-stack] > thead :is(tr, th) {
+  display: block;
+  width: 1px;
+  height: 1px;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+}
+:where(.app-shell.mobile-context) table[data-stack] > :is(tbody, tfoot) > tr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  padding: 14px var(--stack-inline, 0px);
+  height: auto;
+  border-bottom: 1px solid var(--color-line);
+}
+:where(.app-shell.mobile-context) table[data-stack] > :is(tbody, tfoot) > tr:last-child {
+  border-bottom: 0;
+}
+:where(.app-shell.mobile-context) table[data-stack] > :is(tbody, tfoot) > tr > :is(td, th) {
+  display: block;
+  grid-column: 1 / -1;
+  position: static;
+  width: auto;
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  white-space: normal;
+  overflow-wrap: break-word;
+  text-align: left;
+}
+:where(.app-shell.mobile-context) table[data-stack] > :is(tbody, tfoot) > tr > [data-label] {
+  display: grid;
+  grid-template-columns: minmax(88px, 34%) minmax(0, 1fr);
+  gap: 2px 10px;
+  align-items: baseline;
+  min-height: 28px;
+}
+:where(.app-shell.mobile-context) table[data-stack] > :is(tbody, tfoot) > tr > [data-label]::before {
+  content: attr(data-label);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--color-text-quiet);
+}
+:where(.app-shell.mobile-context) table[data-stack] > :is(tbody, tfoot) > tr > [data-label] > * {
+  grid-column: 2;
+  justify-self: start;
+  max-width: 100%;
+}
+:where(.app-shell.mobile-context) table[data-stack] > :is(tbody, tfoot) > tr > [data-label] > .badge {
+  margin-left: 0 !important;
+}
+:where(.app-shell.mobile-context) table[data-stack] > tbody > tr > :first-child:not(:only-child) {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: center;
+}
+:where(.app-shell.mobile-context) table[data-stack] > tbody > tr:not(:has(> :last-child:not([data-label]):has(> :is(button, a, svg):only-child))) > :first-child {
+  grid-column: 1 / -1;
+}
+:where(.app-shell.mobile-context) table[data-stack] > tbody > tr > :last-child:not([data-label], :first-child):has(> :is(button, a, svg):only-child) {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+}
+:where(.app-shell.mobile-context) table[data-stack] > tbody > tr > :first-child:not(:has(input, button, select)) {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--color-ink);
+}
+:where(.app-shell.mobile-context) table[data-stack] > :is(tbody, tfoot) > tr > :empty {
+  display: none;
+}
+/* The in-between padding above is for the wide form only. */
+.app-shell.mobile-context table[data-stack] > :is(tbody, tfoot) > tr > :is(td, th) {
+  padding-inline: 0;
 }
 /* Staff by requirement is a real grid: it scrolls, with the names held. */
 .hub-table-scroll.is-matrix :is(th, td):first-child {
@@ -553,9 +661,16 @@ main .checkbox-row input[type="checkbox"],
 .site-review fieldset {
   margin-top: 12px;
 }
+/* The label wraps instead of running under its count, and is no smaller than
+   the count beside it (a text button is one line of 11px by default). */
 .status-mix-legend li .text-button {
   justify-content: flex-start;
   text-align: left;
+  white-space: normal;
+  font-size: inherit;
+}
+.app-shell.mobile-context .status-mix-legend li .text-button {
+  min-height: var(--tap-min);
 }
 .panel-head + :is(.readiness-banner, .clearance-banner) {
   margin-top: 12px;
@@ -584,4 +699,59 @@ main .checkbox-row input[type="checkbox"],
   .status-mix-legend li .text-button::after {
     inset: -6px 0;
   }
+}
+
+/* ---- 8. Mobile view remainders (T636, T655) ---- */
+.audit-filters-clear {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+.app-shell.mobile-context .audit-filters-clear {
+  justify-self: stretch;
+  min-height: var(--tap-min);
+}
+/* The two export buttons sat on one line with the three totals and ran off
+   the right of the 760px column. */
+.app-shell.mobile-context .audit-summary {
+  flex-wrap: wrap;
+  gap: 16px 32px;
+}
+.app-shell.mobile-context .audit-summary > div span {
+  font-size: 14px;
+}
+.app-shell.mobile-context .audit-summary > .button {
+  flex: 1 1 240px;
+  margin-left: 0;
+  min-height: var(--tap-min);
+}
+/* Medication orders: names, labels and actions at reading size; long
+   medication names wrap under the label instead of being squeezed. */
+.app-shell.mobile-context .medication-orders-page .obligation-card {
+  padding: 16px;
+}
+.app-shell.mobile-context .medication-orders-page .obligation-card h3 {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-size: 18px;
+  overflow-wrap: break-word;
+}
+.app-shell.mobile-context .medication-orders-page :is(.obligation-card p, .table-title, .stack-help) {
+  font-size: 16px;
+  line-height: 1.45;
+}
+.app-shell.mobile-context .medication-orders-page .kind-pill {
+  font-size: 13px;
+  padding: 4px 10px;
+}
+.app-shell.mobile-context .medication-orders-page .chart-actions > .button {
+  flex: 1 1 200px;
+  min-height: var(--tap-min);
+}
+/* Staff readiness: the reason someone is NOT READY is read whole in the
+   mobile view ("Staff training…" was cut off beside the badge). */
+.app-shell.mobile-context table[data-stack] .readiness-reasons-inline {
+  max-width: none;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
 }
