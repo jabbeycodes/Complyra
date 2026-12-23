@@ -34,3 +34,13 @@ export async function openExternal(url: string) {
   const { Browser } = await import("@capacitor/browser");
   await Browser.open({ url });
 }
+
+/**
+ * The fictional Evergreen demo credentials printed on the sign-in screen are
+ * for the website only. Store builds must not show a shared password on the
+ * login screen (docs/mobile.md). App Review gets its own demo account in the
+ * App Review Information notes instead (docs/app-store.md).
+ */
+export function showsDemoAccess(native = isNativeApp()) {
+  return !native;
+}

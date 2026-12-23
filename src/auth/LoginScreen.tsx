@@ -12,6 +12,7 @@ import loginPanelWide from "../assets/login-panel-wide.webp";
 import { handleExternalLinkClick } from "../mobile/externalLink";
 import { loginFooterLinks } from "./loginLinks";
 import LoginSetupEntry from "./LoginSetupEntry";
+import { showsDemoAccess } from "../mobile/native";
 
 export default function LoginScreen({
   prefill,
@@ -24,6 +25,8 @@ export default function LoginScreen({
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // Website only: store builds must not print a shared demo password.
+  const demoAccess = showsDemoAccess();
   const [recovering, setRecovering] = useState(false);
   const [requested, setRequested] = useState(false);
 
@@ -95,7 +98,7 @@ export default function LoginScreen({
                 autoComplete="organization"
                 value={agencyCode}
                 onChange={(e) => setAgencyCode(normalizeAgencyCode(e.target.value))}
-                placeholder="EVERGREEN-MO"
+                placeholder="AGENCY-ST"
                 required
               />
             </label>
@@ -159,6 +162,7 @@ export default function LoginScreen({
                   </a>
                 ))}
               </nav>
+              {demoAccess && (
               <div className="login-demo-cred">
                 <strong>Demo access</strong>
                 <p>
@@ -179,6 +183,7 @@ export default function LoginScreen({
                   </div>
                 </dl>
               </div>
+              )}
             </div>
           )}
         </div>
