@@ -67,6 +67,12 @@ import {
 
 const MANAGER_ROLES = new Set(["house_manager", "program_manager", "administrator"]);
 const MAX_SHOWN = 4;
+/**
+ * T632: after this long without an answer the strip stops saying only
+ * "Loading" and offers Try again (and the Employee Hub), so a hung read
+ * never looks like an endless load or a quiet day.
+ */
+export const RIGHT_NOW_SLOW_MS = 15_000;
 
 interface Props {
   /** The host page's current home focus: "All sites" or a site name. */
@@ -74,6 +80,8 @@ interface Props {
   /** Sites visible on this Overview (id + name). */
   sites: { id: string; name: string }[];
   onNavigate: (page: string) => void;
+  /** Open the Employee Hub on one tab; without it the card opens the hub. */
+  onOpenHubTab?: (tab: string) => void;
 }
 
 function asOfLabel(d: Date): string {
@@ -84,7 +92,7 @@ function asOfLabel(d: Date): string {
   })} CT`;
 }
 
-export default function RightNowStrip({ focusSite, sites, onNavigate }: Props) {
+export default function RightNowStrip({ focusSite, sites, onNavigate, onOpenHubTab }: Props) {
   const { api, session, workspace } = useData();
   // T559: every result is tagged with the scope it was built for. When the
   // site filter changes, a result for the old scope (e.g. every house) is
@@ -92,6 +100,9 @@ export default function RightNowStrip({ focusSite, sites, onNavigate }: Props) {
   // picked house's own result lands.
   const [loaded, setLoaded] = useState<{ key: string; model: RightNowModel; asOf: Date } | null>(null);
   const [failedKey, setFailedKey] = useState<string | null>(null);
+  const [slowKey, setSlowKey] = useState<string | null>(null);
+  // T632: Try again re-runs the load for the same scope.
+  const [attempt, setAttempt] = useState(0);
 
   const roleKey = session?.roleKey ?? "";
   const isManager = MANAGER_ROLES.has(roleKey);
@@ -123,6 +134,7 @@ export default function RightNowStrip({ focusSite, sites, onNavigate }: Props) {
   const model = loaded && loaded.key === scopeKey ? loaded.model : null;
   const asOf = loaded && loaded.key === scopeKey ? loaded.asOf : null;
   const failed = failedKey === scopeKey;
+  const slow = slowKey === scopeKey;
   const scopeLabel = useMemo(() => {
     const names = sites
       .filter((s) => scopedSiteIds.includes(s.id))
@@ -137,6 +149,10 @@ export default function RightNowStrip({ focusSite, sites, onNavigate }: Props) {
     let cancelled = false;
     const requestKey = scopeKey;
     setFailedKey(null);
+    setSlowKey(null);
+    const slowTimer = window.setTimeout(() => {
+      if (!cancelled) setSlowKey(requestKey);
+    }, RIGHT_NOW_SLOW_MS);
     (async () => {
       const store = createHrStore({
         agencyId: session.agencyId,
@@ -243,18 +259,23 @@ export default function RightNowStrip({ focusSite, sites, onNavigate }: Props) {
         clearanceByStaffId,
       });
       setLoaded({ key: requestKey, model: built, asOf: new Date() });
-    })().catch(() => {
-      if (!cancelled) setFailedKey(requestKey);
-    });
+    })()
+      .catch(() => {
+        if (!cancelled) setFailedKey(requestKey);
+      })
+      .finally(() => window.clearTimeout(slowTimer));
     return () => {
       cancelled = true;
+      window.clearTimeout(slowTimer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.userId, isManager, scopeKey]);
+  }, [session?.userId, isManager, scopeKey, attempt]);
 
   if (!session || !isManager) return null;
 
   const goHub = () => onNavigate("Employee Hub");
+  // T650: the open-shift card opens the open shifts, not the hub's first tab.
+  const goOpenShifts = () => (onOpenHubTab ? onOpenHubTab("open-shifts") : goHub());
 
   return (
     <section className="panel right-now" aria-label="Right now at your home">
@@ -268,11 +289,35 @@ export default function RightNowStrip({ focusSite, sites, onNavigate }: Props) {
         </div>
         {asOf && <span className="right-now-asof">As of {asOfLabel(asOf)}</span>}
       </div>
-      {failed ? (
+      {scopedSiteIds.length === 0 ? (
+        // T632: no home in scope means nothing to load, not an endless load.
         <p className="right-now-note">
-          Right now could not be loaded. Open the Employee Hub for attendance and
-          approvals.
+          No home is in your scope yet, so there is nothing to show right now.
         </p>
+      ) : failed || (slow && !model) ? (
+        <div className="right-now-note right-now-retry" role="status">
+          <p>
+            {failed
+              ? "Right now could not be loaded. Nothing here is a result yet."
+              : "Right now is taking longer than usual to load. Nothing here is a result yet."}
+          </p>
+          <div className="right-now-retry-actions">
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                setFailedKey(null);
+                setSlowKey(null);
+                setAttempt((n) => n + 1);
+              }}
+            >
+              Try again
+            </button>
+            <button type="button" className="button" onClick={goHub}>
+              Open the Employee Hub
+            </button>
+          </div>
+        </div>
       ) : !model ? (
         <p className="right-now-note" role="status">
           Loading right now…
@@ -387,7 +432,7 @@ export default function RightNowStrip({ focusSite, sites, onNavigate }: Props) {
             <ChevronRight size={14} className="right-now-chevron" />
           </button>
 
-          <button type="button" className="right-now-segment" onClick={goHub}>
+          <button type="button" className="right-now-segment" onClick={goOpenShifts}>
             <span className="right-now-seg-head">
               <Users size={15} /> Open shifts today
               <span className="count-pill">{model.openShiftsToday.length}</span>

@@ -1,3 +1,4 @@
+import { everyStaff } from "../../data/staffDeactivation";
 import { useEffect, useMemo, useState } from "react";
 import { Search } from "lucide-react";
 import type { ComplyraApi, WorkspaceView } from "../../data/localApi";
@@ -298,7 +299,7 @@ function ReportScopeForm({
             onChange={(next) => setStaffUserId(next)}
             options={[
               { value: "", label: "Choose a staff member" },
-              ...workspace.staff.map((member) => ({
+              ...everyStaff(workspace).map((member) => ({
                 value: member.id,
                 label: `${member.name} · ${member.role}`,
               })),

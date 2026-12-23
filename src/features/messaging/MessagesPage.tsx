@@ -20,6 +20,14 @@
  *     recount at once instead of on the next reload.
  *   T596 — nothing typed is cut or lost (see ./composer.ts), and the
  *     "About an Individual" picker carries a privacy note.
+ *
+ * PR #520 retest (2026-12-21):
+ *   T620 — the previous thread leaves the pane the moment the address
+ *     changes ("Opening conversation…" under the new title), and the list
+ *     marks the row the address names, not the last thread loaded.
+ *   T621 — a "Search match" highlight belongs to its search: changing or
+ *     clearing the query drops it. Each conversation that matched by a
+ *     person, the Individual or the title says why (threadMatchReason).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { EyeOff, MessageSquare, Plus, Search, Send, UserPlus } from "lucide-react";
@@ -32,6 +40,7 @@ import {
   filterThreads,
   houseGroupIntroText,
   normalizeSearchQuery,
+  threadMatchReason,
   type MessageContact,
   type MessageSearchHit,
   type MessageThreadDetail,
@@ -85,7 +94,18 @@ export default function MessagesPage({
   const [picked, setPicked] = useState<string[]>([]);
   const [subject, setSubject] = useState("");
   const [individualId, setIndividualId] = useState("");
-  const [firstBody, setFirstBody] = useState(() => readDraft(userId, NEW_DRAFT_SLOT));
+  const [firstBody, setFirstBody] = useState(() => readDraft(session, NEW_DRAFT_SLOT));
+  // PR #523 review: drafts belong to one agency + person. If the signed-in
+  // agency or person changes under a mounted page, the new-conversation box
+  // shows that owner's draft (usually none), never the previous one's text.
+  const agencyId = session?.agencyId ?? "";
+  const draftScope = useRef(`${agencyId}:${userId}`);
+  useEffect(() => {
+    const next = `${agencyId}:${userId}`;
+    if (draftScope.current === next) return;
+    draftScope.current = next;
+    setFirstBody(readDraft({ agencyId, userId }, NEW_DRAFT_SLOT));
+  }, [agencyId, userId]);
   // T594 search.
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<MessageSearchHit[]>([]);
@@ -151,15 +171,22 @@ export default function MessagesPage({
       setDetail(null);
       return;
     }
+    // T620: never leave the previous conversation under the new address.
+    setDetail((current) => (current?.id === threadId ? current : null));
     void loadThread(threadId, { focus: true });
   }, [threadId, loadThread]);
+
+  // T621: a highlight belongs to the search that found it.
+  useEffect(() => {
+    setFoundMessageId(null);
+  }, [query]);
 
   // T596: each conversation keeps its own reply draft.
   const detailId = detail?.id ?? null;
   useEffect(() => {
-    setReply(detailId ? readDraft(userId, detailId) : "");
+    setReply(detailId ? readDraft({ agencyId, userId }, detailId) : "");
     setAddUserId("");
-  }, [detailId, userId]);
+  }, [detailId, agencyId, userId]);
 
   // T594: a found message is scrolled into view once its thread renders.
   useEffect(() => {
@@ -234,7 +261,7 @@ export default function MessagesPage({
       setSubject("");
       setIndividualId("");
       setFirstBody("");
-      writeDraft(userId, NEW_DRAFT_SLOT, "");
+      writeDraft(session, NEW_DRAFT_SLOT, "");
       await reloadThreads();
       openThread(newId);
     });
@@ -246,7 +273,7 @@ export default function MessagesPage({
     await run(async () => {
       await api.sendMessage(id, reply);
       setReply("");
-      writeDraft(userId, id, "");
+      writeDraft(session, id, "");
       await loadThread(id, { focus: false });
     });
   }
@@ -281,6 +308,8 @@ export default function MessagesPage({
     : [];
   const visibleThreads = filterThreads(threads, query);
   const searchActive = searchText.length > 0;
+  const pendingThread =
+    threadId && detail?.id !== threadId ? threads.find((row) => row.id === threadId) ?? null : null;
   const linkedName =
     (workspace?.individuals ?? []).find((person) => person.id === individualId)?.name ?? null;
   const replyLength = composerLength(reply);
@@ -389,7 +418,7 @@ export default function MessagesPage({
               aria-describedby="message-first-length"
               onChange={(event) => {
                 setFirstBody(event.target.value);
-                writeDraft(userId, NEW_DRAFT_SLOT, event.target.value);
+                writeDraft(session, NEW_DRAFT_SLOT, event.target.value);
               }}
               placeholder="Write the first message…"
             />
@@ -421,7 +450,7 @@ export default function MessagesPage({
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Name, person, or words in a message"
+                placeholder="Name or message words"
               />
             </span>
           </label>
@@ -438,21 +467,32 @@ export default function MessagesPage({
             </p>
           )}
           <div className="messages-list" aria-label="Your conversations">
+            {!threadsLoaded && !error && (
+              <Empty loading title="Loading conversations…" />
+            )}
             {threads.length === 0 && !showNew && threadsLoaded && (
               <Empty
                 title="No conversations yet"
                 text="Start a conversation with another staff member."
+                actions={
+                  <button type="button" className="button" onClick={() => setShowNew(true)}>
+                    <Plus size={16} /> New conversation
+                  </button>
+                }
               />
             )}
-            {visibleThreads.map((thread) => (
+            {visibleThreads.map((thread) => {
+              const matchReason = searchActive ? threadMatchReason(thread, query) : null;
+              return (
               <button
                 key={thread.id}
                 type="button"
-                className={`message-thread-row ${detail?.id === thread.id ? "active" : ""}`}
+                className={`message-thread-row ${threadId === thread.id ? "active" : ""}`}
                 onClick={() => openThread(thread.id)}
-                aria-current={detail?.id === thread.id ? "true" : undefined}
+                aria-current={threadId === thread.id ? "true" : undefined}
               >
                 <h3>{thread.title}</h3>
+                {matchReason && <p className="message-match-reason">{matchReason}</p>}
                 <p>
                   {thread.lastMessagePreview ||
                     (thread.kind === "site_group" ? "No messages yet." : "")}
@@ -472,7 +512,8 @@ export default function MessagesPage({
                   )}
                 </span>
               </button>
-            ))}
+              );
+            })}
           </div>
           {hits.length > 0 && (
             <div className="message-search-hits" aria-label="Messages that match">
@@ -497,7 +538,18 @@ export default function MessagesPage({
           )}
         </div>
 
-        {detail && (
+        {threadId && !detail && !error && (
+          <article className="message-view" aria-busy="true" aria-labelledby="thread-heading">
+            <h2 id="thread-heading" tabIndex={-1}>
+              {pendingThread?.title ?? "Conversation"}
+            </h2>
+            <p className="stack-help" role="status">
+              Opening conversation…
+            </p>
+          </article>
+        )}
+
+        {detail && detail.id === threadId && (
           <article className="message-view" aria-labelledby="thread-heading">
             <h2 id="thread-heading" ref={headingRef} tabIndex={-1}>
               {detail.title}
@@ -588,7 +640,7 @@ export default function MessagesPage({
                   aria-describedby="message-reply-length"
                   onChange={(event) => {
                     setReply(event.target.value);
-                    writeDraft(userId, detail.id, event.target.value);
+                    writeDraft(session, detail.id, event.target.value);
                   }}
                   placeholder="Write a reply…"
                 />
@@ -646,6 +698,17 @@ export default function MessagesPage({
               </form>
             )}
           </article>
+        )}
+
+        {/* T630: the reading pane is never a blank panel. With nothing
+            open it says what goes there and how to fill it. */}
+        {!threadId && !detail && threadsLoaded && threads.length > 0 && (
+          <div className="message-view message-view-idle">
+            <Empty
+              title="No conversation open"
+              text="Choose a conversation on the left to read it here, or start a new one."
+            />
+          </div>
         )}
       </div>
     </section>

@@ -61,8 +61,8 @@ export default function RoleTile({
   /** Plain-words basis: what is counted and where it comes from. */
   basis: string;
   state: TileState;
-  /** Donut body: segments + total + the noun under the center number. */
-  donut?: { segments: ComplianceSegment[]; total: number; unit: string };
+  /** Donut body. The first segment is the good one; its share is the figure. */
+  donut?: { segments: ComplianceSegment[]; total: number };
   /** Count body (when there is no donut): the headline number + its noun. */
   figure?: { value: number; noun: string };
   lines?: StatusLine[];
@@ -97,7 +97,10 @@ export default function RoleTile({
                 total={donut.total}
                 variant="mini"
                 label={title}
-                unit={donut.unit}
+                center={{
+                  value: `${Math.round((donut.segments[0].count / donut.total) * 100)}%`,
+                  label: donut.segments[0].label,
+                }}
               />
             ) : null
           ) : figure ? (

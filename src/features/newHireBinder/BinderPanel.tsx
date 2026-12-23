@@ -41,7 +41,9 @@ import {
   type ReadinessApi,
 } from "../../data/staffReadiness";
 import StaffCertificatesModal from "../certificates/StaffCertificatesModal";
+import PrintDownloadButtons from "../../components/PrintDownloadButtons";
 import BinderDonut from "./BinderDonut";
+import { binderFile } from "./binderPrint";
 import { DocumentRequestSummary, ShareLinkBox } from "../candidates/CandidateRecord";
 import { binderRequestField, useBinderRequests } from "./useBinderRequests";
 import { misfiledCopyFor, walletCapableItem } from "./binderIdentity";
@@ -89,7 +91,7 @@ export function BinderTab({
   /** Jump to the Performance tab for this staff member (build 3). */
   onOpenPerformance?: (staffId: string) => void;
 }) {
-  const { api } = useData();
+  const { api, workspace } = useData();
   const isAuditor = session.roleKey === "auditor";
   const canViewTeam =
     hasPermission(session, "hub.view_team") ||
@@ -579,6 +581,17 @@ export function BinderTab({
               </p>
             )}
             {readOnly && <p className="binder-awaiting">Read-only — auditor view</p>}
+          </div>
+          <div className="print-download-row">
+            <PrintDownloadButtons
+              key={subjectId}
+              what={`${subject.fullName}'s binder`}
+              className="hub-btn"
+              load={() => binderFile(
+                { agencyName: session.agencyName, logoUrl: workspace?.branding?.logoUrl },
+                { staffName: subject.fullName, roleKey: subject.roleKey, derived },
+              )}
+            />
           </div>
 
           {derived.sections.map(({ section, items, satisfied, total, optional, informational }) => (

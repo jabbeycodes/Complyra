@@ -402,3 +402,21 @@
   overflow-wrap: normal;
   min-height: 44px;
 }
+
+/* T636: in the mobile view and on phones the row and viewer actions are
+   full-width, finger-sized buttons sharing the line, not small pills. */
+.app-shell.mobile-context :is(.checklist-row-actions, .checklist-answers-actions) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
+  gap: 10px;
+  width: 100%;
+}
+.app-shell.mobile-context .checklist-row-actions {
+  margin-top: 8px;
+}
+.app-shell.mobile-context :is(.checklist-row-actions, .checklist-answers-actions) .button {
+  width: 100%;
+  min-height: 48px;
+  font-size: 15px;
+  white-space: nowrap;
+}

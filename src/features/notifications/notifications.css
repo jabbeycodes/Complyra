@@ -5,11 +5,25 @@
   min-width: 44px;
   min-height: 44px;
 }
+.notif-bell:has(.notif-badge[data-chars="2"]) {
+  margin-inline-end: 6px;
+}
+.notif-bell:has(.notif-badge[data-chars="3"]) {
+  margin-inline-end: 14px;
+}
 
+/* #516 retest (badge overlap FAIL): the badge was pinned to the button's
+   right edge, so a wide count ("99+", 34px) grew leftward across the
+   whole bell glyph. It now sits on the glyph's top-right corner (left
+   edge just past the glyph's centre, the iOS / Material corner-badge
+   placement) and grows outward; the bell reserves the extra width with an
+   end margin, so the badge never runs into the avatar or off the bar. */
 .notif-badge {
   position: absolute;
-  top: 4px;
-  right: 4px;
+  top: 3px;
+  left: calc(50% + 3px);
+  right: auto;
+  white-space: nowrap;
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
@@ -369,4 +383,18 @@
     flex-wrap: wrap;
     justify-content: flex-end;
   }
+}
+
+/* T652: the notification type picker, in the Unread toggle's shape. */
+.notif-type-filter {
+  min-height: 48px;
+  max-width: 100%;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--color-h-e0dcd6);
+  background: var(--color-h-fff);
+  color: var(--color-h-4a4036);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
 }

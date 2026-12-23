@@ -18,6 +18,7 @@ import {
   upNextSubsetText,
   type TrackingCategoryId,
 } from "./today";
+import MeterRing from "../../components/MeterRing";
 import type { TodayTracking } from "./useTodayTracking";
 
 type UpFilter = "all" | "due" | "done";
@@ -33,58 +34,45 @@ interface UpItem {
   open: () => void;
 }
 
-const RING_R = 57;
-const RING_C = 2 * Math.PI * RING_R;
-
 function DonutChart({ tracking }: { tracking: TodayTracking }) {
   const { summary } = tracking;
   return (
     <div className="msh-donut-wrap">
-      <svg
+      <MeterRing
         className="msh-donut"
-        viewBox="0 0 148 148"
-        role="img"
-        aria-label={
+        size={132}
+        slices={
+          summary.hasData
+            ? summary.arcs.map((arc) => ({
+                key: arc.id,
+                count: arc.length,
+                color: arc.color,
+                blank: arc.color === TRACK_COLOR,
+              }))
+            : []
+        }
+        label={
           summary.hasData
             ? `Today's tracking is ${summary.overallPercent} percent complete: ${summary.segments
                 .map((s) => `${s.label} ${s.fractionText}`)
                 .join(", ")}`
             : "Nothing is scheduled for tracking today"
         }
-      >
-        <circle
-          cx="74"
-          cy="74"
-          r={RING_R}
-          fill="none"
-          stroke={TRACK_COLOR}
-          strokeWidth="21"
-        />
-        {summary.hasData &&
-          summary.arcs
-            .filter((arc) => arc.color !== TRACK_COLOR && arc.length > 0)
-            .map((arc) => {
-              const length = (arc.length / summary.overallTotal) * RING_C;
-              const offset = (arc.start / summary.overallTotal) * RING_C;
-              return (
-                <circle
-                  key={arc.id}
-                  cx="74"
-                  cy="74"
-                  r={RING_R}
-                  fill="none"
-                  stroke={arc.color}
-                  strokeWidth="21"
-                  strokeDasharray={`${length} ${RING_C - length}`}
-                  strokeDashoffset={-offset}
-                  transform="rotate(-90 74 74)"
-                />
-              );
-            })}
-      </svg>
+      />
       <div className="msh-donut-center" aria-hidden="true">
-        <strong>{summary.overallPercent}%</strong>
-        <span>of today&rsquo;s tracking</span>
+        {/* T633: with nothing scheduled there is no percent to give. "0%"
+            read as a failed day; an empty day is "Nothing due", not 0. */}
+        {summary.hasData ? (
+          <>
+            <strong>{summary.overallPercent}%</strong>
+            <span>of today&rsquo;s tracking</span>
+          </>
+        ) : (
+          <>
+            <strong className="msh-donut-none">&mdash;</strong>
+            <span>Nothing due today</span>
+          </>
+        )}
       </div>
     </div>
   );
@@ -101,7 +89,15 @@ export default function MobileToday({
   yourShift,
   complianceBand,
   medWindowAfterMinutes = 60,
+  homeName,
 }: {
+  /**
+   * T633: the home in view. Up next lists this home's med passes and
+   * tasks plus the person's own tasks (no home); it says so in words, and
+   * each own task is labelled, so a personal item never reads as this
+   * home's.
+   */
+  homeName?: string;
   /** The agency's dose window after the dose time (medication.window_after_minutes). */
   medWindowAfterMinutes?: number;
   tracking: TodayTracking;
@@ -174,7 +170,9 @@ export default function MobileToday({
       tone: item.tone,
       timeLabel: "To do",
       title: item.title,
-      detail: item.siteName ? `${item.detail} · ${item.siteName}` : item.detail,
+      detail: item.siteName
+        ? `${item.detail} · ${item.siteName}`
+        : `${item.detail} · Your own task`,
       open: () => onOpenQueueItem(item),
     }));
     const open = [...duePasses, ...queue];
@@ -250,8 +248,23 @@ export default function MobileToday({
             ))}
           </ToggleGroup>
         )}
-        {items.length === 0 && (
-          <p className="msh-empty">Everything due is done.</p>
+        {homeName && (
+          <p className="msh-section-note msh-upnext-scope">
+            At {homeName}, plus your own tasks.
+          </p>
+        )}
+        {/* T633: while today's passes load, an empty list is not a result. */}
+        {items.length === 0 && tracking.loading && (
+          <p className="msh-empty" role="status">
+            Loading what is due&hellip;
+          </p>
+        )}
+        {items.length === 0 && !tracking.loading && (
+          <p className="msh-empty">
+            {homeName
+              ? `Nothing is due at ${homeName} or for you right now.`
+              : "Nothing is due for you right now."}
+          </p>
         )}
         {items.length > 0 && visibleItems.length === 0 && (
           <p className="msh-empty">

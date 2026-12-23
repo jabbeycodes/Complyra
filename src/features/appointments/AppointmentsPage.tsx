@@ -1,5 +1,6 @@
+import { AppointmentReminderFields } from "./AppointmentReminders";
 import { Fragment, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, MapPin, Plus } from "lucide-react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { PageHeading } from "../../components";
 import Disclosure from "../../components/Disclosure";
@@ -62,6 +63,9 @@ export default function AppointmentsPage({
     () => typeof window === "undefined" || !window.matchMedia?.("(max-width: 760px)").matches,
   );
   const [addingAppointment, setAddingAppointment] = useState(false);
+  // T589: edit and remove right on the list, with a plain saved message.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
 
   const caseload = useMemo(
     () =>
@@ -144,15 +148,26 @@ export default function AppointmentsPage({
   const activeSession = session;
   const activeWorkspace = workspace;
 
-  async function run(action: () => Promise<void>) {
+  async function run(action: () => Promise<void>, savedText?: string): Promise<boolean> {
     setError("");
+    setNotice("");
     try {
       await action();
+      // T589: say it saved the moment the write lands; the list refresh
+      // follows without holding the message hostage.
+      if (savedText) setNotice(savedText);
       await refresh();
+      return true;
     } catch (err) {
       setError((err as Error).message);
+      return false;
     }
   }
+  const savedLine = (individualId: string, draft: AppointmentDraft, verb: string) => {
+    const who = activeWorkspace.individuals.find((row) => row.id === individualId)?.name ?? "the Individual";
+    const where = draft.visitAddress?.trim() ? ` at ${draft.visitAddress.trim()}` : "";
+    return `${verb}: ${draft.consultant} with ${who}, ${formatAppointmentDate(draft.startsOn)} ${formatClock(draft.startTime)}–${formatClock(draft.endTime)}${where}.`;
+  };
 
   async function buildPacketFile(appointment: Appointment, visit: ConsultationForm | null) {
     const person = activeWorkspace.individuals.find((row) => row.id === appointment.individualId);
@@ -412,12 +427,18 @@ export default function AppointmentsPage({
             defaultDate={selectedDay ?? today}
             onCancel={() => setAddingAppointment(false)}
             onSave={async (individualId, draft) => {
-              await run(() =>
-                api.createAppointment({ individualId, ...draft }).then(() => undefined),
+              const ok = await run(
+                () => api.createAppointment({ individualId, ...draft }).then(() => undefined),
+                savedLine(individualId, draft, "Saved"),
               );
-              setAddingAppointment(false);
+              if (ok) setAddingAppointment(false);
             }}
           />
+        )}
+        {notice && (
+          <p className="appointment-saved" role="status">
+            <Check size={18} aria-hidden="true" /> {notice}
+          </p>
         )}
         {dayRows.length === 0 ? (
           <p>
@@ -433,31 +454,70 @@ export default function AppointmentsPage({
             {!selectedDay && row.startsOn !== dayRows[index - 1]?.startsOn && (
               <h3 className="appointments-agenda-date">{formatAppointmentDate(row.startsOn)}</h3>
             )}
+            {editingId === row.id ? (
+              <AddAppointmentForm
+                individuals={individuals}
+                defaultDate={row.startsOn}
+                initial={{
+                  individualId: row.individualId,
+                  draft: {
+                    startsOn: row.startsOn,
+                    startTime: row.startTime,
+                    endTime: row.endTime,
+                    timezone: row.timezone,
+                    consultant: row.consultant,
+                    specialty: row.specialty ?? "",
+                    reason: row.reason ?? "",
+                    visitAddress: row.visitAddress ?? "",
+                    reminders: row.reminders,
+                  },
+                }}
+                onCancel={() => setEditingId(null)}
+                onSave={async (_individualId, draft) => {
+                  const ok = await run(
+                    () => api.updateAppointment(row.id, draft),
+                    savedLine(row.individualId, draft, "Changes saved"),
+                  );
+                  if (ok) setEditingId(null);
+                }}
+              />
+            ) : (
             <DayAppointmentCard
               row={row}
               showDate={false}
               canComplete={canComplete}
+              canManage={canAdd}
+              onEdit={() => {
+                setNotice("");
+                setEditingId(row.id);
+              }}
+              onDelete={() =>
+                void run(() => api.deleteAppointment(row.id), `Removed: ${row.consultant} with ${row.individualName}. It stays on the chart as removed.`)
+              }
               onOpenPerson={onOpenPerson}
               onGenerate={(appointment, mode) => generate(appointment, mode)}
               buildPacketFile={buildPacketFile}
-              onComplete={(appointment, file, comments) =>
-                run(() =>
-                  api.completeAppointment({
-                    appointmentId: appointment.id,
-                    file,
-                    comments,
-                  }),
-                )
-              }
-              onOpenFile={(fileId) =>
-                run(async () => {
+              onComplete={async (appointment, file, comments) => {
+                await run(
+                  () =>
+                    api.completeAppointment({
+                      appointmentId: appointment.id,
+                      file,
+                      comments,
+                    }),
+                  "Consultation form saved.",
+                );
+              }}
+              onOpenFile={async (fileId) => {
+                await run(async () => {
                   const file = await api.getChartFile({ type: "consultation", id: fileId });
                   if (!file) throw new Error("That file is not stored yet.");
                   const { openPrintable } = await import("../../data/openFile");
                   await openPrintable(file.name, file.blob, "download");
-                })
-              }
+                });
+              }}
             />
+            )}
             </Fragment>
           ))
         )}
@@ -470,6 +530,9 @@ export default function AppointmentsPage({
 function DayAppointmentCard({
   row,
   canComplete,
+  canManage = false,
+  onEdit,
+  onDelete,
   onOpenPerson,
   onGenerate,
   onComplete,
@@ -482,6 +545,10 @@ function DayAppointmentCard({
   showDate?: boolean;
   buildPacketFile: (appointment: Appointment, visit: ConsultationForm | null) => Promise<File>;
   canComplete: boolean;
+  /** T589: edit and remove on the list itself. */
+  canManage?: boolean;
+  onEdit?: () => void;
+  onDelete?: () => void;
   onOpenPerson: (name: string) => void;
   onGenerate: (appointment: Appointment, mode: "download" | "print") => Promise<void>;
   onComplete: (appointment: Appointment, file: File, comments: string) => Promise<void>;
@@ -507,9 +574,16 @@ function DayAppointmentCard({
         {` · ${row.siteName}`}
         {row.reason ? ` · ${row.reason}` : ""}
       </p>
+      {row.visitAddress ? (
+        <p className="appointment-address">
+          <MapPin size={16} aria-hidden="true" /> Visit at {row.visitAddress}
+        </p>
+      ) : null}
       <AppointmentActions
         appointment={row}
-        canManage={false}
+        canManage={canManage}
+        onEdit={onEdit}
+        onDelete={onDelete}
         canComplete={canComplete}
         onGenerate={onGenerate}
         onComplete={onComplete}
@@ -524,25 +598,33 @@ function DayAppointmentCard({
 function AddAppointmentForm({
   individuals,
   defaultDate,
+  initial,
   onCancel,
   onSave,
 }: {
   individuals: { id: string; name: string }[];
   defaultDate: string;
+  /** T589: editing an existing visit — the Individual is fixed. */
+  initial?: { individualId: string; draft: AppointmentDraft };
   onCancel: () => void;
   onSave: (individualId: string, draft: AppointmentDraft) => Promise<void>;
 }) {
-  const [individualId, setIndividualId] = useState("");
-  const [draft, setDraft] = useState<AppointmentDraft>({
-    startsOn: defaultDate,
-    startTime: "09:00",
-    endTime: "10:00",
-    timezone: DEFAULT_APPOINTMENT_TIMEZONE,
-    consultant: "",
-    specialty: "",
-    reason: "",
-    visitAddress: "",
-  });
+  const editing = Boolean(initial);
+  const [individualId, setIndividualId] = useState(initial?.individualId ?? "");
+  // The address is exactly what the scheduler typed: nothing fills or
+  // replaces it on save (T589 address override).
+  const [draft, setDraft] = useState<AppointmentDraft>(
+    initial?.draft ?? {
+      startsOn: defaultDate,
+      startTime: "09:00",
+      endTime: "10:00",
+      timezone: DEFAULT_APPOINTMENT_TIMEZONE,
+      consultant: "",
+      specialty: "",
+      reason: "",
+      visitAddress: "",
+    },
+  );
   const [busy, setBusy] = useState(false);
   const zones = APPOINTMENT_TIMEZONES.includes(
     draft.timezone as (typeof APPOINTMENT_TIMEZONES)[number],
@@ -564,13 +646,14 @@ function AddAppointmentForm({
         }
       }}
     >
-      <strong>New appointment</strong>
+      <strong>{editing ? "Change appointment" : "New appointment"}</strong>
       <label>
         Individual
         <select
           value={individualId}
           onChange={(e) => setIndividualId(e.target.value)}
           required
+          disabled={editing}
         >
           <option value="">Choose an Individual</option>
           {individuals.map((person) => (
@@ -653,9 +736,13 @@ function AddAppointmentForm({
           placeholder="Optional"
         />
       </label>
+      <AppointmentReminderFields
+        value={draft.reminders}
+        onChange={(reminders) => setDraft({ ...draft, reminders })}
+      />
       <div className="chart-actions">
-        <button className="button primary" type="submit" disabled={busy || !individualId}>
-          Save appointment
+        <button className="button primary" type="submit" disabled={busy || !individualId} aria-busy={busy}>
+          {busy ? "Saving…" : editing ? "Save changes" : "Save appointment"}
         </button>
         <button className="button" type="button" onClick={onCancel} disabled={busy}>
           Cancel

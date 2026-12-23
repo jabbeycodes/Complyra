@@ -4,6 +4,9 @@ import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import type { HrShift, HrTimeOffRequest } from "../../data/hr";
 import { createHrStore } from "../../data/hrStore";
+import { createOpenShiftStore } from "../../data/openShiftStore";
+import { cancelPostingQuestion, type HrOpenShift } from "../../data/openShifts";
+import { confirmDialog } from "../../components/ConfirmDialog";
 import { AppSelect } from "../../components/AppSelect";
 import { can } from "../../data/status";
 import { canEditSiteReview } from "../../data/siteReview";
@@ -18,10 +21,21 @@ import {
   currentWeekStart,
   dayHeading,
   shiftTimeOnDate,
+  shiftTouchesDate,
   weekDates,
 } from "../coverage/coverageWeek";
 import { centralTodayIso, formatCentralTime } from "./mar";
 import MobileSheet from "./MobileSheet";
+import { ConfirmShiftRemoval } from "../scheduling/ShiftSafeguards";
+import {
+  notesWithPublishOverride,
+  publishReadiness,
+  shiftWhen,
+  uncheckedReadinessMessage,
+  type PublishHoldKind,
+} from "../../data/shiftSafeguards";
+import { useStaffReadiness } from "../readiness/useStaffReadiness";
+import { readinessReasonText } from "../../data/staffReadiness";
 import { useAssigneeClearanceWarning } from "../training/clearanceWarning";
 import { AssigneeReadinessFlag } from "../readiness/ReadinessVerdict";
 import {
@@ -73,12 +87,16 @@ export default function MobileScheduling({
   const [accountability, setAccountability] = useState<
     Map<string, ShiftAccountability>
   >(new Map());
+  // T653: the same postings the desktop board shows. Null = not read.
+  const [postings, setPostings] = useState<HrOpenShift[] | null>([]);
   const [timeOff, setTimeOff] = useState<HrTimeOffRequest[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [assignShift, setAssignShift] = useState<HrShift | null>(null);
+  // T588: the shift waiting on "Yes, cancel the shift".
+  const [removing, setRemoving] = useState<HrShift | null>(null);
   const loadTicket = useRef(0);
 
   const canManage =
@@ -90,6 +108,19 @@ export default function MobileScheduling({
     [staff],
   );
 
+  const openShiftStore = useMemo(
+    () =>
+      createOpenShiftStore({
+        agencyId: session.agencyId,
+        userId: session.userId,
+        fullName: session.fullName,
+        canManageSchedule: can(session, "hub.manage_schedule"),
+        readOnly: session.roleKey === "auditor",
+        canPostAgencyWide: false,
+      }),
+    [session],
+  );
+
   const load = useCallback(
     async (forSiteId: string, forWeekStart: string) => {
       const ticket = ++loadTicket.current;
@@ -99,8 +130,16 @@ export default function MobileScheduling({
       });
       const range = coverageQueryWindow(forWeekStart);
       try {
-        const rows = await store.listShifts(range.fromIso, range.toIso, forSiteId);
+        const [rows, openings] = await Promise.all([
+          store.listShifts(range.fromIso, range.toIso, forSiteId),
+          openShiftStore.listOpenShifts().catch(() => null),
+        ]);
         if (ticket !== loadTicket.current) return;
+        setPostings(
+          openings?.filter(
+            (row) => row.siteId === forSiteId && row.kind === "temporary" && row.status === "open" && row.startsAt && row.endsAt,
+          ) ?? null,
+        );
         setShifts(rows.filter((row) => row.status !== "cancelled"));
         // Accountability reads the same local coverage buckets the shift
         // list just loaded (the demo seed lands with that load), so it
@@ -126,7 +165,7 @@ export default function MobileScheduling({
         if (ticket === loadTicket.current) setLoaded(true);
       }
     },
-    [api, session],
+    [api, session, openShiftStore],
   );
 
   useEffect(() => {
@@ -153,7 +192,12 @@ export default function MobileScheduling({
       });
       // The desktop board's own "Take off": the shift row is cancelled.
       await store.updateShift(shift.id, { status: "cancelled" });
-      setNotice("Shift taken off the board.");
+      setRemoving(null);
+      setNotice(
+        shift.staffId && shift.status === "published"
+          ? `Shift cancelled. ${nameById.get(shift.staffId) ?? "The staff member"} was notified.`
+          : "Shift taken off the board.",
+      );
       await load(siteId, weekStart);
     } catch (err) {
       setError(
@@ -164,7 +208,28 @@ export default function MobileScheduling({
     }
   }
 
-  async function saveAssignment(shift: HrShift, staffId: string) {
+  async function cancelPosting(posting: HrOpenShift) {
+    if (!siteId || busy) return;
+    if (!(await confirmDialog(cancelPostingQuestion(posting, site?.name ?? "this house", null)))) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await openShiftStore.cancelOpenShift(posting.id);
+      setNotice("Posting cancelled. These hours are no longer offered to staff.");
+      await load(siteId, weekStart);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not cancel this posting.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveAssignment(
+    shift: HrShift,
+    staffId: string,
+    override?: { kinds: PublishHoldKind[]; reason: string },
+  ) {
     if (!siteId) return;
     setBusy(true);
     setError("");
@@ -174,9 +239,20 @@ export default function MobileScheduling({
         agencyId: session.agencyId,
         userId: session.userId,
       });
-      await store.updateShift(shift.id, { staffId });
+      // T586: a NOT READY (or unchecked) person put on a published shift
+      // carries the manager's reason in the notes, as on the desktop.
+      await store.updateShift(
+        shift.id,
+        override
+          ? { staffId, notes: notesWithPublishOverride(shift.notes, override.kinds, override.reason) }
+          : { staffId },
+      );
       setAssignShift(null);
-      setNotice(`${nameById.get(staffId) ?? "Staff member"} is on the shift now.`);
+      setNotice(
+        shift.status === "published"
+          ? `${nameById.get(staffId) ?? "Staff member"} is on the shift now and was notified just now.`
+          : `${nameById.get(staffId) ?? "Staff member"} is on the shift now.`,
+      );
       await load(siteId, weekStart);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the assignment.");
@@ -250,16 +326,24 @@ export default function MobileScheduling({
         </p>
       )}
 
+      {loaded && postings === null && (
+        <p className="msh-alert" role="alert">
+          Shifts offered to staff could not be read, so they are missing below.
+        </p>
+      )}
+
       {!loaded ? (
         <p className="msh-empty">Loading this week's coverage…</p>
       ) : (
-        days.map((day) => (
+        days.map((day) => {
+          const offered = (postings ?? []).filter((row) => shiftTouchesDate(row.startsAt!, row.endsAt!, day.date));
+          return (
           <section key={day.date} className="msh-day-group">
             <h3 className="msh-day-heading">
               {day.heading}
               {day.isToday ? " · Today" : ""}
             </h3>
-            {day.rows.length === 0 && (
+            {day.rows.length === 0 && offered.length === 0 && (
               <p className="msh-section-note">No shifts published.</p>
             )}
             <div className="msh-list">
@@ -269,7 +353,7 @@ export default function MobileScheduling({
                   : null;
                 return (
                   <div key={shift.id} className="msh-sched-card">
-                    <strong>{assignee ?? "Open shift"}</strong>
+                    <strong>{assignee ?? "Open, not offered to staff"}</strong>
                     <small>
                       {shift.title ? `${shift.title} · ` : ""}
                       {shiftTimeOnDate(shift.startsAt, shift.endsAt, day.date)}
@@ -299,7 +383,7 @@ export default function MobileScheduling({
                           type="button"
                           className="msh-chip-button"
                           disabled={busy}
-                          onClick={() => void takeOff(shift)}
+                          onClick={() => setRemoving(shift)}
                         >
                           Take off
                         </button>
@@ -308,14 +392,50 @@ export default function MobileScheduling({
                   </div>
                 );
               })}
+              {offered.map((posting) => (
+                <div key={posting.id} className="msh-sched-card">
+                  <strong>Posted, waiting for someone</strong>
+                  <small>
+                    {posting.title ? `${posting.title} · ` : ""}
+                    {shiftTimeOnDate(posting.startsAt!, posting.endsAt!, day.date)}
+                  </small>
+                  <p className="msh-sched-acc">
+                    {posting.slots - posting.filledCount} of {posting.slots} {posting.slots === 1 ? "place" : "places"} still open
+                  </p>
+                  {canManage && (
+                    <div className="msh-sched-actions">
+                      <button
+                        type="button"
+                        className="msh-chip-button"
+                        disabled={busy}
+                        onClick={() => void cancelPosting(posting)}
+                      >
+                        Cancel posting
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
             </div>
           </section>
-        ))
+          );
+        })
       )}
 
+      {removing && (
+        <ConfirmShiftRemoval
+          description={shiftWhen(removing.startsAt, removing.endsAt)}
+          staffName={removing.staffId ? nameById.get(removing.staffId) ?? "Staff member" : null}
+          published={removing.status === "published"}
+          busy={busy}
+          onConfirm={() => void takeOff(removing)}
+          onClose={() => setRemoving(null)}
+        />
+      )}
       {assignShift && (
         <AssignSheet
           api={api}
+          session={session}
           shift={assignShift}
           staff={staff}
           todayIso={todayIso}
@@ -328,7 +448,7 @@ export default function MobileScheduling({
               : null
           }
           onClose={() => setAssignShift(null)}
-          onSave={(staffId) => void saveAssignment(assignShift, staffId)}
+          onSave={(staffId, override) => void saveAssignment(assignShift, staffId, override)}
         />
       )}
     </div>
@@ -342,6 +462,7 @@ export default function MobileScheduling({
  */
 function AssignSheet({
   api,
+  session,
   shift,
   staff,
   todayIso,
@@ -353,6 +474,7 @@ function AssignSheet({
   onSave,
 }: {
   api: ComplyraApi;
+  session: SessionUser;
   shift: HrShift;
   staff: SchedStaffChoice[];
   todayIso: string;
@@ -361,7 +483,7 @@ function AssignSheet({
   busy: boolean;
   currentName: string | null;
   onClose: () => void;
-  onSave: (staffId: string) => void;
+  onSave: (staffId: string, override?: { kinds: PublishHoldKind[]; reason: string }) => void;
 }) {
   const picks = useMemo(
     () => staffPicksForShift({ staff, todayIso, shift, timeOff, allShifts }),
@@ -373,6 +495,22 @@ function AssignSheet({
   const pickedStaff = staff.find((s) => s.id === picked);
   const clearanceWarning = useAssigneeClearanceWarning(api, pickedStaff?.id ?? null, pickedStaff?.roleKey ?? null);
   const dayLabel = dayHeading(chicagoWallClock(shift.startsAt).date);
+  // T586: putting someone on an already-published shift publishes it to
+  // them, so it passes the same readiness gate as a publish. No verdict yet
+  // (loading, failed, never read) holds it exactly like NOT READY.
+  const gated = shift.status === "published" && Boolean(pickedStaff) && picked !== shift.staffId;
+  const readiness = useStaffReadiness(
+    gated ? session : null,
+    gated && pickedStaff?.roleKey ? [{ userId: pickedStaff.id, roleKey: pickedStaff.roleKey }] : [],
+  );
+  const pickedReadiness = gated && pickedStaff
+    ? publishReadiness(readiness.byStaff, pickedStaff.id, readinessReasonText)
+    : [];
+  const holdKinds: PublishHoldKind[] =
+    pickedReadiness === null ? ["unchecked"] : pickedReadiness.length > 0 ? ["not_ready"] : [];
+  const [reason, setReason] = useState("");
+  const checking = gated && readiness.loading;
+  const needsReason = holdKinds.length > 0 && !reason.trim();
 
   return (
     <MobileSheet
@@ -433,6 +571,28 @@ function AssignSheet({
           roleKey={pickedStaff?.roleKey ?? null}
           className="msh-sched-warn readiness-flag"
         />
+        {checking && (
+          <p className="msh-section-note" role="status">
+            Checking {pickedStaff?.name ?? "this person"}&rsquo;s readiness…
+          </p>
+        )}
+        {!checking && holdKinds.length > 0 && (
+          <>
+            {holdKinds[0] === "unchecked" && (
+              <p className="msh-sched-warn" role="alert">
+                {uncheckedReadinessMessage(pickedStaff?.name ?? "")}
+              </p>
+            )}
+            <label className="msh-field">
+              <span>
+                {holdKinds[0] === "unchecked"
+                  ? "Reason for publishing before readiness is checked (kept with the shift)"
+                  : "Reason for publishing while NOT READY (kept with the shift)"}
+              </span>
+              <textarea rows={2} value={reason} onChange={(event) => setReason(event.target.value)} />
+            </label>
+          </>
+        )}
         <div className="msh-form-actions">
           <button type="button" className="msh-button secondary" onClick={onClose}>
             Cancel
@@ -440,8 +600,10 @@ function AssignSheet({
           <button
             type="button"
             className="msh-button primary"
-            disabled={busy || !picked || picked === shift.staffId}
-            onClick={() => onSave(picked)}
+            disabled={busy || !picked || picked === shift.staffId || checking || needsReason}
+            onClick={() =>
+              onSave(picked, holdKinds.length > 0 ? { kinds: holdKinds, reason: reason.trim() } : undefined)
+            }
           >
             {busy ? "Saving…" : "Save assignment"}
           </button>

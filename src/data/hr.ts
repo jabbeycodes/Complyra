@@ -53,6 +53,13 @@ export interface HrShift {
   status: "scheduled" | "published" | "cancelled";
   notes: string | null;
   createdBy: string;
+  /**
+   * D72: when the assigned staff member tapped "Got it" on this version of
+   * the shift. Cleared whenever the time, house or person changes.
+   */
+  acknowledgedAt?: string | null;
+  /** T585: the scheduler's written reason for an overlapping assignment. */
+  overlapReason?: string | null;
 }
 
 /**
@@ -2045,10 +2052,15 @@ export interface HrShiftSwap {
   decisionNote: string | null;
   createdAt: string;
   updatedAt: string;
+  /** T651: who posted it, when a manager did so for the requester. */
+  postedBy?: string | null;
 }
 
 export type ShiftSwapInput = Pick<HrShiftSwap, "offeredShiftId"> &
-  Partial<Pick<HrShiftSwap, "requestedShiftId" | "targetStaffId">>;
+  Partial<Pick<HrShiftSwap, "requestedShiftId" | "targetStaffId">> & {
+    /** T651: a schedule manager posts this person's shift for them. */
+    onBehalfOfStaffId?: string | null;
+  };
 
 /**
  * Completed full years of service as of a YYYY-MM-DD date. Floors to whole
@@ -2577,7 +2589,7 @@ export function assertCanCancelTimeOff(
 
 /* ------------------------------ shift swaps ----------------------------- */
 
-function shiftsOverlap(a: HrShift, b: HrShift): boolean {
+export function shiftsOverlap(a: HrShift, b: HrShift): boolean {
   return (
     parseTime(a.startsAt) < parseTime(b.endsAt) &&
     parseTime(b.startsAt) < parseTime(a.endsAt)

@@ -272,7 +272,7 @@ export default function HouseManagerHome({
               title="Staff readiness"
               basis={`Staff whose home is ${houseNoun}, read through the same readiness check as the Staff list (training, certifications and required documents).`}
               state={teamState}
-              donut={{ segments: teamSegments, total: teamTally.total, unit: "staff" }}
+              donut={{ segments: teamSegments, total: teamTally.total }}
               lines={donutLines(teamSegments, teamTally.total)}
               drillLabel="Open Staff"
               onOpen={go("Staff")}
@@ -300,7 +300,7 @@ export default function HouseManagerHome({
               title="Medication counts"
               basis="Each medication's on-hand count projected from its last recorded count, deliveries and MAR doses — the weekly checklist's supply check."
               state={stateOf(supply)}
-              donut={{ segments: supplySegments, total: supplyTally.total, unit: "meds" }}
+              donut={{ segments: supplySegments, total: supplyTally.total }}
               lines={donutLines(supplySegments, supplyTally.total)}
               drillLabel="Open Supply forecast"
               onOpen={go("Supply forecast")}

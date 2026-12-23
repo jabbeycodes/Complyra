@@ -71,6 +71,10 @@ export default function RolesAccessPage({
       <PageHeading title="Roles & access" description="What each role can do. A change applies to everyone who holds the role." />
       <div className="role-layout">
         <section className="panel role-list">
+          {(workspace?.roles ?? []).length === 0 && (
+            // T630: never a blank column while the roles load.
+            <Empty loading title="Loading roles…" text="The agency's roles appear here." />
+          )}
           {(workspace?.roles ?? []).map((row) => (
             <button
               key={row.key}
@@ -112,7 +116,18 @@ export default function RolesAccessPage({
             <span>Find a permission</span>
             <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="For example, time off" />
           </label>
-          {groups.length === 0 && <Empty title="No permissions match" mark="quiet" />}
+          {groups.length === 0 && (
+            // T630: say what was searched and clear it in one tap.
+            <Empty
+              title={`No permissions match \u201c${query.trim()}\u201d`}
+              text="Try one plain word, such as schedule, medication or time off. Every permission is listed when the search is clear."
+              actions={
+                <button type="button" className="button" onClick={() => setQuery("")}>
+                  Clear search
+                </button>
+              }
+            />
+          )}
           {groups.map((group) => {
             const all = PERMISSION_GROUPS.find((g) => g.title === group.title)!.keys;
             return (

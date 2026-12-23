@@ -78,3 +78,232 @@ test("T593: the phone composer and Send sit above the floating pill", async ({ p
   }
   await page.screenshot({ path: "test-results/t593-phone-composer.png" });
 });
+
+/**
+ * PR #520 retest (2026-12-21), phone width: the shell's inbox shares the
+ * desktop's conversation addresses (T592/T618), the thread on screen is
+ * always the one the address names (T620), a search match lands on its
+ * message (T619), and a half-written reply survives a reload (T596).
+ */
+async function signInPhoneInbox(page: Page) {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await page.getByLabel("Provider code").fill("EVERGREEN-MO");
+  await page.getByLabel("Username").fill("sarah.mitchell");
+  await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByText("Select your home")).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("button", { name: /Cedar House/ }).click();
+  await page.getByRole("button", { name: /Messages/ }).first().click();
+  await expect(page).toHaveURL(/#\/messages$/);
+  await expect(page.locator(".msh-list .msh-row").first()).toBeVisible({ timeout: 20_000 });
+}
+
+const threadTitle = (page: Page) => page.locator(".msh-msg-thread .msh-pass-title");
+
+test("T592/T618/T620 phone: a thread's address survives reload, Back and Forward", async ({ page }) => {
+  await signInPhoneInbox(page);
+  const rows = page.locator(".msh-list .msh-row");
+  expect(await rows.count(), "the demo inbox has two conversations to switch").toBeGreaterThan(1);
+  const firstTitle = (await rows.nth(0).locator("strong").textContent())!.trim();
+  const secondTitle = (await rows.nth(1).locator("strong").textContent())!.trim();
+
+  await rows.nth(0).click();
+  await expect(page).toHaveURL(/#\/messages\/[^/]+$/);
+  await expect(threadTitle(page)).toHaveText(firstTitle);
+  const firstUrl = page.url();
+
+  // T592: a reload reopens the same conversation, not the list.
+  await page.reload();
+  await expect(threadTitle(page)).toHaveText(firstTitle, { timeout: 30_000 });
+  await expect(page.locator(".msh-msg-composer")).toBeVisible();
+  expect(page.url()).toBe(firstUrl);
+
+  // ‹ Conversations → the list, and the address follows (T618).
+  await page.getByRole("button", { name: "‹ Conversations" }).click();
+  await expect(page).toHaveURL(/#\/messages$/);
+  await expect(rows.nth(1)).toBeVisible();
+
+  // T618/T620: a second thread takes the address and the screen at once.
+  await rows.nth(1).click();
+  await expect(threadTitle(page)).toHaveText(secondTitle);
+  await expect(page).not.toHaveURL(firstUrl);
+  await expect(page).toHaveURL(/#\/messages\/[^/]+$/);
+  const secondUrl = page.url();
+
+  // Back → the list (address and screen together); Forward → second thread.
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/messages$/);
+  await expect(threadTitle(page)).toHaveCount(0);
+  await expect(rows.first()).toBeVisible();
+  await page.goForward();
+  await expect(page).toHaveURL(secondUrl);
+  await expect(threadTitle(page)).toHaveText(secondTitle);
+
+  // A copied link opened fresh lands on that conversation.
+  await page.goto(firstUrl);
+  await page.reload();
+  await expect(threadTitle(page)).toHaveText(firstTitle, { timeout: 30_000 });
+  await page.screenshot({ path: "test-results/t592-phone-thread-reload.png" });
+});
+
+test("T619/T621/T596 phone: a search match lands on its message; drafts survive reload", async ({ page }) => {
+  await signInPhoneInbox(page);
+  await page.locator(".msh-list .msh-row").first().click();
+  const bubble = page.locator(".msh-msg-bubble p").first();
+  await expect(bubble).toBeVisible({ timeout: 20_000 });
+  // A whole word exactly as written (no apostrophe or punctuation inside),
+  // so the search matches the message text verbatim.
+  const word = ((await bubble.textContent()) ?? "")
+    .split(/\s+/)
+    .map((part) => part.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, ""))
+    .find((part) => /^[A-Za-z]{5,}$/.test(part))!;
+  expect(word, "a searchable word in the first message").toBeTruthy();
+
+  // T596: a half-written reply survives a reload of this tab.
+  const box = page.getByRole("textbox", { name: "Write a reply" });
+  await box.fill("Half-written reply");
+  await page.reload();
+  await expect(page.getByRole("textbox", { name: "Write a reply" })).toHaveValue("Half-written reply", {
+    timeout: 30_000,
+  });
+  await page.getByRole("textbox", { name: "Write a reply" }).fill("");
+
+  await page.getByRole("button", { name: "‹ Conversations" }).click();
+  const search = page.getByRole("searchbox", { name: "Search conversations and messages" });
+  await search.fill(word);
+  const hit = page.getByRole("region", { name: "Messages that match" }).or(
+    page.locator('[aria-label="Messages that match"]'),
+  ).locator(".msh-row").first();
+  await expect(hit).toBeVisible({ timeout: 20_000 });
+  await hit.click();
+
+  // T619: the thread opens on the matched message, marked "Search match".
+  await expect(page).toHaveURL(/#\/messages\/[^/]+$/);
+  const found = page.locator(".msh-msg-bubble.found");
+  await expect(found).toHaveCount(1);
+  await expect(found.getByText("Search match")).toBeVisible();
+  await expect(found).toBeInViewport();
+  await page.screenshot({ path: "test-results/t619-phone-search-match.png" });
+
+  // T621: clearing the search drops the highlight.
+  await page.getByRole("button", { name: "‹ Conversations" }).click();
+  await page.getByRole("searchbox", { name: "Search conversations and messages" }).fill("");
+  await page.locator(".msh-list .msh-row").first().click();
+  await expect(page.locator(".msh-msg-bubble.found")).toHaveCount(0);
+});
+
+/**
+ * PR #523 review (round 1): every way into a conversation on the phone
+ * goes through the one address writer, including the two that used to
+ * skip it — a bell notice tapped while the inbox screen is current, and
+ * the Messages destination tapped while a thread is open.
+ */
+test("PR #523 phone: a bell notice and the Messages tile keep the address in step", async ({ page }) => {
+  // A second staff member sends a message, so the first has a real
+  // "New message" notice in the bell.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/");
+  await page.getByLabel("Provider code").fill("EVERGREEN-MO");
+  await page.getByLabel("Username").fill("taylor.reed");
+  await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 60_000 });
+  await page.keyboard.press("Escape");
+  await page.goto("/#/messages/thread-showcase-cedar-coverage");
+  const conversation = page.getByRole("article", { name: "Saturday coverage at Cedar House" });
+  const reply = conversation.getByRole("textbox", { name: "Reply" });
+  await expect(reply).toBeVisible({ timeout: 30_000 });
+  await reply.fill("Checking in about Saturday.");
+  await conversation.getByRole("button", { name: "Send reply" }).click();
+  await expect(page.getByText("Checking in about Saturday.").first()).toBeVisible();
+  await page.getByRole("button", { name: "Your profile" }).click();
+  await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByLabel("Provider code")).toBeVisible({ timeout: 30_000 });
+
+  // The recipient, on a phone, with the inbox LIST already open.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByLabel("Provider code").fill("EVERGREEN-MO");
+  await page.getByLabel("Username").fill("sarah.mitchell");
+  await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByText("Select your home")).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("button", { name: /Cedar House/ }).click();
+  await page.getByRole("button", { name: /Messages/ }).first().click();
+  await expect(page).toHaveURL(/#\/messages$/);
+  await expect(page.locator(".msh-list .msh-row").first()).toBeVisible({ timeout: 20_000 });
+
+  // Inbox list open → bell → the message notice: the URL names the thread.
+  await page.getByRole("button", { name: /^Notifications/ }).click();
+  const notice = page.locator(".msh-row", { hasText: /New message from/ }).first();
+  await expect(notice).toBeVisible({ timeout: 20_000 });
+  await notice.click();
+  await expect(page).toHaveURL(/#\/messages\/thread-showcase-cedar-coverage$/);
+  await expect(threadTitle(page)).toContainText("Saturday coverage");
+  // ...so a reload keeps the conversation, not the list.
+  await page.reload();
+  await expect(threadTitle(page)).toContainText("Saturday coverage", { timeout: 30_000 });
+  await expect(page).toHaveURL(/#\/messages\/thread-showcase-cedar-coverage$/);
+
+  // Thread open → More → Messages: the thread closes AND the URL follows.
+  await page.getByRole("navigation", { name: "Mobile" }).getByRole("button", { name: /More/ }).click();
+  await page.locator(".msh-row", { hasText: /^Messages/ }).first().click();
+  await expect(page).toHaveURL(/#\/messages$/);
+  await expect(threadTitle(page)).toHaveCount(0);
+  // ...so a reload does not bring back the thread just left.
+  await page.reload();
+  await expect(page.locator(".msh-list .msh-row").first()).toBeVisible({ timeout: 30_000 });
+  await expect(threadTitle(page)).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/messages$/);
+  await page.screenshot({ path: "test-results/pr523-phone-notice-and-tile.png" });
+});
+
+/**
+ * #523 gave the phone inbox its own address and #527 gave the phone
+ * schedule one. Moving straight between the two must leave each address on
+ * its own screen, through Back, Forward, a reload and a followed link.
+ */
+test("T592/T653 phone: Messages and Scheduling each keep their own address when crossing", async ({ page }) => {
+  await signInPhoneInbox(page);
+  await page.locator(".msh-list .msh-row").first().click();
+  await expect(page).toHaveURL(/#\/messages\/[^/]+$/);
+  const threadUrl = page.url();
+  const title = (await threadTitle(page).textContent())!.trim();
+  const schedule = page.getByRole("button", { name: "This week" });
+  const fromMore = async (name: RegExp) => {
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("dialog", { name: "More" }).getByRole("button", { name }).click();
+  };
+
+  // An open conversation → Scheduling.
+  await fromMore(/^Scheduling/);
+  await expect(schedule).toBeVisible();
+  await expect(page).toHaveURL(/#\/scheduling$/);
+
+  // Back → the same conversation; Forward → the schedule.
+  await page.goBack();
+  await expect(threadTitle(page)).toHaveText(title);
+  expect(page.url()).toBe(threadUrl);
+  await page.goForward();
+  await expect(schedule).toBeVisible();
+  await expect(page).toHaveURL(/#\/scheduling$/);
+  await page.reload();
+  await expect(schedule).toBeVisible({ timeout: 30_000 });
+  await expect(page).toHaveURL(/#\/scheduling$/);
+
+  // Scheduling → Messages opens the list, and a reload stays there.
+  await fromMore(/^Messages/);
+  await expect(page.locator(".msh-list .msh-row").first()).toBeVisible();
+  await expect(page).toHaveURL(/#\/messages$/);
+  await page.reload();
+  await expect(page.locator(".msh-list .msh-row").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page).toHaveURL(/#\/messages$/);
+
+  // A link followed while the other screen is up.
+  await page.evaluate(() => { window.location.hash = "#/scheduling"; });
+  await expect(schedule).toBeVisible();
+  await expect(page).toHaveURL(/#\/scheduling$/);
+  await page.evaluate((url) => { window.location.hash = new URL(url).hash; }, threadUrl);
+  await expect(threadTitle(page)).toHaveText(title);
+  expect(page.url()).toBe(threadUrl);
+});

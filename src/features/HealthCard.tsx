@@ -1,3 +1,4 @@
+import { AppointmentReminderFields } from "./appointments/AppointmentReminders";
 import { useState } from "react";
 import { Pencil, Plus } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
@@ -12,6 +13,7 @@ import {
 import { centralTodayIso } from "../data/menuRecords";
 import type { ConsultationForm } from "../data/consultationForms";
 import {
+  ALLERGY_SEVERITIES,
   allergiesUnchanged,
   allergyEditorRows,
   normalizeAllergies,
@@ -219,7 +221,7 @@ function AllergiesBlock({
               {allergies.map((row) => (
                 <li key={`${row.allergen}-${row.status}`}>
                   <strong>{row.allergen}</strong>
-                  {` (${row.status})`}
+                  {` (${[row.status, row.severity].filter(Boolean).join(", ")})`}
                   {row.reaction ? ` — ${row.reaction}` : ""}
                 </li>
               ))}
@@ -303,6 +305,21 @@ export function AllergyForm({
             />
           </label>
           <label>
+            Severity
+            <select
+              value={row.severity ?? ""}
+              onChange={(e) => {
+                const severity = ALLERGY_SEVERITIES.find((option) => option.value === e.target.value)?.value;
+                setRows(rows.map((item, i) => (i === index ? { ...item, severity } : item)));
+              }}
+            >
+              <option value="">Not recorded</option>
+              {ALLERGY_SEVERITIES.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </label>
+          <label>
             Status
             <select
               value={row.status}
@@ -369,6 +386,7 @@ function toDraft(row: Appointment): AppointmentDraft {
     specialty: row.specialty,
     reason: row.reason,
     visitAddress: row.visitAddress,
+    reminders: row.reminders,
   };
 }
 
@@ -478,6 +496,10 @@ function AppointmentForm({
           placeholder="Defaults to the Individual’s home address"
         />
       </label>
+      <AppointmentReminderFields
+        value={draft.reminders}
+        onChange={(reminders) => setDraft({ ...draft, reminders })}
+      />
       <div className="chart-actions">
         <button className="button primary" type="submit" disabled={busy}>
           Save appointment

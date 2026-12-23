@@ -746,8 +746,16 @@ export default function ExtractionReviewPage({
 
       {!loading && !uploadId && (
         <section className="panel">
-          {queue === null || queue.length === 0 ? (
-            <Empty title="Queue is clear" text="No document uploads yet. Approved and rejected uploads appear here too, for the record." />
+          {queue === null && !error ? (
+            // Empty-states journey: an unloaded queue is not a clear one.
+            <Empty loading title="Loading document uploads…" />
+          ) : queue === null ? (
+            <Empty
+              title="Document uploads couldn't be loaded"
+              text="Nothing here is a result yet: the list did not load. Reload the page to try again."
+            />
+          ) : queue.length === 0 ? (
+            <Empty mark="check" title="Queue is clear" text="No document uploads yet. Approved and rejected uploads appear here too, for the record." />
           ) : (
             queue.map((row) => (
               <div key={row.uploadId} className="doc-queue-row">

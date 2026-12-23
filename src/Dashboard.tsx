@@ -35,12 +35,13 @@ import {
 import { categories, metrics } from "./domain";
 import type { Requirement, Activity } from "./domain";
 import { Badge, Empty } from "./components";
-import StatusMixDonut from "./components/StatusMixDonut";
+import StatusMixDonut, { StatusMixRing } from "./components/StatusMixDonut";
 import type { PersonalWorkItem } from "./data/dashboard";
 import type { SiteReview } from "./data/siteReview";
 import { isSiteReviewInPlace, normalizeSiteFacts } from "./data/siteReview";
 import { todayIso } from "./data/chart";
 import SiteCoverageBoard from "./features/coverage/SiteCoverageBoard";
+import FirstStepsCard from "./features/firstSteps/FirstStepsCard";
 import UnpublishedWeekAlert from "./features/overview/UnpublishedWeekAlert";
 import HouseComplianceDonuts from "./features/overview/HouseComplianceDonuts";
 import {
@@ -243,6 +244,14 @@ export default function Dashboard({
           </span>
         )}
       </div>
+      {/* T645: a new agency's first steps, until each is done. */}
+      <FirstStepsCard
+        onOpen={(page) =>
+          page === "Team schedule"
+            ? (onOpenTeamSchedule ?? (() => onNavigate("Employee Hub")))()
+            : onNavigate(page)
+        }
+      />
       {/* Personal compliance (2026-10-29): manager roles get the slim strip
           pinned above House compliance; every other role gets the full
           card as the Overview's lead element. Each self-gates by role, and
@@ -441,7 +450,7 @@ export default function Dashboard({
                 ))}
               </div>
             ) : (
-              <Empty title="Nothing pending" />
+              <Empty title="Nothing pending" mark="check" />
             )}
           </section>
           {canReadRequirements && (
@@ -496,7 +505,7 @@ export default function Dashboard({
                   </button>
                 ))
               ) : (
-                <Empty title="No overdue items" />
+                <Empty title="No overdue items" mark="check" />
               )}
             </div>
           </section>
@@ -514,9 +523,11 @@ export default function Dashboard({
                 </p>
               </div>
               <div className={`agency-hero-score ${agency.assessed ? scoreTone(agency.score, agency.overdue) : "watch"}`}>
-                <strong>
-                  {agency.scoreText}
-                </strong>
+                {agency.assessed ? (
+                  <StatusMixRing items={scopedItems} score={agency.scoreText} size={132} />
+                ) : (
+                  <strong>{agency.scoreText}</strong>
+                )}
                 <span>{agency.scopeName}</span>
               </div>
               <span className="agency-hero-hint">
@@ -524,9 +535,6 @@ export default function Dashboard({
                 <ChevronRight size={16} />
               </span>
             </CollapsibleTrigger>
-            <div className="agency-hero-bar" aria-hidden="true">
-              <span style={{ width: `${agency.assessed ? agency.score : 0}%` }} />
-            </div>
             <p className="agency-hero-help">
               <HowScoredLink section="house" />
             </p>
@@ -588,10 +596,11 @@ export default function Dashboard({
                           <strong>{s.name}</strong>
                           <small>{s.program || s.address}</small>
                           <div className="site-score-value">
-                            {sm.scoreText}
-                          </div>
-                          <div className="progress-track">
-                            <span style={{ width: `${sm.assessed ? sm.score : 0}%` }} />
+                            {sm.assessed ? (
+                              <StatusMixRing items={siteItems} score={sm.scoreText} size={112} />
+                            ) : (
+                              sm.scoreText
+                            )}
                           </div>
                           <div className="site-score-meta">
                             <span>

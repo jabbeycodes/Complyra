@@ -63,7 +63,11 @@ function row(partial: Partial<NotificationRow>): NotificationRow {
 test("all notification types are known contract types", () => {
   // 72: the time exception system adds hr.missed_punch_reported and
   // hr.missed_punch_decided (written by the database, never by the browser).
-  assert.equal(NOTIFICATION_TYPES.length, 72);
+  // 77: D72 adds the five hr.shift_* notices (scheduled, changed,
+  // cancelled, reminder, unpublished-soon), written by the hr_shifts
+  // triggers and the shift-reminders sweep.
+  // 78: T652 adds appointment.reminder, written by the appointment sweep.
+  assert.equal(NOTIFICATION_TYPES.length, 78);
   for (const t of NOTIFICATION_TYPES) {
     assert.ok(isNotificationType(t), t);
   }

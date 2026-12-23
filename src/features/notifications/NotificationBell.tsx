@@ -36,7 +36,13 @@ export default function NotificationBell({
     >
       <Bell size={19} aria-hidden="true" />
       {safeUnread > 0 && (
-        <span className="notif-badge" aria-hidden="true">
+        // #516 retest badge overlap: data-chars lets the bell reserve room
+        // for a wide count ("99+") so the badge grows away from the glyph.
+        <span
+          className="notif-badge"
+          data-chars={String(unreadBadgeText(safeUnread).length)}
+          aria-hidden="true"
+        >
           {unreadBadgeText(safeUnread)}
         </span>
       )}

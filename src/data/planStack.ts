@@ -51,10 +51,34 @@ export type SexCode = "" | "M" | "F" | "X";
 export type MedicaidStatus = "" | "yes" | "no" | "ida" | "cd_only";
 export type AllergyStatus = "active" | "resolved";
 
+export type AllergySeverity = "mild" | "moderate" | "severe";
+
 export interface Allergy {
   allergen: string;
   reaction: string;
   status: AllergyStatus;
+  /** T689: how bad the reaction gets. Absent = nobody has recorded it. */
+  severity?: AllergySeverity;
+}
+
+/** T689: worst first, the order the emergency sheet lists allergies in. */
+export const ALLERGY_SEVERITIES: ReadonlyArray<{ value: AllergySeverity; label: string }> = [
+  { value: "severe", label: "Severe" },
+  { value: "moderate", label: "Moderate" },
+  { value: "mild", label: "Mild" },
+];
+
+/** T689: what the team does if the heart or breathing stops. "" = not recorded, never assumed. */
+export type CodeStatus = "" | "full_code" | "dnr" | "limited";
+
+export const CODE_STATUSES: ReadonlyArray<{ value: Exclude<CodeStatus, "">; label: string }> = [
+  { value: "full_code", label: "Full code: attempt resuscitation" },
+  { value: "dnr", label: "DNR: Do not resuscitate" },
+  { value: "limited", label: "Limited treatment: follow the signed order" },
+];
+
+export function normalizeCodeStatus(value: unknown): CodeStatus {
+  return CODE_STATUSES.find((option) => option.value === value)?.value ?? "";
 }
 
 /** Who/when for the allergies list as a whole (one Health write). */
@@ -108,6 +132,10 @@ export interface IndividualProfile {
   communication?: string;
   /** Known risks staff must know on day one (falls, choking, elopement…). */
   risks?: string;
+  /** T689: printed on the emergency sheet. */
+  codeStatus?: CodeStatus;
+  /** T689: where the signed order is kept. */
+  codeStatusNote?: string;
 }
 
 export interface ObligationItem {
@@ -415,6 +443,8 @@ export const COVER_FIELD_LABELS: Partial<Record<keyof IndividualProfile, string>
   mobility: "Mobility",
   communication: "Communication",
   risks: "Known risks",
+  codeStatus: "Code status",
+  codeStatusNote: "Where the signed order is kept",
   guardians: "Guardians and contacts",
   providerContacts: "Provider contacts",
   allergies: "Allergies",
@@ -522,6 +552,7 @@ export function normalizeAllergies(value: unknown): Allergy[] {
         allergen,
         reaction: typeof row.reaction === "string" ? row.reaction.trim() : "",
         status: row.status === "resolved" ? "resolved" : "active",
+        ...(ALLERGY_SEVERITIES.some((option) => option.value === row.severity) ? { severity: row.severity } : {}),
       },
     ];
   });
@@ -599,7 +630,7 @@ export function formatAllergiesLabel(allergies: Allergy[]) {
   return rows
     .map((row) => {
       const reaction = row.reaction ? ` — ${row.reaction}` : "";
-      return `${row.allergen} (${row.status})${reaction}`;
+      return `${row.allergen} (${[row.status, row.severity].filter(Boolean).join(", ")})${reaction}`;
     })
     .join("; ");
 }

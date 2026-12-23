@@ -297,6 +297,11 @@
   letter-spacing: -0.02em;
 }
 
+/* My New Hire Binder: air between the ring's legend and the line under it. */
+.binder-donut + .msh-status-text {
+  margin-top: 16px;
+}
+
 /* Personal compliance card (below Today's tracking — a separate clock) */
 .msh-compliance-card {
   display: flex;
@@ -422,7 +427,8 @@
   height: 10px;
   border-radius: 999px;
   overflow: hidden;
-  background: #e8dcc8;
+  gap: 2px;
+  background: var(--meter-track);
   margin-top: 12px;
 }
 .msh-band-bar-seg {
@@ -456,25 +462,35 @@
   font-size: 13px;
   color: var(--muted);
 }
+/* T649: every house is on screen. The row used to scroll sideways with its
+   scrollbar hidden, so a third house was cut off with nothing saying so. */
 .msh-band-houses {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr));
   gap: 10px;
-  overflow-x: auto;
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid rgba(36, 30, 24, 0.08);
-  scrollbar-width: none;
 }
-.msh-band-houses::-webkit-scrollbar {
-  display: none;
+.msh-band-more {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 8px;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
 }
 .msh-band-house {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  flex: none;
-  width: 148px;
+  min-width: 0;
   text-align: center;
   background: none;
   border: 0;
@@ -1875,6 +1891,27 @@ button.msh-site-chip:active,
   color: var(--text);
 }
 
+/* T619 (PR #520 retest): the message a search match landed on, as on the
+   desktop (a heavier ink border plus a worded label, never colour alone). */
+.msh-msg-bubble.found {
+  border: 2px solid var(--text);
+  scroll-margin: 96px 0 140px;
+}
+
+.msh-msg-found-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+/* T621: why a conversation matched when the row does not show it. */
+.msh-msg-match-reason {
+  color: var(--text);
+  font-weight: 600;
+}
+
 .msh-msg-bubble p {
   margin: 0;
   font-size: 15.5px;
@@ -2101,7 +2138,8 @@ button.msh-site-chip:active,
  * timeline scrolls, so the current balance is one glance away. */
 .mq-pin {
   position: sticky;
-  top: calc(46px + env(safe-area-inset-top, 0px));
+  /* The shell header is one 48px row plus 16px of padding (chrome.css). */
+  top: calc(var(--tap-min) + 24px + env(safe-area-inset-top, 0px));
   z-index: 15;
   background: var(--white);
   border-radius: 18px;

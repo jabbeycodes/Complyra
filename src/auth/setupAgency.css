@@ -1,0 +1,100 @@
+/* New-agency setup (T645-T648): the roadmap, the review facts and the
+   waiting screen. Status is always icon + words. */
+.setup-code {
+  display: block;
+  margin: 0 0 20px;
+  padding: 14px 16px;
+  background: var(--color-sheet-soft);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  font-size: 16px;
+  line-height: 1.5;
+}
+.setup-code strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 22px;
+  overflow-wrap: anywhere;
+}
+.setup-roadmap,
+.setup-review {
+  margin: 0 0 24px;
+}
+.setup-roadmap h2,
+.setup-review h2,
+.login-form h2 {
+  margin: 0 0 12px;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.setup-roadmap ol {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.setup-roadmap li {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  font-size: 16px;
+  line-height: 1.4;
+}
+.setup-roadmap li svg {
+  flex: none;
+  color: var(--color-h-4a4036);
+}
+.setup-roadmap li.is-done svg,
+.setup-roadmap li.is-now svg,
+.setup-roadmap li.is-done .setup-roadmap-state,
+.setup-roadmap li.is-now .setup-roadmap-state {
+  color: var(--moss);
+}
+.setup-roadmap-state {
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  color: var(--color-h-4a4036);
+}
+.setup-roadmap p {
+  margin: 2px 0 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--color-h-4a4036);
+}
+.setup-review ul {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding-left: 20px;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.button.setup-contact {
+  color: var(--moss);
+  text-decoration: none;
+  border-color: var(--border);
+  min-height: 48px;
+  font-size: 16px;
+  white-space: normal;
+}
+.pending-agency .button.full {
+  min-height: 48px;
+  font-size: 16px;
+}
+.pending-agency .button.full + .button.full,
+.pending-agency [role="status"] {
+  margin-top: 12px;
+}
+.setup-after {
+  margin-top: 28px;
+}
+.login-split .login-form > .setup-needed {
+  font-size: 15px !important;
+  margin: -4px 0 16px;
+}
+.login-split .login-form > h2:not(:first-child) {
+  margin-top: 8px;
+}

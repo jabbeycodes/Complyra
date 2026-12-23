@@ -415,6 +415,7 @@ test("a new administrator can skip the logo step, and it stays skipped", async (
   // T14a: setup is not offered on the sign-in screen; it has its own address.
   await page.goto("/#/setup");
   await page.getByLabel("Agency name").fill("Birch Homes");
+  await page.getByLabel("Home state").selectOption("MO");
   await page.getByLabel("Short name for the provider code").fill("birch");
   await page.getByLabel("First administrator name").fill("Lee Moss");
   await page.getByLabel("Username").fill("lee.moss");
