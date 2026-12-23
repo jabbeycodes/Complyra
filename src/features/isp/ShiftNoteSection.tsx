@@ -578,6 +578,7 @@ export default function ShiftNoteSection({
   defaultWaiverService,
   onOpenNotes,
   canViewReadiness = false,
+  sheetUserIds,
 }: {
   individualId: string;
   data: IspChartData;
@@ -598,6 +599,8 @@ export default function ShiftNoteSection({
   defaultWaiverService: string;
   /** ISP workflow P1: HM / configurer readiness view on a published plan. */
   canViewReadiness?: boolean;
+  /** Who is on the open PCSP signature sheet, for the readiness line. */
+  sheetUserIds?: readonly string[] | null;
   /** Print or download the selected window. Omitted when the chart has no session. */
   onOpenNotes?: (
     mode: "download" | "print",
@@ -654,7 +657,12 @@ export default function ShiftNoteSection({
             Noting against <strong>{program.name}</strong> (plan year {program.planYear}).
           </p>
           {canViewReadiness && program.requiresAcknowledgement && (
-            <IspReadinessPanel api={api} programId={program.id} version={program.acknowledgements?.length ?? 0} />
+            <IspReadinessPanel
+              api={api}
+              programId={program.id}
+              version={program.acknowledgements?.length ?? 0}
+              sheetUserIds={sheetUserIds}
+            />
           )}
           {canEnter && !entryUnlocked && (
             <PlanAcknowledgement program={program} api={api} runIsp={runIsp} />

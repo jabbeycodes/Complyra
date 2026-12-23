@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ClipboardList,
   Clock,
+  FileSearch,
   FolderCheck,
   FolderOpen,
   HeartPulse,
@@ -18,6 +19,7 @@ import {
   ListTodo,
   LogOut,
   MessageSquare,
+  PenLine,
   Search,
   IdCard,
   Users,
@@ -145,6 +147,8 @@ const TILE_ICONS: Record<MobileTileId, LucideIcon> = {
   documents: FolderOpen,
   binderBoard: FolderCheck,
   qaReview: BadgeCheck,
+  pcspReviews: FileSearch,
+  signatureSheets: PenLine,
 };
 
 const VIEW_TITLES: Partial<Record<ShellView, string>> = {
@@ -658,6 +662,12 @@ export default function MobileShell({
         break;
       case "houseCard":
         setView("housecard");
+        break;
+      case "pcspReviews":
+        nav.openPage("Extraction review");
+        break;
+      case "signatureSheets":
+        nav.openPage("Acknowledgments");
         break;
     }
   };

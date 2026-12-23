@@ -116,6 +116,8 @@ const ACTIVE_BY_PAGE: Record<string, BottomNavId> = {
   "Report Library": "more",
   // T735: the document records. (The Binder Board is an Employee Hub tab.)
   Documents: "more",
+  "Extraction review": "more", // F-541-1
+  Acknowledgments: "more", // F-541-1
   "QA Review": "more",
   Messages: "more",
 };

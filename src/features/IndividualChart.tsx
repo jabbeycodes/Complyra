@@ -49,6 +49,7 @@ import {
   medSupplyStatusFromInventory,
 } from "../data/complianceStatus";
 import { useData } from "../data/DataProvider";
+import { openSheetUserIds } from "../data/planStaff";
 import {
   canLogPrnDose,
   canRecordDelivery,
@@ -1520,6 +1521,7 @@ export default function IndividualChart({
             canViewReadiness={
               canConfigureIspData(chartSession) || hasPermission(chartSession, "acknowledgments.manage")
             }
+            sheetUserIds={openSheetUserIds(workspace?.packets, individualId)}
             shiftClock={shiftClockFromFacts(
               workspace?.sites.find((site) => site.id === chartPerson.siteId) ?? {
                 dayShiftStart: "06:00",

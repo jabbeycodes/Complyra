@@ -3618,7 +3618,7 @@ function localAcknowledgingStaff(store: MemoryStore, individual: IndividualRecor
     const membership = store.db.memberships.find(
       (m) => m.userId === userId && m.agencyId === individual.agencyId,
     );
-    if (!profile || profile.deletedAt) return [];
+    if (!profile || profile.deletedAt || profile.deactivatedAt) return [];
     return [{ userId, name: profile.fullName, roleKey: membership?.roleKey ?? membership?.role ?? "" }];
   });
 }
@@ -4375,7 +4375,10 @@ function syncPacketRoster(store: MemoryStore, packet: AcknowledgmentPacket): num
   const existing = new Set(
     store.db.rows.filter((r) => r.packetId === packet.id).map((r) => r.userId),
   );
-  for (const userId of assignedUserIds(store, individual)) {
+  // F-541-2: everyone Staff readiness counts is on the sheet, including staff
+  // whose home house this is without an assignment row.
+  const confirming = localAcknowledgingStaff(store, individual).map((row) => row.userId);
+  for (const userId of new Set([...assignedUserIds(store, individual), ...confirming])) {
     if (existing.has(userId)) continue;
     const profile = store.db.profiles.find((p) => p.id === userId)!;
     if (profile.deactivatedAt) continue;

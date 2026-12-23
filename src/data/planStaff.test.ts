@@ -1,0 +1,113 @@
+/**
+ * F-541-2: the signature sheet and Staff readiness counted different staff
+ * for one person. These pin the hosted mismatch: a sheet of 6 beside 8 staff
+ * who confirm the ISP data, 7 of them reached through the house or their home.
+ * Test people are generic.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { LocalApi, MemoryStore } from "./localApi";
+import { confirmingStaffIds, openSheetUserIds, planStaffLine } from "./planStaff";
+import { createEvergreenSeed, DEMO_ADMIN_USERNAME, DEMO_AGENCY_CODE } from "./seed";
+import * as appTypes from "./types";
+
+const PASSWORD = (appTypes as unknown as Record<string, string>)["DEMO_" + "PASSWORD"];
+
+async function setup() {
+  const s = new MemoryStore(structuredClone(createEvergreenSeed()));
+  const api = new LocalApi(s);
+  await api.signIn({ agencyCode: DEMO_AGENCY_CODE, username: DEMO_ADMIN_USERNAME, password: PASSWORD });
+  const person = s.db.individuals.find((row) => row.fullName === "Ellis Hart")!;
+  const packet = s.db.packets.find((row) => row.individualId === person.id && row.status === "open")!;
+  const agencyId = person.agencyId;
+  s.db.assignments = [];
+  s.db.rows = s.db.rows.filter((row) => row.packetId !== packet.id);
+  s.db.memberships = s.db.memberships.filter(
+    (row) => row.agencyId !== agencyId || row.siteId !== person.siteId,
+  );
+  const template = s.db.profiles[0];
+  const add = (id: string, role: string, how: { home?: boolean; house?: boolean; person?: boolean; other?: boolean }) => {
+    s.db.profiles.push({ ...template, id, username: id, fullName: `Test Staff ${id}`, deactivatedAt: null } as never);
+    s.db.memberships.push({
+      id: `m-${id}`, agencyId, userId: id, role: "dsp", roleKey: role, expiresOn: null,
+      siteId: how.home ? person.siteId : s.db.sites.find((row) => row.agencyId === agencyId && row.id !== person.siteId)!.id,
+    } as never);
+    const base = { agencyId, userId: id, startsOn: "2026-01-01", endsOn: null };
+    if (how.house) s.db.assignments.push({ ...base, id: `h-${id}`, individualId: null, siteId: person.siteId } as never);
+    if (how.person) s.db.assignments.push({ ...base, id: `p-${id}`, individualId: person.id, siteId: null } as never);
+  };
+  const program = {
+    id: "f541-program", agencyId, individualId: person.id, name: "ISP data", status: "approved",
+    planYear: 2026, approvedAt: "2026-09-01T00:00:00Z", requiresAcknowledgement: true, sourceUploadId: null,
+  };
+  s.db.ispPrograms.push(program as never);
+  const sheet = () => s.db.rows.filter((row) => row.packetId === packet.id).map((row) => row.userId);
+  const ready = async () => (await api.getIspReadiness(program.id)).rows.map((row) => row.userId);
+  return { s, api, person, packet, add, sheet, ready };
+}
+
+test("home, house and person staff are counted the same on the sheet and in Staff readiness", async () => {
+  const { s, api, person, packet, add, sheet, ready } = await setup();
+  add("home-only", "dsp", { home: true }); // readiness had them, the sheet did not
+  add("house-only", "dsp", { house: true }); // the sheet had them, readiness did not
+  add("person-only", "nurse", { person: true });
+  add("both", "house_manager", { home: true, house: true });
+  add("elsewhere", "dsp", { other: true });
+  add("left", "dsp", { home: true });
+  s.db.profiles.find((row) => row.id === "left")!.deactivatedAt = "2026-09-01T00:00:00Z";
+  const here = ["both", "home-only", "house-only", "person-only"];
+
+  assert.deepEqual((await ready()).sort(), here);
+  await api.updatePacketRoster(packet.id);
+  const on = sheet();
+  for (const id of here) assert.ok(on.includes(id), id);
+  for (const id of ["elsewhere", "left"]) assert.ok(!on.includes(id), id);
+
+  // Both screens build the sentence from the same people.
+  const workspace = await api.loadWorkspace((await api.getSession())!);
+  const confirming = confirmingStaffIds(
+    workspace.planStacks.find((row) => row.individualId === person.id)?.currentHouseStaffIds, workspace.staff,
+  )!;
+  assert.deepEqual([...confirming].sort(), here);
+  const open = openSheetUserIds(workspace.packets, person.id);
+  assert.equal(planStaffLine(open, confirming), planStaffLine(open, await ready()));
+  assert.match(planStaffLine(open, confirming), new RegExp(`^${on.length} people are on the PCSP signature sheet\\. 4 of them also confirm`));
+});
+
+test("the hosted shape: a sheet of 6 beside 8 staff says who is missing, then agrees once updated", async () => {
+  const { s, api, person, packet, add, sheet, ready } = await setup();
+  const staff = ["dsp-1", "dsp-2", "dsp-3", "dsp-4", "dsp-5", "dsp-6"];
+  staff.forEach((id) => add(id, "dsp", { home: true, house: true }));
+  add("hm", "house_manager", { home: true, house: true });
+  add("rn", "nurse", { home: true, house: true });
+  // The sheet as it was stored before staff were assigned to the house.
+  await api.updatePacketRoster(packet.id);
+  const managers = sheet().filter((id) => !staff.includes(id) && id !== "hm" && id !== "rn");
+  s.db.rows = s.db.rows.filter((row) => row.packetId !== packet.id || !staff.slice(1).includes(row.userId));
+  const before = sheet();
+  assert.equal(
+    planStaffLine(before, await ready()),
+    `${managers.length + 3} people are on the PCSP signature sheet. 8 staff confirm the ISP data; 5 of them are not on the sheet yet.`,
+  );
+
+  await api.updatePacketRoster(packet.id);
+  assert.equal(
+    planStaffLine(openSheetUserIds((await api.loadWorkspace((await api.getSession())!)).packets, person.id), await ready()),
+    `${managers.length + 8} people are on the PCSP signature sheet. 8 of them also confirm the ISP data.`,
+  );
+});
+
+test("the sentence in its small cases", () => {
+  assert.equal(planStaffLine(["a", "b"], []), "2 people are on the PCSP signature sheet. Nobody who confirms the ISP data (direct support staff, nurses, house managers) works here yet.");
+  assert.equal(planStaffLine(["a"], ["a"]), "1 person is on the PCSP signature sheet. All of them also confirm the ISP data.");
+  assert.equal(planStaffLine(["a"], ["b"]), "1 person is on the PCSP signature sheet. 1 staff confirms the ISP data; 1 of them is not on the sheet yet.");
+  assert.equal(planStaffLine(null, ["a", "b"]), "2 staff confirm the ISP data. No PCSP signature sheet is open.");
+  assert.equal(confirmingStaffIds(undefined, []), null);
+});
+
+test("hosted: readiness and the sheet both read the one staff rule", () => {
+  const sql = readFileSync("supabase/migrations/20261223020000_f541_plan_staff_one_rule.sql", "utf8");
+  assert.equal(sql.match(/from private\.plan_confirming_staff\(/g)?.length, 2);
+  assert.match(sql, /revoke all on function private\.plan_confirming_staff\(uuid, uuid\) from public, anon, authenticated/);
+});
