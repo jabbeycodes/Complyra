@@ -12618,7 +12618,8 @@ export class LocalApi implements ComplyraApi {
     row: Appointment,
     before?: Appointment,
   ) {
-    const { appointmentAudience, appointmentNotice } = await import("./appointmentSafeguards");
+    const { APPOINTMENT_FALLBACK_LINE, appointmentAudience, appointmentFallbackAudience, appointmentNotice } =
+      await import("./appointmentSafeguards");
     const { appointmentSpan } = await import("./appointmentReminders");
     const person = this.store.db.individuals.find((item) => item.id === row.individualId);
     const visits = before ? [row, before] : [row];
@@ -12646,13 +12647,20 @@ export class LocalApi implements ComplyraApi {
       ),
     );
     told.delete(session.userId);
+    const notice = appointmentNotice(type, person.fullName, row, before);
+    if (told.size === 0) {
+      notice.body += ` ${APPOINTMENT_FALLBACK_LINE}`;
+      appointmentFallbackAudience({
+        agencyId: session.agencyId, actorId: session.userId, memberships: this.store.db.memberships, today: centralTodayIso(),
+      }).forEach((userId) => told.add(userId));
+    }
     for (const userId of told) {
       this.pushRecognitionNotification({
         agencyId: session.agencyId,
         userId,
         roleKey: null,
         type,
-        ...appointmentNotice(type, person.fullName, row, before),
+        ...notice,
         deepLink: `/plans/${encodeURIComponent(row.individualId)}#chart-appointments`,
         entityType: "appointment",
         entityId: row.id,

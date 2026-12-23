@@ -3,7 +3,8 @@
  * (shiftSafeguards.ts), for appointments. One pure module for the
  * Appointments page, the chart, the local store and the tests; the hosted
  * database holds the same rules in
- * supabase/migrations/20261222090000_t687_t688_appointment_overlap_notices.sql.
+ * supabase/migrations/20261222090000_t687_t688_appointment_overlap_notices.sql
+ * and 20261223093000_t749_appointment_notice_unstaffed_home.sql.
  *
  *  - Overlap: one Individual cannot be at two visits at once. Saving one
  *    anyway needs an explicit yes, and the database refuses it without one.
@@ -151,7 +152,7 @@ export async function saveCheckingOverlap(input: {
 
 /** Who hears the moment it is saved, in the words the form uses. */
 export const APPOINTMENT_NOTICE_WHO =
-  "The house manager, the person who scheduled it, and staff on shift at the home during the visit. If no one is on the schedule yet, the staff assigned to the home. You are not sent your own change.";
+  "The house manager, the person who scheduled it, and staff on shift at the home during the visit. If no one is on the schedule yet, the staff assigned to the home. If that reaches no one, the program manager and administrator. You are not sent your own change.";
 
 export type AppointmentNoticeType = "appointment.scheduled" | "appointment.changed" | "appointment.cancelled";
 
@@ -190,6 +191,26 @@ export function appointmentNotice(
     title: "Appointment cancelled",
     body: `${personName} no longer sees ${visit.consultant} on ${appointmentWhen(visit)}.`,
   };
+}
+
+/** Added to the notice when it goes to the managers instead of the home. */
+export const APPOINTMENT_FALLBACK_LINE = "No one else at the home could be told.";
+
+const FALLBACK_ROLES = ["program_manager", "administrator"];
+
+/** T749: who is told when the home's audience is empty without the person saving. */
+export function appointmentFallbackAudience(input: {
+  agencyId: string;
+  actorId: string;
+  memberships: readonly Membership[];
+  today: string;
+}): string[] {
+  const told = input.memberships.filter(
+    (member) =>
+      member.agencyId === input.agencyId && member.userId !== input.actorId &&
+      FALLBACK_ROLES.includes(member.roleKey) && (!member.expiresOn || member.expiresOn >= input.today),
+  );
+  return [...new Set(told.map((member) => member.userId))];
 }
 
 const CARE_ROLES = ["dsp", "nurse", "house_manager"];
