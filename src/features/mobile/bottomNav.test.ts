@@ -261,6 +261,7 @@ test("each shell screen highlights its pill destination", () => {
 test("T671: a page opened from More keeps More marked; others claim nothing", () => {
   assert.equal(activeBottomNavForPage("Appointments"), "more");
   assert.equal(activeBottomNavForPage("Employee Hub"), "more");
+  assert.equal(activeBottomNavForPage("Documents"), "more", "T735");
   assert.equal(activeBottomNavForPage("Individual chart"), "people");
   assert.equal(activeBottomNavForPage("Overview"), "home");
   assert.equal(activeBottomNavForPage("Dashboard"), "dashboard");

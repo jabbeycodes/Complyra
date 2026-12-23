@@ -1802,6 +1802,9 @@ button.msh-site-chip:active,
   position: fixed;
   inset-inline: 0;
   bottom: 0;
+  /* T738: as wide as the page above it, not the window. */
+  max-width: var(--mobile-column);
+  margin-inline: auto;
   z-index: 35;
   display: flex;
   align-items: center;
@@ -1931,6 +1934,11 @@ html:has(.msh-bottomnav-remnant) {
 }
 .mobile-return-bar:hover {
   background: var(--sand);
+}
+/* T738: the tap is answered at once, before a long page has gone. */
+.mobile-return-bar[aria-busy="true"] {
+  background: var(--color-moss-deep);
+  color: var(--color-h-ffffff);
 }
 
 /* Mobile Messages — the staff inbox. Bubbles follow the desktop message

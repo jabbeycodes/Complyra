@@ -113,6 +113,8 @@ const ACTIVE_BY_PAGE: Record<string, BottomNavId> = {
   "Checklist assignments": "more",
   "House Card": "more",
   "Report Library": "more",
+  // T735: the document records. (The Binder Board is an Employee Hub tab.)
+  Documents: "more",
   "QA Review": "more",
   Messages: "more",
 };

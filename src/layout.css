@@ -774,6 +774,81 @@ main .checkbox-row input[type="checkbox"],
   white-space: normal;
 }
 
+/* ---- 9. The mobile view keeps to its column (T737, T738) ---- */
+/* On a window wider than the column (Mobile view picked on a computer or a
+   tablet), anything placed against the window came out wider than the page
+   it belongs to: a preview dialog, the menu at the window's far edge. */
+:root {
+  --mobile-column: 760px;
+}
+@media (min-width: 761px) {
+  html:has(:is(.msh-shell, .app-shell.mobile-context)) .modal {
+    max-width: calc(var(--mobile-column) - 32px);
+  }
+  html:has(:is(.msh-shell, .app-shell.mobile-context)) .modal.side[data-slot="dialog-content"] {
+    inset: 0;
+    margin-inline: auto;
+    max-width: var(--mobile-column);
+  }
+  .app-shell.mobile-context .sidebar {
+    left: max(0px, calc(50% - var(--mobile-column) / 2));
+  }
+  /* Closed, it would now rest beside the column instead of off the window. */
+  .app-shell.mobile-context .sidebar:not(.mobile-open) {
+    visibility: hidden;
+    transition: transform var(--dur-glide) var(--ease-glide), visibility 0s var(--dur-glide);
+  }
+}
+/* The Dashboard, a house, a chart and the staff files chose their columns by
+   the window's width, so between a phone and the column's full 760px they
+   kept the desktop's. Here they take the arrangement they have at 390px. */
+.app-shell.mobile-context
+  :is(
+    .score-card-row,
+    .individual-highlight-grid,
+    .coverage-week,
+    .coverage-hour-grid,
+    .fact-list,
+    .overview-identity-lines,
+    .overview-care-needs,
+    .overview-contact-cards,
+    .overview-form-grid,
+    .form-grid,
+    .cx-form-grid,
+    .monthly-form,
+    .ps-form-grid,
+    .cover-grid,
+    .menu-grid-row,
+    .binder-charts,
+    .binder-cards
+  ) {
+  grid-template-columns: minmax(0, 1fr);
+}
+/* A field that spans two columns would bring the second one back. */
+.app-shell.mobile-context .ps-field-wide {
+  grid-column: auto;
+}
+.app-shell.mobile-context :is(.dash-kpis, .site-hero-kpis, .binder-stat-grid) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+/* The menu's week, one day under another: its column heads go, and each
+   meal carries its own label (the 720px rules in styles.css). */
+.app-shell.mobile-context .menu-grid-head {
+  display: none;
+}
+.app-shell.mobile-context .menu-grid-slot-label {
+  display: block;
+}
+.app-shell.mobile-context .menu-grid-day {
+  border-bottom: 1px solid var(--color-h-e2ded7);
+}
+.app-shell.mobile-context .menu-grid-cell {
+  border-left: none;
+}
+.app-shell.mobile-context .menu-grid-cell + .menu-grid-cell {
+  border-top: 1px dashed var(--color-h-e2ded7);
+}
+
 @property --tabs-more-left {
   syntax: "<length>";
   inherits: false;

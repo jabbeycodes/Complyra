@@ -45,13 +45,11 @@ import {
   Send,
   CalendarDays,
   Filter,
-  Menu,
   CheckCheck,
   BookOpen,
   BadgeCheck,
   LibraryBig,
   CircleAlert,
-  ChevronLeft,
   ChevronRight,
   RotateCcw,
   PenLine,
@@ -78,6 +76,8 @@ import type { SiteDetailTabId } from "./features/siteDetail/siteTabs";
 import { APPOINTMENTS_TAB_ID } from "./features/sectionLinks";
 import { rememberShiftFocus, shiftIdFromLink } from "./data/shiftSafeguards";
 import { startAtTop } from "./navigation/scrollPlace";
+import { DrawerMenuButton, NavDrawer, setDrawerOpen, WhileDrawerClosed } from "./navigation/NavDrawer";
+import ShellReturnButton from "./features/mobile/ShellReturnButton";
 import { plainText } from "./data/plainText";
 import { arrivalLinkHash, breadcrumbTrail, chartBackLabel, initialPageForHash, isStandaloneHash, OPENED_OVER_SHELL_KEY, parseRouteHash, routeHash, type Route } from "./navigation/routes";
 import {
@@ -454,7 +454,6 @@ function WorkspaceApp() {
   // pure function of the query text, so it stayed rendered (over unrelated
   // pages) until the query was manually cleared (batch 13).
   const [searchOpen, setSearchOpen] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
   const [logoStepDoneFor, setLogoStepDoneFor] = useState<string | null>(null);
   // Mobile shell view mode: "auto" follows the viewport width, "mobile" and
   // "desktop" are the user's explicit picks (persisted). forceDesktop covers
@@ -912,16 +911,12 @@ function WorkspaceApp() {
           return;
         }
         setGlobalQuery("");
-        setMobileOpen(false);
+        setDrawerOpen(false);
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, []);
-  useEffect(() => {
-    document.body.classList.toggle("nav-open", mobileOpen);
-    return () => document.body.classList.remove("nav-open");
-  }, [mobileOpen]);
   // The search dropdown never follows the user across pages (batch 13).
   useEffect(() => {
     setSearchOpen(false);
@@ -1248,7 +1243,7 @@ function WorkspaceApp() {
     setPage(next);
     setStatus(nextStatus);
     setQuery("");
-    setMobileOpen(false);
+    setDrawerOpen(false);
     setTaskPage(null);
     pushRoute(routeHash({ page: next }));
     startAtTop();
@@ -1360,7 +1355,7 @@ function WorkspaceApp() {
     setChartSection(sectionId ?? null);
     setPage("Individual chart");
     setQuery("");
-    setMobileOpen(false);
+    setDrawerOpen(false);
     const id = individuals.find((p) => p.name === name)?.id ??
       workspace?.dischargedIndividuals?.find((p) => p.name === name)?.id;
     if (id) pushRoute(routeHash({ page: "Individual chart", individualId: id }));
@@ -1394,7 +1389,7 @@ function WorkspaceApp() {
     setEventReportId(reportId);
     setPage("Event report");
     setQuery("");
-    setMobileOpen(false);
+    setDrawerOpen(false);
     pushRoute(routeHash({ page: "Event report", reportId }));
     startAtTop();
   }
@@ -1406,7 +1401,7 @@ function WorkspaceApp() {
     setDetailSiteId(siteId);
     setPage("Site detail");
     setQuery("");
-    setMobileOpen(false);
+    setDrawerOpen(false);
     pushRoute(routeHash({ page: "Site detail", siteId }));
     startAtTop();
   }
@@ -1748,18 +1743,11 @@ function WorkspaceApp() {
     <ConfirmDialogHost />
     <ToastHost />
     <div className={`app-shell${inMobileContext ? " mobile-context" : ""}`}>
-      {mobileOpen && (
-        <button
-          className="mobile-backdrop"
-          aria-label="Close navigation"
-          onClick={() => setMobileOpen(false)}
-        />
-      )}
-      <aside className={`sidebar ${mobileOpen ? "mobile-open" : ""}`}>
+      <NavDrawer>
         <button
           className="sidebar-close icon-button"
           aria-label="Close navigation"
-          onClick={() => setMobileOpen(false)}
+          onClick={() => setDrawerOpen(false)}
         >
           <X size={20} />
         </button>
@@ -1883,7 +1871,7 @@ function WorkspaceApp() {
             <ChevronDown size={14} />
           </button>
         </div>
-      </aside>
+      </NavDrawer>
       <div className="main-shell page-shell">
         {/* A page opened from the phone shell carries one bar, not three:
             the way back to the shell sits in the top bar, and the demo
@@ -1897,28 +1885,15 @@ function WorkspaceApp() {
         <header className="topbar">
           <div className="breadcrumb">
             {returnToShell && (
-              <button
-                type="button"
-                className="mobile-return-bar"
-                aria-label="Back to mobile home"
-                onClick={() => {
+              <ShellReturnButton
+                onReturn={() => {
                   setShellStart({ view: "home", sheet: false });
                   giveAddressToShell();
                   setForceDesktop(false);
                 }}
-              >
-                <ChevronLeft size={18} aria-hidden="true" />
-                Home
-              </button>
+              />
             )}
-            <button
-              className="icon-button mobile-menu"
-              onClick={() => setMobileOpen(true)}
-              aria-label="Open navigation"
-              aria-expanded={mobileOpen}
-            >
-              <Menu size={21} />
-            </button>
+            <DrawerMenuButton />
             {/* NAV-AUDIT: the trail names the page's real sidebar section and
                 links back up through drill-downs (chart → site → sites). */}
             {breadcrumbTrail({
@@ -4315,8 +4290,10 @@ function WorkspaceApp() {
           page read as leaving the phone view); the checklist's sign-&-submit
           bar floats just above it. Hidden whenever a dialog is open, so it
           can never cover a save action. */}
-      {inMobileContext && session.platformAdmin && modal === null && confirm === null && !mobileOpen && (
-        <OperatorBottomNav page={page} onNavigate={navigate} onMore={() => setMobileOpen(true)} />
+      {inMobileContext && session.platformAdmin && modal === null && confirm === null && (
+        <WhileDrawerClosed>
+          <OperatorBottomNav page={page} onNavigate={navigate} onMore={() => setDrawerOpen(true)} />
+        </WhileDrawerClosed>
       )}
       {inMobileContext &&
         !session.platformAdmin &&
