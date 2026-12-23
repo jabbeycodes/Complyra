@@ -18,7 +18,9 @@ test("Add Individual is off until complete, says what is missing, and stops at a
   const add = page.getByRole("button", { name: "Add Individual", exact: true });
   await expect(add).toBeDisabled();
   await expect(page.getByText(/^Still needed to activate: legal name, date of birth, program site/)).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("intake-empty.png"), fullPage: true });
+  // Not fullPage: capturing a tall page shrinks the window to 1x1 for a moment,
+  // which swaps in the phone shell and resets this form to its first tab.
+  await page.screenshot({ path: testInfo.outputPath("intake-empty.png") });
 
   await page.getByLabel("Legal name").fill("Test Intake Person");
   await page.getByLabel("Date of birth").fill("1993-06-04");

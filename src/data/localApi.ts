@@ -278,6 +278,7 @@ import {
   signInFailedMessage,
   type SignInLockStatus,
 } from "./signInLockout";
+import { accessEnded, canDeactivateStaff, type StaffAccountView, type StaffReactivation } from "./staffDeactivation";
 import { assignedSiteIds, canAccessSite, isAgencyWideViewer } from "./dashboard";
 import { trainingRosterEntries } from "./trainingRosterScope";
 import {
@@ -348,6 +349,7 @@ import type {
   ExpiringCertificate,
   HmWeeklyChecklist,
   IndividualRecord,
+  Membership,
   CreateAgencyInput,
   CreateAgencyResult,
   AgencyStatus,
@@ -848,6 +850,7 @@ import {
   buildAgencyCode,
   validateAgencyCodeParts,
 } from "./agencyCode";
+import { AgencySetupError } from "./agencySetupErrors";
 import {
   ADOPTED_SIGNATURE_MARK,
   assertAdoptableSignature,
@@ -988,6 +991,12 @@ export interface ComplyraApi {
   getStaffSignInLock?(userId: string): Promise<import("./signInLockout").SignInLockStatus>;
   /** T495: clear a sign-in lockout early (members.unlock_sign_in; Activity-logged). */
   unlockStaffSignIn?(userId: string): Promise<void>;
+  /** T664: account status, history and what deactivating would change (members.deactivate). */
+  getStaffAccountStatus(userId: string): Promise<import("./staffDeactivation").StaffAccountView>;
+  /** T664: turn a leaver's sign-in off now; every record is kept (members.deactivate; Activity-logged). */
+  deactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<{ releasedShifts: number }>;
+  /** T664: turn sign-in back on. accessEnded = their own access end date has passed. */
+  reactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<import("./staffDeactivation").StaffReactivation>;
   watchSessionLoss?(onLoss: () => void): () => void;
   listPendingAgencies(): Promise<PendingAgency[]>;
   /** Operator only: every agency, any status (for the Rules console). */
@@ -1296,6 +1305,8 @@ export interface ComplyraApi {
   listMedicationOrders(
     individualId: string,
   ): Promise<import("./types").MedicationOrder[]>;
+  /** T645: whether any order is active in the agency (the new-agency list's last step). */
+  hasActiveMedicationOrder(): Promise<boolean>;
   /** Draft + active orders across every Individual the caller may read (review worklist + expiring report). */
   listMedicationOrderWorklist(): Promise<
     import("./types").MedicationOrderView[]
@@ -2704,7 +2715,11 @@ export interface WorkspaceView {
     hiredOn: string | null;
     /** profiles.supervisor_id — who supervises this staff member. */
     supervisorId?: string | null;
+    /** T664: absent = active. "deactivated" only appears in deactivatedStaff. */
+    accountStatus?: "active" | "not_started" | "deactivated";
   }[];
+  /** T664: people whose account is deactivated. Never in `staff`, so no picker or count offers them. */
+  deactivatedStaff?: WorkspaceView["staff"];
   roles: AgencyRole[];
   requirements: Requirement[];
   plans: Plan[];
@@ -3086,7 +3101,7 @@ function currentSession(store: MemoryStore): SessionUser | null {
   const membership = store.db.memberships.find(
     (m) => m.userId === store.sessionUserId,
   );
-  if (!profile || !membership) return null;
+  if (!profile || !membership || profile.deactivatedAt) return null;
   if (membership.expiresOn && membership.expiresOn < todayIso()) return null;
   const agency = store.db.agencies.find((row) => row.id === membership.agencyId);
   if (!agency) return null;
@@ -3930,6 +3945,7 @@ function mapPlan(store: MemoryStore, version: DocumentVersion): Plan {
     pages: version.pageCount,
     individualId: individual.id,
     uploadedAt: version.createdAt ?? null,
+    hasFile: Boolean(version.storagePath),
   };
 }
 
@@ -4016,6 +4032,7 @@ function assignedUserIds(store: MemoryStore, individual: IndividualRecord) {
   }
   for (const membership of store.db.memberships) {
     if (membership.agencyId !== individual.agencyId) continue;
+    if (accessEnded(membership.expiresOn, centralTodayIso())) continue;
     const roleKey = membership.roleKey ?? membership.role;
     if (!PLAN_SIGNER_ROLE_KEYS.includes(roleKey as (typeof PLAN_SIGNER_ROLE_KEYS)[number])) {
       continue;
@@ -4133,6 +4150,7 @@ function siteTrainingRoster(store: MemoryStore, person: IndividualRecord) {
   }
   for (const membership of store.db.memberships) {
     if (membership.agencyId !== person.agencyId) continue;
+    if (accessEnded(membership.expiresOn, centralTodayIso())) continue;
     if (membership.siteId === person.siteId) ids.add(membership.userId);
   }
   return [...ids];
@@ -4582,9 +4600,11 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
   // activity.read opens the full feed (shared rule with the hosted
   // policies — see activityAccess.ts); everyone else keeps their own.
   const audit = readableAudit(store, session);
+  // T664: people whose account is deactivated leave the roster (deactivatedStaff).
+  const deactivatedIds = new Set(store.db.profiles.filter((p) => p.deactivatedAt).map((p) => p.id));
   const managerBySite = Object.fromEntries(
     memberships
-      .filter((m) => m.role === "manager" && m.siteId)
+      .filter((m) => m.role === "manager" && m.siteId && !deactivatedIds.has(m.userId))
       .map((m) => {
         const profile = store.db.profiles.find((p) => p.id === m.userId)!;
         return [m.siteId as string, profile.fullName];
@@ -4592,7 +4612,7 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
   );
   const fallbackManager =
     store.db.profiles.find(
-      (p) => memberships.find((m) => m.userId === p.id)?.role === "administrator",
+      (p) => !p.deactivatedAt && memberships.find((m) => m.userId === p.id)?.role === "administrator",
     )?.fullName ?? session.fullName;
   const colors = ["purple", "green", "peach", "blue"];
   const orderReminderDays = operatingRulesFrom(
@@ -4631,6 +4651,37 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
         photoTakenOn: null,
       };
   };
+  const staffRow = (membership: Membership) => {
+      const profile = store.db.profiles.find((p) => p.id === membership.userId)!;
+      const site = membership.siteId
+        ? sites.find((s) => s.id === membership.siteId)
+        : undefined;
+      return {
+        id: profile.id,
+        name: profile.fullName,
+        role: roleLabel(membership.roleKey ?? membership.role, profile.jobTitle),
+        site: site?.name ?? "Agency-wide",
+        siteId: membership.siteId,
+        // Home-site NAME from the full agency site set: the viewer's
+        // access-scoped `sites` list above must not decide whether a
+        // colleague "has" a home (the Binder Board's "No home assigned"
+        // defect — a colleague at a house the viewer cannot open still
+        // has that home).
+        siteName: membership.siteId
+          ? (store.db.sites.find(
+              (s) => s.id === membership.siteId && s.agencyId === session.agencyId,
+            )?.name ?? null)
+          : null,
+        email: profile.email,
+        username: profile.username,
+        appRole: membership.role,
+        roleKey: membership.roleKey ?? membership.role,
+        expiresOn: membership.expiresOn ?? null,
+        hiredOn: profile.hiredOn ?? null,
+        supervisorId: profile.supervisorId ?? null,
+        accountStatus: profile.deactivatedAt ? ("deactivated" as const) : ("active" as const),
+      };
+  };
   return {
     session,
     sites: sites.map((site, i) => ({
@@ -4662,36 +4713,8 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
     dischargedPlanStacks: dischargedPeople.map((person) =>
       mapPlanStack(store, session, person, orderReminderDays),
     ),
-    staff: memberships.map((membership) => {
-      const profile = store.db.profiles.find((p) => p.id === membership.userId)!;
-      const site = membership.siteId
-        ? sites.find((s) => s.id === membership.siteId)
-        : undefined;
-      return {
-        id: profile.id,
-        name: profile.fullName,
-        role: roleLabel(membership.roleKey ?? membership.role, profile.jobTitle),
-        site: site?.name ?? "Agency-wide",
-        siteId: membership.siteId,
-        // Home-site NAME from the full agency site set: the viewer's
-        // access-scoped `sites` list above must not decide whether a
-        // colleague "has" a home (the Binder Board's "No home assigned"
-        // defect — a colleague at a house the viewer cannot open still
-        // has that home).
-        siteName: membership.siteId
-          ? (store.db.sites.find(
-              (s) => s.id === membership.siteId && s.agencyId === session.agencyId,
-            )?.name ?? null)
-          : null,
-        email: profile.email,
-        username: profile.username,
-        appRole: membership.role,
-        roleKey: membership.roleKey ?? membership.role,
-        expiresOn: membership.expiresOn ?? null,
-        hiredOn: profile.hiredOn ?? null,
-        supervisorId: profile.supervisorId ?? null,
-      };
-    }),
+    staff: memberships.filter((m) => !deactivatedIds.has(m.userId)).map(staffRow),
+    deactivatedStaff: memberships.filter((m) => deactivatedIds.has(m.userId)).map(staffRow),
     requirements: requirements.map((row) => mapRequirement(store, row)),
     plans: versions.map((version) => mapPlan(store, version)),
     activity: audit.map((event) => localActivity(event, readableIndividualName(store, session))),
@@ -6038,7 +6061,8 @@ export class LocalApi implements ComplyraApi {
     const credential = profile
       ? this.store.db.credentials.find((row) => row.userId === profile.id)
       : undefined;
-    if (!agency || !profile || !credential) {
+    // T664: a deactivated account answers like an unknown one (sign_in_resolve).
+    if (!agency || !profile || !credential || profile.deactivatedAt) {
       throw new Error(LOGIN_FAILED_MESSAGE);
     }
     // T495: the kiosk lockout standard (mirrors the sign-in edge function):
@@ -6203,7 +6227,10 @@ export class LocalApi implements ComplyraApi {
         (row) => row.agencyCode === agencyCode && row.status !== "rejected",
       )
     ) {
-      throw new Error("That agency code is already in use. Try a different short name.");
+      throw new AgencySetupError(
+        "That agency code is already in use. Try a different short name.",
+        "code_in_use",
+      );
     }
     const username = normalizeUsername(input.adminUsername);
     if (!USERNAME_PATTERN.test(username)) {
@@ -6778,7 +6805,8 @@ export class LocalApi implements ComplyraApi {
       membership.roleKey === "administrator" &&
       roleKey !== "administrator" &&
       this.store.db.memberships.filter(
-        (row) => row.agencyId === session.agencyId && row.roleKey === "administrator",
+        (row) => row.agencyId === session.agencyId && row.roleKey === "administrator" &&
+          !accessEnded(row.expiresOn, centralTodayIso()),
       ).length < 2
     ) {
       throw new Error("Keep at least one agency administrator.");
@@ -6836,7 +6864,7 @@ export class LocalApi implements ComplyraApi {
     );
     const profile = this.store.db.profiles.find((row) => row.id === userId);
     const credential = this.store.db.credentials.find((row) => row.userId === userId);
-    if (!membership || !profile || profile.homeAgencyId !== session.agencyId || !credential) {
+    if (!membership || !profile || profile.homeAgencyId !== session.agencyId || !credential || profile.deactivatedAt) {
       throw new Error("Staff member not found.");
     }
     if (!canResetStaffPassword(session.roleKey, membership.roleKey) ||
@@ -6879,7 +6907,7 @@ export class LocalApi implements ComplyraApi {
     const hash = Array.from(new Uint8Array(digest)).join(",");
     const credential = this.store.db.credentials.find((row) => row.reset?.hash === hash);
     const profile = this.store.db.profiles.find((row) => row.id === credential?.userId);
-    if (!credential?.reset || credential.reset.expiresAt <= Date.now() || !profile || profile.deletedAt) {
+    if (!credential?.reset || credential.reset.expiresAt <= Date.now() || !profile || profile.deletedAt || profile.deactivatedAt) {
       throw new Error("This link is invalid, expired, or already used.");
     }
     const { requestedBy } = credential.reset;
@@ -6898,7 +6926,7 @@ export class LocalApi implements ComplyraApi {
     const hash = Array.from(new Uint8Array(digest)).join(",");
     const credential = this.store.db.credentials.find((row) => row.reset?.hash === hash);
     const profile = this.store.db.profiles.find((row) => row.id === credential?.userId);
-    return credential?.reset && credential.reset.expiresAt > Date.now() && profile && !profile.deletedAt
+    return credential?.reset && credential.reset.expiresAt > Date.now() && profile && !profile.deletedAt && !profile.deactivatedAt
       ? "ready"
       : "unavailable";
   }
@@ -6942,6 +6970,123 @@ export class LocalApi implements ComplyraApi {
     await persistMeta(this.store);
   }
 
+  /** T664: mirrors private.staff_deactivation_agency + staff_deactivation_block (20261222060000). */
+  private staffAccountTarget(userId: string) {
+    const session = assertSession(this.store);
+    const membership = this.store.db.memberships.find(
+      (row) => row.userId === userId && row.agencyId === session.agencyId,
+    );
+    const profile = this.store.db.profiles.find((row) => row.id === userId);
+    if (session.mustChangePassword || !canDeactivateStaff(session.permissions) ||
+        !membership || !profile || profile.homeAgencyId !== session.agencyId) {
+      throw new Error("You do not have permission to manage this person's account.");
+    }
+    const today = centralTodayIso();
+    const isAdmin = (row: Membership) => (row.roleKey ?? row.role) === "administrator";
+    const otherAdmin = this.store.db.memberships.some((row) => row.agencyId === session.agencyId &&
+      row.userId !== userId && isAdmin(row) && !accessEnded(row.expiresOn, today));
+    const worksElsewhere = this.store.db.memberships.some((row) => row.userId === userId &&
+      row.agencyId !== session.agencyId && !accessEnded(row.expiresOn, today));
+    const blocked = userId === session.userId
+      ? "You cannot deactivate your own account. Ask another administrator."
+      : profile.platformAdmin
+        ? "The platform owner account cannot be deactivated here."
+        : isAdmin(membership) && session.roleKey !== "administrator"
+          ? "Only an administrator can deactivate or reactivate an administrator."
+          : isAdmin(membership) && !profile.deactivatedAt && !otherAdmin
+            ? "This is the agency's only administrator. Give someone else the administrator role first."
+            : worksElsewhere
+              ? "This person also works for another agency with the same sign-in. Contact Complyrer support."
+              : null;
+    return { session, membership, profile, blocked, today };
+  }
+
+  private staffAccountChange(userId: string, reason: string, confirmed: boolean) {
+    const target = this.staffAccountTarget(userId);
+    if (!confirmed || !reason.trim() || reason.trim().length > 1000) {
+      throw new Error("Enter a reason and confirm the change.");
+    }
+    if (target.blocked) throw new Error(target.blocked);
+    return target;
+  }
+
+  /** The demo's shifts and punches live in the hub store: this person's future shifts, and whether they are at work now. */
+  private async staffHubState(session: SessionUser, userId: string) {
+    const { createHrStore, kioskStateFromPunches, KIOSK_STATE_WINDOW_DAYS } = await import("./hrStore");
+    const hub = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
+    const now = new Date().toISOString();
+    const windowStart = new Date(Date.parse(now) - KIOSK_STATE_WINDOW_DAYS * 86_400_000).toISOString();
+    const shifts = (await hub.listShifts(windowStart, "9999-12-31T00:00:00.000Z"))
+      .filter((row) => row.staffId === userId && row.status !== "cancelled");
+    return {
+      hub,
+      rows: shifts.filter((row) => row.startsAt > now),
+      shiftInProgress: shifts.some((row) => row.startsAt <= now && row.endsAt > now),
+      clockedIn: kioskStateFromPunches(userId, await hub.listPunches(userId, windowStart, now)).clockedIn,
+    };
+  }
+
+  async getStaffAccountStatus(userId: string): Promise<StaffAccountView> {
+    const { session, profile, blocked } = this.staffAccountTarget(userId);
+    const { rows, clockedIn, shiftInProgress } = await this.staffHubState(session, userId);
+    return {
+      status: profile.deactivatedAt ? "deactivated" : "active",
+      blocked,
+      upcomingShifts: rows.length,
+      clockedIn,
+      shiftInProgress,
+      history: (this.store.db.staffDeactivations ?? [])
+        .filter((row) => row.agencyId === session.agencyId && row.userId === userId)
+        .map(({ agencyId: _a, userId: _u, priorExpiresOn: _p, endedOn: _e, ...row }) => row)
+        .reverse(),
+    };
+  }
+
+  async deactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<{ releasedShifts: number }> {
+    const { session, membership, profile, today } = this.staffAccountChange(userId, reason, confirmed);
+    if (profile.deactivatedAt) throw new Error("This account is already deactivated.");
+    const { hub, rows } = await this.staffHubState(session, userId);
+    for (const row of rows) await hub.updateShift(row.id, { staffId: null });
+    const now = new Date().toISOString();
+    const yesterday = new Date(Date.parse(`${today}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    (this.store.db.staffDeactivations ??= []).push({
+      id: crypto.randomUUID(), agencyId: session.agencyId, userId, reason: reason.trim(),
+      deactivatedBy: session.fullName, deactivatedAt: now,
+      reactivatedBy: null, reactivatedAt: null, reactivatedReason: null,
+      priorExpiresOn: membership.expiresOn ?? null, endedOn: yesterday,
+    });
+    profile.deactivatedAt = now;
+    if (!accessEnded(membership.expiresOn, today)) membership.expiresOn = yesterday;
+    const credential = this.store.db.credentials.find((row) => row.userId === userId);
+    if (credential) delete credential.reset;
+    if (this.store.sessionUserId === userId) this.store.sessionUserId = null;
+    const released = rows.length;
+    log(this.store, session, "member.deactivated",
+      `${session.fullName} deactivated ${profile.fullName}'s account. Sign-in is off.` +
+        (released === 1 ? " 1 upcoming shift is now open." : released > 1 ? ` ${released} upcoming shifts are now open.` : ""),
+      "profile", userId, { actor_name: session.fullName, target_name: profile.fullName, released_shifts: released });
+    await persistMeta(this.store);
+    return { releasedShifts: released };
+  }
+
+  async reactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<StaffReactivation> {
+    const { session, membership, profile, today } = this.staffAccountChange(userId, reason, confirmed);
+    const episode = (this.store.db.staffDeactivations ?? [])
+      .find((row) => row.agencyId === session.agencyId && row.userId === userId && !row.reactivatedAt);
+    if (!profile.deactivatedAt || !episode) throw new Error("This account is not deactivated.");
+    if (membership.expiresOn === episode.endedOn) membership.expiresOn = episode.priorExpiresOn;
+    profile.deactivatedAt = null;
+    episode.reactivatedBy = session.fullName;
+    episode.reactivatedAt = new Date().toISOString();
+    episode.reactivatedReason = reason.trim();
+    log(this.store, session, "member.reactivated",
+      `${session.fullName} reactivated ${profile.fullName}'s account.`, "profile", userId,
+      { actor_name: session.fullName, target_name: profile.fullName });
+    await persistMeta(this.store);
+    // The demo has no auth server, so nothing else can hold a sign-in.
+    return { accessEnded: accessEnded(membership.expiresOn, today), signInHeld: false };
+  }
+
   async listAgencies(): Promise<PendingAgency[]> {
     const session = assertSession(this.store);
     if (!session.platformAdmin) {
@@ -6955,6 +7100,8 @@ export class LocalApi implements ComplyraApi {
         stateCode: row.stateCode,
         provisionedBy: row.provisionedBy ?? "self",
         status: row.status,
+        email: row.email ?? "",
+        phone: row.phone ?? "",
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }
@@ -6973,6 +7120,8 @@ export class LocalApi implements ComplyraApi {
         stateCode: row.stateCode,
         provisionedBy: row.provisionedBy ?? "self",
         status: row.status,
+        email: row.email ?? "",
+        phone: row.phone ?? "",
       }));
   }
 
@@ -8450,6 +8599,7 @@ export class LocalApi implements ComplyraApi {
       if (m.agencyId !== session.agencyId) continue;
       if (m.siteId !== siteId) continue;
       if (m.roleKey !== "dsp") continue;
+      if (accessEnded(m.expiresOn, centralTodayIso())) continue;
       if (seen.has(m.userId)) continue;
       seen.add(m.userId);
       writers.push({ userId: m.userId, name: nameById.get(m.userId) ?? "Staff" });
@@ -9200,6 +9350,16 @@ export class LocalApi implements ComplyraApi {
       )
       .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
       .map((row) => ({ ...row }));
+  }
+
+  async hasActiveMedicationOrder(): Promise<boolean> {
+    const session = assertSession(this.store);
+    if (!canViewMedicationOrders(session.roleKey)) {
+      throw new Error("You cannot view medication orders.");
+    }
+    return this.medOrderRows().some(
+      (row) => row.agencyId === session.agencyId && row.status === "active",
+    );
   }
 
   async listMedicationOrderWorklist(): Promise<MedicationOrderView[]> {

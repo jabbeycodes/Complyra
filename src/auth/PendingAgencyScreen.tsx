@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Clock3, LogOut } from "lucide-react";
 import { ComplyRerWordmark } from "../brand/ComplyrerBrand";
 import { useData } from "../data/DataProvider";
+import { REVIEW_CONTACT_EMAIL, reviewContactHref } from "./agencySetupForm";
+import { ReviewFacts, SetupRoadmap } from "./SetupRoadmap";
 
 export default function PendingAgencyScreen() {
   const { session, signOut, refresh } = useData();
@@ -10,24 +12,30 @@ export default function PendingAgencyScreen() {
   const rejected = session?.agencyStatus === "rejected";
 
   return (
-    <div className="login-shell">
+    <div className="login-shell pending-agency">
       <div className="login-card">
         <div className="login-brand">
           <ComplyRerWordmark size={36} />
         </div>
-        <h1>{rejected ? "This setup was not approved" : "Waiting for Complyrer review"}</h1>
-        <p>
-          {rejected
-            ? `${session?.agencyName} (${session?.agencyCode}) was not activated. Contact Complyrer if you believe this is a mistake.`
-            : `${session?.agencyName} is in the review queue. Staff can use care records after Complyrer approves ${session?.agencyCode}.`}
-        </p>
-        {!rejected && (
+        <h1>{rejected ? "This setup was not approved" : "Waiting for ComplyRer review"}</h1>
+        {rejected ? (
           <>
-            <ol>
-              <li>Submitted. Your setup request is on file.</li>
-              <li>In review. Review time varies.</li>
-              <li>Approved. You can open the workspace and invite staff.</li>
-            </ol>
+            <p>
+              {session?.agencyName} ({session?.agencyCode}) was not activated, and this decision is final.
+              The provider code is free again, so you can sign out and send a new setup form.
+            </p>
+            <p>
+              Think this is a mistake? Email{" "}
+              <a href={reviewContactHref(session?.agencyCode)}>{REVIEW_CONTACT_EMAIL}</a> with your provider code.
+            </p>
+          </>
+        ) : (
+          <>
+            <p>
+              We have your setup for {session?.agencyName} ({session?.agencyCode}). There is nothing else
+              you need to do now.
+            </p>
+            <SetupRoadmap current={3} />
             <button className="button primary full" type="button" disabled={checking} onClick={async () => {
               setChecking(true);
               setStatus("");
@@ -40,14 +48,16 @@ export default function PendingAgencyScreen() {
                 setChecking(false);
               }
             }}>
-              <Clock3 size={16} /> {checking ? "Checking…" : "Check review status"}
+              <Clock3 size={20} aria-hidden="true" /> {checking ? "Checking…" : "Check review status"}
             </button>
             {status && <p role="status">{status}</p>}
+            <div className="setup-after">
+              <ReviewFacts agencyCode={session?.agencyCode} />
+            </div>
           </>
         )}
-        <p>For a review update, email <a href="mailto:hello@complyrer.com">hello@complyrer.com</a> with your provider code.</p>
         <button className="button full" type="button" onClick={() => void signOut()}>
-          <LogOut size={16} /> Sign out
+          <LogOut size={20} aria-hidden="true" /> Sign out
         </button>
       </div>
     </div>

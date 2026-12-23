@@ -47,7 +47,9 @@ function Harness({
   directoryHits = DIRECTORY,
   requirementHits = REQUIREMENTS,
   events,
+  mobileView = false,
 }: {
+  mobileView?: boolean;
   directoryHits?: DirectoryHit[];
   requirementHits?: Requirement[];
   events: string[];
@@ -71,6 +73,7 @@ function Harness({
         shortcut stand-in
       </button>
       <GlobalSearch
+        mobileView={mobileView}
         inputRef={inputRef}
         query={query}
         onQueryChange={setQuery}
@@ -505,6 +508,129 @@ describe("GlobalSearch (slice 10b Command migration)", () => {
     });
     assert.equal(state(container).open, false);
     assert.equal(panel(container), null);
+    await unmount(root, container);
+  });
+
+  // T583/T584: the mobile view's search is an icon until opened, and every
+  // way out closes it. Before, open was CSS :focus-within, so an Escape
+  // with no query, or a tap that did not move focus, left it open.
+  async function openCompact(events: string[]) {
+    const mounted = await mount(<Harness events={events} mobileView />);
+    const root = mounted.container.querySelector(".global-search")!;
+    const input = mounted.container.querySelector("input")!;
+    assert.equal(root.hasAttribute("data-compact"), true);
+    assert.equal(root.hasAttribute("data-expanded"), false);
+    await React.act(async () => {
+      input.focus();
+      await settle();
+    });
+    assert.equal(root.hasAttribute("data-expanded"), true);
+    return { ...mounted, search: root, input };
+  }
+
+  it("compact: Escape closes it even with an empty query", async () => {
+    const { container, root, search, input } = await openCompact([]);
+    await React.act(async () => {
+      keydown(input, "Escape");
+      await settle();
+    });
+    assert.equal(search.hasAttribute("data-expanded"), false);
+    assert.notEqual(document.activeElement, input);
+    await unmount(root, container);
+  });
+
+  it("compact: Escape and Close put focus back on the search icon", async () => {
+    const { container, root, search, input } = await openCompact([]);
+    const icon = () => container.querySelector<HTMLElement>("[aria-label='Open search']");
+    assert.equal(icon(), null, "the icon is not a button while the field is open");
+    await React.act(async () => {
+      keydown(input, "Escape");
+      await settle();
+    });
+    assert.equal(document.activeElement, icon());
+    assert.equal(input.tabIndex, -1, "one tab stop while closed");
+    await React.act(async () => {
+      icon()!.click();
+      await settle();
+    });
+    assert.equal(document.activeElement, input);
+    assert.equal(search.hasAttribute("data-expanded"), true);
+    await React.act(async () => {
+      container.querySelector<HTMLElement>("[aria-label='Close search']")!.click();
+      await settle();
+    });
+    assert.equal(document.activeElement, icon());
+    await unmount(root, container);
+  });
+
+  // PR #528 review: closing on pointerdown moved the page up before the
+  // finger lifted, so the tap could press whatever arrived under it.
+  it("compact: a tap on the page layer closes it on release, not on touch, and does not refocus", async () => {
+    const { container, root, search, input } = await openCompact([]);
+    const layer = document.querySelector(".global-search-scrim")!;
+    assert.ok(layer, "a layer covers the page while search is open");
+    assert.equal(container.contains(layer), false);
+    const fire = (type: string) =>
+      React.act(async () => {
+        layer.dispatchEvent(new dom.window.MouseEvent(type, { bubbles: true, cancelable: true }));
+        await settle();
+      });
+    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"]) {
+      await fire(type);
+      assert.equal(search.hasAttribute("data-expanded"), true, `still open after ${type}`);
+      assert.ok(layer.isConnected, `layer still takes the tap after ${type}`);
+    }
+    await fire("click");
+    assert.equal(search.hasAttribute("data-expanded"), false);
+    assert.equal(document.querySelector(".global-search-scrim"), null);
+    assert.notEqual(document.activeElement, input);
+    await unmount(root, container);
+  });
+
+  it("compact: a header control outside the search still works on its first tap", async () => {
+    const { container, root, search } = await openCompact([]);
+    let pressed = 0;
+    const control = container.querySelector("output")!;
+    control.addEventListener("click", () => (pressed += 1));
+    await React.act(async () => {
+      control.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+      await settle();
+    });
+    assert.equal(pressed, 1);
+    assert.equal(search.hasAttribute("data-expanded"), false);
+    await unmount(root, container);
+  });
+
+  it("the full-width search has no page layer", async () => {
+    const { container, root } = await mount(<Harness events={[]} />);
+    await React.act(async () => {
+      container.querySelector("input")!.focus();
+      await settle();
+    });
+    assert.equal(document.querySelector(".global-search-scrim"), null);
+    await unmount(root, container);
+  });
+
+  it("compact: picking a result closes it; the Close button closes it", async () => {
+    const events: string[] = [];
+    const { container, root, search, input } = await openCompact(events);
+    await type(input, "Ellis");
+    await React.act(async () => {
+      (items(container)[0] as HTMLElement).click();
+      await settle();
+    });
+    assert.deepEqual(events, ["individual:p1"]);
+    assert.equal(search.hasAttribute("data-expanded"), false);
+    await React.act(async () => {
+      input.focus();
+      await settle();
+    });
+    await React.act(async () => {
+      container.querySelector<HTMLElement>("[aria-label='Close search']")!.click();
+      await settle();
+    });
+    assert.equal(search.hasAttribute("data-expanded"), false);
+    assert.equal(container.querySelector("[aria-label='Close search']"), null);
     await unmount(root, container);
   });
 });

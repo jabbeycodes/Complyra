@@ -144,7 +144,8 @@ import { DeleteAccountSection } from "./features/settings/DeleteAccountSection";
 import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
-import { documentDateLabel } from "./features/documents/documentRecords";
+import { documentDateLabel, versionsOf } from "./features/documents/documentRecords";
+import DocumentFileActions, { EarlierNameNote } from "./features/documents/DocumentFileActions";
 import PipelineGrantsControl from "./features/roles/PipelineGrantsControl";
 import { DISCHARGE_GRANT_KEYS, INTAKE_GRANT_KEYS, PAYROLL_GRANT_KEYS, PROTECTED_VALUE_GRANT_KEYS, STAFF_ASSIGNMENT_GRANT_KEYS, TIME_EXCEPTION_GRANT_KEYS, TIMECLOCK_GRANT_KEYS, TRANSFER_GRANT_KEYS } from "./data/ispConfiguration";
 import {
@@ -207,6 +208,14 @@ import OperatorBottomNav from "./features/operator/OperatorBottomNav";
 import { OPERATOR_NAV } from "./features/operator/operatorNav";
 import ResetPasswordControl from "./features/ResetPasswordControl";
 import SignInLockControl from "./features/SignInLockControl";
+import StaffAccountControl from "./features/StaffAccountControl";
+import StaffStatusBadge from "./features/StaffStatusBadge";
+import {
+  canDeactivateStaff,
+  staffAccountStatus,
+  staffForFilter,
+  type StaffStatusFilter,
+} from "./data/staffDeactivation";
 import { canUnlockSignIn } from "./data/signInLockout";
 import RolesAccessPage from "./features/RolesAccessPage";
 import { useData } from "./data/DataProvider";
@@ -214,7 +223,7 @@ import FamilyView from "./features/family/FamilyView";
 import { furthestReminderDay } from "./data/rules";
 import { useOperatingRules } from "./features/employeeHub/useOvertimeLines";
 import { individualsInScope } from "./data/siteCapacity";
-import { individualsAtSite, packetsVisibleTo, personalQueue, requirementsVisibleTo, sitesVisibleTo, staffVisibleTo } from "./data/dashboard";
+import { individualsAtSite, isAgencyWideViewer, packetsVisibleTo, personalQueue, requirementsVisibleTo, sitesVisibleTo, staffVisibleTo } from "./data/dashboard";
 import StaffAssignmentsControl from "./features/roles/StaffAssignmentsControl";
 import { canResetSampleWorkspace } from "./data/workspaceReset";
 import { can, defaultLandingPage, pageVisible, roleLabel } from "./data/status";
@@ -227,7 +236,7 @@ import { DEMO_TOUR_SEEN_KEY, isDemoSession } from "./demo/tourSteps";
 // KIOSK-TIME-CLOCK (2026-09-16): standalone punch-only page, no app shell.
 import KioskClockPage from "./features/kiosk/KioskClockPage";
 import { StaffReadinessLoaderCell } from "./features/readiness/ReadinessVerdict";
-import { requirementListEmpty } from "./data/emptyScope";
+import { requirementListEmpty, scopeHomesText } from "./data/emptyScope";
 
 const KIOSK_HASH_PREFIX = "#/clock/k/";
 
@@ -406,6 +415,7 @@ function WorkspaceApp() {
   // Page audit 2026-12-01: role and password controls open per person
   // from the Staff table's Access column instead of sitting in every row.
   const [accessStaffId, setAccessStaffId] = useState<string | null>(null);
+  const [staffStatusFilter, setStaffStatusFilter] = useState<StaffStatusFilter>("current");
   const [certStaff, setCertStaff] = useState<{ id: string; name: string } | null>(
     null,
   );
@@ -532,6 +542,9 @@ function WorkspaceApp() {
     if (viewMode === "desktop") pickViewMode("mobile");
     else setForceDesktop(false);
   };
+  // The full page a My Tasks row opened (null = none): the bottom nav keeps
+  // Tasks marked there. A task's chart used to mark People instead.
+  const [taskPage, setTaskPage] = useState<string | null>(null);
   const [operatorAgencyId, setOperatorAgencyId] = useState<string | null>(null);
   const [tourOpen, setTourOpen] = useState(false);
   const demoMode = isDemoSession(session);
@@ -986,7 +999,15 @@ function WorkspaceApp() {
   const staff = staffVisibleTo(session, workspace.staff, workspace.assignmentSiteIds);
   // One visible-staff collection drives BOTH the header count and the table
   // rows, so the two can never disagree when a site or search filter is set.
-  const visibleStaff = staff.filter(
+  // T664: deactivated people are a separate list, shown only by the Account
+  // status filter; the access panel finds either kind.
+  const deactivatedStaff = staffVisibleTo(
+    session,
+    workspace.deactivatedStaff ?? [],
+    workspace.assignmentSiteIds,
+  );
+  const staffInStatus = staffForFilter(staffStatusFilter, staff, deactivatedStaff);
+  const visibleStaff = staffInStatus.filter(
     (s) =>
       s.name.toLowerCase().includes(query.toLowerCase()) &&
       (site === "All sites" || s.site === site),
@@ -1038,6 +1059,8 @@ function WorkspaceApp() {
   const canResetPassword = canResetStaffPassword(session.roleKey);
   // T495: clear a staff member's sign-in lockout (members.unlock_sign_in).
   const canUnlockSignInHere = canUnlockSignIn(session.permissions);
+  // T664: turn a leaver's sign-in off or back on (members.deactivate).
+  const canDeactivateHere = canDeactivateStaff(session.permissions);
   // Wave 7N (batches 76/78): the sample-workspace reset is destructive
   // and workspace-level — administrator + local/demo mode only; hosted
   // mode and every other role do not render it (or its Settings section).
@@ -1121,6 +1144,9 @@ function WorkspaceApp() {
       (!isCategory || r.category === page) &&
       (page !== "Review queue" || r.status === "Pending review"),
   );
+  // T657: hidden counts follow the signed-in person's homes, never the
+  // screen size, so each count says which homes it covers.
+  const scopeHomes = scopeHomesText(sites.length, isAgencyWideViewer(session));
   const requirementEmpty = requirementListEmpty({
     page,
     filters: [
@@ -1129,6 +1155,7 @@ function WorkspaceApp() {
       page !== "Review queue" && status !== "All statuses" ? status : null,
     ].filter((label): label is string => Boolean(label)),
     inScope: requirementPagePool.length,
+    scope: scopeHomes,
   });
   const auditItems = scoped.filter(
     (r) =>
@@ -1150,6 +1177,7 @@ function WorkspaceApp() {
       auditFrom && auditTo ? `due ${formatDate(auditFrom)} to ${formatDate(auditTo)}` : null,
     ].filter((label): label is string => Boolean(label)),
     inScope: visibleRequirements.length,
+    scope: scopeHomes,
   });
   function clearAuditFilters() {
     setSite("All sites");
@@ -1174,6 +1202,12 @@ function WorkspaceApp() {
     };
     window.setTimeout(tick, 50);
   }
+  // A page that opens starts at the top at once. Gliding there took half a
+  // second in which its content passed under the header, so a tap aimed at
+  // the page landed on the header instead (PR #528: on the open search).
+  function startAtTop() {
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
   function navigate(next: string, nextStatus = "All statuses") {
     if (!pageVisible(session!, next)) return;
     if (next !== "Individual chart") setPerson(null);
@@ -1184,8 +1218,9 @@ function WorkspaceApp() {
     setStatus(nextStatus);
     setQuery("");
     setMobileOpen(false);
+    setTaskPage(null);
     pushRoute(routeHash({ page: next }));
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    startAtTop();
   }
   // NAV-AUDIT: each page change is a history entry, so the browser's Back
   // and Forward buttons move between pages instead of leaving the app.
@@ -1278,6 +1313,7 @@ function WorkspaceApp() {
     } else if (page !== "Individual chart") {
       setChartReturn({ page, siteId: page === "Site detail" ? detailSiteId : null });
     }
+    setTaskPage(null);
     setPerson(name);
     setChartSection(sectionId ?? null);
     setPage("Individual chart");
@@ -1286,7 +1322,7 @@ function WorkspaceApp() {
     const id = individuals.find((p) => p.name === name)?.id ??
       workspace?.dischargedIndividuals?.find((p) => p.name === name)?.id;
     if (id) pushRoute(routeHash({ page: "Individual chart", individualId: id }));
-    if (!sectionId) window.scrollTo({ top: 0, behavior: "smooth" });
+    if (!sectionId) startAtTop();
   }
   function closePersonChart() {
     const back = chartReturn;
@@ -1316,7 +1352,7 @@ function WorkspaceApp() {
     setQuery("");
     setMobileOpen(false);
     pushRoute(routeHash({ page: "Site detail", siteId }));
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    startAtTop();
   }
   function selectRequirement(r: Requirement) {
     setSelectedId(r.id);
@@ -1610,9 +1646,10 @@ function WorkspaceApp() {
           scheduleRouted={page === "Scheduling"}
           onScheduleRoute={(open) => setPage(open ? "Scheduling" : defaultLandingPage(session))}
           nav={{
-            openPage: (next) => {
+            openPage: (next, fromTasks) => {
               setForceDesktop(true);
               navigate(next);
+              if (fromTasks) setTaskPage(next);
             },
             openMyCompliance: () => {
               setForceDesktop(true);
@@ -1623,9 +1660,10 @@ function WorkspaceApp() {
               setHubFocusTab(tab);
               navigate("Employee Hub");
             },
-            openPersonChart: (name, sectionId) => {
+            openPersonChart: (name, sectionId, fromTasks) => {
               setForceDesktop(true);
               openPersonChart(name, sectionId, true);
+              if (fromTasks) setTaskPage("Individual chart");
             },
             openSite: (siteId) => {
               setForceDesktop(true);
@@ -1860,6 +1898,7 @@ function WorkspaceApp() {
           </div>
           <div className="topbar-actions">
             <GlobalSearch
+              mobileView={inMobileContext}
               inputRef={searchRef}
               query={globalQuery}
               onQueryChange={setGlobalQuery}
@@ -2324,15 +2363,43 @@ function WorkspaceApp() {
                           onChange={(e) => setQuery(e.target.value)}
                         />
                       </div>
-                      <span className="muted">{visibleStaff.length} team members</span>
+                      <div className="staff-status-filter">
+                        {(canDeactivateHere || can(session, "hr.view_staff") || deactivatedStaff.length > 0) && (
+                          <label>
+                            Account status
+                            <select
+                              value={staffStatusFilter}
+                              onChange={(e) => setStaffStatusFilter(e.target.value as StaffStatusFilter)}
+                            >
+                              <option value="current">Current staff ({staff.length})</option>
+                              <option value="deactivated">Deactivated ({deactivatedStaff.length})</option>
+                              <option value="all">Everyone ({staff.length + deactivatedStaff.length})</option>
+                            </select>
+                          </label>
+                        )}
+                        <span className="muted">
+                          {visibleStaff.length} {visibleStaff.length === 1 ? "team member" : "team members"}
+                        </span>
+                      </div>
                     </div>
                     {visibleStaff.length === 0 ? (
                       // T630: a filtered-empty names its filters and clears
                       // them in one tap; a truly empty directory says so.
-                      staff.length > 0 && (query.trim() || site !== "All sites") ? (
+                      staffStatusFilter === "deactivated" && deactivatedStaff.length === 0 ? (
+                        <Empty
+                          title="No deactivated accounts"
+                          text="When someone leaves, open Manage access on their row to deactivate their account. They will be listed here."
+                          mark="quiet"
+                          actions={
+                            <button type="button" className="button" onClick={() => setStaffStatusFilter("current")}>
+                              Show current staff
+                            </button>
+                          }
+                        />
+                      ) : staff.length > 0 && (query.trim() || site !== "All sites") ? (
                         <Empty
                           title="No staff match your search"
-                          text={`Showing only: ${[site !== "All sites" ? site : null, query.trim() ? `search \u201c${query.trim()}\u201d` : null].filter(Boolean).join(" \u00b7 ")}. ${staff.length} team member${staff.length === 1 ? " is" : "s are"} outside these filters.`}
+                          text={`Showing only: ${[staffStatusFilter === "deactivated" ? "deactivated accounts" : null, site !== "All sites" ? site : null, query.trim() ? `search \u201c${query.trim()}\u201d` : null].filter(Boolean).join(" \u00b7 ")}. ${staffInStatus.length} team member${staffInStatus.length === 1 ? "" : "s"} in your scope (${scopeHomes}) ${staffInStatus.length === 1 ? "is" : "are"} outside these filters.`}
                           mark="quiet"
                           actions={
                             <button
@@ -2371,19 +2438,20 @@ function WorkspaceApp() {
                             <th>Open requirements</th>
                             {/* LIFEPATH-P4 (certificates) */}
                             {canViewCerts && <th>Certificates</th>}
-                            {(canAssign || canResetPassword || canUnlockSignInHere || canManagePipelineGrants || canManageAssignments) && <th>Access</th>}
+                            {(canAssign || canResetPassword || canUnlockSignInHere || canDeactivateHere || canManagePipelineGrants || canManageAssignments) && <th>Access</th>}
                             <th />
                           </tr>
                         </thead>
                         <tbody>
                           {visibleStaff.map((s) => (
-                              <tr key={s.name}>
+                              <tr key={s.id}>
                                 <td>
                                   <span className="person-cell">
                                     <Avatar name={s.name} />
                                     <span>
                                       <strong>{s.name}</strong>
                                       <span className="cell-sub">{s.username || s.email}</span>
+                                      <StaffStatusBadge status={staffAccountStatus(s, centralTodayIso())} />
                                     </span>
                                   </span>
                                 </td>
@@ -2404,7 +2472,9 @@ function WorkspaceApp() {
                                   </span>
                                 </td>
                                 <td className="cell-wrap readiness-cell">
-                                  <StaffReadinessLoaderCell staffId={s.id} roleKey={s.roleKey} compact />
+                                  {s.accountStatus === "deactivated"
+                                    ? "Not counted"
+                                    : <StaffReadinessLoaderCell staffId={s.id} roleKey={s.roleKey} compact />}
                                 </td>
                                 <td className="cell-wrap">
                                   {can(session, "individuals.view") ? (
@@ -2440,7 +2510,7 @@ function WorkspaceApp() {
                                     )}
                                   </td>
                                 )}
-                                {(canAssign || canResetPassword || canUnlockSignInHere || canManagePipelineGrants || canManageAssignments) && (
+                                {(canAssign || canResetPassword || canUnlockSignInHere || canDeactivateHere || canManagePipelineGrants || canManageAssignments) && (
                                   <td>
                                     <button
                                       type="button"
@@ -2487,9 +2557,40 @@ function WorkspaceApp() {
                   {/* LIFEPATH-P4 (certificates): staff-profile certificates section */}
                   {(() => {
                     const member = accessStaffId
-                      ? visibleStaff.find((m) => m.id === accessStaffId)
+                      ? [...staff, ...deactivatedStaff].find((m) => m.id === accessStaffId)
                       : undefined;
                     if (!member) return null;
+                    const account = canDeactivateHere && (
+                      <section>
+                        <h3>Account</h3>
+                        <StaffAccountControl
+                          key={`${member.id}-account`}
+                          userId={member.id}
+                          name={member.name}
+                          onChanged={notify}
+                        />
+                      </section>
+                    );
+                    // T664: with sign-in off there is no access to set; the
+                    // one thing to do here is turn it back on.
+                    if (member.accountStatus === "deactivated") {
+                      return (
+                        <Modal
+                          title={`Access for ${member.name}`}
+                          onClose={() => setAccessStaffId(null)}
+                        >
+                          <div className="staff-access">
+                            <p className="cell-sub">
+                              {member.role} · {member.site || "No assigned site"} ·{" "}
+                              {member.username || member.email}
+                            </p>
+                            {account || (
+                              <p>This account is deactivated. Sign-in is off and records are kept.</p>
+                            )}
+                          </div>
+                        </Modal>
+                      );
+                    }
                     return (
                       <Modal
                         title={`Access for ${member.name}`}
@@ -2728,6 +2829,7 @@ function WorkspaceApp() {
                               />
                             </section>
                           )}
+                          {account}
                         </div>
                       </Modal>
                     );
@@ -2947,6 +3049,13 @@ function WorkspaceApp() {
                         onChange={(e) => setAuditTo(e.target.value)}
                       />
                     </label>
+                    {/* T655: beside the filters it clears, so it is never
+                        down the page under the floating navigation. */}
+                    {auditItems.length < visibleRequirements.length && (
+                      <button type="button" className="button audit-filters-clear" onClick={clearAuditFilters}>
+                        Clear audit filters
+                      </button>
+                    )}
                   </section>
                   {auditFrom > auditTo && (
                     <div className="inline-error">
@@ -3689,7 +3798,9 @@ function WorkspaceApp() {
             {plan.person} · {plan.site} · {plan.pages} {plan.pages === 1 ? "page" : "pages"} · Effective{" "}
             {documentDateLabel(plan.effective)} · Uploaded {documentDateLabel(plan.uploadedAt)}
           </p>
-          {demoMode && (
+          <EarlierNameNote plan={plan} />
+          <DocumentFileActions key={plan.id} plan={plan} />
+          {demoMode && !plan.hasFile && (
           <div className="review-callout">
             <FileText size={22} />
             <div>
@@ -3704,9 +3815,7 @@ function WorkspaceApp() {
           )}
           <h3 className="section-label">Version history</h3>
           <div className="version-list">
-            {data.plans
-              .filter((p) => p.name === plan.name)
-              .sort((a, b) => b.effective.localeCompare(a.effective))
+            {versionsOf(data.plans, plan)
               .map((p) => (
                 <div key={p.id}>
                   <span>
@@ -4155,6 +4264,7 @@ function WorkspaceApp() {
                     : null
             }
             onDestination={goShellDestination}
+            fromTasks={taskPage === page}
           />
         )}
     </div>

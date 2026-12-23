@@ -7,6 +7,7 @@
  *   countersignatures, and the prominent NOT CLEARED banner when the gate fails.
  * - Certificate tracking hook: a marked extension point below (Phase 4 fills it).
  */
+import { everyStaff } from "../../data/staffDeactivation";
 import { useEffect, useRef, useState } from "react";
 import { Badge, Empty, Modal, PageHeading, formatDate } from "../../components";
 import StatusBadge from "../../components/StatusBadge";
@@ -125,7 +126,7 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
   // Bumped after every successful save so per-line e-initials stamps reload.
   const [signatureTick, setSignatureTick] = useState(0);
   const staffNames = Object.fromEntries(
-    (workspace?.staff ?? []).map((s) => [s.id, s.name]),
+    everyStaff(workspace).map((s) => [s.id, s.name]),
   );
 
   const canManage = session ? can(session, "hr.view_staff") : false;

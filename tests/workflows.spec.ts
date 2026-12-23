@@ -81,9 +81,9 @@ test("plan approval keeps earlier versions in the document history", async ({
     .getByRole("button", { name: "Approve & activate requirement" })
     .click();
   await page.getByRole("dialog", { name: "Approve this requirement?" }).getByRole("button", { name: "Approve & activate", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText(
-    "Earlier plan versions are retained",
-  );
+  await expect(
+    page.getByRole("status").filter({ hasText: "Earlier plan versions are retained" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Documents", exact: true }).click();
   await page.getByLabel("Search documents").fill("Ellis");
   const rows = page.locator("tbody tr");
@@ -415,6 +415,7 @@ test("a new administrator can skip the logo step, and it stays skipped", async (
   // T14a: setup is not offered on the sign-in screen; it has its own address.
   await page.goto("/#/setup");
   await page.getByLabel("Agency name").fill("Birch Homes");
+  await page.getByLabel("Home state").selectOption("MO");
   await page.getByLabel("Short name for the provider code").fill("birch");
   await page.getByLabel("First administrator name").fill("Lee Moss");
   await page.getByLabel("Username").fill("lee.moss");

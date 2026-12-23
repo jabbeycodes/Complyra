@@ -24,6 +24,7 @@ import "./chartDocuments.css";
 import { useData } from "../../data/DataProvider";
 import { canSeeConsents } from "../../data/consents";
 import type { ConsentPacket } from "../../data/consentPackets";
+import DocumentFileActions, { EarlierNameNote } from "./DocumentFileActions";
 import {
   documentDateLabel, plansForIndividual, signingLinkLabels, signingLinkState, type SigningLinkState,
 } from "./documentRecords";
@@ -83,8 +84,10 @@ export default function ChartDocuments({ individualId, personName, onOpenConsent
                   {plan.version} · Effective {documentDateLabel(plan.effective)}
                   {plan.uploadedAt ? ` · Uploaded ${documentDateLabel(plan.uploadedAt)}` : ""}
                 </span>
+                <EarlierNameNote plan={plan} />
               </span>
               <Badge status={plan.status} />
+              <DocumentFileActions plan={plan} />
             </li>
           ))}
         </ul>

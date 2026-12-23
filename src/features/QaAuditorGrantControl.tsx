@@ -5,6 +5,7 @@
  * role and gains only qa.audit. Shows who granted it and when; revoking
  * keeps the history. See data/qaAuditorGrant.ts for the rules.
  */
+import { everyStaff } from "../data/staffDeactivation";
 import { useEffect, useState } from "react";
 import { ClipboardCheck, ShieldOff } from "lucide-react";
 import { useData } from "../data/DataProvider";
@@ -45,7 +46,7 @@ export default function QaAuditorGrantControl({
   const problem = qaAuditorGrantProblem(roleKey);
   const active = grants ? activeQaAuditorGrant(grants, userId) : null;
   const nameOf = (id: string | null) =>
-    (id && workspace?.staff.find((s) => s.id === id)?.name) || "an administrator";
+    (id && everyStaff(workspace).find((s) => s.id === id)?.name) || "an administrator";
   const history = (grants ?? []).filter((g) => g.staffId === userId && g.revokedAt);
 
   async function change(grant: boolean) {

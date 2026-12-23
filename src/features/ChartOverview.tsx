@@ -83,6 +83,8 @@ export interface ChartOverviewProps {
   photoSlot?: ReactNode;
   /** Intake status line shown under the PCSP summary heading (Intake Phase 2). */
   intakeSlot?: ReactNode;
+  /** The emergency sheet block (T689), under the profile print buttons. */
+  emergencySheetSlot?: ReactNode;
 }
 
 const MANAGER_ROLE_KEYS = ["house_manager", "program_manager"];
@@ -212,6 +214,7 @@ export default function ChartOverview({
   run,
   photoSlot,
   intakeSlot,
+  emergencySheetSlot,
 }: ChartOverviewProps) {
   const today = todayIso();
   const summary = pcspTaskSummary([...stack.required, ...stack.checked]);
@@ -377,6 +380,7 @@ export default function ChartOverview({
         </span>
       </div>
       {printNote && <p className="overview-print-note" role="status">{printNote}</p>}
+      {emergencySheetSlot}
 
       {/* 1. Identity strip */}
       <div className="overview-identity">
