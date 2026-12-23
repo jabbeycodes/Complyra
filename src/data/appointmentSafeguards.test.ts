@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import {
   AppointmentOverlapError,
   appointmentAudience,
+  appointmentFallbackAudience,
   appointmentNotice,
   appointmentWhen,
   findAppointmentOverlaps,
@@ -144,4 +145,41 @@ test("T687/T688 store: an unconfirmed overlap is refused, and the DSP's bell get
   assert.deepEqual(typesFor(id), ["appointment.changed", "appointment.scheduled"]);
   assert.deepEqual(typesFor(other.id), ["appointment.cancelled", "appointment.scheduled"]);
   assert.ok(rows.every((row) => row.deep_link === `/plans/${person.id}#chart-appointments`));
+});
+
+test("T749: the fallback is the agency's program managers and administrators, never the person saving", () => {
+  const team = [
+    ...members, member("pm", "program_manager", null), { ...member("left", "program_manager", null), expiresOn: "2099-03-09" },
+    { ...member("elsewhere", "administrator", null), agencyId: "b" },
+  ];
+  const told = (actorId: string) => appointmentFallbackAudience({ agencyId: "a", actorId, memberships: team, today: DAY }).sort();
+  assert.deepEqual(told("admin"), ["pm"]);
+  assert.deepEqual(told("pm"), ["admin"]);
+});
+
+test("T749 store: a confirmed overlap at a home with no staff reaches the program manager's bell, not the scheduler's", async () => {
+  const seed = structuredClone(createEvergreenSeed());
+  const person = seed.individuals.find((row) => row.status !== "discharged")!;
+  person.siteId = "site-with-no-staff";
+  seed.assignments = seed.assignments.filter((row) => row.individualId !== person.id);
+  const manager = seed.memberships.find((row) => row.agencyId === person.agencyId && row.roleKey === "program_manager")!;
+  const managerUsername = seed.profiles.find((row) => row.id === manager.userId)!.username;
+  const api = new LocalApi(new MemoryStore(seed));
+  const visits = async () => (await api.listNotifications({ sweep: false })).filter((row) => row.type.startsWith("appointment."));
+
+  await api.signIn(login(DEMO_ADMIN_USERNAME));
+  const draft = { startsOn: DAY, startTime: "14:00", endTime: "15:00", timezone: "America/Chicago", consultant: "Dr. Example" };
+  await api.createAppointment({ individualId: person.id, ...draft });
+  const second = { ...draft, startTime: "14:30", endTime: "15:30", consultant: "Dr. Second" };
+  await assert.rejects(api.createAppointment({ individualId: person.id, ...second }), AppointmentOverlapError);
+  const { id } = await api.createAppointment({ individualId: person.id, ...second, overlapConfirmed: true });
+  assert.equal((await visits()).length, 0, "the person who saved it is not sent it");
+  await api.signOut();
+
+  // The second account.
+  await api.signIn(login(managerUsername));
+  const notice = (await visits()).filter((row) => row.entity_id === id);
+  assert.deepEqual(notice.map((row) => row.type), ["appointment.scheduled"]);
+  assert.match(notice[0].body, /sees Dr\. Second on .* No one else at the home could be told\.$/);
+  assert.equal(notice[0].deep_link, `/plans/${person.id}#chart-appointments`);
 });
