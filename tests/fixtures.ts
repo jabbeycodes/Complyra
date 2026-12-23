@@ -32,3 +32,18 @@ export async function openMobileMar(page: Page) {
   if (await healthRow.isVisible()) await healthRow.click();
   await expect(picker).toBeVisible();
 }
+
+/**
+ * Phone sign-in lands on the home picker (several homes) or straight in the
+ * shell home (one home). Waits for whichever comes and says if it is the
+ * picker. Waiting on the picker alone costs its whole timeout, every run,
+ * for people who have one home.
+ */
+export async function homePickerShown(page: Page): Promise<boolean> {
+  const picker = page.getByText("Select your home");
+  await picker
+    .or(page.getByRole("heading", { name: /Today at/ }))
+    .first()
+    .waitFor({ timeout: 30_000 });
+  return picker.isVisible();
+}

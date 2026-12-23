@@ -39,6 +39,9 @@ test("a leaver's account is deactivated, refused at sign-in, and reactivated", a
   // Cancelling changes nothing.
   await confirm.getByRole("button", { name: "Cancel" }).click();
   await expect(panel.getByText("can sign in.")).toBeVisible();
+  // While a dialog fades out it ignores a tap over its backdrop, so a
+  // Continue pressed too early opens nothing; wait until it has closed.
+  await expect(confirm).toHaveCount(0);
   await panel.getByRole("button", { name: "Continue" }).click();
   await confirm.getByRole("button", { name: "Deactivate account" }).click();
   await expect(panel.getByText("Sign-in is off")).toBeVisible();
