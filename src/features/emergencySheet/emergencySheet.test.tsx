@@ -8,7 +8,8 @@ import { DEMO_PASSWORD } from "../../data/types";
 import { normalizeProfile } from "../../data/planStack";
 import { REPORT_RUNNERS } from "../reports/reportRunners";
 import EmergencySheetCard from "./EmergencySheetCard";
-import { loadEmergencySheet, orderDirections } from "./loadEmergencySheet";
+import { emergencySheetGaps } from "../../data/emergencySheet";
+import { emergencySheetFacts, loadEmergencySheet, orderDirections } from "./loadEmergencySheet";
 
 async function signedIn(username: string) {
   const api = new LocalApi(new MemoryStore(structuredClone(createEvergreenSeed())));
@@ -33,6 +34,26 @@ describe("T689 emergency sheet from the chart", () => {
     }
   });
 
+  it("T706: warns about the same gaps on screen as the sheet prints", async () => {
+    const ctx = await signedIn("sarah.mitchell");
+    const person = ctx.workspace.individuals.find((row) => row.name === "Ellis Hart")!;
+    const stack = ctx.workspace.planStacks.find((row) => row.individualId === person.id)!;
+    const gaps = emergencySheetGaps(stack.profile!, emergencySheetFacts(person, stack));
+    assert.ok(gaps.includes("Hospital"));
+    const text = (await pdfText(await loadEmergencySheet({ ...ctx, individualId: person.id }))).replace(/\) Tj\s+T\*\s+\(/g, " ");
+    for (const gap of gaps) assert.ok(text.includes(gap), gap);
+  });
+
+  it("T706: a home whose name is its own address is written once", async () => {
+    const ctx = await signedIn("sarah.mitchell");
+    const person = ctx.workspace.individuals.find((row) => row.name === "Ellis Hart")!;
+    const site = ctx.workspace.sites.find((row) => row.id === person.siteId)!;
+    Object.assign(site, { name: "1200 Example Dr, Columbia, MO 65202", address: "1200 Example Dr, Columbia, MO 65202", city: "Columbia", zip: "65202" });
+    const text = await pdfText(await loadEmergencySheet({ ...ctx, individualId: person.id }));
+    assert.equal(text.split("1200 Example Dr").length, 2);
+    assert.equal(text.split("65202").length, 2);
+  });
+
   it("prints a behavior plan that failed to load as a failed load", async () => {
     const ctx = await signedIn("sarah.mitchell");
     ctx.api.getBehaviorPlan = async () => { throw new Error("offline"); };
@@ -52,9 +73,9 @@ describe("T689 emergency sheet from the chart", () => {
 
   it("says what is missing before printing, in words", () => {
     const html = renderToStaticMarkup(React.createElement(EmergencySheetCard, {
-      profile: normalizeProfile({ id: "i", fullName: "Sample Person" } as never, {}), load: async () => ({ name: "", blob: new Blob() }),
+      profile: normalizeProfile({ id: "i", fullName: "Sample Person" } as never, {}), facts: { dateOfBirth: "", photo: "missing", protocols: [], medicineCount: 0 }, load: async () => ({ name: "", blob: new Blob() }),
     }));
-    assert.match(html, /Not recorded yet:.*Allergies; Code status/);
+    assert.match(html, /Not recorded yet:.*Photo; Date of birth; Allergies; Code status/);
     assert.match(html, /Print emergency sheet/);
     assert.match(html, /Download emergency sheet/);
   });

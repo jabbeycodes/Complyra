@@ -1,3 +1,4 @@
+import { everyStaff } from "../data/staffDeactivation";
 import Consents from "./consents/Consents";
 import CareScreeningSection from "./CareScreeningSection";
 import { canViewIndividualReadiness, useIndividualReadiness } from "./readiness/useIndividualReadiness";
@@ -116,7 +117,7 @@ import TrainingSignCard from "./TrainingSignCard";
 // trackers below).
 import LifeEventsCard from "./lifeEvents/LifeEventsCard";
 import EmergencySheetCard from "./emergencySheet/EmergencySheetCard";
-import { loadEmergencySheet } from "./emergencySheet/loadEmergencySheet";
+import { emergencySheetFacts, loadEmergencySheet } from "./emergencySheet/loadEmergencySheet";
 import FamilyAccessCard from "./family/FamilyAccessCard";
 // Issue #81: agency-branded Individual face sheet (distinct from the
 // appointment-scoped consultation packet).
@@ -506,7 +507,7 @@ export default function IndividualChart({
     };
     const { from, to } = printed;
     const titleById = new Map(
-      (workspace.staff ?? []).map((member) => [
+      everyStaff(workspace).map((member) => [
         member.id,
         member.role || roleLabel(member.roleKey),
       ]),
@@ -718,6 +719,7 @@ export default function IndividualChart({
           emergencySheetSlot={
             <EmergencySheetCard
               profile={profile}
+              facts={emergencySheetFacts(chartPerson, chartStack)}
               load={() => loadEmergencySheet({ api, session: chartSession, workspace, individualId })}
             />
           }
@@ -1454,7 +1456,7 @@ export default function IndividualChart({
               return waiverServiceNames().includes(label) ? label : "";
             })()}
             staffTitles={Object.fromEntries(
-              (workspace?.staff ?? []).map((member) => [
+              everyStaff(workspace).map((member) => [
                 member.id,
                 member.role || roleLabel(member.roleKey),
               ]),

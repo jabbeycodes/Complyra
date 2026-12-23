@@ -1,3 +1,4 @@
+import { everyStaff } from "../../data/staffDeactivation";
 import { useEffect, useMemo, useState } from "react";
 import { Download, Printer, Search } from "lucide-react";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
@@ -294,7 +295,7 @@ function ReportEntryCard({
             Staff member
             <select value={staffUserId} onChange={(event) => setStaffUserId(event.target.value)}>
               <option value="">Choose a staff member</option>
-              {workspace.staff.map((member) => (
+              {everyStaff(workspace).map((member) => (
                 <option key={member.id} value={member.id}>
                   {member.name} · {member.role}
                 </option>

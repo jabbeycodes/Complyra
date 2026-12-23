@@ -171,6 +171,7 @@ import {
 } from "./types";
 import { canResetStaffPassword } from "./passwordRecovery";
 import { canUnlockSignIn, type SignInLockStatus } from "./signInLockout";
+import { accessEnded, type StaffAccountView, type StaffReactivation } from "./staffDeactivation";
 import { canAccessSite, isAgencyWideViewer } from "./dashboard";
 import { trainingRosterEntries } from "./trainingRosterScope";
 import type { IndividualPhoto } from "./individualPhotos";
@@ -3484,7 +3485,9 @@ export class HostedApi implements ComplyraApi {
         .from("memberships")
         .select("id", { count: "exact", head: true })
         .eq("agency_id", session.agencyId)
-        .eq("role_key", "administrator");
+        .eq("role_key", "administrator")
+        // T664: an administrator whose access ended cannot run the agency.
+        .or(`expires_on.is.null,expires_on.gte.${centralTodayIso()}`);
       if ((count ?? 0) < 2) {
         throw new Error("Keep at least one agency administrator.");
       }
@@ -3610,6 +3613,34 @@ export class HostedApi implements ComplyraApi {
     }
     const { error } = await this.client.rpc("unlock_staff_sign_in", { p_target: userId });
     throwIf(error, "Could not unlock this person’s sign-in.");
+  }
+
+  // T664: every rule (permission, self, last administrator, live session) is
+  // in the database functions; their messages are written for the screen.
+  async getStaffAccountStatus(userId: string): Promise<StaffAccountView> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("staff_account_status", { p_target: userId });
+    throwIf(error, "Could not check this person’s account.");
+    return data as StaffAccountView;
+  }
+
+  async deactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<{ releasedShifts: number }> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("deactivate_staff", {
+      p_target: userId, p_reason: reason, p_confirmed: confirmed,
+    });
+    throwIf(error, "Could not deactivate this account.");
+    return { releasedShifts: Number((data as { releasedShifts?: number } | null)?.releasedShifts ?? 0) };
+  }
+
+  async reactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<StaffReactivation> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("reactivate_staff", {
+      p_target: userId, p_reason: reason, p_confirmed: confirmed,
+    });
+    throwIf(error, "Could not reactivate this account.");
+    const result = data as Partial<StaffReactivation> | null;
+    return { accessEnded: result?.accessEnded === true, signInHeld: result?.signInHeld === true };
   }
 
   async listAgencies(): Promise<PendingAgency[]> {
@@ -3968,16 +3999,19 @@ export class HostedApi implements ComplyraApi {
     const documentById = Object.fromEntries(documents.map((d) => [d.id, d]));
     const versionById = Object.fromEntries(versions.map((v) => [v.id, v]));
     const individualById = Object.fromEntries(individuals.map((p) => [p.id, p]));
+    // T664: people whose account is deactivated leave the roster (deactivatedStaff).
+    const isDeactivated = (userId: unknown) =>
+      profileById[userId as string]?.accountStatus === "deactivated";
     const managerBySite = Object.fromEntries(
       memberships
-        .filter((m) => m.role === "manager" && m.site_id)
+        .filter((m) => m.role === "manager" && m.site_id && !isDeactivated(m.user_id))
         .map((m) => {
           const profile = profileById[m.user_id as string];
           return [m.site_id as string, profile?.fullName ?? "Unassigned"];
         }),
     );
     const fallbackManager =
-      profiles.find((p) => membershipByUser[p.id]?.role === "administrator")?.fullName ??
+      profiles.find((p) => !isDeactivated(p.id) && membershipByUser[p.id]?.role === "administrator")?.fullName ??
       session.fullName;
     const colors = ["purple", "green", "peach", "blue"];
 
@@ -4196,6 +4230,35 @@ export class HostedApi implements ComplyraApi {
       dischargeRows = (historyRows ?? []) as Record<string, unknown>[];
     }
 
+    const staffRow = (membership: (typeof memberships)[number]) => {
+      const profile = profileById[membership.user_id as string];
+      const site = membership.site_id
+        ? siteById[membership.site_id as string]
+        : undefined;
+      return {
+        id: membership.user_id as string,
+        name: profile?.fullName ?? "Unknown",
+        role: roleLabel(
+          String(membership.role_key ?? membership.role),
+          profile?.jobTitle,
+        ),
+        site: site?.name ?? "Agency-wide",
+        email: profile?.email ?? "",
+        username: profile?.username ?? "",
+        appRole: asRole(membership.role as string),
+        roleKey: String(membership.role_key ?? membership.role),
+        siteId: (membership.site_id as string | null) ?? null,
+        siteName: membership.site_id
+          ? (siteById[membership.site_id as string]?.name ?? null)
+          : null,
+        expiresOn: membership.expires_on
+          ? String(membership.expires_on).slice(0, 10)
+          : null,
+        hiredOn: profile?.hiredOn ?? null,
+        supervisorId: profile?.supervisorId ?? null,
+        accountStatus: profile?.accountStatus ?? ("active" as const),
+      };
+    };
     return {
       session,
       assignmentSiteIds,
@@ -4225,34 +4288,8 @@ export class HostedApi implements ComplyraApi {
         };
       }),
       dischargedPlanStacks,
-      staff: memberships.map((membership) => {
-        const profile = profileById[membership.user_id as string];
-        const site = membership.site_id
-          ? siteById[membership.site_id as string]
-          : undefined;
-        return {
-          id: membership.user_id as string,
-          name: profile?.fullName ?? "Unknown",
-          role: roleLabel(
-            String(membership.role_key ?? membership.role),
-            profile?.jobTitle,
-          ),
-          site: site?.name ?? "Agency-wide",
-          email: profile?.email ?? "",
-          username: profile?.username ?? "",
-          appRole: asRole(membership.role as string),
-          roleKey: String(membership.role_key ?? membership.role),
-          siteId: (membership.site_id as string | null) ?? null,
-          siteName: membership.site_id
-            ? (siteById[membership.site_id as string]?.name ?? null)
-            : null,
-          expiresOn: membership.expires_on
-            ? String(membership.expires_on).slice(0, 10)
-            : null,
-          hiredOn: profile?.hiredOn ?? null,
-          supervisorId: profile?.supervisorId ?? null,
-        };
-      }),
+      staff: memberships.filter((m) => !isDeactivated(m.user_id)).map(staffRow),
+      deactivatedStaff: memberships.filter((m) => isDeactivated(m.user_id)).map(staffRow),
       requirements: requirements.map((row) => {
         const owner = row.ownerUserId ? profileById[row.ownerUserId] : undefined;
         const ownerMembership = row.ownerUserId
@@ -9332,14 +9369,18 @@ export class HostedApi implements ComplyraApi {
     }
     const { data: memberships } = await this.client
       .from("memberships")
-      .select("user_id, role_key, role, site_id")
+      .select("user_id, role_key, role, site_id, expires_on")
       .eq("agency_id", session.agencyId);
+    // T664: someone whose access has ended signs nothing new, assigned or not.
+    const left = new Set((memberships ?? [])
+      .filter((row) => accessEnded(row.expires_on as string | null, centralTodayIso()))
+      .map((row) => row.user_id as string));
     for (const membership of memberships ?? []) {
       if (!PLAN_SIGNER_ROLE_KEYS.includes(membership.role_key as never)) continue;
       if (membership.site_id && membership.site_id !== siteId) continue;
       ids.add(membership.user_id as string);
     }
-    return [...ids];
+    return [...ids].filter((id) => !left.has(id));
   }
 
   private async trainingRosterUserIds(
@@ -9364,13 +9405,15 @@ export class HostedApi implements ComplyraApi {
     }
     const { data: memberships } = await this.client
       .from("memberships")
-      .select("user_id")
-      .eq("agency_id", session.agencyId)
-      .eq("site_id", siteId);
+      .select("user_id, site_id, expires_on")
+      .eq("agency_id", session.agencyId);
+    const left = new Set<string>();
     for (const membership of memberships ?? []) {
-      ids.add(membership.user_id as string);
+      if (accessEnded(membership.expires_on as string | null, centralTodayIso())) left.add(membership.user_id as string);
+      else if (membership.site_id === siteId) ids.add(membership.user_id as string);
     }
-    return [...ids];
+    // T664: an open house assignment does not outlive the person's access.
+    return [...ids].filter((id) => !left.has(id));
   }
 
   private async syncObligationRoster(
@@ -10441,7 +10484,7 @@ export class HostedApi implements ComplyraApi {
       this.requirePermission(session, "hr.view_staff");
     const { data: memberRows, error: memberError } = await this.client
       .from("memberships")
-      .select("user_id, site_id")
+      .select("user_id, site_id, expires_on")
       .eq("agency_id", session.agencyId);
     throwIf(memberError, "Could not load staff training.");
     // Assignments only decide house membership for a site-scoped view; an
@@ -10458,6 +10501,7 @@ export class HostedApi implements ComplyraApi {
       memberships: ((memberRows ?? []) as Record<string, unknown>[]).map((row) => ({
         userId: String(row.user_id),
         siteId: (row.site_id as string | null) ?? null,
+        expiresOn: (row.expires_on as string | null | undefined) ?? null,
       })),
       assignments,
       individualSiteById: new Map(individualRefs.map((row) => [row.id, row.siteId])),
@@ -14440,6 +14484,7 @@ export class HostedApi implements ComplyraApi {
       .eq("agency_id", session.agencyId)
       .eq("user_id", input.hmUserId)
       .eq("role_key", "house_manager")
+      .or(`expires_on.is.null,expires_on.gte.${centralTodayIso()}`)
       .maybeSingle();
     if (!hmRow) {
       throw new Error("Checklists can only be assigned to a house manager.");
@@ -15367,7 +15412,8 @@ export class HostedApi implements ComplyraApi {
       .select("user_id, role_key")
       .eq("agency_id", session.agencyId)
       .eq("site_id", siteId)
-      .eq("role_key", "dsp");
+      .eq("role_key", "dsp")
+      .or(`expires_on.is.null,expires_on.gte.${centralTodayIso()}`);
     const writerIds = [
       ...new Set(((writerRows ?? []) as Array<{ user_id: string }>).map((r) => String(r.user_id))),
     ];
@@ -19504,6 +19550,12 @@ function mapProfile(row: Record<string, unknown>) {
     username: (row.username as string) ?? "",
     hiredOn: row.hired_on ? String(row.hired_on).slice(0, 10) : null,
     supervisorId: (row.supervisor_id as string | null | undefined) ?? null,
+    // T664: a row without these columns (older select lists) is active.
+    accountStatus: row.deactivated_at
+      ? ("deactivated" as const)
+      : row.active === false
+        ? ("not_started" as const)
+        : ("active" as const),
   };
 }
 
