@@ -33,6 +33,8 @@ export interface EmergencySheetInput {
   siteName: string;
   siteAddress: string;
   profile: IndividualProfile;
+  /** "unreadable" = the chart has one, but it could not be added to this sheet. */
+  photo?: "on_file" | "unreadable" | "missing";
   medications: EmergencyMedication[];
   /** Titles of the protocols on the chart. */
   protocols: string[];
@@ -72,10 +74,15 @@ export interface EmergencySheet {
 }
 
 const SSN = /\b\d{3}-\d{2}-\d{4}\b/g;
+/** "Medicaid ID: 12345678", "DCN 87654321". A phone number after the word stays. */
+const LABELED_ID = /\b(medicaid|medicare|mo ?healthnet|dcn|dmh|ssn|social security)((?:\s+(?:id|number|no\.?))*\s*[:#]?\s*)(?!\(?\d{3}\)?[-. ]?\d{3}[-. ]\d{4}\b)(?=[a-z-]{0,5}\d)[a-z0-9][a-z0-9-]{4,}/gi;
 
-/** Free text as printed: trimmed, and with any Social Security number taken out. */
-export function clean(value: string | null | undefined): string {
-  return (value ?? "").trim().replace(SSN, "[number removed]");
+/** Free text as printed: trimmed, and with Social Security, Medicaid and DMH numbers taken out. */
+export function cleaner(profile: IndividualProfile): (value: string | null | undefined) => string {
+  const own = [profile.medicaidNumber, profile.dmhId].map((id) => id?.trim() ?? "").filter((id) => id.length >= 5)
+    .map((id) => new RegExp(`(?<![\\w-])${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "gi"));
+  return (value) => [SSN, ...own].reduce((text, id) => text.replace(id, "[number removed]"), (value ?? "").trim())
+    .replace(LABELED_ID, "$1$2[number removed]");
 }
 
 export function ageOn(dateOfBirth: string, today: string): number | null {
@@ -111,6 +118,31 @@ export function rankEmergencyContacts(contacts: readonly GuardianContact[]): Gua
   return contacts.filter((row) => row.name.trim()).sort((a, b) => rank(a) - rank(b));
 }
 
+/** A provider contact whose role says guardian, family or emergency contact, not a professional. */
+function isPersonalRole(role: string): boolean {
+  if (/\bguardian ad litem\b/i.test(role)) return false;
+  return /\b(co-?)?guardian\b|\bconservator\b|\bpower of attorney\b|\bpoa\b|\bemergency contact\b|\bnext of kin\b/i.test(role)
+    || role.split(/[/,·]/).some((part) =>
+      /^\s*(mother|father|mom|dad|parent|step(mother|father)|sister|brother|sibling|aunt|uncle|cousin|niece|nephew|grand(mother|father|parent)|son|daughter|spouse|wife|husband)\s*$/i.test(part));
+}
+
+const sameName = (a: string, b: string) => a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
+
+/**
+ * Everyone on the chart who could be called, in call order. Plan review adds
+ * every person a plan names to the provider contacts, co-guardians included
+ * (T706), so both lists are read. A person on both is listed once.
+ */
+export function emergencyContacts(profile: Pick<IndividualProfile, "guardians" | "providerContacts">): GuardianContact[] {
+  const people = profile.guardians.map((row) => ({ ...row }));
+  for (const row of profile.providerContacts.filter((contact) => isPersonalRole(contact.role))) {
+    const known = people.find((person) => sameName(person.name, row.name));
+    if (!known) people.push({ name: row.name, relationship: row.role, phone: row.phone, email: row.email, preferredContact: "" });
+    else if (!known.phone.trim()) known.phone = row.phone;
+  }
+  return rankEmergencyContacts(people);
+}
+
 const PROVIDER_KINDS: { kind: string; gap: string; roles: RegExp[] }[] = [
   {
     kind: "Primary care",
@@ -135,34 +167,50 @@ export function diagnosisList(diagnosis: string): string[] {
   return diagnosis.split(/[;\n]/).map((row) => row.replace(/^\s*[-•*]\s*/, "").trim()).filter(Boolean);
 }
 
+/** What the sheet needs from outside the cover page. */
+export interface EmergencySheetFacts {
+  dateOfBirth: string;
+  photo: NonNullable<EmergencySheetInput["photo"]>;
+  protocols: string[];
+  medicineCount: number;
+}
+
 /** What the sheet cannot say because the chart does not. Shown on screen before printing, and on the sheet. */
-export function emergencySheetGaps(profile: IndividualProfile): string[] {
+export function emergencySheetGaps(profile: IndividualProfile, facts: EmergencySheetFacts): string[] {
   const allergies = activeAllergies(profile);
   const partial = allergies.filter((row) => !isNoKnownAllergy(row.allergen) && (!row.severity || !row.reaction.trim())).length;
   const gaps: [boolean, string][] = [
+    [facts.photo === "missing", "Photo"],
+    [facts.photo === "unreadable", "Photo (it is on the chart but could not be added here)"],
+    [!facts.dateOfBirth.trim(), "Date of birth"],
     [allergies.length === 0, "Allergies"],
     [partial > 0, `Severity or reaction for ${partial} ${partial === 1 ? "allergy" : "allergies"}`],
     [!profile.codeStatus, "Code status"],
-    [!profile.guardians.some((row) => row.name.trim() && row.phone.trim()), "Emergency contact with a phone number"],
+    [!emergencyContacts(profile).some((row) => row.phone.trim()), "Emergency contact with a phone number"],
     [!profile.communication?.trim(), "Communication"],
     [!profile.mobility?.trim(), "Mobility and fall risk"],
     [!profile.specializedDiet.trim(), "Diet and swallowing"],
+    [!profile.risks?.trim(), "Known risks"],
+    [!facts.protocols.some((title) => title.trim()), "Protocols"],
     ...PROVIDER_KINDS.map(({ gap, roles }): [boolean, string] => [!providerFor(profile.providerContacts, roles), gap]),
     [diagnosisList(profile.diagnosis).length === 0, "Diagnoses"],
+    [facts.medicineCount === 0, "Medicines"],
   ];
   return gaps.filter(([missing]) => missing).map(([, label]) => label);
 }
 
 export function buildEmergencySheet(input: EmergencySheetInput): EmergencySheet {
   const { profile, behaviorPlan } = input;
+  const clean = cleaner(profile);
   const legalName = clean(profile.legalName) || clean(input.name);
   const active = activeAllergies(profile);
   const listed = active.filter((row) => !isNoKnownAllergy(row.allergen)).sort((a, b) => severityRank(a) - severityRank(b));
   const stamp = profile.allergiesStamp;
   const codeStatus = CODE_STATUSES.find((option) => option.value === profile.codeStatus);
-  const contacts = rankEmergencyContacts(profile.guardians);
+  const contacts = emergencyContacts(profile);
   const plan = behaviorPlan === "unavailable" ? null : behaviorPlan;
   const protocols = [...new Set(input.protocols.map(clean).filter(Boolean))];
+  const providers = PROVIDER_KINDS.map(({ kind, roles }) => ({ kind, row: providerFor(profile.providerContacts, roles) }));
 
   return {
     preferredName: clean(profile.goesBy) || legalName,
@@ -206,19 +254,21 @@ export function buildEmergencySheet(input: EmergencySheetInput): EmergencySheet 
     })),
     moreContacts: Math.max(0, contacts.length - TOP_CONTACTS),
     houseTeam: input.houseTeam,
-    providers: PROVIDER_KINDS.flatMap(({ kind, roles }) => {
-      const row = providerFor(profile.providerContacts, roles);
-      return row
-        ? [{
+    // Once one is known, a missing one is named beside it. None at all is one line in the gaps.
+    providers: providers.some(({ row }) => row)
+      ? providers.map(({ kind, row }) => row
+        ? {
             kind,
             name: [clean(row.name), clean(row.organization)].filter(Boolean).join(", "),
             phone: clean(row.phone) || "No phone on file",
             address: clean(row.address),
-          }]
-        : [];
-    }),
+          }
+        : { kind, name: NOT_RECORDED, phone: "", address: "" })
+      : [],
     medications: input.medications.map((row) => ({ ...row, name: clean(row.name), directions: clean(row.directions) })),
     diagnoses: diagnosisList(clean(profile.diagnosis)),
-    gaps: emergencySheetGaps(profile),
+    gaps: emergencySheetGaps(profile, {
+      dateOfBirth: input.dateOfBirth, photo: input.photo ?? "missing", protocols, medicineCount: input.medications.length,
+    }),
   };
 }

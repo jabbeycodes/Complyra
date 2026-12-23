@@ -2,7 +2,8 @@
  * T689 — the emergency sheet on paper: one page for most people, two at the
  * most, pure white, with the photo in color.
  *
- * It is drawn at full size first, and slightly smaller when that saves a page.
+ * It is drawn at full size first, then slightly smaller, then with medicines one
+ * per line, when that saves a page (T706: no near-blank second page).
  * Only when a chart still runs past two pages are long notes shortened, and a
  * shortened note says so. Allergies, contacts and medicines are never shortened.
  */
@@ -10,7 +11,7 @@ import { jsPDF } from "jspdf";
 import { imageFormatFromDataUrl } from "../data/branding";
 import { NOT_RECORDED, type EmergencySheet } from "../data/emergencySheet";
 import { PDF_IMAGE_COMPRESSION, drawBrandHeader, stampRecordMark, type ReportBrand } from "./brandHeader";
-import { DEFAULT_MARGIN, INK, MUTED, contentWidth, drawSectionHeader, renderTable, reserve, type TableColumn, type TableOptions } from "./layout";
+import { DEFAULT_MARGIN, INK, MUTED, contentWidth, drawSectionHeader, renderTable, reserve, wrapText, type TableColumn, type TableOptions } from "./layout";
 
 const MAX_PAGES = 2;
 const PHOTO = 104;
@@ -26,6 +27,12 @@ interface Density {
 }
 const FULL_SIZE: Density = { font: 10.5, line: 13, gap: 12, noteLines: Infinity };
 const SMALLER: Density = { font: 9.5, line: 11.5, gap: 8, noteLines: Infinity };
+/** Tried in order for a one-page sheet. Nothing is shortened to get there. */
+const TIGHTER: Density[] = [
+  SMALLER,
+  { ...SMALLER, medicineLines: true },
+  { font: 9, line: 10.5, gap: 6, noteLines: Infinity, medicineLines: true },
+];
 const SHORTENED: Density[] = [Infinity, 6, 4, 3, 2].map((noteLines) => ({ font: 9, line: 10.5, gap: 6, noteLines, medicineLines: true }));
 
 const CRISIS_EXTRA = 4;
@@ -70,16 +77,15 @@ export interface EmergencySheetPdfInput {
 }
 
 export function buildEmergencySheetPdf(input: EmergencySheetPdfInput): jsPDF {
-  const full = draw(input, FULL_SIZE);
-  if (full.getNumberOfPages() === 1) return full;
-  let doc = draw(input, SMALLER);
-  if (doc.getNumberOfPages() === 1) return doc;
-  if (full.getNumberOfPages() <= MAX_PAGES) return full;
-  for (const density of SHORTENED) {
-    if (doc.getNumberOfPages() <= MAX_PAGES) break;
-    doc = draw(input, density);
-  }
-  return doc;
+  // Images do not change the length, so the trial runs leave them out: they are most of the work.
+  const pages = (density: Density) => draw(input, density, true).getNumberOfPages();
+  const full = pages(FULL_SIZE);
+  const density = full === 1 ? FULL_SIZE
+    : TIGHTER.find((size) => pages(size) === 1)
+      ?? (full <= MAX_PAGES ? FULL_SIZE : undefined)
+      ?? [SMALLER, ...SHORTENED].find((size) => pages(size) <= MAX_PAGES)
+      ?? SHORTENED[SHORTENED.length - 1];
+  return draw(input, density);
 }
 
 /** A table with any column nobody filled in left out, its width shared by the last column. */
@@ -94,7 +100,7 @@ function filledTable(columns: TableColumn[], rows: string[][]): { columns: Table
   };
 }
 
-function draw({ sheet, brand, photoDataUrl, preparedBy, generatedAt }: EmergencySheetPdfInput, density: Density): jsPDF {
+function draw({ sheet, brand, photoDataUrl, preparedBy, generatedAt }: EmergencySheetPdfInput, density: Density, measureOnly = false): jsPDF {
   const doc = new jsPDF({ unit: "pt", format: "letter" });
   const margin = DEFAULT_MARGIN;
   const width = contentWidth(margin);
@@ -102,14 +108,17 @@ function draw({ sheet, brand, photoDataUrl, preparedBy, generatedAt }: Emergency
     fontSize: density.font, headerFontSize: 9, lineHeight: density.line, borderColor: [120, 110, 98], grid: true,
     headerFill: null, headerTextColor: INK, minRowHeight: density.line + 6,
   };
-  let y = drawBrandHeader(doc, brand, margin, 44) + 12;
+  if (measureOnly) doc.addImage = () => doc;
+  // Name, address and phone only: the agency's DMH or license number is no use to a responder, and reads like the person's.
+  const agency = brand.agencyIdentity && { ...brand.agencyIdentity, providerType: "", licenseNumber: "", timezone: "" };
+  let y = drawBrandHeader(doc, { ...brand, agencyIdentity: agency }, margin, 44) + 12;
 
   const text = (value: string, opts: { bold?: boolean; size?: number; muted?: boolean; width?: number; x?: number } = {}) => {
     const size = opts.size ?? density.font;
     const line = Math.max(density.line, size + 3);
     doc.setFont("helvetica", opts.bold ? "bold" : "normal");
     doc.setFontSize(size);
-    const lines = doc.splitTextToSize(printable(value), opts.width ?? width) as string[];
+    const lines = wrapText(doc, printable(value), opts.width ?? width);
     y = reserve(doc, y, lines.length * line);
     doc.setTextColor(...(opts.muted ? MUTED : INK));
     doc.text(lines, opts.x ?? margin, y, { lineHeightFactor: line / size });
@@ -150,7 +159,6 @@ function draw({ sheet, brand, photoDataUrl, preparedBy, generatedAt }: Emergency
     sheet.age === null ? "" : `Age ${sheet.age}`, sheet.sex, sheet.language && `Speaks ${sheet.language}`,
   ].filter(Boolean).join(" · "), { bold: true, width: besidePhoto });
   text([[`Lives at ${sheet.siteName}`, sheet.siteAddress].filter(Boolean).join(", "), sheet.phone].filter(Boolean).join(" · "), { width: besidePhoto });
-  y = Math.max(y, photoBottom);
 
   const signedOrder = sheet.codeStatus.note
     ? `Signed order: ${sheet.codeStatus.note}`
@@ -158,8 +166,9 @@ function draw({ sheet, brand, photoDataUrl, preparedBy, generatedAt }: Emergency
       ? "Where the signed order is kept: not recorded"
       : "";
   y += density.gap;
-  text(`Code status: ${sheet.codeStatus.recorded ? sheet.codeStatus.label : "Not recorded. Check for a signed order."}`, { bold: true, size: 12 });
-  if (signedOrder) text(signedOrder);
+  text(`Code status: ${sheet.codeStatus.recorded ? sheet.codeStatus.label : "Not recorded. Check for a signed order."}`, { bold: true, size: 12, width: besidePhoto });
+  if (signedOrder) text(signedOrder, { width: besidePhoto });
+  y = Math.max(y, photoBottom);
 
   if (sheet.allergies.state === "listed") {
     section("Allergies");
@@ -185,6 +194,9 @@ function draw({ sheet, brand, photoDataUrl, preparedBy, generatedAt }: Emergency
     rows([{ label: "Name", width: 190 }, { label: "Relationship", width: 190 }, { label: "Phone", width: 136 }],
       sheet.contacts.map((row, i) => [`${i + 1}. ${row.name}`, row.relationship, row.phone]));
     if (sheet.moreContacts) text(`${sheet.moreContacts} more in the chart.`, { muted: true, size: 9 });
+  } else {
+    y += density.gap;
+    text("Emergency contacts: Not recorded. Call the house team or the agency.", { bold: true, size: 12 });
   }
   const agencyPhone = brand.agencyIdentity?.phone?.trim();
   const team = [
@@ -200,7 +212,7 @@ function draw({ sheet, brand, photoDataUrl, preparedBy, generatedAt }: Emergency
     const notes = sheet.support.map(({ label, text: note }) => {
       doc.setFont("helvetica", "normal");
       doc.setFontSize(density.font);
-      const lines = doc.splitTextToSize(printable(note), noteWidth - 8) as string[];
+      const lines = wrapText(doc, printable(note), noteWidth - 8);
       const limit = density.noteLines + (label === "Crisis steps" ? CRISIS_EXTRA : 0);
       if (lines.length <= limit) return [label, note];
       shortened = true;
@@ -218,14 +230,14 @@ function draw({ sheet, brand, photoDataUrl, preparedBy, generatedAt }: Emergency
     }
   } else if (sheet.medications.length) {
     const anyDirections = sheet.medications.some((row) => row.directions);
-    rows([{ label: "Medicine", width: 160 }, { label: "Strength", width: 80 }, { label: "Type", width: 76 }, { label: "Directions", width: 200 }],
+    rows([{ label: "Medicine", width: 134 }, { label: "Strength", width: 66 }, { label: "Type", width: 66 }, { label: "Directions", width: 250 }],
       sheet.medications.map((row) => [row.name, row.strength, row.kind === "prn" ? "As needed" : "Scheduled", row.directions || (anyDirections ? "Check the MAR" : "")]));
     if (!anyDirections) {
       text("Check the medication record (MAR) for dose and times.", { muted: true, size: 9 });
     }
   } else {
     y += 12;
-    text("No medicines on the chart.");
+    text("No medicines are recorded. This does not mean there are none.", { bold: true });
   }
 
   if (sheet.providers.length) {

@@ -1,15 +1,16 @@
 import { AlertCircle, CheckCircle2 } from "lucide-react";
 import PrintDownloadButtons from "../../components/PrintDownloadButtons";
-import { emergencySheetGaps } from "../../data/emergencySheet";
+import { emergencySheetGaps, type EmergencySheetFacts } from "../../data/emergencySheet";
 import type { IndividualProfile } from "../../data/planStack";
 import "./emergencySheet.css";
 
 /** T689: the emergency sheet on the chart Overview, with what it will be missing said before it is printed. */
-export default function EmergencySheetCard({ profile, load }: {
+export default function EmergencySheetCard({ profile, facts, load }: {
   profile: IndividualProfile;
+  facts: EmergencySheetFacts;
   load: () => Promise<{ name: string; blob: Blob }>;
 }) {
-  const gaps = emergencySheetGaps(profile);
+  const gaps = emergencySheetGaps(profile, facts);
   return (
     <section className="emergency-sheet" aria-labelledby="emergency-sheet-heading">
       <h3 id="emergency-sheet-heading">Emergency sheet</h3>

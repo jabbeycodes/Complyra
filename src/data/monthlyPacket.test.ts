@@ -125,3 +125,13 @@ test("a month with only meals written is not called a month with no health recor
   assert.equal(packet.health.empty, "Only everyday records were written this month.");
   assert.equal(buildMonthlyPacket(input()).health.empty, "No health records were written this month.");
 });
+
+test("this person's Medicaid and DMH numbers are taken out of every note", () => {
+  const profile = { ...emptyProfile({ id: "i1", fullName: "Sample Person" } as IndividualRecord), medicaidNumber: "MO7788990", dmhId: "DMH-55221" };
+  const packet = buildMonthlyPacket(input({
+    profile, notes: [{ id: "n1", noteDate: "2026-11-03", shift: "7a", staffName: "Test Staff", summary: "Card MO7788990 shown, file DMH-55221 updated.", scores: [] }] as unknown as ShiftNoteView[],
+  }));
+  const printed = JSON.stringify(packet);
+  assert.ok(!printed.includes("7788990") && !printed.includes("55221"), printed);
+  assert.match(packet.notes.rows[0][3], /number removed/);
+});

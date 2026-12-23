@@ -12,7 +12,7 @@
  *     Social Security numbers never reach it.
  */
 import { addCalendarDays, formatClock, isAppointmentRemoved, type Appointment } from "./appointments";
-import { ageOn, clean, diagnosisList, isNoKnownAllergy } from "./emergencySheet";
+import { ageOn, cleaner, diagnosisList, isNoKnownAllergy } from "./emergencySheet";
 import type { GerReport } from "./ger";
 import {
   HEALTH_TRACK_KINDS, HEALTH_TRACK_KIND_LABELS, glucoseOutOfRange, healthEntryNeedsAlert, healthTrackTitle, vitalsConcerns,
@@ -103,11 +103,6 @@ function dayRuns(days: string[]): string {
   return runs.map(([a, b]) => (a === b ? shortDay(a) : `${shortDay(a)} to ${shortDay(b)}`)).join(", ");
 }
 
-function part<T>(title: string, empty: string, source: readonly T[] | null, row: (item: T) => string[]): PacketPart {
-  if (source === null) return { title, state: "unavailable", empty: `${NOT_READ} when this packet was made. Check the chart.`, rows: [] };
-  return { title, state: source.length ? "listed" : "empty", empty, rows: source.map((item) => row(item).map(clean)) };
-}
-
 /** Not given, by the words the MAR uses for it. */
 const NOT_GIVEN: MarCellStatus[] = ["missed", "refused", "held", "wasted", "on_hold", "loa"];
 /** Written many times a day; counted here, and read in the chart. */
@@ -123,7 +118,7 @@ function concerns(entry: HealthTrackEntry): string {
   return words.join("; ");
 }
 
-function allergyLine(profile: IndividualProfile): string {
+function allergyLine(profile: IndividualProfile, clean: (value: string) => string): string {
   const active = profile.allergies.filter((row) => row.status === "active" && row.allergen.trim());
   if (!active.length) return "Not recorded. This does not mean there are none.";
   const real = active.filter((row) => !isNoKnownAllergy(row.allergen));
@@ -133,6 +128,11 @@ function allergyLine(profile: IndividualProfile): string {
 
 export function buildMonthlyPacket(input: MonthlyPacketInput): MonthlyPacket {
   const { month, today, mar, profile } = input;
+  const clean = cleaner(profile);
+  const part = <T,>(title: string, empty: string, source: readonly T[] | null, row: (item: T) => string[]): PacketPart => {
+    if (source === null) return { title, state: "unavailable", empty: `${NOT_READ} when this packet was made. Check the chart.`, rows: [] };
+    return { title, state: source.length ? "listed" : "empty", empty, rows: source.map((item) => row(item).map(clean)) };
+  };
   const days = monthDays(month);
   const inMonth = (day: string | null | undefined) => Boolean(day) && day!.slice(0, 7) === month;
   const byDay = <T>(day: (row: T) => string) => (a: T, b: T) => day(a).localeCompare(day(b));
@@ -191,7 +191,7 @@ export function buildMonthlyPacket(input: MonthlyPacketInput): MonthlyPacket {
     siteName: input.siteName,
     coverage: running ? `Covers the month so far, through ${shortDay(today)}. This month is not finished.` : "",
     diagnoses: diagnosisList(clean(profile.diagnosis)),
-    allergies: allergyLine(profile),
+    allergies: allergyLine(profile, clean),
     glance: [
       { label: "Scheduled doses given", value: mar ? `${mar.totals.given} of ${mar.totals.due}` : NOT_READ },
       { label: "Doses not given", value: mar ? (total ? `${total} (${counts.map((row) => `${row.n} ${row.status === "loa" ? "away from home" : MAR_CELL_LABEL[row.status].toLowerCase()}`).join(", ")})` : "0") : NOT_READ },

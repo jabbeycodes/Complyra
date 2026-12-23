@@ -118,7 +118,7 @@ import TrainingSignCard from "./TrainingSignCard";
 // trackers below).
 import LifeEventsCard from "./lifeEvents/LifeEventsCard";
 import EmergencySheetCard from "./emergencySheet/EmergencySheetCard";
-import { loadEmergencySheet } from "./emergencySheet/loadEmergencySheet";
+import { emergencySheetFacts, loadEmergencySheet } from "./emergencySheet/loadEmergencySheet";
 import MonthlyPacketCard from "./monthlyPacket/MonthlyPacketCard";
 import { loadMonthlyPacket } from "./monthlyPacket/loadMonthlyPacket";
 import { canAccessReportLibrary } from "./reports/reportLibrary";
@@ -729,6 +729,7 @@ export default function IndividualChart({
             <>
               <EmergencySheetCard
                 profile={profile}
+                facts={emergencySheetFacts(chartPerson, chartStack)}
                 load={() => loadEmergencySheet({ api, session: chartSession, workspace, individualId })}
               />
               {canAccessReportLibrary(chartSession.roleKey) && (
