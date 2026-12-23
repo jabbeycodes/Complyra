@@ -9623,6 +9623,9 @@ export class LocalApi implements ComplyraApi {
       existing.pillsPerDay = fields.pillsPerDay;
       existing.sourceOrderId = order.id;
       existing.prescriptionFileId = order.prescriptionFileId ?? null;
+      // Hosted twin: the medication_orders_sync_directions trigger.
+      existing.route = order.route;
+      existing.directions = order.schedule;
     } else {
       medicationId = `med-${crypto.randomUUID().slice(0, 8)}`;
       this.store.db.medications.push({
@@ -9639,6 +9642,8 @@ export class LocalApi implements ComplyraApi {
         lastCountdownOn: null,
         sourceOrderId: order.id,
         prescriptionFileId: order.prescriptionFileId ?? null,
+        route: order.route,
+        directions: order.schedule,
       });
     }
     // Project the order's dose times onto the MAR schedule (med_inventory).
