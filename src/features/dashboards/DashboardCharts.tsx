@@ -4,8 +4,8 @@
  *
  *  - StatusDonut: part-to-whole of the filtered pool (one whole, ≤4 parts).
  *  - HouseBars: stacked horizontal bars to COMPARE houses on one baseline.
- *  - TimelineColumns: open work by when it falls due (a forward look built
- *    from the items' own due dates — no invented history).
+ *  - DueSummary: overdue as one count, then bars for the work still ahead
+ *    (built from the items' own due dates — no invented history).
  *  - TypeBars: ranked horizontal bars, one hue, largest first.
  *  - TrendColumns: completions per week, only where history exists.
  *
@@ -140,37 +140,66 @@ export function HouseBars({
   );
 }
 
-/** Open work by when it falls due. Each column narrows the lists. */
-export function TimelineColumns({
+/**
+ * Open work by when it falls due. Overdue work is a count of its own above
+ * the bars (T748): on one scale, 535 overdue left 30 due this week as a
+ * sliver. The bars compare only the work still ahead, and say so.
+ */
+export function DueSummary({
   buckets,
   onPick,
 }: {
   buckets: { bucket: TimelineBucket; count: number }[];
   onPick: (bucket: TimelineBucket) => void;
 }) {
-  const max = Math.max(1, ...buckets.map((b) => b.count));
+  const overdue = buckets.find((b) => b.bucket === "overdue")?.count ?? 0;
+  const ahead = buckets.filter((b) => b.bucket !== "overdue");
+  const max = Math.max(1, ...ahead.map((b) => b.count));
+  const total = ahead.reduce((n, b) => n + b.count, 0);
   return (
-    <ol className="dash-columns-chart">
-      {buckets.map((b) => (
-        <li key={b.bucket}>
-          <button
-            type="button"
-            className="dash-column"
-            onClick={() => onPick(b.bucket)}
-            aria-label={`${TIMELINE_LABELS[b.bucket]}: ${b.count} open`}
-          >
-            <span className="dash-column-value">{b.count}</span>
-            <span className="dash-column-track">
-              <span
-                className={`dash-column-fill ${b.bucket === "overdue" ? "fill-attention" : b.bucket === "week1" ? "fill-dueSoon" : "fill-upcoming"}`}
-                style={{ height: `${Math.round((b.count / max) * 100)}%` }}
-              />
-            </span>
-            <span className="dash-column-label">{TIMELINE_LABELS[b.bucket]}</span>
-          </button>
-        </li>
-      ))}
-    </ol>
+    <div className="dash-due">
+      {overdue > 0 ? (
+        <button type="button" className="dash-due-alert" onClick={() => onPick("overdue")}>
+          <CircleAlert size={22} aria-hidden="true" />
+          <strong>{overdue}</strong>
+          <span>overdue or missing now</span>
+        </button>
+      ) : (
+        <p className="dash-due-clear">
+          <CircleCheck size={22} aria-hidden="true" /> Nothing is overdue.
+        </p>
+      )}
+      <p className="dash-due-note">
+        {total === 0
+          ? "Nothing else is waiting."
+          : `${total} not overdue. The bars compare these ${total} only.`}
+      </p>
+      {total > 0 && (
+        <ol className="dash-due-bars">
+          {ahead.map((b) => (
+            <li key={b.bucket}>
+              <button
+                type="button"
+                className="dash-due-bar"
+                onClick={() => onPick(b.bucket)}
+                aria-label={`${TIMELINE_LABELS[b.bucket]}: ${b.count} open`}
+              >
+                <span>{TIMELINE_LABELS[b.bucket]}</span>
+                <span className="dash-due-track" aria-hidden="true">
+                  {b.count > 0 && (
+                    <span
+                      className={`dash-due-fill ${b.bucket === "week1" ? "fill-dueSoon" : "fill-upcoming"}`}
+                      style={{ width: `${(b.count / max) * 100}%` }}
+                    />
+                  )}
+                </span>
+                <strong>{b.count}</strong>
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
   );
 }
 

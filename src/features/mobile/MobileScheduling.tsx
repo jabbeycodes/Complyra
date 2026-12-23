@@ -55,7 +55,7 @@ import {
  * A phone layout over the desktop board's own stores and semantics
  * (features/coverage/SiteCoverageBoard): shifts load through the HR
  * store, assignments write the assignee of record with updateShift,
- * "Take off" cancels the shift row exactly as the desktop button does,
+ * "Cancel shift" cancels the shift row exactly as the desktop button does,
  * and there is no publish step because the desktop board writes rows
  * directly as published. The accountability line on every card is the
  * Phase 2 engine's rollup (getShiftAccountability) printed in words —
@@ -207,18 +207,18 @@ export default function MobileScheduling({
         agencyId: session.agencyId,
         userId: session.userId,
       });
-      // The desktop board's own "Take off": the shift row is cancelled.
+      // The desktop board's own "Cancel shift": the shift row is cancelled.
       await store.updateShift(shift.id, { status: "cancelled" });
       setRemoving(null);
       setNotice(
         shift.staffId && shift.status === "published"
           ? `Shift cancelled. ${nameById.get(shift.staffId) ?? "The staff member"} was notified.`
-          : "Shift taken off the board.",
+          : "Shift cancelled.",
       );
       await load(siteId, weekStart);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Could not take this shift off.",
+        err instanceof Error ? err.message : "Could not cancel this shift.",
       );
     } finally {
       setBusy(false);
@@ -430,7 +430,7 @@ export default function MobileScheduling({
                           disabled={busy}
                           onClick={() => setRemoving(shift)}
                         >
-                          Take off
+                          Cancel shift
                         </button>
                       </div>
                     )}

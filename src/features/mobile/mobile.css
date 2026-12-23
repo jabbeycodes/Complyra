@@ -1723,6 +1723,18 @@ button.msh-site-chip:active,
   padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
 }
 
+/* T747: the pill floats, so shift buttons and day headings showed around and
+   under it, and a tap beside it reached a half-hidden button. This opaque band
+   is the page's bottom edge, 8px above the pill, as the header is its top. */
+.msh-bottomnav-dock {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 33;
+  height: var(--nav-clear);
+  border-top: 1px solid var(--color-rule);
+  background: var(--color-paper);
+}
+
 /* Floating bottom navigation */
 .msh-bottomnav {
   position: fixed;
@@ -2216,6 +2228,9 @@ html:has(.msh-bottomnav-remnant) {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 10px;
+}
+.msh-sched-actions .msh-chip-button {
+  min-height: var(--tap-min);
 }
 
 .msh-sched-pick.selected {
