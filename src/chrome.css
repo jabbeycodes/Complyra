@@ -434,6 +434,32 @@
   font-family: var(--font-display);
   font-size: 20px;
 }
+/* Title with a visible Close (the More sheet). It sticks with the title, so
+ * the way out stays on screen however long the list is. */
+.msh-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.msh-sheet-head h3 {
+  margin: 0;
+  font: inherit;
+  font-weight: 700;
+}
+.msh-sheet-close {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--tap-min);
+  padding: 0 16px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet);
+  color: var(--color-ink);
+  font: 700 16px var(--font-body);
+  cursor: pointer;
+}
 
 /* ---------------------------------------------------------------- *
  * 6. Segmented controls — a solid thumb that glides and lands on the

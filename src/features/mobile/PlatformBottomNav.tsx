@@ -26,11 +26,14 @@ export default function PlatformBottomNav({
   session,
   queueCount,
   activeId,
+  fromTasks = false,
   onDestination,
 }: {
   session: SessionUser;
   queueCount: number;
   activeId: BottomNavId | null;
+  /** This page was opened from a row in My Tasks, so Tasks stays marked. */
+  fromTasks?: boolean;
   onDestination: (id: BottomNavId) => void;
 }) {
   const items = useMemo(
@@ -49,7 +52,7 @@ export default function PlatformBottomNav({
   return (
     <BottomNavPill
       items={items}
-      activeId={activeId}
+      activeId={fromTasks ? "tasks" : activeId}
       taskCount={queueCount}
       onSelect={onDestination}
       collapsed={collapsed}
