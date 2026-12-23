@@ -90,3 +90,13 @@ export function chartCarePlanWaiting(individualId: string, sources: Pick<CarePla
   const statuses = pcspVersions(individualId, sources).map(({ version }) => version.status);
   return !statuses.includes("active") && statuses.includes("pending_review");
 }
+
+/**
+ * T742: the signature line beside a plan. It counts the people asked to sign,
+ * not the staff who work here, and nobody is asked until a signature sheet is
+ * opened, so "0/0 assigned staff signed" sat above a list of assigned staff.
+ */
+export function planSignatureLine({ signedCount, assignedCount }: Pick<CarePlanView, "signedCount" | "assignedCount">): string {
+  if (assignedCount === 0) return "No staff have been asked to sign it yet";
+  return `${signedCount} of ${assignedCount} staff asked to sign ${signedCount === 1 ? "has" : "have"} signed`;
+}

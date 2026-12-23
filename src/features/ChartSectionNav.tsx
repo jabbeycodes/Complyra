@@ -81,6 +81,24 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
     };
   }, [rootRef]);
 
+  // T746: where the bar ends, for a card that keeps something in view under
+  // it (the MAR's person and allergy band). Its height changes with wrapping.
+  const barShown = present.length > 0;
+  useEffect(() => {
+    const root = rootRef.current;
+    const bar = root?.querySelector<HTMLElement>(".chart-section-nav");
+    if (!root || !bar) return;
+    const read = () =>
+      root.style.setProperty("--chart-nav-height", `${Math.round(bar.getBoundingClientRect().height)}px`);
+    read();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(read) : null;
+    observer?.observe(bar);
+    return () => {
+      observer?.disconnect();
+      root.style.removeProperty("--chart-nav-height");
+    };
+  }, [rootRef, barShown, compact]);
+
   // Sections load on their own schedule; re-read the list as they appear.
   useEffect(() => {
     const root = rootRef.current;

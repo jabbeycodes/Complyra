@@ -17,6 +17,10 @@
  */
 const STORE_KEY = "complyrer.scrollPlaces";
 const GIVE_UP_MS = 6000;
+/** T736: a reload fills the screen only once the workspace has loaded again.
+ *  On a slow connection that is longer than 6 s, and My Tasks came up at its
+ *  top. A touch, click, wheel or key still ends the wait at once. */
+const RELOAD_GIVE_UP_MS = 30_000;
 /** Longer than the gap between a screen's first rows and its slower ones. */
 const QUIET_MS = 1500;
 const MAX_ENTRIES = 60;
@@ -73,7 +77,7 @@ export function startAtTop(): void {
   if (!returningToPlace()) window.scrollTo({ top: 0, behavior: "instant" });
 }
 
-function returnTo(top: number): void {
+function returnTo(top: number, giveUpMs = GIVE_UP_MS): void {
   stopReturning?.();
   let quiet: number | undefined;
   const settle = () => {
@@ -83,7 +87,7 @@ function returnTo(top: number): void {
     if (Math.abs(window.scrollY - top) <= 1) quiet = window.setTimeout(stop, QUIET_MS);
   };
   const grown = new ResizeObserver(settle);
-  const giveUp = window.setTimeout(() => stop(), GIVE_UP_MS);
+  const giveUp = window.setTimeout(() => stop(), giveUpMs);
   const stop = () => {
     grown.disconnect();
     window.clearTimeout(quiet);
@@ -130,5 +134,5 @@ export function installScrollPlace(): void {
   // "manual" also turns off the browser's place on a reload, so keep that too.
   const arrival = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
   const left = places.get(entryKey());
-  if (left && (arrival?.type === "reload" || arrival?.type === "back_forward")) returnTo(left);
+  if (left && (arrival?.type === "reload" || arrival?.type === "back_forward")) returnTo(left, RELOAD_GIVE_UP_MS);
 }

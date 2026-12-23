@@ -9305,6 +9305,10 @@ button.qa-row:hover {
   min-width: 0;
   font-size: 1rem;
 }
+.button.print-choices-clear {
+  margin-top: 12px;
+  min-height: var(--tap-min);
+}
 /* THERAP-CORE-GAPS-1: event reports, behavior supports, health trackers.
    Solid high-contrast surfaces only — status is always carried by text. */
 .record-list {
@@ -9719,7 +9723,7 @@ button.qa-row:hover {
    over its fields. The chart's grids are intrinsic (auto-fit), so inside
    the column they settle into their phone layout on their own. */
 .app-shell.mobile-context .main-shell {
-  max-width: 760px;
+  max-width: var(--mobile-column);
   margin-inline: auto;
 }
 /* In the column the topbar keeps its narrow form: the current page only
@@ -9755,7 +9759,7 @@ html:has(.app-shell.mobile-context) {
         [contenteditable="true"]
       ):focus
   )
-  :is(.msh-bottomnav, .msh-bottomnav-remnant) {
+  :is(.msh-bottomnav, .msh-bottomnav-dock, .msh-bottomnav-remnant) {
   display: none;
 }
 

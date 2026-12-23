@@ -10,7 +10,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(74);
+select plan(76);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -127,6 +127,15 @@ select ok((select expires_at <= now() from private.hr_kiosk_clock_passes
 select pg_temp.act_as('11'); set local role authenticated;
 select throws_ok($$select require_live_auth_session()$$, 'PT401', null, 'A token already in the browser is refused');
 select is((select count(*)::int from sites), 0, 'and reads nothing');
+reset role;
+
+-- 4b. T717: a Program Manager reads who is deactivated (the Staff filter and its counts), and changes nothing.
+select pg_temp.act_as('13'); set local role authenticated;
+select is((select count(*)::int from memberships m join profiles p on p.id = m.user_id
+  where m.user_id='f6640000-0000-0000-0000-000000000011' and p.deactivated_at is not null), 1,
+  'A Program Manager can see that the account is deactivated');
+select throws_ok($$select reactivate_staff('f6640000-0000-0000-0000-000000000011','Back',true)$$,
+  '42501', null, 'but cannot reactivate it');
 reset role;
 
 -- 5. Records stay.

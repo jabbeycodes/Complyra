@@ -113,3 +113,133 @@ test("T691: the phone's report form fits, and the choices carry over to the next
   await page.getByRole("button", { name: /^Monthly equipment check/ }).click();
   await expect(form.getByLabel("Month")).toHaveValue("2026-08");
 });
+
+/** The page's own test browser has no PDF viewer; this shows the dialog as a phone browser with one does. */
+const withPdfViewer = (page: Page) =>
+  page.addInitScript(() => Object.defineProperty(Navigator.prototype, "pdfViewerEnabled", { get: () => true }));
+
+for (const width of [1440, 390]) {
+  test(`T732: what is chosen on the chart and in the library is still chosen after leaving, at ${width}px`, async ({ page }) => {
+    await signIn(page, width);
+    await openFromMenu(page, "Individuals", width);
+    await page.getByRole("button", { name: /Reese Lang/ }).first().click();
+    const block = page.getByRole("region", { name: "Clinician monthly packet" });
+    await block.getByLabel("Month").selectOption({ label: "July 2026" });
+
+    // Chart to library.
+    await openFromMenu(page, "Report Library", width);
+    const choices = page.getByRole("region", { name: "Print for" });
+    const packet = card(page, "Clinician monthly packet");
+    await expect(choices.getByLabel("Home for all reports").locator("option:checked")).toHaveText("Willow House");
+    await expect(choices.getByLabel("Individual for all reports").locator("option:checked")).toHaveText("Reese Lang");
+    await expect(choices.getByLabel("Month for all reports")).toHaveValue("2026-07");
+    await expect(packet.getByLabel("Individual").locator("option:checked")).toHaveText("Reese Lang");
+
+    // Leave, come back, reload: the shared choices and the one report's own.
+    await choices.getByLabel("Month for all reports").fill("2026-08");
+    await card(page, "Monthly equipment check").getByLabel("Month").fill("2026-06");
+    await page.getByRole("tab", { name: "Individual records" }).click();
+    await openFromMenu(page, "Individuals", width);
+    await expect(choices).toHaveCount(0);
+    await openFromMenu(page, "Report Library", width);
+    for (const reload of [false, true]) {
+      if (reload) await page.reload();
+      await expect(choices.getByLabel("Individual for all reports").locator("option:checked")).toHaveText("Reese Lang");
+      await expect(packet.getByLabel("Month")).toHaveValue("2026-08");
+      await expect(card(page, "Monthly equipment check").getByLabel("Month")).toHaveValue("2026-06");
+      await expect(page.getByRole("tab", { name: "Individual records" })).toHaveAttribute("aria-selected", "true");
+    }
+
+    // Library to chart.
+    await openFromMenu(page, "Individuals", width);
+    await page.getByRole("button", { name: /Reese Lang/ }).first().click();
+    await expect(block.getByLabel("Month").locator("option:checked")).toHaveText("August 2026");
+
+    // Only the button lets go of them.
+    await openFromMenu(page, "Report Library", width);
+    const clear = choices.getByRole("button", { name: "Clear choices" });
+    expect((await clear.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+    await choices.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/t732-choices-${width}.png` });
+    await clear.click();
+    await expect(clear).toHaveCount(0);
+    await expect(choices.getByLabel("Individual for all reports").locator("option:checked")).toHaveText("Choose in each report");
+    await expect(packet.getByLabel("Month")).toHaveValue("2026-09");
+    await noSidewaysScroll(page);
+  });
+}
+
+async function openPhonePacket(page: Page) {
+  await page.getByRole("navigation", { name: "Mobile" }).getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("dialog", { name: "More" }).getByRole("button", { name: /^Report Library/ }).click();
+}
+
+test("T732: the phone's library keeps its choices and open report, and says how to let go", async ({ page }) => {
+  await signIn(page, 390, "phone");
+  await openPhonePacket(page);
+  await page.getByRole("button", { name: /^Clinician monthly packet/ }).click();
+  const form = page.locator("form.msh-record-card");
+  await expect(page.getByRole("button", { name: "Clear choices" })).toHaveCount(0);
+  await form.getByLabel("Month").fill("2026-08");
+
+  await page.getByRole("navigation", { name: "Mobile" }).getByRole("button", { name: "Home", exact: true }).click();
+  await expect(form).toHaveCount(0);
+  await openPhonePacket(page);
+  await expect(form.getByLabel("Month")).toHaveValue("2026-08");
+  await expect(page.locator(".msh-print-for")).toContainText("August 2026");
+
+  await page.getByRole("button", { name: "Clear choices" }).click();
+  await expect(form.getByLabel("Month")).toHaveValue("2026-09");
+  await noSidewaysScroll(page);
+});
+
+// 664px is what an iPhone's browser leaves of an 844px screen.
+for (const [width, height] of [[390, 844], [390, 664], [760, 900]]) {
+  test(`T733: every print control is in reach, and the preview fits, at ${width}x${height}`, async ({ page }) => {
+    await withPdfViewer(page);
+    await signIn(page, width, "phone");
+    await page.setViewportSize({ width, height });
+    await openPhonePacket(page);
+    await page.getByRole("button", { name: /^Clinician monthly packet/ }).click();
+    const form = page.locator("form.msh-record-card");
+    const onTop = (el: Element) => {
+      const box = el.getBoundingClientRect();
+      return [box.top + 4, box.bottom - 4].every((y) => el.contains(document.elementFromPoint(box.left + box.width / 2, y)));
+    };
+    // As the report opens, before any scrolling.
+    for (const control of [
+      form.getByLabel("Month"),
+      ...["Close", "Preview", "Download", "Print"].map((name) => form.getByRole("button", { name, exact: true })),
+    ]) {
+      await expect(control).toBeInViewport({ ratio: 1 });
+      expect(await control.evaluate(onTop), String(control)).toBe(true);
+      expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+    }
+    await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/t733-form-${width}x${height}.png` });
+
+    await form.getByRole("button", { name: "Preview", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Clinician monthly packet" });
+    await expect(dialog.locator("iframe")).toBeVisible({ timeout: 30_000 });
+    // Its opening movement has to end before it is measured.
+    await dialog.evaluate((el) => Promise.all(el.getAnimations().map((one) => one.finished)));
+    const box = (await dialog.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(box.y + box.height).toBeLessThanOrEqual(height);
+    for (const name of ["Close dialog", "Open full screen", "Download"]) {
+      const button = dialog.getByRole("button", { name, exact: true });
+      const at = (await button.boundingBox())!;
+      expect(at.height, name).toBeGreaterThanOrEqual(48);
+      expect(at.y + at.height, name).toBeLessThanOrEqual(box.y + box.height);
+      expect(await button.evaluate(onTop), name).toBe(true);
+    }
+    // Whole, not clipped by its frame: the end of the document can be scrolled to.
+    const doc = (await dialog.locator("iframe").boundingBox())!;
+    const frame = (await dialog.locator(".candidate-preview-frame").boundingBox())!;
+    expect(doc.height).toBeGreaterThan(height * 0.4);
+    expect(doc.y + doc.height).toBeLessThanOrEqual(frame.y + frame.height + 1);
+    await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/t733-preview-${width}x${height}.png` });
+    await dialog.getByRole("button", { name: "Close dialog" }).click();
+    await expect(form).toBeVisible();
+  });
+}

@@ -1296,6 +1296,9 @@ export interface MedInventory extends MedInventoryRecord {
   medicationName: string;
   /** D61: the medication's prescription (script) on the chart; null when none is on file. */
   prescriptionFileId?: string | null;
+  /** T746: route and directions as ordered; null when no order supplied them. */
+  route?: string | null;
+  directions?: string | null;
   strength: string;
   kind: "scheduled" | "prn";
   dosesPerDay: number;

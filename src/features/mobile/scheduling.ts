@@ -13,7 +13,7 @@
  *   (updateShift with a staffId patch). The engine attributes the whole
  *   window to whoever the shift names when it is read, so the card's
  *   owner and counts follow the new assignee immediately.
- * - "Take off" is the desktop button's own action: it cancels the shift
+ * - "Cancel shift" is the desktop button's own action: it cancels the shift
  *   row (updateShift with status "cancelled"). It does NOT return the
  *   shift to open — the desktop board has no unassign-to-open action,
  *   and this view does not invent one.

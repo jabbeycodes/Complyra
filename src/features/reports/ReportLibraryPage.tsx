@@ -1,4 +1,5 @@
 import { everyStaff } from "../../data/staffDeactivation";
+import { EmergencySheetGapsFor } from "../emergencySheet/EmergencySheetGaps";
 import { useEffect, useMemo, useState } from "react";
 import { Download, Eye, Printer, Search } from "lucide-react";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
@@ -17,7 +18,9 @@ import {
   type ReportRecordOption,
   type ReportRunContext,
 } from "./reportRunners";
-import PrintChoices, { type SharedChoices } from "./PrintChoices";
+import { printFieldsFor, type PrintChoicesState, type PrintFields } from "../../data/printChoices";
+import PrintChoices from "./PrintChoices";
+import { usePrintChoices } from "./usePrintChoices";
 import { useReportRun, type ReportRunMode } from "./useReportRun";
 
 /**
@@ -27,23 +30,11 @@ import { useReportRun, type ReportRunMode } from "./useReportRun";
  * download as the report's home surface (see reportRunners.ts).
  */
 
-function daysAgoIso(days: number): string {
-  const date = new Date(`${centralTodayIso()}T12:00:00Z`);
-  date.setUTCDate(date.getUTCDate() - days);
-  return date.toISOString().slice(0, 10);
-}
-
-export default function ReportLibraryPage({
-  presetSiteId = null,
-}: {
-  /** When opened from a home's detail view, the catalog starts scoped to it. */
-  presetSiteId?: string | null;
-}) {
+export default function ReportLibraryPage() {
   const { api, session, workspace } = useData();
   const [query, setQuery] = useState("");
-  const [moduleFilter, setModuleFilter] = useState("All reports");
   const thisMonth = monthKeyFrom(centralTodayIso());
-  const [shared, setShared] = useState<SharedChoices>({ siteId: presetSiteId ?? "", individualId: "", monthKey: thisMonth });
+  const { state: choices, chosen, choose, show, clear } = usePrintChoices(session, workspace);
 
   const entries = useMemo(
     () => (session ? reportsForRole(session.roleKey) : []),
@@ -53,6 +44,7 @@ export default function ReportLibraryPage({
     () => ["All reports", ...new Set(entries.map((entry) => entry.module))],
     [entries],
   );
+  const moduleFilter = modules.includes(choices.group) ? choices.group : "All reports";
   const visible = entries.filter((entry) => {
     if (moduleFilter !== "All reports" && entry.module !== moduleFilter) return false;
     return reportMatches(entry, query);
@@ -93,7 +85,7 @@ export default function ReportLibraryPage({
         description="Every report in the app, in one place. Preview, print or download it."
       />
 
-      <PrintChoices workspace={workspace} value={shared} onChange={setShared} maxMonth={thisMonth} />
+      <PrintChoices workspace={workspace} value={choices.shared} onChange={choose} onClear={chosen ? clear : undefined} maxMonth={thisMonth} />
 
       <div className="report-library-tools">
         <label className="report-library-search">
@@ -108,7 +100,7 @@ export default function ReportLibraryPage({
         </label>
         <Tabs
           value={moduleFilter}
-          onValueChange={(value) => setModuleFilter(value as typeof moduleFilter)}
+          onValueChange={(value) => show({ group: String(value) })}
         >
           <TabsList className="tabs" aria-label="Report groups">
             {modules.map((name) => (
@@ -139,7 +131,8 @@ export default function ReportLibraryPage({
                 key={entry.id}
                 def={entry}
                 ctx={ctx}
-                shared={shared}
+                choices={choices}
+                onChoose={(patch) => choose(patch, entry.id)}
               />
             ))}
           </div>
@@ -152,60 +145,34 @@ export default function ReportLibraryPage({
 function ReportEntryCard({
   def,
   ctx,
-  shared,
+  choices,
+  onChoose,
 }: {
   def: ReportDefinition;
   ctx: ReportRunContext;
-  shared: SharedChoices;
+  choices: PrintChoicesState;
+  /** Changes this report alone. */
+  onChoose: (patch: Partial<PrintFields>) => void;
 }) {
   const { workspace } = ctx;
   const has = (kind: ReportDefinition["scopes"][number]) => def.scopes.includes(kind);
   const siteOptional = has("agency"); // agency reports may run for all homes
   const sites = workspace.sites;
-  const startSiteId = shared.siteId || (siteOptional ? "" : (sites[0]?.id ?? ""));
-  const [siteId, setSiteId] = useState<string>(startSiteId);
+  const { siteId, individualId, monthKey, from, to } = printFieldsFor(def, choices, workspace);
   const individuals = useMemo(
     () =>
       workspace.individuals.filter((person) => !siteId || person.siteId === siteId),
     [workspace.individuals, siteId],
   );
-  const [individualId, setIndividualId] = useState<string>(shared.individualId);
   const [recordId, setRecordId] = useState<string>("");
   const [recordOptions, setRecordOptions] = useState<ReportRecordOption[]>([]);
   // Empty-states journey: "Nothing on file yet" is only said once the
   // record list has answered; until then the picker is still loading.
   const [recordsLoaded, setRecordsLoaded] = useState(false);
   const [staffUserId, setStaffUserId] = useState<string>("");
-  const [monthKey, setMonthKey] = useState<string>(shared.monthKey);
   const [allMonths, setAllMonths] = useState(false);
   const [year, setYear] = useState<number>(() => Number(centralTodayIso().slice(0, 4)));
-  const [from, setFrom] = useState<string>(() => daysAgoIso(13));
-  const [to, setTo] = useState<string>(() => centralTodayIso());
   const { run: make, busy, error, done, preview } = useReportRun(def, ctx);
-
-  // The page's "Print for" choices reach every report; a report changed on
-  // its own keeps that change until the shared choice moves again. "Choose in
-  // each report" puts every report back where it started.
-  useEffect(() => {
-    setSiteId(startSiteId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shared.siteId]);
-  useEffect(() => {
-    setIndividualId(shared.individualId);
-  }, [shared.individualId]);
-  useEffect(() => {
-    setMonthKey(shared.monthKey);
-  }, [shared.monthKey]);
-
-  // Keep the Individual pick inside the chosen home.
-  useEffect(() => {
-    if (individualId && !individuals.some((person) => person.id === individualId)) {
-      setIndividualId(individuals[0]?.id ?? "");
-    }
-    if (!individualId && individuals.length > 0) {
-      setIndividualId(individuals[0].id);
-    }
-  }, [individuals, individualId]);
 
   // Load the record picker for this entry whenever its inputs change.
   const recordDeps = `${siteId}|${individualId}`;
@@ -262,7 +229,7 @@ function ReportEntryCard({
         {has("site") && (
           <label>
             Home
-            <select value={siteId} onChange={(event) => setSiteId(event.target.value)}>
+            <select value={siteId} onChange={(event) => onChoose({ siteId: event.target.value })}>
               {siteOptional && <option value="">All homes</option>}
               {sites.map((site) => (
                 <option key={site.id} value={site.id}>
@@ -276,7 +243,7 @@ function ReportEntryCard({
         {has("individual") && (
           <label>
             Individual
-            <select value={individualId} onChange={(event) => setIndividualId(event.target.value)}>
+            <select value={individualId} onChange={(event) => onChoose({ individualId: event.target.value })}>
               {individuals.length === 0 && <option value="">No Individuals in this home</option>}
               {individuals.map((person) => (
                 <option key={person.id} value={person.id}>
@@ -334,7 +301,7 @@ function ReportEntryCard({
               type="month"
               value={monthKey}
               disabled={monthOptional && allMonths}
-              onChange={(event) => setMonthKey(event.target.value)}
+              onChange={(event) => { if (event.target.value) onChoose({ monthKey: event.target.value }); }}
             />
           </label>
         )}
@@ -366,16 +333,17 @@ function ReportEntryCard({
           <>
             <label>
               From
-              <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
+              <input type="date" value={from} onChange={(event) => { if (event.target.value) onChoose({ from: event.target.value }); }} />
             </label>
             <label>
               To
-              <input type="date" value={to} onChange={(event) => setTo(event.target.value)} />
+              <input type="date" value={to} onChange={(event) => { if (event.target.value) onChoose({ to: event.target.value }); }} />
             </label>
           </>
         )}
       </div>
 
+      {def.id === "emergency-sheet" && <EmergencySheetGapsFor workspace={workspace} individualId={individualId} />}
       {error && (
         <p className="inline-error" role="alert">
           {error}

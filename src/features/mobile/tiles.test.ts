@@ -200,6 +200,7 @@ test("tile order is daily-driver order, ISP data first, no medications tile", ()
       "myHub",
       "myTasks",
       "individuals",
+      "staff",
       "appointments",
       "checklists",
       "houseCard",
@@ -272,6 +273,11 @@ test("phase 4b tiles follow their desktop gates exactly", () => {
   );
   assert.ok(withPages.includes("reports"));
   assert.ok(withPages.includes("qaReview"));
+});
+
+test("T718: Staff has a door on the phone exactly when the Staff page opens", () => {
+  assert.ok(ids(ctx({ roleKey: "program_manager", canPage: (page) => page === "Staff" })).includes("staff"));
+  assert.ok(!ids(ctx({ roleKey: "program_manager", canPage: (page) => page !== "Staff" })).includes("staff"));
 });
 
 test("T692: document records and the Binder Board have a door exactly where their pages open", () => {

@@ -38,16 +38,29 @@ export function emergencySheetFacts(
   };
 }
 
+/** One Individual's sheet details from the loaded workspace; null when their chart is not in it. */
+export function emergencySheetSource(workspace: WorkspaceView, individualId: string) {
+  const byId = (row: { id: string }) => row.id === individualId;
+  const person = workspace.individuals.find(byId) ?? workspace.dischargedIndividuals?.find(byId);
+  const stack = [...workspace.planStacks, ...(workspace.dischargedPlanStacks ?? [])].find((row) => row.individualId === individualId);
+  if (!person || !stack) return null;
+  return {
+    person,
+    stack,
+    profile: stack.profile ?? person.profile ?? emptyProfile({ id: person.id, fullName: person.name } as IndividualRecord),
+    facts: emergencySheetFacts(person, stack),
+  };
+}
+
 export async function loadEmergencySheet({ api, session, workspace, individualId }: {
   api: ComplyraApi;
   session: SessionUser;
   workspace: WorkspaceView;
   individualId: string;
 }): Promise<{ name: string; blob: Blob }> {
-  const byId = (row: { id: string }) => row.id === individualId;
-  const person = workspace.individuals.find(byId) ?? workspace.dischargedIndividuals?.find(byId);
-  const stack = [...workspace.planStacks, ...(workspace.dischargedPlanStacks ?? [])].find((row) => row.individualId === individualId);
-  if (!person || !stack) throw new Error("That Individual's chart is not loaded. Reload the page and try again.");
+  const source = emergencySheetSource(workspace, individualId);
+  if (!source) throw new Error("That Individual's chart is not loaded. Reload the page and try again.");
+  const { person, stack, profile, facts } = source;
   const today = todayIso();
   const site = workspace.sites.find((row) => row.id === person.siteId);
 
@@ -61,7 +74,6 @@ export async function loadEmergencySheet({ api, session, workspace, individualId
     imageDataUrlForPdf(person.photoUrl),
     imageDataUrlForPdf(workspace.branding.logoUrl),
   ]);
-  const facts = emergencySheetFacts(person, stack);
   // A home named by its own address is written once.
   const home = site ? siteLocationFields(siteLocationFrom(site, agencyStateCode(null, session.agencyCode))) : { name: person.site };
   const activeOrders = orders.filter((order) => order.status === "active");
@@ -71,7 +83,7 @@ export async function loadEmergencySheet({ api, session, workspace, individualId
     dateOfBirth: person.dateOfBirth,
     siteName: home.name,
     siteAddress: home.address ?? "",
-    profile: stack.profile ?? person.profile ?? emptyProfile({ id: person.id, fullName: person.name } as IndividualRecord),
+    profile,
     photo: facts.photo === "on_file" && !photoDataUrl ? "unreadable" : facts.photo,
     medications: stack.medications.map((med) => ({
       name: med.name,

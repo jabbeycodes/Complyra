@@ -4,6 +4,7 @@ import { createApi, isSupabaseConfigured, type ComplyraApi, type WorkspaceView }
 import { plainWorkspace } from "./plainWorkspace";
 import { LoadStallWatchdog, workspaceLoadPending } from "./loadWatchdog";
 import { clearAllMessageDrafts } from "./messageDrafts";
+import { clearAllPrintChoices } from "./printChoices";
 import type { LoginInput, SessionUser } from "./types";
 import { LOGIN_NO_MEMBERSHIP_MESSAGE } from "./types";
 import type { ViewerHome } from "./familyAccess";
@@ -83,6 +84,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     requestId.current++;
     // T596 follow-up: message drafts outlive a reload, never a session.
     clearAllMessageDrafts();
+    clearAllPrintChoices();
     setSession(null);
     setViewer(null);
     setWorkspace(null);

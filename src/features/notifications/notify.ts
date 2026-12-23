@@ -91,6 +91,9 @@ export type NotificationType =
   | "hr.shift_cancelled"
   | "hr.shift_reminder"
   | "hr.shift_unpublished_soon"
+  | "appointment.scheduled"
+  | "appointment.changed"
+  | "appointment.cancelled"
   | "appointment.reminder"
   | "candidate.submitted"
   | "cover_sheet.manager_requested"
@@ -169,6 +172,9 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "hr.shift_cancelled",
   "hr.shift_reminder",
   "hr.shift_unpublished_soon",
+  "appointment.scheduled",
+  "appointment.changed",
+  "appointment.cancelled",
   "appointment.reminder",
   "candidate.submitted",
   "cover_sheet.manager_requested",
@@ -480,6 +486,9 @@ export const NOTIFICATION_META: Record<
   "physician_order.signature_pending": { status: "late", label: "Signed physician orders not back" },
   "delegation.published": { status: "pending", label: "Delegation training published" },
   "delegation.ack_overdue": { status: "late", label: "Delegation acknowledgment overdue" },
+  "appointment.scheduled": { status: "pending", label: "New appointment" },
+  "appointment.changed": { status: "late", label: "Appointment changed" },
+  "appointment.cancelled": { status: "expired", label: "Appointment cancelled" },
   "appointment.reminder": { status: "pending", label: "Appointment reminder" },
   "candidate.submitted": { status: "pending", label: "Candidate application received" },
   "cover_sheet.manager_requested": { status: "pending", label: "Cover sheet waiting for your section" },

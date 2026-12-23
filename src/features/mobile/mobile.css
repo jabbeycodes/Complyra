@@ -218,6 +218,37 @@
   font-size: 19px;
 }
 
+/* T752: the Report Library is one long page, and its Home button and name slid
+   under the bar above, cut in half on the way. They stay below it instead.
+   --msh-pinned-end is where they end, for whatever has to stop beneath them. */
+:root {
+  --msh-header-height: calc(var(--tap-min) + 16px + env(safe-area-inset-top, 0px));
+  --msh-pinned-end: calc(var(--msh-header-height) + var(--tap-min) + 12px);
+}
+.msh-subheader.pinned {
+  position: sticky;
+  top: var(--msh-header-height);
+  z-index: 19;
+  padding-block: 4px 8px;
+  background: var(--sand);
+}
+/* A short screen (an iPhone's browser, or any phone on its side) has room for
+   one bar, or an open report's fields end up behind its buttons (T733). The
+   Home row is the one that stays; the bar above it scrolls away with the page. */
+@media (max-height: 700px) {
+  :root {
+    --msh-pinned-end: calc(var(--tap-min) + 12px + env(safe-area-inset-top, 0px));
+  }
+  .msh-header:has(+ .msh-subheader.pinned) {
+    position: relative;
+  }
+  .msh-subheader.pinned {
+    top: env(safe-area-inset-top, 0px);
+    /* Fills the strip beside the camera, so the page never shows above it. */
+    box-shadow: 0 calc(-1 * env(safe-area-inset-top, 0px)) 0 var(--sand);
+  }
+}
+
 .msh-main {
   flex: 1;
   width: 100%;
@@ -1455,14 +1486,62 @@ button.msh-site-chip:active,
   flex: 1;
 }
 
-/* T691: Close, Preview, Download and Print, two to a row on a phone. */
+/* T733: Preview, Download and Print in one row, with Close at the top of the
+   card. Two rows held above the navigation covered the Month field on a short
+   phone. Larger text still wraps. */
 .report-run-actions {
   flex-wrap: wrap;
+  gap: 8px;
 }
 
 .report-run-actions .msh-button {
-  flex: 1 1 40%;
+  flex: 1 1 5.5rem;
   min-height: var(--tap-min);
+  padding-inline: 6px;
+}
+
+.report-scope-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.report-scope-head .msh-button {
+  flex: none;
+  width: auto;
+  min-height: var(--tap-min);
+  padding-inline: 18px;
+}
+
+/* T732: what the reports below are set to, and the way to let go of it. */
+.msh-print-for {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--color-rule);
+  border-radius: 16px;
+  background: var(--color-h-faf6ef);
+}
+
+.msh-print-for p {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 10rem;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.msh-print-for .msh-button {
+  flex: none;
+  width: auto;
+  min-height: var(--tap-min);
+  padding-inline: 18px;
 }
 
 /* The MAR's own tab bar — a pill segmented control. Batches 28–30:
@@ -1675,6 +1754,18 @@ button.msh-site-chip:active,
   padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
 }
 
+/* T747: the pill floats, so shift buttons and day headings showed around and
+   under it, and a tap beside it reached a half-hidden button. This opaque band
+   is the page's bottom edge, 8px above the pill, as the header is its top. */
+.msh-bottomnav-dock {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 33;
+  height: var(--nav-clear);
+  border-top: 1px solid var(--color-rule);
+  background: var(--color-paper);
+}
+
 /* Floating bottom navigation */
 .msh-bottomnav {
   position: fixed;
@@ -1754,6 +1845,9 @@ button.msh-site-chip:active,
   position: fixed;
   inset-inline: 0;
   bottom: 0;
+  /* T738: as wide as the page above it, not the window. */
+  max-width: var(--mobile-column);
+  margin-inline: auto;
   z-index: 35;
   display: flex;
   align-items: center;
@@ -1799,13 +1893,28 @@ html:has(.msh-bottomnav-remnant) {
 .app-shell.mobile-context .panel:has(.clear-of-nav) {
   overflow: clip;
 }
-.report-scope-card {
-  scroll-margin-top: calc(84px + env(safe-area-inset-top, 0px));
+/* An opened report, or a control reached by keyboard, stops right under the
+   pinned Home row (T752). Up to 720px the page's own scroll padding already
+   clears the header, so only the rest is added there (T733). */
+.report-scope-card,
+.msh-subheader.pinned + .msh-main.with-nav :is(a, button, input, select) {
+  scroll-margin-top: calc(var(--msh-pinned-end) + 8px);
 }
-/* A field reached by keyboard stops above that row (two lines of buttons),
-   not behind it. */
+@media (max-width: 720px) {
+  .report-scope-card,
+  .msh-subheader.pinned + .msh-main.with-nav :is(a, button, input, select) {
+    scroll-margin-top: 44px;
+  }
+}
+@media (max-width: 720px) and (max-height: 700px) {
+  .report-scope-card,
+  .msh-subheader.pinned + .msh-main.with-nav :is(a, button, input, select) {
+    scroll-margin-top: 0;
+  }
+}
+/* A field reached by keyboard stops above that row, not behind it. */
 .msh-main.with-nav .report-scope-card :is(input, select, button) {
-  scroll-margin-bottom: calc(230px + env(safe-area-inset-bottom, 0px));
+  scroll-margin-bottom: calc(172px + env(safe-area-inset-bottom, 0px));
 }
 
 /* More sheet */
@@ -1876,6 +1985,11 @@ html:has(.msh-bottomnav-remnant) {
 }
 .mobile-return-bar:hover {
   background: var(--sand);
+}
+/* T738: the tap is answered at once, before a long page has gone. */
+.mobile-return-bar[aria-busy="true"] {
+  background: var(--color-moss-deep);
+  color: var(--color-h-ffffff);
 }
 
 /* Mobile Messages — the staff inbox. Bubbles follow the desktop message
@@ -2153,6 +2267,9 @@ html:has(.msh-bottomnav-remnant) {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 10px;
+}
+.msh-sched-actions .msh-chip-button {
+  min-height: var(--tap-min);
 }
 
 .msh-sched-pick.selected {
@@ -2814,6 +2931,43 @@ html:has(.msh-bottomnav-remnant) {
   cursor: pointer;
 }
 
+/* T669: in the mobile view a long form's own actions park just above the
+   floating navigation while the form is on screen, so the navigation never
+   sits on them. Same idea as the checklist's submit bar (T582). */
+.app-shell.mobile-context .phone-form-actions {
+  position: sticky;
+  bottom: calc(90px + env(safe-area-inset-bottom, 0px));
+  z-index: 5;
+  padding-block: 10px;
+  background: var(--color-sheet);
+  border-top: 1px solid var(--color-line);
+}
+.app-shell.mobile-context .phone-form-actions > button {
+  flex: 1 1 auto;
+  justify-content: center;
+  white-space: nowrap;
+  min-height: 48px;
+}
+/* A panel hides overflow, which would make it the sticky row's scroller and
+   leave the row at the form's end; clipping looks the same without that. */
+.app-shell.mobile-context .panel:has(.phone-form-actions) {
+  overflow: clip;
+}
+/* The row covers fields passing under it, so it wears its form's own color. */
+.app-shell.mobile-context .panel .phone-form-actions {
+  background: var(--color-h-faf6ef);
+}
+.app-shell.mobile-context .hub-inline-form .phone-form-actions {
+  background: var(--color-h-f6f1e6);
+}
+/* A field reached by keyboard stops above that row, not behind it. */
+html:has(.app-shell.mobile-context .phone-form-actions) {
+  scroll-padding-bottom: calc(172px + env(safe-area-inset-bottom, 0px));
+}
+.msh-bell[aria-current="page"] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
 /* T724: where this week's shifts are, above the days. */
 .msh-week-houses {
   display: grid;

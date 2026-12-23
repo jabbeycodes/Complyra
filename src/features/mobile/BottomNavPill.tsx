@@ -78,6 +78,9 @@ export default function BottomNavPill({
     );
   }
   return (
+    <>
+    {/* T747: paper behind the pill, so the page ends above it. */}
+    <div className="msh-bottomnav-dock" aria-hidden="true" />
     <nav
       className="msh-bottomnav"
       aria-label="Mobile"
@@ -117,5 +120,6 @@ export default function BottomNavPill({
         );
       })}
     </nav>
+    </>
   );
 }
