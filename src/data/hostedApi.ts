@@ -266,6 +266,7 @@ import {
   type Appointment,
   type AppointmentDraft,
 } from "./appointments";
+import { AppointmentOverlapError } from "./appointmentSafeguards";
 import {
   consultationAuditDetail,
   validateConsultationForm,
@@ -950,6 +951,16 @@ export function mapTransferResult(row: Record<string, unknown>): TransferResult 
 
 function throwIf(error: { message: string } | null | undefined, fallback: string) {
   if (error) throw new Error(error.message || fallback);
+}
+
+/** T687: the database's refusal of an unconfirmed overlap, as the error the forms ask about. */
+function throwIfAppointmentOverlap(error: { code?: string; message: string } | null | undefined) {
+  if (error?.code === "23P01") throw new AppointmentOverlapError(error.message);
+}
+
+/** Sent only for a confirmed overlap; the server writes its own time and person. */
+function overlapConfirmation(draft: AppointmentDraft) {
+  return draft.overlapConfirmed ? { overlap_confirmed_at: new Date().toISOString() } : {};
 }
 
 /** A PostgREST "column not found" (a column whose migration is not applied yet). */
@@ -8602,9 +8613,13 @@ export class HostedApi implements ComplyraApi {
     const draft = validateAppointmentDraft(input);
     const { data, error } = await this.client
       .from("appointments")
-      .insert(this.appointmentRow(session.agencyId, person.id, session, draft))
+      .insert({
+        ...this.appointmentRow(session.agencyId, person.id, session, draft),
+        ...overlapConfirmation(input),
+      })
       .select("id")
       .single();
+    throwIfAppointmentOverlap(error);
     throwIf(error, "Could not save that appointment.");
     await this.audit(
       session,
@@ -8642,9 +8657,11 @@ export class HostedApi implements ComplyraApi {
         reminders: draft.reminders ?? [],
         updated_by: session.userId,
         updated_by_name: session.fullName,
+        ...overlapConfirmation(patch),
       })
       .eq("id", appointmentId)
       .eq("agency_id", session.agencyId);
+    throwIfAppointmentOverlap(error);
     throwIf(error, "Could not update that appointment.");
     await this.audit(
       session,

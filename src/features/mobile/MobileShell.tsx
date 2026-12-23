@@ -1,3 +1,4 @@
+import { APPOINTMENTS_TAB_ID } from "../sectionLinks";
 import { everyStaff } from "../../data/staffDeactivation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -1416,10 +1417,10 @@ export default function MobileShell({
                       } else if (row.type.startsWith("hr.open_shift")) {
                         if (nav.openHubTab) nav.openHubTab("open-shifts");
                         else nav.openPage("Employee Hub");
-                      } else if (row.type === "appointment.reminder") {
+                      } else if (row.type.startsWith("appointment.")) {
                         const personId = row.deep_link.match(/^\/plans\/([^#/?]+)/)?.[1];
                         const person = workspace.individuals.find((entry) => entry.id === personId);
-                        if (person) nav.openPersonChart(person.name, "chart-appointments");
+                        if (person) nav.openPersonChart(person.name, APPOINTMENTS_TAB_ID);
                       }
                     }}
                   >

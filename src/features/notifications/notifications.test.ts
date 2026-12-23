@@ -67,9 +67,11 @@ test("all notification types are known contract types", () => {
   // cancelled, reminder, unpublished-soon), written by the hr_shifts
   // triggers and the shift-reminders sweep.
   // 78: T652 adds appointment.reminder, written by the appointment sweep.
-  // 81: T663 names the three document.* notices the document tables already
+  // 81: T688 adds appointment.scheduled, .changed and .cancelled, written by
+  // the appointments trigger.
+  // 84: T663 names the three document.* notices the document tables already
   // write, which used to show as their raw code.
-  assert.equal(NOTIFICATION_TYPES.length, 81);
+  assert.equal(NOTIFICATION_TYPES.length, 84);
   for (const t of NOTIFICATION_TYPES) {
     assert.ok(isNotificationType(t), t);
   }

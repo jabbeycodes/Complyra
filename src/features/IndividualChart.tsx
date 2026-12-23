@@ -20,7 +20,7 @@ import {
   unchartedDosesNote,
   unchartedDosesSinceCount,
 } from "../data/medInventory";
-import { scrollToSectionId } from "./sectionLinks";
+import { APPOINTMENTS_TAB_ID, scrollToSectionId } from "./sectionLinks";
 import { formatCentralTime } from "./mobile/mar";
 import type {
   MedDoseMark,
@@ -73,7 +73,10 @@ import {
   canCompleteAppointments,
   canManageAppointments,
   canSeeAppointments,
+  caseloadAppointmentsFromWorkspace,
+  type AppointmentDraft,
 } from "../data/appointments";
+import { findAppointmentOverlaps, overlapsToConfirm, saveCheckingOverlap } from "../data/appointmentSafeguards";
 import { openPrintable, printableWithin } from "../data/openFile";
 import { settleWithin } from "../data/settleWithin";
 import { IMAGE_LIMIT_MS, imageDataUrlForPdf } from "../data/pdfImage";
@@ -403,6 +406,25 @@ export default function IndividualChart({
     const ok = await run(() => action().then(() => undefined));
     await isp.reload();
     return ok;
+  }
+
+  // T687: the same overlap check as the Appointments page.
+  const caseloadVisits = () =>
+    caseloadAppointmentsFromWorkspace(workspace?.planStacks ?? [], workspace?.individuals ?? []);
+  const appointmentOverlaps = (id: string | null, draft: AppointmentDraft) =>
+    findAppointmentOverlaps({ ...draft, id, individualId, siteId: chartPerson.siteId }, caseloadVisits());
+  async function saveAppointment(
+    id: string | null,
+    draft: AppointmentDraft,
+    save: (overlapConfirmed: boolean) => Promise<unknown>,
+  ): Promise<boolean> {
+    let saved = false;
+    const before = caseloadVisits().find((row) => row.id === id);
+    const overlaps = overlapsToConfirm(before, draft, appointmentOverlaps(id, draft));
+    const ok = await run(async () => {
+      saved = await saveCheckingOverlap({ overlaps, confirm: confirmDialog, save });
+    });
+    return ok && saved;
   }
 
   async function run(action: () => Promise<void>): Promise<boolean> {
@@ -1015,15 +1037,18 @@ export default function IndividualChart({
             profile={profile}
             canManage={manageAppointments}
             canComplete={completeAppointments}
+            overlapsFor={appointmentOverlaps}
+            startOnAppointments={initialSection === APPOINTMENTS_TAB_ID}
             onCreate={(draft) =>
-              run(() =>
-                api.createAppointment({
-                  individualId,
-                  ...draft,
-                }).then(() => undefined),
-              ).then(() => undefined)
+              saveAppointment(null, draft, (overlapConfirmed) =>
+                api.createAppointment({ individualId, ...draft, overlapConfirmed }),
+              )
             }
-            onUpdate={(id, draft) => run(() => api.updateAppointment(id, draft)).then(() => undefined)}
+            onUpdate={(id, draft) =>
+              saveAppointment(id, draft, (overlapConfirmed) =>
+                api.updateAppointment(id, { ...draft, overlapConfirmed }),
+              )
+            }
             onDelete={(id) => run(() => api.deleteAppointment(id)).then(() => undefined)}
             onGenerate={generatePacket}
             buildPacketFile={async (appointment, visit) => {

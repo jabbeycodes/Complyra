@@ -75,6 +75,7 @@ import { useWorkspaceNotifications } from "./features/notifications/useWorkspace
 import { eventReportNoticeId, notificationDestination } from "./features/notifications/notify";
 import EventReportPage from "./features/ger/EventReportPage";
 import type { SiteDetailTabId } from "./features/siteDetail/siteTabs";
+import { APPOINTMENTS_TAB_ID } from "./features/sectionLinks";
 import { rememberShiftFocus, shiftIdFromLink } from "./data/shiftSafeguards";
 import { startAtTop } from "./navigation/scrollPlace";
 import { plainText } from "./data/plainText";
@@ -4128,6 +4129,10 @@ function WorkspaceApp() {
                   openMessageThread(threadId);
                   return;
                 }
+              }
+              if (person && row.type.startsWith("appointment.")) {
+                openPersonChart(person.name, APPOINTMENTS_TAB_ID, true);
+                return;
               }
               if (person) {
                 openPersonChart(person.name, undefined, true);

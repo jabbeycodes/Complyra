@@ -110,11 +110,12 @@ select results_eq($$select user_id from notifications where agency_id='a6500000-
   $$values ('d6500000-0000-0000-0000-000000000002'::uuid), ('d6500000-0000-0000-0000-000000000003'::uuid)$$, 'Both people are told');
 
 -- ── T652: 2:00 p.m. Central on 15 March 2027 is 19:00 UTC ──
-insert into appointments(id,agency_id,individual_id,starts_on,start_time,end_time,consultant,created_by,timezone) values
+-- The second visit is at the same time on purpose, so it is a confirmed overlap (T687).
+insert into appointments(id,agency_id,individual_id,starts_on,start_time,end_time,consultant,created_by,timezone,overlap_confirmed_at) values
  ('96500000-0000-0000-0000-000000000001','a6500000-0000-0000-0000-000000000001','e6500000-0000-0000-0000-000000000001',
-  '2027-03-15','14:00','15:00','Dr. Example','d6500000-0000-0000-0000-000000000001','America/Chicago'),
+  '2027-03-15','14:00','15:00','Dr. Example','d6500000-0000-0000-0000-000000000001','America/Chicago',null),
  ('96500000-0000-0000-0000-000000000002','a6500000-0000-0000-0000-000000000001','e6500000-0000-0000-0000-000000000001',
-  '2027-03-15','14:00','15:00','Dr. Bad Zone','d6500000-0000-0000-0000-000000000001','Nowhere/Else');
+  '2027-03-15','14:00','15:00','Dr. Bad Zone','d6500000-0000-0000-0000-000000000001','Nowhere/Else',now());
 update appointments set reminders='{two_hours}' where id='96500000-0000-0000-0000-000000000002';
 insert into hr_shifts(id,agency_id,site_id,staff_id,title,starts_at,ends_at,status,created_by) values
  ('f6500000-0000-0000-0000-000000000003','a6500000-0000-0000-0000-000000000001','c6500000-0000-0000-0000-000000000001',
