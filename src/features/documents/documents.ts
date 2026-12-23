@@ -31,6 +31,7 @@
  * shared permissions.ts.
  */
 import { formatDateLong } from "../../components";
+import { isoDay } from "../../data/planPlacement";
 import type { SessionUser } from "../../data/types";
 import { can } from "../../data/status";
 import type { PermissionKey } from "../../data/permissions";
@@ -849,7 +850,7 @@ function mapStructuredData(
 /** Behavioral supports: one entry per support (current schema) or the single
  *  `{ description }` object older extractions recorded. */
 /** A calendar date in words with its year; anything else as the document wrote it. */
-const saidDate = (value: string) => (/^\d{4}-\d{2}-\d{2}$/.test(value) ? formatDateLong(value) : value);
+const saidDate = (value: string) => (isoDay(value) === value ? formatDateLong(value) : value);
 
 function behavioralSupportList(
   value: BackendPcspExtraction["behavioral_supports"],

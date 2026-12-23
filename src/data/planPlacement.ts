@@ -7,6 +7,7 @@
  * private.place_plan_fact() and place_plan_dates() in
  * supabase/migrations/20261222110000_t697_t699_plan_reaches_chart.sql.
  */
+import { assertCalendarDate } from "./access";
 import { ALLERGY_SEVERITIES, type Allergy, type IndividualProfile } from "./planStack";
 
 type Detail = Record<string, unknown>;
@@ -69,25 +70,44 @@ export const allergyKey = (allergen: string) => text(allergen).toLowerCase();
 
 /* ---------------------------- plan dates --------------------------- */
 
-const isoDay = (value: unknown) => {
+/** A real calendar date as YYYY-MM-DD, or "": "2026-02-31" is not one. Same rule as private.plan_iso_day(). */
+export function isoDay(value: unknown): string {
   const day = typeof value === "string" ? value.trim().slice(0, 10) : "";
-  return /^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(Date.parse(`${day}T12:00:00Z`)) ? day : "";
-};
+  try {
+    assertCalendarDate(day);
+    return day;
+  } catch {
+    return "";
+  }
+}
+
+/** False when both dates are there but do not read as a start and a later (or same-day) end. */
+export function planRangeReads(start: string, end: string): boolean {
+  if (!start.trim() || !end.trim()) return true;
+  const [from, to] = [isoDay(start), isoDay(end)];
+  return Boolean(from && to && from <= to);
+}
 
 export function planDates(extracted: unknown): { start: string; end: string } {
   const plan = (extracted as { plan?: { effective_date?: unknown; expiry_date?: unknown } | null } | null)?.plan;
   return { start: isoDay(plan?.effective_date), end: isoDay(plan?.expiry_date) };
 }
 
-/** Plan dates the cover page is missing. A date already there is never changed. */
+/**
+ * Plan dates the cover page is missing. A date already there is never changed,
+ * and nothing is filled when the cover page would then end before it starts:
+ * a person has to check which date is right.
+ */
 export function blankCoverDates(
   profile: Pick<IndividualProfile, "implementationStart" | "implementationEnd">,
   dates: { start: string; end: string },
 ): Partial<Pick<IndividualProfile, "implementationStart" | "implementationEnd">> {
-  return {
+  const patch = {
     ...(dates.start && !profile.implementationStart.trim() ? { implementationStart: dates.start } : {}),
     ...(dates.end && !profile.implementationEnd.trim() ? { implementationEnd: dates.end } : {}),
   };
+  const cover = { ...profile, ...patch };
+  return planRangeReads(cover.implementationStart, cover.implementationEnd) ? patch : {};
 }
 
 /* ----------------------- what still needs a person ------------------ */

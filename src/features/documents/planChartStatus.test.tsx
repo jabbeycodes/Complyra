@@ -6,7 +6,7 @@ import { DataContext, type DataContextValue } from "../../data/DataProvider";
 import { distributionStatus } from "../../data/ispConfiguration";
 import { normalizeProfile } from "../../data/planStack";
 import { TrackableItemCard } from "./ExtractionReviewPage";
-import { planChartRows } from "./PlanChartStatus";
+import { bulkResultText, planChartRows } from "./PlanChartStatus";
 import type { PcspExtraction, TrackableItem, TrackableItemKind } from "./documents";
 
 function item(kind: TrackableItemKind, fields: Record<string, unknown>, status: TrackableItem["status"] = "proposed"): TrackableItem {
@@ -60,4 +60,45 @@ test("T697: the summary separates what is on the chart from what still needs a p
   assert.equal(rows.dates.action, "dates");
   assert.match(rows.isp.detail, /2 tasks in a draft/);
   assert.match(rows.cover.detail, /DMH ID/);
+});
+
+test("a bulk Add never counts an item that did not reach the chart as added", () => {
+  const added = [
+    item("diagnosis", { diagnosis: "Gout" }, "activated"),
+    item("diagnosis", { diagnosis: "Asthma", chart_entry: "Asthma" }, "activated"),
+    item("diagnosis", { diagnosis: "Epilepsy", already_on_chart: true }, "activated"),
+    item("training_requirement", { topic: "Seizures" }, "activated"),
+  ];
+  assert.equal(bulkResultText("add", added, 1),
+    "1 added. 1 already on the chart. 1 kept with this review. 1 not on the chart yet. 1 not saved.");
+  assert.equal(bulkResultText("add", [added[0]], 0), "1 not on the chart yet.");
+  assert.equal(bulkResultText("place", [added[0]], 0), "1 not on the chart yet.");
+  assert.equal(bulkResultText("decline", [item("diagnosis", {}, "dismissed")], 0), "1 declined.");
+});
+
+test("plan dates that cannot be right ask for a check, never read as done, and offer no fill button", () => {
+  const row = (plan: [string | null, string | null], cover: [string, string]) => planChartRows({
+    extraction: { status: "approved", items: [], structured: { planStartDate: { value: plan[0] }, planEndDate: { value: plan[1] } } } as unknown as PcspExtraction,
+    profile: { ...normalizeProfile({ fullName: "Person A", dateOfBirth: "1980-01-01" } as never, {} as never), implementationStart: cover[0], implementationEnd: cover[1] },
+    config: null,
+  }).find((entry) => entry.key === "dates")!;
+  for (const [plan, cover, why] of [
+    [["2027-12-01", "2026-11-30"], ["", ""], /ends before it starts/],
+    [["2027-12-01", "2026-11-30"], ["2027-12-01", "2026-11-30"], /ends before it starts/],
+    [["2026-12-01", "2027-11-30"], ["2028-01-01", ""], /does not fit the date already/],
+    [["2026-12-01", null], ["", "2026-01-01"], /does not fit the date already/],
+    [["2026-12-01", "2027-11-30"], ["2027-12-01", "2026-11-30"], /do not fit together/],
+  ] as [[string | null, string | null], [string, string], RegExp][]) {
+    const got = row(plan, cover);
+    assert.equal(got.state, "needs");
+    assert.equal(got.action, "chart");
+    assert.match(got.detail, /^Check these dates\. /);
+    assert.match(got.detail, why);
+  }
+  const rolled = row(["2026-02-31", "2027-02-28"], ["", "2027-02-28"]);
+  assert.equal(rolled.state, "needs");
+  assert.match(rolled.detail, /start date “2026-02-31” cannot be read as a date/);
+  assert.doesNotMatch(rolled.detail, /Mar/);
+  assert.equal(row(["2026-12-01", "2027-11-30"], ["", ""]).action, "dates");
+  assert.equal(row(["2026-12-01", "2027-11-30"], ["2026-12-01", "2027-11-30"]).state, "done");
 });

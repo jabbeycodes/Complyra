@@ -13,13 +13,17 @@
 --   3. place_trackable_item_on_chart() does the same for items added before
 --      today. NOTHING IS BACKFILLED: a reviewer puts them on the chart.
 --   4. place_plan_dates() fills BLANK plan dates on the cover page. A date
---      already there is never changed. (approve_extraction() is left alone.)
+--      already there is never changed, and a range that ends before it starts
+--      is left for a person. (approve_extraction() is left alone.)
+--   Every one of these checks the reviewer's access to the Individual.
 --
 -- T699. sync_packet_roster() looked only for person-level assignments. Since
 -- D68 (20261218140000) staff also reach a person through a HOUSE-level
 -- assignment, so house staff were missing from the PCSP signature sheet.
 -- They are included now. Existing sheets change only when someone updates
--- the staff list, or when staff are assigned. No rows are removed.
+-- the staff list, or when staff are assigned. No rows are removed. Updating it
+-- needs acknowledgments.manage, access to the Individual and an OPEN sheet, and
+-- is in the Activity log. Accounts that are off are never added.
 --
 -- Rules mirror src/data/planPlacement.ts. Idempotent (create or replace).
 -- ============================================================================
@@ -168,6 +172,8 @@ begin
       v_entry, v_person, v_actor, v_today),
     jsonb_build_object('item_id', p_item.id, 'upload_id', p_upload.id));
   return jsonb_build_object('chart_entry', v_entry, 'chart_reaction', v_reaction,
+    'chart_severity', case when lower(coalesce(v_severity, '')) in ('mild', 'moderate', 'severe')
+                           then lower(v_severity) else '' end,
     'placed_by_name', v_actor, 'placed_on', v_today);
 end;
 $$;
@@ -213,7 +219,8 @@ begin
                                  then v_profile -> 'allergies' else '[]'::jsonb end) with ordinality a(row_data, ord)
   where row_data ->> 'allergen' = v_entry
     and row_data ->> 'status' = 'active'
-    and coalesce(row_data ->> 'reaction', '') = coalesce(p_item.detail ->> 'chart_reaction', '');
+    and coalesce(row_data ->> 'reaction', '') = coalesce(p_item.detail ->> 'chart_reaction', '')
+    and coalesce(row_data ->> 'severity', '') = coalesce(p_item.detail ->> 'chart_severity', '');
   if v_at is null then
     raise exception 'This was changed on the chart since it was added. Edit it on the chart.';
   end if;
@@ -305,7 +312,13 @@ begin
   select * into v_extraction
   from public.document_extractions where id = v_item.extraction_id;
   select * into v_upload
-  from public.document_uploads where id = v_extraction.upload_id;
+  from public.document_uploads
+  where id = v_extraction.upload_id and agency_id = v_item.agency_id;
+  -- Same scope as Add, undo and "Put on the chart": a reviewer for one house
+  -- writes nothing to a person in another. (No upload in this agency = no person.)
+  if not coalesce(private.can_read_individual(v_item.agency_id, v_upload.individual_id), false) then
+    raise exception 'Individual not found or outside your assigned access.';
+  end if;
   select * into v_individual
   from public.individuals
   where id = v_upload.individual_id and agency_id = v_upload.agency_id;
@@ -836,6 +849,27 @@ $$;
 -- 4. Plan dates on the cover page
 -- ----------------------------------------------------------------------------
 
+-- A full calendar date, or null. "2026-02-31", "today" and "12/01/2026" are null.
+create or replace function private.plan_iso_day(p_value text)
+returns text
+language plpgsql
+immutable
+set search_path = ''
+as $$
+declare
+  v_day text := left(btrim(coalesce(p_value, '')), 10);
+begin
+  if v_day !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then
+    return null;
+  end if;
+  perform make_date(left(v_day, 4)::int, substr(v_day, 6, 2)::int, right(v_day, 2)::int);
+  return v_day;
+exception when others then
+  return null;
+end;
+$$;
+revoke all on function private.plan_iso_day(text) from public, anon, authenticated;
+
 create or replace function public.place_plan_dates(p_upload_id uuid)
 returns jsonb
 language plpgsql
@@ -866,14 +900,8 @@ begin
     raise exception 'Approve the PCSP before using its dates.';
   end if;
   select extracted_data -> 'plan' into v_plan from public.document_extractions where upload_id = v_upload.id;
-  begin
-    v_start := to_char(left(btrim(v_plan ->> 'effective_date'), 10)::date, 'YYYY-MM-DD');
-  exception when others then v_start := null;
-  end;
-  begin
-    v_end := to_char(left(btrim(v_plan ->> 'expiry_date'), 10)::date, 'YYYY-MM-DD');
-  exception when others then v_end := null;
-  end;
+  v_start := private.plan_iso_day(v_plan ->> 'effective_date');
+  v_end := private.plan_iso_day(v_plan ->> 'expiry_date');
 
   insert into public.individual_profiles (agency_id, individual_id, profile)
   values (v_upload.agency_id, v_upload.individual_id, '{}'::jsonb)
@@ -886,6 +914,14 @@ begin
   end if;
   if v_end is not null and btrim(coalesce(v_profile ->> 'implementationEnd', '')) = '' then
     v_patch := v_patch || jsonb_build_object('implementationEnd', v_end);
+  end if;
+  -- The cover page must read as a real range afterwards. If it would not, or
+  -- the date already there cannot be compared, nothing is filled: a person checks.
+  v_start := btrim(coalesce((v_profile || v_patch) ->> 'implementationStart', ''));
+  v_end := btrim(coalesce((v_profile || v_patch) ->> 'implementationEnd', ''));
+  if v_start <> '' and v_end <> ''
+     and not coalesce(private.plan_iso_day(v_start) <= private.plan_iso_day(v_end), false) then
+    return '{}'::jsonb;
   end if;
   if v_patch <> '{}'::jsonb then
     update public.individual_profiles
@@ -907,8 +943,10 @@ $$;
 -- 5. T699: house staff belong on the signature sheet
 -- ----------------------------------------------------------------------------
 
-create or replace function public.sync_packet_roster(p_packet_id uuid)
-returns void
+-- Internal: the caller checks the permission and the Individual's scope first.
+-- A closed sheet is a signed record, so this never adds to one.
+create or replace function private.fill_packet_roster(p_packet_id uuid)
+returns integer
 language plpgsql
 security definer
 set search_path = public
@@ -916,18 +954,15 @@ as $$
 declare
   pkt public.acknowledgment_packets%rowtype;
   person public.individuals%rowtype;
+  v_added integer;
+  v_managers integer;
 begin
   select * into pkt
   from public.acknowledgment_packets
-  where id = p_packet_id;
-  if not found then
-    raise exception 'Acknowledgment packet not found.';
-  end if;
-  if not (
-    private.can_approve(pkt.agency_id)
-    or private.can_upload(pkt.agency_id)
-  ) then
-    raise exception 'You do not have permission to do that.';
+  where id = p_packet_id
+  for update;
+  if not found or pkt.status <> 'open' then
+    return 0;
   end if;
   select * into person from public.individuals where id = pkt.individual_id;
 
@@ -948,6 +983,7 @@ begin
     and a.starts_on <= (now() at time zone 'America/Chicago')::date
     and (a.ends_on is null or a.ends_on >= (now() at time zone 'America/Chicago')::date)
   on conflict (packet_id, user_id) do nothing;
+  get diagnostics v_added = row_count;
 
   insert into public.acknowledgment_rows (
     agency_id, packet_id, user_id, staff_name
@@ -960,6 +996,7 @@ begin
   from public.memberships m
   join public.profiles p on p.id = m.user_id
   where m.agency_id = pkt.agency_id
+    and p.active
     and coalesce(m.role_key, m.role::text) in (
       'house_manager',
       'degreed_professional_manager',
@@ -968,8 +1005,133 @@ begin
     and (m.site_id is null or m.site_id = person.site_id)
     and (m.expires_on is null or m.expires_on >= (now() at time zone 'America/Chicago')::date)
   on conflict (packet_id, user_id) do nothing;
+  get diagnostics v_managers = row_count;
+  return v_added + v_managers;
 end;
 $$;
+
+revoke all on function private.fill_packet_roster(uuid) from public, anon, authenticated;
+
+create or replace function public.sync_packet_roster(p_packet_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  pkt public.acknowledgment_packets%rowtype;
+  v_added integer;
+begin
+  -- Locked, so the sheet cannot close between this check and the insert.
+  select * into pkt from public.acknowledgment_packets where id = p_packet_id for update;
+  if not found then
+    raise exception 'Acknowledgment packet not found.';
+  end if;
+  if not private.has_permission(pkt.agency_id, 'acknowledgments.manage') then
+    raise exception 'You do not have permission to do that.';
+  end if;
+  if not private.can_read_individual(pkt.agency_id, pkt.individual_id) then
+    raise exception 'Individual not found or outside your assigned access.';
+  end if;
+  if pkt.status <> 'open' then
+    raise exception 'This acknowledgment sheet is locked.';
+  end if;
+  v_added := private.fill_packet_roster(pkt.id);
+  if v_added > 0 then
+    insert into public.audit_events (agency_id, actor_id, action, target_type, target_id, detail, metadata)
+    values (pkt.agency_id, auth.uid(), 'acknowledgment.roster_updated', 'acknowledgment_packet', pkt.id,
+      format('%s staff added to the acknowledgment sheet for %s.', v_added, pkt.what_acknowledging),
+      jsonb_build_object('added', v_added));
+  end if;
+end;
+$$;
+revoke all on function public.sync_packet_roster(uuid) from public, anon;
+grant execute on function public.sync_packet_roster(uuid) to authenticated;
+
+-- Making a document current builds its sheet through the internal step. Nurses
+-- approve documents but do not manage signature sheets, so calling the RPC
+-- above would refuse them. Body otherwise unchanged from 20260911233000, plus
+-- the Individual's scope check the document list already applies.
+create or replace function public.activate_document_version(p_version_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.document_versions%rowtype;
+  d public.documents%rowtype;
+  pkt public.acknowledgment_packets%rowtype;
+  next_label text;
+begin
+  select * into v from public.document_versions where id = p_version_id;
+  if not found then
+    raise exception 'Document version not found.';
+  end if;
+  if not private.can_approve(v.agency_id) then
+    raise exception 'You do not have permission to do that.';
+  end if;
+  select * into d from public.documents where id = v.document_id;
+  if not private.can_read_individual(d.agency_id, d.individual_id) then
+    raise exception 'Individual not found or outside your assigned access.';
+  end if;
+
+  update public.document_versions
+    set status = 'archived'
+    where document_id = v.document_id
+      and status = 'active'
+      and id <> v.id;
+
+  next_label := regexp_replace(v.version_label, ' draft$', '');
+  update public.document_versions
+    set status = 'active',
+        version_label = next_label
+    where id = v.id;
+
+  update public.acknowledgment_packets
+    set status = 'archived'
+    where individual_id = d.individual_id
+      and status = 'open'
+      and document_version_id <> v.id;
+
+  select * into pkt
+  from public.acknowledgment_packets
+  where document_version_id = v.id;
+
+  if not found then
+    insert into public.acknowledgment_packets (
+      agency_id, individual_id, document_version_id,
+      what_acknowledging, starts_on, ends_on, status
+    )
+    values (
+      v.agency_id,
+      d.individual_id,
+      v.id,
+      d.title || ' · ' || next_label,
+      v.effective_on,
+      v.expires_on,
+      'open'
+    )
+    returning * into pkt;
+  end if;
+
+  perform private.fill_packet_roster(pkt.id);
+
+  insert into public.audit_events (
+    agency_id, actor_id, action, target_type, target_id, detail
+  )
+  values (
+    v.agency_id,
+    auth.uid(),
+    'document.activated',
+    'document_version',
+    v.id,
+    d.title || ' · ' || next_label || ' activated. Earlier versions retained.'
+  );
+end;
+$$;
+revoke all on function public.activate_document_version(uuid) from public, anon;
+grant execute on function public.activate_document_version(uuid) to authenticated;
 
 revoke all on function public.place_trackable_item_on_chart(uuid) from public, anon;
 revoke all on function public.place_plan_dates(uuid) from public, anon;

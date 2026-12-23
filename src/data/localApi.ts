@@ -4356,7 +4356,10 @@ function mapPlanStack(
   };
 }
 
-function syncPacketRoster(store: MemoryStore, packet: AcknowledgmentPacket) {
+/** Parity with private.fill_packet_roster(): never touches a closed sheet or adds an account that is off. */
+function syncPacketRoster(store: MemoryStore, packet: AcknowledgmentPacket): number {
+  if (packet.status !== "open") return 0;
+  let added = 0;
   const individual = store.db.individuals.find((p) => p.id === packet.individualId)!;
   const existing = new Set(
     store.db.rows.filter((r) => r.packetId === packet.id).map((r) => r.userId),
@@ -4364,6 +4367,8 @@ function syncPacketRoster(store: MemoryStore, packet: AcknowledgmentPacket) {
   for (const userId of assignedUserIds(store, individual)) {
     if (existing.has(userId)) continue;
     const profile = store.db.profiles.find((p) => p.id === userId)!;
+    if (profile.deactivatedAt) continue;
+    added += 1;
     store.db.rows.push({
       id: crypto.randomUUID(),
       agencyId: packet.agencyId,
@@ -4378,6 +4383,7 @@ function syncPacketRoster(store: MemoryStore, packet: AcknowledgmentPacket) {
       signatureMark: null,
     });
   }
+  return added;
 }
 
 function activateVersion(
@@ -21614,7 +21620,7 @@ export class LocalApi implements ComplyraApi {
     };
     log(this.store, session, "pcsp.allergy_added",
       `Allergy ${entry.allergen} added to ${individual.fullName}'s chart. From PCSP extraction, ${who}.`, "individual", individual.id);
-    return { chart_entry: entry.allergen, chart_reaction: entry.reaction, ...placed };
+    return { chart_entry: entry.allergen, chart_reaction: entry.reaction, chart_severity: entry.severity ?? "", ...placed };
   }
 
   async placeTrackableItemOnChart(itemId: string): Promise<TrackableItem> {
@@ -21668,9 +21674,14 @@ export class LocalApi implements ComplyraApi {
     const session = assertSession(this.store);
     assertCan(session, "acknowledgments.manage");
     const packet = this.store.db.packets.find((p) => p.id === packetId && p.agencyId === session.agencyId);
-    if (!packet || packet.status !== "open") throw new Error("This acknowledgment sheet is locked.");
+    if (!packet) throw new Error("Acknowledgment packet not found.");
     accessibleIndividual(this.store, session, packet.individualId);
-    syncPacketRoster(this.store, packet);
+    if (packet.status !== "open") throw new Error("This acknowledgment sheet is locked.");
+    const added = syncPacketRoster(this.store, packet);
+    if (added > 0) {
+      log(this.store, session, "acknowledgment.roster_updated",
+        `${added} staff added to the acknowledgment sheet for ${packet.whatAcknowledging}.`, "acknowledgment_packet", packet.id);
+    }
     await persistMeta(this.store);
   }
 
@@ -21719,7 +21730,8 @@ export class LocalApi implements ComplyraApi {
         profile.diagnosis = next;
       } else {
         const at = profile.allergies.map((row) =>
-          row.allergen === entry && row.status === "active" && row.reaction === (item.detail.chart_reaction ?? ""),
+          row.allergen === entry && row.status === "active" && row.reaction === (item.detail.chart_reaction ?? "") &&
+          (row.severity ?? "") === (item.detail.chart_severity ?? ""),
         ).lastIndexOf(true);
         if (at < 0) throw new Error(changed);
         profile.allergies = profile.allergies.filter((_, index) => index !== at);

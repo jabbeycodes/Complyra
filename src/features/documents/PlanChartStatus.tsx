@@ -8,7 +8,7 @@ import { AlertTriangle, ArrowRight, CheckCircle2, Clock3 } from "lucide-react";
 import { formatDateLong } from "../../components";
 import { useData } from "../../data/DataProvider";
 import type { IspConfigurationView } from "../../data/ispConfiguration";
-import { coverFieldsToEnter } from "../../data/planPlacement";
+import { coverFieldsToEnter, isoDay, planRangeReads } from "../../data/planPlacement";
 import type { IndividualProfile } from "../../data/planStack";
 import type { PcspExtraction, TrackableItem } from "./documents";
 import "./planChartStatus.css";
@@ -29,6 +29,74 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 /** Items added before T697 that never reached the chart. */
 export function itemsNotOnChart(extraction: Pick<PcspExtraction, "items">): TrackableItem[] {
   return extraction.items.filter((item) => item.distribution?.state === "confirmed_only");
+}
+
+/**
+ * Pure: one line saying what happened to every item of an "Add all" /
+ * "Decline all" / "Put all on the chart". An item that did not reach the
+ * chart is never counted as added.
+ */
+export function bulkResultText(
+  action: "add" | "decline" | "place",
+  results: Pick<TrackableItem, "distribution">[],
+  failed: number,
+): string {
+  const count = (...states: string[]) => results.filter((row) => states.includes(row.distribution?.state ?? "")).length;
+  const already = count("already_on_chart");
+  const kept = count("pending_phase", "recorded_only");
+  const notOnChart = count("confirmed_only");
+  const done = results.length - already - kept - notOnChart;
+  return [
+    done > 0 && `${done} ${action === "decline" ? "declined" : "added"}.`,
+    already > 0 && `${already} already on the chart.`,
+    kept > 0 && `${kept} kept with this review.`,
+    notOnChart > 0 && `${notOnChart} not on the chart yet.`,
+    failed > 0 && `${failed} not saved.`,
+  ].filter(Boolean).join(" ");
+}
+
+/** Pure: the "Plan dates" row. A date is only called done when the cover page reads as a real range. */
+function planDatesRow(extraction: Pick<PcspExtraction, "structured" | "status">, profile: IndividualProfile): PlanChartRow {
+  const row = { key: "dates", label: "Plan dates", section: "chart-cover-page" };
+  const stated = { start: extraction.structured.planStartDate.value ?? "", end: extraction.structured.planEndDate.value ?? "" };
+  const { start, end } = { start: isoDay(stated.start), end: isoDay(stated.end) };
+  const cover = { start: profile.implementationStart.trim(), end: profile.implementationEnd.trim() };
+  const said = [start && `start ${formatDateLong(start)}`, end && `end ${formatDateLong(end)}`].filter(Boolean).join(", ");
+  const canFill = extraction.status === "approved";
+  const blank = Boolean((start && !cover.start) || (end && !cover.end));
+
+  const check = (why: string): PlanChartRow => ({ ...row, state: "needs", action: "chart", detail: `Check these dates. ${why}` });
+  if (!planRangeReads(start, end)) {
+    return check(`The plan says ${said}, so it ends before it starts. Nothing was filled in from it. Enter the right dates on the cover page.`);
+  }
+  if (!planRangeReads(cover.start || start, cover.end || end)) {
+    return check(blank
+      ? `The plan says ${said}. That does not fit the date already on the cover page, so nothing was filled in.`
+      : "The start and end on the cover page do not fit together.");
+  }
+
+  const unread = [stated.start && !start && `start date “${stated.start}”`, stated.end && !end && `end date “${stated.end}”`].filter(Boolean);
+  const missing = [!stated.start && "start", !stated.end && "end"].filter(Boolean);
+  if (unread.length > 0 || missing.length > 0) {
+    return {
+      ...row, state: "needs", action: blank && canFill ? "dates" : "chart",
+      detail: [
+        unread.length > 0 && `The document’s ${unread.join(" and ")} cannot be read as a date.`,
+        missing.length > 0 && `The document does not state the plan’s ${missing.join(" or ")} date.`,
+        said && `It says ${said}.`,
+        "Enter what is missing on the cover page.",
+      ].filter(Boolean).join(" "),
+    };
+  }
+  if (blank) {
+    return canFill
+      ? { ...row, state: "needs", action: "dates", detail: `The plan says ${said}. The cover page is missing a date.` }
+      : { ...row, state: "needs", detail: `The plan says ${said}. Approving fills in the cover page.` };
+  }
+  if (cover.start !== start || cover.end !== end) {
+    return { ...row, state: "needs", action: "chart", detail: `The plan says ${said}. The cover page has different dates. Check which are right.` };
+  }
+  return { ...row, state: "done", detail: `Cover page: ${said}.` };
 }
 
 /** Pure: the rows, in the order a reviewer works through them. */
@@ -63,23 +131,7 @@ export function planChartRows(input: {
     }
   }
 
-  const start = extraction.structured.planStartDate.value;
-  const end = extraction.structured.planEndDate.value;
-  if (profile) {
-    const said = [start && `start ${formatDateLong(start)}`, end && `end ${formatDateLong(end)}`].filter(Boolean).join(", ");
-    const blank = (start && !profile.implementationStart.trim()) || (end && !profile.implementationEnd.trim());
-    const differs = (start && profile.implementationStart.trim() && profile.implementationStart !== start)
-      || (end && profile.implementationEnd.trim() && profile.implementationEnd !== end);
-    if (!start || !end) {
-      rows.push({ key: "dates", state: "needs", label: "Plan dates", action: blank && extraction.status === "approved" ? "dates" : "chart", section: "chart-cover-page", detail: `The document does not state the plan’s ${!start && !end ? "start or end date" : !start ? "start date" : "end date"}. ${said ? `It says ${said}. ` : ""}Enter what is missing on the cover page.` });
-    } else if (blank) {
-      rows.push({ key: "dates", state: "needs", label: "Plan dates", ...(extraction.status === "approved" ? { action: "dates" as const } : {}), detail: extraction.status === "approved" ? `The plan says ${said}. The cover page is missing a date.` : `The plan says ${said}. Approving fills in the cover page.` });
-    } else if (differs) {
-      rows.push({ key: "dates", state: "needs", label: "Plan dates", action: "chart", section: "chart-cover-page", detail: `The plan says ${said}. The cover page has different dates. Check which are right.` });
-    } else {
-      rows.push({ key: "dates", state: "done", label: "Plan dates", detail: `Cover page: ${said}.` });
-    }
-  }
+  if (profile) rows.push(planDatesRow(extraction, profile));
 
   if (config) {
     const tasks = plural(config.program.tasks.length, "task", "tasks");
@@ -108,7 +160,7 @@ export default function PlanChartStatus({
 }: {
   extraction: PcspExtraction;
   profile: IndividualProfile | null;
-  /** Changes after each Add or undo, so the ISP data row reloads. */
+  /** Changes after an Add, an undo or a publish, so the ISP data row reloads. */
   version: number;
   busy: boolean;
   canReview: boolean;

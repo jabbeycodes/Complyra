@@ -51,7 +51,8 @@ import {
 } from "../../data/ispConfiguration";
 import { canConfigureIspData } from "../../data/permissions";
 import IspConfigurationWorkspace from "./IspConfigurationWorkspace";
-import PlanChartStatus from "./PlanChartStatus";
+import PlanChartStatus, { bulkResultText } from "./PlanChartStatus";
+import { isoDay } from "../../data/planPlacement";
 import { useData } from "../../data/DataProvider";
 import {
   canReviewDocuments,
@@ -108,7 +109,7 @@ function FieldLine<T>({ label, field }: { label: string; field: ExtractedField<T
   const said = String(value);
   return (
     <li>
-      <strong>{label}:</strong> {/^\d{4}-\d{2}-\d{2}/.test(said) ? formatDateLong(said) : said}
+      <strong>{label}:</strong> {isoDay(said) ? formatDateLong(said) : said}
       <ConfidenceNote confidence={field.confidence} />
     </li>
   );
@@ -615,6 +616,8 @@ export default function ExtractionReviewPage({
   const [rejectReason, setRejectReason] = useState("");
   const [acting, setActing] = useState(false);
   const [configVersion, setConfigVersion] = useState(0);
+  // Step 2 saved, published or discarded: only the chart panel re-reads, so an open edit is not reset.
+  const [publishVersion, setPublishVersion] = useState(0);
   const [result, setResult] = useState("");
   // Add-new item form
   const [adding, setAdding] = useState(false);
@@ -747,13 +750,14 @@ export default function ExtractionReviewPage({
     }
   }
 
-  function handleItemChanged(updated: TrackableItem) {
+  function showItem(updated: TrackableItem) {
     setExtraction((ex) =>
       ex ? { ...ex, items: ex.items.map((i) => (i.id === updated.id ? updated : i)) } : ex,
     );
-    // An Add / undo changes the draft ISP data — step 2 reloads.
-    setConfigVersion((v) => v + 1);
   }
+
+  // An Add / undo changes the draft ISP data — step 2 and the chart panel reload.
+  const reloadIspData = () => setConfigVersion((v) => v + 1);
 
   const visibleItems = (extraction?.items ?? []).filter((i) => i.status !== "dismissed");
   const removedCount = (extraction?.items ?? []).filter((i) => i.status === "dismissed").length;
@@ -772,30 +776,22 @@ export default function ExtractionReviewPage({
     setError("");
     setResult("");
     const failed: string[] = [];
-    let done = 0;
-    let already = 0;
-    let waiting = 0;
+    const saved: TrackableItem[] = [];
     for (const item of items) {
       try {
         const updated =
           action === "add" ? await docs.acceptTrackableItem(item.id)
           : action === "place" ? await docs.placeOnChart(item.id)
           : await docs.declineTrackableItem(item.id);
-        handleItemChanged(updated);
-        const state = updated.distribution?.state;
-        if (state === "already_on_chart") already += 1;
-        else if (state === "pending_phase" || state === "recorded_only") waiting += 1;
-        else done += 1;
+        showItem(updated);
+        saved.push(updated);
       } catch (err) {
         failed.push(`${item.title}: ${(err as Error).message ?? "could not be saved."}`);
       }
     }
-    setResult([
-      done > 0 && `${done} ${action === "decline" ? "declined" : "added"}.`,
-      already > 0 && `${already} already on the chart.`,
-      waiting > 0 && `${waiting} kept with this review.`,
-      failed.length > 0 && `${failed.length} not saved.`,
-    ].filter(Boolean).join(" "));
+    // Once, after the last item: every one of them is in the reload.
+    reloadIspData();
+    setResult(bulkResultText(action, saved, failed.length));
     if (failed.length > 0) setError(failed.join(" "));
     if (action !== "decline") await reloadChart();
     setActing(false);
@@ -900,7 +896,7 @@ export default function ExtractionReviewPage({
             <PlanChartStatus
               extraction={extraction}
               profile={workspace?.planStacks.find((row) => row.individualId === extraction.individualId)?.profile ?? null}
-              version={configVersion}
+              version={configVersion + publishVersion}
               busy={acting}
               canReview={canReviewDocuments(session)}
               onPlaceAll={(items) => void bulk(items, "place")}
@@ -1013,7 +1009,8 @@ export default function ExtractionReviewPage({
                       item={item}
                       canReview={canReviewDocuments(session)}
                       onChanged={(updated) => {
-                        handleItemChanged(updated);
+                        showItem(updated);
+                        reloadIspData();
                         void reloadChart();
                       }}
                     />
@@ -1095,6 +1092,7 @@ export default function ExtractionReviewPage({
             <IspConfigurationWorkspace
               uploadId={extraction.uploadId}
               version={configVersion}
+              onChanged={() => setPublishVersion((v) => v + 1)}
             />
           )}
           <ComplyrerRecordMark documentId={extraction.uploadId} generatedAt={extraction.createdAt} />
