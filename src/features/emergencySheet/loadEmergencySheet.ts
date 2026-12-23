@@ -4,12 +4,12 @@
  * print different sheets.
  */
 import { todayIso } from "../../data/chart";
-import { buildEmergencySheet } from "../../data/emergencySheet";
+import { buildEmergencySheet, type EmergencySheetFacts } from "../../data/emergencySheet";
 import type { ComplyraApi, WorkspaceView } from "../../data/localApi";
 import { imageDataUrlForPdf } from "../../data/pdfImage";
 import { canViewMedicationOrders } from "../../data/permissions";
-import { emptyProfile } from "../../data/planStack";
-import { agencyStateCode, formatSiteAddressLine, siteLocationFrom } from "../../data/siteAddress";
+import { emptyProfile, type PlanStackView } from "../../data/planStack";
+import { agencyStateCode, siteLocationFields, siteLocationFrom } from "../../data/siteAddress";
 import type { IndividualRecord, MedicationOrder, SessionUser } from "../../data/types";
 import { buildEmergencySheetPdf, emergencySheetFileName } from "../../pdf/emergencySheetPdf";
 
@@ -21,6 +21,21 @@ export function orderDirections(order: Pick<MedicationOrder, "dose" | "route" | 
   const times = order.scheduleTimes.join(", ");
   return [order.dose, order.route, order.schedule, times && !order.schedule.includes(times) ? `at ${times}` : ""]
     .map((part) => part.trim()).filter(Boolean).join(", ");
+}
+
+/** What the sheet needs from outside the cover page, so the screen and the paper name the same gaps. */
+export function emergencySheetFacts(
+  person: { dateOfBirth: string; photoUrl?: string | null },
+  stack: Pick<PlanStackView, "required" | "checked" | "medications">,
+): EmergencySheetFacts {
+  return {
+    dateOfBirth: person.dateOfBirth,
+    photo: person.photoUrl ? "on_file" : "missing",
+    protocols: [...stack.required, ...stack.checked]
+      .filter((view) => view.item.kind === "protocol" && !view.item.discontinuedAt)
+      .map((view) => view.item.title),
+    medicineCount: stack.medications.length,
+  };
 }
 
 export async function loadEmergencySheet({ api, session, workspace, individualId }: {
@@ -46,23 +61,25 @@ export async function loadEmergencySheet({ api, session, workspace, individualId
     imageDataUrlForPdf(person.photoUrl),
     imageDataUrlForPdf(workspace.branding.logoUrl),
   ]);
+  const facts = emergencySheetFacts(person, stack);
+  // A home named by its own address is written once.
+  const home = site ? siteLocationFields(siteLocationFrom(site, agencyStateCode(null, session.agencyCode))) : { name: person.site };
   const activeOrders = orders.filter((order) => order.status === "active");
 
   const sheet = buildEmergencySheet({
     name: person.name,
     dateOfBirth: person.dateOfBirth,
-    siteName: person.site,
-    siteAddress: site ? formatSiteAddressLine(siteLocationFrom(site, agencyStateCode(null, session.agencyCode))) : "",
+    siteName: home.name,
+    siteAddress: home.address ?? "",
     profile: stack.profile ?? person.profile ?? emptyProfile({ id: person.id, fullName: person.name } as IndividualRecord),
+    photo: facts.photo === "on_file" && !photoDataUrl ? "unreadable" : facts.photo,
     medications: stack.medications.map((med) => ({
       name: med.name,
       strength: med.strength,
       kind: med.kind,
       directions: orderDirections(activeOrders.find((order) => order.medicationId === med.id || order.id === med.sourceOrderId)),
     })),
-    protocols: [...stack.required, ...stack.checked]
-      .filter((view) => view.item.kind === "protocol" && !view.item.discontinuedAt)
-      .map((view) => view.item.title),
+    protocols: facts.protocols,
     behaviorPlan,
     houseTeam: workspace.staff
       .filter((member) => HOUSE_TEAM_ROLES.includes(member.roleKey) && member.siteId === person.siteId

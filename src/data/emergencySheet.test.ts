@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  ageOn, buildEmergencySheet, diagnosisList, emergencySheetGaps, isNoKnownAllergy, rankEmergencyContacts,
+  ageOn, buildEmergencySheet, diagnosisList, emergencySheetGaps, emergencyContacts, isNoKnownAllergy, rankEmergencyContacts,
   type EmergencySheetInput,
 } from "./emergencySheet";
 import {
@@ -91,7 +91,7 @@ describe("T689 emergency sheet content", () => {
 
   it("falls back to another physician but never calls a dentist the primary doctor", () => {
     const only = (role: string) => buildEmergencySheet(sheetInput({ profile: profile({
-      providerContacts: [{ id: "1", name: "Dr. X", role, phone: "", email: "", address: "", notes: "" }] }) })).providers;
+      providerContacts: [{ id: "1", name: "Dr. X", role, phone: "", email: "", address: "", notes: "" }] }) })).providers.filter((row) => row.name !== "Not recorded");
     assert.equal(only("Dentist").length, 0);
     assert.equal(only("Neurologist physician").length, 0);
     assert.equal(only("Physician").length, 1);
@@ -108,9 +108,12 @@ describe("T689 emergency sheet content", () => {
     assert.deepEqual(sheet.support, []);
     assert.deepEqual(sheet.providers, []);
     assert.deepEqual(sheet.contacts, []);
-    assert.deepEqual(sheet.gaps, ["Allergies", "Code status", "Emergency contact with a phone number",
-      "Communication", "Mobility and fall risk", "Diet and swallowing", "Primary care doctor", "Pharmacy", "Hospital", "Diagnoses"]);
-    assert.deepEqual(emergencySheetGaps(profile()), ["Severity or reaction for 1 allergy"]);
+    assert.deepEqual(sheet.gaps, ["Photo", "Allergies", "Code status", "Emergency contact with a phone number",
+      "Communication", "Mobility and fall risk", "Diet and swallowing", "Known risks", "Protocols", "Primary care doctor", "Pharmacy",
+      "Hospital", "Diagnoses", "Medicines"]);
+    const facts = { dateOfBirth: "1984-12-23", photo: "on_file" as const, protocols: ["Seizure protocol"], medicineCount: 1 };
+    assert.deepEqual(emergencySheetGaps(profile({ risks: "Choking" }), facts), ["Severity or reaction for 1 allergy"]);
+    assert.deepEqual(emergencySheetGaps(profile({ risks: "Choking" }), { ...facts, dateOfBirth: "" })[0], "Date of birth");
   });
 
   it("carries the behavior plan's crisis steps and the protocols on file", () => {
@@ -137,6 +140,65 @@ describe("T689 emergency sheet content", () => {
     assert.ok(!text.includes("MO-99887766"));
     assert.ok(!text.includes("123-45-6789"));
     assert.ok(text.includes("573-555-0144"), "phone numbers stay");
+  });
+});
+
+describe("T706 emergency sheet from a chart filled by plan review", () => {
+  const provider = (name: string, role: string, phone = "573-555-0120") =>
+    ({ id: name, name, role, phone, email: "", address: "", notes: "" });
+
+  it("finds co-guardians that plan review filed under provider contacts", () => {
+    const chart = profile({ guardians: [], providerContacts: [
+      provider("Coordinator One", "Support Coordinator / Service Coordinator"),
+      provider("Program One", "Residential Provider Contact / Program Manager"),
+      provider("Relative One", "Aunt / Co-Guardian", ""),
+      provider("Relative Two", "Cousin / Co-Guardian", "573-555-0122"),
+    ] });
+    const sheet = buildEmergencySheet(sheetInput({ profile: chart }));
+    assert.deepEqual(sheet.contacts.map((row) => [row.name, row.phone]),
+      [["Relative Two", "573-555-0122"], ["Relative One", "No phone on file"]]);
+    assert.ok(!sheet.gaps.includes("Emergency contact with a phone number"));
+  });
+
+  it("only takes a provider contact as personal when the role says so", () => {
+    const names = (role: string) => emergencyContacts(profile({ guardians: [], providerContacts: [provider("X", role)] })).length;
+    for (const role of ["Co-Guardian", "Public guardian", "Mother", "Sister / Payee", "Emergency contact", "Conservator", "Healthcare POA", "Next of kin"]) {
+      assert.equal(names(role), 1, role);
+    }
+    for (const role of ["Family physician", "Emergency room", "Guardian ad litem", "Guardianship attorney", "Parent educator", "House Manager", "Pharmacy", ""]) {
+      assert.equal(names(role), 0, role);
+    }
+  });
+
+  it("lists a person recorded in both places once, with the phone from either", () => {
+    const rows = emergencyContacts(profile({
+      guardians: [{ name: "Relative One", relationship: "Guardian", phone: "", email: "", preferredContact: "" }],
+      providerContacts: [provider("relative  one", "Aunt / Co-Guardian", "573-555-0121")],
+    }));
+    assert.deepEqual(rows.map((row) => [row.name, row.relationship, row.phone]), [["Relative One", "Guardian", "573-555-0121"]]);
+  });
+
+  it("names the doctor, pharmacy and hospital that are missing next to the ones on file", () => {
+    const sheet = buildEmergencySheet(sheetInput({ profile: profile({ providerContacts: [provider("Dr. Primary", "Primary Care Physician")] }) }));
+    assert.deepEqual(sheet.providers.map((row) => [row.kind, row.name]),
+      [["Primary care", "Dr. Primary"], ["Pharmacy", "Not recorded"], ["Hospital", "Not recorded"]]);
+  });
+
+  it("takes identifiers out of free text, wherever they were typed", () => {
+    const text = JSON.stringify(buildEmergencySheet(sheetInput({
+      protocols: ["Seizure protocol (DMH 110245)"],
+      profile: profile({
+        risks: "Medicaid ID: 12345678. MO HealthNet # AB-1234567. DCN 87654321. SSN 123456789.",
+        specializedMedical: "Card reads MO-99887766.",
+        communication: "Medicaid transport: 573-555-0144. Medicare 573-555-0145. Takes 1000 IU.",
+      }),
+    })));
+    for (const secret of ["12345678", "1234567", "87654321", "123456789", "99887766", "110245"]) assert.ok(!text.includes(secret), secret);
+    for (const kept of ["573-555-0144", "573-555-0145", "1000 IU", "Seizure protocol"]) assert.ok(text.includes(kept), kept);
+  });
+
+  it("says when a photo is on file but could not be read", () => {
+    assert.match(buildEmergencySheet(sheetInput({ photo: "unreadable" })).gaps[0], /^Photo \(it is on the chart/);
   });
 });
 
