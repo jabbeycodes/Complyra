@@ -68,7 +68,7 @@ test("T675: a stored document previews, prints and downloads; a details-only rec
   const tab = page.waitForEvent("popup");
   await record.getByRole("button", { name: /^Print / }).click();
   await (await tab).close();
-  await expect(record.getByRole("status")).toHaveText("Opened for printing.");
+  await expect(record.getByRole("status")).toContainText("Opened for printing.");
   await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/t675-document-detail.png` });
 
   await record.getByRole("button", { name: /^Preview / }).click();
@@ -115,7 +115,7 @@ test("T677: the binder and the board print and download", async ({ page }) => {
     const tab = page.waitForEvent("popup");
     await panel.getByRole("button", { name: /^Print / }).click();
     await (await tab).close();
-    await expect(panel.getByRole("status")).toHaveText("Opened for printing.");
+    await expect(panel.getByRole("status")).toContainText("Opened for printing.");
     await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/t677-${file.source.slice(1, 7)}.png` });
     await page.setViewportSize({ width: 390, height: 844 });
     expect((await panel.getByRole("button", { name: /^Print / }).boundingBox())!.height).toBeGreaterThanOrEqual(48);

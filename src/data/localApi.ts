@@ -1095,7 +1095,11 @@ export interface ComplyraApi {
    * Staff only ever receive approved programs (approve gate); DPM/admin
    * receive drafts too. Notes are the caller's visible slice.
    */
-  getIspData(individualId: string): Promise<{
+  getIspData(
+    individualId: string,
+    /** T690: every note in these days, for a printed record. Without it, the newest 30. */
+    range?: { from: string; to: string },
+  ): Promise<{
     programs: import("./shiftNotes").IspProgramView[];
     scoringMethods: import("./shiftNotes").IspScoringMethod[];
     notes: import("./shiftNotes").ShiftNoteView[];
@@ -7723,7 +7727,7 @@ export class LocalApi implements ComplyraApi {
     };
   }
 
-  async getIspData(individualId: string) {
+  async getIspData(individualId: string, range?: { from: string; to: string }) {
     const session = assertSession(this.store);
     if (!canSeeShiftNotes(session.roleKey) && !canConfigureIspTasks(session.roleKey)) {
       throw new Error("You do not have access to shift notes.");
@@ -7749,10 +7753,11 @@ export class LocalApi implements ComplyraApi {
         (note) =>
           note.agencyId === session.agencyId &&
           note.individualId === individualId &&
+          (!range || (note.noteDate >= range.from && note.noteDate <= range.to)) &&
           !note.deletedAt,
       )
       .sort((a, b) => b.noteDate.localeCompare(a.noteDate) || b.createdAt.localeCompare(a.createdAt))
-      .slice(0, 30)
+      .slice(0, range ? undefined : 30)
       .map((note) => this.shiftNoteView(note));
     return { programs, scoringMethods, notes };
   }

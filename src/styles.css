@@ -9264,8 +9264,46 @@ button.qa-row:hover {
 }
 .report-card-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   padding-top: 4px;
+}
+.report-card-actions .button,
+.report-card-controls label select,
+.report-card-controls label input:not([type="checkbox"]),
+.print-choices-row select,
+.print-choices-row input {
+  min-height: var(--tap-min);
+}
+/* T691: home, Individual and month, chosen once for every report. */
+.print-choices {
+  padding: 18px var(--panel-inline);
+  margin-bottom: 16px;
+}
+.print-choices > h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.print-choices > p {
+  margin: 4px 0 12px;
+}
+.print-choices-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.print-choices-row label {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 200px;
+  min-width: 0;
+  font-weight: 600;
+}
+.print-choices-row select,
+.print-choices-row input {
+  width: 100%;
+  min-width: 0;
+  font-size: 1rem;
 }
 /* THERAP-CORE-GAPS-1: event reports, behavior supports, health trackers.
    Solid high-contrast surfaces only — status is always carried by text. */

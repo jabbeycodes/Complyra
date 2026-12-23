@@ -46,7 +46,7 @@ const REPLACEMENTS: Record<string, string> = { "≥": ">=", "≤": "<=", "→": 
 const PDF_FONT_CHARS = /[\n\x20-\x7e\u00a1-\u00ff–—‘’“”•…€™]/;
 
 /** The PDF's built-in font covers Western letters only; anything else becomes its nearest readable form. */
-function printable(value: string): string {
+export function printable(value: string): string {
   return [...value.replace(/\r\n?/g, "\n").replace(/\t/g, " ").normalize("NFC")].map((char) => {
     if (REPLACEMENTS[char]) return REPLACEMENTS[char];
     if (PDF_FONT_CHARS.test(char)) return char;

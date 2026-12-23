@@ -74,7 +74,7 @@ export interface EmergencySheet {
 const SSN = /\b\d{3}-\d{2}-\d{4}\b/g;
 
 /** Free text as printed: trimmed, and with any Social Security number taken out. */
-function clean(value: string | null | undefined): string {
+export function clean(value: string | null | undefined): string {
   return (value ?? "").trim().replace(SSN, "[number removed]");
 }
 

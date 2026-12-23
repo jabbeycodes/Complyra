@@ -6,6 +6,7 @@ import { pcspTaskSummary } from "../../data/chart";
 import { centralTodayIso } from "../../data/menuRecords";
 import { clinicianScheduleLabel, progressNoteName } from "../../data/shiftNotes";
 import { agencyStateCode, siteLocationFrom } from "../../data/siteAddress";
+import { imageDataUrlForPdf } from "../../data/pdfImage";
 import { summarizeWeeklyMileage } from "../../data/mileage";
 import { qaFileName } from "../../data/qaAudit";
 import { isDemoSession } from "../../demo/tourSteps";
@@ -43,6 +44,8 @@ import {
   staffTrainingFileName,
 } from "../../pdf/trainingChecklistPdf";
 import { loadEmergencySheet } from "../emergencySheet/loadEmergencySheet";
+import { loadMonthlyPacket } from "../monthlyPacket/loadMonthlyPacket";
+import { buildMedicationOrdersReportPdf, medicationOrdersReportFileName } from "../../pdf/medicationOrdersReportPdf";
 import type { ReportDefinition } from "./reportLibrary";
 
 /**
@@ -330,11 +333,29 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
       generatedAt,
       agencyIdentity: ctx.session.agencyIdentity,
       logoDataUrl: ctx.workspace.branding.logoUrl ?? null,
+      photoDataUrl: await imageDataUrlForPdf(person.photoUrl),
     });
     return docFile(doc, individualProfileFileName(person.name, generatedAt));
   },
 
   "emergency-sheet": (ctx, scope) => loadEmergencySheet({ ...ctx, individualId: personOf(ctx, scope).id }),
+
+  "clinician-packet": (ctx, scope) =>
+    loadMonthlyPacket({ ...ctx, individualId: personOf(ctx, scope).id, month: need(scope.monthKey, "Choose a month first.") }),
+
+  "expiring-orders": async (ctx) => {
+    const orders = (await ctx.api.listMedicationOrderWorklist()).filter((order) => order.status === "active" && order.expiry !== "ok");
+    const generatedAt = new Date().toISOString();
+    const doc = buildMedicationOrdersReportPdf({
+      agencyName: ctx.session.agencyName,
+      agencyIdentity: ctx.session.agencyIdentity,
+      logoDataUrl: ctx.workspace.branding.logoUrl,
+      orders,
+      generatedByName: ctx.session.fullName,
+      generatedAt,
+    });
+    return docFile(doc, medicationOrdersReportFileName(generatedAt));
+  },
 
   "shift-notes-report": async (ctx, scope) => {
     const person = personOf(ctx, scope);
@@ -342,9 +363,8 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
     const profile = stack.profile ?? person.profile;
     const from = need(scope.from, "Choose a start date first.");
     const to = need(scope.to, "Choose an end date first.");
-    const isp = await ctx.api.getIspData(person.id);
+    const isp = await ctx.api.getIspData(person.id, { from, to });
     const notes = isp.notes
-      .filter((note) => note.noteDate >= from && note.noteDate <= to)
       .map((note) => ({
         ...note,
         location: note.location?.trim() || person.site,

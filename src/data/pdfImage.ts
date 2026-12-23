@@ -7,6 +7,10 @@
  * prints without it, never blocks.
  */
 import { blobToDataUrl } from "./branding";
+import { settleWithin } from "./settleWithin";
+
+/** T701: how long a picture may hold up a printout before the page prints without it. */
+export const IMAGE_LIMIT_MS = 8_000;
 
 const EMBEDDABLE = /^data:image\/(png|jpe?g);base64,/i;
 
@@ -21,14 +25,21 @@ export async function imageDataUrlForPdf(
   if (!source) return null;
   if (EMBEDDABLE.test(source)) return source;
   try {
-    const response = await (deps.fetchImpl ?? fetch)(source);
-    if (!response.ok) return null;
-    const blob = await response.blob();
-    if (/^image\/(png|jpe?g)$/i.test(blob.type)) return await blobToDataUrl(blob);
-    return await (deps.toJpeg ?? redrawAsJpeg)(blob);
+    return await settleWithin(readImage(source, deps), IMAGE_LIMIT_MS);
   } catch {
     return null;
   }
+}
+
+async function readImage(
+  source: string,
+  deps: { fetchImpl?: typeof fetch; toJpeg?: (blob: Blob) => Promise<string | null> },
+): Promise<string | null> {
+  const response = await (deps.fetchImpl ?? fetch)(source);
+  if (!response.ok) return null;
+  const blob = await response.blob();
+  if (/^image\/(png|jpe?g)$/i.test(blob.type)) return blobToDataUrl(blob);
+  return (deps.toJpeg ?? redrawAsJpeg)(blob);
 }
 
 /** Redraw any image the web view can decode as a color JPEG (white behind transparency). */

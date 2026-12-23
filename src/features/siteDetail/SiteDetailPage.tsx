@@ -36,7 +36,7 @@ import {
 } from "../../data/siteReview";
 import { agencyStateCode, siteHeroAddressLine } from "../../data/siteAddress";
 import { SERVICE_LOG_KIND_LABELS } from "../../data/hmChecklist";
-import { openPrintable } from "../../data/openFile";
+import { openPrintable, printableWithin } from "../../data/openFile";
 import { monthKeyOf, monthLabel } from "../../data/mileage";
 import HouseCardPanel from "../houseCard/HouseCardPanel";
 import { useConsentScoreInput } from "../consents/useConsentRegister";
@@ -571,16 +571,9 @@ export default function SiteDetailPage({
     setExportBusy(key);
     setExportError("");
     try {
-      const file =
-        kind === "checklists"
-          ? await api.downloadHmChecklists({
-              siteId,
-              monthKey: monthKey === "all" ? null : monthKey,
-            })
-          : await api.downloadServiceLogs({
-              siteId,
-              monthKey: monthKey === "all" ? null : monthKey,
-            });
+      const scope = { siteId, monthKey: monthKey === "all" ? null : monthKey };
+      const file = await printableWithin(() =>
+        kind === "checklists" ? api.downloadHmChecklists(scope) : api.downloadServiceLogs(scope));
       await openPrintable(file.name, file.blob, mode);
     } catch (err) {
       setExportError(

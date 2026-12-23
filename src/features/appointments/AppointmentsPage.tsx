@@ -510,9 +510,9 @@ export default function AppointmentsPage({
               }}
               onOpenFile={async (fileId) => {
                 await run(async () => {
-                  const file = await api.getChartFile({ type: "consultation", id: fileId });
+                  const { openPrintable, printableWithin } = await import("../../data/openFile");
+                  const file = await printableWithin(() => api.getChartFile({ type: "consultation", id: fileId }));
                   if (!file) throw new Error("That file is not stored yet.");
-                  const { openPrintable } = await import("../../data/openFile");
                   await openPrintable(file.name, file.blob, "download");
                 });
               }}
