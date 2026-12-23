@@ -11,6 +11,8 @@ import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { ChevronRight } from "lucide-react";
 import "./todayPhone.css";
 import type { PersonalWorkItem } from "../../data/dashboard";
+import { plainText } from "../../data/plainText";
+import { taskHouseSuffix } from "./taskText";
 import { centralNowHhmm, formatDoseTime } from "./mar";
 import {
   TRACK_COLOR,
@@ -154,7 +156,7 @@ export default function MobileToday({
         state: done ? "done" : "due",
         tone,
         timeLabel: formatDoseTime(pass.doseTime),
-        title: `Med pass for ${pass.personName}`,
+        title: `Med pass for ${plainText(pass.personName)}`,
         detail: done
           ? `All ${pass.total} dose${pass.total === 1 ? "" : "s"} recorded`
           : `${pass.total - pass.recorded} of ${pass.total} dose${pass.total === 1 ? "" : "s"} to record`,
@@ -171,7 +173,7 @@ export default function MobileToday({
       timeLabel: "To do",
       title: item.title,
       detail: item.siteName
-        ? `${item.detail} · ${item.siteName}`
+        ? `${item.detail}${taskHouseSuffix(item)}`
         : `${item.detail} · Your own task`,
       open: () => onOpenQueueItem(item),
     }));

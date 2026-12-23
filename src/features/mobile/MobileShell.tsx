@@ -1,5 +1,5 @@
 import { everyStaff } from "../../data/staffDeactivation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   BadgeCheck,
   Bell,
@@ -62,6 +62,8 @@ import {
   type TrackingCategoryId,
 } from "./today";
 import { centralNowHhmm, formatCentralTime } from "./mar";
+import { startAtTop } from "./startAtTop";
+import { taskHouseSuffix } from "./taskText";
 import { useTodayTracking } from "./useTodayTracking";
 import { personMedStatus } from "./people";
 import MobileToday from "./MobileToday";
@@ -498,6 +500,13 @@ export default function MobileShell({
     refreshKey: homeRefreshKey,
   });
 
+  // A screen opened by a tap starts at its top, and so does the shell when
+  // it comes back from a full page: the window kept that page's scroll, so
+  // Home opened at its bottom. Back and Forward keep the browser's place.
+  useLayoutEffect(() => {
+    if (!viewFromHistory.current) startAtTop();
+  }, [view]);
+
   // The "Your shift" strip: the signed-in person's own shift today at
   // the picked home, with the accountability engine's counts for its
   // window. Managers tap through to the Scheduling board; everyone else
@@ -641,8 +650,9 @@ export default function MobileShell({
   };
 
   const openQueueItem = (item: PersonalWorkItem) => {
-    if (item.personName) nav.openPersonChart(item.personName);
-    else nav.openPage("Overview");
+    const fromTasks = view === "tasks";
+    if (item.personName) nav.openPersonChart(item.personName, undefined, fromTasks);
+    else nav.openPage("Overview", fromTasks);
   };
 
   const goNav = (id: BottomNavId) => {
@@ -650,6 +660,8 @@ export default function MobileShell({
       setSheetOpen(true);
       return;
     }
+    // Tapping the screen already on view goes back to its top.
+    if (id === view) startAtTop();
     // The Dashboard is a platform page (PR #430), not a shell view.
     if (id === "dashboard") nav.openPage("Dashboard");
     else if (id === "home") setView("home");
@@ -1266,7 +1278,7 @@ export default function MobileShell({
                     <small>{item.detail}</small>
                     <small className="msh-status-text">
                       {TONE_LABELS[item.tone]}
-                      {item.siteName ? ` · ${item.siteName}` : ""}
+                      {taskHouseSuffix(item)}
                     </small>
                   </span>
                   <span className="msh-chevron" aria-hidden="true">
@@ -1432,6 +1444,7 @@ export default function MobileShell({
         <MobileSheet
           title="More"
           backdropLabel="Close more menu"
+          closeButton
           onClose={() => setSheetOpen(false)}
         >
           <div className="msh-list">
