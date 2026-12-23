@@ -243,11 +243,16 @@ test("the sheet and Staff readiness say the same sentence, before and after the 
   await page.locator(".ack-list tbody tr", { hasText: "Ellis Hart" }).getByRole("button").first().click();
   const line = page.locator(".ack-count-line");
   await expect(line).toBeVisible();
+  const rows = page.locator(".ack-sheet tbody tr");
+  const before = await rows.count();
+  await expect(line).toContainText(`${before} people are on`);
   await page.getByRole("button", { name: /Update staff list/ }).click();
-  await expect(line).toContainText("also confirm the ISP data");
+  // The sentence reads much the same before the update lands; the new row does not.
+  await expect(rows).toHaveCount(before + 1);
+  const signers = before + 1;
+  await expect(line).toContainText(`${signers} people are on`);
   const sheetSays = await line.innerText();
-  const signers = await page.locator(".ack-sheet tbody tr").count();
-  expect(sheetSays).toMatch(new RegExp(`^${signers} (people are|person is) on the PCSP signature sheet`));
+  expect(sheetSays).toContain("also confirm the ISP data");
   await page.screenshot({ path: `${SHOTS}/f541-sheet-1440.png` });
   await page.keyboard.press("Escape");
   await page.locator(".sidebar").getByRole("button", { name: "Individuals", exact: true }).click();
