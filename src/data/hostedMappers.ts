@@ -313,6 +313,8 @@ export function mapMedication(row: Row): Medication {
     lastCountdownOn: isoDate(row.last_countdown_on),
     sourceOrderId: strOrNull(row.source_order_id),
     prescriptionFileId: strOrNull(row.prescription_file_id),
+    route: strOrNull(row.route),
+    directions: strOrNull(row.directions),
   };
 }
 

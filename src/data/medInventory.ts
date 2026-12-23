@@ -223,6 +223,8 @@ export function projectMedInventory(input: ProjectMedInventoryInput): MedInvento
     medicationId: med.id,
     medicationName: med.name,
     prescriptionFileId: med.prescriptionFileId ?? null,
+    route: med.route ?? null,
+    directions: med.directions ?? null,
     strength: med.strength,
     kind: med.kind,
     dosesPerDay,

@@ -60,6 +60,13 @@ export interface Medication {
    * med board and MAR. Null for medications with no script on file.
    */
   prescriptionFileId?: string | null;
+  /**
+   * T746: route and directions (the order's schedule as written), copied from
+   * the source order by the database so every seat that passes medications can
+   * read them; DSPs cannot read orders. Null when no order supplied them.
+   */
+  route?: string | null;
+  directions?: string | null;
 }
 
 export interface MedicationDelivery {

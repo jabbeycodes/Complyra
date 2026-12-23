@@ -1457,6 +1457,7 @@ export default function IndividualChart({
             onMarksChanged={() => void loadMedData()}
             photoUrl={person.photoUrl}
             color={person.color}
+            profile={profile}
           />
         )}
 
