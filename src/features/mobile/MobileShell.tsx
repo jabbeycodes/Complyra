@@ -814,7 +814,7 @@ export default function MobileShell({
       </header>
 
       {view !== "home" && (
-        <div className="msh-subheader">
+        <div className={`msh-subheader${view === "reports" ? " pinned" : ""}`}>
           <button
             type="button"
             className="msh-text-button"
