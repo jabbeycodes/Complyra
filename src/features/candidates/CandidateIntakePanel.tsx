@@ -3,11 +3,11 @@ import { CertificateForm } from "../certificates/CertificateManager";
 import EmployeeOnboardingPanel, { onboardingLabels, type OnboardingSummary } from "./EmployeeOnboardingPanel";
 import DocumentPreviewDialog, { watermarkText, type LoadedDocument } from "./DocumentPreviewDialog";
 import { activationUrl } from "./activation";
-import { CandidateRecordSummary, DocumentRequestSummary, ShareLinkBox } from "./CandidateRecord";
+import { CandidateRecordSummary, DocumentRequestSummary, RecordStateChip, ShareLinkBox } from "./CandidateRecord";
 import { candidateLinkUrl, requestsForApplication, requestTime } from "./documentRequests";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertCircle, CheckCircle2, CircleDot, ClipboardSignature, Download, Eye, FileText, FolderCheck, Inbox, Lock,
+  AlertCircle, CheckCircle2, ClipboardSignature, Download, Eye, FileText, FolderCheck, Inbox, Lock,
   MinusCircle, Search, UserPlus, XCircle, type LucideIcon,
 } from "lucide-react";
 import { createSupabaseBrowserClient, isSupabaseConfigured } from "../../data";
@@ -20,21 +20,14 @@ import {
   base64ToBytes, fieldLabel, intakeFields, requestableDocuments, type Answers, type FieldMode, type FieldSettings, type FieldKey,
 } from "./intake";
 import {
-  autoFilePlan, documentCategories, fileExtension, filingStatus, filingStatusLabels, filingTarget,
-  filterCandidateRows, i9ChoiceSummary, missingRequirements, pipelineLabels, sensitiveDocumentKeys,
-  type FilingStatus, type FilingTarget, type PipelineState,
+  applicationStatusLabels, autoFilePlan, candidateStage, candidateStageCounts, candidateStageLabels, candidateStages,
+  documentCategories, fileExtension, filingStatus, filingStatusLabels, filingTarget,
+  filterCandidateRows, i9ChoiceSummary, missingRequirements, recordStateLabels, sensitiveDocumentKeys,
+  type ApplicationStatus, type CandidateStage, type FilingStatus, type FilingTarget, type PipelineState, type RecordState,
 } from "./documents";
 import "./candidateIntake.css";
 
-const statusLabels = {
-  submitted: "Application Submitted",
-  review: "Under Review",
-  hired: "Approved / Hired",
-  additional_info: "Additional Information Required",
-  rejected: "Rejected",
-  withdrawn: "Withdrawn",
-};
-type Status = keyof typeof statusLabels;
+type Status = ApplicationStatus;
 const statusIcons: Record<Status, LucideIcon> = {
   submitted: Inbox,
   review: Eye,
@@ -75,7 +68,7 @@ type IntakeRow = {
   request_fields?: Record<string, string> | null;
   issued_at?: string | null;
 };
-type Filter = Status | PipelineState | "all";
+type Filter = CandidateStage | "all";
 type Detail = {
   answers: Answers;
   consent_text: string | null;
@@ -119,7 +112,7 @@ function typeLabel(contentType: string | null | undefined) {
 
 function StatusLine({ status }: { status: Status }) {
   const Icon = statusIcons[status];
-  return <p className="candidate-status"><Icon size={18} aria-hidden="true" /> {statusLabels[status]}</p>;
+  return <p className="candidate-status"><Icon size={18} aria-hidden="true" /> {applicationStatusLabels[status]}</p>;
 }
 
 export default function CandidateIntakePanel({ session, store, onOpenBinder, onOpenCoverSheet }: {
@@ -396,7 +389,10 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
     }
   }
 
-  const visibleRows = filterCandidateRows(rows, query, statusFilter);
+  // T676: one clock and one status per row for the summary, filters and cards.
+  const now = Date.now();
+  const stageCounts = candidateStageCounts(rows, now);
+  const visibleRows = filterCandidateRows(rows, query, statusFilter, now);
 
   async function copyShareLink(url: string) {
     try {
@@ -534,12 +530,8 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
       {notice && <p role="status">{notice}</p>}
       <h3>Candidates and applications</h3>
       <div className="candidate-summary">
-        {(Object.keys(pipelineLabels) as PipelineState[]).map((stage) =>
-          <span key={stage}>{rows.filter((row) => row.pipeline === stage).length} {pipelineLabels[stage].toLowerCase()}</span>)}
-        <span>{rows.filter((row) => row.status === "submitted" || row.status === "review").length} pending review</span>
-        <span>{rows.filter((row) => row.status === "additional_info").length} awaiting information</span>
-        {(["hired", "partial", "complete"] as const).map((status) =>
-          <span key={status}>{employees.filter((employee) => employee.onboarding.status === status).length} {onboardingLabels[status]}</span>)}
+        {candidateStages.filter((stage) => stageCounts[stage] > 0).map((stage) =>
+          <span key={stage}>{stageCounts[stage]} {candidateStageLabels[stage]}</span>)}
       </div>
       <div className="candidate-filters" role="search">
         <label className="candidate-search">Search candidates
@@ -550,13 +542,12 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
           </span>
         </label>
         <div className="candidate-chips" role="group" aria-label="Filter by stage or status">
-          {(["all", ...Object.keys(pipelineLabels), ...Object.keys(statusLabels)] as Filter[]).map((status) => {
-            const count = status === "all" ? rows.length
-              : rows.filter((row) => row.status === status || row.pipeline === status).length;
+          {(["all", ...candidateStages] as Filter[]).map((status) => {
+            const count = status === "all" ? rows.length : stageCounts[status];
             return <button key={status} type="button" className="candidate-filter-chip" aria-pressed={statusFilter === status}
               onClick={() => setStatusFilter(status)}>
               {statusFilter === status && <CheckCircle2 size={16} aria-hidden="true" />}
-              {status === "all" ? "All" : status in pipelineLabels ? pipelineLabels[status as PipelineState] : statusLabels[status as Status]}
+              {status === "all" ? "All" : candidateStageLabels[status]}
               {" "}<span className="candidate-chip-count">{count}</span>
             </button>;
           })}
@@ -570,7 +561,8 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
       </div>
       {filtersActive && visibleRows.length === 0 && <p role="status">No candidates match. Clear the search to see every candidate.</p>}
       {visibleRows.map((row) => {
-        const isOpen = !row.revoked_at && !row.submitted_at && Date.parse(row.expires_at) > Date.now();
+        const stage = candidateStage(row, now);
+        const isOpen = stage === "link_sent" || stage === "packet_in_progress";
         const employee = employees.find((entry) => entry.applicationId === row.id);
         // Identity and Social Security documents are never requested by name: the
         // post-hire set is the I-9 choice step, the driving-role license and the
@@ -602,25 +594,27 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
         // shows there instead of twice.
         if (row.follow_up) {
           return <article key={row.id} className="candidate-record">
-            <DocumentRequestSummary row={row} busy={busy}
+            <DocumentRequestSummary row={row} busy={busy} now={now}
               onResend={() => void act("resend_request", row.id)} onRevoke={() => void act("revoke", row.id)} />
             {row.application_id !== selected && linkBox}
           </article>;
         }
         if (row.pipeline) {
           return <article key={row.id} className="candidate-record">
-            <CandidateRecordSummary row={row} busy={busy}
+            <CandidateRecordSummary row={row} busy={busy} now={now}
               onSendLink={() => void act("issue_link", row.id)} onRevokeLink={() => void act("revoke", row.id)} />
             {coverSheetButton && <span className="candidate-actions">{coverSheetButton}</span>}
             {linkBox}
           </article>;
         }
         return <article key={row.id}>
-          <strong>{row.candidate_name || (row.status ? "Candidate" : row.follow_up ? "Document request link" : "Application link")}</strong>
+          <strong>{row.candidate_name || (row.status ? "Candidate" : "Application link")}</strong>
           {row.position && <p>{row.position}</p>}
           {row.email && <p className="candidate-email">{row.email}</p>}
           {row.status ? <StatusLine status={row.status} />
-            : <p className="candidate-status"><CircleDot size={18} aria-hidden="true" /> {row.submitted_at ? "Documents received" : row.revoked_at ? "Revoked" : isOpen ? "Awaiting submission" : "Expired"}</p>}
+            : stage in recordStateLabels ? <RecordStateChip state={stage as RecordState} />
+            : <StatusLine status="submitted" />}
+          {employee && <p className="candidate-record-meta">Onboarding: {onboardingLabels[employee.onboarding.status]}</p>}
           {rowMissing > 0 && <p className="candidate-chip needs_details">
             <AlertCircle size={16} aria-hidden="true" /> {rowMissing} missing
           </p>}
@@ -725,6 +719,12 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
         </article>;
       })}
       <h3>Employee onboarding</h3>
+      {employees.length > 0 && <div className="candidate-summary">
+        {(Object.keys(onboardingLabels) as OnboardingSummary["status"][]).map((status) => {
+          const count = employees.filter((employee) => employee.onboarding.status === status).length;
+          return count > 0 && <span key={status}>{count} {onboardingLabels[status]}</span>;
+        })}
+      </div>}
       {employees.map((employee) => <article key={employee.employeeId}>
         <strong>{employee.name}</strong>
         <p>{onboardingLabels[employee.onboarding.status]}{employee.activatedAt && ` · ${employee.onboarding.remaining} outstanding`}</p>

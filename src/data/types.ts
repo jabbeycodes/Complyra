@@ -83,6 +83,8 @@ export interface Profile {
   supervisorId?: string | null;
   /** Set when the person deleted their account (Apple 5.1.1(v)). */
   deletedAt?: string | null;
+  /** T664: set while the account is deactivated (sign-in off, records kept). */
+  deactivatedAt?: string | null;
 }
 
 export interface Membership {
@@ -284,6 +286,9 @@ export interface PendingAgency {
   stateCode: string;
   provisionedBy: AgencyProvisionedBy;
   status: AgencyStatus;
+  /** T646: how the reviewer reaches the applicant, when they gave it. */
+  email?: string;
+  phone?: string;
 }
 
 export interface PacketDetail {

@@ -100,7 +100,8 @@ describe("allergy editor opens with exactly the recorded allergies (T167)", () =
     );
     assert.deepEqual(
       [...form.querySelectorAll<HTMLSelectElement>("select")].map((s) => s.value),
-      ["active", "resolved"],
+      // Severity, then status: a severity nobody recorded opens as "Not recorded" (T689).
+      ["", "active", "", "resolved"],
     );
   });
 

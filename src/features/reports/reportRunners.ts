@@ -1,3 +1,4 @@
+import { everyStaff } from "../../data/staffDeactivation";
 import type { ComplyraApi, WorkspaceView } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import { metrics } from "../../domain";
@@ -42,6 +43,7 @@ import {
   buildStaffTrainingChecklistPdf,
   staffTrainingFileName,
 } from "../../pdf/trainingChecklistPdf";
+import { loadEmergencySheet } from "../emergencySheet/loadEmergencySheet";
 import type { ReportDefinition } from "./reportLibrary";
 
 /**
@@ -333,6 +335,8 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
     return docFile(doc, individualProfileFileName(person.name, generatedAt));
   },
 
+  "emergency-sheet": (ctx, scope) => loadEmergencySheet({ ...ctx, individualId: personOf(ctx, scope).id }),
+
   "shift-notes-report": async (ctx, scope) => {
     const person = personOf(ctx, scope);
     const stack = stackOf(ctx, person.id);
@@ -347,7 +351,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
         location: note.location?.trim() || person.site,
         staffTitle:
           note.staffTitle?.trim() ||
-          ctx.workspace.staff.find((member) => member.id === note.staffUserId)?.role ||
+          everyStaff(ctx.workspace).find((member) => member.id === note.staffUserId)?.role ||
           "",
       }));
     const program =

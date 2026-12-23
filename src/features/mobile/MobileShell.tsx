@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { everyStaff } from "../../data/staffDeactivation";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   BadgeCheck,
   Bell,
@@ -61,6 +62,8 @@ import {
   type TrackingCategoryId,
 } from "./today";
 import { centralNowHhmm, formatCentralTime } from "./mar";
+import { startAtTop } from "./startAtTop";
+import { taskHouseSuffix } from "./taskText";
 import { useTodayTracking } from "./useTodayTracking";
 import { personMedStatus } from "./people";
 import MobileToday from "./MobileToday";
@@ -86,6 +89,7 @@ import MobileQaReview from "./MobileQaReview";
 import MobileIsp from "./MobileIsp";
 import MobilePeopleList from "./MobilePeopleList";
 import MobileDischargedList from "./MobileDischargedList";
+import FirstStepsCard from "../firstSteps/FirstStepsCard";
 import UnpublishedWeekAlert from "../overview/UnpublishedWeekAlert";
 import UpcomingShiftHome from "../scheduling/UpcomingShiftHome";
 import { rememberShiftFocus, shiftIdFromLink } from "../../data/shiftSafeguards";
@@ -308,8 +312,8 @@ export default function MobileShell({
   // deep-links to My Compliance; the hub tile starts at the hub home.
   const [hubStartSection, setHubStartSection] = useState<HubSection>("home");
   const staffNames = useMemo(
-    () => new Map(workspace.staff.map((member) => [member.id, member.name])),
-    [workspace.staff],
+    () => new Map(everyStaff(workspace).map((member) => [member.id, member.name])),
+    [workspace],
   );
   const [ispKey, setIspKey] = useState(0);
   const [ispFormActive, setIspFormActive] = useState(false);
@@ -496,6 +500,13 @@ export default function MobileShell({
     refreshKey: homeRefreshKey,
   });
 
+  // A screen opened by a tap starts at its top, and so does the shell when
+  // it comes back from a full page: the window kept that page's scroll, so
+  // Home opened at its bottom. Back and Forward keep the browser's place.
+  useLayoutEffect(() => {
+    if (!viewFromHistory.current) startAtTop();
+  }, [view]);
+
   // The "Your shift" strip: the signed-in person's own shift today at
   // the picked home, with the accountability engine's counts for its
   // window. Managers tap through to the Scheduling board; everyone else
@@ -639,8 +650,9 @@ export default function MobileShell({
   };
 
   const openQueueItem = (item: PersonalWorkItem) => {
-    if (item.personName) nav.openPersonChart(item.personName);
-    else nav.openPage("Overview");
+    const fromTasks = view === "tasks";
+    if (item.personName) nav.openPersonChart(item.personName, undefined, fromTasks);
+    else nav.openPage("Overview", fromTasks);
   };
 
   const goNav = (id: BottomNavId) => {
@@ -648,6 +660,8 @@ export default function MobileShell({
       setSheetOpen(true);
       return;
     }
+    // Tapping the screen already on view goes back to its top.
+    if (id === view) startAtTop();
     // The Dashboard is a platform page (PR #430), not a shell view.
     if (id === "dashboard") nav.openPage("Dashboard");
     else if (id === "home") setView("home");
@@ -806,6 +820,17 @@ export default function MobileShell({
                 {session.agencyName}
               </p>
             </section>
+
+            {/* T645: a new agency's first steps, until each is done. */}
+            <FirstStepsCard
+              onOpen={(page) =>
+                page !== "Team schedule"
+                  ? nav.openPage(page)
+                  : nav.openHubTab
+                    ? nav.openHubTab("team-schedule")
+                    : nav.openPage("Employee Hub")
+              }
+            />
 
             {scopedSite && sites.length > 1 && (
               <button
@@ -1253,7 +1278,7 @@ export default function MobileShell({
                     <small>{item.detail}</small>
                     <small className="msh-status-text">
                       {TONE_LABELS[item.tone]}
-                      {item.siteName ? ` · ${item.siteName}` : ""}
+                      {taskHouseSuffix(item)}
                     </small>
                   </span>
                   <span className="msh-chevron" aria-hidden="true">
@@ -1422,6 +1447,7 @@ export default function MobileShell({
         <MobileSheet
           title="More"
           backdropLabel="Close more menu"
+          closeButton
           onClose={() => setSheetOpen(false)}
         >
           <div className="msh-list">

@@ -201,6 +201,15 @@ export const REPORT_LIBRARY: ReportDefinition[] = [
     roles: ALL_LIBRARY_ROLES,
   },
   {
+    id: "emergency-sheet",
+    title: "Emergency sheet",
+    description:
+      "One or two pages for 911 or the hospital: allergies, code status, who to call, medicines, risks and doctors.",
+    module: "Individual records",
+    scopes: ["site", "individual"],
+    roles: ALL_LIBRARY_ROLES,
+  },
+  {
     id: "shift-notes-report",
     title: "Shift notes report",
     description:

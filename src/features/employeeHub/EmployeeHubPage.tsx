@@ -302,6 +302,9 @@ export interface HubStaffEntry {
    *  resolve it — the Binder Board labels homes from this, never from
    *  the viewer's own site list alone. */
   siteName?: string | null;
+  /** T664: account deactivated. Kept here for their timecards, pay and names;
+   *  never offered for new work or counted in readiness (workingStaff). */
+  deactivated?: boolean;
 }
 
 export interface HubSite {
@@ -764,6 +767,10 @@ export function EmployeeHubShell({
   onTabChange,
 }: EmployeeHubShellProps) {
   const can = (key: PermissionKey) => hasPermission(session, key);
+  // T664: a leaver stays in staffList (their last timecard still has to be
+  // approved and paid, and old rows need their name). Anything that offers
+  // people new work, or counts readiness, reads workingStaff.
+  const workingStaff = useMemo(() => staffList.filter((s) => !s.deactivated), [staffList]);
   const phoneClockCheck = useMemo(
     () => (api ? () => api.phoneClockAllowed() : undefined),
     [api],
@@ -791,10 +798,10 @@ export function EmployeeHubShell({
   // site-scoped viewers (see hubSchedulingFormScope). Display lists and
   // every other tab keep the full lists.
   const formScope = useMemo(
-    () => hubSchedulingFormScope(session, staffList, sites, assignmentSiteIds ?? []),
-    [session, staffList, sites, assignmentSiteIds],
+    () => hubSchedulingFormScope(session, workingStaff, sites, assignmentSiteIds ?? []),
+    [session, workingStaff, sites, assignmentSiteIds],
   );
-  const formStaffList = formScope?.staffList ?? staffList;
+  const formStaffList = formScope?.staffList ?? workingStaff;
   const formSites = formScope?.sites ?? sites;
   const shiftStore = useMemo(
     () =>
@@ -1025,7 +1032,7 @@ export function EmployeeHubShell({
         <TabsPanel value="in-home-training">
           {tab === "in-home-training" && (
             <InHomeTrainingHubTab
-              staff={staffList}
+              staff={workingStaff}
               showTeam={can("hub.view_team") || session.roleKey === "hr"}
             />
           )}
@@ -1068,7 +1075,7 @@ export function EmployeeHubShell({
             <BinderBoardTab
               session={session}
               store={store}
-              staffList={staffList}
+              staffList={workingStaff}
               sites={sites}
               initialView={focusSubview === "templates" ? "templates" : undefined}
               onOpenBinder={(staffId) => {
@@ -1149,7 +1156,7 @@ export function EmployeeHubShell({
           <TeamComplianceTab
             session={session}
             store={store}
-            staffList={staffList}
+            staffList={workingStaff}
             canManage={can("hub.manage_documents")}
           />
         
@@ -1159,7 +1166,7 @@ export function EmployeeHubShell({
         
         }</TabsPanel>
         <TabsPanel value="kiosk">{(can("timeclock.manage_kiosk_credentials") || can("hub.manage_pay_settings")) && 
-          <KioskAdmin session={session} store={store} sites={sites} staffList={staffList} />
+          <KioskAdmin session={session} store={store} sites={sites} staffList={workingStaff} />
         
         }</TabsPanel>
       </div>
@@ -5076,7 +5083,10 @@ function TimecardsTab({
           <AppSelect
             value={staffId}
             onChange={setStaffId}
-            options={staffList.map((s) => ({ value: s.userId, label: s.fullName }))}
+            options={staffList.map((s) => ({
+              value: s.userId,
+              label: s.deactivated ? `${s.fullName} (deactivated)` : s.fullName,
+            }))}
           />
         </label>
       </div>
@@ -6898,13 +6908,17 @@ export default function EmployeeHubPage({
       // roles keep the full directory. T170: read through the shared
       // team-readiness population so Team Compliance and the Overview's
       // house cards count the same staff.
-      teamReadinessPopulation(session, workspace).map((s) => ({
+      [
+        ...teamReadinessPopulation(session, workspace),
+        ...(session ? staffVisibleTo(session, workspace?.deactivatedStaff ?? [], workspace?.assignmentSiteIds ?? []) : []),
+      ].map((s) => ({
         userId: s.id,
         fullName: s.name,
         email: s.email,
         roleKey: s.roleKey,
         siteId: s.siteId,
         siteName: s.siteName,
+        deactivated: s.accountStatus === "deactivated",
       })),
     [workspace, session],
   );

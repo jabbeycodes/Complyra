@@ -28,6 +28,7 @@
  * always carried as text with counts, never color alone.
  */
 
+import { METER_COLORS } from "../../components/meterTones";
 import type { ClinicalRenewalKind, PlanStackView } from "../../data/planStack";
 import type { HealthTrackEntry } from "../../data/healthTrack";
 import { isImmunizationOverdue } from "../../data/healthTrack";
@@ -92,13 +93,13 @@ export function tallySegments(
   labels: Partial<Record<ComplianceSegment["key"], string>> = {},
 ): ComplianceSegment[] {
   return [
-    { key: "current", label: labels.current ?? "Current", count: tally.current, color: "#4d6b42" },
-    { key: "dueSoon", label: labels.dueSoon ?? "Due soon", count: tally.dueSoon, color: "#c49c60" },
+    { key: "current", label: labels.current ?? "Current", count: tally.current, color: METER_COLORS.good },
+    { key: "dueSoon", label: labels.dueSoon ?? "Due soon", count: tally.dueSoon, color: METER_COLORS.due },
     {
       key: "missingOrExpired",
       label: labels.missingOrExpired ?? "Overdue",
       count: tally.overdue,
-      color: "#b56a4e",
+      color: METER_COLORS.missing,
     },
   ];
 }

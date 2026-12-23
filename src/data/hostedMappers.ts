@@ -31,6 +31,7 @@ import type {
   SafetyLine,
 } from "./monthlyChecks";
 import type { SiteReview, SiteReviewLine } from "./siteReview";
+import { normalizeCodeStatus } from "./planStack";
 import { normalizeReadinessExclusions } from "./readinessExclusions";
 
 type Row = Record<string, unknown>;
@@ -555,5 +556,8 @@ export function profileFromRow(
     mobility: typeof stored.mobility === "string" ? stored.mobility : "",
     communication: typeof stored.communication === "string" ? stored.communication : "",
     risks: typeof stored.risks === "string" ? stored.risks : "",
+    // T689: printed on the emergency sheet.
+    codeStatus: normalizeCodeStatus(stored.codeStatus),
+    codeStatusNote: typeof stored.codeStatusNote === "string" ? stored.codeStatusNote : "",
   };
 }
