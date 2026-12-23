@@ -333,6 +333,9 @@ export interface SignatureAreaOptions extends FlowOptions {
   lineOffset?: number;
 }
 
+/** What a heading above a signature row must keep with it (see `keepWith`). */
+export const SIGNATURE_ROW_HEIGHT = WRITE_IN_LINE_GAP + 16;
+
 /**
  * A row of labeled signature / date lines (e.g. Signature | Date). Reserves the
  * whole row so it never splits across a page break. Returns the y after the

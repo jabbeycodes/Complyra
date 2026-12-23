@@ -167,6 +167,47 @@ describe("Dimension 7 list freshness and duplicate flags (rendered)", () => {
     await React.act(async () => t.root.unmount());
   });
 
+  it("T665: a draft for someone similar to a person on the roster is not a plain 'Ready to activate'", async () => {
+    const { api, session, store } = await signedIn();
+    const program = store.db.programs.find((p) => p.agencyId === session.agencyId)!;
+    const { id: house } = await api.createSite({ name: "Test House", address: "1 Test Street", programName: program.name });
+    const details = { ...emptyAdmissionDetails(), sex: "F", emergencyName: "Test Contact", emergencyPhone: "555-0100" };
+    await api.createIndividual({ fullName: "Similar Test Person", dateOfBirth: "1984-04-04", siteId: house, admission: details });
+    await api.saveIntakeDraft({ fields: { fullName: "Similar Q Test Person", dateOfBirth: "1984-04-04", siteId: house, ...details } });
+    await api.saveIntakeDraft({ fields: { fullName: "Unrelated Draft Person", dateOfBirth: "1971-01-01", siteId: house, ...details } });
+    const t = await mount(api, session, React.createElement(IntakeWorkspace, { onCreated: () => {} }));
+    const row = (name: string) =>
+      [...t.container.querySelectorAll(".intake-draft-row")].find((r) => r.textContent?.includes(name))!.textContent ?? "";
+    assert.match(row("Similar Q Test Person"), /Similar record on your roster/);
+    assert.match(row("Similar Q Test Person"), /Similar Test Person · Test House/);
+    assert.doesNotMatch(row("Similar Q Test Person"), /Ready to activate/);
+    assert.match(row("Unrelated Draft Person"), /Ready to activate/);
+    await React.act(async () => t.root.unmount());
+  });
+
+  it("T665: a confirmed duplicate keeps its warning and the recorded reason beside 'Ready to activate'", async () => {
+    const { api, session, store } = await signedIn();
+    const person = store.db.individuals.find((p) => p.agencyId === session.agencyId)!;
+    await api.saveIntakeDraft({
+      fields: { fullName: person.fullName, dateOfBirth: person.dateOfBirth },
+      duplicateConfirmation: "Different parents on the referral",
+    });
+    const t = await mount(api, session, React.createElement(IntakeWorkspace, { onCreated: () => {} }));
+    const text = t.container.querySelector(".intake-draft-row")!.textContent ?? "";
+    assert.match(text, /Possible duplicate, checked as a different person by .+Different parents on the referral/);
+    await React.act(async () => t.root.unmount());
+  });
+
+  it("T665: the main button is off, and says what is missing, until the form is complete", async () => {
+    const { api, session } = await signedIn();
+    const t = await mount(api, session, React.createElement(IntakeWorkspace, { onCreated: () => {} }));
+    const submit = () => t.container.querySelector<HTMLButtonElement>('.intake-panel button[type="submit"]')!;
+    assert.equal(submit().disabled, true);
+    const words = document.getElementById(submit().getAttribute("aria-describedby")!)!;
+    assert.match(words.textContent ?? "", /Still needed to activate: legal name, date of birth, program site.*the PCSP file, the page count\./);
+    await React.act(async () => t.root.unmount());
+  });
+
   it("T611: preparing and sending a packet in the side panel updates the row while the panel is open", async () => {
     const { api, session } = await signedIn();
     const workspace = await api.loadWorkspace(session);

@@ -36,7 +36,7 @@ import {
 } from "../../data/siteReview";
 import { agencyStateCode, siteHeroAddressLine } from "../../data/siteAddress";
 import { SERVICE_LOG_KIND_LABELS } from "../../data/hmChecklist";
-import { openPrintable } from "../../data/openFile";
+import { openPrintable, printableWithin } from "../../data/openFile";
 import { monthKeyOf, monthLabel } from "../../data/mileage";
 import HouseCardPanel from "../houseCard/HouseCardPanel";
 import { useConsentScoreInput } from "../consents/useConsentRegister";
@@ -98,6 +98,8 @@ import HowScoredLink from "../scoresGuide/HowScoredLink";
 interface SiteDetailPageProps {
   siteId: string;
   onBack: () => void;
+  /** The tab to open on; defaults to Overview. */
+  initialTab?: SiteDetailTabId;
   /** Back button text; defaults to "Back to sites". */
   backLabel?: string;
   onOpenIndividual: (name: string) => void;
@@ -179,6 +181,7 @@ interface TrainingRow {
 export default function SiteDetailPage({
   siteId,
   onBack,
+  initialTab = "overview",
   backLabel = "Back to sites",
   onOpenIndividual,
   onOpenPage,
@@ -189,7 +192,16 @@ export default function SiteDetailPage({
   // 2026-11-02): scored consent items join the site's requirement pool.
   const consentScore = useConsentScoreInput(workspace?.sites ?? []);
   const tabs = useMemo(() => getSiteDetailTabs(session), [session]);
-  const [tab, setTab] = useState<SiteDetailTabId>("overview");
+  const [tab, setTab] = useState<SiteDetailTabId>(initialTab);
+  // T663: opened for one tab, so bring the tabs up; they sit below the
+  // home's summary. Next frame, after the page change's own scroll to top.
+  const showStartTab = useCallback(
+    (strip: HTMLDivElement | null) => {
+      if (!strip || initialTab === "overview") return;
+      requestAnimationFrame(() => strip.scrollIntoView({ block: "start" }));
+    },
+    [initialTab],
+  );
   const [month, setMonth] = useState(() => monthKeyOf(todayIso()));
   // Issue #94: month filters for the rebuilt Checklists tab.
   const [checklistMonth, setChecklistMonth] = useState<string | "all">("all");
@@ -571,16 +583,9 @@ export default function SiteDetailPage({
     setExportBusy(key);
     setExportError("");
     try {
-      const file =
-        kind === "checklists"
-          ? await api.downloadHmChecklists({
-              siteId,
-              monthKey: monthKey === "all" ? null : monthKey,
-            })
-          : await api.downloadServiceLogs({
-              siteId,
-              monthKey: monthKey === "all" ? null : monthKey,
-            });
+      const scope = { siteId, monthKey: monthKey === "all" ? null : monthKey };
+      const file = await printableWithin(() =>
+        kind === "checklists" ? api.downloadHmChecklists(scope) : api.downloadServiceLogs(scope));
       await openPrintable(file.name, file.blob, mode);
     } catch (err) {
       setExportError(
@@ -766,7 +771,7 @@ export default function SiteDetailPage({
         value={activeTab}
         onValueChange={(value) => selectTab(value as SiteDetailTabId)}
       >
-      <div className="site-detail-tabstrip">
+      <div className="site-detail-tabstrip" ref={showStartTab}>
       <TabsList
         className="tabs site-detail-tabs"
         aria-label={`${site.name} sections`}

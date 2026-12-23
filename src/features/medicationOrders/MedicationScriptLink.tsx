@@ -18,7 +18,7 @@
 import { useState } from "react";
 import { FileText, FileX, Printer } from "lucide-react";
 import { useData } from "../../data/DataProvider";
-import { openBlob, openPrintable } from "../../data/openFile";
+import { openBlob, openPrintable, printableWithin } from "../../data/openFile";
 
 export default function MedicationScriptLink({
   fileId,
@@ -48,7 +48,7 @@ export default function MedicationScriptLink({
     setBusy(true);
     setError("");
     try {
-      const file = await api.getChartFile({ type: "prescription", id: fileId });
+      const file = await printableWithin(() => api.getChartFile({ type: "prescription", id: fileId }));
       if (!file) {
         setError("The script could not be found.");
         return;

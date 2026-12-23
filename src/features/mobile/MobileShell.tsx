@@ -74,7 +74,7 @@ import MobileMar from "./MobileMar";
 import MobileHealth from "./MobileHealth";
 import MobileQuickLog from "./MobileQuickLog";
 import MobileMessages from "./MobileMessages";
-import { messageNoticeThreadId } from "../notifications/notify";
+import { eventReportNoticeId, messageNoticeThreadId } from "../notifications/notify";
 import { messagesHash, OPENED_FROM_LIST, openedFromList, shellEntryHash } from "./messageRoute";
 import MobileScheduling, { MobileYourShiftDetail } from "./MobileScheduling";
 import { useYourShift } from "./useYourShift";
@@ -1392,6 +1392,9 @@ export default function MobileShell({
                         setView("messages");
                       }
                       if (unread) void markNotificationsRead(unreadIds);
+                      // T663: an event report notice opens that report.
+                      const reportId = eventReportNoticeId(row);
+                      if (reportId) nav.openEventReport?.(reportId);
                       // D72: a shift notice opens that shift (staff) or
                       // Team Schedule (schedulers).
                       if (row.type.startsWith("hr.shift_")) {

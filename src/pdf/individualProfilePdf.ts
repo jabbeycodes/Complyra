@@ -11,6 +11,7 @@ import type { AgencyIdentity } from "../data/agencyIdentity";
 import { jsPDF } from "jspdf";
 import type { GuardianContact, ProviderContact } from "../data/planStack";
 import { PDF_IMAGE_COMPRESSION, stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { plainDates } from "./printText";
 import { imageFormatFromDataUrl } from "../data/branding";
 
 const NOT_ON_FILE = "Not on file";
@@ -18,7 +19,7 @@ const PAGE_BOTTOM = 740;
 
 function present(value: string | null | undefined) {
   const trimmed = (value ?? "").trim();
-  return trimmed || NOT_ON_FILE;
+  return plainDates(trimmed) || NOT_ON_FILE;
 }
 
 function slug(value: string) {
@@ -87,8 +88,8 @@ export function buildIndividualProfilePdf(input: {
     }
   };
 
-  const sectionTitle = (title: string) => {
-    ensureSpace(48);
+  const sectionTitle = (title: string, needed = 48) => {
+    ensureSpace(needed);
     y += 8;
     doc.setFont("helvetica", "bold");
     doc.setFontSize(12);
@@ -111,8 +112,12 @@ export function buildIndividualProfilePdf(input: {
     y += 12 + lines.length * 14 + 6;
   };
 
+  const contactHeight = (contact: ProfilePdfContact) =>
+    24 + 14 * [contact.role, contact.phone, contact.email, contact.address, contact.notes].filter((part) => part.trim()).length;
+
   const writeContact = (contact: ProfilePdfContact) => {
-    ensureSpace(60);
+    // The whole contact moves together; one stray line used to take a page of its own.
+    ensureSpace(contactHeight(contact));
     doc.setFont("helvetica", "bold");
     doc.setFontSize(11);
     doc.setTextColor(36, 30, 24);
@@ -200,9 +205,7 @@ export function buildIndividualProfilePdf(input: {
   doc.text(`${input.pcspActive} active · ${input.pcspCompleted} completed`, margin, y);
   y += 18;
   for (const task of input.pcspTasks) {
-    const label = `${task.completed ? "✓ " : "• "}${task.title}${
-      task.frequency ? ` — ${task.frequency}` : ""
-    }`;
+    const label = `• ${task.title}${task.frequency ? ` — ${task.frequency}` : ""}${task.completed ? " (completed)" : ""}`;
     const lines = doc.splitTextToSize(label, contentWidth);
     ensureSpace(lines.length * 14 + 4);
     doc.text(lines, margin, y);
@@ -250,7 +253,7 @@ export function buildIndividualProfilePdf(input: {
   if (input.lifeEvents && input.lifeEvents.length > 0) {
     sectionTitle("Life events");
     for (const event of input.lifeEvents) {
-      const headline = `${event.eventDate} · ${event.categoryLabel} — ${event.title}`;
+      const headline = `${plainDates(event.eventDate)} · ${event.categoryLabel} — ${event.title}`;
       const headlineLines = doc.splitTextToSize(headline, contentWidth);
       ensureSpace(headlineLines.length * 14 + 4);
       doc.setFont("helvetica", "normal");
@@ -270,7 +273,15 @@ export function buildIndividualProfilePdf(input: {
   }
 
   // Contacts
-  sectionTitle("Contacts");
+  const personal: ProfilePdfContact[] = input.guardians.map((guardian) => ({
+    name: guardian.name,
+    role: guardian.relationship,
+    phone: guardian.phone,
+    email: guardian.email,
+    address: guardian.address ?? "",
+    notes: guardian.notes ?? "",
+  }));
+  sectionTitle("Contacts", 78);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(10);
   doc.setTextColor(95, 81, 69);
@@ -302,32 +313,23 @@ export function buildIndividualProfilePdf(input: {
   doc.setFont("helvetica", "bold");
   doc.setFontSize(10);
   doc.setTextColor(95, 81, 69);
-  ensureSpace(44);
+  ensureSpace(16 + (personal.length ? contactHeight(personal[0]) : 28));
   doc.text("Personal contacts", margin, y);
   y += 16;
-  if (input.guardians.length === 0) {
+  if (personal.length === 0) {
     doc.setFont("helvetica", "italic");
     doc.setFontSize(10);
     doc.setTextColor(36, 30, 24);
     doc.text("No personal contacts on file.", margin, y);
     y += 18;
   } else {
-    for (const guardian of input.guardians) {
-      writeContact({
-        name: guardian.name,
-        role: guardian.relationship,
-        phone: guardian.phone,
-        email: guardian.email,
-        address: guardian.address ?? "",
-        notes: guardian.notes ?? "",
-      });
-    }
+    for (const contact of personal) writeContact(contact);
   }
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(10);
   doc.setTextColor(95, 81, 69);
-  ensureSpace(44);
+  ensureSpace(16 + (input.providers.length ? contactHeight(input.providers[0]) : 28));
   doc.text("Providers", margin, y);
   y += 16;
   if (input.providers.length === 0) {

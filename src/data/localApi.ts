@@ -4,6 +4,7 @@ import {
   seesHousePhoneClock,
   type HousePhoneClock,
 } from "./housePhoneClock";
+import { chartCarePlan, chartCarePlanWaiting } from "./chartCarePlan";
 import {
   intakeDraftSaveProblem,
   normalizeIntakeDraftFields,
@@ -730,6 +731,7 @@ import {
   validateGerDraft,
   validateGerResolution,
   type GerReport,
+  type GerReportFilter,
   type GerReportDraft,
   type GerResolutionPatch,
 } from "./ger";
@@ -1099,7 +1101,11 @@ export interface ComplyraApi {
    * Staff only ever receive approved programs (approve gate); DPM/admin
    * receive drafts too. Notes are the caller's visible slice.
    */
-  getIspData(individualId: string): Promise<{
+  getIspData(
+    individualId: string,
+    /** T690: every note in these days, for a printed record. Without it, the newest 30. */
+    range?: { from: string; to: string },
+  ): Promise<{
     programs: import("./shiftNotes").IspProgramView[];
     scoringMethods: import("./shiftNotes").IspScoringMethod[];
     notes: import("./shiftNotes").ShiftNoteView[];
@@ -1676,6 +1682,8 @@ export interface ComplyraApi {
   readmitIndividual(input: ReadmitInput): Promise<ReadmitResult>;
   /** T456: the person's discharge / re-admission history (newest first). */
   listDischargeHistory(individualId: string): Promise<DischargeHistoryRow[]>;
+  /** T690: every appointment on one Individual's chart, for a printed record. Fails rather than come back short. */
+  listAppointments(individualId: string): Promise<Appointment[]>;
   createAppointment(
     input: AppointmentDraft & { individualId: string },
   ): Promise<{ id: string }>;
@@ -1848,10 +1856,11 @@ export interface ComplyraApi {
   /** Resolve an action: stamps resolved_at (correctiveActions.manage). */
   resolveCorrectiveAction(id: string): Promise<CorrectiveAction>;
   // ===== THERAP-CORE-GAPS-1 API (event reports / GER) =====
-  /** Reports at one site the session may read (site scope enforced). */
-  listGerReports(input: { siteId: string }): Promise<GerReport[]>;
+  /** Reports at one site the session may read (site scope enforced). Every match, or an error. */
+  listGerReports(input: GerReportFilter): Promise<GerReport[]>;
   /** Submitted/approved reports across the session's sites (dashboard). */
   listAgencyGerReports(): Promise<GerReport[]>;
+  getGerReport(id: string): Promise<GerReport | null>;
   createGerReport(draft: GerReportDraft): Promise<GerReport>;
   updateGerReport(id: string, draft: GerReportDraft): Promise<GerReport>;
   submitGerReport(id: string): Promise<GerReport>;
@@ -1870,9 +1879,11 @@ export interface ComplyraApi {
   ): Promise<BehaviorPlan>;
   // D69 (2026-12-18): the behavior log was removed — no entry methods.
   // ===== THERAP-CORE-GAPS-1 API (health trackers) =====
+  /** With `range` (T690, a printed record): every entry in those days, or an error. */
   listHealthTrackEntries(input: {
     individualId: string;
     kind?: HealthTrackKind;
+    range?: { from: string; to: string };
   }): Promise<HealthTrackEntry[]>;
   addHealthTrackEntry(
     individualId: string,
@@ -3579,22 +3590,28 @@ function localAppendItemTasks(
 }
 
 /** Staff expected to acknowledge an Individual's published plan. */
+// T665: who works with this person comes from currentHouseStaffIds, the same
+// answer the chart's training sheets use (mirrors isp_configuration_readiness,
+// 20261222070000), so a house-level assignment counts here too.
 function localAcknowledgingStaff(store: MemoryStore, individual: IndividualRecord) {
   const today = centralTodayIso();
+  const working = new Set(
+    currentHouseStaffIds(
+      individual,
+      store.db.memberships.filter((m) => m.agencyId === individual.agencyId),
+      store.db.assignments.filter(
+        (a) => a.agencyId === individual.agencyId && a.startsOn <= today && (!a.endsOn || a.endsOn >= today),
+      ),
+      today,
+    ),
+  );
   const ids = new Set<string>();
   for (const m of store.db.memberships) {
     if (m.agencyId !== individual.agencyId) continue;
     if (m.expiresOn && m.expiresOn < today) continue;
     const roleKey = m.roleKey ?? m.role;
     if (!(ACKNOWLEDGING_ROLE_KEYS as readonly string[]).includes(roleKey)) continue;
-    const assigned = store.db.assignments.some(
-      (a) =>
-        a.userId === m.userId &&
-        a.individualId === individual.id &&
-        a.startsOn <= today &&
-        (!a.endsOn || a.endsOn >= today),
-    );
-    if (m.siteId === individual.siteId || assigned) ids.add(m.userId);
+    if (working.has(m.userId)) ids.add(m.userId);
   }
   return [...ids].flatMap((userId) => {
     const profile = store.db.profiles.find((p) => p.id === userId);
@@ -4299,20 +4316,14 @@ function mapPlanStack(
           }))
           .sort((a, b) => a.nextDueOn.localeCompare(b.nextDueOn))
       : [],
-    carePlan: (() => {
-      const pcsp = required.find((view) => view.item.kind === "pcsp" && view.item.enabled);
-      if (!pcsp) return null;
-      const version = pcsp.item.documentVersionId
-        ? store.db.versions.find((row) => row.id === pcsp.item.documentVersionId)
-        : null;
-      return {
-        title: pcsp.item.title,
-        versionLabel: version?.versionLabel ?? null,
-        documentVersionId: pcsp.item.documentVersionId,
-        signedCount: pcsp.signedCount,
-        assignedCount: pcsp.assignedCount,
-      };
-    })(),
+    carePlan: chartCarePlan(person.id, {
+      documents: store.db.documents,
+      versions: store.db.versions,
+      packets: store.db.packets,
+      rows: store.db.rows,
+      obligations: required.map((view) => ({ ...view.item, signedCount: view.signedCount, assignedCount: view.assignedCount })),
+    }),
+    carePlanWaiting: chartCarePlanWaiting(person.id, store.db),
     medications: canSeeMeds(session.roleKey)
       ? store.db.medications
           .filter((row) => row.individualId === person.id)
@@ -7743,7 +7754,7 @@ export class LocalApi implements ComplyraApi {
     };
   }
 
-  async getIspData(individualId: string) {
+  async getIspData(individualId: string, range?: { from: string; to: string }) {
     const session = assertSession(this.store);
     if (!canSeeShiftNotes(session.roleKey) && !canConfigureIspTasks(session.roleKey)) {
       throw new Error("You do not have access to shift notes.");
@@ -7769,10 +7780,11 @@ export class LocalApi implements ComplyraApi {
         (note) =>
           note.agencyId === session.agencyId &&
           note.individualId === individualId &&
+          (!range || (note.noteDate >= range.from && note.noteDate <= range.to)) &&
           !note.deletedAt,
       )
       .sort((a, b) => b.noteDate.localeCompare(a.noteDate) || b.createdAt.localeCompare(a.createdAt))
-      .slice(0, 30)
+      .slice(0, range ? undefined : 30)
       .map((note) => this.shiftNoteView(note));
     return { programs, scoringMethods, notes };
   }
@@ -12494,6 +12506,15 @@ export class LocalApi implements ComplyraApi {
       }));
   }
 
+  async listAppointments(individualId: string): Promise<Appointment[]> {
+    const session = assertSession(this.store);
+    accessibleIndividual(this.store, session, individualId);
+    return visibleAppointments(
+      (this.store.db.appointments ?? []).filter((row) => row.agencyId === session.agencyId && row.individualId === individualId),
+      canManageAppointments(session.roleKey),
+    );
+  }
+
   async createAppointment(input: AppointmentDraft & { individualId: string }) {
     const session = assertSession(this.store);
     if (!canManageAppointments(session.roleKey)) {
@@ -15465,15 +15486,29 @@ export class LocalApi implements ComplyraApi {
     }
   }
 
-  async listGerReports(input: { siteId: string }): Promise<GerReport[]> {
+  async listGerReports(input: GerReportFilter): Promise<GerReport[]> {
     const session = assertSession(this.store);
     if (!canViewGerReports(session)) return [];
     if (!this.canAccessGerSite(session, input.siteId)) return [];
     const rows = this.gerReportsOf().filter(
-      (row) => row.agencyId === session.agencyId && row.siteId === input.siteId,
+      (row) =>
+        row.agencyId === session.agencyId && row.siteId === input.siteId &&
+        (!input.individualId || row.individualId === input.individualId || row.linkedIndividualIds.includes(input.individualId)) &&
+        (!input.from || row.eventDate >= input.from) && (!input.to || row.eventDate <= input.to),
     );
-    for (const row of rows) this.queueGerOverdueNotifications(session, row);
+    if (!input.individualId) for (const row of rows) this.queueGerOverdueNotifications(session, row);
     return sortGerReports(rows);
+  }
+
+  /** T663: one report by id; null when it is gone or outside this person's access. */
+  async getGerReport(id: string): Promise<GerReport | null> {
+    const session = assertSession(this.store);
+    if (!canViewGerReports(session)) return null;
+    try {
+      return this.findGerReport(session, id);
+    } catch {
+      return null;
+    }
   }
 
   async listAgencyGerReports(): Promise<GerReport[]> {
@@ -15871,6 +15906,7 @@ export class LocalApi implements ComplyraApi {
   async listHealthTrackEntries(input: {
     individualId: string;
     kind?: HealthTrackKind;
+    range?: { from: string; to: string };
   }): Promise<HealthTrackEntry[]> {
     const session = assertSession(this.store);
     if (!canViewHealthTrack(session)) return [];
@@ -15881,20 +15917,24 @@ export class LocalApi implements ComplyraApi {
           row.agencyId === session.agencyId &&
           row.individualId === input.individualId &&
           (!input.kind || row.kind === input.kind) &&
+          (!input.range || (row.occurredOn >= input.range.from && row.occurredOn <= input.range.to)) &&
           // T493: a voided entry stays on the record but leaves the list.
           !row.voidedAt,
       )
       .map((row) => ({
         ...row,
         recordedByName: this.healthProfileName(row.recordedByUserId),
-      }));
+      }))
+      .sort((a, b) => b.occurredOn.localeCompare(a.occurredOn));
+    // Printing one month raises no alerts; opening the records does.
+    if (input.range) return rows;
     // Time-based alert: an overdue immunization alerts once (deduped).
     for (const row of rows) {
       if (isImmunizationOverdue(row, rows)) this.queueHealthAlert(session, row);
     }
     // Time-based alert: a finished day with very low fluids alerts once.
     this.queueLowFluidAlerts(session, input.individualId);
-    return rows.sort((a, b) => b.occurredOn.localeCompare(a.occurredOn));
+    return rows;
   }
 
   async addHealthTrackEntry(

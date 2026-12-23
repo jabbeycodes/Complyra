@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import { Building2, ChevronRight, FileText, Search, Users, X } from "lucide-react";
 import {
   Command,
-  CommandEmpty,
   CommandGroup,
   CommandGroupLabel,
   CommandInput,
@@ -109,6 +108,7 @@ export default function GlobalSearch({
   /** The page shows in the mobile view (any window width). */
   mobileView?: boolean;
 }) {
+  const hitCount = directoryHits.length + requirementHits.length;
   const individuals = directoryHits.filter(
     (h): h is IndividualHit => h.kind === "individual",
   );
@@ -171,6 +171,11 @@ export default function GlobalSearch({
       }}
       filter={false}
       query={query}
+      // T665: the kit's own "No results" goes into a region on document.body
+      // that nothing clears, so it stayed on every later page and on the
+      // signed-out page. The count is announced from inside the search
+      // instead (below), and leaves with the panel.
+      announcement={() => null}
       onQueryChange={(next, details) => {
         if (details.reason === "escape-key") {
           details.cancel();
@@ -343,12 +348,21 @@ export default function GlobalSearch({
               )}
           </CommandList>
           {!hasHits && (
-            <CommandEmpty>
+            // Not CommandEmpty: its fixed role="status" would say this twice,
+            // once here and once from the status line below.
+            <div data-slot="command-empty">
               No matching records. Try a name or site.
-            </CommandEmpty>
+            </div>
           )}
         </div>
       )}
+      <span className="sr-only" role="status">
+        {open && query.trim()
+          ? hitCount === 0
+            ? "No matching records"
+            : `${hitCount} ${hitCount === 1 ? "result" : "results"}`
+          : ""}
+      </span>
     </Command>
     </>
   );

@@ -81,9 +81,9 @@ test("plan approval keeps earlier versions in the document history", async ({
     .getByRole("button", { name: "Approve & activate requirement" })
     .click();
   await page.getByRole("dialog", { name: "Approve this requirement?" }).getByRole("button", { name: "Approve & activate", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText(
-    "Earlier plan versions are retained",
-  );
+  await expect(
+    page.getByRole("status").filter({ hasText: "Earlier plan versions are retained" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Documents", exact: true }).click();
   await page.getByLabel("Search documents").fill("Ellis");
   const rows = page.locator("tbody tr");

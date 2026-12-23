@@ -98,6 +98,8 @@ test("a clash is asked about before saving, and staff are told on their bell", a
   // It opens the chart on the appointments themselves, not on allergies.
   await expect(page.getByRole("tab", { name: "Appointments", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(page.locator("#health-panel-appointments").getByRole("heading", { name: "Dr. First" })).toBeVisible();
+  // Like every notice (T663), it does not belong to the page that was under the bell.
+  await expect(page.getByRole("button", { name: "Back to individuals" })).toBeVisible();
 });
 
 test.describe("phone", () => {

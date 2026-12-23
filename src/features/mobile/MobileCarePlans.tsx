@@ -98,7 +98,7 @@ export default function MobileCarePlans({
       </button>
       <PersonHeader person={person} onOpenChart={onOpenChart} />
 
-      <h3 className="msh-pass-title">Care plans</h3>
+      <h3 className="msh-pass-title">Nursing care plans</h3>
       {error && (
         <p className="msh-alert" role="alert">
           {error}
@@ -106,7 +106,7 @@ export default function MobileCarePlans({
       )}
       {!data && !error && <p className="msh-empty">Loading care plans…</p>}
       {data && current.length === 0 && (
-        <p className="msh-empty">No active care plan.</p>
+        <p className="msh-empty">No nursing care plan yet.</p>
       )}
       {data &&
         current.map((plan) => (
