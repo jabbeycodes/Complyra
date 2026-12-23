@@ -1,9 +1,8 @@
 import { everyStaff } from "../../data/staffDeactivation";
 import { useEffect, useMemo, useState } from "react";
-import { Download, Printer, Search } from "lucide-react";
+import { Download, Eye, Printer, Search } from "lucide-react";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { useData } from "../../data/DataProvider";
-import { openPrintable, printableDoneMessage } from "../../data/openFile";
 import { centralTodayIso } from "../../data/menuRecords";
 import { monthKeyFrom } from "../../data/monthlyChecks";
 import { Empty, PageHeading } from "../../components";
@@ -14,11 +13,11 @@ import {
 } from "./reportLibrary";
 import {
   listReportRecordOptions,
-  REPORT_RUNNERS,
   type ReportRecordOption,
   type ReportRunContext,
-  type ReportScopeSelection,
 } from "./reportRunners";
+import PrintChoices, { type SharedChoices } from "./PrintChoices";
+import { useReportRun, type ReportRunMode } from "./useReportRun";
 
 /**
  * Report Library — one catalog over the reports that already exist across
@@ -42,6 +41,8 @@ export default function ReportLibraryPage({
   const { api, session, workspace } = useData();
   const [query, setQuery] = useState("");
   const [moduleFilter, setModuleFilter] = useState("All reports");
+  const thisMonth = monthKeyFrom(centralTodayIso());
+  const [shared, setShared] = useState<SharedChoices>({ siteId: presetSiteId ?? "", individualId: "", monthKey: thisMonth });
 
   const entries = useMemo(
     () => (session ? reportsForRole(session.roleKey) : []),
@@ -94,8 +95,10 @@ export default function ReportLibraryPage({
     <>
       <PageHeading
         title="Report Library"
-        description="Every report in the app, in one place — printed output is the same stamped record each home surface produces."
+        description="Every report in the app, in one place. Preview, print or download it."
       />
+
+      <PrintChoices workspace={workspace} value={shared} onChange={setShared} maxMonth={thisMonth} />
 
       <div className="report-library-tools">
         <label className="report-library-search">
@@ -141,7 +144,7 @@ export default function ReportLibraryPage({
                 key={entry.id}
                 def={entry}
                 ctx={ctx}
-                presetSiteId={presetSiteId}
+                shared={shared}
               />
             ))}
           </div>
@@ -154,39 +157,50 @@ export default function ReportLibraryPage({
 function ReportEntryCard({
   def,
   ctx,
-  presetSiteId,
+  shared,
 }: {
   def: ReportDefinition;
   ctx: ReportRunContext;
-  presetSiteId: string | null;
+  shared: SharedChoices;
 }) {
   const { workspace } = ctx;
   const has = (kind: ReportDefinition["scopes"][number]) => def.scopes.includes(kind);
   const siteOptional = has("agency"); // agency reports may run for all homes
   const sites = workspace.sites;
-  const [siteId, setSiteId] = useState<string>(
-    presetSiteId ?? (siteOptional ? "" : (sites[0]?.id ?? "")),
-  );
+  const startSiteId = shared.siteId || (siteOptional ? "" : (sites[0]?.id ?? ""));
+  const [siteId, setSiteId] = useState<string>(startSiteId);
   const individuals = useMemo(
     () =>
       workspace.individuals.filter((person) => !siteId || person.siteId === siteId),
     [workspace.individuals, siteId],
   );
-  const [individualId, setIndividualId] = useState<string>("");
+  const [individualId, setIndividualId] = useState<string>(shared.individualId);
   const [recordId, setRecordId] = useState<string>("");
   const [recordOptions, setRecordOptions] = useState<ReportRecordOption[]>([]);
   // Empty-states journey: "Nothing on file yet" is only said once the
   // record list has answered; until then the picker is still loading.
   const [recordsLoaded, setRecordsLoaded] = useState(false);
   const [staffUserId, setStaffUserId] = useState<string>("");
-  const [monthKey, setMonthKey] = useState<string>(() => monthKeyFrom(centralTodayIso()));
+  const [monthKey, setMonthKey] = useState<string>(shared.monthKey);
   const [allMonths, setAllMonths] = useState(false);
   const [year, setYear] = useState<number>(() => Number(centralTodayIso().slice(0, 4)));
   const [from, setFrom] = useState<string>(() => daysAgoIso(13));
   const [to, setTo] = useState<string>(() => centralTodayIso());
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [done, setDone] = useState("");
+  const { run: make, busy, error, done, preview } = useReportRun(def, ctx);
+
+  // The page's "Print for" choices reach every report; a report changed on
+  // its own keeps that change until the shared choice moves again. "Choose in
+  // each report" puts every report back where it started.
+  useEffect(() => {
+    setSiteId(startSiteId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shared.siteId]);
+  useEffect(() => {
+    setIndividualId(shared.individualId);
+  }, [shared.individualId]);
+  useEffect(() => {
+    setMonthKey(shared.monthKey);
+  }, [shared.monthKey]);
 
   // Keep the Individual pick inside the chosen home.
   useEffect(() => {
@@ -225,29 +239,16 @@ function ReportEntryCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [def.id, def.recordKind, recordDeps]);
 
-  async function run(mode: "download" | "print") {
-    setBusy(true);
-    setError("");
-    setDone("");
-    try {
-      const scope: ReportScopeSelection = {
-        siteId: siteId || null,
-        individualId: individualId || null,
-        recordId: recordId || null,
-        staffUserId: staffUserId || null,
-        from,
-        to,
-        monthKey: allMonths ? null : monthKey,
-        year,
-      };
-      const file = await REPORT_RUNNERS[def.id](ctx, scope);
-      setDone(printableDoneMessage(mode, await openPrintable(file.name, file.blob, mode)));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "That report could not be built.");
-    } finally {
-      setBusy(false);
-    }
-  }
+  const run = (mode: ReportRunMode) => make(mode, {
+    siteId: siteId || null,
+    individualId: individualId || null,
+    recordId: recordId || null,
+    staffUserId: staffUserId || null,
+    from,
+    to,
+    monthKey: allMonths ? null : monthKey,
+    year,
+  });
 
   const monthOptional = (def.id === "hm-checklists" || def.id === "service-logs");
   // Empty-states journey: a record report with nothing on file has nothing
@@ -255,6 +256,7 @@ function ReportEntryCard({
   const recordReport = has("record") && Boolean(def.recordKind);
   const nothingOnFile = recordReport && recordsLoaded && recordOptions.length === 0;
   const recordsPending = recordReport && !recordsLoaded;
+  const blocked = busy !== null || nothingOnFile || recordsPending;
 
   return (
     <article className="panel report-card">
@@ -384,7 +386,7 @@ function ReportEntryCard({
           {error}
         </p>
       )}
-      {done && !error && <p className="quiet-note">{done}</p>}
+      {done && !error && <p className="quiet-note" role="status">{done}</p>}
 
       {nothingOnFile && (
         <p className="quiet-note">
@@ -393,21 +395,17 @@ function ReportEntryCard({
         </p>
       )}
       <div className="report-card-actions">
-        <button
-          className="button primary"
-          disabled={busy || nothingOnFile || recordsPending}
-          onClick={() => void run("download")}
-        >
-          <Download size={16} /> Download PDF
+        <button className="button" disabled={blocked} onClick={() => void run("preview")}>
+          <Eye size={18} aria-hidden="true" /> {busy === "preview" ? "Preparing…" : "Preview"}
         </button>
-        <button
-          className="button"
-          disabled={busy || nothingOnFile || recordsPending}
-          onClick={() => void run("print")}
-        >
-          <Printer size={16} /> Print
+        <button className="button" disabled={blocked} onClick={() => void run("print")}>
+          <Printer size={18} aria-hidden="true" /> {busy === "print" ? "Preparing…" : "Print"}
+        </button>
+        <button className="button primary" disabled={blocked} onClick={() => void run("download")}>
+          <Download size={18} aria-hidden="true" /> {busy === "download" ? "Preparing…" : "Download PDF"}
         </button>
       </div>
+      {preview}
     </article>
   );
 }

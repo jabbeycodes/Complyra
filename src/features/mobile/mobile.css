@@ -1455,6 +1455,16 @@ button.msh-site-chip:active,
   flex: 1;
 }
 
+/* T691: Close, Preview, Download and Print, two to a row on a phone. */
+.report-run-actions {
+  flex-wrap: wrap;
+}
+
+.report-run-actions .msh-button {
+  flex: 1 1 40%;
+  min-height: var(--tap-min);
+}
+
 /* The MAR's own tab bar — a pill segmented control. Batches 28–30:
  * the shell's floating navigation is present on the MAR too, so in
  * the shell the tab bar stacks just above the pill (rule below)

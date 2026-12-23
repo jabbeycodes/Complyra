@@ -29,6 +29,7 @@ import {
   type QaAuditorGrant,
 } from "./qaAuditorGrant";
 import { notifyReadinessChanged } from "./readinessSignal";
+import { readAllRows } from "./readAllRows";
 import { isRawErrorText } from "./plainErrors";
 import { agencyIdentityFromRow, normalizeAgencyIdentity, type AgencyIdentity } from "./agencyIdentity";
 import { parseRequirementScorecard } from "./scorecard";
@@ -610,6 +611,7 @@ import {
   validateGerDraft,
   validateGerResolution,
   type GerReport,
+  type GerReportFilter,
   type GerReportDraft,
   type GerResolutionPatch,
 } from "./ger";
@@ -5157,7 +5159,7 @@ export class HostedApi implements ComplyraApi {
     };
   }
 
-  async getIspData(individualId: string): Promise<{
+  async getIspData(individualId: string, range?: { from: string; to: string }): Promise<{
     programs: IspProgramView[];
     scoringMethods: IspScoringMethod[];
     notes: ShiftNoteView[];
@@ -5204,21 +5206,35 @@ export class HostedApi implements ComplyraApi {
       .order("name", { ascending: true });
     throwIf(methodError, "Could not load scoring methods.");
     const scoringMethods = (methodRows ?? []).map((row) => this.mapIspScoringMethod(row));
-    const { data: noteRows, error: noteError } = await this.client
+    const noteQuery = () => this.client
       .from("shift_notes")
-      .select("*")
+      .select("*", range ? { count: "exact" } : undefined)
       .eq("agency_id", session.agencyId)
       .eq("individual_id", individualId)
       .is("deleted_at", null)
       .order("note_date", { ascending: false })
       .order("created_at", { ascending: false })
-      .limit(30);
-    throwIf(noteError, "Could not load shift notes.");
-    const noteIds = (noteRows ?? []).map((row) => String(row.id));
-    const { data: scoreRows, error: scoreError } = noteIds.length
-      ? await this.client.from("shift_note_task_scores").select("*").in("note_id", noteIds)
-      : { data: [], error: null };
-    throwIf(scoreError, "Could not load note scores.");
+      .order("id", { ascending: true });
+    let noteRows: Record<string, unknown>[];
+    if (range) {
+      // T690: a printed month holds every note in it, not the newest 30.
+      noteRows = await readAllRows(
+        (first, last) => noteQuery().gte("note_date", range.from).lte("note_date", range.to).range(first, last),
+        "Could not load every shift note in those dates. Try again.",
+      );
+    } else {
+      const { data, error } = await noteQuery().limit(30);
+      throwIf(error, "Could not load shift notes.");
+      noteRows = data ?? [];
+    }
+    const noteIds = noteRows.map((row) => String(row.id));
+    // A few notes at a time: up to 60 scored tasks each, and one read returns 1,000 rows at most.
+    const scorePages = await Promise.all(
+      Array.from({ length: Math.ceil(noteIds.length / 15) }, (_, page) =>
+        this.client.from("shift_note_task_scores").select("*").in("note_id", noteIds.slice(page * 15, page * 15 + 15))),
+    );
+    for (const page of scorePages) throwIf(page.error, "Could not load note scores.");
+    const scoreRows = scorePages.flatMap((page) => page.data ?? []);
     const tasksByProgram = new Map<string, IspProgramTask[]>();
     for (const row of taskRows ?? []) {
       const list = tasksByProgram.get(String(row.program_id)) ?? [];
@@ -5237,7 +5253,7 @@ export class HostedApi implements ComplyraApi {
       for (const task of tasks) taskTitleById.set(task.id, task.title);
     }
     const scoresByNote = new Map<string, ShiftNoteView["scores"]>();
-    for (const row of scoreRows ?? []) {
+    for (const row of scoreRows) {
       const list = scoresByNote.get(String(row.note_id)) ?? [];
       list.push({
         id: String(row.id),
@@ -5258,7 +5274,7 @@ export class HostedApi implements ComplyraApi {
         acknowledgements: acknowledgements.filter((ack) => ack.programId === program.id),
       })),
       scoringMethods,
-      notes: (noteRows ?? []).map((row) => {
+      notes: noteRows.map((row) => {
         const program = programs.find((item) => item.id === String(row.program_id));
         return {
           id: String(row.id),
@@ -8555,6 +8571,22 @@ export class HostedApi implements ComplyraApi {
       actedByName: String(row.acted_by_name ?? ""),
       createdAt: String(row.created_at ?? ""),
     }));
+  }
+
+  async listAppointments(individualId: string): Promise<Appointment[]> {
+    const session = await this.requireSession();
+    const rows = await readAllRows(
+      (first, last) => this.client
+        .from("appointments")
+        .select("*", { count: "exact" })
+        .eq("agency_id", session.agencyId)
+        .eq("individual_id", individualId)
+        .order("starts_on", { ascending: true })
+        .order("id", { ascending: true })
+        .range(first, last),
+      "Could not load every appointment. Try again.",
+    );
+    return visibleAppointments(rows.map(mapAppointment), canManageAppointments(session.roleKey));
   }
 
   async createAppointment(input: AppointmentDraft & { individualId: string }) {
@@ -13493,20 +13525,25 @@ export class HostedApi implements ComplyraApi {
     return report;
   }
 
-  async listGerReports(input: { siteId: string }): Promise<GerReport[]> {
+  async listGerReports(input: GerReportFilter): Promise<GerReport[]> {
     const session = await this.requireSession();
     if (!canViewGerReports(session)) return [];
     if (!canAccessSite(session, input.siteId) && session.roleKey !== "nurse") return [];
-    const { data, error } = await this.client
-      .from("ger_reports")
-      .select("*")
-      .eq("agency_id", session.agencyId)
-      .eq("site_id", input.siteId);
-    throwIf(error, "Could not load event reports.");
-    const rows = (data ?? []).map((row) =>
-      gerReportFromRow(row as Record<string, unknown>),
-    );
-    await this.queueGerOverdueAlerts(session, rows);
+    const { individualId, from, to } = input;
+    const found = await readAllRows((first, last) => {
+      let query = this.client
+        .from("ger_reports")
+        .select("*", { count: "exact" })
+        .eq("agency_id", session.agencyId)
+        .eq("site_id", input.siteId);
+      if (individualId) query = query.or(`individual_id.eq.${individualId},linked_individual_ids.cs.{${individualId}}`);
+      if (from) query = query.gte("event_date", from);
+      if (to) query = query.lte("event_date", to);
+      return query.order("event_date", { ascending: false }).order("id", { ascending: true }).range(first, last);
+    }, "Could not load every event report. Try again.");
+    const rows = found.map((row) => gerReportFromRow(row));
+    // Overdue alerts go out when the home's list is opened, not when one person's month is printed.
+    if (!individualId) await this.queueGerOverdueAlerts(session, rows);
     return sortGerReports(rows);
   }
 
@@ -13969,20 +14006,34 @@ export class HostedApi implements ComplyraApi {
   async listHealthTrackEntries(input: {
     individualId: string;
     kind?: HealthTrackKind;
+    range?: { from: string; to: string };
   }): Promise<HealthTrackEntry[]> {
     const session = await this.requireSession();
     if (!canViewHealthTrack(session)) return [];
     await this.assertBehaviorIndividual(session, input.individualId);
-    let query = this.client
-      .from("health_track_entries")
-      .select("*")
-      .eq("agency_id", session.agencyId)
-      .eq("individual_id", input.individualId);
-    if (input.kind) query = query.eq("kind", input.kind);
-    const { data, error } = await query.order("occurred_on", {
-      ascending: false,
-    });
-    throwIf(error, "Could not load health records.");
+    const { range } = input;
+    const newestFirst = () => {
+      let query = this.client
+        .from("health_track_entries")
+        .select("*", range ? { count: "exact" } : undefined)
+        .eq("agency_id", session.agencyId)
+        .eq("individual_id", input.individualId);
+      if (input.kind) query = query.eq("kind", input.kind);
+      if (range) query = query.gte("occurred_on", range.from).lte("occurred_on", range.to);
+      return query.order("occurred_on", { ascending: false });
+    };
+    let data: unknown[] | null;
+    if (range) {
+      // T690: voided rows are dropped below, so the caller could not tell a full list from one cut at 1,000.
+      data = await readAllRows(
+        (first, last) => newestFirst().order("id", { ascending: true }).range(first, last),
+        "Could not load every health record in those dates. Try again.",
+      );
+    } else {
+      const read = await newestFirst();
+      throwIf(read.error, "Could not load health records.");
+      data = read.data;
+    }
     // T493: voided entries stay on the record but leave the active list.
     // Filtered here (not in SQL) so the read works before and after the
     // void columns land on a database.
@@ -13996,6 +14047,8 @@ export class HostedApi implements ComplyraApi {
       ...row,
       recordedByName: names.get(row.recordedByUserId) || "Staff member",
     }));
+    // Printing one month raises no alerts; opening the records does.
+    if (range) return rows;
     for (const row of rows) {
       if (isImmunizationOverdue(row, rows)) await this.emitHealthAlert(session, row);
     }
@@ -16017,19 +16070,22 @@ export class HostedApi implements ComplyraApi {
     if (!canSeeMeds(session.roleKey)) {
       throw new Error("You cannot view the medication record.");
     }
-    const { data, error } = await this.client
-      .from("med_dose_marks")
-      .select("*")
-      .eq("agency_id", session.agencyId)
-      .eq("individual_id", individualId)
-      .gte("dose_date", fromDate.slice(0, 10))
-      .lte("dose_date", toDate.slice(0, 10))
-      .order("dose_date", { ascending: true })
-      .order("dose_time", { ascending: true });
-    throwIf(error, "Could not load the medication record.");
-    return ((data ?? []) as Array<Record<string, unknown>>).map((row) =>
-      this.mapMedDoseMark(row),
+    // T690: every mark, or an error. A short list would count given doses as having no record.
+    const rows = await readAllRows(
+      (first, last) => this.client
+        .from("med_dose_marks")
+        .select("*", { count: "exact" })
+        .eq("agency_id", session.agencyId)
+        .eq("individual_id", individualId)
+        .gte("dose_date", fromDate.slice(0, 10))
+        .lte("dose_date", toDate.slice(0, 10))
+        .order("dose_date", { ascending: true })
+        .order("dose_time", { ascending: true })
+        .order("id", { ascending: true })
+        .range(first, last),
+      "Could not load the whole medication record. Try again.",
     );
+    return rows.map((row) => this.mapMedDoseMark(row));
   }
 
   async markMedDose(

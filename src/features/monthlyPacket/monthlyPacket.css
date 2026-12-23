@@ -1,0 +1,29 @@
+/* T690: the clinician packet block on the chart Overview, a twin of the emergency sheet block. */
+.monthly-packet {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  padding: 1rem;
+  border: 1px solid var(--color-rule);
+  border-radius: 16px;
+  font-size: 1rem;
+}
+
+.monthly-packet > h3,
+.monthly-packet > p,
+.monthly-packet .print-download-row {
+  margin: 0;
+}
+
+.monthly-packet > label {
+  display: grid;
+  gap: 0.25rem;
+  max-width: 20rem;
+  font-weight: 600;
+}
+
+.monthly-packet select,
+.monthly-packet .print-download-row .button {
+  min-height: var(--tap-min);
+  font-size: 1rem;
+}

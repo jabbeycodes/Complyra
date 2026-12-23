@@ -9,6 +9,8 @@ import type { Medication } from "../data/chart";
 import type { ConsultationForm, ConsultationFormFields } from "../data/consultationForms";
 import { formatAllergiesLabel, type IndividualProfile } from "../data/planStack";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { plainDates } from "./printText";
+import { RULE } from "./layout";
 
 const NOT_ON_FILE = "Not on file";
 
@@ -24,7 +26,7 @@ const COLUMN_GUTTER = 16;
 
 function present(value: string | null | undefined) {
   const trimmed = (value ?? "").trim();
-  return trimmed || NOT_ON_FILE;
+  return plainDates(trimmed) || NOT_ON_FILE;
 }
 
 function slug(value: string) {
@@ -451,8 +453,9 @@ function drawMedHeader(
   columns: { label: string; width: number }[],
 ) {
   y = ensureSpace(doc, y, 22);
-  doc.setFillColor(232, 224, 212);
-  doc.rect(margin, y, 504, 18, "F");
+  doc.setDrawColor(...RULE);
+  doc.setLineWidth(0.5);
+  doc.rect(margin, y, 504, 18);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(8);
   doc.setTextColor(47, 70, 48);

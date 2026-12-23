@@ -202,6 +202,15 @@ export const REPORT_LIBRARY: ReportDefinition[] = [
     roles: ALL_LIBRARY_ROLES,
   },
   {
+    id: "clinician-packet",
+    title: "Clinician monthly packet",
+    description:
+      "One Individual's month for their doctor or nurse to read and sign: medicines, health records, visits, events, goals and notes.",
+    module: "Individual records",
+    scopes: ["site", "individual", "month"],
+    roles: ALL_LIBRARY_ROLES,
+  },
+  {
     id: "shift-notes-report",
     title: "Shift notes report",
     description:
@@ -253,6 +262,15 @@ export const REPORT_LIBRARY: ReportDefinition[] = [
     description: "The current care plan document version on an Individual's chart.",
     module: "Individual records",
     scopes: ["site", "individual"],
+    roles: ALL_LIBRARY_ROLES,
+  },
+
+  {
+    id: "expiring-orders",
+    title: "Expiring medication orders",
+    description: "Active medicine orders that are past review or due for one soon, soonest first.",
+    module: "Individual records",
+    scopes: ["agency"],
     roles: ALL_LIBRARY_ROLES,
   },
 
@@ -334,7 +352,7 @@ export const REPORT_LIBRARY_EXTENSION_POINTS: {
   },
   {
     module: "Medication orders & reconciliation",
-    plannedReports: ["Expiring medication orders report", "Reconciliation history"],
+    plannedReports: ["Reconciliation history"],
     blockedOn: "PR #120 (feature/medication-orders)",
   },
   {
