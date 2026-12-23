@@ -187,6 +187,7 @@ import MedicationOrdersPage from "./features/medicationOrders/MedicationOrdersPa
 import { CarFront as MileageNavIcon } from "lucide-react";
 import MileagePage from "./features/mileage/MileagePage";
 import ReportLibraryPage from "./features/reports/ReportLibraryPage";
+import { rememberPrint } from "./data/printChoices";
 // HR-EMPLOYEE-HUB (2026-09-16)
 import { Briefcase } from "lucide-react";
 import EmployeeHubPage from "./features/employeeHub/EmployeeHubPage";
@@ -445,7 +446,6 @@ function WorkspaceApp() {
   const [accessNotice, setAccessNotice] = useState<AccessNotice | null>(null);
   // Where a chart's Back button returns: the page (and site) it was opened from.
   const [chartReturn, setChartReturn] = useState<{ page: string; siteId: string | null } | null>(null);
-  const [reportSitePreset, setReportSitePreset] = useState<string | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [packet, setPacket] = useState<PacketDetail | null>(null);
   const [globalQuery, setGlobalQuery] = useState("");
@@ -1788,7 +1788,6 @@ function WorkspaceApp() {
                 <button
                   key={name}
                   onClick={() => {
-                    if (name === "Report Library") setReportSitePreset(null);
                     // A fresh nav entry lands on the review queue, not on
                     // whichever extraction was last selected.
                     if (name === "Extraction review") setExtractionUploadId(null);
@@ -2370,7 +2369,7 @@ function WorkspaceApp() {
                   onOpenIndividual={(name) => openPersonChart(name)}
                   onOpenPage={(next) => navigate(next)}
                   onOpenReports={(siteId) => {
-                    setReportSitePreset(siteId);
+                    rememberPrint(session, { siteId }, workspace?.individuals ?? []);
                     navigate("Report Library");
                   }}
                 />
@@ -3404,7 +3403,7 @@ function WorkspaceApp() {
               {/* QA-AUDIT-PAGE (2026-09-14) */}
               {page === "QA Review" && <QaAuditsPage />}
               {page === "Report Library" && (
-                <ReportLibraryPage presetSiteId={reportSitePreset} />
+                <ReportLibraryPage />
               )}
               {page === "Settings" && !session.platformAdmin && (
                 <AgencySettings
