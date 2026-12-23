@@ -661,9 +661,16 @@ main .checkbox-row input[type="checkbox"],
 .site-review fieldset {
   margin-top: 12px;
 }
+/* The label wraps instead of running under its count, and is no smaller than
+   the count beside it (a text button is one line of 11px by default). */
 .status-mix-legend li .text-button {
   justify-content: flex-start;
   text-align: left;
+  white-space: normal;
+  font-size: inherit;
+}
+.app-shell.mobile-context .status-mix-legend li .text-button {
+  min-height: var(--tap-min);
 }
 .panel-head + :is(.readiness-banner, .clearance-banner) {
   margin-top: 12px;
