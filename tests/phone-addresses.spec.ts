@@ -88,6 +88,52 @@ test("T658: Back from a full page opened over the shell returns to the phone scr
   await expect(page.locator(".topbar")).toHaveCount(0);
 });
 
+test("T658/T727: the landing page opened from My Tasks comes back with Back and opens again with Forward", async ({ page }) => {
+  await openPhone(page);
+  await page.getByRole("navigation", { name: "Mobile" }).getByRole("button", { name: /Tasks/ }).click();
+  await expect(page).toHaveURL(/#\/tasks$/);
+  // A task about the whole home, not one person, opens the Overview page.
+  await page.locator(".msh-main .msh-row", { hasText: "Site-wide" }).first().click();
+  await expect(page.locator(".topbar")).toBeVisible();
+  await expect(page).toHaveURL(/#\/overview$/);
+  await page.goBack();
+  await expect(title(page)).toHaveText("My Tasks");
+  await expect(page).toHaveURL(/#\/tasks$/);
+  await page.goForward();
+  await expect(page.locator(".topbar")).toBeVisible();
+  await expect(page.locator(".msh-shell")).toHaveCount(0);
+  // A phone address followed over the open page reopens the phone screen.
+  await page.evaluate(() => { window.location.hash = "#/health"; });
+  await expect(title(page)).toHaveText("Health");
+  await expect(page.locator(".topbar")).toHaveCount(0);
+});
+
+test("T653/T658: Scheduling and a screen with its own address hand the address to each other", async ({ page }) => {
+  await openPhone(page);
+  const tile = (name: RegExp) => page.getByRole("dialog", { name: "More" }).getByRole("button", { name });
+  const more = page.getByRole("navigation", { name: "Mobile" }).getByRole("button", { name: /More/ });
+  await more.click();
+  await tile(/^Health/).click();
+  await expect(page).toHaveURL(/#\/health$/);
+  await more.click();
+  await tile(/^Scheduling/).click();
+  await expect(title(page)).toHaveText("Scheduling");
+  await expect(page).toHaveURL(/#\/scheduling$/);
+  await more.click();
+  await tile(/^Time Clock/).click();
+  await expect(title(page)).toHaveText("Time clock");
+  await expect(page).toHaveURL(/#\/time-clock$/);
+  await more.click();
+  await expect(tile(/^Time Clock/)).toHaveAttribute("aria-current", "page");
+  await page.getByRole("button", { name: "Close more menu" }).first().click({ position: { x: 5, y: 5 } });
+  await page.goBack();
+  await expect(title(page)).toHaveText("Scheduling");
+  await expect(page).toHaveURL(/#\/scheduling$/);
+  await page.goBack();
+  await expect(title(page)).toHaveText("Health");
+  await expect(page).toHaveURL(/#\/health$/);
+});
+
 test("T658: a phone link opened on a computer opens the matching page", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/#/time-clock");
@@ -129,6 +175,19 @@ test("T660: notices carry a day, can be searched, and state the exact unread cou
   await page.getByRole("searchbox", { name: "Search notifications" }).fill("zz-no-such-notice");
   await expect(page.getByText("No notifications match your search.")).toBeVisible();
   await page.getByRole("searchbox", { name: "Search notifications" }).fill("");
+  await expect(rows).toHaveCount(before);
+  // T652's type choice and this search narrow the same list together.
+  const type = page.getByRole("combobox", { name: "Show notification type" });
+  await type.click();
+  await page.getByRole("option").nth(1).click();
+  const ofType = Number(/\((\d+)\)/.exec((await type.textContent())!)![1]);
+  expect(await rows.count()).toBeGreaterThan(0);
+  expect(await rows.count()).toBeLessThanOrEqual(ofType);
+  await page.getByRole("searchbox", { name: "Search notifications" }).fill("zz-no-such-notice");
+  await expect(rows).toHaveCount(0);
+  await page.getByRole("searchbox", { name: "Search notifications" }).fill("");
+  await type.click();
+  await page.getByRole("option", { name: /^All types/ }).click();
   await expect(rows).toHaveCount(before);
   await page.getByRole("button", { name: "Unread only" }).click();
   await expect(page.locator(".msh-notif-day .msh-row:not(.msh-row-unread)")).toHaveCount(0);
