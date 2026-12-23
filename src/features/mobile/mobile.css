@@ -2223,6 +2223,67 @@ html:has(.msh-bottomnav-remnant) {
   color: var(--purple-dark);
 }
 
+/* The card's own words open its details; the actions sit below, apart. */
+.msh-sched-open {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: calc(100% + 32px);
+  min-height: var(--tap-min);
+  margin: -14px -16px 0;
+  padding: 14px 16px 6px;
+  border: 0;
+  border-radius: 18px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.msh-sched-open:last-child {
+  margin-bottom: -14px;
+  padding-bottom: 14px;
+}
+.msh-sched-none {
+  margin: 0 0 10px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: var(--white);
+  color: var(--text);
+  font-size: 15.5px;
+  line-height: 1.45;
+}
+.msh-list + .msh-sched-none {
+  margin-top: 10px;
+}
+.msh-sched-facts {
+  margin: 0 0 14px;
+}
+.msh-sched-facts > div {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--color-line);
+}
+.msh-sched-facts dt {
+  color: var(--muted);
+  font-size: 14px;
+}
+.msh-sched-facts dd {
+  margin: 2px 0 0;
+  font-size: 16.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.msh-sched-actions + .msh-day-heading {
+  margin-top: 18px;
+}
+.msh-sched-todo {
+  margin: 0 0 14px;
+  padding-left: 20px;
+  font-size: 15.5px;
+  line-height: 1.6;
+}
+
 .msh-sched-actions {
   display: flex;
   flex-wrap: wrap;

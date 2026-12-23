@@ -35,7 +35,11 @@ import {
   accountabilityStateLabel,
   type ShiftAccountability,
 } from "../../data/shiftAccountability";
+import { isOpenForResponses, slotsLeft, type HrOpenShift } from "../../data/openShifts";
+import { shiftBlocksForSite } from "../../data/dueItems";
+import { openBlocksForDay } from "../coverage/coveragePlan";
 import {
+  chicagoShiftInstants,
   chicagoWallClock,
   dayHeading,
   shiftTouchesDate,
@@ -201,6 +205,94 @@ export function weekShiftsByHouse(input: {
     })),
     noHouse: week.filter((shift) => !shift.siteId).length,
   };
+}
+
+/** One thing nobody has taken yet: a shift with no name on it, or a posting. */
+export type OpenWeekItem =
+  | { kind: "shift"; id: string; shift: HrShift }
+  | { kind: "posting"; id: string; posting: HrOpenShift };
+
+export interface OpenWeek {
+  /** Still to be worked with nobody on it, soonest first; weekly postings last. */
+  items: OpenWeekItem[];
+  /** Shifts already over that nobody was put on. */
+  endedUnfilled: number;
+  /** The house's usual hours still ahead with no shift and no posting. */
+  notCovered: { date: string; startsAt: string; endsAt: string }[];
+}
+
+/**
+ * What is open at one house in one week. Three different facts, kept apart:
+ * an open shift exists and has nobody on it; a posting is offered to staff;
+ * "not covered" hours are neither, so they are never counted as open shifts.
+ * `postings` null = not read, and then no hours are called uncovered.
+ */
+export function openWeek(input: {
+  dates: readonly string[];
+  shifts: readonly HrShift[];
+  postings: readonly HrOpenShift[] | null;
+  hours: Parameters<typeof shiftBlocksForSite>[0] | null;
+  now: Date;
+}): OpenWeek {
+  const { dates, now } = input;
+  const inWeek = (startsAt: string, endsAt: string) =>
+    dates.some((date) => shiftTouchesDate(startsAt, endsAt, date));
+  const live = input.shifts.filter((row) => row.status !== "cancelled" && inWeek(row.startsAt, row.endsAt));
+  const nobody = live.filter((row) => !row.staffId);
+  const ahead = nobody.filter((row) => Date.parse(row.endsAt) > now.getTime());
+  const postings = (input.postings ?? []).filter(
+    (row) =>
+      isOpenForResponses(row, now) &&
+      slotsLeft(row) > 0 &&
+      (row.kind === "permanent"
+        ? !row.effectiveFrom || row.effectiveFrom <= dates[dates.length - 1]
+        : Boolean(row.startsAt && row.endsAt) && inWeek(row.startsAt!, row.endsAt!)),
+  );
+  const startOf = (item: OpenWeekItem) =>
+    item.kind === "shift" ? Date.parse(item.shift.startsAt) : item.posting.startsAt ? Date.parse(item.posting.startsAt) : Infinity;
+  const items: OpenWeekItem[] = [
+    ...ahead.map((shift) => ({ kind: "shift" as const, id: shift.id, shift })),
+    ...postings.map((posting) => ({ kind: "posting" as const, id: posting.id, posting })),
+  ].sort((a, b) => {
+    const [x, y] = [startOf(a), startOf(b)];
+    return x === y ? 0 : x - y;
+  });
+
+  const existing = [
+    ...live.map((row) => ({ id: row.id, staffId: row.staffId, staffName: "", startsAt: row.startsAt, endsAt: row.endsAt })),
+    ...(input.postings ?? []).flatMap((row) =>
+      row.status === "open" && row.startsAt && row.endsAt
+        ? [{ id: row.id, staffId: null, staffName: "", startsAt: row.startsAt, endsAt: row.endsAt }]
+        : [],
+    ),
+  ];
+  const blocks = input.hours && input.postings ? shiftBlocksForSite(input.hours) : null;
+  return {
+    items,
+    endedUnfilled: nobody.length - ahead.length,
+    notCovered: blocks
+      ? dates.flatMap((date) =>
+          openBlocksForDay({ date, blocks, existing, now }).map((block) => ({
+            date,
+            ...chicagoShiftInstants(date, block.start, block.end),
+          })),
+        )
+      : [],
+  };
+}
+
+/** The line under "Open shifts" when there are none, so nobody has to guess. */
+export function noOpenShiftsText(input: {
+  week: OpenWeek;
+  siteName: string;
+  postingsRead: boolean;
+}): string {
+  const { week, siteName, postingsRead } = input;
+  if (!postingsRead) return "We could not check every open shift just now, so there may be some that are not listed.";
+  const ended = week.endedUnfilled;
+  return `No open shifts left at ${siteName} this week.${
+    ended > 0 ? ` ${shiftCountText(ended)} already ended with nobody assigned.` : ""
+  }`;
 }
 
 /** "1 shift", "4 shifts". */

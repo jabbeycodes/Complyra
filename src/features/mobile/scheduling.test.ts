@@ -1,10 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { HrShift, HrTimeOffRequest } from "../../data/hr";
+import type { HrOpenShift } from "../../data/openShifts";
 import type { ShiftAccountability } from "../../data/shiftAccountability";
 import {
   accountabilityLine,
   approvedTimeOffCovering,
+  noOpenShiftsText,
+  openWeek,
   pickYourShift,
   shiftCentralDateSpan,
   shiftTimeLabel,
@@ -338,4 +341,93 @@ test("T724: the week's shifts are counted per house, the way Team Schedule count
   });
   assert.deepEqual(houses.map((house) => [house.name, house.count]), [["Cedar House", 0], ["Willow House", 2]]);
   assert.equal(noHouse, 1);
+});
+
+/* ------------------------------ open shifts ------------------------------ */
+
+const OPEN_DATES = ["2026-10-25", "2026-10-26", "2026-10-27", "2026-10-28", "2026-10-29", "2026-10-30", "2026-10-31"];
+const HOURS = {
+  dayShiftStart: "07:00",
+  dayShiftEnd: "15:00",
+  eveningShiftStart: "15:00",
+  eveningShiftEnd: "23:00",
+  overnightShiftStart: "23:00",
+  overnightShiftEnd: "07:00",
+};
+const FRI_NOON = new Date("2026-10-30T17:00:00.000Z");
+
+function posting(partial: Partial<HrOpenShift>): HrOpenShift {
+  return {
+    id: "os-1",
+    agencyId: "agency-1",
+    siteId: CEDAR,
+    kind: "temporary",
+    audience: "site",
+    title: "Evening cover",
+    startsAt: "2026-10-31T20:00:00.000Z",
+    endsAt: "2026-11-01T04:00:00.000Z",
+    days: [],
+    windowStart: null,
+    windowEnd: null,
+    effectiveFrom: null,
+    weeklyHours: 0,
+    notes: "",
+    slots: 1,
+    filledCount: 0,
+    pickupMode: "first_come",
+    status: "open",
+    postedBy: "sarah",
+    postedByName: "Sarah Mitchell",
+    createdAt: "2026-10-28T12:00:00.000Z",
+    ...partial,
+  };
+}
+
+const week = (partial: Partial<Parameters<typeof openWeek>[0]>) =>
+  openWeek({ dates: OPEN_DATES, shifts: [], postings: [], hours: null, now: FRI_NOON, ...partial });
+
+test("open shifts are the unassigned shifts and postings still ahead, soonest first", () => {
+  const result = week({
+    shifts: [
+      shift({ id: "open-fri" }),
+      shift({ id: "taken", staffId: "p1" }),
+      shift({ id: "gone", status: "cancelled" }),
+      shift({ id: "over", startsAt: "2026-10-27T20:00:00.000Z", endsAt: "2026-10-28T04:00:00.000Z" }),
+      shift({ id: "next-week", startsAt: "2026-11-05T20:00:00.000Z", endsAt: "2026-11-06T04:00:00.000Z" }),
+    ],
+    postings: [
+      posting({ id: "weekly", kind: "permanent", startsAt: null, endsAt: null, effectiveFrom: "2026-10-26" }),
+      posting({ id: "sat" }),
+      posting({ id: "full", filledCount: 1 }),
+      posting({ id: "later", kind: "permanent", startsAt: null, endsAt: null, effectiveFrom: "2026-11-09" }),
+    ],
+  });
+  assert.deepEqual(result.items.map((item) => item.id), ["open-fri", "sat", "weekly"]);
+  assert.equal(result.endedUnfilled, 1);
+});
+
+test("hours nobody is scheduled for are called not covered, never open shifts", () => {
+  const result = week({ hours: HOURS, shifts: [shift({ staffId: "p1" })], postings: [posting({})] });
+  assert.deepEqual(result.items.map((item) => item.id), ["os-1"]);
+  // Friday: evening is staffed. Saturday: evening is posted. Earlier days are over.
+  assert.deepEqual(
+    result.notCovered.map((row) => `${row.date} ${shiftTimeLabel(row.startsAt, row.endsAt)}`),
+    [
+      "2026-10-30 11:00 PM – 7:00 AM next day",
+      "2026-10-31 7:00 AM – 3:00 PM",
+      "2026-10-31 11:00 PM – 7:00 AM next day",
+    ],
+  );
+});
+
+test("with none open the line says so, and never claims it when postings were not read", () => {
+  const none = week({ shifts: [shift({ staffId: "p1" })] });
+  const say = (value: typeof none, postingsRead = true) =>
+    noOpenShiftsText({ week: value, siteName: "Cedar House", postingsRead });
+  assert.equal(say(none), "No open shifts left at Cedar House this week.");
+  const over = week({ shifts: [shift({ startsAt: "2026-10-27T20:00:00.000Z", endsAt: "2026-10-28T04:00:00.000Z" })] });
+  assert.match(say(over), /1 shift already ended with nobody assigned\./);
+  const unread = week({ hours: HOURS, postings: null });
+  assert.deepEqual(unread.notCovered, []);
+  assert.match(say(unread, false), /could not check every open shift/);
 });
