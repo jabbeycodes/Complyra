@@ -103,24 +103,24 @@ const SEEDED_MATRIX: {
   {
     username: "sarah.mitchell",
     roleKey: "administrator",
-    tiles: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "myTasks", "individuals", "appointments", "checklists", "houseCard", "reports", "documents", "binderBoard", "qaReview"],
+    tiles: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "myTasks", "individuals", "staff", "appointments", "checklists", "houseCard", "reports", "documents", "binderBoard", "qaReview"],
     pill: ["home", "dashboard", "tasks", "people", "more"],
-    more: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "appointments", "checklists", "houseCard", "reports", "documents", "binderBoard", "qaReview"],
+    more: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "staff", "appointments", "checklists", "houseCard", "reports", "documents", "binderBoard", "qaReview"],
   },
   {
     username: "melissa.grant",
     roleKey: "program_manager",
     // T551: the PM's Checklists door opens Checklist assignments.
-    tiles: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "myTasks", "individuals", "appointments", "checklists", "houseCard", "reports", "documents", "binderBoard", "qaReview"],
+    tiles: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "myTasks", "individuals", "staff", "appointments", "checklists", "houseCard", "reports", "documents", "binderBoard", "qaReview"],
     pill: ["home", "dashboard", "tasks", "people", "more"],
-    more: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "appointments", "checklists", "houseCard", "reports", "documents", "binderBoard", "qaReview"],
+    more: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "staff", "appointments", "checklists", "houseCard", "reports", "documents", "binderBoard", "qaReview"],
   },
   {
     username: "james.wilson",
     roleKey: "house_manager",
-    tiles: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "myTasks", "individuals", "appointments", "checklists", "houseCard", "reports", "documents", "binderBoard", "qaReview"],
+    tiles: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "myTasks", "individuals", "staff", "appointments", "checklists", "houseCard", "reports", "documents", "binderBoard", "qaReview"],
     pill: ["home", "dashboard", "tasks", "people", "more"],
-    more: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "appointments", "checklists", "houseCard", "reports", "documents", "binderBoard", "qaReview"],
+    more: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "staff", "appointments", "checklists", "houseCard", "reports", "documents", "binderBoard", "qaReview"],
   },
   {
     username: "alex.morgan",
@@ -139,25 +139,25 @@ const SEEDED_MATRIX: {
   {
     username: "tanya.brooks",
     roleKey: "hr",
-    tiles: ["quickLog", "messages", "timeClock", "myHub", "myTasks", "binderBoard"],
+    tiles: ["quickLog", "messages", "timeClock", "myHub", "myTasks", "staff", "binderBoard"],
     pill: ["home", "tasks", "more"],
-    more: ["quickLog", "messages", "timeClock", "myHub", "binderBoard"],
+    more: ["quickLog", "messages", "timeClock", "myHub", "staff", "binderBoard"],
   },
   {
     username: "omar.haddad",
     // Former compliance administrator: the role was removed 2026-11-02
     // (founder decision) and its holders became administrators.
     roleKey: "administrator",
-    tiles: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "myTasks", "individuals", "appointments", "checklists", "houseCard", "reports", "documents", "binderBoard", "qaReview"],
+    tiles: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "myTasks", "individuals", "staff", "appointments", "checklists", "houseCard", "reports", "documents", "binderBoard", "qaReview"],
     pill: ["home", "dashboard", "tasks", "people", "more"],
-    more: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "appointments", "checklists", "houseCard", "reports", "documents", "binderBoard", "qaReview"],
+    more: ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "staff", "appointments", "checklists", "houseCard", "reports", "documents", "binderBoard", "qaReview"],
   },
   {
     username: "mark.delaney",
     roleKey: "auditor",
-    tiles: ["ispData", "health", "quickLog", "timeClock", "myHub", "myTasks", "individuals", "appointments", "houseCard", "reports", "documents", "binderBoard", "qaReview"],
+    tiles: ["ispData", "health", "quickLog", "timeClock", "myHub", "myTasks", "individuals", "staff", "appointments", "houseCard", "reports", "documents", "binderBoard", "qaReview"],
     pill: ["home", "tasks", "people", "more"],
-    more: ["ispData", "health", "quickLog", "timeClock", "myHub", "appointments", "houseCard", "reports", "documents", "binderBoard", "qaReview"],
+    more: ["ispData", "health", "quickLog", "timeClock", "myHub", "staff", "appointments", "houseCard", "reports", "documents", "binderBoard", "qaReview"],
   },
 ];
 
@@ -262,6 +262,7 @@ test("T671: a page opened from More keeps More marked; others claim nothing", ()
   assert.equal(activeBottomNavForPage("Appointments"), "more");
   assert.equal(activeBottomNavForPage("Employee Hub"), "more");
   assert.equal(activeBottomNavForPage("Documents"), "more", "T735");
+  assert.equal(activeBottomNavForPage("Staff"), "more", "T718");
   assert.equal(activeBottomNavForPage("Individual chart"), "people");
   assert.equal(activeBottomNavForPage("Overview"), "home");
   assert.equal(activeBottomNavForPage("Dashboard"), "dashboard");
@@ -288,6 +289,6 @@ test("the More sheet carries the tiles the pill does not", () => {
   );
   assert.deepEqual(
     moreSheetTiles(tiles).map((tile) => tile.id),
-    ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "appointments", "checklists", "houseCard", "reports", "documents", "binderBoard", "qaReview"],
+    ["ispData", "health", "quickLog", "messages", "scheduling", "timeClock", "myHub", "staff", "appointments", "checklists", "houseCard", "reports", "documents", "binderBoard", "qaReview"],
   );
 });

@@ -154,3 +154,99 @@ test.describe("on a phone-width screen", () => {
     await page.screenshot({ path: info.outputPath("phone-confirm-at-work.png") });
   });
 });
+
+// T717 / T718: account status is read-only for a program manager; Administrator
+// and HR (members.deactivate) act on it.
+async function signInTo(page: Page, username: string) {
+  await page.goto("/");
+  await fillSignIn(page, username);
+  await expect(page.locator(".topbar, .msh-main").first()).toBeVisible({ timeout: 30_000 });
+  await page.keyboard.press("Escape");
+}
+
+/** Marks a demo worker deactivated in the demo store, then signs in as someone else. */
+async function deactivateWorker(page: Page) {
+  await openStaff(page);
+  await page.getByLabel("Search staff").fill(WORKER);
+  await page.getByRole("button", { name: `Manage access for ${WORKER}` }).click();
+  const panel = page.getByRole("dialog", { name: `Access for ${WORKER}` });
+  await panel.getByRole("button", { name: "Deactivate account" }).click();
+  await panel.getByRole("textbox", { name: "Reason" }).fill("Moved away");
+  await panel.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Deactivate account" }).click();
+  await expect(panel.getByText("Sign-in is off")).toBeVisible();
+  await page.getByRole("button", { name: "Close dialog" }).click();
+  const menu = page.getByRole("button", { name: "Open navigation" });
+  if (await menu.isVisible()) await menu.click();
+  await page.getByRole("button", { name: /sign out/i }).first().click();
+  await expect(page.getByLabel("Provider code")).toBeVisible();
+}
+
+const statusCounts = async (page: Page) =>
+  (await page.getByLabel("Account status").locator("option").allTextContents()).map((text) => Number(text.match(/\((\d+)\)/)![1]));
+
+async function expectReadOnly(page: Page) {
+  await expect(page.getByRole("button", { name: /Manage access/ })).toHaveCount(0);
+  await expect(page.getByRole("columnheader", { name: "Access" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /(Dea|Rea)ctivate/ })).toHaveCount(0);
+}
+
+test("T717: a program manager sees the filter and its counts even when nobody is deactivated", async ({ page }) => {
+  await signInTo(page, "melissa.grant");
+  await page.evaluate(() => { location.hash = "#/staff"; });
+  const [current, off, everyone] = await statusCounts(page);
+  expect(current).toBeGreaterThan(0);
+  expect([off, everyone]).toEqual([0, current]);
+  await page.getByLabel("Account status").selectOption("deactivated");
+  await expect(page.getByText("When an administrator or HR deactivates an account")).toBeVisible();
+  await expectReadOnly(page);
+});
+
+test("T717: HR can act on an account", async ({ page }) => {
+  await signInTo(page, "tanya.brooks");
+  await page.evaluate(() => { location.hash = "#/staff"; });
+  await page.getByLabel("Search staff").fill(WORKER);
+  await page.getByRole("button", { name: `Manage access for ${WORKER}` }).click();
+  await expect(page.getByRole("dialog").getByRole("button", { name: "Deactivate account" })).toBeEnabled();
+});
+
+for (const width of [1440, 390]) {
+  test(`T717/T718: a program manager reads a leaver's status at ${width}px and cannot change it`, async ({ page }, info) => {
+    await deactivateWorker(page);
+    await page.setViewportSize({ width, height: 844 });
+    await signInTo(page, "melissa.grant");
+    if (width < 800) {
+      const nav = page.getByRole("navigation", { name: "Mobile" });
+      const picker = page.getByText("Select your home");
+      await picker.or(page.getByRole("heading", { name: /Today at/ })).first().waitFor();
+      if (await picker.isVisible()) await page.getByRole("button", { name: /Cedar House/ }).first().click();
+      await nav.getByRole("button", { name: "More", exact: true }).click();
+      const entry = page.getByRole("dialog", { name: "More" }).getByRole("button", { name: /^Staff/ });
+      expect((await entry.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+      await page.screenshot({ path: info.outputPath("more-staff.png") });
+      await entry.click();
+      await expect(nav.getByRole("button", { name: "More", exact: true })).toHaveAttribute("aria-current", "page");
+      for (const other of ["Home", "People", "Tasks"]) {
+        await expect(nav.getByRole("button", { name: other, exact: true })).not.toHaveAttribute("aria-current", "page");
+      }
+    } else {
+      await page.getByRole("button", { name: "Staff", exact: true }).click();
+    }
+    const [current, off, everyone] = await statusCounts(page);
+    expect(off).toBe(1);
+    expect(everyone).toBe(current + 1);
+    const filter = page.getByLabel("Account status");
+    expect((await filter.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+    await filter.selectOption("deactivated");
+    const rows = page.locator("table tbody tr");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText(WORKER);
+    await expect(rows.first()).toContainText("Deactivated");
+    await expectReadOnly(page);
+    await page.screenshot({ path: info.outputPath(`pm-deactivated-${width}.png`) });
+    await filter.selectOption("all");
+    await expect(rows).toHaveCount(everyone);
+    await expectReadOnly(page);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}

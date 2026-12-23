@@ -107,6 +107,7 @@ const ACTIVE_BY_PAGE: Record<string, BottomNavId> = {
   Individuals: "people",
   "Individual chart": "people",
   // T671: the pages the More sheet's tiles open.
+  Staff: "more", // T718
   Appointments: "more",
   "Employee Hub": "more",
   "Weekly checklist": "more",

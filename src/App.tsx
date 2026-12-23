@@ -219,6 +219,7 @@ import StaffAccountControl from "./features/StaffAccountControl";
 import StaffStatusBadge from "./features/StaffStatusBadge";
 import {
   canDeactivateStaff,
+  noDeactivatedText,
   staffAccountStatus,
   staffForFilter,
   type StaffStatusFilter,
@@ -2409,19 +2410,19 @@ function WorkspaceApp() {
                         />
                       </div>
                       <div className="staff-status-filter">
-                        {(canDeactivateHere || can(session, "hr.view_staff") || deactivatedStaff.length > 0) && (
-                          <label>
-                            Account status
-                            <select
-                              value={staffStatusFilter}
-                              onChange={(e) => setStaffStatusFilter(e.target.value as StaffStatusFilter)}
-                            >
-                              <option value="current">Current staff ({staff.length})</option>
-                              <option value="deactivated">Deactivated ({deactivatedStaff.length})</option>
-                              <option value="all">Everyone ({staff.length + deactivatedStaff.length})</option>
-                            </select>
-                          </label>
-                        )}
+                        {/* T717: read-only for everyone who can open this
+                            page; changing an account is members.deactivate. */}
+                        <label>
+                          Account status
+                          <select
+                            value={staffStatusFilter}
+                            onChange={(e) => setStaffStatusFilter(e.target.value as StaffStatusFilter)}
+                          >
+                            <option value="current">Current staff ({staff.length})</option>
+                            <option value="deactivated">Deactivated ({deactivatedStaff.length})</option>
+                            <option value="all">Everyone ({staff.length + deactivatedStaff.length})</option>
+                          </select>
+                        </label>
                         <span className="muted">
                           {visibleStaff.length} {visibleStaff.length === 1 ? "team member" : "team members"}
                         </span>
@@ -2433,7 +2434,7 @@ function WorkspaceApp() {
                       staffStatusFilter === "deactivated" && deactivatedStaff.length === 0 ? (
                         <Empty
                           title="No deactivated accounts"
-                          text="When someone leaves, open Manage access on their row to deactivate their account. They will be listed here."
+                          text={noDeactivatedText(canDeactivateHere)}
                           mark="quiet"
                           actions={
                             <button type="button" className="button" onClick={() => setStaffStatusFilter("current")}>

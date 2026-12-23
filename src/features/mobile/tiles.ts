@@ -32,6 +32,7 @@ export type MobileTileId =
   | "myHub"
   | "myTasks"
   | "individuals"
+  | "staff"
   | "appointments"
   | "checklists"
   | "houseCard"
@@ -156,6 +157,14 @@ const TILE_DEFS: {
     label: "Individuals",
     hint: "People at this home",
     visible: (ctx) => ctx.permissions["individuals.view"] === true,
+  },
+  {
+    // T718: the Staff page was only in the side menu on a phone. Same page
+    // gate as the desktop; what a person can change there is decided on it.
+    id: "staff",
+    label: "Staff",
+    hint: "Team list and account status",
+    visible: (ctx) => ctx.canPage("Staff"),
   },
   {
     id: "appointments",

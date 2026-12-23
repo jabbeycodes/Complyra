@@ -8,6 +8,7 @@ import { DEMO_PASSWORD } from "../../data/types";
 import { normalizeProfile } from "../../data/planStack";
 import { REPORT_RUNNERS } from "../reports/reportRunners";
 import EmergencySheetCard from "./EmergencySheetCard";
+import { EmergencySheetGapsFor } from "./EmergencySheetGaps";
 import { emergencySheetGaps } from "../../data/emergencySheet";
 import { emergencySheetFacts, loadEmergencySheet, orderDirections } from "./loadEmergencySheet";
 
@@ -42,6 +43,21 @@ describe("T689 emergency sheet from the chart", () => {
     assert.ok(gaps.includes("Hospital"));
     const text = (await pdfText(await loadEmergencySheet({ ...ctx, individualId: person.id }))).replace(/\) Tj\s+T\*\s+\(/g, " ");
     for (const gap of gaps) assert.ok(text.includes(gap), gap);
+  });
+
+  it("T725: the Report Library shows the chart card's warning, word for word", async () => {
+    const { workspace } = await signedIn("sarah.mitchell");
+    const warning = (html: string) => html.match(/<p class="emergency-sheet-state">.*?<\/p>/s)?.[0];
+    for (const person of workspace.individuals) {
+      const stack = workspace.planStacks.find((row) => row.individualId === person.id)!;
+      const chart = renderToStaticMarkup(React.createElement(EmergencySheetCard, {
+        profile: stack.profile!, facts: emergencySheetFacts(person, stack), load: async () => ({ name: "", blob: new Blob() }),
+      }));
+      const library = renderToStaticMarkup(React.createElement(EmergencySheetGapsFor, { workspace, individualId: person.id }));
+      assert.match(library, /Not recorded yet:/);
+      assert.equal(library, warning(chart), person.name);
+    }
+    assert.equal(renderToStaticMarkup(React.createElement(EmergencySheetGapsFor, { workspace, individualId: "" })), "", "nothing before someone is picked");
   });
 
   it("T706: a home whose name is its own address is written once", async () => {

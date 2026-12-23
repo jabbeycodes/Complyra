@@ -1,4 +1,5 @@
 import { everyStaff } from "../../data/staffDeactivation";
+import { EmergencySheetGapsFor } from "../emergencySheet/EmergencySheetGaps";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import type { ComplyraApi, WorkspaceView } from "../../data/localApi";
@@ -390,6 +391,7 @@ function ReportScopeForm({
           </label>
         </>
       )}
+      {def.id === "emergency-sheet" && <EmergencySheetGapsFor workspace={workspace} individualId={individualId} />}
       {error && (
         <p className="msh-alert" role="alert">
           {error}

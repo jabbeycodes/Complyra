@@ -72,6 +72,13 @@ export function staffForFilter<T>(filter: StaffStatusFilter, current: T[], deact
   return filter === "current" ? current : filter === "deactivated" ? deactivated : [...current, ...deactivated];
 }
 
+/** T717: the empty Deactivated list. Only someone who can deactivate is told how. */
+export function noDeactivatedText(canDeactivate: boolean): string {
+  return canDeactivate
+    ? "When someone leaves, open Manage access on their row to deactivate their account. They will be listed here."
+    : "When an administrator or HR deactivates an account, the person is listed here.";
+}
+
 export interface StaffReactivation {
   /** Their own access end date has passed, so they still cannot sign in. */
   accessEnded: boolean;

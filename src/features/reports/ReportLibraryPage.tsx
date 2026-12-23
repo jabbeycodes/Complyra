@@ -1,4 +1,5 @@
 import { everyStaff } from "../../data/staffDeactivation";
+import { EmergencySheetGapsFor } from "../emergencySheet/EmergencySheetGaps";
 import { useEffect, useMemo, useState } from "react";
 import { Download, Eye, Printer, Search } from "lucide-react";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
@@ -342,6 +343,7 @@ function ReportEntryCard({
         )}
       </div>
 
+      {def.id === "emergency-sheet" && <EmergencySheetGapsFor workspace={workspace} individualId={individualId} />}
       {error && (
         <p className="inline-error" role="alert">
           {error}
