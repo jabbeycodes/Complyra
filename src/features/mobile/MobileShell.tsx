@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { APPOINTMENTS_TAB_ID } from "../sectionLinks";
+import { everyStaff } from "../../data/staffDeactivation";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   BadgeCheck,
   Bell,
@@ -7,6 +9,8 @@ import {
   ChevronDown,
   ClipboardList,
   Clock,
+  FolderCheck,
+  FolderOpen,
   HeartPulse,
   House,
   LibraryBig,
@@ -62,6 +66,8 @@ import {
   type TrackingCategoryId,
 } from "./today";
 import { centralNowHhmm, formatCentralTime } from "./mar";
+import { startAtTop } from "../../navigation/scrollPlace";
+import { taskHouseSuffix } from "./taskText";
 import { useTodayTracking } from "./useTodayTracking";
 import { personMedStatus } from "./people";
 import MobileToday from "./MobileToday";
@@ -71,7 +77,7 @@ import MobileMar from "./MobileMar";
 import MobileHealth from "./MobileHealth";
 import MobileQuickLog from "./MobileQuickLog";
 import MobileMessages from "./MobileMessages";
-import { messageNoticeThreadId } from "../notifications/notify";
+import { eventReportNoticeId, messageNoticeThreadId } from "../notifications/notify";
 import { messagesHash, OPENED_FROM_LIST, openedFromList, shellEntryHash } from "./messageRoute";
 import MobileScheduling, { MobileYourShiftDetail } from "./MobileScheduling";
 import { useYourShift } from "./useYourShift";
@@ -134,6 +140,8 @@ const TILE_ICONS: Record<MobileTileId, LucideIcon> = {
   checklists: ListChecks,
   houseCard: Wallet,
   reports: LibraryBig,
+  documents: FolderOpen,
+  binderBoard: FolderCheck,
   qaReview: BadgeCheck,
 };
 
@@ -310,8 +318,8 @@ export default function MobileShell({
   // deep-links to My Compliance; the hub tile starts at the hub home.
   const [hubStartSection, setHubStartSection] = useState<HubSection>("home");
   const staffNames = useMemo(
-    () => new Map(workspace.staff.map((member) => [member.id, member.name])),
-    [workspace.staff],
+    () => new Map(everyStaff(workspace).map((member) => [member.id, member.name])),
+    [workspace],
   );
   const [ispKey, setIspKey] = useState(0);
   const [ispFormActive, setIspFormActive] = useState(false);
@@ -382,7 +390,10 @@ export default function MobileShell({
   const viewFromHistory = useRef(false);
   const viewRef = useRef(view);
   viewRef.current = view;
-  useEffect(() => {
+  // T727: written before the new screen paints or scrolls. Written later, the
+  // old entry was still current while the window went to the top, so Back
+  // found "top" as the place the person had left.
+  useLayoutEffect(() => {
     if (viewFromHistory.current) {
       viewFromHistory.current = false;
       return;
@@ -497,6 +508,12 @@ export default function MobileShell({
     canChecklist: pageVisible(session, "Weekly checklist"),
     refreshKey: homeRefreshKey,
   });
+
+  // A screen opened by a tap starts at its top, and so does the shell when
+  // it comes back from a full page: the window kept that page's scroll, so
+  // Home opened at its bottom. Back and Forward keep the place it was left
+  // at (startAtTop leaves those alone).
+  useLayoutEffect(startAtTop, [view]);
 
   // The "Your shift" strip: the signed-in person's own shift today at
   // the picked home, with the accountability engine's counts for its
@@ -613,6 +630,12 @@ export default function MobileShell({
       case "reports":
         setView("reports");
         break;
+      case "documents":
+        nav.openPage("Documents");
+        break;
+      case "binderBoard":
+        nav.openHubTab?.("binder-board");
+        break;
       case "qaReview":
         setView("qa");
         break;
@@ -652,8 +675,9 @@ export default function MobileShell({
   };
 
   const openQueueItem = (item: PersonalWorkItem) => {
-    if (item.personName) nav.openPersonChart(item.personName);
-    else nav.openPage("Overview");
+    const fromTasks = view === "tasks";
+    if (item.personName) nav.openPersonChart(item.personName, undefined, fromTasks);
+    else nav.openPage("Overview", fromTasks);
   };
 
   const goNav = (id: BottomNavId) => {
@@ -661,6 +685,8 @@ export default function MobileShell({
       setSheetOpen(true);
       return;
     }
+    // Tapping the screen already on view goes back to its top.
+    if (id === view) startAtTop();
     // The Dashboard is a platform page (PR #430), not a shell view.
     if (id === "dashboard") nav.openPage("Dashboard");
     else if (id === "home") setView("home");
@@ -1280,7 +1306,7 @@ export default function MobileShell({
                     <small>{item.detail}</small>
                     <small className="msh-status-text">
                       {TONE_LABELS[item.tone]}
-                      {item.siteName ? ` · ${item.siteName}` : ""}
+                      {taskHouseSuffix(item)}
                     </small>
                   </span>
                   <span className="msh-chevron" aria-hidden="true">
@@ -1393,6 +1419,9 @@ export default function MobileShell({
                         setView("messages");
                       }
                       if (unread) void markNotificationsRead(unreadIds);
+                      // T663: an event report notice opens that report.
+                      const reportId = eventReportNoticeId(row);
+                      if (reportId) nav.openEventReport?.(reportId);
                       // D72: a shift notice opens that shift (staff) or
                       // Team Schedule (schedulers).
                       if (row.type.startsWith("hr.shift_")) {
@@ -1403,10 +1432,10 @@ export default function MobileShell({
                       } else if (row.type.startsWith("hr.open_shift")) {
                         if (nav.openHubTab) nav.openHubTab("open-shifts");
                         else nav.openPage("Employee Hub");
-                      } else if (row.type === "appointment.reminder") {
+                      } else if (row.type.startsWith("appointment.")) {
                         const personId = row.deep_link.match(/^\/plans\/([^#/?]+)/)?.[1];
                         const person = workspace.individuals.find((entry) => entry.id === personId);
-                        if (person) nav.openPersonChart(person.name, "chart-appointments");
+                        if (person) nav.openPersonChart(person.name, APPOINTMENTS_TAB_ID);
                       }
                     }}
                   >
@@ -1446,6 +1475,7 @@ export default function MobileShell({
         <MobileSheet
           title="More"
           backdropLabel="Close more menu"
+          closeButton
           onClose={() => setSheetOpen(false)}
         >
           <div className="msh-list">

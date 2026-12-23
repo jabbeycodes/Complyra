@@ -54,11 +54,6 @@
     background: var(--glass-paper);
   }
 }
-@media (max-width: 720px) {
-  .topbar .global-search:focus-within {
-    top: calc(8px + env(safe-area-inset-top, 0px));
-  }
-}
 
 /* The phone/Capacitor overflow guard (styles.css) uses overflow-x:hidden,
  * which quietly turns body and the shells into scroll containers that
@@ -136,15 +131,104 @@
     transform: translateY(-1px);
   }
 }
-/* Phone: the focused, expanded field gets the same capsule. */
-@media (max-width: 720px) {
-  .global-search:focus-within {
-    height: var(--tap-min);
-    border-radius: var(--radius-pill);
-    background: var(--color-sheet);
-    border-color: var(--color-accent);
-    box-shadow: 0 0 0 3px var(--color-focus), var(--glass-depth);
+/* Compact form (T583/T584): the mobile view at any window width, and any
+ * phone-wide window. GlobalSearch sets both attributes. Closed it is one
+ * round 48px icon; open it takes a full row of its own under the header's
+ * controls, so the bell, its count and the avatar stay clear and usable. */
+.topbar .global-search[data-compact] {
+  flex: 0 0 auto;
+  justify-content: center;
+  width: var(--tap-min);
+  min-width: var(--tap-min);
+  height: var(--tap-min);
+  padding: 0;
+  gap: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+  cursor: pointer;
+}
+.topbar .global-search[data-compact] kbd {
+  display: none;
+}
+.topbar .global-search[data-compact]:not([data-expanded]) input {
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  opacity: 0;
+}
+.topbar .global-search[data-compact][data-expanded] {
+  order: 9;
+  flex: 1 0 100%;
+  justify-content: flex-start;
+  gap: 10px;
+  height: auto;
+  margin-block: 4px;
+  padding: 0 0 0 16px;
+  background: var(--color-sheet);
+  border: 1px solid var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-focus);
+  cursor: text;
+}
+.topbar .global-search[data-expanded] input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: var(--tap-min);
+  font-size: 16px;
+}
+/* Just under the header (z-index 30): the page's taps land here. The
+ * pointer cursor also makes iOS Safari send it a click. */
+.global-search-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 29;
+  cursor: pointer;
+}
+.global-search-open,
+.global-search-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tap-min);
+  height: var(--tap-min);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-ink);
+  cursor: pointer;
+}
+.global-search-open:focus-visible,
+.global-search-close:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: -3px;
+}
+.topbar:has(.global-search[data-expanded]) {
+  flex-wrap: wrap;
+}
+/* The wide bar centres one 48px row in 73px. Two rows fill it, so the same
+ * 12px is held as padding, or the bell jumps up as the search opens. */
+@media (min-width: 721px) {
+  .topbar:has(.global-search[data-expanded]) {
+    padding-block: calc(12px + env(safe-area-inset-top, 0px)) 8px;
   }
+}
+.topbar:has(.global-search[data-expanded]) .topbar-actions {
+  display: contents;
+}
+.topbar:has(.global-search[data-expanded]) .notif-bell {
+  margin-inline-start: auto;
+}
+.topbar .global-search[data-expanded] .search-results {
+  left: 0;
+  right: 0;
+  width: auto;
+  max-width: none;
+  max-height: min(60dvh, 460px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* Results: a solid sheet (it is a list to read, so no glass behind the
@@ -296,20 +380,6 @@
   outline: 3px solid var(--color-accent);
   outline-offset: -3px;
 }
-/* The collapsed remnant: same glass, a 48px target, a spring when it
- * appears. */
-.msh-bottomnav-remnant {
-  min-height: var(--tap-min);
-  padding: 8px 20px;
-  font-size: 14px;
-  color: var(--color-ink-2);
-  background: var(--glass-sheet);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
-  border: 1px solid var(--glass-hairline);
-  box-shadow: var(--glass-rim-top), var(--glass-depth);
-}
-
 /* The mobile shell header: a frosted band once content scrolls under it. */
 .msh-header {
   background: var(--glass-paper);
@@ -349,6 +419,32 @@
   border-radius: 28px 28px 0 0;
   font-family: var(--font-display);
   font-size: 20px;
+}
+/* Title with a visible Close (the More sheet). It sticks with the title, so
+ * the way out stays on screen however long the list is. */
+.msh-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.msh-sheet-head h3 {
+  margin: 0;
+  font: inherit;
+  font-weight: 700;
+}
+.msh-sheet-close {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--tap-min);
+  padding: 0 16px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet);
+  color: var(--color-ink);
+  font: 700 16px var(--font-body);
+  cursor: pointer;
 }
 
 /* ---------------------------------------------------------------- *

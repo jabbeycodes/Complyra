@@ -1,4 +1,7 @@
 import { AppointmentReminderFields } from "./AppointmentReminders";
+import { AppointmentOverlapWarning } from "./AppointmentOverlapWarning";
+import { confirmDialog } from "../../components/ConfirmDialog";
+import { findAppointmentOverlaps, overlapsToConfirm, saveCheckingOverlap, type AppointmentOverlaps } from "../../data/appointmentSafeguards";
 import { Fragment, useMemo, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, MapPin, Plus } from "lucide-react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
@@ -148,11 +151,12 @@ export default function AppointmentsPage({
   const activeSession = session;
   const activeWorkspace = workspace;
 
-  async function run(action: () => Promise<void>, savedText?: string): Promise<boolean> {
+  /** An action that resolves false was called off: nothing saved, nothing said. */
+  async function run(action: () => Promise<void | boolean>, savedText?: string): Promise<boolean> {
     setError("");
     setNotice("");
     try {
-      await action();
+      if ((await action()) === false) return false;
       // T589: say it saved the moment the write lands; the list refresh
       // follows without holding the message hostage.
       if (savedText) setNotice(savedText);
@@ -163,6 +167,16 @@ export default function AppointmentsPage({
       return false;
     }
   }
+  const overlapsFor = (id: string | null, individualId: string, draft: AppointmentDraft) =>
+    findAppointmentOverlaps(
+      {
+        ...draft,
+        id,
+        individualId,
+        siteId: activeWorkspace.individuals.find((person) => person.id === individualId)?.siteId ?? "",
+      },
+      caseload,
+    );
   const savedLine = (individualId: string, draft: AppointmentDraft, verb: string) => {
     const who = activeWorkspace.individuals.find((row) => row.id === individualId)?.name ?? "the Individual";
     const where = draft.visitAddress?.trim() ? ` at ${draft.visitAddress.trim()}` : "";
@@ -425,10 +439,16 @@ export default function AppointmentsPage({
           <AddAppointmentForm
             individuals={individuals}
             defaultDate={selectedDay ?? today}
+            overlapsFor={(individualId, draft) => overlapsFor(null, individualId, draft)}
             onCancel={() => setAddingAppointment(false)}
             onSave={async (individualId, draft) => {
               const ok = await run(
-                () => api.createAppointment({ individualId, ...draft }).then(() => undefined),
+                () =>
+                  saveCheckingOverlap({
+                    overlaps: overlapsFor(null, individualId, draft),
+                    confirm: confirmDialog,
+                    save: (overlapConfirmed) => api.createAppointment({ individualId, ...draft, overlapConfirmed }),
+                  }),
                 savedLine(individualId, draft, "Saved"),
               );
               if (ok) setAddingAppointment(false);
@@ -458,6 +478,7 @@ export default function AppointmentsPage({
               <AddAppointmentForm
                 individuals={individuals}
                 defaultDate={row.startsOn}
+                overlapsFor={(individualId, draft) => overlapsFor(row.id, individualId, draft)}
                 initial={{
                   individualId: row.individualId,
                   draft: {
@@ -475,7 +496,12 @@ export default function AppointmentsPage({
                 onCancel={() => setEditingId(null)}
                 onSave={async (_individualId, draft) => {
                   const ok = await run(
-                    () => api.updateAppointment(row.id, draft),
+                    () =>
+                      saveCheckingOverlap({
+                        overlaps: overlapsToConfirm(row, draft, overlapsFor(row.id, row.individualId, draft)),
+                        confirm: confirmDialog,
+                        save: (overlapConfirmed) => api.updateAppointment(row.id, { ...draft, overlapConfirmed }),
+                      }),
                     savedLine(row.individualId, draft, "Changes saved"),
                   );
                   if (ok) setEditingId(null);
@@ -510,9 +536,9 @@ export default function AppointmentsPage({
               }}
               onOpenFile={async (fileId) => {
                 await run(async () => {
-                  const file = await api.getChartFile({ type: "consultation", id: fileId });
+                  const { openPrintable, printableWithin } = await import("../../data/openFile");
+                  const file = await printableWithin(() => api.getChartFile({ type: "consultation", id: fileId }));
                   if (!file) throw new Error("That file is not stored yet.");
-                  const { openPrintable } = await import("../../data/openFile");
                   await openPrintable(file.name, file.blob, "download");
                 });
               }}
@@ -599,11 +625,13 @@ function AddAppointmentForm({
   individuals,
   defaultDate,
   initial,
+  overlapsFor,
   onCancel,
   onSave,
 }: {
   individuals: { id: string; name: string }[];
   defaultDate: string;
+  overlapsFor: (individualId: string, draft: AppointmentDraft) => AppointmentOverlaps;
   /** T589: editing an existing visit — the Individual is fixed. */
   initial?: { individualId: string; draft: AppointmentDraft };
   onCancel: () => void;
@@ -703,6 +731,7 @@ function AddAppointmentForm({
           ))}
         </select>
       </label>
+      <AppointmentOverlapWarning overlaps={overlapsFor(individualId, draft)} />
       <label>
         Consultant
         <input

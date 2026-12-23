@@ -2,6 +2,7 @@ import React, { useSyncExternalStore } from "react";
 import ReactDOM from "react-dom/client";
 import { startNativeShell } from "./mobile/nativeShell";
 import App from "./App";
+import { installScrollPlace } from "./navigation/scrollPlace";
 import PublicEmployeeActivation from "./features/candidates/PublicEmployeeActivation";
 import { employeeActivationToken } from "./features/candidates/activation";
 import PublicCandidateIntake from "./features/candidates/PublicCandidateIntake";
@@ -20,6 +21,7 @@ import "./chrome.css";
 import "./features/signatures/signatures.css";
 
 startNativeShell();
+installScrollPlace();
 function subscribePublicRoutes(onChange: () => void) {
   window.addEventListener("hashchange", onChange);
   window.addEventListener("popstate", onChange);

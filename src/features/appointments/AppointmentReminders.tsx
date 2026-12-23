@@ -10,6 +10,7 @@ import {
   reminderTimesText,
   type AppointmentReminderKind,
 } from "../../data/appointmentReminders";
+import { APPOINTMENT_NOTICE_WHO } from "../../data/appointmentSafeguards";
 
 export function AppointmentReminderFields({
   value,
@@ -22,6 +23,7 @@ export function AppointmentReminderFields({
   return (
     <fieldset className="appointment-reminders">
       <legend>Reminders</legend>
+      <p className="stack-help"><strong>Told as soon as you save:</strong> {APPOINTMENT_NOTICE_WHO}</p>
       <div className="appointment-reminder-options">
         {APPOINTMENT_REMINDER_OPTIONS.map((option) => (
           <label key={option.kind} className="appointment-reminder-option">
@@ -42,7 +44,7 @@ export function AppointmentReminderFields({
           </label>
         ))}
       </div>
-      <p className="stack-help"><strong>Who:</strong> {APPOINTMENT_REMINDER_WHO}</p>
+      <p className="stack-help"><strong>Who is reminded:</strong> {APPOINTMENT_REMINDER_WHO}</p>
       <p className="stack-help"><strong>How:</strong> {APPOINTMENT_REMINDER_HOW}</p>
     </fieldset>
   );

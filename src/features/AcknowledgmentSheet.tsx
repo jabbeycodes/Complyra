@@ -1,3 +1,4 @@
+import { plainText } from "../data/plainText";
 import { openBlob } from "../data/openFile";
 import { useState } from "react";
 import {
@@ -6,8 +7,9 @@ import {
   FileText,
   LockKeyhole,
   PenLine,
+  Users,
 } from "lucide-react";
-import { Badge, formatDate } from "../components";
+import { Badge, formatDateLong } from "../components";
 import { useData } from "../data/DataProvider";
 import { downloadBlob } from "../data/openFile";
 import { can, isPrivileged } from "../data/status";
@@ -15,6 +17,7 @@ import type { PacketDetail } from "../data/types";
 import {
   buildAcknowledgmentPdf,
   packetFileName,
+  signatureCount,
   sortAcknowledgmentRows,
 } from "../pdf/acknowledgmentPdf";
 import { agencyStateCode, siteLocationFrom } from "../data/siteAddress";
@@ -39,7 +42,6 @@ export default function AcknowledgmentSheet({
     session != null &&
     isPrivileged(session.role) &&
     can(session, "acknowledgments.manage");
-  const unsigned = detail.rows.filter((row) => !row.signedAt).length;
 
   async function run(action: () => Promise<void>) {
     setError("");
@@ -65,27 +67,31 @@ export default function AcknowledgmentSheet({
         </div>
         <div>
           <dt>Individual</dt>
-          <dd>{detail.individual.fullName}</dd>
+          <dd>{plainText(detail.individual.fullName)}</dd>
         </div>
         <div>
           <dt>Date of birth</dt>
-          <dd>{formatDate(detail.individual.dateOfBirth)}</dd>
+          <dd>{formatDateLong(detail.individual.dateOfBirth)}</dd>
         </div>
         <div>
           <dt>Start date</dt>
-          <dd>{formatDate(detail.packet.startsOn)}</dd>
+          <dd>{formatDateLong(detail.packet.startsOn)}</dd>
         </div>
         <div>
           <dt>End date</dt>
           <dd>
-            {detail.packet.endsOn ? formatDate(detail.packet.endsOn) : "—"}
+            {detail.packet.endsOn ? formatDateLong(detail.packet.endsOn) : "Not recorded on this document"}
           </dd>
         </div>
         <div>
-          <dt>Still unsigned</dt>
-          <dd>{unsigned}</dd>
+          <dt>Signatures</dt>
+          <dd>{signatureCount(detail.rows)}</dd>
         </div>
       </dl>
+      <p className="form-help">
+        This sheet is for the PCSP document: staff who work with {plainText(detail.individual.fullName)}, and their managers.
+        Staff confirm the published ISP data separately, on the chart.
+      </p>
       <div className="table-scroll">
         <table>
           <thead>
@@ -167,6 +173,16 @@ export default function AcknowledgmentSheet({
       )}
       {canManage && detail.packet.status === "open" && (
         <div className="ack-manage">
+          <h3 className="section-label">Staff list</h3>
+          <p className="form-help">
+            Adds staff who work with {plainText(detail.individual.fullName)} now and are not on this sheet yet. Nobody is removed.
+          </p>
+          <button
+            className="button"
+            onClick={() => run(() => api.updatePacketRoster(detail.packet.id))}
+          >
+            <Users size={16} aria-hidden="true" /> Update staff list
+          </button>
           <h3 className="section-label">Add a one-off signer</h3>
           <p className="form-help">
             Use this for a trainer or floater who must sign this version without

@@ -18,9 +18,11 @@ import {
  */
 export default function GerDashboardSections({
   onOpenPerson,
+  onOpenReport,
   siteId = null,
 }: {
   onOpenPerson: (name: string) => void;
+  onOpenReport?: (reportId: string) => void;
   siteId?: string | null;
 }) {
   const { api, session, workspace } = useData();
@@ -67,13 +69,13 @@ export default function GerDashboardSections({
       {awaitingReview.length > 0 && (
         <section className="panel ger-dashboard-panel">
           <div className="panel-heading">
-            <h2>Event reports awaiting review</h2>
+            <h2>Event reports (GER) awaiting review</h2>
             <span className="muted">{awaitingReview.length} waiting</span>
           </div>
           <ul className="record-list">
             {awaitingReview.map((report) => (
               <li key={report.id} className="record-row">
-                <EventReportSource report={report} personName={nameOf(report.individualId)} siteName={siteNameOf(report.siteId)} onOpenPerson={() => onOpenPerson(nameOf(report.individualId))}>
+                <EventReportSource report={report} personName={nameOf(report.individualId)} siteName={siteNameOf(report.siteId)} onOpenPerson={() => onOpenPerson(nameOf(report.individualId))} onOpenReport={onOpenReport && (() => onOpenReport(report.id))}>
                   <strong>
                     {report.eventType} — {nameOf(report.individualId)}
                   </strong>
@@ -92,7 +94,7 @@ export default function GerDashboardSections({
       {followUp.length > 0 && (
         <section className="panel ger-dashboard-panel">
           <div className="panel-heading">
-            <h2>Event follow-up</h2>
+            <h2>Event report (GER) follow-up</h2>
             <span className="muted">{followUp.length} open</span>
           </div>
           <ul className="record-list">
@@ -100,7 +102,7 @@ export default function GerDashboardSections({
               const display = deriveGerResolutionDisplay(report);
               return (
                 <li key={report.id} className="record-row">
-                  <EventReportSource report={report} personName={nameOf(report.individualId)} siteName={siteNameOf(report.siteId)} onOpenPerson={() => onOpenPerson(nameOf(report.individualId))}>
+                  <EventReportSource report={report} personName={nameOf(report.individualId)} siteName={siteNameOf(report.siteId)} onOpenPerson={() => onOpenPerson(nameOf(report.individualId))} onOpenReport={onOpenReport && (() => onOpenReport(report.id))}>
                     <strong>
                       {report.eventType} — {nameOf(report.individualId)}
                     </strong>

@@ -376,3 +376,17 @@
   align-items: center;
   gap: 8px;
 }
+
+/* ---- Overlap warning (T687) ---- */
+.appointment-overlap { grid-column: 1 / -1; }
+.appointment-overlap-box {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--color-status-missing-bg);
+  color: var(--color-ink, #241e18);
+}
+.appointment-overlap-box svg { flex: none; margin-top: 2px; color: var(--color-status-missing); }
+.appointment-overlap-box p { margin: 4px 0 0; }

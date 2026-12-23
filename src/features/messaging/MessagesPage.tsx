@@ -29,6 +29,7 @@
  *     clearing the query drops it. Each conversation that matched by a
  *     person, the Individual or the title says why (threadMatchReason).
  */
+import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { EyeOff, MessageSquare, Plus, Search, Send, UserPlus } from "lucide-react";
 import { Empty } from "../../components";
@@ -503,7 +504,7 @@ export default function MessagesPage({
                   )}
                   <span>{timeLabel(thread.lastMessageAt)}</span>
                   {thread.individualName && (
-                    <span>About {thread.individualName}</span>
+                    <span>About {plainText(thread.individualName)}</span>
                   )}
                   {thread.unreadCount > 0 && (
                     <span className="message-unread-label">
@@ -579,7 +580,7 @@ export default function MessagesPage({
                   onClick={() => onOpenIndividual(detail.individualId!)}
                 >
                   <MessageSquare size={16} /> Open{" "}
-                  {detail.individualName ?? "the Individual"}&rsquo;s chart
+                  {plainText(detail.individualName ?? "the Individual")}&rsquo;s chart
                 </button>
               )}
               <button

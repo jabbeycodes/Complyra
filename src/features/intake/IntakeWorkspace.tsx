@@ -20,6 +20,7 @@ import {
   intakeDraftTitle,
   type IntakeDraft,
 } from "../../data/intakeDrafts";
+import { findLikelyMatches, likelyReasonText } from "../../data/admission";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import AddIndividualForm, { type IntakeFollowUp } from "../AddIndividualForm";
 import "./intakeDrafts.css";
@@ -43,7 +44,7 @@ export default function IntakeWorkspace({
 }: {
   onCreated: (name: string, uploaded: boolean, siteName: string, followUp?: IntakeFollowUp) => void;
 }) {
-  const { api, session } = useData();
+  const { api, session, workspace } = useData();
   const mayDraft = Boolean(session && canSaveIntakeDraft(session));
   const maySee = mayDraft || Boolean(session && canActivateIntake(session));
   const [drafts, setDrafts] = useState<IntakeDraft[] | null>(null);
@@ -149,6 +150,11 @@ export default function IntakeWorkspace({
                 const missing = intakeDraftMissing(draft.fields);
                 const open = resuming?.id === draft.id;
                 const dup = intakeDraftDuplicateState(draft);
+                // T665: the form's "Similar record" advice (T610) shows on the
+                // draft too, so a similar person is never a plain "Ready".
+                const likely = dup.state === "none"
+                  ? findLikelyMatches(workspace?.individuals ?? [], draft.fields)
+                  : [];
                 return (
                   <li key={draft.id} className={`intake-draft-row${open ? " is-open" : ""}`}>
                     <div className="intake-draft-main">
@@ -190,15 +196,32 @@ export default function IntakeWorkspace({
                       ) : dup.state === "confirmed" ? (
                         <span className="cell-sub intake-draft-confirmed">
                           <CheckCircle2 size={16} aria-hidden="true" />
-                          Checked as a different person by {dup.confirmation.confirmedByName || "a staff member"}
+                          <span>
+                            Possible duplicate, checked as a different person by{" "}
+                            {dup.confirmation.confirmedByName || "a staff member"}: “{dup.confirmation.reason}”
+                          </span>
                         </span>
+                      ) : likely.length > 0 ? (
+                        <p className="intake-draft-flag" role="note">
+                          <AlertTriangle size={18} aria-hidden="true" />
+                          <span>
+                            <strong>Similar record on your roster</strong>
+                            {likely.map((match) => (
+                              <span key={match.individualId} className="intake-draft-flag-line">
+                                {`${match.name}${match.siteName ? ` · ${match.siteName}` : ""} · born ${match.dateOfBirth} · ${likelyReasonText(match.reason)}`}
+                              </span>
+                            ))}
+                          </span>
+                        </p>
                       ) : null}
                       <span className="cell-sub">
                         {missing.length
                           ? `Still needed: ${missing.join(", ")}`
                           : dup.state === "on_roster" || dup.state === "other_draft"
                             ? "Details complete. Check the possible duplicate before activating."
-                            : "Ready to activate"}
+                            : likely.length > 0
+                              ? "Details complete. Check the similar record is not the same person before activating."
+                              : "Ready to activate"}
                       </span>
                     </div>
                     <div className="intake-draft-actions">

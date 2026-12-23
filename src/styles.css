@@ -745,6 +745,9 @@ h1 {
   justify-content: flex-end;
   gap: 10px;
 }
+.confirm-actions .button {
+  min-height: 48px;
+}
 .scope-row {
   display: flex;
   justify-content: space-between;
@@ -949,6 +952,7 @@ h1 {
 }
 .status-mix-total-label {
   font: 600 9.5px var(--font-body);
+  letter-spacing: normal;
   fill: var(--color-muted);
 }
 .status-mix-legend {
@@ -1396,15 +1400,14 @@ h1 {
   font-size: 13px;
   color: var(--color-h-d7e2cc);
 }
-.agency-hero-bar {
-  height: 10px;
-  background: var(--color-h-243628);
-  margin: 0;
-}
-.agency-hero-bar span {
+/* The ring's deep Moss would vanish on the Moss panel, so it sits on Paper. */
+.agency-hero-score .status-mix-ring {
   display: block;
-  height: 100%;
-  background: var(--color-h-c4a06a);
+  margin: 0 0 6px auto;
+  padding: 6px;
+  box-sizing: content-box;
+  border-radius: 50%;
+  background: var(--color-sheet);
 }
 .site-score-block {
   padding: 8px 18px 20px;
@@ -4220,6 +4223,9 @@ td {
   }
   .agency-hero-score {
     text-align: left;
+  }
+  .agency-hero-score .status-mix-ring {
+    margin-left: 0;
   }
   .agency-hero-score strong {
     font-size: 44px;
@@ -7351,46 +7357,6 @@ body.nav-open {
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  /* Icon-only search until focused so hamburger + title + bell stay ≥44px. */
-  .global-search {
-    flex: 0 0 auto;
-    width: 44px;
-    min-width: 44px;
-    max-width: 44px;
-    height: 44px;
-    justify-content: center;
-    overflow: hidden;
-    cursor: pointer;
-  }
-  .global-search input {
-    width: 0;
-    min-width: 0;
-    padding: 0;
-    opacity: 0;
-    font-size: 16px;
-  }
-  .global-search:focus-within {
-    position: absolute;
-    top: max(8px, env(safe-area-inset-top));
-    right: 0;
-    left: 0;
-    width: auto;
-    max-width: none;
-    height: 44px;
-    justify-content: flex-start;
-    gap: 10px;
-    padding: 0 12px;
-    overflow: visible;
-    background: var(--color-h-f3ead8);
-    border: 1px solid var(--color-h-d2c2a8);
-    border-radius: 10px;
-    z-index: 40;
-  }
-  .global-search:focus-within input {
-    width: 100%;
-    opacity: 1;
-    padding: 8px 0;
-  }
   .search-results {
     width: min(360px, calc(100% - 32px));
     max-width: calc(100% - 32px);
@@ -8373,6 +8339,7 @@ button.qa-row:hover {
 .qa-score-summary {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 24px;
   padding: 16px;
   background: var(--color-h-f7f5f1);
@@ -8382,6 +8349,13 @@ button.qa-row:hover {
 .qa-score-summary > div {
   display: flex;
   flex-direction: column;
+}
+.qa-score-summary .status-mix {
+  flex: 0 1 340px;
+  padding: 0;
+}
+.qa-score-summary .status-mix strong {
+  font-size: 14px;
 }
 .qa-score-label {
   font-size: 12px;
@@ -8740,6 +8714,9 @@ button.qa-row:hover {
   margin: 0 0 16px;
   font-size: 15px;
   line-height: 1.5;
+}
+.qa-review-badge .status-mix {
+  max-width: 460px;
 }
 .qa-review-badge .qa-badge-caption {
   font-size: 12px;
@@ -9287,8 +9264,50 @@ button.qa-row:hover {
 }
 .report-card-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   padding-top: 4px;
+}
+.report-card-actions .button,
+.report-card-controls label select,
+.report-card-controls label input:not([type="checkbox"]),
+.print-choices-row select,
+.print-choices-row input {
+  min-height: var(--tap-min);
+}
+/* T691: home, Individual and month, chosen once for every report. */
+.print-choices {
+  padding: 18px var(--panel-inline);
+  margin-bottom: 16px;
+}
+.print-choices > h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.print-choices > p {
+  margin: 4px 0 12px;
+}
+.print-choices-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.print-choices-row label {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 200px;
+  min-width: 0;
+  font-weight: 600;
+}
+.print-choices-row select,
+.print-choices-row input {
+  width: 100%;
+  min-width: 0;
+  font-size: 1rem;
+}
+.button.print-choices-clear {
+  margin-top: 12px;
+  min-height: var(--tap-min);
 }
 /* THERAP-CORE-GAPS-1: event reports, behavior supports, health trackers.
    Solid high-contrast surfaces only — status is always carried by text. */
@@ -9385,6 +9404,46 @@ button.qa-row:hover {
   font-weight: 400;
   background: var(--surface, #fff);
   color: inherit;
+}
+/* T663: the report a notice opened, and the open row in a home's list. */
+.ger-detail.is-opened {
+  border-left: 4px solid var(--color-h-3f5c3b);
+}
+.ger-detail h3:focus {
+  outline: none;
+}
+.record-row.is-open {
+  background: var(--color-h-f6f8f4);
+  box-shadow: inset 4px 0 0 var(--color-h-3f5c3b);
+}
+.ger-status-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+}
+.ger-overdue {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  color: var(--color-h-8f5237);
+}
+.event-report-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+}
+@media (max-width: 640px) {
+  .event-report-page .ger-fields {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .event-report-page .ger-fields dd {
+    margin-bottom: 10px;
+  }
 }
 .ger-fields {
   display: grid;
@@ -10113,6 +10172,72 @@ html:has(.app-shell.mobile-context) {
   color: var(--color-ink);
   white-space: nowrap;
 }
+/* T664: account status on the Staff list and in the access panel. */
+.badge.staff-status {
+  font-size: 13px;
+  margin-top: 4px;
+}
+.staff-status-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.staff-status-filter label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.staff-status-filter select,
+.staff-account .button {
+  min-height: 48px;
+}
+.staff-account p,
+.staff-account ul {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+.staff-account ul {
+  padding-left: 20px;
+}
+.staff-account p .staff-status {
+  margin-top: 0;
+}
+.staff-account textarea {
+  width: 100%;
+  min-height: 80px;
+}
+.staff-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+@media (max-width: 560px) {
+  .filter-bar:has(.staff-status-filter) {
+    flex-wrap: wrap;
+  }
+  .staff-status-filter,
+  .staff-status-filter label,
+  .staff-status-filter select {
+    width: 100%;
+  }
+  .staff-status-filter label {
+    flex-wrap: wrap;
+  }
+  /* Beside the username, so a stacked staff row stays one line shorter. */
+  .person-cell:has(.staff-status) strong {
+    display: block;
+  }
+  .person-cell:has(.staff-status) .cell-sub {
+    display: inline;
+    margin-right: 8px;
+  }
+  .person-cell strong + .cell-sub + .staff-status {
+    margin-top: 0;
+  }
+}
 .staff-access .assign-role {
   grid-template-columns: 1fr 1fr;
   gap: 10px;
@@ -10775,9 +10900,9 @@ html:has(.app-shell.mobile-context) {
    sized off the WINDOW (24vw, up to 320px). On a wide window it no longer
    fit, the action group wrapped to a second row, and the bar's fixed 73px
    height drew its bottom rule straight through the bell, the "99+" badge
-   and the avatar. In the column the capsule is sized off the bar itself
-   (the topbar is already the app-topbar container), the actions never
-   wrap, and the bar grows with its content instead of clipping it. */
+   and the avatar. In the column the search takes its compact form
+   (chrome.css), the actions never wrap, and the bar grows with its
+   content instead of clipping it. */
 .app-shell.mobile-context .topbar {
   height: auto;
 }
@@ -10790,11 +10915,6 @@ html:has(.app-shell.mobile-context) {
   }
   .app-shell.mobile-context .topbar-actions {
     flex-wrap: nowrap;
-    min-width: 0;
-  }
-  .app-shell.mobile-context .global-search {
-    flex: 0 1 auto;
-    width: clamp(160px, 34cqi, 260px);
     min-width: 0;
   }
 }

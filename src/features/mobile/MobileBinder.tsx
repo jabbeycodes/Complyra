@@ -18,6 +18,8 @@ import {
 } from "../../data/staffReadiness";
 import { todayIso } from "../../data/chart";
 import { hasPermission } from "../../data/permissions";
+import BinderDonut from "../newHireBinder/BinderDonut";
+import { binderDonutSegments, binderStatusCounts } from "../newHireBinder/binderBoardStats";
 import PrintDownloadButtons from "../../components/PrintDownloadButtons";
 import { useData } from "../../data/DataProvider";
 import { binderFile } from "../newHireBinder/binderPrint";
@@ -179,6 +181,12 @@ export default function MobileBinder({
       {loading && <p className="msh-empty">Loading your binder…</p>}
       {derived && (
         <>
+          <BinderDonut
+            segments={binderDonutSegments(binderStatusCounts(derived))}
+            total={derived.totalItems}
+            percent={derived.percentComplete}
+            label="My New Hire Binder"
+          />
           <p className="msh-status-text">
             {derived.percentComplete}% complete · {derived.satisfiedItems} of{" "}
             {derived.totalItems} required items satisfied

@@ -51,6 +51,9 @@ function iconForType(type: NotificationType) {
       return FileWarning;
     case "med.low_stock":
       return Pill;
+    case "appointment.scheduled":
+    case "appointment.changed":
+    case "appointment.cancelled":
     case "appointment.reminder":
       return CalendarDays;
     case "checklist.assigned":
@@ -182,7 +185,7 @@ export default function NotificationsPanel({
   }
 
   return (
-    <div className="notif-panel" role="region" aria-label="Notifications">
+    <div className={`notif-panel${onClose ? "" : " is-hosted"}`} role="region" aria-label="Notifications">
       <div className={`notif-panel-head${onClose ? "" : " is-hosted"}`}>
         {onClose && <h2>Notifications</h2>}
         <div className="notif-panel-actions">

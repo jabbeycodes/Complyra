@@ -6,7 +6,7 @@ import { confirmDialog } from "../components/ConfirmDialog";
 import { useData } from "../data/DataProvider";
 import { can } from "../data/status";
 import { canSignTrainingAsHm, todayIso } from "../data/chart";
-import { openPrintable } from "../data/openFile";
+import { openPrintable, printableWithin } from "../data/openFile";
 import {
   canEditCover,
   canEditExtraction,
@@ -19,6 +19,8 @@ import {
   isObligationActive,
   renewalBadge,
   staffCanSignDelegation,
+  CODE_STATUSES,
+  normalizeCodeStatus,
   type ClinicalEvidenceKind,
   type ClinicalRenewalView,
   type IndividualProfile,
@@ -205,7 +207,7 @@ export default function AssignedDocsPanel({
         </div>
       )}
 
-      <section className="cover-fields">
+      <section className="cover-fields chart-anchor" id="chart-cover-page">
         <h3 className="section-label">Cover page</h3>
         <div className="cover-grid">
           {(
@@ -348,6 +350,35 @@ export default function AssignedDocsPanel({
             </label>
           ))}
         </div>
+        <h3 className="section-label">Emergency sheet</h3>
+        <p className="stack-help">
+          Printed on the emergency sheet. Copy the code status from the signed
+          order; leave it as Not recorded until you have seen one.
+        </p>
+        <div className="cover-grid">
+          <label>
+            Code status
+            <select
+              disabled={!canEditCoverPage || coverReloading}
+              value={activeProfile.codeStatus ?? ""}
+              onChange={(e) => editCover({ ...activeProfile, codeStatus: normalizeCodeStatus(e.target.value) })}
+            >
+              <option value="">Not recorded</option>
+              {CODE_STATUSES.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Where the signed order is kept
+            <input
+              maxLength={200}
+              value={activeProfile.codeStatusNote ?? ""}
+              disabled={!canEditCoverPage || coverReloading}
+              onChange={(e) => editCover({ ...activeProfile, codeStatusNote: e.target.value })}
+            />
+          </label>
+        </div>
         {canEditCoverPage && (
           <div className="cover-save">
             <button
@@ -487,10 +518,8 @@ export default function AssignedDocsPanel({
           }
           onOpenTraining={async (mode) => {
             if (!stack.myTraining) return;
-            const file = await api.getChartFile({
-              type: "training",
-              id: stack.myTraining.checklist.id,
-            });
+            const { id } = stack.myTraining.checklist;
+            const file = await printableWithin(() => api.getChartFile({ type: "training", id }));
             if (!file) throw new Error("That file is not stored yet.");
             await openPrintable(file.name, file.blob, mode);
           }}

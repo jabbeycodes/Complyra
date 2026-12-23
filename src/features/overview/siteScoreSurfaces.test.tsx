@@ -205,7 +205,7 @@ describe("T43: the house score is one number on every surface", () => {
     assert.ok(overviewTabHero.includes(basis), `site page hero states the basis: ${overviewTabHero}`);
     // The donut in the hero counts the same pool.
     assert.match(page.container.querySelector(".site-hero-dash .status-mix")?.getAttribute("aria-label") ?? "", /^Requirements and consents status mix/);
-    assert.equal(page.container.querySelector(".site-hero-dash .status-mix-total")?.textContent, String(population.total));
+    assert.equal(page.container.querySelector(".site-hero-dash .status-mix-total")?.textContent, expected, "the ring shows the same score");
 
     // Switch to the House Card tab: the hero is the same house's same score.
     const houseCardTab = page.container.querySelector<HTMLElement>("#sited-tab-housecard");

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Download, Maximize2 } from "lucide-react";
 import { Modal } from "../../components";
 import { downloadBlob, openBlob } from "../../data/openFile";
+import { isBlankPdf } from "./blankPdf";
 import "./candidateIntake.css";
 
 export interface LoadedDocument {
@@ -11,6 +12,7 @@ export interface LoadedDocument {
 }
 
 export const HEIC_PREVIEW_NOTE = "This HEIC photo cannot be previewed here. Download it to view it.";
+export const BLANK_PDF_NOTE = "This file opened, but every page in it is blank. Check the original, then upload it again.";
 export const PDF_PREVIEW_NOTE = "This browser cannot show a PDF here. Download it to read it.";
 
 /** Watermark text: whose document, who is viewing it, and when. */
@@ -39,18 +41,20 @@ export default function DocumentPreviewDialog({ title, load, onClose, watermark,
   /** Offer the file in its own tab: phone browsers show only a PDF's first page inside a dialog. */
   fullScreen?: boolean;
 }) {
-  const [loaded, setLoaded] = useState<{ url: string; blob: Blob; contentType: string; fileName: string } | null>(null);
+  const [loaded, setLoaded] = useState<{ url: string; blob: Blob; contentType: string; fileName: string; blank: boolean } | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
     let live = true;
     let url: string | null = null;
-    load().then((document) => {
+    load().then(async (document) => {
+      // T700: a file with nothing on its pages showed as a white sheet under the watermark.
+      const blank = document.contentType === "application/pdf" && await isBlankPdf(document.bytes);
       if (!live) return;
       const blob = new Blob([document.bytes as BlobPart], { type: document.contentType });
       url = URL.createObjectURL(blob);
-      setLoaded({ url, blob, contentType: document.contentType, fileName: document.fileName });
-    }, (failure: unknown) => {
+      setLoaded({ url, blob, contentType: document.contentType, fileName: document.fileName, blank });
+    }).catch((failure: unknown) => {
       if (live) setError(failure instanceof Error ? failure.message : "Could not open this document.");
     });
     return () => {
@@ -62,6 +66,10 @@ export default function DocumentPreviewDialog({ title, load, onClose, watermark,
   }, []);
 
   const noPdfViewer = loaded?.contentType === "application/pdf" && navigator.pdfViewerEnabled === false;
+  const note = !loaded ? null
+    : loaded.blank ? BLANK_PDF_NOTE
+    : noPdfViewer ? PDF_PREVIEW_NOTE
+    : loaded.contentType === "image/heic" ? HEIC_PREVIEW_NOTE : null;
   return (
     <Modal title={title} wide onClose={onClose}>
       <div className="candidate-preview">
@@ -69,8 +77,8 @@ export default function DocumentPreviewDialog({ title, load, onClose, watermark,
         {!loaded && !error && <p role="status">Opening document…</p>}
         {loaded && <>
           <p className="candidate-preview-name">{loaded.fileName}</p>
-          {loaded.contentType === "image/heic" || noPdfViewer
-            ? <p className="candidate-preview-note">{noPdfViewer ? PDF_PREVIEW_NOTE : HEIC_PREVIEW_NOTE}</p>
+          {note
+            ? <p className="candidate-preview-note" role="status">{note}</p>
             : <div className="candidate-preview-frame">
               {loaded.contentType.startsWith("image/")
                 ? <img src={loaded.url} alt={title} />

@@ -1,3 +1,4 @@
+import { plainText } from "./plainText";
 import type { Requirement } from "../domain";
 import type { PacketDetail, SessionUser } from "./types";
 import type { PlanStackView } from "./planStack";
@@ -270,7 +271,8 @@ export function personalQueue(input: {
   const push = (item: PersonalWorkItem) => {
     if (seen.has(item.id)) return;
     seen.add(item.id);
-    out.push(item);
+    // Display text only; personName stays as stored (it opens the chart).
+    out.push({ ...item, title: plainText(item.title), detail: plainText(item.detail) });
   };
 
   for (const item of input.items) {

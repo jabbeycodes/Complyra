@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "./fixtures";
+import { test, expect, type Page, homePickerShown } from "./fixtures";
 
 // Founder request (2026-12-05): the Complyrer logo in the phone header
 // was too big. Complyrer shrinks to its small mark and the agency shows
@@ -12,12 +12,8 @@ async function toShellHome(page: Page) {
   await page.getByLabel("Username").fill("sarah.mitchell");
   await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
   await page.getByRole("button", { name: "Sign in" }).click();
-  const picker = page.getByText("Select your home");
-  try {
-    await picker.waitFor({ timeout: 20_000 });
+  if (await homePickerShown(page)) {
     await page.getByRole("button", { name: /Cedar House/ }).click();
-  } catch {
-    // Already in the shell home.
   }
   await expect(page.getByRole("heading", { name: "Today at Cedar House" })).toBeVisible({
     timeout: 30_000,

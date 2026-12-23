@@ -35,7 +35,7 @@ import {
 import { categories, metrics } from "./domain";
 import type { Requirement, Activity } from "./domain";
 import { Badge, Empty } from "./components";
-import StatusMixDonut from "./components/StatusMixDonut";
+import StatusMixDonut, { StatusMixRing } from "./components/StatusMixDonut";
 import type { PersonalWorkItem } from "./data/dashboard";
 import type { SiteReview } from "./data/siteReview";
 import { isSiteReviewInPlace, normalizeSiteFacts } from "./data/siteReview";
@@ -116,6 +116,8 @@ interface Props {
   onNavigate: (page: string, status?: string) => void;
   onRequirement: (r: Requirement) => void;
   onOpenPerson: (name: string) => void;
+  /** T663: one event report (GER) on its own page. */
+  onOpenEventReport?: (reportId: string) => void;
   /** Open a house's detail page (the "Your houses" cards). */
   onOpenHouse?: (siteId: string) => void;
   onCopilot: () => void;
@@ -152,6 +154,7 @@ export default function Dashboard({
   onNavigate,
   onRequirement,
   onOpenPerson,
+  onOpenEventReport,
   onOpenHouse,
   onCopilot,
   onActivity,
@@ -523,9 +526,11 @@ export default function Dashboard({
                 </p>
               </div>
               <div className={`agency-hero-score ${agency.assessed ? scoreTone(agency.score, agency.overdue) : "watch"}`}>
-                <strong>
-                  {agency.scoreText}
-                </strong>
+                {agency.assessed ? (
+                  <StatusMixRing items={scopedItems} score={agency.scoreText} size={132} />
+                ) : (
+                  <strong>{agency.scoreText}</strong>
+                )}
                 <span>{agency.scopeName}</span>
               </div>
               <span className="agency-hero-hint">
@@ -533,9 +538,6 @@ export default function Dashboard({
                 <ChevronRight size={16} />
               </span>
             </CollapsibleTrigger>
-            <div className="agency-hero-bar" aria-hidden="true">
-              <span style={{ width: `${agency.assessed ? agency.score : 0}%` }} />
-            </div>
             <p className="agency-hero-help">
               <HowScoredLink section="house" />
             </p>
@@ -597,10 +599,11 @@ export default function Dashboard({
                           <strong>{s.name}</strong>
                           <small>{s.program || s.address}</small>
                           <div className="site-score-value">
-                            {sm.scoreText}
-                          </div>
-                          <div className="progress-track">
-                            <span style={{ width: `${sm.assessed ? sm.score : 0}%` }} />
+                            {sm.assessed ? (
+                              <StatusMixRing items={siteItems} score={sm.scoreText} size={112} />
+                            ) : (
+                              sm.scoreText
+                            )}
                           </div>
                           <div className="site-score-meta">
                             <span>
@@ -817,7 +820,7 @@ export default function Dashboard({
         <CareScreeningAttention siteId={focusedSite?.id ?? null} onOpenPerson={onOpenPerson} />
         <MonthlyCheckAttention site={site} onOpenSite={(name) => { onSite(name); onNavigate("Sites & programs"); }} onOpenPerson={onOpenPerson} />
         {/* THERAP-CORE-GAPS-1: event reports awaiting review + open follow-up. */}
-        <GerDashboardSections onOpenPerson={onOpenPerson} siteId={focusedSite?.id ?? null} />
+        <GerDashboardSections onOpenPerson={onOpenPerson} onOpenReport={onOpenEventReport} siteId={focusedSite?.id ?? null} />
         {showCoverageBoard && (
           <SiteCoverageBoard siteId={focusedSite?.id ?? null} />
         )}

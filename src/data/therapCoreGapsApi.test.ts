@@ -511,3 +511,30 @@ test("health api: a correction needs a rationale and preserves the original", as
     "Result value verified against the lab portal.",
   );
 });
+
+test("T663: one event report opens by id, inside the reader's own access", async () => {
+  const store = makeStore();
+  const api = new LocalApi(store);
+  const hm = await api.signIn(login(DEMO_HM_USERNAME));
+  const person = personAtHmSite(store, hm.siteId);
+  const saved = await api.createGerReport({
+    siteId: person.siteId,
+    individualId: person.id,
+    eventDate: "2026-10-26",
+    eventTime: "",
+    location: "",
+    eventType: "Fall",
+    severity: "Low",
+    description: "Tripped on a rug.",
+    immediateActions: "",
+    reporterName: "House Manager",
+    reporterSignature: "House Manager",
+    reporterDate: "2026-10-26",
+  });
+  assert.equal((await api.getGerReport(saved.id))?.id, saved.id);
+  assert.equal(await api.getGerReport("no-such-report"), null);
+  // The same report at a home this manager does not run reads as not found.
+  const elsewhere = store.db.sites.find((site) => site.agencyId === hm.agencyId && site.id !== hm.siteId)!;
+  store.db.gerReports.find((row) => row.id === saved.id)!.siteId = elsewhere.id;
+  assert.equal(await api.getGerReport(saved.id), null);
+});
