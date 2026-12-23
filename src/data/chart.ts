@@ -130,6 +130,8 @@ export interface CarePlanView {
   documentVersionId: string | null;
   signedCount: number;
   assignedCount: number;
+  /** T665: when the plan ends (its document's end date), when it has one. */
+  expiresOn?: string | null;
 }
 
 /**

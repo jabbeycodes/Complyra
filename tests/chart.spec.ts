@@ -34,7 +34,7 @@ test("Ellis opens as a full chart with widgets, download, and med count", async 
   const chart = await openEllis(page);
   // Exact match: the chart also has a "Care plan document" heading,
   // which the substring "Care plan" matches as well.
-  await expect(chart.getByRole("heading", { name: "Care plans", exact: true })).toBeVisible();
+  await expect(chart.getByRole("heading", { name: "Nursing care plans", exact: true })).toBeVisible();
   await expect(chart.getByRole("heading", { name: "Delegations" })).toBeVisible();
   await expect(chart.getByRole("heading", { name: "Upcoming clinical renewals" })).toBeVisible();
   await expect(chart.getByRole("heading", { name: "Medication board" })).toBeVisible();

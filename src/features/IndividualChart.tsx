@@ -1,5 +1,6 @@
 import { everyStaff } from "../data/staffDeactivation";
 import Consents from "./consents/Consents";
+import { trainingAtCurrentHouse } from "../data/individualTransfer";
 import CareScreeningSection from "./CareScreeningSection";
 import { canViewIndividualReadiness, useIndividualReadiness } from "./readiness/useIndividualReadiness";
 import { IndividualReadinessPanel } from "./readiness/IndividualReadinessSummary";
@@ -598,6 +599,28 @@ export default function IndividualChart({
     }
   }
 
+  // T665: "Assigned staff" lists the same people readiness counts; a sheet
+  // from someone who left the house stays on the chart, but apart.
+  const houseTraining = trainingAtCurrentHouse(stack.staffTraining, stack.currentHouseStaffIds);
+  const earlierTraining = stack.staffTraining.filter((row) => !houseTraining.includes(row));
+  const trainingCard = (row: (typeof houseTraining)[number]) => (
+    <TrainingSignCard
+      key={row.checklist.id}
+      row={row}
+      canCheck={
+        chartSession.userId === row.checklist.staffUserId &&
+        !row.checklist.staffSignedAt
+      }
+      canSignStaff={chartSession.userId === row.checklist.staffUserId}
+      canSignHm={canSignTrainingAsHm(chartSession.roleKey)}
+      onInitial={(lineId) =>
+        run(() => api.initialTrainingLine(row.checklist.id, lineId))
+      }
+      onDownload={() => openFile("training", row.checklist.id, "download")}
+      onPrint={() => openFile("training", row.checklist.id, "print")}
+    />
+  );
+
   return (
     <div className="individual-chart" ref={chartRootRef}>
       <PageHeading
@@ -766,9 +789,19 @@ export default function IndividualChart({
             }}
           />
         )}
-        <CareScreeningSection key={individualId} individualId={individualId} />
+        <CareScreeningSection key={individualId} individualId={individualId} pcspOnFile={Boolean(stack.carePlan)} />
+        {!stack.carePlan && showReadiness && (
+          <section className="chart-widget" id="chart-pcsp" aria-labelledby="care-plan-heading">
+            <h2 id="care-plan-heading">Care plan (PCSP)</h2>
+            <p>
+              {stack.carePlanWaiting
+                ? "A PCSP is filed and waiting for approval. It becomes the care plan once it is approved."
+                : "No PCSP on the chart yet. Add one from Intake, under “File for an existing Individual”."}
+            </p>
+          </section>
+        )}
         {stack.carePlan && (
-          <section className="chart-widget" aria-labelledby="care-plan-heading">
+          <section className="chart-widget" id="chart-pcsp" aria-labelledby="care-plan-heading">
             <h2 id="care-plan-heading">Care plan document</h2>
             <p>{stack.carePlan.title}</p>
             <p>
@@ -1407,26 +1440,17 @@ export default function IndividualChart({
             checklist the first time they are assigned. They check off each
             item, then sign. House manager countersigns.
           </p>
-          {stack.staffTraining.length === 0 && (
+          {houseTraining.length === 0 && (
             <p>No assigned staff training sheets yet.</p>
           )}
-          {stack.staffTraining.map((row) => (
-            <TrainingSignCard
-              key={row.checklist.id}
-              row={row}
-              canCheck={
-                session.userId === row.checklist.staffUserId &&
-                !row.checklist.staffSignedAt
-              }
-              canSignStaff={session.userId === row.checklist.staffUserId}
-              canSignHm={canSignTrainingAsHm(session.roleKey)}
-              onInitial={(lineId) =>
-                run(() => api.initialTrainingLine(row.checklist.id, lineId))
-              }
-              onDownload={() => openFile("training", row.checklist.id, "download")}
-              onPrint={() => openFile("training", row.checklist.id, "print")}
-            />
-          ))}
+          {houseTraining.map(trainingCard)}
+          {earlierTraining.length > 0 && (
+            <details className="chart-earlier-staff">
+              <summary>Earlier staff who no longer work here ({earlierTraining.length})</summary>
+              <p className="stack-help">Kept as history. These sheets do not count toward chart readiness.</p>
+              {earlierTraining.map(trainingCard)}
+            </details>
+          )}
         </section>
 
         {/* Issue #80: Shift notes (ISP Data) — real entry surface. Joshua:

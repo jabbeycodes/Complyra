@@ -4,6 +4,7 @@ import {
   seesHousePhoneClock,
   type HousePhoneClock,
 } from "./housePhoneClock";
+import { chartCarePlan, chartCarePlanWaiting } from "./chartCarePlan";
 import {
   mapIntakeDraft,
   normalizeIntakeDraftFields,
@@ -4064,9 +4065,6 @@ export class HostedApi implements ComplyraApi {
       reviewsRes.data = reviewsFresh.data;
     }
 
-    const versionLabelById = new Map<string, string | null>(
-      versions.map((version) => [version.id, version.versionLabel]),
-    );
     const orderReminderDays = canViewPeople
       ? (await this.loadOperatingRules(session)).orderReminderDays
       : undefined;
@@ -4126,7 +4124,10 @@ export class HostedApi implements ComplyraApi {
               .filter((med) => medicationStaysOnMar(med, medOrderStatuses)),
             appointments: appointmentRows.map(mapAppointment),
             checklists: (checklistsRes.data ?? []).map(mapTrainingChecklist),
-            versionLabelById,
+            documents,
+            versions,
+            packets,
+            rows,
             houseStaff,
           });
     const planStacks = canViewPeople ? individuals.map(stackFor) : [];
@@ -9230,7 +9231,10 @@ export class HostedApi implements ComplyraApi {
       medications: Medication[];
       appointments: Appointment[];
       checklists: TrainingChecklist[];
-      versionLabelById: Map<string, string | null>;
+      documents: DocumentRecord[];
+      versions: DocumentVersion[];
+      packets: AcknowledgmentPacket[];
+      rows: AcknowledgmentRow[];
       orderReminderDays?: number[];
       /** T455: memberships + assignments for the current-house staff list. */
       houseStaff?: { memberships: HouseStaffMembership[]; assignments: HouseStaffAssignment[] };
@@ -9261,7 +9265,6 @@ export class HostedApi implements ComplyraApi {
     const checklistRows = input.checklists.filter((row) => row.individualId === person.id);
     const myChecklist =
       checklistRows.find((row) => row.staffUserId === session.userId) ?? null;
-    const pcsp = required.find((view) => view.item.kind === "pcsp" && view.item.enabled);
     return {
       individualId: person.id,
       individualName: person.fullName,
@@ -9289,17 +9292,16 @@ export class HostedApi implements ComplyraApi {
             }))
             .sort((a, b) => a.nextDueOn.localeCompare(b.nextDueOn))
         : [],
-      carePlan: pcsp
-        ? {
-            title: pcsp.item.title,
-            versionLabel: pcsp.item.documentVersionId
-              ? (input.versionLabelById.get(pcsp.item.documentVersionId) ?? null)
-              : null,
-            documentVersionId: pcsp.item.documentVersionId,
-            signedCount: pcsp.signedCount,
-            assignedCount: pcsp.assignedCount,
-          }
-        : null,
+      // T665: approving a PCSP on hosted activates the document and writes no
+      // obligation, so the document record answers, not the obligation.
+      carePlan: chartCarePlan(person.id, {
+        documents: input.documents,
+        versions: input.versions,
+        packets: input.packets,
+        rows: input.rows,
+        obligations: required.map((view) => ({ ...view.item, signedCount: view.signedCount, assignedCount: view.assignedCount })),
+      }),
+      carePlanWaiting: chartCarePlanWaiting(person.id, input),
       medications: canSeeMeds(session.roleKey)
         ? input.medications
             .filter((row) => row.individualId === person.id)

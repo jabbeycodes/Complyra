@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { AlertTriangle, FileText, Info, UserPlus } from "lucide-react";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { useData } from "../data/DataProvider";
@@ -37,6 +37,7 @@ import { routeHash } from "../navigation/routes";
 import { canUploadDocuments, getDocumentsApi } from "./documents/documents";
 import { runAiDocumentUpload, type AiUploadPhase } from "./documents/aiUpload";
 import { isNoReadableTextError } from "./documents/extractText";
+import { addIndividualNeeds } from "./intake/addIndividualNeeds";
 
 type Mode = "pcsp" | "manual" | "existing";
 
@@ -89,7 +90,9 @@ export default function AddIndividualForm({
   const canExtract = canUploadDocuments(session);
   // null while loading; false when the agency's AI gate (BAA) is off.
   const [aiAvailable, setAiAvailable] = useState<boolean | null>(null);
-  const [extractWithAi, setExtractWithAi] = useState(true);
+  // T665: off until the person chooses it. The PCSP goes to the model only
+  // when someone asks for that.
+  const [extractWithAi, setExtractWithAi] = useState(false);
   const [phase, setPhase] = useState<AiUploadPhase | "creating" | null>(null);
   const lockedSiteId =
     session?.roleKey === "house_manager" ? session.siteId : null;
@@ -151,6 +154,7 @@ export default function AddIndividualForm({
   const [photoTakenOn, setPhotoTakenOn] = useState(centralTodayIso());
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const needsId = useId();
 
   const selectedSite = useMemo(
     () => sites.find((site) => site.id === siteId),
@@ -260,6 +264,22 @@ export default function AddIndividualForm({
   const draftConfirmationApplies = Boolean(
     draftConfirmation && draftConfirmation.key === intakeDuplicateKey({ fullName, dateOfBirth, dmhId }),
   );
+  // T665: the main button works only when nothing is left to fill in, and the
+  // sentence above it names what is left. The checks in onSubmit stay as the
+  // second line of defence.
+  const needs = addIndividualNeeds({
+    mode,
+    missingDetails: missingForActivation,
+    addingSite,
+    hasFile: Boolean(file),
+    pageCount,
+    effectiveOn,
+    existingId: selectedPerson ? existingId : "",
+    duplicateOpen: Boolean(
+      duplicates && duplicates.length > 0 && !(differentPerson && duplicateReason.trim().length >= DUPLICATE_REASON_MIN),
+    ),
+  });
+  const showSubmit = existing || mayActivate;
 
   async function saveDraft() {
     if (busy) return;
@@ -993,7 +1013,7 @@ export default function AddIndividualForm({
           {draftNote}
         </p>
       )}
-      {!existing && (draftId || fullName.trim()) && missingForActivation.length > 0 && (
+      {!showSubmit && missingForActivation.length > 0 && (draftId || fullName.trim()) && (
         <p className="quiet-note">
           Still needed to activate: {missingForActivation.join(", ")}.
         </p>
@@ -1013,8 +1033,20 @@ export default function AddIndividualForm({
           {draftId ? "Save draft changes" : "Save draft"}
         </button>
       )}
-      {(existing || mayActivate) && (
-      <button className="button primary full" type="submit" disabled={busy || (!existing && atCap)}>
+      {showSubmit && (
+        <p id={needsId} className={needs.length > 0 ? "quiet-note intake-needs" : "sr-only"} role="status">
+          {needs.length > 0
+            ? `${existing ? "Still needed to file the PCSP" : "Still needed to activate"}: ${needs.join(", ")}.`
+            : ""}
+        </p>
+      )}
+      {showSubmit && (
+      <button
+        className="button primary full"
+        type="submit"
+        aria-describedby={needs.length > 0 ? needsId : undefined}
+        disabled={busy || needs.length > 0 || (!existing && atCap)}
+      >
         {busy && phase === "creating"
           ? existing ? "Filing…" : "Adding…"
           : busy
