@@ -9,7 +9,11 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  application:
+  # Unit tests and browser tests used to run one after the other in a single
+  # job. On a slow runner that took just over the 15-minute limit, so runs with
+  # nothing failing were cancelled. They now run side by side; `application`
+  # below reports their combined result.
+  unit:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -20,19 +24,51 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      # Let every shard finish, so one failure does not hide another.
+      fail-fast: false
+      matrix:
+        # To add a shard, extend this list; the total below follows it.
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
       - run: npm run build
         env:
           # CI builds the in-browser demo store for the browser tests.
           VITE_DEMO_MODE: "1"
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e -- --workers=2
+      - run: npm run test:e2e -- --workers=2 --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: browser-test-results
+          name: browser-test-results-${{ matrix.shard }}
           path: |
             playwright-report
             test-results
+  # Branch protection on main requires a check named exactly `application`.
+  # Keep this name. Keep `always()` too: without it this job is skipped when a
+  # job it needs fails, and a skipped required check does not block a merge.
+  application:
+    if: ${{ always() }}
+    needs: [unit, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require unit and browser tests to have passed
+        env:
+          UNIT: ${{ needs.unit.result }}
+          BROWSER: ${{ needs.browser.result }}
+        run: |
+          echo "unit: $UNIT, browser: $BROWSER"
+          [ "$UNIT" = "success" ] && [ "$BROWSER" = "success" ]
   database:
     runs-on: ubuntu-latest
     timeout-minutes: 20
