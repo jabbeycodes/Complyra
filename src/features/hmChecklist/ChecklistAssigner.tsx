@@ -1,3 +1,4 @@
+import { everyStaff } from "../../data/staffDeactivation";
 import { useEffect, useMemo, useState } from "react";
 import { ClipboardList, Download, Eye, RefreshCw } from "lucide-react";
 import { Badge, PageHeading } from "../../components";
@@ -65,7 +66,7 @@ export default function ChecklistAssigner() {
     return map;
   }, [lists, week]);
   const hmName = (userId: string) =>
-    workspace?.staff.find((s) => s.id === userId)?.name ?? "—";
+    everyStaff(workspace).find((s) => s.id === userId)?.name ?? "—";
   const pastDue = deadlinePassed(week);
   const currentWeek = weekOfSundayIso(centralTodayIso());
   // T551: homes with an active house manager get this week's checklist

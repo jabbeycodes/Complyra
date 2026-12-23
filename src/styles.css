@@ -745,6 +745,9 @@ h1 {
   justify-content: flex-end;
   gap: 10px;
 }
+.confirm-actions .button {
+  min-height: 48px;
+}
 .scope-row {
   display: flex;
   justify-content: space-between;
@@ -949,6 +952,7 @@ h1 {
 }
 .status-mix-total-label {
   font: 600 9.5px var(--font-body);
+  letter-spacing: normal;
   fill: var(--color-muted);
 }
 .status-mix-legend {
@@ -1396,15 +1400,14 @@ h1 {
   font-size: 13px;
   color: var(--color-h-d7e2cc);
 }
-.agency-hero-bar {
-  height: 10px;
-  background: var(--color-h-243628);
-  margin: 0;
-}
-.agency-hero-bar span {
+/* The ring's deep Moss would vanish on the Moss panel, so it sits on Paper. */
+.agency-hero-score .status-mix-ring {
   display: block;
-  height: 100%;
-  background: var(--color-h-c4a06a);
+  margin: 0 0 6px auto;
+  padding: 6px;
+  box-sizing: content-box;
+  border-radius: 50%;
+  background: var(--color-sheet);
 }
 .site-score-block {
   padding: 8px 18px 20px;
@@ -4220,6 +4223,9 @@ td {
   }
   .agency-hero-score {
     text-align: left;
+  }
+  .agency-hero-score .status-mix-ring {
+    margin-left: 0;
   }
   .agency-hero-score strong {
     font-size: 44px;
@@ -8333,6 +8339,7 @@ button.qa-row:hover {
 .qa-score-summary {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 24px;
   padding: 16px;
   background: var(--color-h-f7f5f1);
@@ -8342,6 +8349,13 @@ button.qa-row:hover {
 .qa-score-summary > div {
   display: flex;
   flex-direction: column;
+}
+.qa-score-summary .status-mix {
+  flex: 0 1 340px;
+  padding: 0;
+}
+.qa-score-summary .status-mix strong {
+  font-size: 14px;
 }
 .qa-score-label {
   font-size: 12px;
@@ -8700,6 +8714,9 @@ button.qa-row:hover {
   margin: 0 0 16px;
   font-size: 15px;
   line-height: 1.5;
+}
+.qa-review-badge .status-mix {
+  max-width: 460px;
 }
 .qa-review-badge .qa-badge-caption {
   font-size: 12px;
@@ -10072,6 +10089,72 @@ html:has(.app-shell.mobile-context) {
 .table-scroll .person-cell strong {
   color: var(--color-ink);
   white-space: nowrap;
+}
+/* T664: account status on the Staff list and in the access panel. */
+.badge.staff-status {
+  font-size: 13px;
+  margin-top: 4px;
+}
+.staff-status-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.staff-status-filter label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.staff-status-filter select,
+.staff-account .button {
+  min-height: 48px;
+}
+.staff-account p,
+.staff-account ul {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+.staff-account ul {
+  padding-left: 20px;
+}
+.staff-account p .staff-status {
+  margin-top: 0;
+}
+.staff-account textarea {
+  width: 100%;
+  min-height: 80px;
+}
+.staff-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+@media (max-width: 560px) {
+  .filter-bar:has(.staff-status-filter) {
+    flex-wrap: wrap;
+  }
+  .staff-status-filter,
+  .staff-status-filter label,
+  .staff-status-filter select {
+    width: 100%;
+  }
+  .staff-status-filter label {
+    flex-wrap: wrap;
+  }
+  /* Beside the username, so a stacked staff row stays one line shorter. */
+  .person-cell:has(.staff-status) strong {
+    display: block;
+  }
+  .person-cell:has(.staff-status) .cell-sub {
+    display: inline;
+    margin-right: 8px;
+  }
+  .person-cell strong + .cell-sub + .staff-status {
+    margin-top: 0;
+  }
 }
 .staff-access .assign-role {
   grid-template-columns: 1fr 1fr;

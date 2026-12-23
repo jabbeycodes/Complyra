@@ -11,7 +11,7 @@
  * figure's aria-label and the legend carry the values.
  */
 import MeterRing, { MeterMark } from "../../components/MeterRing";
-import type { ComplianceSegment } from "./personalCompliance";
+import type { LabelledSlice } from "../../components/scoreSlices";
 
 export default function ReadinessDonut({
   segments,
@@ -19,8 +19,10 @@ export default function ReadinessDonut({
   variant = "full",
   label = "Personal compliance",
   center,
+  size = variant === "mini" ? 76 : 180,
+  showPercent = true,
 }: {
-  segments: ComplianceSegment[];
+  segments: LabelledSlice[];
   total: number;
   /** "mini" drops the legend for the compact Overview strip. */
   variant?: "full" | "mini";
@@ -34,11 +36,17 @@ export default function ReadinessDonut({
    * over a short word such as "in place"). Defaults to the total.
    */
   center?: { value: string; label: string };
+  size?: number;
+  /**
+   * False when the centre is a weighted score: a share of the count beside
+   * it would read as a second, different score.
+   */
+  showPercent?: boolean;
 }) {
   const summary = segments
     .map((segment) => {
       const pct = total ? Math.round((segment.count / total) * 100) : 0;
-      return `${segment.label} ${segment.count} (${pct}%)`;
+      return `${segment.label} ${segment.count}${showPercent ? ` (${pct}%)` : ""}`;
     })
     .join(", ");
 
@@ -50,7 +58,7 @@ export default function ReadinessDonut({
       <MeterRing
         slices={segments}
         total={total}
-        size={variant === "mini" ? 76 : 180}
+        size={size}
         center={center ?? { value: String(total), label: "items" }}
       />
       {variant === "full" && (
@@ -62,7 +70,7 @@ export default function ReadinessDonut({
                 <MeterMark color={segment.color} />
                 <span>{segment.label}</span>
                 <strong>
-                  {segment.count} · {pct}%
+                  {segment.count}{showPercent ? ` · ${pct}%` : ""}
                 </strong>
               </li>
             );

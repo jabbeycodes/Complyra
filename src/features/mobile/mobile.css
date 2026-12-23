@@ -232,6 +232,12 @@
 .msh-main.with-nav {
   padding-bottom: calc(124px + env(safe-area-inset-bottom, 0px));
 }
+/* A control reached by keyboard stops clear of the sticky header and the
+   floating navigation, never behind them (WCAG 2.2, Focus Not Obscured).
+   The message box is itself pinned above the navigation. */
+.msh-main.with-nav :where(a, button, input, select, textarea, summary):where(:not(.msh-msg-composer *)) {
+  scroll-margin-block: calc(76px + env(safe-area-inset-top, 0px)) calc(100px + env(safe-area-inset-bottom, 0px));
+}
 
 /* Greeting block — a deep-moss header band (refresh slice 2): the day's
  * headline reads first, in paper ink on moss, like the marketing record
@@ -295,6 +301,11 @@
   font-size: 19px;
   font-weight: var(--display-weight-strong);
   letter-spacing: -0.02em;
+}
+
+/* My New Hire Binder: air between the ring's legend and the line under it. */
+.binder-donut + .msh-status-text {
+  margin-top: 16px;
 }
 
 /* Personal compliance card (below Today's tracking — a separate clock) */

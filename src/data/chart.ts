@@ -1,4 +1,7 @@
+import { ISP_FREQUENCY_LABELS } from "./ispConfiguration";
+import { centralTodayIso } from "./menuRecords";
 import type { ObligationItem, ObligationView } from "./planStack";
+import type { IspProgramView } from "./shiftNotes";
 
 export type ChartFileKind = "renewal" | "discontinue" | "training" | "other" | "prescription";
 
@@ -223,14 +226,30 @@ export interface PcspTaskSummary {
  * Only states what the data holds: tasks are "completed" when their obligation
  * row is checked off; anything else stays active.
  */
-export function pcspTaskSummary(views: ObligationView[]): PcspTaskSummary {
+export function pcspTaskSummary(
+  views: ObligationView[],
+  /** T697: published plan tasks count too; the plan's data tasks live here, not in obligations. */
+  programs: readonly IspProgramView[] = [],
+  today = centralTodayIso(),
+): PcspTaskSummary {
   const pcsp = views.filter((view) => view.item.kind === "pcsp");
-  const tasks = pcsp.map((view) => ({
-    id: view.item.id,
-    title: view.item.title,
-    frequency: view.item.frequency,
-    completed: view.item.mode === "checked",
-  }));
+  const planTasks = programs
+    .filter((program) => program.status === "approved" && (!program.expiresOn || program.expiresOn >= today))
+    .flatMap((program) => program.tasks);
+  const tasks = [
+    ...pcsp.map((view) => ({
+      id: view.item.id,
+      title: view.item.title,
+      frequency: view.item.frequency,
+      completed: view.item.mode === "checked",
+    })),
+    ...planTasks.map((task) => ({
+      id: task.id,
+      title: task.title,
+      frequency: task.frequency ? ISP_FREQUENCY_LABELS[task.frequency] : "",
+      completed: false,
+    })),
+  ];
   return {
     active: tasks.filter((task) => !task.completed).length,
     completed: tasks.filter((task) => task.completed).length,
