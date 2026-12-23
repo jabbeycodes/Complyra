@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useState } from 'react';
 import { useData } from '../../data/DataProvider';
 import { canManageConsents, canSeeConsents } from '../../data/consents';
@@ -131,7 +132,7 @@ export default function RightsPackets({ individualId, attentionOnly = false, sit
         const badge = rightsBadge(status);
         const pdf = () => buildRightsPacketPdf(printable!, person.name, session?.agencyName ?? '', { logoDataUrl: workspace?.branding?.logoUrl ?? null }).output('blob');
         return <article key={person.id} className="cx-request">
-      <h3 className="sr-only">{person.name} — Rights packet: {status.text}</h3>
+      <h3 className="sr-only">{plainText(person.name)} — Rights packet: {status.text}</h3>
       <div className="cx-line">
         {!individualId && <strong>{person.name}</strong>}
         {badge && <StatusBadge status={badge.status} label={badge.label} />}

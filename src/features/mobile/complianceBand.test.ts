@@ -149,9 +149,9 @@ test("house slices mirror the desktop donut's status mix", () => {
     slices.map((s) => [s.key, s.count]),
     [
       ["compliant", 2],
+      ["review", 1],
       ["dueSoon", 0],
       ["overdue", 1],
-      ["review", 1],
     ],
   );
   assert.equal(houseSliceTotal(slices), 4);

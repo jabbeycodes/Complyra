@@ -840,9 +840,15 @@
 
 .hub-recurring-strip {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  /* T724: a day never shrinks below its own min-width. It used to, and the
+     seven days were drawn over each other on a phone. */
+  grid-template-columns: repeat(7, minmax(120px, 1fr));
   gap: 8px;
   overflow-x: auto;
+}
+/* In the phone view the week reads down the page, one day under another. */
+.app-shell.mobile-context .hub-recurring-strip {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .hub-recurring-day {
@@ -2182,4 +2188,36 @@ button.hub-chip:focus-visible {
   align-items: center;
   gap: 6px;
   cursor: pointer;
+}
+
+/* T650: why an open shift can or cannot be taken. Icon + words. */
+.open-shift-why,
+.open-shift-pointer,
+.open-shift-candidates li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 0 0;
+  color: var(--color-ink);
+  line-height: 1.45;
+}
+.open-shift-why svg,
+.open-shift-pointer svg,
+.open-shift-candidates svg {
+  flex: none;
+  margin-top: 2px;
+}
+.open-shift-pointer {
+  margin-top: 24px;
+}
+.open-shift-pointer a {
+  display: inline-block;
+  padding: 12px 0;
+  color: var(--color-moss-deep);
+  font-weight: 700;
+}
+.open-shift-candidates {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
 }

@@ -68,6 +68,82 @@ export interface HrOpenShiftResponse {
   respondedAt: string;
 }
 
+/** T650: one open posting and whether the signed-in person may take it. */
+export interface OpenShiftEligibility {
+  shift: HrOpenShift;
+  siteName: string | null;
+  /** The rule that stops them, in the database's words; null = they may. */
+  blocker: string | null;
+  wouldBeOvertime: boolean;
+  weekHours: number;
+}
+
+/** T650: one staff member the posting's manager could expect to take it. */
+export interface OpenShiftCandidate {
+  staffId: string;
+  staffName: string;
+  blocker: string | null;
+  wouldBeOvertime: boolean;
+  weekHours: number;
+}
+
+/** What to do about a blocker, in plain words. */
+export function blockerHelp(blocker: string): string {
+  if (/^Not trained/i.test(blocker)) {
+    return "You need the signed in-home training for this house first. Ask the house manager to set it up.";
+  }
+  if (/^Already scheduled/i.test(blocker)) return "You already work during this shift.";
+  if (/^Approved time off/i.test(blocker)) return "You have approved time off during this shift.";
+  if (/^Overlaps your/i.test(blocker)) return "It overlaps your regular weekly schedule.";
+  return blocker;
+}
+
+/** What cancelling a posting does, for the confirmation before it happens. */
+export function cancelPostingQuestion(
+  shift: HrOpenShift,
+  siteName: string,
+  waitingBids: number | null,
+): { title: string; body: string; points: string[]; confirmLabel: string; cancelLabel: string } {
+  const bids =
+    waitingBids === null
+      ? "Any bids still waiting will not be answered."
+      : waitingBids > 0
+        ? `${waitingBids} ${waitingBids === 1 ? "bid is" : "bids are"} waiting and will not be answered.`
+        : "No bids are waiting.";
+  return {
+    title: "Cancel this posting?",
+    body: `${shift.title}, ${siteName}, ${describeOpenShiftWhen(shift)}`,
+    points: [
+      "Staff can no longer pick it up or bid on it. They are not sent a notice.",
+      bids,
+      shift.filledCount > 0
+        ? `${shift.filledCount} already assigned ${shift.filledCount === 1 ? "person keeps" : "people keep"} the shift.`
+        : "Nobody is assigned, so these hours stay without cover.",
+    ],
+    confirmLabel: "Yes, cancel the posting",
+    cancelLabel: "Keep it open",
+  };
+}
+
+/** Said right after posting: who it actually reached, not who it was meant for. */
+export function postedNotice(candidates: OpenShiftCandidate[] | null): string {
+  if (!candidates) return "Posted. Staff with the signed in-home training for this house can take it from Open Shifts.";
+  const able = candidates.filter((row) => !row.blocker).length;
+  return able === 0
+    ? "Posted, but nobody can take it yet. Open Shifts shows what each person still needs."
+    : `Posted. ${able} ${able === 1 ? "person" : "people"} can take it or bid on it from Open Shifts.`;
+}
+
+/** The same blocker said about someone else, for the manager's list. */
+export function candidateReason(row: Pick<OpenShiftCandidate, "blocker" | "wouldBeOvertime">): string {
+  if (!row.blocker) return row.wouldBeOvertime ? "Can bid: would be overtime, so you approve it" : "Can take it";
+  if (/^Not trained/i.test(row.blocker)) return "Needs the signed in-home training for this house";
+  if (/^Already scheduled/i.test(row.blocker)) return "Already works during this shift";
+  if (/^Approved time off/i.test(row.blocker)) return "On approved time off";
+  if (/^Overlaps your/i.test(row.blocker)) return "Overlaps their regular weekly schedule";
+  return row.blocker;
+}
+
 export interface OpenShiftInput {
   siteId: string;
   kind: OpenShiftKind;

@@ -246,6 +246,13 @@ export interface LocalDatabase {
   // configuration, and per-person grants of the pipeline permissions
   // (mirrors hr_staff_permission_grants). Optional so older saves load.
   ispAcknowledgements?: import("./ispConfiguration").IspAcknowledgement[];
+  /** T664: deactivation history (private.staff_deactivations on hosted). */
+  staffDeactivations?: (import("./staffDeactivation").StaffAccountEpisode & {
+    agencyId: string;
+    userId: string;
+    priorExpiresOn: string | null;
+    endedOn: string;
+  })[];
   staffPermissionGrants?: import("./ispConfiguration").StaffPermissionGrant[];
   // MENU RECORDS: per-Individual food entries. Optional so workspaces saved
   // before menu records existed still load (the API defaults it to []).

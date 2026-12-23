@@ -1,4 +1,20 @@
 import { isNativeApp } from "../mobile/native";
+import { settleWithin } from "./settleWithin";
+
+/** T701: how long a printout may take to make. Past this the button comes back and says so. */
+export const PRINT_LIMIT_MS = 45_000;
+export const PRINT_SLOW_MESSAGE =
+  "This is taking too long to make, so it was stopped. Nothing was printed. Check your connection and try again.";
+
+/**
+ * Make a printable, with an end to the wait. A request that never answered
+ * used to leave the button on "Preparing…" until the page was reloaded. Only
+ * the making is timed: the print window stays open as long as the person
+ * needs it. A late file is dropped, so nothing prints by surprise.
+ */
+export function printableWithin<T>(make: () => Promise<T>): Promise<T> {
+  return settleWithin(make(), PRINT_LIMIT_MS, PRINT_SLOW_MESSAGE);
+}
 
 /** Phone app: hand the file to the system share sheet (save, print, send). */
 async function shareNative(name: string, blob: Blob) {
@@ -153,11 +169,17 @@ export function printBlob(name: string, blob: Blob): "print" | "download" {
   return "print";
 }
 
+/** Pages in a PDF this app made; null for an uploaded file that hides its page list. */
+export async function pdfPageCount(blob: Blob): Promise<number | null> {
+  if (blob.type && blob.type !== "application/pdf") return null;
+  return (await blob.text()).match(/\/Type\s*\/Page\b(?!s)/g)?.length || null;
+}
+
 /** The confirmation line for a Download / Print button, by what really happened. */
 export function printableDoneMessage(mode: "download" | "print", outcome: "print" | "download") {
   if (mode === "download") return "Downloaded.";
   return outcome === "print"
-    ? "Opened for printing."
+    ? "Opened for printing. If no print window appeared, print from the page that opened."
     : "Downloaded — this browser saves PDFs instead of showing them, so print it from the downloaded file.";
 }
 

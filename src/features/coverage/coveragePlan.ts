@@ -131,6 +131,27 @@ export type FillRow = {
   title: string;
 };
 
+/** T650: the usual blocks nobody (and no posting) covers on a day, still ahead. */
+export function openBlocksForDay(input: {
+  date: string;
+  blocks: Record<ShiftBlockId, ShiftBlockDef>;
+  existing: PlanShift[];
+  now?: Date;
+}): Array<{ blockId: ShiftBlockId; start: string; end: string }> {
+  const now = (input.now ?? new Date()).getTime();
+  return rowsToFill({
+    dates: [input.date],
+    blocks: input.blocks,
+    existing: input.existing,
+    // Only the hours matter here, so one stand-in owner per block.
+    writers: [{ userId: "", name: "" }],
+  }).flatMap((row) => {
+    const blockId = SHIFT_BLOCK_ORDER.find((id) => row.title === `${input.blocks[id].label} coverage`);
+    if (!blockId || Date.parse(chicagoShiftInstants(row.date, row.start, row.end).startsAt) <= now) return [];
+    return [{ blockId, start: row.start, end: row.end }];
+  });
+}
+
 /** Usual DSP on each block the published week does not already cover. */
 export function rowsToFill(input: {
   dates: string[];

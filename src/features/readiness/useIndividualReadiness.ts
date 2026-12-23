@@ -70,7 +70,7 @@ export function useIndividualReadiness(version = 0): IndividualReadinessOf {
         register: registerValue,
         rightsPackets: rightsAllowed ? packets : null,
         // Renewals outside the viewer's access arrive as [] — never read that as "missing".
-        planStack: stack && renewalsVisible ? { carePlan: stack.carePlan, renewals: stack.renewals } : null,
+        planStack: stack && renewalsVisible ? { carePlan: stack.carePlan, carePlanWaiting: stack.carePlanWaiting, renewals: stack.renewals } : null,
         exclusions: stack?.profile?.readinessExclusions ?? [],
         // Admission setup essentials read the same profile + plan stack.
         setup: stack?.profile && renewalsVisible

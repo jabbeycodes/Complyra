@@ -1,3 +1,4 @@
+import { AppointmentReminderFields } from "./AppointmentReminders";
 import { Fragment, useMemo, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, MapPin, Plus } from "lucide-react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
@@ -468,6 +469,7 @@ export default function AppointmentsPage({
                     specialty: row.specialty ?? "",
                     reason: row.reason ?? "",
                     visitAddress: row.visitAddress ?? "",
+                    reminders: row.reminders,
                   },
                 }}
                 onCancel={() => setEditingId(null)}
@@ -508,9 +510,9 @@ export default function AppointmentsPage({
               }}
               onOpenFile={async (fileId) => {
                 await run(async () => {
-                  const file = await api.getChartFile({ type: "consultation", id: fileId });
+                  const { openPrintable, printableWithin } = await import("../../data/openFile");
+                  const file = await printableWithin(() => api.getChartFile({ type: "consultation", id: fileId }));
                   if (!file) throw new Error("That file is not stored yet.");
-                  const { openPrintable } = await import("../../data/openFile");
                   await openPrintable(file.name, file.blob, "download");
                 });
               }}
@@ -734,6 +736,10 @@ function AddAppointmentForm({
           placeholder="Optional"
         />
       </label>
+      <AppointmentReminderFields
+        value={draft.reminders}
+        onChange={(reminders) => setDraft({ ...draft, reminders })}
+      />
       <div className="chart-actions">
         <button className="button primary" type="submit" disabled={busy || !individualId} aria-busy={busy}>
           {busy ? "Saving…" : editing ? "Save changes" : "Save appointment"}

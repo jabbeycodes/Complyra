@@ -2,7 +2,9 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Plan } from "../../domain";
 import type { ConsentPacket } from "../../data/consentPackets";
-import { documentDateLabel, plansForIndividual, signingLinkState } from "./documentRecords";
+import {
+  documentDateLabel, documentFileName, earlierNameInTitle, plansForIndividual, signingLinkState, versionsOf,
+} from "./documentRecords";
 import { printProfileNote } from "../ChartOverview";
 import { IDENTITY_DOCUMENTS_ROUTE } from "./documents";
 
@@ -60,5 +62,26 @@ describe("T599 identity documents route", () => {
   it("tells uploaders identity documents go to the binder, not AI reading", () => {
     assert.match(IDENTITY_DOCUMENTS_ROUTE, /never read by AI/);
     assert.match(IDENTITY_DOCUMENTS_ROUTE, /New Hire Binder/);
+  });
+});
+
+describe("T675 document identity", () => {
+  it("version history never mixes two people's documents with the same title", () => {
+    const mine = plan({ id: "v1", name: "Behavior plan", individualId: "p1", effective: "2026-01-01" });
+    const rows = [mine,
+      plan({ id: "v2", name: "Behavior plan", individualId: "p1", effective: "2026-06-01" }),
+      plan({ id: "other", name: "Behavior plan", individualId: "p2", effective: "2026-07-01" })];
+    assert.deepEqual(versionsOf(rows, mine).map((row) => row.id), ["v2", "v1"]);
+  });
+
+  it("notices a title that kept an earlier name, and only then", () => {
+    assert.equal(earlierNameInTitle({ name: "Old Name · PCSP", person: "New Name" }), "Old Name");
+    assert.equal(earlierNameInTitle({ name: "Old Name · PCSP 2026", person: "New Name" }), "Old Name");
+    assert.equal(earlierNameInTitle({ name: "New Name · PCSP 2026", person: "New Name" }), null);
+    assert.equal(earlierNameInTitle({ name: "Behavior support plan", person: "New Name" }), null);
+  });
+
+  it("downloads under the title and version", () => {
+    assert.equal(documentFileName({ name: "A/B: plan", version: "v2 draft" }), "A-B- plan v2 draft.pdf");
   });
 });

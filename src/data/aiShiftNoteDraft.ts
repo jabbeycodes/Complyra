@@ -35,7 +35,9 @@
  *     individual as the stated subject (or staff helping her), the
  *     past-tense task verb right after it, and the task object right after
  *     its verb as the HEAD of its phrase ("had shower supplies" is about the
- *     supplies). A score read from reported speech is held. This is a
+ *     supplies). A score read from reported speech is held, whichever side
+ *     the attribution stands on, and so is one whose statement names a day or
+ *     date (the verifier has no shift date). This is a
  *     structural word check, not a meaning check — the DSP still reads every
  *     line, and the panel says so.
  *  3. No people's names reach the model. Known names (the individual,
@@ -152,6 +154,13 @@ export function pronounLabel(pronoun: DraftPronoun | null): string {
 
 const BULLET = /^\s*(?:[-*•–·]+|\d{1,2}[.)])\s*/;
 
+/** Marks a cut made by `replace`. iOS 15 cannot read a pattern that looks behind, so text is cut in two steps. */
+const CUT = "\u0000";
+/** Split after the mark `at` captures, keeping the mark on the left piece. */
+function cutAfter(text: string, at: RegExp): string[] {
+  return text.replace(at, `$1${CUT}`).split(CUT);
+}
+
 /**
  * Split what the DSP said into short numbered segments (S1, S2, …) the model
  * must cite. Lines and bullets first, then sentences, then long run-on
@@ -163,13 +172,17 @@ export function segmentInput(text: string): Segment[] {
   for (const rawLine of clean.split("\n")) {
     const line = rawLine.replace(BULLET, "").replace(/\s+/g, " ").trim();
     if (!line) continue;
-    for (const sentence of line.split(/(?<=[.!?])\s+(?=\S)/)) {
+    for (const sentence of cutAfter(line, /([.!?])\s+(?=\S)/g)) {
       const words = sentence.split(" ");
       if (words.length <= 35) {
         pieces.push(sentence);
         continue;
       }
-      for (const part of sentence.split(/\s+(?=(?:and then|after that|later)\b)|(?<!\band)\s+(?=then\b)/i)) {
+      // Before "and then / after that / later", and before a "then" that has no "and" of its own.
+      const cut = sentence.replace(/(\band)?\s+(?=(and then|after that|later|then)\b)/gi, (all, and: string | undefined, word: string) =>
+        and && word.toLowerCase() === "then" ? all : `${and ?? ""}${CUT}`,
+      );
+      for (const part of cut.split(CUT)) {
         if (part.trim()) pieces.push(part.trim());
       }
     }
@@ -757,11 +770,14 @@ function isModalWord(word: string): boolean {
   return MODAL_WORDS.has(word) || MODAL_NEGATED.test(word.replace(/’/g, "'"));
 }
 
+/** "May 5", "the 5th of May", "in May": the month, not the modal ("she may shower"). */
+const MAY_MONTH = /\bmay\s+(?:the\s+)?\d|\b(?:on|in|of|since|last|next)\s+may\b|\b\d{1,2}(?:st|nd|rd|th)?\s+may\b/i;
+
 /** Does this clause state that something happened, or only that it was wanted / planned / asked / possible? */
 function irrealisIn(words: string[], text: string, question: boolean): boolean {
   if (question || QUESTION_START.test(text.trim().toLowerCase())) return true;
   return words.some((w, i) => {
-    if (isModalWord(w)) return true;
+    if (isModalWord(w) && !(w === "may" && MAY_MONTH.test(text))) return true;
     // "going to shower" (future) — but not "going to the store".
     if (w === "going" && words[i + 1] === "to" && words[i + 2] && !DETERMINERS.has(words[i + 2])) return true;
     if (DESIRE_WORD.test(w)) {
@@ -1075,9 +1091,16 @@ interface ClausePart {
   coordinated: boolean;
   /** Joined to the clause before it by a comma specifically ("She noted, she showered"). */
   afterComma: boolean;
+  /** Joined by "and then / after that": the next event in order, never a trailing attribution. */
+  sequence: boolean;
+  /** Joined by "so" ("She showered, so I heard"). */
+  afterSo: boolean;
   /** Its sentence ended in ":" ("She noted: she showered" — the next sentence is the report). */
   colon: boolean;
 }
+
+/** Sequence connectives: they order the note, like a comma, and say what came next. */
+const SEQUENCE_JOIN = /\b(?:after that|afterwards?|and then)\b/gi;
 
 /**
  * Split text into clauses at sentence ends, commas, semicolons and joining
@@ -1089,9 +1112,14 @@ function splitClauses(text: string): ClausePart[] {
   const merged: ClausePart[] = [];
   // A semicolon joins two clauses of ONE sentence, like a comma ("She said;
   // she showered" is the comma frame, not two separate statements).
-  const sentences = normalizeForCheck(text)
-    .replace(/;+(?=\s|$)/g, ",")
-    .split(/(?<=[.:!?])\s+|[.:!]+$/);
+  // So do a spaced or long dash and parentheses ("She showered (according to
+  // her roommate)"); a dash between numbers ("120 - 80") stays.
+  const flat = normalizeForCheck(text.replace(SEQUENCE_JOIN, " |q "))
+    .replace(/\s+(?:-{1,2}|–)\s+|\s*—\s*|\s*--\s*|[()[\]]/g, (mark, at: number, all: string) =>
+      /\d/.test(all[at - 1] ?? "") && /\d/.test(all[at + mark.length] ?? "") ? mark : ", ",
+    )
+    .replace(/;+(?=\s|$)/g, ",");
+  const sentences = cutAfter(flat, /([.:!?])\s+/g).flatMap((s, i, all) => (i === all.length - 1 ? s.split(/[.:!]+$/) : [s]));
   for (const [sentenceIndex, sentence] of sentences.entries()) {
     if (!/[A-Za-z0-9]/.test(sentence)) continue;
     const question = /\?\s*$/.test(sentence);
@@ -1104,14 +1132,19 @@ function splitClauses(text: string): ClausePart[] {
       .replace(/(\S*)\s+(and|or|plus)\s+(?=(\S*))/gi, (all, before: string, conj: string, after: string) =>
         isMannerAdverb(before.toLowerCase()) && isMannerAdverb(after.toLowerCase()) ? `${before} ${conj} ` : `${before} |c `,
       )
-      .replace(/\s+(?:but|so|because|then|while|though|although)\s+/gi, " |x ")
+      .replace(/\s+so\s+/gi, " |s ")
+      .replace(/\s+(?:but|because|then|while|though|although)\s+/gi, " |x ")
       .split("|");
     let carry = "";
     let carryCoordinated = false;
     let carryComma = false;
+    let carrySequence = false;
+    let carrySo = false;
     let first = true;
     for (const raw of pieces) {
-      const comma = !first && raw.startsWith("k ");
+      const isSequence = !first && raw.startsWith("q ");
+      const isSo = !first && raw.startsWith("s ");
+      const comma = isSequence || (!first && raw.startsWith("k "));
       const coordinated = comma || (!first && raw.startsWith("c "));
       const part = (first ? raw : raw.slice(2)).replace(/\s+/g, " ").trim();
       first = false;
@@ -1119,19 +1152,23 @@ function splitClauses(text: string): ClausePart[] {
       const joined = carry ? `${carry} ${part}` : part;
       const joinedCoordinated: boolean = carry ? carryCoordinated : coordinated;
       const joinedComma: boolean = carry ? carryComma : comma;
+      const sequence: boolean = carry ? carrySequence : isSequence;
+      const afterSo: boolean = carry ? carrySo : isSo;
       if (contentWords(joined).length === 0) {
         carry = joined;
         carryCoordinated = joinedCoordinated;
         carryComma = joinedComma;
+        carrySequence = sequence;
+        carrySo = afterSo;
         continue;
       }
       const sameSentence = merged.at(-1)?.sentence === sentenceIndex;
-      merged.push({ text: joined, question, sentence: sentenceIndex, coordinated: joinedCoordinated && merged.length > 0, afterComma: joinedComma && sameSentence, colon });
+      merged.push({ text: joined, question, sentence: sentenceIndex, coordinated: joinedCoordinated && merged.length > 0, afterComma: joinedComma && sameSentence, sequence, afterSo: afterSo && sameSentence, colon });
       carry = "";
     }
     if (carry) {
       if (merged.length) merged[merged.length - 1] = { ...merged[merged.length - 1], text: `${merged[merged.length - 1].text} ${carry}` };
-      else merged.push({ text: carry, question, sentence: sentenceIndex, coordinated: false, afterComma: false, colon });
+      else merged.push({ text: carry, question, sentence: sentenceIndex, coordinated: false, afterComma: false, sequence: false, afterSo: false, colon });
     }
   }
   return merged;
@@ -1377,7 +1414,7 @@ function dspContinuationAt(words: string[], f: number, from: number): boolean {
  * A sentence ends at . ! ? — a comma, colon or semicolon does not end a report.
  */
 export function reportedFirstPerson(text: string): boolean {
-  for (const sentence of normalizeForCheck(text).split(/(?<=[.!?])\s+/)) {
+  for (const sentence of cutAfter(normalizeForCheck(text), /([.!?])\s+/g)) {
     const words = tokens(sentence);
     let dspSubject = -1;
     for (let f = 0; f < words.length; f += 1) {
@@ -1493,11 +1530,210 @@ function embeddedReport(words: string[]): number {
   return -1;
 }
 
+// ---- What follows the task: INVERTED (review 7) -----------------------------
+//
+// "She showered, according to her roommate" attributes the shower to someone
+// else just as "According to her roommate, she showered" does. How a trailing
+// phrase attributes is an open class ("per the nurse", "going by the log",
+// "from what I heard", "she told staff"), so the hold is the default here too:
+// what follows a comma holds everything before it in its sentence UNLESS it is
+// positively one of the closed plain continuations in `plainContinuation`.
+// Inside a clause, where there is no comma to mark the join, a subject that
+// opens a clause of its own must pass the same test, and `attributes` finds
+// the phrases that only ever name a source.
+
+/** Nouns that name what someone said or wrote ("in her WORDS", "by her ACCOUNT", "from the LOG"). */
+const STATEMENT_NOUN =
+  /^(?:words?|accounts?|opinion|telling|view|versions?|reports?|statements?|recollection|memory|logs?|logbook|notes?|charts?|records?)$/;
+/** Adverbs that say the source is not the speaker. */
+const EVIDENTIAL = /^(?:apparently|reportedly|allegedly|supposedly|evidently|presumably|seemingly|purportedly)$/;
+/** Participles that take their source after "by" ("NOTED by the nurse"). */
+const SOURCE_PARTICIPLE = /^(?:noted|observed|witnessed|seen|heard|confirmed|documented|recorded|logged|written|described|relayed|indicated|verified|given|said|told|stated|reported|shared|mentioned)$/;
+/** After "as", not a source: "as usual", "as soon as", "as well", "as part of". */
+const PLAIN_AS = new Set("usual always normal well soon needed long much part of a an before".split(" "));
+/** After "per", a rate: "twice per day". */
+const PER_UNIT = /^(?:day|night|shift|week|month|hour|minute|usual)$/;
+
+/** The words name a source for what the sentence says ("according to …", "as … noted", "in her words"), wherever they stand. */
+function attributes(words: string[]): boolean {
+  return words.some((w, i) => {
+    const next = words[i + 1] ?? "";
+    if (w === "according" || EVIDENTIAL.test(w)) return true;
+    if (w === "per") return !PER_UNIT.test(next);
+    if (w === "as") return !PLAIN_AS.has(next) && words[i - 2] !== "as" && !isMannerAdverb(next);
+    if (w === "from" && next === "what") return true;
+    if (w === "by" && SOURCE_PARTICIPLE.test(words[i - 1] ?? "")) return true;
+    if (!["by", "in", "from", "on", "with"].includes(w)) return false;
+    for (let j = i + 1; j < Math.min(words.length, i + 5); j += 1) {
+      if (STATEMENT_NOUN.test(words[j])) return true;
+      if (LISTENER_PREP.has(words[j]) || ADJUNCT_PREP.has(words[j])) return false;
+    }
+    return false;
+  });
+}
+
+/** Copulas that say how SHE was ("she was happy"). */
+const STATE_COPULA = /^(?:is|was|are|were|felt|seemed|looked|isn't|wasn't|aren't|weren't|isnt|wasnt|arent|werent)$/;
+/** -ed words that describe a state; any other participle after a copula is a passive ("she was told", "she was noted …"). */
+const STATE_PARTICIPLE = /^(?:tired|relaxed|excited|bored|finished|dressed|pleased|satisfied|agitated|worried|confused|frustrated|exhausted|annoyed|scared|irritated|upset)$/;
+
+/** Words after a verb or copula that could bring in someone else's say: another subject, a first person, "by", a complementizer, a reporting verb. */
+function opensSource(words: string[]): boolean {
+  return words.some((w) => w === "by" || w === "that" || w === "what" || w === "how" || NOMINATIVE.has(w) || FIRST_PERSON.test(w) || isReportingVerb(w));
+}
+
+/**
+ * A clause that states its own subject at `k` and is plainly not a frame:
+ * how SHE was ("she was happy", "she did well"), or the DSP helping her ("I helped her").
+ * Any other subject + verb ("she noted at dinner", "she told the nurse",
+ * "it was reported", "I heard") has the shape of a postposed frame.
+ */
+function plainOwnSubject(words: string[], k: number): boolean {
+  if (/^(?:i|we|staff|dsp)$/.test(words[k])) {
+    return HELP_DONE.test(words[k + 1] ?? "") && /^(?:her|him|them|the)$/.test(words[k + 2] ?? "") && !opensSource(words.slice(k + 3));
+  }
+  let j = -1;
+  if (/^(?:she|he|they)$/.test(words[k])) j = k + 1;
+  else if (words[k] === "the" && words[k + 1] === "individual") j = k + 2;
+  if (j >= 0 && words[j] === "did" && /^(?:well|great|good|fine|okay|ok)$/.test(words[j + 1] ?? "")) return !opensSource(words.slice(j + 2));
+  if (j < 0 || !STATE_COPULA.test(words[j] ?? "")) return false;
+  const state = skipFrameFiller(words, j + 1);
+  const w = words[state];
+  if (w === undefined || (isPastForm(w) && !STATE_PARTICIPLE.test(w)) || SOURCE_PARTICIPLE.test(w)) return false;
+  return !opensSource(words.slice(state));
+}
+
+/** Only time words, clock times and "after dinner" phrases. A place or a possessive ("in her words", "by her account") is not one. */
+function trailingAdjunct(words: string[], k: number): boolean {
+  let j = k;
+  while (j < words.length) {
+    const w = words[j];
+    if (TASK_PHRASE_MODIFIER.has(w) || ADJUNCT_TIME.test(w) || /^\$?\d/.test(w) || NUMBER_WORDS[w] || w === "this" || WEEKDAY.test(w)) {
+      j += 1;
+      continue;
+    }
+    if (!ADJUNCT_PREP.has(w)) return false;
+    // Only an event or a time can follow: "after her bath", "at lunch", "by 7".
+    const event = /^(?:after|before|during|until|till|since|following|at|around)$/.test(w);
+    j += 1;
+    if (event && ADJUNCT_DET.has(words[j] ?? "")) j += 1;
+    else if (words[j] === "the" && ADJUNCT_TIME.test(words[j + 1] ?? "")) j += 1;
+    const noun = words[j] ?? "";
+    if (event && isContentToken(noun) && !ADJUNCT_TIME.test(noun) && !actorOf(noun, null) && !STATEMENT_NOUN.test(noun)) j += 1;
+    else if (!(ADJUNCT_TIME.test(noun) || /^\d/.test(noun) || NUMBER_WORDS[noun] || /^(?:about|around)$/.test(noun))) return false;
+  }
+  return true;
+}
+
+/** People a trailing verb can be inverted onto ("noted the nurse"). Secondary net: the frames above never depend on it. */
+const PERSON_NOUN =
+  /^(?:nurse|doctor|aide|caregiver|coworker|therapist|counselor|coach|teacher|manager|supervisor|driver|friend|neighbor|visitor|lady|man|woman|guy|girl|boy|person|worker|volunteer|pharmacist|dentist|boss)s?$/;
+
+/**
+ * What stands after a comma plainly goes on with the sentence — a closed set,
+ * and anything else holds what came before it:
+ *  - how she was, or the DSP helping her (`plainOwnSubject`);
+ *  - only a time adjunct or adverb: "after dinner", "at 7", "independently";
+ *  - the next thing SHE did, no subject of its own: "brushed her teeth",
+ *    "watched a movie" — not a reporting verb, a source participle, a "by"
+ *    phrase or a verb turned onto a person ("noted the nurse");
+ *  - a further item under the same refusal or negation: "refused to shower,
+ *    brush her teeth, and eat";
+ *  - help she had: "with staff help"; or that nothing went wrong: "no problems".
+ */
+function plainContinuation(words: string[], prev: Clause): boolean {
+  let k = 0;
+  while (k < words.length && (SUBJECT_FILLER.has(words[k]) || words[k] === "not")) k += 1;
+  if (k >= words.length) return true;
+  if (plainOwnSubject(words, k) || trailingAdjunct(words, k)) return true;
+  const w = words[k];
+  const rest = words.slice(k + 1);
+  if (w === "no") return rest.length === 1 && /^(?:problem|issue|concern|complaint|incident)s?$/.test(rest[0]);
+  if (w === "with") {
+    return rest.some((x) => HELP_GROUPS.includes(SYNONYM_INDEX.get(stem(x)) ?? -1)) && !opensSource(rest) && !rest.some((x) => actorOf(x, null) && actorOf(x, null) !== "STAFF");
+  }
+  if (isReportingVerb(w) || SOURCE_PARTICIPLE.test(w) || opensSource(rest)) return false;
+  const object = OBJECT_SKIP.has(rest[0] ?? "") ? rest[1] : rest[0];
+  if (object && (PERSON_NOUN.test(object) || (actorOf(object, null) && !/^(?:her|him|them)$/.test(object)))) return false;
+  if (isPastForm(w)) return true;
+  // Bare verb, or a list noun, under a carried refusal / negation: the verb and its object only.
+  if (!(prev.refused || prev.negated || prev.irrealis) || !isContentToken(w) || /ing$/.test(w)) return false;
+  return rest.every((x) => OBJECT_SKIP.has(x) || isContentToken(x));
+}
+
+/** "… said the nurse", "… noted her roommate": the verb turned onto its speaker, ending the clause. A stated subject before it makes it a plain verb. */
+function invertedFrame(words: string[]): boolean {
+  return words.some((w, i) => {
+    if (i < 2 || !(isReportingVerb(w) || SOURCE_PARTICIPLE.test(w))) return false;
+    const before = words[i - 1];
+    if (NOMINATIVE.has(before) || FIRST_PERSON.test(before) || FRAME_AUX.has(before) || actorOf(before, null) || PERSON_NOUN.test(before)) return false;
+    let j = i + 1;
+    if (SUBJECT_DETERMINERS.has(words[j] ?? "")) j += 1;
+    if (!(PERSON_NOUN.test(words[j] ?? "") || (actorOf(words[j] ?? "", null) && !NOMINATIVE.has(words[j]) && !FIRST_PERSON.test(words[j])))) return false;
+    return words.slice(j + 1).every(isMannerAdverb);
+  });
+}
+
+/** "… the nurse told me so", "… I was told that by staff", "that's what she said": a stated source whose object points back at what was just said. */
+function relaysBack(words: string[]): boolean {
+  const relays = (w: string) => isReportingVerb(w) || SOURCE_PARTICIPLE.test(w);
+  if (/^that(?:'?s)?$/.test(words[0] ?? "") && words.includes("what") && words.some(relays)) return true;
+  return words.some((w, i) => {
+    if (i === 0 || !relays(w)) return false;
+    const j = afterListener(words, i, true);
+    if (!/^(?:so|that|this|it)$/.test(words[j] ?? "")) return false;
+    const next = words[j + 1];
+    return next === undefined || SUBORDINATOR.has(next) || isMannerAdverb(next);
+  });
+}
+
+/** Mid-clause, after the first subject: a subject opens a clause of its own that is not plain ("She showered I was told"). */
+function trailingOwnSubject(words: string[]): boolean {
+  let k = 0;
+  while (k < words.length && SUBJECT_FILLER.has(words[k])) k += 1;
+  for (let j = k + 1; j < words.length; j += 1) {
+    if (SUBORDINATOR.has(words[j - 1]) || directSubjectAt(words, j)) continue;
+    if (/^(?:she|he|they|you|who|i|we|it|there|staff|dsp)$/.test(words[j]) && opensReport(words, j)) return !plainOwnSubject(words, j);
+    // "… at 7 her roommate noted": a noun-phrase subject and its verb end the clause.
+    if (SUBJECT_DETERMINERS.has(words[j]) && isPastForm(words.at(-1) ?? "") && postposedFrame(words, j)) return true;
+  }
+  return false;
+}
+
+/**
+ * The words are ONLY an attribution ("According to her roommate." / "As noted
+ * by the nurse." / "So I was told."), dictated as a sentence of its own: it
+ * attributes the statement next to it. One that goes on to say something
+ * ("According to her roommate she ate lunch") attributes its own words.
+ */
+function attributionFragment(text: string): boolean {
+  if (/[,;:]\s*\S/.test(text.trim())) return false;
+  const words = tokens(text);
+  if (relaysBack(words)) return true;
+  let k = 0;
+  while (k < words.length && (SUBJECT_FILLER.has(words[k]) || words[k] === "or")) k += 1;
+  if (k >= words.length) return false;
+  if (k > 0 && words[k - 1] === "so" && /^(?:i|we|she|he|they)$/.test(words[k])) return words.slice(k + 1).some((w) => isReportingVerb(w) || SOURCE_PARTICIPLE.test(w));
+  // "The nurse told me." / "I was told." / "Her roommate noted.": a source and its verb, nothing said.
+  if (/^(?:i|we)$/.test(words[k]) && words.slice(k + 1).every((w) => FRAME_AUX.has(w) || SOURCE_PARTICIPLE.test(w)) && SOURCE_PARTICIPLE.test(words.at(-1) ?? "")) return true;
+  if (postposedFrame(words, k) && words.slice(k + 1).some((w) => SOURCE_PARTICIPLE.test(w))) return true;
+  if (words[k] === "as") return attributes(words);
+  if (!["according", "per", "by", "in", "from", "on"].includes(words[k]) && !EVIDENTIAL.test(words[k])) return false;
+  return attributes(words) && !words.slice(k + 1).some((w, i) => /^(?:she|he|they|i|we|it|there)$/.test(w) && words[k + i] !== "what");
+}
+
 export function clausesOf(text: string, pronoun: DraftPronoun | null): Clause[] {
   const out: Clause[] = [];
   let reportingSentence = -1;
   let prevPart: ClausePart | null = null;
   const partsSentence: number[] = [];
+  const holdEarlier = (sentence: number) => {
+    for (const [i, earlier] of out.entries()) {
+      if (partsSentence[i] !== sentence) continue;
+      earlier.reported = true;
+      earlier.reportFrom = 0;
+    }
+  };
   for (const part of splitClauses(text)) {
     const clause = analyzeClause(part.text, pronoun, part.question);
     const prev = out.at(-1);
@@ -1519,13 +1755,27 @@ export function clausesOf(text: string, pronoun: DraftPronoun | null): Clause[] 
     // what came before it in the sentence.
     const frame = reportingFrame(clause.words);
     const leadWord = clause.words.findIndex((w) => !SUBJECT_FILLER.has(w));
-    if (part.afterComma && leadWord >= 0 && postposedFrame(clause.words, leadWord)) {
-      for (const [i, earlier] of out.entries()) {
-        if (partsSentence[i] === part.sentence) {
-          earlier.reported = true;
-          earlier.reportFrom = 0;
-        }
-      }
+    // A past-tense verb straight after the comma is what she did next ("…, ate lunch"), never the frame's subject.
+    if (part.afterComma && leadWord >= 0 && !isPastForm(clause.words[leadWord]) && postposedFrame(clause.words, leadWord)) {
+      holdEarlier(part.sentence);
+    }
+    // Attribution after the task (review 7), inverted: a comma part that is
+    // not plainly a continuation reports everything before it.
+    const sameSentence = prev !== undefined && prevPart?.sentence === part.sentence;
+    // A colon joins the same way ("She showered: per the nurse").
+    const afterColon = prev !== undefined && prevPart?.colon === true && part.sentence === prevPart.sentence + 1;
+    if (((sameSentence && part.afterComma && !part.sequence) || afterColon) && !plainContinuation(clause.words, prev)) {
+      // After a leading adjunct only ("After dinner, she …") there is nothing before it to report.
+      if (!directSubjectAt(prev.words, prev.words.length)) holdEarlier(prevPart!.sentence);
+    }
+    if (sameSentence && part.afterSo && /^(?:i|we|it|she|he|they)$/.test(clause.words[0] ?? "") && opensSource(clause.words.slice(1).concat(clause.words[0])) && !plainOwnSubject(clause.words, 0)) {
+      holdEarlier(part.sentence);
+    }
+    // A phrase that names a source attributes its whole sentence, wherever it stands.
+    if (attributes(clause.words) || invertedFrame(clause.words) || relaysBack(clause.words)) {
+      holdEarlier(part.sentence);
+      clause.reported = true;
+      reportingSentence = part.sentence;
     }
     if (!clause.reported && prev && prevPart) {
       const asyndetic =
@@ -1545,6 +1795,11 @@ export function clausesOf(text: string, pronoun: DraftPronoun | null): Clause[] 
         clause.reportFrom = Math.min(...starts);
         reportingSentence = part.sentence;
       }
+    }
+    // The same inversion without a comma ("She showered I was told"): the whole clause may be the report.
+    if (trailingOwnSubject(clause.words)) {
+      clause.reported = true;
+      clause.reportFrom = 0;
     }
     if (clause.words.some(isReportingVerb)) reportingSentence = part.sentence;
     // Scope carries over a coordinated clause with no subject of its own that
@@ -1908,7 +2163,7 @@ const CAPITAL_ALLOW = new Set(
 /** Capitalized mid-sentence words the source does not explain: possible names. */
 function possibleNames(text: string): string[] {
   const out: string[] = [];
-  for (const m of text.matchAll(/(?<=[a-z0-9,;:'")]\s+)([A-Z][a-zA-Z'-]+)/g)) {
+  for (const m of text.matchAll(/[a-z0-9,;:'")]\s+(?=([A-Z][a-zA-Z'-]+))/g)) {
     const word = m[1].replace(/'s$/, "");
     if (CAPITAL_ALLOW.has(word)) continue;
     if (!out.includes(word)) out.push(word);
@@ -2073,10 +2328,65 @@ const HELP_DONE = /^(?:helped|assisted|supported|aided)$/;
 /** Words that place a clause outside this shift: a score is for this shift only. */
 const OTHER_DAY = /^(?:yesterday|tomorrow|last|next|upcoming|scheduled|weekend|week|month)$/;
 /**
- * A weekday name. The verifier has no shift date, so "on Tuesday" may or may
- * not be this shift: fail closed — the score is held for the DSP to check.
+ * A weekday name, whole or shortened. The verifier has no shift date, so "on
+ * Tuesday" may or may not be this shift: fail closed — the score is held for
+ * the DSP to check.
  */
-const WEEKDAY = /^(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues|weds|thur|thurs|fri)s?$/;
+const WEEKDAY = /^(?:mon|monday|tues?|tuesday|weds?|wednesday|thu|thurs?|thursday|fri|friday|sat|saturday|sun|sunday)s?$/;
+/** Month names that are never another word ("may", "march" and "mar" need a number or "in / on" beside them: `DATE_TEXT`). */
+const MONTH = /^(?:jan|january|feb|february|apr|april|june?|july?|aug|august|sept?|september|oct|october|nov|november|dec|december)$/;
+const ORDINAL_WORD =
+  "(?:(?:twenty|thirty)[- ]?)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|thirtieth";
+/** What may follow an ordinal that is a date: nothing, punctuation, "of", or a joining / time word. "The 2nd shift", "the first time" are not dates. */
+const ORDINAL_END = "(?=\\s*(?:$|[.,;:!?)]|(?:of|at|in|on|and|but|after|before|around|by|she|he|they|i|we|morning|afternoon|evening|night)\\b))";
+/** Calendar dates and other-day phrases, read from the text itself (word tokens split "12/5" and "5th"). */
+const DATE_TEXT = [
+  /(?:^|[^\d/])\d{1,2}\/\d{1,2}(?:\/\d{2,4})?(?![\d/])/, // 12/5, 12/5/26
+  /\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}([-.])\d{1,2}\1\d{2,4}\b/, // 2026-12-05, 12-5-26, 12.5.26
+  /\b(?:may|march|mar)\.?\s+(?:the\s+)?\d|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:may|march|mar)\b|\b(?:on|in|of|since|last|next)\s+(?:may|march|mar)\b/,
+  new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)${ORDINAL_END}`), // the 5th
+  new RegExp(`\\b(?:the|on)\\s+(?:${ORDINAL_WORD})${ORDINAL_END}`), // the fifth, the twenty-first
+  /\b(?:in|of)\s+(?:19|20)\d{2}\b/, // in 2025
+  /\b(?:christmas|xmas|thanksgiving|easter|halloween|hanukkah|birthday|new year'?s?)\b/,
+  /\b(?:yesterday|tomorrow|other day|(?:day|night|week|weekend) before|(?:last|next) (?:night|week|weekend|month|year|day))\b/,
+  /\b(?:days?|nights?|weeks?|months?|years?) (?:ago|earlier|prior)\b/,
+];
+
+/** The text names a day or a date, in any form — for a score, it may not be this shift. */
+function namesDay(text: string): boolean {
+  const lower = text.toLowerCase().replace(/’/g, "'");
+  if (DATE_TEXT.some((rx) => rx.test(lower))) return true;
+  const w = tokens(lower);
+  return w.some((x, i) => {
+    if (MONTH.test(x)) return true;
+    if (!WEEKDAY.test(x)) return false;
+    // "after she SAT outside", "in the SUN": the verb and the noun, not the day.
+    const before = w[i - 1] ?? "";
+    if (x === "sat") return !(NOMINATIVE.has(before) || FIRST_PERSON.test(before) || actorOf(before, null) || before === "and" || w[i + 1] === "down");
+    if (x === "sun") return !(before === "the" && w[i - 2] !== "on");
+    return true;
+  });
+}
+
+/**
+ * "on" + anything but a shift or manner phrase may name a day no list knows
+ * ("on her birthday", "on the holiday", "on 12-5"): held the same way.
+ */
+function onUnknownDay(words: string[]): boolean {
+  return words.some((w, i) => {
+    if (w !== "on") return false;
+    const rest = words.slice(i + 1).filter((x) => !["the", "this", "her", "his", "their", "my", "our"].includes(x));
+    if (/^(?:time|schedule|shift|and)$/.test(rest[0] ?? "")) return false;
+    return !(rest[1] === "shift" || rest[2] === "shift");
+  });
+}
+
+/** A segment that is only a day ("On Tue.", "Tuesday:", "Dec 5"): it dates what is written under it. */
+function dayHeader(text: string): boolean {
+  const w = tokens(text);
+  return w.length <= 6 && namesDay(text) && !w.some((x) => actorOf(x, null) || NOMINATIVE.has(x) || FIRST_PERSON.test(x) || (isPastForm(x) && x !== "sat" && x !== "was"));
+}
+
 /** Skipped between a verb and its object ("brushed her teeth", "took a shower"). */
 const OBJECT_SKIP = new Set(["a", "an", "the", "her", "his", "their", "its", "some"]);
 
@@ -2131,8 +2441,14 @@ function taskPhraseEnds(w: string[], j: number): boolean {
   if (OBJECT_SKIP.has(w[j - 1] ?? "")) return false;
   for (;;) {
     if (j >= w.length) return true;
-    if (TASK_PHRASE_MODIFIER.has(w[j]) || WEEKDAY.test(w[j])) j += 1;
-    else if ((w[j] === "this" || w[j] === "that") && TIME_NOUN.test(w[j + 1] ?? "")) j += 2;
+    if (TASK_PHRASE_MODIFIER.has(w[j])) j += 1;
+    else if (WEEKDAY.test(w[j])) j += TIME_NOUN.test(w[j + 1] ?? "") ? 2 : 1; // held by `namesDay`
+    else if (w[j] === "this" && WEEKDAY.test(w[j + 1] ?? "")) j += 1;
+    // "showered Dec 5": a date does not change what was done; the score is held by `namesDay`.
+    else if (MONTH.test(w[j])) {
+      j += 1;
+      while (/^\d/.test(w[j] ?? "") || /^(?:st|nd|rd|th)$/.test(w[j] ?? "")) j += 1;
+    } else if ((w[j] === "this" || w[j] === "that") && TIME_NOUN.test(w[j + 1] ?? "")) j += 2;
     else return TASK_PHRASE_CONNECTOR.has(w[j]) || TASK_PHRASE_NEW_CLAUSE.test(w[j]);
   }
 }
@@ -2159,7 +2475,7 @@ function taskPhraseEnds(w: string[], j: number): boolean {
  * clause also fails it.
  */
 function taskDone(clause: Clause, keyWords: string[], pronoun: DraftPronoun | null): boolean {
-  if (clause.irrealis || NOT_DONE_CUE.test(clause.text)) return false;
+  if (clause.irrealis || NOT_DONE_CUE.test(MAY_MONTH.test(clause.text) ? clause.text.replace(/\bmay\b/gi, " ") : clause.text)) return false;
   if (clause.negated || clause.refused || negatedOver(clause, keyWords)) return false;
   if ([...clause.actors].some((a) => a !== "IND" && a !== "STAFF")) return false;
   const w = clause.words;
@@ -2450,11 +2766,26 @@ export function verifyDraft(raw: RawDraft, plan: DraftPlan, ctx: Pick<DraftConte
     // A score read from reported speech ("She said, I helped her brush her
     // teeth"; "She said, she showered") is someone's report, not what the DSP
     // saw — and the DSP's "I" may be the person quoted. Held, never applied.
-    if (taskClauses.some((c) => reportedTask(c, titleWords))) {
+    // An attribution dictated as its own sentence next to it ("She showered.
+    // According to her roommate.") attributes it the same way.
+    const taskSegments = said.filter((s) => clausesOf(s.text, pronoun).some((c) => namesTask(c, titleWords)));
+    const at = (s: Segment) => plan.segments.findIndex((x) => x.key === s.key);
+    const nextTo = (s: Segment) => [plan.segments[at(s) - 1], plan.segments[at(s) + 1]].filter((x): x is Segment => x !== undefined);
+    if (taskClauses.some((c) => reportedTask(c, titleWords)) || taskSegments.some((s) => nextTo(s).some((x) => attributionFragment(x.text)))) {
       flags.push("reported_speech");
     }
-    // A weekday may or may not be this shift: held for the DSP, whatever the level.
-    if (taskClauses.some((c) => c.words.some((x) => WEEKDAY.test(x)))) {
+    // A named day or date may or may not be this shift: held for the DSP,
+    // whatever the level. Read over the whole statement ("On Tuesday, she
+    // showered"), and from a day heading above it or a day fragment after it.
+    if (
+      taskClauses.some((c) => onUnknownDay(c.words)) ||
+      taskSegments.some(
+        (s) =>
+          namesDay(s.text) ||
+          plan.segments.slice(0, at(s)).some((x) => dayHeader(x.text)) ||
+          plan.segments.slice(at(s) + 1, at(s) + 2).some((x) => dayHeader(x.text)),
+      )
+    ) {
       flags.push("day_named");
     }
     if (level && taskClauses.length) {
@@ -2773,5 +3104,5 @@ export const CLAIM_FLAG_TEXT: Record<string, string> = {
   level_not_stated: "You did not say how much help — choose the score yourself",
   reworded: "Worded differently from what you said — check it still means the same",
   reported_speech: "Someone else's words — check who did it before you use it",
-  day_named: "Names a day — check it was this shift before you use it",
+  day_named: "May be another day — check it was this shift before you use it",
 };

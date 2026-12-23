@@ -1,0 +1,78 @@
+/* T645: a new agency's first steps. Status is icon + words, never colour alone. */
+.first-steps {
+  margin: 0 0 20px;
+  padding: 20px;
+  background: var(--color-h-faf6ef);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  color: var(--color-h-241e18);
+}
+.first-steps h2 {
+  margin: 0 0 4px;
+  font-size: 20px;
+  font-weight: 700;
+}
+.first-steps p {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--color-h-4a4036);
+}
+.first-steps ol {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.first-steps li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 0;
+  border-top: 1px solid var(--color-line);
+}
+.first-steps li > svg {
+  flex: none;
+  align-self: flex-start;
+  color: var(--color-h-4a4036);
+}
+.first-steps li.is-done > svg,
+.first-steps li.is-next > svg,
+.first-steps li.is-done .first-steps-state,
+.first-steps li.is-next .first-steps-state {
+  color: var(--moss);
+}
+.first-steps-body {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.first-steps h3 {
+  display: inline;
+  margin: 0 8px 0 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+.first-steps-state {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--color-h-4a4036);
+}
+.first-steps .button {
+  min-height: 48px;
+  font-size: 16px;
+}
+.first-steps-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-line);
+  font-size: 15px;
+}
+@media (max-width: 600px) {
+  .first-steps li .button {
+    width: 100%;
+    justify-content: center;
+  }
+}

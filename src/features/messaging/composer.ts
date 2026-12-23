@@ -9,13 +9,19 @@
  *   2. Leaving a conversation (‹ Conversations on a phone, another thread
  *      on desktop, a tap on the bell) dropped the reply draft, and on
  *      desktop the draft followed you into the next thread. Drafts are now
- *      kept per person and per conversation for this app session.
+ *      kept per agency, per person and per conversation.
  *
- * Drafts live in memory only (never localStorage/sessionStorage): message
- * text can carry health information, so nothing is written to the
- * device, and a reload or sign-out clears it.
+ * Drafts survive a reload of this tab and nothing more (T596 follow-up):
+ * see ../../data/messageDrafts.ts for why sessionStorage, the 12-hour cap,
+ * and the clear-on-send / clear-on-sign-out rules.
  */
 import { MESSAGE_BODY_MAX } from "../../data/messaging";
+import {
+  clearAllMessageDrafts,
+  readMessageDraft,
+  writeMessageDraft,
+  type DraftOwner,
+} from "../../data/messageDrafts";
 
 /** The counter shows once this few characters remain. */
 export const COMPOSER_COUNTER_FROM = 200;
@@ -49,22 +55,17 @@ export function canSendText(text: string, max = MESSAGE_BODY_MAX): boolean {
   return value.trim().length > 0 && value.length <= max;
 }
 
-const drafts = new Map<string, string>();
-const draftKey = (userId: string, slot: string) => `${userId}\u0000${slot}`;
-
-/** The saved draft for this person and slot (a thread id, or "new"). */
-export function readDraft(userId: string, slot: string): string {
-  return drafts.get(draftKey(userId, slot)) ?? "";
+/** The saved draft for this agency + person and slot (a thread id, or "new"). */
+export function readDraft(owner: DraftOwner | null | undefined, slot: string): string {
+  return readMessageDraft(owner, slot);
 }
 
-/** Saves (or, when blank, forgets) the draft for this person and slot. */
-export function writeDraft(userId: string, slot: string, text: string): void {
-  const key = draftKey(userId, slot);
-  if (text) drafts.set(key, text);
-  else drafts.delete(key);
+/** Saves (or, when blank, forgets) the draft for this agency + person and slot. */
+export function writeDraft(owner: DraftOwner | null | undefined, slot: string, text: string): void {
+  writeMessageDraft(owner, slot, text);
 }
 
-/** Test seam: forget every draft. */
+/** Forget every draft (sign-out, tests). */
 export function clearAllDrafts(): void {
-  drafts.clear();
+  clearAllMessageDrafts();
 }

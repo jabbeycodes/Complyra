@@ -239,13 +239,13 @@ describe("T596 — nothing typed is cut or lost; picker privacy note", () => {
 
   it("keeps a draft per person and conversation, in memory", () => {
     clearAllDrafts();
-    writeDraft("u1", "t1", "half a sentence");
-    writeDraft("u1", "t2", "other");
-    assert.equal(readDraft("u1", "t1"), "half a sentence");
-    assert.equal(readDraft("u2", "t1"), "", "another person never sees it");
-    writeDraft("u1", "t1", "");
-    assert.equal(readDraft("u1", "t1"), "", "sending clears it");
-    assert.equal(readDraft("u1", "t2"), "other");
+    writeDraft({ agencyId: "a1", userId: "u1" }, "t1", "half a sentence");
+    writeDraft({ agencyId: "a1", userId: "u1" }, "t2", "other");
+    assert.equal(readDraft({ agencyId: "a1", userId: "u1" }, "t1"), "half a sentence");
+    assert.equal(readDraft({ agencyId: "a1", userId: "u2" }, "t1"), "", "another person never sees it");
+    writeDraft({ agencyId: "a1", userId: "u1" }, "t1", "");
+    assert.equal(readDraft({ agencyId: "a1", userId: "u1" }, "t1"), "", "sending clears it");
+    assert.equal(readDraft({ agencyId: "a1", userId: "u1" }, "t2"), "other");
   });
 
   it("the composers no longer truncate with maxLength", () => {

@@ -219,7 +219,7 @@ describe("openFile print path (T29)", () => {
 
   it("says what really happened", () => {
     assert.equal(mod.printableDoneMessage("download", "download"), "Downloaded.");
-    assert.equal(mod.printableDoneMessage("print", "print"), "Opened for printing.");
+    assert.match(mod.printableDoneMessage("print", "print"), /^Opened for printing\. If no print window appeared, print from the page that opened\.$/);
     assert.match(mod.printableDoneMessage("print", "download"), /^Downloaded — .*print it from the downloaded file\.$/);
   });
 });

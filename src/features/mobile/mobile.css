@@ -232,6 +232,12 @@
 .msh-main.with-nav {
   padding-bottom: calc(124px + env(safe-area-inset-bottom, 0px));
 }
+/* A control reached by keyboard stops clear of the sticky header and the
+   floating navigation, never behind them (WCAG 2.2, Focus Not Obscured).
+   The message box is itself pinned above the navigation. */
+.msh-main.with-nav :where(a, button, input, select, textarea, summary):where(:not(.msh-msg-composer *)) {
+  scroll-margin-block: calc(76px + env(safe-area-inset-top, 0px)) calc(100px + env(safe-area-inset-bottom, 0px));
+}
 
 /* Greeting block — a deep-moss header band (refresh slice 2): the day's
  * headline reads first, in paper ink on moss, like the marketing record
@@ -295,6 +301,11 @@
   font-size: 19px;
   font-weight: var(--display-weight-strong);
   letter-spacing: -0.02em;
+}
+
+/* My New Hire Binder: air between the ring's legend and the line under it. */
+.binder-donut + .msh-status-text {
+  margin-top: 16px;
 }
 
 /* Personal compliance card (below Today's tracking — a separate clock) */
@@ -422,7 +433,8 @@
   height: 10px;
   border-radius: 999px;
   overflow: hidden;
-  background: #e8dcc8;
+  gap: 2px;
+  background: var(--meter-track);
   margin-top: 12px;
 }
 .msh-band-bar-seg {
@@ -456,25 +468,35 @@
   font-size: 13px;
   color: var(--muted);
 }
+/* T649: every house is on screen. The row used to scroll sideways with its
+   scrollbar hidden, so a third house was cut off with nothing saying so. */
 .msh-band-houses {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr));
   gap: 10px;
-  overflow-x: auto;
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid rgba(36, 30, 24, 0.08);
-  scrollbar-width: none;
 }
-.msh-band-houses::-webkit-scrollbar {
-  display: none;
+.msh-band-more {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 8px;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
 }
 .msh-band-house {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  flex: none;
-  width: 148px;
+  min-width: 0;
   text-align: center;
   background: none;
   border: 0;
@@ -1433,6 +1455,16 @@ button.msh-site-chip:active,
   flex: 1;
 }
 
+/* T691: Close, Preview, Download and Print, two to a row on a phone. */
+.report-run-actions {
+  flex-wrap: wrap;
+}
+
+.report-run-actions .msh-button {
+  flex: 1 1 40%;
+  min-height: var(--tap-min);
+}
+
 /* The MAR's own tab bar — a pill segmented control. Batches 28–30:
  * the shell's floating navigation is present on the MAR too, so in
  * the shell the tab bar stacks just above the pill (rule below)
@@ -1714,29 +1746,66 @@ button.msh-site-chip:active,
 }
 
 /* The pill's collapsed remnant on the platform pages: scrolling down
-   shrinks the pill to this slim bar — never fully gone — and tapping it
-   (or scrolling back up) restores the full pill. */
+   shrinks the pill to this slim bar, never fully gone, and tapping it
+   (or scrolling back up) restores the full pill. T724: it is docked to the
+   bottom edge as an opaque bar. As a floating chip it sat in the middle of
+   whatever card was behind it. */
 .msh-bottomnav-remnant {
   position: fixed;
-  left: 50%;
-  transform: translateX(-50%);
-  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  inset-inline: 0;
+  bottom: 0;
   z-index: 35;
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  min-height: 34px;
-  padding: 6px 16px;
+  min-height: calc(48px + env(safe-area-inset-bottom, 0px));
+  padding: 0 16px env(safe-area-inset-bottom, 0px);
   border: 0;
-  border-radius: 999px;
-  background: var(--white);
-  color: var(--muted);
+  border-top: 1px solid var(--color-rule);
+  border-radius: 0;
+  background: var(--color-paper);
+  color: var(--color-ink);
   font: inherit;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 700;
-  letter-spacing: 0.01em;
-  box-shadow: 0 10px 24px rgba(36, 30, 24, 0.22);
   cursor: pointer;
+}
+
+/* T726: a card's own actions (Print, Download, Close) stay just above the
+   navigation while the card is on screen, so it never sits on them. No
+   scroll listener: the row is sticky inside its own card. */
+:root {
+  --nav-clear: calc(90px + env(safe-area-inset-bottom, 0px));
+}
+html:has(.msh-bottomnav-remnant) {
+  --nav-clear: calc(48px + env(safe-area-inset-bottom, 0px));
+}
+:is(.msh-main, .app-shell.mobile-context) .clear-of-nav {
+  position: sticky;
+  bottom: var(--nav-clear);
+  z-index: 5;
+  padding-block: 10px;
+  background: inherit;
+}
+:is(.msh-main, .app-shell.mobile-context) .clear-of-nav > button {
+  min-height: 48px;
+}
+.app-shell.mobile-context :is(.emergency-sheet, .monthly-packet) {
+  background: var(--color-h-faf6ef);
+}
+/* A panel hides its overflow, which would make it the row's scroller;
+   clipping looks the same without that. */
+.app-shell.mobile-context .panel:has(.clear-of-nav) {
+  overflow: clip;
+}
+.report-scope-card {
+  scroll-margin-top: calc(84px + env(safe-area-inset-top, 0px));
+}
+/* A field reached by keyboard stops above that row (two lines of buttons),
+   not behind it. */
+.msh-main.with-nav .report-scope-card :is(input, select, button) {
+  scroll-margin-bottom: calc(230px + env(safe-area-inset-bottom, 0px));
 }
 
 /* More sheet */
@@ -1873,6 +1942,27 @@ button.msh-site-chip:active,
 
 .msh-msg-bubble header strong {
   color: var(--text);
+}
+
+/* T619 (PR #520 retest): the message a search match landed on, as on the
+   desktop (a heavier ink border plus a worded label, never colour alone). */
+.msh-msg-bubble.found {
+  border: 2px solid var(--text);
+  scroll-margin: 96px 0 140px;
+}
+
+.msh-msg-found-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+/* T621: why a conversation matched when the row does not show it. */
+.msh-msg-match-reason {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .msh-msg-bubble p {
@@ -2101,7 +2191,8 @@ button.msh-site-chip:active,
  * timeline scrolls, so the current balance is one glance away. */
 .mq-pin {
   position: sticky;
-  top: calc(46px + env(safe-area-inset-top, 0px));
+  /* The shell header is one 48px row plus 16px of padding (chrome.css). */
+  top: calc(var(--tap-min) + 24px + env(safe-area-inset-top, 0px));
   z-index: 15;
   background: var(--white);
   border-radius: 18px;
@@ -2721,4 +2812,24 @@ button.msh-site-chip:active,
   color: var(--color-ink);
   font: 700 16px var(--font-display);
   cursor: pointer;
+}
+
+/* T724: where this week's shifts are, above the days. */
+.msh-week-houses {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-rule);
+  border-radius: 14px;
+  background: var(--white);
+}
+.msh-week-houses p {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.45;
+}
+.msh-week-houses .msh-chip-button {
+  min-height: 48px;
+  white-space: normal;
 }

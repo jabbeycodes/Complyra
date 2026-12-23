@@ -91,9 +91,13 @@ export type NotificationType =
   | "hr.shift_cancelled"
   | "hr.shift_reminder"
   | "hr.shift_unpublished_soon"
+  | "appointment.reminder"
   | "candidate.submitted"
   | "cover_sheet.manager_requested"
-  | "cover_sheet.completed";
+  | "cover_sheet.completed"
+  | "document.extraction_ready"
+  | "document.extraction_approved"
+  | "document.item_activated";
 
 export const NOTIFICATION_TYPES: NotificationType[] = [
   "password_reset",
@@ -165,9 +169,13 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "hr.shift_cancelled",
   "hr.shift_reminder",
   "hr.shift_unpublished_soon",
+  "appointment.reminder",
   "candidate.submitted",
   "cover_sheet.manager_requested",
   "cover_sheet.completed",
+  "document.extraction_ready",
+  "document.extraction_approved",
+  "document.item_activated",
 ];
 
 export function isNotificationType(value: unknown): value is NotificationType {
@@ -333,6 +341,22 @@ export function messageNoticeThreadId(row: {
   return row.entity_type === "message_thread" && row.entity_id ? row.entity_id : null;
 }
 
+/**
+ * T663: the event report (GER) a bell row is about. Every writer (both API
+ * layers and the database's deadline sweep) stores the report as the row's
+ * entity while the link only names the person's chart, so the entity
+ * decides, and notices already stored open their report too.
+ */
+export function eventReportNoticeId(row: {
+  type: string;
+  entity_type: string | null;
+  entity_id: string | null;
+}): string | null {
+  return row.type === "incident.followup" && row.entity_type === "ger_report" && row.entity_id
+    ? row.entity_id
+    : null;
+}
+
 /** DB row as the client reads it. */
 export interface NotificationRow {
   id: string;
@@ -418,7 +442,7 @@ export const NOTIFICATION_META: Record<
   "recognition.dsp_winner": { status: "compliant", label: "DSP of the Week" },
   "delegation.unacknowledged": { status: "pending", label: "Delegation unacknowledged" },
   "isp.renewal_soon": { status: "expiring", label: "Plan renewal approaching" },
-  "incident.followup": { status: "late", label: "Incident follow-up" },
+  "incident.followup": { status: "late", label: "Event report (GER)" },
   "message.received": { status: "pending", label: "New message" },
   "qa.dispute_raised": { status: "pending", label: "QA finding disputed" },
   "qa.dispute_resolved": { status: "compliant", label: "QA dispute resolved" },
@@ -456,13 +480,70 @@ export const NOTIFICATION_META: Record<
   "physician_order.signature_pending": { status: "late", label: "Signed physician orders not back" },
   "delegation.published": { status: "pending", label: "Delegation training published" },
   "delegation.ack_overdue": { status: "late", label: "Delegation acknowledgment overdue" },
+  "appointment.reminder": { status: "pending", label: "Appointment reminder" },
   "candidate.submitted": { status: "pending", label: "Candidate application received" },
   "cover_sheet.manager_requested": { status: "pending", label: "Cover sheet waiting for your section" },
   "cover_sheet.completed": { status: "compliant", label: "Applicant cover sheet complete" },
+  "document.extraction_ready": { status: "pending", label: "Document ready to review" },
+  "document.extraction_approved": { status: "compliant", label: "Document approved" },
+  "document.item_activated": { status: "compliant", label: "Now being tracked" },
 };
 
+/**
+ * T652: the bell's type filter. Every type lands in exactly one group;
+ * anything unlisted (a type newer than this build) reads as "Other".
+ */
+export type NotificationCategory =
+  | "schedule" | "appointments" | "messages" | "medications" | "training" | "records" | "other";
+
+export const NOTIFICATION_CATEGORIES: { id: NotificationCategory; label: string }[] = [
+  { id: "schedule", label: "Shifts and time" },
+  { id: "appointments", label: "Appointments" },
+  { id: "messages", label: "Messages" },
+  { id: "medications", label: "Medications" },
+  { id: "training", label: "Training and certificates" },
+  { id: "records", label: "Records and reviews" },
+  { id: "other", label: "Other" },
+];
+
+const CATEGORY_BY_PREFIX: Record<string, NotificationCategory> = {
+  hr: "schedule",
+  appointment: "appointments",
+  message: "messages",
+  med: "medications",
+  physician_order: "medications",
+  training: "training",
+  certificate: "training",
+  delegation: "training",
+  consent: "records",
+  care: "records",
+  screening: "records",
+  isp: "records",
+  incident: "records",
+  documentation: "records",
+  document: "records",
+  checklist: "records",
+  qa: "records",
+  review: "records",
+};
+
+export function notificationCategory(type: string): NotificationCategory {
+  return CATEGORY_BY_PREFIX[type.split(".")[0]] ?? "other";
+}
+
+/** The groups present in these rows, in the fixed order, with counts. */
+export function notificationCategoryCounts(rows: { type: string }[]) {
+  return NOTIFICATION_CATEGORIES
+    .map((category) => ({
+      ...category,
+      count: rows.filter((row) => notificationCategory(row.type) === category.id).length,
+    }))
+    .filter((category) => category.count > 0);
+}
+
 export function metaForType(type: NotificationType) {
-  return NOTIFICATION_META[type] ?? { status: "pending" as const, label: type };
+  // T663: a type newer than this build reads as words, never as its code.
+  return NOTIFICATION_META[type] ?? { status: "pending" as const, label: "Update" };
 }
 
 /**
@@ -691,10 +772,34 @@ export interface NotificationGroup {
   key: string;
   /** Every row in the group, in panel order (the order rows were given). */
   rows: NotificationRow[];
-  /** The member whose title/body/deep link represent the group (its first). */
+  /**
+   * The member whose title/body/deep link represent the group (its first).
+   * A consent summary keeps that member's link but speaks for all of them.
+   */
   head: NotificationRow;
   unreadCount: number;
 }
+
+/**
+ * T663: consent gaps arrive one notice per person and consent, so an agency
+ * could open the bell to a hundred of them with everything else buried.
+ * They are all worked from the Consents page, so each kind folds into one
+ * row; every notice is still listed under "Show all".
+ */
+const CONSENT_SUMMARY: Partial<Record<NotificationType, { title: string; body: string }>> = {
+  "consent.missing": {
+    title: "Consents need attention",
+    body: "Open Consents to see each person and what is needed.",
+  },
+  "consent.expiring": {
+    title: "Consents expiring soon",
+    body: "Open Consents to see each person and the date.",
+  },
+  "consent.packet_outstanding": {
+    title: "Consent packets not finished",
+    body: "Open Consents to see who still needs to sign.",
+  },
+};
 
 /**
  * Bell display grouping (simulation batches 51/52/58): repeat reminders
@@ -711,13 +816,17 @@ export function groupNotifications(rows: NotificationRow[]): NotificationGroup[]
   const groups: NotificationGroup[] = [];
   const byKey = new Map<string, NotificationGroup>();
   for (const row of rows) {
-    const key = row.entity_id
-      ? `${row.type}|${row.entity_type ?? ""}|${row.entity_id}`
-      : null;
+    const summary = CONSENT_SUMMARY[row.type];
+    const key = summary
+      ? row.type
+      : row.entity_id
+        ? `${row.type}|${row.entity_type ?? ""}|${row.entity_id}`
+        : null;
     if (key) {
       const existing = byKey.get(key);
       if (existing) {
         existing.rows.push(row);
+        if (summary) existing.head = { ...existing.rows[0], ...summary };
         if (isUnread(row)) existing.unreadCount += 1;
         continue;
       }

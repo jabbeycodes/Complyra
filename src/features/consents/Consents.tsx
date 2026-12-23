@@ -1,3 +1,5 @@
+import { plainText } from "../../data/plainText";
+import { everyStaff } from "../../data/staffDeactivation";
 import Packets from "./Packets";
 import RightsPackets from "./RightsPackets";
 import { useEffect, useRef, useState } from 'react';
@@ -165,7 +167,7 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
         ? [data && consentRegisterPerson(data, individualId)].filter((p): p is NonNullable<typeof p> => Boolean(p))
         : data?.individuals.filter(p => !site || p.siteId === site)) ?? [];
     const versionNumbers = data ? consentVersionNumbers(data) : new Map<string, number>();
-    const staffName = (userId: string) => workspace?.staff.find(s => s.id === userId)?.name ?? (userId === session?.userId ? session?.fullName : undefined) ?? 'A team member';
+    const staffName = (userId: string) => everyStaff(workspace).find(s => s.id === userId)?.name ?? (userId === session?.userId ? session?.fullName : undefined) ?? 'A team member';
     const standingFor = (personId: string) => {
         // The chart's per-Individual verdict (founder decision,
         // 2026-11-02): consent currency counts, so an Individual
@@ -219,7 +221,7 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
         </div>
         {draftFor(person.id) && draftForm}
         {revokingFor(person.id) && revokeForm}
-        <div className="consent-table"><table><caption className="sr-only">Consent status for {person.fullName}</caption><thead><tr><th scope="col">Consent type</th><th scope="col">Status</th><th scope="col">Decision</th><th scope="col">Expiry/review</th><th scope="col">Actions and history</th></tr></thead><tbody>
+        <div className="consent-table"><table><caption className="sr-only">Consent status for {plainText(person.fullName)}</caption><thead><tr><th scope="col">Consent type</th><th scope="col">Status</th><th scope="col">Decision</th><th scope="col">Expiry/review</th><th scope="col">Actions and history</th></tr></thead><tbody>
         {data.types.map(type => {
                     const status = consentStatusFor(data, person.id, type.id);
                     const badge = consentBadge(status, role);

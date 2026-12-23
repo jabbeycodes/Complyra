@@ -1182,6 +1182,195 @@ test("review 6, item 4: a weekday name holds the score for the DSP to check, on 
 });
 
 // ---------------------------------------------------------------------------
+// Review 7 (#514, head d3306e55): attribution AFTER the task, and named days.
+// The trailing side is inverted like the leading side was in review 6: what
+// follows the task holds the score unless it is positively a plain
+// continuation. A day or date is read over the whole cited statement.
+// ---------------------------------------------------------------------------
+
+const r7Level = (said: string) => (/did not|didn't/.test(said) ? "L2" : /refused/.test(said) ? "L3" : "L1");
+/** The score for Showers, citing the segment that names it (not always S1). */
+function r7Score(said: string, level = r7Level(said)) {
+  const c = ctx(said, { tasks: SHOWER_TEETH });
+  const plan = planDraft(c);
+  const key = plan.segments.find((s) => /shower/i.test(s.text))!.key;
+  return verifyDraft(
+    { sentences: [], task_suggestions: [{ task: "T1", level, comment: "", sources: [key], confidence: "high" }], not_mentioned: [], follow_ups: [] },
+    plan,
+    c,
+  ).taskSuggestions[0];
+}
+
+test("review 7, item 1: a postposed attribution holds the score it attributes, on every level", () => {
+  const verdict = [
+    "She showered, according to her roommate.",
+    "She showered, according to the nurse.",
+    "She showered, according to her.",
+    "She showered, in her roommate's words.",
+    "She showered, as her roommate noted.",
+    "She showered, as noted by her roommate.",
+    "She did not shower, according to her roommate.",
+    "She refused her shower, according to her roommate.",
+  ];
+  const sameClass = [
+    // Other openers, never listed one by one: anything not a plain continuation holds.
+    "She showered, by her account.",
+    "She showered, in her words.",
+    "She showered, per the nurse.",
+    "She showered, noted by her roommate.",
+    "She showered, noted the nurse.",
+    "She showered, from what the nurse saw.",
+    "She showered, going by the log.",
+    "She showered, reportedly.",
+    // A trailing clause with its own subject is the postposed frame, adjunct or listener included.
+    "She showered, she told the nurse.",
+    "She showered, she remarked at dinner.",
+    "She showered, she was told.",
+    "She showered, it was reported.",
+    "She showered, the nurse was told.",
+    "She showered, she was happy, her roommate noted.",
+    // The DSP relaying what they heard is not the DSP seeing it.
+    "She showered, I heard.",
+    "She showered, I was told.",
+    "She showered I was told.",
+    "She showered, so I heard.",
+    // Every clause before it in the sentence is attributed.
+    "She showered and ate lunch, according to her roommate.",
+    // Semicolon, dash and parentheses join like a comma.
+    "She showered; according to her roommate.",
+    "She showered (according to her roommate).",
+    "She showered - as her roommate noted.",
+    // No punctuation.
+    "She showered by her own account.",
+    "She showered in her roommate's words.",
+    "She showered with her roommate's word for it.",
+    "She showered, based on the log.",
+    "She showered at 7 — per the nurse.",
+    "She showered at 7 - according to the nurse.",
+    "She showered at 7 noted by the nurse.",
+    // Leading forms that read as a time or place adjunct.
+    "By her account, she showered.",
+    "In her words, she showered.",
+    // Attribution dictated as its own fragment, either side.
+    "She showered. According to her roommate.",
+    "She showered. As noted by the nurse.",
+    "According to her roommate. She showered.",
+    "She did not shower, as her roommate noted.",
+    "She refused her shower, I was told.",
+    // The source named in a joined clause or a sentence of its own, pointing back at what was said.
+    "She showered and the nurse told me so.",
+    "She showered, and I was told that by the nurse.",
+    "She showered. That's what the nurse said.",
+    "She showered. The nurse told me.",
+    "She showered. I was told.",
+    "She showered: per the nurse.",
+  ];
+  for (const said of [...verdict, ...sameClass]) {
+    const score = r7Score(said);
+    assert.equal(score.status, "check", `${said} (${score.flags.join(",")})`);
+    assert.ok(score.flags.includes("reported_speech"), `${said}: ${score.flags.join(",")}`);
+  }
+});
+
+test("review 7, item 1 controls: a plain trailing continuation still scores", () => {
+  for (const said of [
+    "She showered, she was happy.",
+    "She showered, she was tired.",
+    "She showered, after dinner.",
+    "She showered, at 7.",
+    "She showered, today.",
+    "She showered, independently.",
+    "She showered, with staff help.",
+    "She showered, then ate lunch.",
+    "She showered and then she ate lunch.",
+    "She showered, brushed her teeth, and went to bed.",
+    "She showered, watched a movie, and went to bed.",
+    "She showered, ate lunch, and went to bed.",
+    "She showered, she did well.",
+    "She showered, no problems.",
+    "She showered, and I helped her.",
+    "She showered and told me about it.",
+    "She showered and told the nurse.",
+    "She showered as usual.",
+    "She showered by 7.",
+    "She showered in her bathroom.",
+    "She showered at 7 - she was happy.",
+    "She showered, and I helped her dry off.",
+    "She did not shower, she was tired.",
+    "She refused her shower, she was tired.",
+    "She refused to shower, brush her teeth, and eat.",
+    "She showered. She ate lunch.",
+    "She showered. According to her roommate she ate lunch.",
+  ]) {
+    const score = r7Score(said);
+    assert.equal(score.status, "accepted", `${said} (${score.flags.join(",")})`);
+  }
+});
+
+test("review 7, item 2: a named day or calendar date holds the score, on every level", () => {
+  const days = [
+    "Mon", "Tue", "Tues", "Wed", "Weds", "Thu", "Thur", "Thurs", "Fri", "Sat", "Sun", "Tuesday",
+    "Dec 5", "Dec. 5", "December 5", "December 5th", "5 December", "May 5", "March 5", "12/5", "12/5/26", "12-5", "2026-12-05",
+    "the 5th", "the 21st", "the fifth", "the twenty-first", "the twenty first", "the 5th of December",
+    // Days with no weekday or number in them: "on" + anything but a shift phrase holds.
+    "Christmas", "her birthday", "the weekend before",
+  ];
+  for (const day of days) {
+    for (const said of [`She showered on ${day}.`, `She did not shower on ${day}.`, `She refused her shower on ${day}.`]) {
+      const score = r7Score(said);
+      if (day === "the weekend before") {
+        assert.notEqual(score.status, "accepted", said); // already another day: rejected
+        continue;
+      }
+      assert.equal(score.status, "check", `${said} (${score.flags.join(",")})`);
+      assert.ok(score.flags.includes("day_named"), `${said}: ${score.flags.join(",")}`);
+    }
+  }
+});
+
+test("review 7, item 2: the day is read wherever it stands in the statement, not only next to the task", () => {
+  for (const said of [
+    "On Tuesday, she showered.",
+    "On Dec 5, she showered.",
+    "On Tue. she showered.",
+    "Tuesday: she showered.",
+    "She showered Sat.",
+    "She showered Dec 5.",
+    "She showered at 7 on Dec 5.",
+    "She showered at 7, Dec 5.",
+    "She showered at 7 the 5th.",
+    "She showered in December.",
+    "She did not shower, Wed.",
+    "She showered. On Tuesday.",
+    "She showered. That was Tuesday.",
+    "She showered Tuesday night.",
+    "She showered at 7 two days ago.",
+  ]) {
+    const score = r7Score(said);
+    assert.equal(score.status, "check", `${said} (${score.flags.join(",")})`);
+    assert.ok(score.flags.includes("day_named"), `${said}: ${score.flags.join(",")}`);
+  }
+});
+
+test("review 7, item 2 controls: clock times, shifts and look-alike words are not dates", () => {
+  for (const said of [
+    "She showered at 7.",
+    "She took a shower at 7:30 pm.",
+    "She showered from 7 to 8.",
+    "She showered on time.",
+    "She showered on the night shift.",
+    "She showered during 2nd shift.",
+    "She showered for the first time today.",
+    "She showered after she sat outside.",
+    "She showered in the sun room.",
+    "She showered this morning.",
+  ]) {
+    const score = r7Score(said);
+    assert.equal(score.status, "accepted", `${said} (${score.flags.join(",")})`);
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Eval gate (runs in CI): invented-fact rate must be zero.
 // ---------------------------------------------------------------------------
 

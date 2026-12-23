@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { SHIFT_BLOCKS, shiftBlocksFromStarts } from "../../data/dueItems";
 import { chicagoShiftInstants } from "./coverageWeek";
-import { owedLinesForDay, rowsToCopy, rowsToFill } from "./coveragePlan";
+import { openBlocksForDay, owedLinesForDay, rowsToCopy, rowsToFill } from "./coveragePlan";
 
 const writers = [
   { userId: "alex", name: "Alex Morgan" },
@@ -145,5 +145,26 @@ describe("house coverage plan", () => {
     assert.equal(rows[0]?.staffId, "casey");
     assert.equal(rows[0]?.startsAt, expected.startsAt);
     assert.equal(rows[0]?.endsAt, expected.endsAt);
+  });
+});
+
+describe("T650: hours a manager can offer to staff", () => {
+  const date = "2026-10-25";
+  const before = new Date("2026-10-24T12:00:00Z");
+
+  it("lists the blocks nobody covers and nobody was offered", () => {
+    const day = chicagoShiftInstants(date, "06:00", "14:00");
+    const open = (existing: Parameters<typeof openBlocksForDay>[0]["existing"], now = before) =>
+      openBlocksForDay({ date, blocks: SHIFT_BLOCKS, existing, now }).map((row) => row.blockId);
+    assert.deepEqual(open([]), ["day", "evening", "overnight"]);
+    assert.deepEqual(open([{ id: "d", staffId: "alex", staffName: "Alex", ...day }]), ["evening", "overnight"]);
+    // A posting already offers those hours.
+    assert.deepEqual(open([{ id: "o", staffId: null, staffName: "Open", ...day }]), ["evening", "overnight"]);
+  });
+
+  it("drops blocks that have already started", () => {
+    const start = chicagoShiftInstants(date, "06:00", "14:00").startsAt;
+    const rows = openBlocksForDay({ date, blocks: SHIFT_BLOCKS, existing: [], now: new Date(start) });
+    assert.ok(!rows.some((row) => row.blockId === "day"));
   });
 });

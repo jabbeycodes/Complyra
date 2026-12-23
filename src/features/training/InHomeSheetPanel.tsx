@@ -9,6 +9,7 @@
  * profile's existing tables and SignatureFields; this panel is the sheet-level
  * frame around them.
  */
+import { plainText } from "../../data/plainText";
 import { useEffect, useState } from "react";
 import "./inHomeSheet.css";
 import { Modal, formatDate } from "../../components";
@@ -227,7 +228,7 @@ export default function InHomeSheetPanel({
             {sheet.individuals.map((person) => (
               <li key={person.id}>
                 <span>
-                  <strong>{person.fullName}</strong>{" "}
+                  <strong>{plainText(person.fullName)}</strong>{" "}
                   <span className="muted">
                     {person.resolved} / {person.total} acknowledged
                   </span>

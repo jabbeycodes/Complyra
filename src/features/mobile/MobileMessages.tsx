@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { EyeOff, MessageSquare, Plus, Search, Send, UserPlus } from "lucide-react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
@@ -8,6 +9,8 @@ import {
   THREAD_SUBJECT_MAX,
   filterThreads,
   houseGroupIntroText,
+  isConversationGone,
+  threadMatchReason,
   normalizeSearchQuery,
   type MessageContact,
   type MessageSearchHit,
@@ -47,6 +50,17 @@ type Mode = "list" | "thread" | "new";
  * newer message arrives; adding someone writes a visible system note.
  * The gate is canUseMessaging — auditors never reach this view (the
  * tile does not render for them either; PR #121).
+ *
+ * PR #520 retest (2026-12-21):
+ *   T592/T618 — the open conversation is the ADDRESS's (`threadId`, App's
+ *     one route state, #/messages/<id>), exactly as on the desktop page.
+ *     Opening or closing a thread asks the shell to change the address, so
+ *     reload, Back/Forward and a copied link reopen the same conversation.
+ *   T620 — a tapped conversation shows at once ("Opening…" under its
+ *     title); the previous thread is never left on screen behind the URL.
+ *     A slow answer for an older tap is dropped.
+ *   T619 — a tapped search match opens its thread scrolled to the message,
+ *     marked "Search match", like the desktop.
  */
 export default function MobileMessages({
   api,
@@ -54,8 +68,9 @@ export default function MobileMessages({
   individuals,
   onOpenIndividual,
   onThreadOpenChange,
-  focusThreadId = null,
-  onFocusHandled,
+  threadId = null,
+  onThreadChange,
+  onBackToList,
 }: {
   api: ComplyraApi;
   session: SessionUser;
@@ -64,11 +79,15 @@ export default function MobileMessages({
   /** Lets the shell hide the bottom pill while a conversation is open,
    * so the reply composer owns the bottom of the screen. */
   onThreadOpenChange?: (open: boolean) => void;
-  /** T591: a conversation to open on arrival (a tapped message notice). */
-  focusThreadId?: string | null;
-  onFocusHandled?: () => void;
+  /** T592: the conversation the address names (null = the list). */
+  threadId?: string | null;
+  /** Ask the shell to open (id) or close (null) a conversation in the address. */
+  onThreadChange: (threadId: string | null, options?: { replace?: boolean }) => void;
+  /** "‹ Conversations" (the shell steps back to the list entry). */
+  onBackToList?: () => void;
 }) {
-  const [mode, setMode] = useState<Mode>("list");
+  // "new" is the only mode held here; list vs thread follows the address.
+  const [composing, setComposing] = useState(false);
   const [threads, setThreads] = useState<MessageThreadView[]>([]);
   const [detail, setDetail] = useState<MessageThreadDetail | null>(null);
   const [contacts, setContacts] = useState<MessageContact[]>([]);
@@ -83,12 +102,28 @@ export default function MobileMessages({
   const [picked, setPicked] = useState<string[]>([]);
   const [subject, setSubject] = useState("");
   const [individualId, setIndividualId] = useState("");
-  const [firstBody, setFirstBody] = useState(() => readDraft(session.userId, "new"));
+  const [firstBody, setFirstBody] = useState(() => readDraft(session, "new"));
+  // PR #523 review: drafts belong to one agency + person; a change of
+  // either under a mounted inbox loads that owner's draft, never carries
+  // the previous one's text across.
+  const { agencyId, userId } = session;
+  const draftScope = useRef(`${agencyId}:${userId}`);
+  useEffect(() => {
+    const next = `${agencyId}:${userId}`;
+    if (draftScope.current === next) return;
+    draftScope.current = next;
+    setFirstBody(readDraft({ agencyId, userId }, "new"));
+  }, [agencyId, userId]);
   // T594 search.
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<MessageSearchHit[]>([]);
   const [searching, setSearching] = useState(false);
+  // T619: the message a tapped search match should land on.
+  const [foundMessageId, setFoundMessageId] = useState<string | null>(null);
   const streamEndRef = useRef<HTMLDivElement | null>(null);
+  const loadGeneration = useRef(0);
+  const threadChangeRef = useRef(onThreadChange);
+  threadChangeRef.current = onThreadChange;
 
   const allowed = canUseMessaging(session);
 
@@ -115,46 +150,89 @@ export default function MobileMessages({
     })();
   }, [api, allowed, reloadThreads]);
 
+  const mode: Mode = composing ? "new" : threadId ? "thread" : "list";
   useEffect(() => {
     onThreadOpenChange?.(mode === "thread");
   }, [mode, onThreadOpenChange]);
 
-  // A conversation opens on its latest message, like every chat app.
-  useEffect(() => {
-    if (mode === "thread" && detail) {
-      streamEndRef.current?.scrollIntoView({ block: "end" });
-    }
-  }, [mode, detail]);
-
-  const openThread = useCallback(
-    async (threadId: string) => {
+  /** Loads a thread into view, marks it read, and tells the badges. */
+  const loadThread = useCallback(
+    async (id: string) => {
+      const generation = ++loadGeneration.current;
       setError("");
+      let opened: MessageThreadDetail;
       try {
-        const opened = await api.getMessageThread(threadId);
-        setDetail(opened);
-        setMode("thread");
-        await api.markThreadRead(threadId);
-        // T595: the bell and badges recount now, not on reload.
-        announceThreadRead(threadId);
-        await reloadThreads();
+        opened = await api.getMessageThread(id);
       } catch (err) {
+        if (generation !== loadGeneration.current) return;
+        setDetail(null);
         setError(plainErrorMessage(err, "Couldn't open that conversation. Please try again."));
+        // A thread this person cannot open (or that is gone) leaves the
+        // address on the list instead of a dead link (T594 scoping). Any
+        // other failure (a network blip) keeps the link, with Try again
+        // (PR #523 review).
+        if (isConversationGone(err)) threadChangeRef.current(null, { replace: true });
+        return;
       }
+      // T620: a slower answer for an earlier tap never replaces this one.
+      if (generation !== loadGeneration.current) return;
+      setDetail(opened);
+      try {
+        await api.markThreadRead(id);
+        // T595: the bell and badges recount now, not on reload.
+        announceThreadRead(id);
+      } catch {
+        // The conversation is open; it simply stays unread until the next
+        // open. Never close what the person is reading over upkeep.
+      }
+      await reloadThreads();
     },
     [api, reloadThreads],
   );
 
-  // T591: a tapped message notice opens its conversation.
+  // T592: the address is the source of truth for the open conversation.
+  // T620: the old thread leaves the screen the moment the address changes.
   useEffect(() => {
-    if (!allowed || !focusThreadId) return;
-    void openThread(focusThreadId).then(() => onFocusHandled?.());
-  }, [allowed, focusThreadId, openThread, onFocusHandled]);
+    if (!allowed) return;
+    if (!threadId) {
+      loadGeneration.current++;
+      setDetail(null);
+      setAddUserId("");
+      return;
+    }
+    setComposing(false);
+    setDetail((current) => (current?.id === threadId ? current : null));
+    void loadThread(threadId);
+  }, [allowed, threadId, loadThread]);
 
-  // T596: each conversation keeps its own reply draft (memory only).
-  const detailId = detail?.id ?? null;
+  // A conversation opens on its latest message, like every chat app; a
+  // search match opens on the matched message instead (T619).
+  const shownId = detail && detail.id === threadId ? detail.id : null;
+  const landedOn = useRef<string | null>(null);
   useEffect(() => {
-    setReply(detailId ? readDraft(session.userId, detailId) : "");
-  }, [detailId, session.userId]);
+    if (!shownId || !detail) return;
+    const target =
+      foundMessageId && detail.messages.some((message) => message.id === foundMessageId)
+        ? document.getElementById(`msh-message-${foundMessageId}`)
+        : null;
+    const key = `${shownId}:${target ? foundMessageId : "end"}:${detail.messages.length}`;
+    if (landedOn.current === key) return;
+    landedOn.current = key;
+    if (target) target.scrollIntoView({ block: "center" });
+    else streamEndRef.current?.scrollIntoView({ block: "end" });
+  }, [shownId, detail, foundMessageId]);
+
+  // T621: a highlight belongs to the search that found it. Changing or
+  // clearing the query drops it.
+  useEffect(() => {
+    setFoundMessageId(null);
+  }, [query]);
+
+  // T596: each conversation keeps its own reply draft (survives reload).
+  const detailId = shownId;
+  useEffect(() => {
+    setReply(detailId ? readDraft({ agencyId, userId }, detailId) : "");
+  }, [detailId, agencyId, userId]);
 
   // T594: message-text search, debounced, participants-only (API-scoped).
   const searchText = normalizeSearchQuery(query);
@@ -193,6 +271,17 @@ export default function MobileMessages({
     );
   }
 
+  /** Opens a conversation (and, from a search match, its message). */
+  function openThread(id: string, messageId: string | null = null) {
+    setFoundMessageId(messageId);
+    setComposing(false);
+    if (id === threadId) {
+      void loadThread(id);
+      return;
+    }
+    onThreadChange(id);
+  }
+
   async function run(action: () => Promise<unknown>) {
     setBusy(true);
     setError("");
@@ -211,8 +300,9 @@ export default function MobileMessages({
     await run(async () => {
       await api.sendMessage(threadId, reply);
       setReply("");
-      writeDraft(session.userId, threadId, "");
-      await openThread(threadId);
+      writeDraft(session, threadId, "");
+      setFoundMessageId(null);
+      await loadThread(threadId);
     });
   }
 
@@ -229,10 +319,10 @@ export default function MobileMessages({
       setSubject("");
       setIndividualId("");
       setFirstBody("");
-      writeDraft(session.userId, "new", "");
+      writeDraft(session, "new", "");
       setContactQuery("");
       await reloadThreads();
-      await openThread(threadId);
+      openThread(threadId);
     });
   }
 
@@ -242,7 +332,7 @@ export default function MobileMessages({
     await run(async () => {
       await api.addThreadParticipant(threadId, addUserId);
       setAddUserId("");
-      await openThread(threadId);
+      await loadThread(threadId);
     });
   }
 
@@ -252,17 +342,48 @@ export default function MobileMessages({
     await run(async () => {
       await api.hideMessageThread(threadId);
       setDetail(null);
-      setMode("list");
+      onThreadChange(null, { replace: true });
       await reloadThreads();
     });
   }
 
   // T596: going back keeps the reply draft for this conversation.
   const backToList = () => {
-    setDetail(null);
     setAddUserId("");
-    setMode("list");
+    if (onBackToList) onBackToList();
+    else onThreadChange(null);
   };
+
+  if (mode === "thread" && !shownId) {
+    // T620: the tapped conversation's own screen, at once, while it loads.
+    const pending = threads.find((row) => row.id === threadId);
+    return (
+      <div className="msh-msg-thread" aria-busy={!error}>
+        <button type="button" className="msh-text-button" onClick={backToList}>
+          ‹ Conversations
+        </button>
+        <h3 className="msh-pass-title">{pending?.title ?? "Conversation"}</h3>
+        {error ? (
+          <div className="msh-notif-error" role="alert">
+            <p>{error}</p>
+            {threadId && (
+              <button
+                type="button"
+                className="msh-button"
+                onClick={() => void loadThread(threadId)}
+              >
+                Try again
+              </button>
+            )}
+          </div>
+        ) : (
+          <p className="msh-empty" role="status">
+            Opening conversation…
+          </p>
+        )}
+      </div>
+    );
+  }
 
   if (mode === "thread" && detail) {
     const addable = addableContacts(contacts, detail);
@@ -298,7 +419,7 @@ export default function MobileMessages({
               onClick={() => onOpenIndividual(detail.individualId!)}
             >
               <MessageSquare size={16} aria-hidden="true" /> Open{" "}
-              {detail.individualName ?? "the Individual"}&rsquo;s chart
+              {plainText(detail.individualName ?? "the Individual")}&rsquo;s chart
             </button>
           )}
           <button
@@ -324,13 +445,19 @@ export default function MobileMessages({
             ) : (
               <div
                 key={message.id}
-                className={`msh-msg-bubble ${message.senderId === session.userId ? "mine" : ""}`}
+                id={`msh-message-${message.id}`}
+                className={`msh-msg-bubble ${message.senderId === session.userId ? "mine" : ""}${message.id === foundMessageId ? " found" : ""}`}
               >
                 <header>
                   <strong>{message.senderName}</strong>
                   <time dateTime={message.createdAt}>
                     {messageTimeLabel(message.createdAt)}
                   </time>
+                  {message.id === foundMessageId && (
+                    <span className="msh-msg-found-label">
+                      <Search size={12} aria-hidden="true" /> Search match
+                    </span>
+                  )}
                 </header>
                 <p>{message.body}</p>
               </div>
@@ -353,7 +480,7 @@ export default function MobileMessages({
               rows={2}
               onChange={(event) => {
                 setReply(event.target.value);
-                writeDraft(session.userId, detail.id, event.target.value);
+                writeDraft(session, detail.id, event.target.value);
               }}
               placeholder="Write a reply…"
               aria-label="Write a reply"
@@ -426,7 +553,7 @@ export default function MobileMessages({
         <button
           type="button"
           className="msh-text-button"
-          onClick={() => setMode("list")}
+          onClick={() => setComposing(false)}
         >
           ‹ Conversations
         </button>
@@ -526,7 +653,7 @@ export default function MobileMessages({
               rows={4}
               onChange={(event) => {
                 setFirstBody(event.target.value);
-                writeDraft(session.userId, "new", event.target.value);
+                writeDraft(session, "new", event.target.value);
               }}
               placeholder="Write the first message…"
               aria-describedby="msh-first-length"
@@ -579,7 +706,7 @@ export default function MobileMessages({
       <button
         type="button"
         className="msh-button primary block"
-        onClick={() => setMode("new")}
+        onClick={() => setComposing(true)}
       >
         <Plus size={18} aria-hidden="true" /> New conversation
       </button>
@@ -617,16 +744,18 @@ export default function MobileMessages({
         <div className="msh-list">
           {visibleThreads.map((thread) => {
             const unread = threadUnreadText(thread);
+            const matchReason = searchActive ? threadMatchReason(thread, query) : null;
             return (
               <button
                 key={thread.id}
                 type="button"
                 className="msh-row"
-                onClick={() => void openThread(thread.id)}
+                onClick={() => openThread(thread.id)}
                 aria-label={`${thread.title}. ${thread.lastMessagePreview}${unread ? `. ${unread}` : ""}`}
               >
                 <span className="msh-row-main">
                   <strong>{thread.title}</strong>
+                  {matchReason && <small className="msh-msg-match-reason">{matchReason}</small>}
                   <small className="msh-snippet">
                     {thread.lastMessagePreview
                       ? thread.lastMessageSenderName
@@ -638,7 +767,7 @@ export default function MobileMessages({
                     {thread.kind === "site_group" ? "House group · " : ""}
                     {messageTimeLabel(thread.lastMessageAt)}
                     {thread.individualName
-                      ? ` · About ${thread.individualName}`
+                      ? ` · About ${plainText(thread.individualName)}`
                       : ""}
                   </small>
                   {unread && <span className="msh-msg-unread">{unread}</span>}
@@ -658,7 +787,7 @@ export default function MobileMessages({
                 key={hit.messageId}
                 type="button"
                 className="msh-row"
-                onClick={() => void openThread(hit.threadId)}
+                onClick={() => openThread(hit.threadId, hit.messageId)}
               >
                 <span className="msh-row-main">
                   <strong>{hit.threadTitle}</strong>
