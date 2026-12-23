@@ -543,6 +543,9 @@ function WorkspaceApp() {
     if (viewMode === "desktop") pickViewMode("mobile");
     else setForceDesktop(false);
   };
+  // The full page a My Tasks row opened (null = none): the bottom nav keeps
+  // Tasks marked there. A task's chart used to mark People instead.
+  const [taskPage, setTaskPage] = useState<string | null>(null);
   const [operatorAgencyId, setOperatorAgencyId] = useState<string | null>(null);
   const [tourOpen, setTourOpen] = useState(false);
   const demoMode = isDemoSession(session);
@@ -1216,6 +1219,7 @@ function WorkspaceApp() {
     setStatus(nextStatus);
     setQuery("");
     setMobileOpen(false);
+    setTaskPage(null);
     pushRoute(routeHash({ page: next }));
     startAtTop();
   }
@@ -1310,6 +1314,7 @@ function WorkspaceApp() {
     } else if (page !== "Individual chart") {
       setChartReturn({ page, siteId: page === "Site detail" ? detailSiteId : null });
     }
+    setTaskPage(null);
     setPerson(name);
     setChartSection(sectionId ?? null);
     setPage("Individual chart");
@@ -1642,9 +1647,10 @@ function WorkspaceApp() {
           scheduleRouted={page === "Scheduling"}
           onScheduleRoute={(open) => setPage(open ? "Scheduling" : defaultLandingPage(session))}
           nav={{
-            openPage: (next) => {
+            openPage: (next, fromTasks) => {
               setForceDesktop(true);
               navigate(next);
+              if (fromTasks) setTaskPage(next);
             },
             openMyCompliance: () => {
               setForceDesktop(true);
@@ -1655,9 +1661,10 @@ function WorkspaceApp() {
               setHubFocusTab(tab);
               navigate("Employee Hub");
             },
-            openPersonChart: (name, sectionId) => {
+            openPersonChart: (name, sectionId, fromTasks) => {
               setForceDesktop(true);
               openPersonChart(name, sectionId, true);
+              if (fromTasks) setTaskPage("Individual chart");
             },
             openSite: (siteId) => {
               setForceDesktop(true);
@@ -4253,6 +4260,7 @@ function WorkspaceApp() {
                     : null
             }
             onDestination={goShellDestination}
+            fromTasks={taskPage === page}
           />
         )}
     </div>
