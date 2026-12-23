@@ -70,20 +70,18 @@ export default function MobileScheduling({
   session,
   sites,
   staff,
-  initialSiteId,
+  siteId,
+  onSiteChange,
 }: {
   api: ComplyraApi;
   session: SessionUser;
   sites: { id: string; name: string }[];
   staff: SchedStaffChoice[];
-  initialSiteId: string | null;
+  /** T672: the shell holds the picked house, so its header can name it. */
+  siteId: string | null;
+  onSiteChange: (siteId: string) => void;
 }) {
   const todayIso = centralTodayIso();
-  const [siteId, setSiteId] = useState<string | null>(() =>
-    initialSiteId && sites.some((site) => site.id === initialSiteId)
-      ? initialSiteId
-      : (sites[0]?.id ?? null),
-  );
   const [weekStart, setWeekStart] = useState<string>(() => currentWeekStart());
   // Every house's shifts (T724), so an empty house can say where they are.
   const [allShifts, setAllShifts] = useState<HrShift[]>([]);
@@ -292,7 +290,7 @@ export default function MobileScheduling({
           <AppSelect
             value={siteId ?? ""}
             onChange={(next) => {
-              setSiteId(next);
+              onSiteChange(next);
               setNotice("");
             }}
             ariaLabel="House"
@@ -369,7 +367,7 @@ export default function MobileScheduling({
                 type="button"
                 className="msh-chip-button"
                 onClick={() => {
-                  setSiteId(house.id);
+                  onSiteChange(house.id);
                   setNotice("");
                 }}
               >

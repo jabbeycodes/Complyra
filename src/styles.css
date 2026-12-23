@@ -9723,7 +9723,7 @@ button.qa-row:hover {
    over its fields. The chart's grids are intrinsic (auto-fit), so inside
    the column they settle into their phone layout on their own. */
 .app-shell.mobile-context .main-shell {
-  max-width: 760px;
+  max-width: var(--mobile-column);
   margin-inline: auto;
 }
 /* In the column the topbar keeps its narrow form: the current page only
