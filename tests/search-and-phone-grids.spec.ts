@@ -52,7 +52,7 @@ test.describe("desktop", () => {
     await search.fill("cedar");
     await expect(page.locator(".search-results")).toBeVisible();
     await go(page, chart(2));
-    await expect(page.locator("main h1")).toHaveText("Morgan Pruitt");
+    await expect(page.getByRole("heading", { name: "Morgan Pruitt", exact: true })).toBeVisible();
     await expect(page.locator(".search-results")).toHaveCount(0);
     await expect(search).toHaveValue("");
   });
