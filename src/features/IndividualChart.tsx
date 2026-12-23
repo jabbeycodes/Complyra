@@ -421,7 +421,7 @@ export default function IndividualChart({
   async function printProfile(mode: "print" | "download" = "print") {
     if (!workspace) return;
     const generatedAt = new Date().toISOString();
-    const summary = pcspTaskSummary([...chartStack.required, ...chartStack.checked]);
+    const summary = pcspTaskSummary([...chartStack.required, ...chartStack.checked], isp.data?.programs);
     const today = todayIso();
     const siteManagers = (workspace.staff ?? []).filter(
       (member) =>
@@ -723,6 +723,7 @@ export default function IndividualChart({
               load={() => loadEmergencySheet({ api, session: chartSession, workspace, individualId })}
             />
           }
+          ispPrograms={isp.data?.programs}
           photoSlot={<ProfilePhoto person={chartPerson} />}
           intakeSlot={
             <IntakeStatus

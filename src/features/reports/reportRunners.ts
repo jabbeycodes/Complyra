@@ -290,7 +290,9 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
     const profile = stack.profile ?? person.profile;
     if (!profile) throw new Error("That Individual has no profile on file yet.");
     const generatedAt = new Date().toISOString();
-    const summary = pcspTaskSummary([...stack.required, ...stack.checked]);
+    // T697: the same task list the chart prints. Without ISP access it prints the rest.
+    const isp = await ctx.api.getIspData(person.id).catch(() => null);
+    const summary = pcspTaskSummary([...stack.required, ...stack.checked], isp?.programs);
     const today = centralTodayIso();
     const siteManagers = ctx.workspace.staff.filter(
       (member) =>

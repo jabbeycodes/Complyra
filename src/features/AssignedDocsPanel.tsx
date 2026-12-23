@@ -207,7 +207,7 @@ export default function AssignedDocsPanel({
         </div>
       )}
 
-      <section className="cover-fields">
+      <section className="cover-fields chart-anchor" id="chart-cover-page">
         <h3 className="section-label">Cover page</h3>
         <div className="cover-grid">
           {(
