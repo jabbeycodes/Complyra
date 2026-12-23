@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { everyStaff } from "../../data/staffDeactivation";
 import Packets from "./Packets";
 import RightsPackets from "./RightsPackets";
@@ -220,7 +221,7 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
         </div>
         {draftFor(person.id) && draftForm}
         {revokingFor(person.id) && revokeForm}
-        <div className="consent-table"><table><caption className="sr-only">Consent status for {person.fullName}</caption><thead><tr><th scope="col">Consent type</th><th scope="col">Status</th><th scope="col">Decision</th><th scope="col">Expiry/review</th><th scope="col">Actions and history</th></tr></thead><tbody>
+        <div className="consent-table"><table><caption className="sr-only">Consent status for {plainText(person.fullName)}</caption><thead><tr><th scope="col">Consent type</th><th scope="col">Status</th><th scope="col">Decision</th><th scope="col">Expiry/review</th><th scope="col">Actions and history</th></tr></thead><tbody>
         {data.types.map(type => {
                     const status = consentStatusFor(data, person.id, type.id);
                     const badge = consentBadge(status, role);

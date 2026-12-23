@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Printer, Wallet } from "lucide-react";
 import { Empty, formatDate } from "../../components";
@@ -268,7 +269,7 @@ function EntryFormFields({
 function entryDetailText(entry: HouseCardEntryView): string {
   const parts: string[] = [HOUSE_CARD_KIND_LABELS[entry.kind]];
   if (entry.category) parts.push(houseCardCategoryLabel(entry.category));
-  if (entry.individualName) parts.push(entry.individualName);
+  if (entry.individualName) parts.push(plainText(entry.individualName));
   return parts.join(" · ");
 }
 

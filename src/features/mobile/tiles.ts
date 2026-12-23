@@ -36,6 +36,8 @@ export type MobileTileId =
   | "checklists"
   | "houseCard"
   | "reports"
+  | "documents"
+  | "binderBoard"
   | "qaReview";
 
 export interface MobileTile {
@@ -192,6 +194,26 @@ const TILE_DEFS: {
     label: "Report Library",
     hint: "Run and print reports",
     visible: (ctx) => ctx.canPage("Report Library"),
+  },
+  {
+    // T692: the agency's document records (PCSPs, orders, versions, with
+    // Preview, Print and Download). My Hub's Documents is a different
+    // thing, the HR policies, so the hint says which this one is.
+    id: "documents",
+    label: "Documents",
+    hint: "PCSPs, orders and records on file",
+    visible: (ctx) => ctx.canPage("Documents"),
+  },
+  {
+    // T692: the staff file board. Same gate as the Employee Hub's Binder
+    // Board tab, which this opens.
+    id: "binderBoard",
+    label: "Binder Board",
+    hint: "Staff files: what is in and missing",
+    visible: (ctx) =>
+      ctx.permissions["hub.access"] === true &&
+      (ctx.permissions["hub.view_team"] === true ||
+        ["hr", "administrator", "auditor"].includes(ctx.roleKey)),
   },
   {
     // QA REVIEW (Phase 4b): read-first audits for the picked home. The

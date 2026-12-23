@@ -389,7 +389,7 @@ function ReportEntryCard({
           another home or Individual, or file one first.
         </p>
       )}
-      <div className="report-card-actions">
+      <div className="report-card-actions clear-of-nav">
         <button className="button" disabled={blocked} onClick={() => void run("preview")}>
           <Eye size={18} aria-hidden="true" /> {busy === "preview" ? "Preparing…" : "Preview"}
         </button>

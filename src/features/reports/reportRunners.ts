@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { everyStaff } from "../../data/staffDeactivation";
 import type { ComplyraApi, WorkspaceView } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
@@ -139,7 +140,7 @@ export async function listReportRecordOptions(
     case "packet":
       return ctx.workspace.packets.map((detail) => ({
         id: detail.packet.id,
-        label: `${detail.individual.fullName} · ${detail.site.name} · ${detail.packet.status}`,
+        label: `${plainText(detail.individual.fullName)} · ${detail.site.name} · ${detail.packet.status}`,
       }));
     case "weeklyChecklist": {
       if (!scope.siteId) return [];

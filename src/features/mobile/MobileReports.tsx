@@ -1,5 +1,5 @@
 import { everyStaff } from "../../data/staffDeactivation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import type { ComplyraApi, WorkspaceView } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
@@ -212,6 +212,12 @@ function ReportScopeForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [def.id, def.recordKind, recordDeps]);
 
+  // T726: the opened card starts below the header, with its choices in view.
+  const cardRef = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    cardRef.current?.scrollIntoView({ block: "start", behavior: "instant" });
+  }, []);
+
   useEffect(() => {
     onChoose({
       siteId: has("site") ? siteId : start.siteId,
@@ -249,7 +255,8 @@ function ReportScopeForm({
 
   return (
     <form
-      className="msh-record-card"
+      ref={cardRef}
+      className="msh-record-card report-scope-card"
       onSubmit={(event) => {
         event.preventDefault();
         if (!busy) void run("print");
@@ -384,7 +391,7 @@ function ReportScopeForm({
         </p>
       )}
       {done && <p className="msh-status-text" role="status">{done}</p>}
-      <div className="msh-form-actions report-run-actions">
+      <div className="msh-form-actions report-run-actions clear-of-nav">
         <button type="button" className="msh-button secondary" onClick={onClose}>
           Close
         </button>

@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import type { Requirement, Status } from "./domain";
 import { AppSelect } from "./components/AppSelect";
+import { plainText } from "./data/plainText";
 export function Badge({ status }: { status: string }) {
   return (
     <span className={`badge ${status.toLowerCase().replaceAll(" ", "-")}`}>
@@ -41,7 +42,7 @@ export function Avatar({
   // A photo link can expire while a page stays open: fall back to initials.
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const photo = src && src !== failedSrc ? src : null;
-  const initials = name
+  const initials = plainText(name)
     .split(" ")
     .map((x) => x[0])
     .slice(0, 2)

@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { EyeOff, MessageSquare, Plus, Search, Send, UserPlus } from "lucide-react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
@@ -418,7 +419,7 @@ export default function MobileMessages({
               onClick={() => onOpenIndividual(detail.individualId!)}
             >
               <MessageSquare size={16} aria-hidden="true" /> Open{" "}
-              {detail.individualName ?? "the Individual"}&rsquo;s chart
+              {plainText(detail.individualName ?? "the Individual")}&rsquo;s chart
             </button>
           )}
           <button
@@ -766,7 +767,7 @@ export default function MobileMessages({
                     {thread.kind === "site_group" ? "House group · " : ""}
                     {messageTimeLabel(thread.lastMessageAt)}
                     {thread.individualName
-                      ? ` · About ${thread.individualName}`
+                      ? ` · About ${plainText(thread.individualName)}`
                       : ""}
                   </small>
                   {unread && <span className="msh-msg-unread">{unread}</span>}

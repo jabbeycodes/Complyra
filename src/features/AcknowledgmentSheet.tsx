@@ -1,3 +1,4 @@
+import { plainText } from "../data/plainText";
 import { openBlob } from "../data/openFile";
 import { useState } from "react";
 import {
@@ -66,7 +67,7 @@ export default function AcknowledgmentSheet({
         </div>
         <div>
           <dt>Individual</dt>
-          <dd>{detail.individual.fullName}</dd>
+          <dd>{plainText(detail.individual.fullName)}</dd>
         </div>
         <div>
           <dt>Date of birth</dt>
@@ -88,7 +89,7 @@ export default function AcknowledgmentSheet({
         </div>
       </dl>
       <p className="form-help">
-        This sheet is for the PCSP document: staff who work with {detail.individual.fullName}, and their managers.
+        This sheet is for the PCSP document: staff who work with {plainText(detail.individual.fullName)}, and their managers.
         Staff confirm the published ISP data separately, on the chart.
       </p>
       <div className="table-scroll">
@@ -174,7 +175,7 @@ export default function AcknowledgmentSheet({
         <div className="ack-manage">
           <h3 className="section-label">Staff list</h3>
           <p className="form-help">
-            Adds staff who work with {detail.individual.fullName} now and are not on this sheet yet. Nobody is removed.
+            Adds staff who work with {plainText(detail.individual.fullName)} now and are not on this sheet yet. Nobody is removed.
           </p>
           <button
             className="button"

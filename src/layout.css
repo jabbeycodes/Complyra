@@ -456,6 +456,24 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
     padding: 2px var(--page-inline);
     max-width: none;
   }
+  /* T724: a tab cut by the screen's edge read as a layout fault. It fades
+     out on whichever side still has more tabs, so the row reads as one that
+     continues. Without scroll-driven animations only the right side fades. */
+  .hub-page .hub-tabs-wrap {
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      #000 var(--tabs-more-left),
+      #000 calc(100% - var(--tabs-more-right)),
+      transparent
+    );
+  }
+  @supports (animation-timeline: scroll(self inline)) {
+    .hub-page .hub-tabs-wrap {
+      animation: tabs-more linear both;
+      animation-timeline: scroll(self inline);
+    }
+  }
   .chart-section-nav {
     /* Measured by ChartSectionNav (T579); the old guess is the fallback. */
     top: var(--chart-nav-top, calc(env(safe-area-inset-top, 0px) + 66px));
@@ -754,4 +772,20 @@ main .checkbox-row input[type="checkbox"],
   overflow: visible;
   text-overflow: clip;
   white-space: normal;
+}
+
+@property --tabs-more-left {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --tabs-more-right {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 40px;
+}
+@keyframes tabs-more {
+  0% { --tabs-more-left: 0px; --tabs-more-right: 40px; }
+  4%, 96% { --tabs-more-left: 40px; --tabs-more-right: 40px; }
+  100% { --tabs-more-left: 40px; --tabs-more-right: 0px; }
 }

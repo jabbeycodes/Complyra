@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { housePool } from "../overview/houseCompliance";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
@@ -862,9 +863,9 @@ export default function SiteDetailPage({
                   {dueItems?.items.map((item) => (
                     <li key={item.id} className="record-row due-item-row">
                       <div className="due-item-body">
-                        <strong>{item.title}</strong>
-                        <span className="muted"> · {item.line2}</span>
-                        <p className="muted due-item-line3">{item.line3}</p>
+                        <strong>{plainText(item.title)}</strong>
+                        <span className="muted"> · {plainText(item.line2)}</span>
+                        <p className="muted due-item-line3">{plainText(item.line3)}</p>
                         {item.reason && (
                           <p className="muted due-item-why">{item.reason}</p>
                         )}
@@ -1670,7 +1671,7 @@ export default function SiteDetailPage({
                   <li key={note.id} className="record-row">
                     <div>
                       <strong>
-                        {note.individualName} · {note.noteDate} · {note.shift}
+                        {plainText(note.individualName)} · {note.noteDate} · {note.shift}
                         {isLateShiftNote(note)
                           ? ` · ${LATE_SHIFT_NOTE_LABEL}`
                           : ""}
