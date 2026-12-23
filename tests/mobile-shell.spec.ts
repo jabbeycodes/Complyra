@@ -392,16 +392,13 @@ test("mobile ISP data: the entries list is the shift-notes record", async ({
   // T171 shell leg: a reload comes back to the shell screen it left (ISP
   // Data), unless the home picker has to ask for a home first.
   const picker = page.getByText("Select your home");
-  try {
-    await picker.waitFor({ timeout: 15_000 });
+  const backOnIspData = page.locator(".msh-subheader strong", { hasText: "ISP Data" });
+  await picker.or(backOnIspData).first().waitFor({ timeout: 30_000 });
+  if (await picker.isVisible()) {
     await pickCedarHouse(page);
     await page.getByRole("button", { name: /ISP Data/ }).first().click();
-  } catch {
-    await expect(page.locator(".msh-subheader strong")).toHaveText(
-      "ISP Data",
-      { timeout: 30_000 },
-    );
   }
+  await expect(backOnIspData).toHaveText("ISP Data");
 
   // The per-person entries list is capped: 4 seeded + 31 backlog = 35
   // records, exactly 30 rows shown.

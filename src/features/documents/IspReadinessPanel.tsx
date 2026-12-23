@@ -41,6 +41,9 @@ export default function IspReadinessPanel({
   return (
     <div className="isp-readiness" role="region" aria-labelledby={`isp-readiness-${programId}`}>
       <h3 id={`isp-readiness-${programId}`}>Staff readiness</h3>
+      <p className="doc-hint">
+        Counts staff who confirm the published ISP data. The PCSP signature sheet is counted on its own.
+      </p>
       {error && (
         <p className="doc-error" role="alert">
           <AlertTriangle size={16} aria-hidden /> {error}

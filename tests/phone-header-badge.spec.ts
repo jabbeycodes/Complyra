@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "./fixtures";
+import { test, expect, type Page, homePickerShown } from "./fixtures";
 
 // PR #516 retest (2026-12-21) badge-overlap FAIL: on the phone chart and
 // Supply forecast screens the header's search control overlapped the bell,
@@ -19,12 +19,8 @@ async function signIn(page: Page, username: string) {
 }
 
 async function toShellHome(page: Page) {
-  const picker = page.getByText("Select your home");
-  try {
-    await picker.waitFor({ timeout: 20_000 });
+  if (await homePickerShown(page)) {
     await page.getByRole("button", { name: /Cedar House/ }).click();
-  } catch {
-    // Already in the shell home.
   }
   await expect(page.getByRole("heading", { name: "Today at Cedar House" })).toBeVisible({
     timeout: 30_000,

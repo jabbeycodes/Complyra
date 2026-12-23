@@ -433,7 +433,7 @@ export default function IndividualChart({
   async function makeProfile() {
     if (!workspace) throw new Error("This chart is still loading. Try again in a moment.");
     const generatedAt = new Date().toISOString();
-    const summary = pcspTaskSummary([...chartStack.required, ...chartStack.checked]);
+    const summary = pcspTaskSummary([...chartStack.required, ...chartStack.checked], isp.data?.programs);
     const today = todayIso();
     const siteManagers = (workspace.staff ?? []).filter(
       (member) =>
@@ -739,6 +739,7 @@ export default function IndividualChart({
               )}
             </>
           }
+          ispPrograms={isp.data?.programs}
           photoSlot={<ProfilePhoto person={chartPerson} />}
           intakeSlot={
             <IntakeStatus

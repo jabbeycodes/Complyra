@@ -62,7 +62,7 @@ export function buildAcknowledgmentPdf(
     ["Date of birth", formatDob(detail.individual.dateOfBirth)],
     ["What they are acknowledging", detail.packet.whatAcknowledging],
     ["Start date", formatLongDate(detail.packet.startsOn)],
-    ["End date", formatLongDate(detail.packet.endsOn)],
+    ["End date", detail.packet.endsOn ? formatLongDate(detail.packet.endsOn) : "Not recorded on this document"],
     ["Program site", loc.name],
     ...(loc.address ? [["Address", loc.address]] : []),
     ["Document version", detail.version.versionLabel],
@@ -156,6 +156,11 @@ export function buildAcknowledgmentPdf(
   );
   stampRecordMark(doc, { documentId: detail.packet.id, margin });
   return doc;
+}
+
+/** T699: one wording for the count wherever a sheet is shown: "1 of 6 signed". */
+export function signatureCount(rows: readonly { signedAt: string | null }[]): string {
+  return rows.length === 0 ? "No staff on this sheet yet" : `${rows.filter((row) => row.signedAt).length} of ${rows.length} signed`;
 }
 
 export function packetFileName(detail: PacketDetail) {

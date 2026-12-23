@@ -680,7 +680,10 @@ export function provenanceNote(acceptedByName: string, onDate: string): string {
 export type DistributionState =
   | "placed"
   | "already_on_chart"
+  /** Added before T697: not on the chart yet, a reviewer puts it there. */
   | "confirmed_only"
+  /** Kept on the review; nothing on the chart or in Training was made from it. */
+  | "recorded_only"
   | "pending_phase"
   | "declined"
   | "removed_after_placing";
@@ -711,7 +714,9 @@ export function distributionStatus(item: {
     return {
       state: "already_on_chart",
       label:
-        item.itemType === "medication"
+        d.existing_status === "resolved"
+          ? "On the chart as resolved. Ask the nurse whether it is active again."
+          : item.itemType !== "provider"
           ? "Already on chart — not duplicated."
           : "Already on the care team — not duplicated.",
     };
@@ -738,12 +743,19 @@ export function distributionStatus(item: {
         ? { state: "placed", label: "Added to physician orders and as a standing task in the draft ISP data." }
         : { state: "placed", label: "Added to the physician orders." };
     case "training_requirement":
-      return { state: "pending_phase", label: "Training assignment arrives with ISP phase 3." };
+      return { state: "pending_phase", label: "Not assigned to staff yet. Assign it in Training." };
     case "diagnosis":
+      return d.chart_entry
+        ? { state: "placed", label: "Added to the chart's diagnoses." }
+        : { state: "confirmed_only", label: "Not on the chart yet." };
     case "allergy":
-      return { state: "confirmed_only", label: "Confirmed from the plan. Update the chart yourself." };
+      return d.chart_entry
+        ? { state: "placed", label: "Added to the chart's allergies." }
+        : { state: "confirmed_only", label: "Not on the chart yet." };
+    case "deadline":
+      return { state: "recorded_only", label: "Kept with this review. It does not send a reminder." };
     default:
-      return { state: "placed", label: "Tracked." };
+      return { state: "recorded_only", label: "Kept with this review." };
   }
 }
 
