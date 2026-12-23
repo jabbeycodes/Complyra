@@ -61,7 +61,7 @@ const KIND_LABELS: Record<DisplayKind, string> = {
   early: "Early",
   missed_punch: "Missed punch",
   offline: "Offline",
-  auto_clockout: "Auto clock-out",
+  auto_clockout: "Still clocked in",
   overtime_trending: "Over schedule",
   overlap: "Overlap",
   remote: "Remote",
@@ -623,8 +623,7 @@ export function PunchExceptions({
           <p className="hub-sub">
             {/* T640: nothing closes these automatically yet. Saying it did let a
                 missed clock-out pair with the next clock-out days later. */}
-            Still clocked in past their shift end plus the auto-clock-out
-            buffer. Complyrer does not clock anyone out on its own: add the
+            Still clocked in well past their shift end. Complyrer does not clock anyone out on its own: add the
             clock-out on their timecard now, or the next clock-out will be
             paired with this one and count every hour in between.
           </p>
@@ -635,7 +634,7 @@ export function PunchExceptions({
                   <span className="hub-item-title">{staffName(c.punch.staffId)}</span>
                   <span className="hub-item-sub">
                     Clocked in {fmtTime(c.punch.punchedAt)} · {c.shift.title}{" "}
-                    (shift ended {fmtTime(c.shift.endsAt)}) · closes at {fmtTime(c.clockOutAt)}
+                    (shift ended {fmtTime(c.shift.endsAt)}) · no clock-out yet
                   </span>
                 </div>
                 <span className="hub-status overdue">Needs a clock-out</span>

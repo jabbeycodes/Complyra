@@ -9,7 +9,7 @@
  * reason, which is saved on the period and written to the Activity log.
  */
 import { useState } from "react";
-import { AlertTriangle, CheckCircle2, Download, Lock } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Download, Lock, RotateCw } from "lucide-react";
 import type { HrPayPeriod } from "../../data/hr";
 import type { PayrollBlocker, PayrollCloseStage } from "../../data/payrollCloseCheck";
 import { describePayPeriod, payrollDate } from "../../data/payrollIntegrity";
@@ -44,26 +44,31 @@ export function PayPeriodClosePanel({
   period,
   blockers,
   preview,
+  failed,
   error,
   busy,
+  onRetry,
   onConfirm,
   onCancel,
 }: {
   stage: PayrollCloseStage;
   period: HrPayPeriod;
-  /** Null while the check is loading. */
+  /** Null while the check is loading, and when it failed. */
   blockers: PayrollBlocker[] | null;
   /** Export only; null while it is being built. */
   preview?: PayrollExportPreview | null;
+  /** The check could not run: nothing can be confirmed until it does. */
+  failed: boolean;
   error: string;
   busy: boolean;
+  onRetry: () => void;
   onConfirm: (reason: string) => void;
   onCancel: () => void;
 }) {
   const [reason, setReason] = useState("");
-  const loading = blockers === null || (stage === "export" && !preview && !error);
   const hasBlockers = (blockers?.length ?? 0) > 0;
-  const canConfirm = !busy && !loading && blockers !== null && (!hasBlockers || reason.trim().length > 0);
+  const checked = !failed && blockers !== null && (stage === "lock" || !!preview);
+  const canConfirm = !busy && checked && (!hasBlockers || reason.trim().length > 0);
   const title = describePayPeriod(period);
   const confirmLabel =
     stage === "lock"
@@ -97,7 +102,15 @@ export function PayPeriodClosePanel({
         </div>
       )}
 
-      {blockers === null ? (
+      {failed ? (
+        <p className="payroll-close-warn">
+          <AlertTriangle size={20} aria-hidden="true" />
+          <span>
+            <strong>Not checked.</strong> This period can't be {stage === "lock" ? "locked" : "exported"} until the
+            check works.
+          </span>
+        </p>
+      ) : !checked ? (
         <p className="hub-sub" role="status">
           Checking this pay period…
         </p>
@@ -142,14 +155,20 @@ export function PayPeriodClosePanel({
       )}
 
       <div className="hub-form-actions">
-        <button
-          className={`hub-btn ${hasBlockers ? "danger" : "primary"}`}
-          disabled={!canConfirm}
-          onClick={() => onConfirm(reason.trim())}
-        >
-          {stage === "lock" ? <Lock size={16} aria-hidden="true" /> : <Download size={16} aria-hidden="true" />}{" "}
-          {confirmLabel}
-        </button>
+        {failed ? (
+          <button className="hub-btn primary" disabled={busy} onClick={onRetry}>
+            <RotateCw size={16} aria-hidden="true" /> Try again
+          </button>
+        ) : (
+          <button
+            className={`hub-btn ${hasBlockers ? "danger" : "primary"}`}
+            disabled={!canConfirm}
+            onClick={() => onConfirm(reason.trim())}
+          >
+            {stage === "lock" ? <Lock size={16} aria-hidden="true" /> : <Download size={16} aria-hidden="true" />}{" "}
+            {confirmLabel}
+          </button>
+        )}
         <button className="hub-btn" disabled={busy} onClick={onCancel}>
           Cancel
         </button>
@@ -223,7 +242,11 @@ function ExportSummary({ preview }: { preview: PayrollExportPreview }) {
                     <span className="hub-item-sub" key={w.startsOn} data-testid="payroll-weighted-week">
                       Week {payrollDate(w.startsOn)} – {payrollDate(w.endsOn)}: two or more pay rates with{" "}
                       {h(w.overtimeMinutes / 60)} overtime. Estimated regular rate {money(w.regularRate)}/h (weighted
-                      average), so overtime about {money(w.overtimeRate)}/h. Your payroll company calculates the pay.
+                      average), so overtime about {money(w.overtimeRate)}/h.
+                      {w.splitWeek
+                        ? " This week is split across two pay periods; the rate counts the whole week, so it can change if hours in the other period change."
+                        : ""}{" "}
+                      Your payroll company calculates the pay.
                     </span>
                   ))}
                 </div>

@@ -5,7 +5,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(33);
+select plan(52);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id,name,agency_code,state_code,status) values
@@ -135,11 +135,30 @@ select throws_like($$update hr_pay_periods set status='locked', close_override_n
 select lives_ok($$update hr_pay_periods set status='locked', close_override_note='Payroll is due today; Bravo and Delta are paid next period.'
   where id='e6380000-0000-0000-0000-000000000001'$$, 'With a reason, HR may lock anyway');
 select is((select status from hr_pay_periods where id='e6380000-0000-0000-0000-000000000001'), 'locked', 'The period is locked');
-select ok((select lock_override_reason = 'Payroll is due today; Bravo and Delta are paid next period.'
-    and lock_override_by = 'd6380000-0000-0000-0000-000000000006' and lock_override_at is not null
-    and array_length(lock_override_blockers, 1) = 5 and close_override_note is null
-  from hr_pay_periods where id='e6380000-0000-0000-0000-000000000001'),
-  'The reason, who, when and the five items it covered are stored; the typed note is not kept');
+select ok((select reason = 'Payroll is due today; Bravo and Delta are paid next period.'
+    and decided_by = 'd6380000-0000-0000-0000-000000000006' and decided_at is not null
+    and cardinality(blockers) = 5 and superseded_at is null
+  from hr_pay_period_close_overrides
+  where pay_period_id='e6380000-0000-0000-0000-000000000001' and stage='lock'),
+  'The reason, who, when and the five items it covered are stored');
+select ok((select close_override_note is null and close_reviewed_blockers is null
+  from hr_pay_periods where id='e6380000-0000-0000-0000-000000000001'), 'The typed inputs are not kept on the period');
+select throws_ok($$insert into hr_pay_period_close_overrides(agency_id,pay_period_id,stage,reason,blockers)
+  values ('a6380000-0000-0000-0000-000000000001','e6380000-0000-0000-0000-000000000001','lock','forged','{x}')$$,
+  '42501', null, 'Nobody can write a decision by hand');
+select throws_ok($$update hr_pay_period_close_overrides set reason='forged'$$, '42501', null, 'or change one');
+select throws_ok($$delete from hr_pay_period_close_overrides$$, '42501', null, 'or remove one');
+reset role;
+
+-- Every staff member can read a pay period, so the decision (which names
+-- other people) is not on it, and only payroll readers see it.
+select is((select count(*)::int from information_schema.columns
+  where table_schema='public' and table_name='hr_pay_periods' and column_name like '%override%' and column_name <> 'close_override_note'), 0,
+  'The pay period row carries no reason or blockers');
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d6380000-0000-0000-0000-000000000002"}',true);
+set local role authenticated;
+select is((select count(*)::int from hr_pay_periods where id='e6380000-0000-0000-0000-000000000001'), 1, 'A DSP can read the pay period');
+select is((select count(*)::int from hr_pay_period_close_overrides), 0, 'but not why it was locked early, or who the items name');
 reset role;
 select ok((select count(*) = 1 from audit_events where action='payroll.period_close_override'
     and target_id='e6380000-0000-0000-0000-000000000001' and metadata->>'stage'='lock'
@@ -153,27 +172,87 @@ select throws_like($$update hr_pay_periods set status='exported' where id='e6380
   'This pay period isn''t ready to export.%', 'Exporting past unfinished items with no reason is refused');
 select lives_ok($$update hr_pay_periods set status='exported', close_override_note='Exporting approved hours only, as agreed.'
   where id='e6380000-0000-0000-0000-000000000001'$$, 'With a reason, HR may export anyway');
-select ok((select status = 'exported' and export_override_reason = 'Exporting approved hours only, as agreed.'
-    and array_length(export_override_blockers, 1) = 5
-  from hr_pay_periods where id='e6380000-0000-0000-0000-000000000001'), 'The export decision is stored');
+select ok((select reason = 'Exporting approved hours only, as agreed.' and cardinality(blockers) = 5
+  from hr_pay_period_close_overrides
+  where pay_period_id='e6380000-0000-0000-0000-000000000001' and stage='export' and superseded_at is null), 'The export decision is stored');
+
+-- Only a request that sets the status is an export.
+select lives_ok($$update hr_pay_periods set close_override_note='stray' where id='e6380000-0000-0000-0000-000000000001'$$,
+  'Another write to an exported period is not checked as an export');
+select is((select count(*)::int from hr_pay_period_close_overrides
+  where pay_period_id='e6380000-0000-0000-0000-000000000001' and stage='export'), 1, 'and records no decision');
+select throws_like($$update hr_pay_periods set status='exported' where id='e6380000-0000-0000-0000-000000000001'$$,
+  'This pay period isn''t ready to export.%', 'Exporting it again is an export: it needs its own reason');
+
+-- The reason covers the list the person read.
+select throws_ok($$update hr_pay_periods set status='exported', close_override_note='Again', close_reviewed_blockers='{"An older list"}'
+  where id='e6380000-0000-0000-0000-000000000001'$$,
+  'P0001', 'Something in this pay period changed while you were looking. Read the list again, then decide.',
+  'A reason given for a different list is refused');
+select lives_ok($$update hr_pay_periods set status='exported', close_override_note='Sending a corrected file.',
+    close_reviewed_blockers=(select array_agg(message) from pay_period_close_check('e6380000-0000-0000-0000-000000000001','export'))
+  where id='e6380000-0000-0000-0000-000000000001'$$, 'A reason given for the current list is accepted');
+select is((select array_agg(reason) from hr_pay_period_close_overrides
+  where pay_period_id='e6380000-0000-0000-0000-000000000001' and stage='export' and superseded_at is null),
+  array['Sending a corrected file.'], 'The latest export decision stands; the earlier one is kept as history');
+reset role;
+select is((select count(*)::int from audit_events where action='payroll.period_close_override'
+    and target_id='e6380000-0000-0000-0000-000000000001' and metadata->>'stage'='export'), 2,
+  'Each decision is in the Activity log once, and the unrelated write is not');
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d6380000-0000-0000-0000-000000000006"}',true);
+set local role authenticated;
 select lives_ok($$update hr_pay_periods set status='open', reopen_reason='Paying Bravo now.' where id='e6380000-0000-0000-0000-000000000001'$$,
   'The period can be reopened');
-select ok((select lock_override_reason is null and export_override_reason is null and lock_override_blockers is null
-  from hr_pay_periods where id='e6380000-0000-0000-0000-000000000001'), 'A reopen clears the last close decision');
+select results_eq($$select count(*)::int, count(superseded_at)::int from hr_pay_period_close_overrides
+  where pay_period_id='e6380000-0000-0000-0000-000000000001'$$, $$values (3, 3)$$,
+  'A reopen ends the last close decisions and keeps them as history');
 
 -- ── A finished period locks and exports with no reason ──
 select lives_ok($$update hr_pay_periods set status='locked' where id='e6380000-0000-0000-0000-000000000002'$$,
   'A finished period locks with no reason asked');
 select lives_ok($$update hr_pay_periods set status='exported' where id='e6380000-0000-0000-0000-000000000002'$$,
   'and exports with no reason asked');
-select ok((select lock_override_reason is null and export_override_reason is null
-  from hr_pay_periods where id='e6380000-0000-0000-0000-000000000002'), 'No override is recorded for it');
+select is((select count(*)::int from hr_pay_period_close_overrides where pay_period_id='e6380000-0000-0000-0000-000000000002'), 0,
+  'No decision is recorded for it');
 
--- The stored decision cannot be forged.
-update hr_pay_periods set lock_override_reason='forged', lock_override_blockers='{x}'
-  where id='e6380000-0000-0000-0000-000000000001';
-select ok((select lock_override_reason is null and lock_override_blockers is null
-  from hr_pay_periods where id='e6380000-0000-0000-0000-000000000001'), 'A client write to the stored decision is ignored');
+-- ── A period can't be created already closed ──
+select throws_ok($$insert into hr_pay_periods(agency_id,starts_on,ends_on,status) values ('a6380000-0000-0000-0000-000000000001','2026-08-01','2026-08-14','locked')$$,
+  'P0001', 'A new pay period starts open.', 'A period cannot be created locked');
+select throws_ok($$insert into hr_pay_periods(agency_id,starts_on,ends_on,status) values ('a6380000-0000-0000-0000-000000000001','2026-08-01','2026-08-14','exported')$$,
+  'P0001', 'A new pay period starts open.', 'or exported');
+reset role;
+alter table hr_pay_periods disable trigger hr_pay_periods_guard;
+set local role authenticated;
+select throws_ok($$insert into hr_pay_periods(agency_id,starts_on,ends_on,status) values ('a6380000-0000-0000-0000-000000000001','2026-08-01','2026-08-14','locked')$$,
+  'P0001', 'A new pay period starts open.', 'The close rules refuse it on their own, without the D64 guard');
+reset role;
+alter table hr_pay_periods enable trigger hr_pay_periods_guard;
+select is((select array_agg(tgname::text order by tgname) from pg_trigger
+    where tgrelid='public.hr_pay_periods'::regclass and not tgisinternal and (tgtype & 2) = 2 and tgname like 'hr_pay_periods_guard%'),
+  array['hr_pay_periods_guard','hr_pay_periods_guard_close_check','hr_pay_periods_guard_close_fields'],
+  'Permission first, then the check that reads the reason, then the step that clears it');
+
+-- ── Sent back; and long spans, however late the clock-out ──
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+update hr_timecard_approvals set status='changes_requested' where id='e6380000-0000-0000-0000-000000000012';
+insert into hr_pay_periods(id,agency_id,starts_on,ends_on,status) values
+ ('e6380000-0000-0000-0000-000000000009','a6380000-0000-0000-0000-000000000001','2026-09-01','2026-09-14','open');
+insert into hr_punches(id,agency_id,site_id,staff_id,kind,punched_at,created_by,verification_method) values
+ ('f6380000-0000-0000-0000-000000000061','a6380000-0000-0000-0000-000000000001','c6380000-0000-0000-0000-000000000001','d6380000-0000-0000-0000-000000000004','in','2026-09-10T14:00:00Z','d6380000-0000-0000-0000-000000000004','web'),
+ ('f6380000-0000-0000-0000-000000000062','a6380000-0000-0000-0000-000000000001','c6380000-0000-0000-0000-000000000001','d6380000-0000-0000-0000-000000000004','out','2026-09-25T14:00:00Z','d6380000-0000-0000-0000-000000000004','web'),
+ ('f6380000-0000-0000-0000-000000000063','a6380000-0000-0000-0000-000000000001','c6380000-0000-0000-0000-000000000001','d6380000-0000-0000-0000-000000000002','in','2026-09-03T14:00:00Z','d6380000-0000-0000-0000-000000000002','web'),
+ ('f6380000-0000-0000-0000-000000000064','a6380000-0000-0000-0000-000000000001','c6380000-0000-0000-0000-000000000001','d6380000-0000-0000-0000-000000000002','out','2026-09-04T06:00:20Z','d6380000-0000-0000-0000-000000000002','web'),
+ ('f6380000-0000-0000-0000-000000000065','a6380000-0000-0000-0000-000000000001','c6380000-0000-0000-0000-000000000001','d6380000-0000-0000-0000-000000000003','in','2026-09-03T14:00:00Z','d6380000-0000-0000-0000-000000000003','web'),
+ ('f6380000-0000-0000-0000-000000000066','a6380000-0000-0000-0000-000000000001','c6380000-0000-0000-0000-000000000001','d6380000-0000-0000-0000-000000000003','out','2026-09-04T06:00:30Z','d6380000-0000-0000-0000-000000000003','web');
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d6380000-0000-0000-0000-000000000006"}',true);
+set local role authenticated;
+select is((select message from pay_period_close_check('e6380000-0000-0000-0000-000000000001','lock') where code='changes_requested'),
+  'Staff Bravo''s timecard was sent back for changes and isn''t approved. Its hours are left out of the export.',
+  'A card sent back for changes is named');
+select is((select array_agg(message) from pay_period_close_check('e6380000-0000-0000-0000-000000000009','lock') where code='long_span'),
+  array['Staff Charlie was clocked in for 16.02 h straight from Sep 3, 9:00 AM. Check for a missed clock-out before paying it.',
+    'Staff Delta was clocked in for 360.00 h straight from Sep 10, 9:00 AM. Check for a missed clock-out before paying it.'],
+  'A clock-out 15 days later is still flagged; 16 h 20 s is not over 16 hours, 16 h 30 s rounds to a minute over');
 reset role;
 
 -- ── Not started, not ended, overlapping ──

@@ -7,11 +7,12 @@
  */
 import { after, before, beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import type { HrPayPeriod, HrPunch, HrTimecardApproval } from "./hr";
 import {
   PAY_DATE_BEFORE_END,
   PAY_DATE_TOO_LATE,
+  PAY_PERIOD_CHANGED_WHILE_LOOKING,
   PAY_PERIOD_NOT_STARTED_LOCK,
   closeRefusalMessage,
   defaultPayPeriodId,
@@ -23,7 +24,8 @@ import {
   suggestNextPayPeriod,
   workWeekAlignmentNote,
 } from "./payrollCloseCheck";
-import { weightedRatePreview } from "./payrollSites";
+import { summarizePayPeriod } from "./payPeriod";
+import { approvedSiteSplit, weightedRatePreview } from "./payrollSites";
 import { installSharedHrBucket } from "../testSupport/sharedHrBucket";
 
 const migration = readFileSync(
@@ -165,6 +167,34 @@ describe("T638 — the close check", () => {
     ]);
   });
 
+  test("a card sent back is named", () => {
+    const out = check({ approvals: [approval("x2", "bravo", "changes_requested")], punches: punches.slice(2, 4) });
+    assert.deepEqual(out.map((b) => [b.code, b.message]), [
+      ["changes_requested", "Staff Bravo's timecard was sent back for changes and isn't approved. Its hours are left out of the export."],
+    ]);
+  });
+
+  test("a long span is found however late the clock-out, and counted in whole minutes (the pgTAP fixture)", () => {
+    const sep = period("p9", "2026-09-01", "2026-09-14");
+    const out = check({
+      period: sep,
+      periods: [sep],
+      approvals: [],
+      punches: [
+        punch("1", "delta", "homeA", "in", "2026-09-10T14:00:00Z"),
+        punch("2", "delta", "homeA", "out", "2026-09-25T14:00:00Z"),
+        punch("3", "bravo", "homeA", "in", "2026-09-03T14:00:00Z"),
+        punch("4", "bravo", "homeA", "out", "2026-09-04T06:00:20Z"),
+        punch("5", "charlie", "homeA", "in", "2026-09-03T14:00:00Z"),
+        punch("6", "charlie", "homeA", "out", "2026-09-04T06:00:30Z"),
+      ],
+    });
+    assert.deepEqual(out.filter((b) => b.code === "long_span").map((b) => b.message), [
+      "Staff Charlie was clocked in for 16.02 h straight from Sep 3, 9:00 AM. Check for a missed clock-out before paying it.",
+      "Staff Delta was clocked in for 360.00 h straight from Sep 10, 9:00 AM. Check for a missed clock-out before paying it.",
+    ]);
+  });
+
   test("the refusal reads the same as the database's", () => {
     assert.equal(
       closeRefusalMessage("lock", check().slice(0, 1)),
@@ -221,7 +251,8 @@ describe("T640 — weighted-rate preview", () => {
       pun.push(punch(`b${i}i`, "s", "homeB", "in", `${d}T20:00:00Z`), punch(`b${i}o`, "s", "homeB", "out", `${d}T23:59:00Z`));
     });
     const weeks = weightedRatePreview({
-      punches: pun,
+      approved: pun,
+      live: pun,
       staffId: "s",
       period: { startsOn: "2026-11-01", endsOn: "2026-11-14" },
       options: { weekStartsOn: "sunday" },
@@ -244,7 +275,90 @@ describe("T640 — weighted-rate preview", () => {
   test("a week with a missing rate gives no estimate", () => {
     const pun = [punch("i", "s", "homeA", "in", "2026-11-02T00:00:00Z"), punch("o", "s", "homeA", "out", "2026-11-03T20:00:00Z")];
     assert.deepEqual(
-      weightedRatePreview({ punches: pun, staffId: "s", period: { startsOn: "2026-11-01", endsOn: "2026-11-14" }, rates: [] }),
+      weightedRatePreview({ approved: pun, live: pun, staffId: "s", period: { startsOn: "2026-11-01", endsOn: "2026-11-14" }, rates: [] }),
+      [],
+    );
+  });
+});
+
+describe("T640 — a work week split across two pay periods", () => {
+  // Work week Sun Nov 8 – Sat Nov 14. The pay period starts on Wed Nov 11.
+  const shift = (id: string, site: string, day: string, hours: number) => [
+    punch(`${id}i`, "s", site, "in", `${day}T14:00:00.000Z`),
+    punch(`${id}o`, "s", site, "out", new Date(Date.parse(`${day}T14:00:00Z`) + hours * 3_600_000).toISOString()),
+  ];
+  const earlier = [...shift("e1", "homeA", "2026-11-08", 10), ...shift("e2", "homeA", "2026-11-09", 10), ...shift("e3", "homeA", "2026-11-10", 10)];
+  const later = [...shift("l1", "homeB", "2026-11-11", 10), ...shift("l2", "homeB", "2026-11-12", 5)];
+  const rates = [
+    { staffId: "s", siteId: "homeA", hourlyRate: "16.00" },
+    { staffId: "s", siteId: "homeB", hourlyRate: "20.00" },
+  ];
+  const base = { staffId: "s", options: { weekStartsOn: "sunday" as const }, rates };
+
+  test("the rate counts the whole week, including the days paid in the period before", () => {
+    const weeks = weightedRatePreview({
+      ...base,
+      approved: later,
+      live: [...earlier, ...later],
+      period: { startsOn: "2026-11-11", endsOn: "2026-11-24" },
+    });
+    assert.equal(weeks.length, 1, "only one rate was worked inside the period, but two in the week");
+    assert.deepEqual([weeks[0].startsOn, weeks[0].endsOn, weeks[0].splitWeek], ["2026-11-08", "2026-11-14", true]);
+    assert.equal(weeks[0].overtimeMinutes, 5 * 60);
+    // 30 h x $16 + 15 h x $20 = $780 over 45 h.
+    assert.ok(Math.abs(weeks[0].regularRate - 780 / 45) < 1e-9);
+  });
+
+  test("the export keeps the house (and so its rate) for a period that opens mid-week", () => {
+    const live = [...earlier, ...later];
+    const range = { startsOn: "2026-11-11", endsOn: "2026-11-24" };
+    const frozen = summarizePayPeriod(live, range, base.options);
+    const card = approval("s1", "s", "approved", {
+      approvedMinutes: frozen.totalMinutes,
+      approvedOvertimeMinutes: frozen.overtimeMinutes,
+      approvedPunches: later.map(({ id, kind, punchedAt }) => ({ id, kind: kind as "in" | "out", punchedAt })),
+    });
+    assert.deepEqual(approvedSiteSplit(card, live, range, base.options), [
+      { siteId: "homeB", regularMinutes: 600, overtimeMinutes: 300, totalMinutes: 900 },
+    ]);
+  });
+
+  test("a week that runs past the period's end counts its later days, and each overtime hour shows once", () => {
+    const all = [...earlier, ...later];
+    // Overtime starts on Nov 12, after this period ends: nothing to estimate here.
+    assert.deepEqual(
+      weightedRatePreview({ ...base, approved: earlier, live: all, period: { startsOn: "2026-10-28", endsOn: "2026-11-10" } }),
+      [],
+    );
+    const weeks = weightedRatePreview({
+      ...base,
+      approved: all,
+      live: [...all, ...shift("z", "homeA", "2026-11-13", 5)],
+      period: { startsOn: "2026-10-30", endsOn: "2026-11-12" },
+    });
+    assert.equal(weeks[0].overtimeMinutes, 5 * 60, "only this period's overtime");
+    assert.ok(Math.abs(weeks[0].regularRate - (35 * 16 + 15 * 20) / 50) < 1e-9, "the whole week's rate");
+  });
+
+  test("time added inside the period after approval is not counted; equal rates written differently are one rate", () => {
+    const period = { startsOn: "2026-11-08", endsOn: "2026-11-21" };
+    const forty = [...earlier, ...shift("l1", "homeB", "2026-11-11", 10)];
+    assert.deepEqual(
+      weightedRatePreview({ ...base, approved: forty, live: [...forty, ...shift("n", "homeB", "2026-11-13", 8)], period }),
+      [],
+    );
+    const all = [...earlier, ...later];
+    assert.deepEqual(
+      weightedRatePreview({
+        ...base,
+        approved: all,
+        live: all,
+        period,
+        rates: [
+          { staffId: "s", siteId: "homeA", hourlyRate: "16.0" },
+          { staffId: "s", siteId: "homeB", hourlyRate: "16.00" },
+        ],
+      }),
       [],
     );
   });
@@ -278,25 +392,37 @@ describe("T638 — the local store mirrors the close gate", () => {
     );
     assert.equal((await as(HR).listPayPeriods())[0].status, "open");
 
-    const locked = await as(HR).lockPayPeriod(p.id, { overrideReason: "Payroll is due today.", labels: localLabels });
+    await assert.rejects(
+      () => as(HR).lockPayPeriod(p.id, { overrideReason: "Due", reviewedBlockers: ["An older list"], labels: localLabels }),
+      (e: Error) => e.message === PAY_PERIOD_CHANGED_WHILE_LOOKING,
+    );
+    const locked = await as(HR).lockPayPeriod(p.id, {
+      overrideReason: "Payroll is due today.",
+      reviewedBlockers: blockers.map((b) => b.message),
+      labels: localLabels,
+    });
     assert.equal(locked.status, "locked");
-    assert.equal(locked.lockOverrideReason, "Payroll is due today.");
-    assert.deepEqual(locked.lockOverrideBlockers, [blockers[0].message]);
+    const decisions = async () =>
+      (await as(HR).listPayPeriodCloseOverrides!()).map((o) => [o.stage, o.reason, o.blockers, o.decidedBy]);
+    assert.deepEqual(await decisions(), [["lock", "Payroll is due today.", [blockers[0].message], HR]]);
 
     await assert.rejects(() => as(HR).markPayPeriodExported(p.id, { labels: localLabels }), /isn't ready to export/);
-    const exported = await as(HR).markPayPeriodExported(p.id, { overrideReason: "Approved hours only.", labels: localLabels });
-    assert.equal(exported.exportOverrideReason, "Approved hours only.");
+    await as(HR).markPayPeriodExported(p.id, { overrideReason: "Approved hours only.", labels: localLabels });
+    await as(HR).markPayPeriodExported(p.id, { overrideReason: "Corrected file.", labels: localLabels });
+    assert.deepEqual((await decisions()).map(([stage, reason]) => [stage, reason]), [
+      ["lock", "Payroll is due today."],
+      ["export", "Corrected file."],
+    ]);
 
-    const reopened = await as(HR).reopenPayPeriod(p.id, "Fixing a card");
-    assert.equal(reopened.lockOverrideReason, null);
-    assert.equal(reopened.exportOverrideReason, null);
+    await as(HR).reopenPayPeriod(p.id, "Fixing a card");
+    assert.deepEqual(await decisions(), []);
   });
 
   test("a finished period locks with no reason; a future one never locks", async () => {
     const p = await as(HR).createPayPeriod("2026-11-01", "2026-11-14");
     const locked = await as(HR).lockPayPeriod(p.id);
     assert.equal(locked.status, "locked");
-    assert.equal(locked.lockOverrideReason ?? null, null);
+    assert.deepEqual(await as(HR).listPayPeriodCloseOverrides!(), []);
 
     const start = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
     const end = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10);
@@ -311,8 +437,19 @@ describe("T638 — the local store mirrors the close gate", () => {
 
 describe("T638 / T639 — migration contract", () => {
   test("the close gate runs after the D64 guard and every refusal matches the app's words", () => {
-    assert.ok("hr_pay_periods_guard" < "hr_pay_periods_guard_close_check", "fires after private.guard_hr_pay_period");
-    assert.match(migration, /create trigger hr_pay_periods_guard_close_check\s+before insert or update on public\.hr_pay_periods/);
+    // Postgres runs a table's BEFORE triggers in name order: read the real
+    // names out of every migration.
+    const dir = new URL("../../supabase/migrations/", import.meta.url);
+    const names = new Set<string>();
+    for (const file of readdirSync(dir).sort()) {
+      const sql = readFileSync(new URL(file, dir), "utf8");
+      for (const m of sql.matchAll(/create trigger (\w+)\s+before [^;]*?\son public\.hr_pay_periods\s/g)) names.add(m[1]);
+    }
+    const guards = [...names].filter((n) => n.startsWith("hr_pay_periods_guard")).sort();
+    assert.deepEqual(guards, ["hr_pay_periods_guard", "hr_pay_periods_guard_close_check", "hr_pay_periods_guard_close_fields"]);
+    assert.match(migration, /create trigger hr_pay_periods_guard_close_check\s+before update of status on public\.hr_pay_periods/);
+    assert.match(migration, /create trigger hr_pay_periods_guard_close_fields\s+before insert or update on public\.hr_pay_periods/);
+    assert.ok(migration.includes(PAY_PERIOD_CHANGED_WHILE_LOOKING));
     assert.ok(migration.includes(PAY_PERIOD_NOT_STARTED_LOCK.replace(/'/g, "''")));
     assert.ok(migration.includes(PAY_DATE_BEFORE_END.replace(/'/g, "''")));
     assert.ok(migration.includes(PAY_DATE_TOO_LATE.replace(/'/g, "''")));

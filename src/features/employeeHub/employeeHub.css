@@ -2205,7 +2205,7 @@ button.hub-chip:focus-visible {
 .payroll-close-ok {
   color: var(--color-status-good);
   background: var(--color-status-good-bg);
-  border-radius: 10px;
+  border-radius: var(--radius-chip);
   padding: 12px 14px;
 }
 .payroll-close-ok svg,
@@ -2218,7 +2218,7 @@ button.hub-chip:focus-visible {
   display: grid;
   gap: 10px;
   background: var(--color-status-due-bg);
-  border-radius: 10px;
+  border-radius: var(--radius-chip);
   padding: 12px 14px;
 }
 .payroll-close-blockers p {
@@ -2262,6 +2262,7 @@ button.hub-chip:focus-visible {
 .payroll-rules {
   margin: 0 0 16px;
 }
+.payroll-close summary,
 .payroll-rules summary {
   min-height: var(--tap-min);
   display: flex;

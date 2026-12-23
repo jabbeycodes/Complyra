@@ -20,6 +20,7 @@
  * per-site rows always add up to the period's totals (the deltas telescope).
  */
 import {
+  dateKeyOf,
   pairPunchRecords,
   payRateFor,
   type HrPunch,
@@ -102,7 +103,9 @@ export function approvedSiteSplit(
   const frozen = approvedTimecardSummary(approval, period, options);
   const snapshot = approvedSnapshotPunches(approval, livePunches);
   if (!frozen || !snapshot) return null;
-  const split = splitPayPeriodBySite(snapshot, period, options);
+  // A period that opens mid-week needs the week's earlier shifts to reach the
+  // same overtime; they add no hours of their own to this period.
+  const split = splitPayPeriodBySite(withRestOfWeeks(snapshot, livePunches, period, options), period, options);
   const sum = split.reduce(
     (acc, s) => ({
       totalMinutes: acc.totalMinutes + s.totalMinutes,
@@ -140,15 +143,39 @@ export function approvedSnapshotPunches(
   }));
 }
 
+/**
+ * An approval's frozen punches, plus the live shifts that started outside the
+ * period: the rest of a work week split across two pay periods. A shift that
+ * started inside the period but is not in the approval is never added.
+ */
+function withRestOfWeeks(
+  approved: readonly HrPunch[],
+  live: readonly HrPunch[],
+  period: PayPeriodRange,
+  options: PayPeriodOptions,
+): HrPunch[] {
+  const covered = new Set(approved.map((p) => p.id));
+  const punches = [...approved];
+  for (const pair of pairPunchRecords([...live])) {
+    if (!pair.out || covered.has(pair.in.id) || covered.has(pair.out.id)) continue;
+    const day = dateKeyOf(pair.in.punchedAt, options.timeZone ?? "America/Chicago");
+    if (day < period.startsOn || day > period.endsOn) punches.push(pair.in, pair.out);
+  }
+  return punches;
+}
+
 /** T640: one work week where someone worked at two or more pay rates and earned overtime. */
 export interface WeightedRateWeek {
-  /** First and last day of the work week inside the period (YYYY-MM-DD). */
+  /** First and last day of the whole work week (YYYY-MM-DD). */
   startsOn: string;
   endsOn: string;
+  /** Part of this week belongs to the pay period before or after. */
+  splitWeek: boolean;
   /** The distinct rates worked that week, as stored ("16.00"). */
   rates: string[];
-  /** Straight-time pay for the week ÷ hours worked (29 CFR 778.115). */
+  /** The whole week's straight-time pay ÷ its hours worked (29 CFR 778.115). */
   regularRate: number;
+  /** The week's overtime paid in THIS period (the week's other overtime is in the other period). */
   overtimeMinutes: number;
   /** 1.5 × the weighted regular rate. */
   overtimeRate: number;
@@ -160,55 +187,79 @@ function addDaysIso(date: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+function workWeekStartOf(date: string, weekStartsOn: PayPeriodOptions["weekStartsOn"]): string {
+  const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return addDaysIso(date, -(weekStartsOn === "monday" ? (weekday + 6) % 7 : weekday));
+}
+
+/** The whole work weeks a period touches: from the first one's start to the last one's end. */
+export function wholeWorkWeeks(
+  period: PayPeriodRange,
+  weekStartsOn: PayPeriodOptions["weekStartsOn"],
+): PayPeriodRange {
+  return {
+    startsOn: workWeekStartOf(period.startsOn, weekStartsOn),
+    endsOn: addDaysIso(workWeekStartOf(period.endsOn, weekStartsOn), 6),
+  };
+}
+
 /**
  * T640: a PREVIEW of the weighted-average regular rate for each work week
  * in which a person worked at two or more different rates and earned
- * overtime. FLSA: overtime is due per work week (29 CFR 778.104), and with
- * several straight-time rates the regular rate is the week's straight-time
- * pay divided by its hours (29 CFR 778.115). Complyrer does not run payroll:
- * this is shown so the person exporting can sanity-check what the payroll
- * processor will calculate. Weeks with a missing rate are skipped (no
- * honest estimate exists). Hours in the same week before the period starts
- * count toward overtime but are not part of this period's average.
+ * overtime paid in this period. FLSA: overtime is due per work week (29 CFR
+ * 778.104), and with several straight-time rates the regular rate is the
+ * WHOLE week's straight-time pay divided by its hours (29 CFR 778.115) —
+ * even when the week is split across two pay periods. Complyrer does not run
+ * payroll: this is shown so the person exporting can sanity-check what the
+ * payroll processor will calculate. Weeks with a missing rate are skipped (no
+ * honest estimate exists).
+ *
+ * `approved` is the approval's frozen punches: the only time counted inside
+ * the period. `live` supplies the rest of a split week, from the periods
+ * before and after; whole shifts that started inside this period but are not
+ * in the approval are never counted.
  */
 export function weightedRatePreview(input: {
-  punches: readonly HrPunch[];
+  approved: readonly HrPunch[];
+  live: readonly HrPunch[];
   staffId: string;
   period: PayPeriodRange;
   options?: PayPeriodOptions;
   rates: readonly Pick<HrStaffSitePayRate, "staffId" | "siteId" | "hourlyRate">[];
 }): WeightedRateWeek[] {
+  const { period, staffId } = input;
   const options = input.options ?? {};
-  const weekday = new Date(`${input.period.startsOn}T00:00:00Z`).getUTCDay();
-  let weekStart = addDaysIso(
-    input.period.startsOn,
-    -(options.weekStartsOn === "monday" ? (weekday + 6) % 7 : weekday),
-  );
+  const punches = withRestOfWeeks(input.approved, input.live, period, options);
+
+  const weeks = wholeWorkWeeks(period, options.weekStartsOn);
   const out: WeightedRateWeek[] = [];
-  while (weekStart <= input.period.endsOn) {
-    const weekEnd = addDaysIso(weekStart, 6);
-    const range = {
-      startsOn: weekStart < input.period.startsOn ? input.period.startsOn : weekStart,
-      endsOn: weekEnd > input.period.endsOn ? input.period.endsOn : weekEnd,
+  for (let startsOn = weeks.startsOn; startsOn <= weeks.endsOn; startsOn = addDaysIso(startsOn, 7)) {
+    const endsOn = addDaysIso(startsOn, 6);
+    const inPeriod = {
+      startsOn: startsOn < period.startsOn ? period.startsOn : startsOn,
+      endsOn: endsOn > period.endsOn ? period.endsOn : endsOn,
     };
-    const split = splitPayPeriodBySite([...input.punches], range, options).filter((s) => s.totalMinutes > 0);
-    const priced = split.map((s) => ({ s, rate: payRateFor(input.rates, input.staffId, s.siteId) }));
-    const overtime = split.reduce((a, s) => a + s.overtimeMinutes, 0);
-    const distinct = [...new Set(priced.map((p) => p.rate).filter((r): r is string => r !== null))];
-    if (overtime > 0 && distinct.length >= 2 && priced.every((p) => p.rate !== null)) {
-      const minutes = priced.reduce((a, p) => a + p.s.totalMinutes, 0);
-      const straight = priced.reduce((a, p) => a + Number(p.rate) * (p.s.totalMinutes / 60), 0);
-      const regularRate = straight / (minutes / 60);
-      out.push({
-        startsOn: range.startsOn,
-        endsOn: range.endsOn,
-        rates: distinct,
-        regularRate,
-        overtimeMinutes: overtime,
-        overtimeRate: regularRate * 1.5,
-      });
-    }
-    weekStart = addDaysIso(weekStart, 7);
+    const { overtimeMinutes } = summarizePayPeriod(punches, inPeriod, options);
+    if (overtimeMinutes <= 0) continue;
+    const priced = splitPayPeriodBySite(punches, { startsOn, endsOn }, options)
+      .filter((s) => s.totalMinutes > 0)
+      .map((s) => ({ minutes: s.totalMinutes, rate: payRateFor(input.rates, staffId, s.siteId) }));
+    if (priced.some((p) => p.rate === null)) continue;
+    // By value: "16.0" and "16.00" are one rate.
+    const distinct = new Map(priced.map((p) => [Number(p.rate), p.rate as string]));
+    if (distinct.size < 2) continue;
+    const hours = priced.reduce((a, p) => a + p.minutes, 0) / 60;
+    const straight = priced.reduce((a, p) => a + Number(p.rate) * (p.minutes / 60), 0);
+    const regularRate = straight / hours;
+    out.push({
+      startsOn,
+      endsOn,
+      splitWeek: startsOn < period.startsOn || endsOn > period.endsOn,
+      rates: [...distinct.values()],
+      regularRate,
+      overtimeMinutes,
+      overtimeRate: regularRate * 1.5,
+    });
   }
   return out;
 }

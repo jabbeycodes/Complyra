@@ -55,8 +55,18 @@ export interface PayrollLabels {
 export interface PayPeriodCloseInput {
   /** Why the period is locked / exported anyway. Required when there are blockers. */
   overrideReason?: string;
+  /**
+   * The blocker messages the person was shown. When they no longer match,
+   * the lock or export is refused, so a reason is never stored against
+   * items nobody read.
+   */
+  reviewedBlockers?: string[];
   labels?: PayrollLabels;
 }
+
+/** The refusal when the list changed after it was shown (same text as the database). */
+export const PAY_PERIOD_CHANGED_WHILE_LOOKING =
+  "Something in this pay period changed while you were looking. Read the list again, then decide.";
 
 /** "0.42 h" — private.payroll_hours_text. */
 export function payrollHoursText(minutes: number | null | undefined): string {
@@ -205,6 +215,7 @@ export function payPeriodCloseBlockers(input: {
     sorted.forEach((p, i) => {
       const next = sorted[i + 1];
       if (p.kind !== "in" || next?.kind !== "out" || !inPeriod(p.punchedAt)) return;
+      // Whole minutes, as the database counts them (16 h 00 m 20 s is not over 16 h).
       const minutes = Math.round((Date.parse(next.punchedAt) - Date.parse(p.punchedAt)) / 60_000);
       if (minutes > MAX_HR_SHIFT_MINUTES) spans.push({ staffId, name: name(staffId), at: p.punchedAt, minutes });
     });

@@ -28,10 +28,19 @@
 --
 --   2. Lock (open → locked) and export (→ exported) are refused while any
 --      blocker stands, UNLESS the request carries an override reason
---      (close_override_note, write-only: read once and cleared). The reason,
---      who, when and the blockers it covered are stored on the period and
---      written to the Activity log. Locking a period that hasn't started is
---      refused outright (there is nothing to lock).
+--      (close_override_note, write-only: read once and cleared). The app also
+--      sends the list the person was shown (close_reviewed_blockers,
+--      write-only): when it no longer matches, the write is refused, so a
+--      reason is never stored against items nobody read. The reason, who,
+--      when and the blockers it covered are stored in
+--      hr_pay_period_close_overrides and written to the Activity log.
+--      Locking a period that hasn't started is refused outright (there is
+--      nothing to lock).
+--
+--      The decision has its own table because every agency member can read a
+--      pay period (My Timecard needs its dates), and the blockers name other
+--      staff and what is wrong with their pay. Only someone who may run the
+--      check may read it.
 --
 --      Why override-with-reason and not a hard block: payroll has a deadline.
 --      Unapproved time is never exported (only approved timecards are), and
@@ -56,19 +65,57 @@
 alter table public.hr_pay_periods
   add column if not exists pay_date date,
   add column if not exists close_override_note text,
-  add column if not exists lock_override_reason text,
-  add column if not exists lock_override_by uuid references public.profiles (id),
-  add column if not exists lock_override_at timestamptz,
-  add column if not exists lock_override_blockers text[],
-  add column if not exists export_override_reason text,
-  add column if not exists export_override_by uuid references public.profiles (id),
-  add column if not exists export_override_at timestamptz,
-  add column if not exists export_override_blockers text[];
+  add column if not exists close_reviewed_blockers text[];
 
 comment on column public.hr_pay_periods.pay_date is
   'T639: the day staff are paid for this period (optional; on or after ends_on).';
 comment on column public.hr_pay_periods.close_override_note is
   'T638: write-only. The reason for locking or exporting with blockers; the guard reads it once and clears it.';
+comment on column public.hr_pay_periods.close_reviewed_blockers is
+  'T638: write-only. The blockers the person was shown; a mismatch refuses the lock or export. Always cleared.';
+
+create table if not exists public.hr_pay_period_close_overrides (
+  id uuid primary key default gen_random_uuid(),
+  agency_id uuid not null references public.agencies (id) on delete cascade,
+  pay_period_id uuid not null references public.hr_pay_periods (id) on delete cascade,
+  stage text not null check (stage in ('lock', 'export')),
+  reason text not null,
+  blockers text[] not null,
+  decided_by uuid references public.profiles (id) on delete set null,
+  decided_at timestamptz not null default now(),
+  -- Set when the period is reopened, or locked / exported again: the row no
+  -- longer describes how the period stands now. Rows are never deleted.
+  superseded_at timestamptz
+);
+
+comment on table public.hr_pay_period_close_overrides is
+  'T638: each time a pay period was locked or exported past unfinished items: the reason, who, when and the items. Written by the close gate only; read only by people who may lock, export or approve payroll.';
+
+create index if not exists hr_pay_period_close_overrides_period_idx
+  on public.hr_pay_period_close_overrides (pay_period_id);
+create index if not exists hr_pay_period_close_overrides_agency_idx
+  on public.hr_pay_period_close_overrides (agency_id);
+
+alter table public.hr_pay_period_close_overrides enable row level security;
+alter table public.hr_pay_period_close_overrides force row level security;
+select private.apply_viewer_guard('public.hr_pay_period_close_overrides');
+
+-- Read only, and there is no write policy: the gate (security definer) is the
+-- only writer.
+revoke all on public.hr_pay_period_close_overrides from anon, authenticated;
+grant select on public.hr_pay_period_close_overrides to authenticated;
+
+drop policy if exists hr_pay_period_close_overrides_select on public.hr_pay_period_close_overrides;
+create policy hr_pay_period_close_overrides_select on public.hr_pay_period_close_overrides
+for select to authenticated
+using (
+  (select private.has_agency(agency_id))
+  and (
+    (select private.has_permission(agency_id, 'payroll.lock_period'))
+    or (select private.has_permission(agency_id, 'payroll.export'))
+    or (select private.has_permission(agency_id, 'hub.approve_payroll'))
+  )
+);
 
 -- ----------------------------------------------------------------------------
 -- 1. The blockers.
@@ -180,21 +227,30 @@ begin
         private.payroll_hours_text(round(extract(epoch from (x.next_at - x.punched_at)) / 60.0)::integer),
         to_char(x.punched_at at time zone 'America/Chicago', 'FMMon FMDD, FMHH12:MI AM'))
     from (
-      select hp.staff_id, hp.kind, hp.punched_at,
-        lead(hp.kind) over w as next_kind,
-        lead(hp.punched_at) over w as next_at
+      -- The very next clock-in or clock-out, however many days later: a missed
+      -- clock-out can pair with one long after the period.
+      select hp.staff_id, hp.punched_at, nx.kind as next_kind, nx.punched_at as next_at
       from public.hr_punches hp
+      cross join lateral (
+        select n.kind, n.punched_at
+        from public.hr_punches n
+        where n.agency_id = hp.agency_id
+          and n.staff_id = hp.staff_id
+          and n.kind in ('in', 'out')
+          and n.punched_at >= hp.punched_at
+          and (n.punched_at, n.id) > (hp.punched_at, hp.id)
+        order by n.punched_at, n.id
+        limit 1
+      ) nx
       where hp.agency_id = pp.agency_id
-        and hp.kind in ('in', 'out')
-        and hp.punched_at >= v_from - interval '1 day'
-        and hp.punched_at < v_to + interval '7 days'
-      window w as (partition by hp.staff_id order by hp.punched_at, hp.id)
+        and hp.kind = 'in'
+        and hp.punched_at >= v_from and hp.punched_at < v_to
     ) x
     join public.profiles pr on pr.id = x.staff_id
-    where x.kind = 'in'
-      and x.next_kind = 'out'
-      and x.punched_at >= v_from and x.punched_at < v_to
-      and x.next_at - x.punched_at > interval '16 hours'
+    where x.next_kind = 'out'
+      -- Whole minutes, as the timecard and the message count them: 16 h and
+      -- 20 seconds reads "16.00 h", so it is not over 16 hours.
+      and round(extract(epoch from (x.next_at - x.punched_at)) / 60.0) > 960
     order by pr.full_name, x.punched_at;
 
   -- Approved hours at a house with no pay rate on file.
@@ -261,9 +317,17 @@ revoke all on function public.pay_period_close_check(uuid, text) from public, an
 grant execute on function public.pay_period_close_check(uuid, text) to authenticated;
 
 -- ----------------------------------------------------------------------------
--- 2. The close gate. Fires after private.guard_hr_pay_period (trigger name
---    order: hr_pay_periods_guard < hr_pay_periods_guard_close_check), so the
---    transition and the permission are already decided when it runs.
+-- 2. The close gate. Three BEFORE triggers run in name order:
+--      hr_pay_periods_guard               (D64) the transition and permission
+--      hr_pay_periods_guard_close_check   the blockers and the reason
+--      hr_pay_periods_guard_close_fields  a new period starts open, pay date,
+--                                         write-only inputs cleared
+--
+--    The check fires on UPDATE OF status: only a request that sets the status
+--    is a lock or an export. Exporting an exported period again sets it too
+--    (D64 stamps and logs that as a new export), so a second file past
+--    unfinished items needs its own reason; any other write to an exported
+--    period is not an export and is left alone.
 -- ----------------------------------------------------------------------------
 
 create or replace function private.guard_hr_pay_period_close()
@@ -276,69 +340,17 @@ declare
   v_note text := nullif(btrim(coalesce(new.close_override_note, '')), '');
   v_stage text;
   v_blockers text[];
+  v_actor text;
 begin
-  -- The input is never stored as typed.
-  new.close_override_note := null;
-
   if auth.uid() is null then
     return new;
   end if;
 
-  if tg_op = 'INSERT' then
-    new.lock_override_reason := null;
-    new.lock_override_by := null;
-    new.lock_override_at := null;
-    new.lock_override_blockers := null;
-    new.export_override_reason := null;
-    new.export_override_by := null;
-    new.export_override_at := null;
-    new.export_override_blockers := null;
-    if new.pay_date is not null then
-      if new.pay_date < new.ends_on then
-        raise exception 'The pay date can''t be before the period''s last day.' using errcode = 'P0001';
-      end if;
-      if new.pay_date > new.ends_on + 31 then
-        raise exception 'Pick a pay date within 31 days of the period''s last day.' using errcode = 'P0001';
-      end if;
-    end if;
-    return new;
-  end if;
-
-  -- Stored override details are the server's alone.
-  new.lock_override_reason := old.lock_override_reason;
-  new.lock_override_by := old.lock_override_by;
-  new.lock_override_at := old.lock_override_at;
-  new.lock_override_blockers := old.lock_override_blockers;
-  new.export_override_reason := old.export_override_reason;
-  new.export_override_by := old.export_override_by;
-  new.export_override_at := old.export_override_at;
-  new.export_override_blockers := old.export_override_blockers;
-
-  if new.pay_date is distinct from old.pay_date then
-    if not private.has_permission(new.agency_id, 'payroll.create_period') then
-      raise exception 'You don''t have permission to change the pay date.' using errcode = '42501';
-    end if;
-    if old.status <> 'open' then
-      raise exception 'Only an open pay period''s pay date can change. Reopen it first.' using errcode = 'P0001';
-    end if;
-    if new.pay_date is not null and new.pay_date < new.ends_on then
-      raise exception 'The pay date can''t be before the period''s last day.' using errcode = 'P0001';
-    end if;
-    if new.pay_date is not null and new.pay_date > new.ends_on + 31 then
-      raise exception 'Pick a pay date within 31 days of the period''s last day.' using errcode = 'P0001';
-    end if;
-  end if;
-
-  -- A reopen clears the last close decision (the Activity log keeps it).
+  -- A reopen ends the last close decision (its row and the Activity log stay).
   if new.status = 'open' and old.status in ('locked', 'exported') then
-    new.lock_override_reason := null;
-    new.lock_override_by := null;
-    new.lock_override_at := null;
-    new.lock_override_blockers := null;
-    new.export_override_reason := null;
-    new.export_override_by := null;
-    new.export_override_at := null;
-    new.export_override_blockers := null;
+    update public.hr_pay_period_close_overrides
+    set superseded_at = now()
+    where pay_period_id = new.id and superseded_at is null;
     return new;
   end if;
 
@@ -355,31 +367,45 @@ begin
 
   v_blockers := array(select x.message from private.pay_period_close_blockers(new.id, v_stage) x);
 
-  if coalesce(array_length(v_blockers, 1), 0) = 0 then
+  if cardinality(v_blockers) > 0 then
+    if v_note is null then
+      raise exception '% Say why you are going ahead anyway, or fix these first: %',
+        case v_stage when 'lock' then 'This pay period isn''t ready to lock.' else 'This pay period isn''t ready to export.' end,
+        array_to_string(v_blockers, ' ')
+        using errcode = 'P0001';
+    end if;
+    if length(v_note) > 1000 then
+      raise exception 'Keep the reason under 1,000 characters.' using errcode = 'P0001';
+    end if;
+    if new.close_reviewed_blockers is not null and new.close_reviewed_blockers is distinct from v_blockers then
+      raise exception 'Something in this pay period changed while you were looking. Read the list again, then decide.'
+        using errcode = 'P0001';
+    end if;
+  end if;
+
+  update public.hr_pay_period_close_overrides
+  set superseded_at = now()
+  where pay_period_id = new.id and stage = v_stage and superseded_at is null;
+
+  if cardinality(v_blockers) = 0 then
     return new;
   end if;
 
-  if v_note is null then
-    raise exception '% Say why you are going ahead anyway, or fix these first: %',
-      case v_stage when 'lock' then 'This pay period isn''t ready to lock.' else 'This pay period isn''t ready to export.' end,
-      array_to_string(v_blockers, ' ')
-      using errcode = 'P0001';
-  end if;
-  if length(v_note) > 1000 then
-    raise exception 'Keep the reason under 1,000 characters.' using errcode = 'P0001';
-  end if;
+  -- The reason is written here, not in an AFTER trigger, because the typed
+  -- note is cleared before the row is stored. A later refusal rolls it back.
+  insert into public.hr_pay_period_close_overrides (agency_id, pay_period_id, stage, reason, blockers, decided_by)
+  values (new.agency_id, new.id, v_stage, v_note, v_blockers, auth.uid());
 
-  if v_stage = 'lock' then
-    new.lock_override_reason := v_note;
-    new.lock_override_by := auth.uid();
-    new.lock_override_at := now();
-    new.lock_override_blockers := v_blockers;
-  else
-    new.export_override_reason := v_note;
-    new.export_override_by := auth.uid();
-    new.export_override_at := now();
-    new.export_override_blockers := v_blockers;
-  end if;
+  -- Activity log. Server-written only (payroll_period_audit_server_only
+  -- already restricts 'payroll.period%').
+  select full_name into v_actor from public.profiles where id = auth.uid();
+  insert into public.audit_events (agency_id, actor_id, action, target_type, target_id, detail, metadata)
+  values (new.agency_id, auth.uid(), 'payroll.period_close_override', 'hr_pay_period', new.id,
+    format('%s %s the pay period %s to %s with %s unfinished item(s). Reason: %s',
+      coalesce(v_actor, 'Someone'), case v_stage when 'lock' then 'locked' else 'exported' end,
+      new.starts_on, new.ends_on, cardinality(v_blockers), v_note),
+    jsonb_build_object('stage', v_stage, 'reason', v_note,
+      'blockers', to_jsonb(v_blockers), 'actor_name', v_actor));
   return new;
 end;
 $$;
@@ -388,50 +414,54 @@ revoke all on function private.guard_hr_pay_period_close() from public;
 
 drop trigger if exists hr_pay_periods_guard_close_check on public.hr_pay_periods;
 create trigger hr_pay_periods_guard_close_check
-before insert or update on public.hr_pay_periods
+before update of status on public.hr_pay_periods
 for each row execute function private.guard_hr_pay_period_close();
 
--- ----------------------------------------------------------------------------
--- 3. Activity log: a lock or export that went ahead past blockers names the
---    reason and every blocker it covered. Server-written only
---    (payroll_period_audit_server_only already restricts 'payroll.period%').
--- ----------------------------------------------------------------------------
-
-create or replace function private.audit_hr_pay_period_close_override()
+create or replace function private.guard_hr_pay_period_close_fields()
 returns trigger
 language plpgsql
 security definer
 set search_path = public
 as $$
-declare
-  v_actor text;
-  v_range text := format('%s to %s', new.starts_on, new.ends_on);
 begin
-  if new.lock_override_at is distinct from old.lock_override_at and new.lock_override_at is not null then
-    select full_name into v_actor from public.profiles where id = new.lock_override_by;
-    insert into public.audit_events (agency_id, actor_id, action, target_type, target_id, detail, metadata)
-    values (new.agency_id, new.lock_override_by, 'payroll.period_close_override', 'hr_pay_period', new.id,
-      format('%s locked the pay period %s with %s unfinished item(s). Reason: %s',
-        coalesce(v_actor, 'Someone'), v_range, coalesce(array_length(new.lock_override_blockers, 1), 0), new.lock_override_reason),
-      jsonb_build_object('stage', 'lock', 'reason', new.lock_override_reason,
-        'blockers', to_jsonb(new.lock_override_blockers), 'actor_name', v_actor));
+  -- The inputs are never stored as sent.
+  new.close_override_note := null;
+  new.close_reviewed_blockers := null;
+
+  if auth.uid() is null then
+    return new;
   end if;
-  if new.export_override_at is distinct from old.export_override_at and new.export_override_at is not null then
-    select full_name into v_actor from public.profiles where id = new.export_override_by;
-    insert into public.audit_events (agency_id, actor_id, action, target_type, target_id, detail, metadata)
-    values (new.agency_id, new.export_override_by, 'payroll.period_close_override', 'hr_pay_period', new.id,
-      format('%s exported the pay period %s with %s unfinished item(s). Reason: %s',
-        coalesce(v_actor, 'Someone'), v_range, coalesce(array_length(new.export_override_blockers, 1), 0), new.export_override_reason),
-      jsonb_build_object('stage', 'export', 'reason', new.export_override_reason,
-        'blockers', to_jsonb(new.export_override_blockers), 'actor_name', v_actor));
+
+  if tg_op = 'INSERT' then
+    -- D64 refuses this too. Checked here as well, so a period can never be
+    -- created already locked or exported, past the check above.
+    if new.status is distinct from 'open' then
+      raise exception 'A new pay period starts open.' using errcode = 'P0001';
+    end if;
+  elsif new.pay_date is distinct from old.pay_date then
+    if not private.has_permission(new.agency_id, 'payroll.create_period') then
+      raise exception 'You don''t have permission to change the pay date.' using errcode = '42501';
+    end if;
+    if old.status <> 'open' then
+      raise exception 'Only an open pay period''s pay date can change. Reopen it first.' using errcode = 'P0001';
+    end if;
+  else
+    return new;
+  end if;
+
+  if new.pay_date < new.ends_on then
+    raise exception 'The pay date can''t be before the period''s last day.' using errcode = 'P0001';
+  end if;
+  if new.pay_date > new.ends_on + 31 then
+    raise exception 'Pick a pay date within 31 days of the period''s last day.' using errcode = 'P0001';
   end if;
   return new;
 end;
 $$;
 
-revoke all on function private.audit_hr_pay_period_close_override() from public;
+revoke all on function private.guard_hr_pay_period_close_fields() from public;
 
-drop trigger if exists hr_pay_periods_audit_close_override on public.hr_pay_periods;
-create trigger hr_pay_periods_audit_close_override
-after update on public.hr_pay_periods
-for each row execute function private.audit_hr_pay_period_close_override();
+drop trigger if exists hr_pay_periods_guard_close_fields on public.hr_pay_periods;
+create trigger hr_pay_periods_guard_close_fields
+before insert or update on public.hr_pay_periods
+for each row execute function private.guard_hr_pay_period_close_fields();

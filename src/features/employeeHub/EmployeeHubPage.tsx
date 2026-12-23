@@ -149,6 +149,7 @@ import {
   type HrTimecardDoubleApproval,
 } from "../../data/payrollIntegrity";
 import {
+  PAY_PERIOD_CHANGED_WHILE_LOOKING,
   defaultPayPeriodId,
   overlappingPeriodPairs,
   payDateProblem,
@@ -177,6 +178,7 @@ import {
   payrollRowsForStaff,
   splitPayPeriodBySite,
   weightedRatePreview,
+  wholeWorkWeeks,
   type StaffPayrollInput,
   type WeightedRateWeek,
 } from "../../data/payrollSites";
@@ -196,6 +198,7 @@ import type {
   HrDocument,
   HrDocumentAck,
   HrPayPeriod,
+  HrPayPeriodCloseOverride,
   HrPunch,
   HrPunchCorrection,
   HrReadinessRequirement,
@@ -5592,6 +5595,36 @@ interface ExportInput {
   weightedWeeks: WeightedRateWeek[];
 }
 
+/** T638: what the lock / export step read, and the picture it showed. */
+interface CloseCheck {
+  blockers: PayrollBlocker[];
+  /** Export only. */
+  inputs: ExportInput[] | null;
+  preview: PayrollExportPreview | null;
+  /** Everything that reaches the file or the list; compared again at confirm. */
+  picture: string;
+}
+
+interface ClosingStep {
+  periodId: string;
+  stage: PayrollCloseStage;
+  /** Null while it loads, and when it failed. */
+  check: CloseCheck | null;
+  failed: boolean;
+  problem: string;
+}
+
+function closePicture(blockers: readonly PayrollBlocker[], inputs: readonly ExportInput[] | null): string {
+  return JSON.stringify([
+    blockers.map((b) => b.message),
+    inputs?.map((r) => [
+      r.approval?.status ?? null,
+      payrollRowsForStaff({ ...r.input, employeeNumber: 0 }),
+      r.weightedWeeks,
+    ]),
+  ]);
+}
+
 const LEFT_OUT_STATE: Record<string, string> = {
   not_submitted: "not submitted",
   pending: "not submitted",
@@ -5689,11 +5722,13 @@ function PayrollTab({
   const [payDate, setPayDate] = useState("");
   const { weekStartsOn } = useOvertimeLines(session);
   // T638: the lock / export step: what is unfinished, and (export) the file preview.
-  const [closing, setClosing] = useState<{ periodId: string; stage: PayrollCloseStage } | null>(null);
-  const [closeBlockers, setCloseBlockers] = useState<PayrollBlocker[] | null>(null);
-  const [closePreview, setClosePreview] = useState<PayrollExportPreview | null>(null);
-  const [closeInputs, setCloseInputs] = useState<ExportInput[] | null>(null);
-  const [closeError, setCloseError] = useState("");
+  // One value, so a check can never be shown or used under another period.
+  const [closing, setClosing] = useState<ClosingStep | null>(null);
+  // Raised whenever the step opens, reloads or closes; an answer that comes
+  // back under an older number is dropped.
+  const closeRequest = useRef(0);
+  const [closeOverrides, setCloseOverrides] = useState<HrPayPeriodCloseOverride[]>([]);
+  const [closeOverridesFailed, setCloseOverridesFailed] = useState(false);
   const labels: PayrollLabels = useMemo(
     () => ({
       staffName: (id: string) => staffName(staffList, id),
@@ -5730,6 +5765,16 @@ function PayrollTab({
   };
 
   useEffect(load, [store]);
+
+  const loadCloseOverrides = () => {
+    (store.listPayPeriodCloseOverrides?.() ?? Promise.resolve([]))
+      .then((rows) => {
+        setCloseOverrides(rows);
+        setCloseOverridesFailed(false);
+      })
+      .catch(() => setCloseOverridesFailed(true));
+  };
+  useEffect(loadCloseOverrides, [store]);
 
   useEffect(() => {
     if (datesTouched || loading) return;
@@ -5786,6 +5831,7 @@ function PayrollTab({
       setPeriods((prev) => prev.map((p) => (p.id === id ? updated : p)));
       setReopeningId(null);
       setReopenReason("");
+      loadCloseOverrides();
     } catch (err) {
       setError(errMessage(err, "Could not reopen the period."));
     } finally {
@@ -5800,18 +5846,22 @@ function PayrollTab({
    * rate (D53).
    */
   const collectExportInputs = async (period: HrPayPeriod): Promise<ExportInput[]> => {
-    const [timeOff, payRates] = await Promise.all([
+    const [timeOff, payRates, rules] = await Promise.all([
       store.listTimeOffRequests({}),
       store.listSitePayRates(),
+      store.getOvertimeRules(),
     ]);
     const punchWindow = payPeriodPunchWindow(period, { weekStartsOn });
-    const options = timecardOptions(overtimeRules, weekStartsOn);
+    // T640: a week split across two periods is priced on the whole week.
+    const weekWindow = payPeriodPunchWindow(wholeWorkWeeks(period, weekStartsOn), { weekStartsOn });
+    const options = timecardOptions(rules, weekStartsOn);
     return Promise.all(
       staffList.map(async (s) => {
-        const [punches, approval] = await Promise.all([
-          store.listPunches(s.userId, punchWindow.from, punchWindow.to),
+        const [weekPunches, approval] = await Promise.all([
+          store.listPunches(s.userId, weekWindow.from, weekWindow.to),
           store.getTimecardApproval(period.id, s.userId),
         ]);
+        const punches = weekPunches.filter((p) => Date.parse(p.punchedAt) <= Date.parse(punchWindow.to));
         // T136: an approved timecard exports the hours its approval
         // covers — never a punch recorded after it (that is an amendment
         // until it is re-approved).
@@ -5837,62 +5887,89 @@ function PayrollTab({
           approval,
           // T640: weighted-rate preview for weeks worked at two rates with overtime.
           weightedWeeks: snapshot
-            ? weightedRatePreview({ punches: snapshot, staffId: s.userId, period, options, rates: payRates })
+            ? weightedRatePreview({ approved: snapshot, live: weekPunches, staffId: s.userId, period, options, rates: payRates })
             : [],
         };
       }),
     );
   };
 
-  /** T638: open the lock / export step and load what it checks. */
-  const startClose = async (period: HrPayPeriod, stage: PayrollCloseStage) => {
-    setClosing({ periodId: period.id, stage });
-    setCloseBlockers(null);
-    setClosePreview(null);
-    setCloseInputs(null);
-    setCloseError("");
+  /**
+   * T638: everything the lock / export step shows. Throws when any part
+   * cannot be read: a check that did not run is never shown as "Ready".
+   */
+  const loadCloseCheck = async (period: HrPayPeriod, stage: PayrollCloseStage): Promise<CloseCheck> => {
+    if (!store.checkPayPeriodClose) throw new Error("This pay period can't be checked right now.");
+    const [blockers, inputs] = await Promise.all([
+      store.checkPayPeriodClose(period.id, stage, labels),
+      stage === "export" ? collectExportInputs(period) : Promise.resolve(null),
+    ]);
+    return {
+      blockers,
+      inputs,
+      preview: inputs ? buildExportPreview(inputs) : null,
+      picture: closePicture(blockers, inputs),
+    };
+  };
+
+  /** Open the step, or run its check again. `problem` stays on screen above the fresh list. */
+  const startClose = async (period: HrPayPeriod, stage: PayrollCloseStage, problem = "") => {
+    const request = ++closeRequest.current;
+    const step = { periodId: period.id, stage };
+    setClosing({ ...step, check: null, failed: false, problem });
     setError("");
     try {
-      const [blockers, inputs] = await Promise.all([
-        store.checkPayPeriodClose ? store.checkPayPeriodClose(period.id, stage, labels) : Promise.resolve([]),
-        stage === "export" ? collectExportInputs(period) : Promise.resolve(null),
-      ]);
-      setCloseBlockers(blockers);
-      if (inputs) {
-        setCloseInputs(inputs);
-        setClosePreview(buildExportPreview(inputs));
-      }
+      const check = await loadCloseCheck(period, stage);
+      if (closeRequest.current !== request) return;
+      setClosing({ ...step, check, failed: false, problem });
     } catch (err) {
-      setCloseBlockers([]);
-      setCloseError(errMessage(err, stage === "lock" ? "Could not check this pay period." : "Could not prepare the export."));
+      if (closeRequest.current !== request) return;
+      const why = errMessage(err, stage === "lock" ? "Could not check this pay period." : "Could not prepare the export.");
+      setClosing({ ...step, check: null, failed: true, problem: [problem, why].filter(Boolean).join(" ") });
     }
   };
 
   const cancelClose = () => {
+    closeRequest.current += 1;
     setClosing(null);
-    setCloseBlockers(null);
-    setClosePreview(null);
-    setCloseInputs(null);
-    setCloseError("");
   };
 
-  const confirmClose = async (period: HrPayPeriod, stage: PayrollCloseStage, reason: string) => {
+  const confirmClose = async (period: HrPayPeriod, shown: ClosingStep, reason: string) => {
+    if (shown.periodId !== period.id || !shown.check) return;
+    const { stage } = shown;
+    const request = ++closeRequest.current;
+    let exported = false;
     setBusy(true);
-    setCloseError("");
+    setClosing({ ...shown, problem: "" });
     try {
-      const close = { overrideReason: reason || undefined, labels };
-      if (stage === "lock") {
-        const updated = await store.lockPayPeriod(period.id, close);
+      // Read it all again: approvals, rates or leave may have changed while
+      // this was on screen. If anything did, show the new picture instead.
+      const now = await loadCloseCheck(period, stage);
+      if (closeRequest.current !== request) return;
+      if (now.picture !== shown.check.picture) {
+        setClosing({ ...shown, check: now, problem: PAY_PERIOD_CHANGED_WHILE_LOOKING });
+        return;
+      }
+      const close = {
+        overrideReason: reason || undefined,
+        reviewedBlockers: now.blockers.map((b) => b.message),
+        labels,
+      };
+      const settle = (updated: HrPayPeriod) => {
         setPeriods((prev) => prev.map((p) => (p.id === period.id ? updated : p)));
+        loadCloseOverrides();
+      };
+      if (stage === "lock") {
+        settle(await store.lockPayPeriod(period.id, close));
         cancelClose();
         return;
       }
-      const inputs = closeInputs ?? (await collectExportInputs(period));
-      const approvedStaff = inputs.filter((r) => r.approval?.status === "approved");
+      const approvedStaff = (now.inputs ?? []).filter((r) => r.approval?.status === "approved");
       // T638: the database decides first (blockers, reason, permission). Only
       // an accepted export downloads a file, so a refused export never
       // leaves a file behind that looks sent.
-      const updated = await store.markPayPeriodExported(period.id, close);
+      settle(await store.markPayPeriodExported(period.id, close));
+      exported = true;
       // T261: employee_id carries each person's employee number. Anyone
       // without one is given the next number by the server (persisted and
       // logged) before the file is built; if that fails, nothing downloads
@@ -5914,10 +5991,15 @@ function PayrollTab({
         buildPayrollCsvExport(approved),
         "text/csv;charset=utf-8",
       );
-      setPeriods((prev) => prev.map((p) => (p.id === period.id ? updated : p)));
       cancelClose();
     } catch (err) {
-      setCloseError(errMessage(err, stage === "lock" ? "Could not lock the period." : "Could not export payroll."));
+      if (closeRequest.current !== request) return;
+      const why = errMessage(err, stage === "lock" ? "Could not lock the period." : "Could not export payroll.");
+      await startClose(
+        period,
+        stage,
+        exported ? `This period is marked exported, but the file did not download. Export it again. ${why}` : why,
+      );
     } finally {
       setBusy(false);
     }
@@ -5946,6 +6028,11 @@ function PayrollTab({
             ))}
           </ul>
         </div>
+      )}
+      {closeOverridesFailed && (
+        <p className="hub-sub" role="status">
+          The reasons for periods locked or exported early could not be loaded. They are still in the Activity log.
+        </p>
       )}
       {existingOverlaps.length > 0 && (
         <div className="hub-error" role="status" data-testid="payroll-existing-overlaps">
@@ -6086,21 +6173,15 @@ function PayrollTab({
                   {payPeriodFrequencyLabel(p)}
                   {p.payDate ? ` · Pay date ${payrollDate(p.payDate)}` : ""}
                 </span>
-                {p.status !== "open" && p.lockOverrideReason && (
-                  <span className="hub-item-sub" data-testid="payroll-lock-override">
-                    <AlertTriangle size={14} aria-hidden="true" /> Locked with{" "}
-                    {p.lockOverrideBlockers?.length ?? 0} unfinished{" "}
-                    {(p.lockOverrideBlockers?.length ?? 0) === 1 ? "item" : "items"}. Reason: {p.lockOverrideReason}
-                  </span>
-                )}
-                {p.status === "exported" && p.exportOverrideReason && (
-                  <span className="hub-item-sub" data-testid="payroll-export-override">
-                    <AlertTriangle size={14} aria-hidden="true" /> Exported with{" "}
-                    {p.exportOverrideBlockers?.length ?? 0} unfinished{" "}
-                    {(p.exportOverrideBlockers?.length ?? 0) === 1 ? "item" : "items"}. Reason:{" "}
-                    {p.exportOverrideReason}
-                  </span>
-                )}
+                {p.status !== "open" &&
+                  closeOverrides
+                    .filter((o) => o.payPeriodId === p.id)
+                    .map((o) => (
+                      <span className="hub-item-sub" key={o.id} data-testid={`payroll-${o.stage}-override`}>
+                        <AlertTriangle size={14} aria-hidden="true" /> {o.stage === "lock" ? "Locked" : "Exported"} with{" "}
+                        {o.blockers.length} unfinished {o.blockers.length === 1 ? "item" : "items"}. Reason: {o.reason}
+                      </span>
+                    ))}
               </div>
               <div className="hub-row">
                 <span className={statusClass(p.status)}>{p.status}</span>
@@ -6144,11 +6225,13 @@ function PayrollTab({
                   key={`${p.id}:${closing.stage}`}
                   stage={closing.stage}
                   period={p}
-                  blockers={closeBlockers}
-                  preview={closePreview}
-                  error={closeError}
+                  blockers={closing.check?.blockers ?? null}
+                  preview={closing.check?.preview ?? null}
+                  failed={closing.failed}
+                  error={closing.problem}
                   busy={busy}
-                  onConfirm={(reason) => void confirmClose(p, closing.stage, reason)}
+                  onRetry={() => void startClose(p, closing.stage)}
+                  onConfirm={(reason) => void confirmClose(p, closing, reason)}
                   onCancel={cancelClose}
                 />
               )}
