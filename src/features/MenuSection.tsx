@@ -98,6 +98,8 @@ export default function MenuSection({
   const [historyOpenFor, setHistoryOpenFor] = useState<string | null>(null);
   const [voidedOpen, setVoidedOpen] = useState(false);
   const [error, setError] = useState("");
+  // T745: Try again re-reads the week that failed to load.
+  const [reloadKey, setReloadKey] = useState(0);
   // T493: every save and void says so in words.
   const [notice, setNotice] = useState("");
   // A confirmation belongs to the week it was given on; browsing away clears it.
@@ -124,6 +126,7 @@ export default function MenuSection({
     setEntries(null);
     setHistory(null);
     setHistoryOpenFor(null);
+    setError("");
     api
       .getMenuEntries(individualId, weekStart, addDaysIso(weekStart, 6))
       .then((rows) => live && setEntries(rows))
@@ -136,7 +139,7 @@ export default function MenuSection({
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, individualId, weekStart]);
+  }, [api, individualId, weekStart, reloadKey]);
 
   if (!session) return null;
   const canEnter = canEnterMenuEntries(session.roleKey);
@@ -453,7 +456,14 @@ export default function MenuSection({
         </div>
       )}
 
-      {!entries && <p className="muted">Loading menu records…</p>}
+      {!entries &&
+        (error ? (
+          <button type="button" className="button" onClick={() => setReloadKey((n) => n + 1)}>
+            Try again
+          </button>
+        ) : (
+          <p className="muted">Loading menu records…</p>
+        ))}
 
       {entries && (
         <div className="menu-grid" role="table" aria-label="Menu records for the week">

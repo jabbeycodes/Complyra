@@ -820,7 +820,13 @@ main .checkbox-row input[type="checkbox"],
     .cover-grid,
     .menu-grid-row,
     .binder-charts,
-    .binder-cards
+    .binder-cards,
+    .people-grid,
+    .role-layout,
+    .cc-grid,
+    .audit-filters,
+    .mileage-form,
+    .monthly-due-form
   ) {
   grid-template-columns: minmax(0, 1fr);
 }

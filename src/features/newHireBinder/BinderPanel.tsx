@@ -547,8 +547,13 @@ export function BinderTab({
         </p>
       )}
 
-      {loading || !derived || !binder ? (
+      {loading ? (
         <p>Loading binder…</p>
+      ) : !derived || !binder ? (
+        // T745: the read failed (the alert above says why).
+        <button type="button" className="hub-btn" onClick={() => setReloadKey((n) => n + 1)}>
+          Try again
+        </button>
       ) : (
         <>
           <div className="binder-head">
