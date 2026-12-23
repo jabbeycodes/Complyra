@@ -39,6 +39,9 @@ test("a leaver's account is deactivated, refused at sign-in, and reactivated", a
   // Cancelling changes nothing.
   await confirm.getByRole("button", { name: "Cancel" }).click();
   await expect(panel.getByText("can sign in.")).toBeVisible();
+  // While a dialog fades out it ignores a tap over its backdrop, so a
+  // Continue pressed too early opens nothing; wait until it has closed.
+  await expect(confirm).toHaveCount(0);
   await panel.getByRole("button", { name: "Continue" }).click();
   await confirm.getByRole("button", { name: "Deactivate account" }).click();
   await expect(panel.getByText("Sign-in is off")).toBeVisible();
@@ -102,7 +105,11 @@ test.describe("on a phone-width screen", () => {
     await page.screenshot({ path: info.outputPath("phone-list.png") });
     await page.getByLabel("Search staff").fill(WORKER);
     await page.getByRole("button", { name: `Manage access for ${WORKER}` }).click();
-    const button = page.getByRole("button", { name: "Deactivate account" });
+    const panel = page.getByRole("dialog", { name: `Access for ${WORKER}` });
+    // The dialog opens by scaling up from 97%, so a 48px button measures 46.6px
+    // until it settles; sizes are only true once the scaling has finished.
+    await expect(panel).toHaveCSS("transform", "none");
+    const button = panel.getByRole("button", { name: "Deactivate account" });
     await button.scrollIntoViewIfNeeded();
     const box = (await button.boundingBox())!;
     expect(box.height).toBeGreaterThanOrEqual(48);
@@ -137,7 +144,7 @@ test.describe("on a phone-width screen", () => {
     const confirm = page.getByRole("alertdialog", { name: `Deactivate ${WORKER}'s account?` });
     await expect(confirm).toContainText("is clocked in now and will not be able to clock out");
     await expect(confirm).toContainText("The shift happening now stays under their name");
-    await page.waitForTimeout(500); // sizes are only true once the dialog has finished scaling in
+    await expect(confirm).toHaveCSS("transform", "none"); // finished scaling in
     const button = confirm.getByRole("button", { name: "Deactivate account" });
     await button.scrollIntoViewIfNeeded();
     const box = (await button.boundingBox())!;
