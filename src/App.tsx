@@ -72,7 +72,9 @@ import GlobalSearch from "./components/GlobalSearch";
 import NotificationBell from "./features/notifications/NotificationBell";
 import NotificationsPanel from "./features/notifications/NotificationsPanel";
 import { useWorkspaceNotifications } from "./features/notifications/useWorkspaceNotifications";
-import { notificationDestination } from "./features/notifications/notify";
+import { eventReportNoticeId, notificationDestination } from "./features/notifications/notify";
+import EventReportPage from "./features/ger/EventReportPage";
+import type { SiteDetailTabId } from "./features/siteDetail/siteTabs";
 import { rememberShiftFocus, shiftIdFromLink } from "./data/shiftSafeguards";
 import { arrivalLinkHash, breadcrumbTrail, chartBackLabel, initialPageForHash, isStandaloneHash, OPENED_OVER_SHELL_KEY, parseRouteHash, routeHash, type Route } from "./navigation/routes";
 import {
@@ -427,6 +429,11 @@ function WorkspaceApp() {
   // "Med count & supply" row opens the chart AT the medication board).
   const [chartSection, setChartSection] = useState<string | null>(null);
   const [detailSiteId, setDetailSiteId] = useState<string | null>(null);
+  // T663: the event report (GER) the address names.
+  const [eventReportId, setEventReportId] = useState<string | null>(
+    () => parseRouteHash(window.location.hash)?.reportId ?? null,
+  );
+  const [siteStartTab, setSiteStartTab] = useState<SiteDetailTabId | undefined>();
   // Where a house's Back button returns: the Overview or Dashboard when
   // the house was entered from there, otherwise Sites & programs.
   const [siteReturnPage, setSiteReturnPage] = useState<string | null>(null);
@@ -806,6 +813,7 @@ function WorkspaceApp() {
       setPage(route.page);
       if (route.hubTab) setHubFocusTab(route.hubTab);
       if (route.page === "Messages") setMessageThreadId(route.threadId ?? null);
+      if (route.page === "Event report") setEventReportId(route.reportId ?? null);
       // Old label bookmarks and notification paths settle on the page's slug.
       const canonical = routeHash(route);
       if (!route.anchor && window.location.hash !== canonical) {
@@ -848,6 +856,7 @@ function WorkspaceApp() {
     }
     const siteMatch = visibleSites.find((row) => row.id === pendingRoute.siteId);
     setPerson(null);
+    setSiteStartTab(undefined);
     if (siteMatch) {
       setDetailSiteId(siteMatch.id);
       setPage("Site detail");
@@ -1303,13 +1312,14 @@ function WorkspaceApp() {
       notify("Extraction is ready for review.");
     }
   }
-  function openPersonChart(name: string, sectionId?: string, fromPhoneShell = false) {
+  function openPersonChart(name: string, sectionId?: string, standsAlone = false) {
     // NAV-AUDIT: remember where the chart was opened from (a site's
     // Individuals tab, Appointments, the Overview…) so its Back button
     // returns there with the same site, not always to the Individuals list.
     // A chart bridged from the phone shell returns to Individuals: the
-    // desktop page underneath was never on screen.
-    if (fromPhoneShell) {
+    // desktop page underneath was never on screen. So does one opened from
+    // the bell (T663): a notice does not belong to the page under it.
+    if (standsAlone) {
       setChartReturn(null);
     } else if (page !== "Individual chart") {
       setChartReturn({ page, siteId: page === "Site detail" ? detailSiteId : null });
@@ -1344,7 +1354,21 @@ function WorkspaceApp() {
     const next = siteFilterForCreatedRecord(site, siteName);
     if (next !== site) setSite(next);
   }
-  function openSiteDetail(siteId: string, from: string | null = null) {
+  // T663: open one event report, from a notice or an Overview row.
+  function openEventReport(reportId: string) {
+    if (!pageVisible(session!, "Event report")) return;
+    setPerson(null);
+    setChartSection(null);
+    setDetailSiteId(null);
+    setEventReportId(reportId);
+    setPage("Event report");
+    setQuery("");
+    setMobileOpen(false);
+    pushRoute(routeHash({ page: "Event report", reportId }));
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  function openSiteDetail(siteId: string, from: string | null = null, tab?: SiteDetailTabId) {
+    setSiteStartTab(tab);
     setSiteReturnPage(from);
     setPerson(null);
     setChartSection(null);
@@ -1670,6 +1694,10 @@ function WorkspaceApp() {
               setForceDesktop(true);
               openSiteDetail(siteId);
             },
+            openEventReport: (reportId) => {
+              setForceDesktop(true);
+              openEventReport(reportId);
+            },
             // Open priorities on the phone Home: the row opens the same
             // requirement drawer the desktop bell dialog's row opens.
             openRequirement: (requirementId) => {
@@ -1979,6 +2007,7 @@ function WorkspaceApp() {
               onNavigate={navigate}
               onRequirement={selectRequirement}
               onOpenPerson={openPersonChart}
+              onOpenEventReport={openEventReport}
               onOpenHouse={(siteId) => openSiteDetail(siteId, "Overview")}
               onCopilot={() => setModal("copilot")}
               onActivity={
@@ -2291,9 +2320,19 @@ function WorkspaceApp() {
                   }}
                 />
               )}
+              {page === "Event report" && eventReportId && (
+                <EventReportPage
+                  reportId={eventReportId}
+                  homes={sites}
+                  onHome={setDetailSiteId}
+                  onBack={() => navigate(defaultLandingPage(session))}
+                  onSeeAll={(siteId) => openSiteDetail(siteId, null, "reporting")}
+                />
+              )}
               {page === "Site detail" && detailSiteId && (
                 <SiteDetailPage
                   siteId={detailSiteId}
+                  initialTab={siteStartTab}
                   backLabel={siteReturnPage ? `Back to ${siteReturnPage}` : undefined}
                   onBack={() =>
                     navigate(
@@ -4035,6 +4074,13 @@ function WorkspaceApp() {
             onMarkAllRead={() => void notifications.markAllAsRead()}
             onRetry={() => void notifications.refresh()}
             onNavigate={(link, row) => {
+              // T663: an event report notice opens that report.
+              const reportId = eventReportNoticeId(row);
+              if (reportId && pageVisible(session, "Event report")) {
+                setModal(null);
+                openEventReport(reportId);
+                return;
+              }
               const target = notificationDestination(link);
               if (!target || !pageVisible(session, target.page)) {
                 notify("This notification's destination is unavailable for your current access.");
@@ -4058,7 +4104,7 @@ function WorkspaceApp() {
                 }
               }
               if (person) {
-                openPersonChart(person.name);
+                openPersonChart(person.name, undefined, true);
                 const hash = target.hash ?? (row.entity_type === "shift_note" ? "#chart-shift-notes" : null);
                 if (hash) scrollWhenPresent(hash);
                 return;
@@ -4072,7 +4118,7 @@ function WorkspaceApp() {
               }
               navigate(target.page);
             }} />
-          {alertItems.length > 0 && <h3>Open priorities</h3>}
+          {alertItems.length > 0 && <h3 className="notif-priorities-title">Open priorities</h3>}
           {alertItems.length > 0 && (
             alertItems.map((r) => (
               <button

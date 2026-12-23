@@ -8,6 +8,7 @@ import { monthKeyFrom } from "../../data/monthlyChecks";
 import { Empty, PageHeading } from "../../components";
 import {
   canAccessReportLibrary,
+  reportMatches,
   reportsForRole,
   type ReportDefinition,
 } from "./reportLibrary";
@@ -54,13 +55,7 @@ export default function ReportLibraryPage({
   );
   const visible = entries.filter((entry) => {
     if (moduleFilter !== "All reports" && entry.module !== moduleFilter) return false;
-    const q = query.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      entry.title.toLowerCase().includes(q) ||
-      entry.description.toLowerCase().includes(q) ||
-      entry.module.toLowerCase().includes(q)
-    );
+    return reportMatches(entry, query);
   });
   const groups = useMemo(() => {
     const out: { module: string; entries: ReportDefinition[] }[] = [];
@@ -107,7 +102,7 @@ export default function ReportLibraryPage({
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search reports — try “mileage” or “drills”"
+            placeholder="Search reports — try “mileage” or “GER”"
             aria-label="Search reports"
           />
         </label>

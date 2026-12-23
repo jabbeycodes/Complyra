@@ -225,3 +225,21 @@ test("the Employee Hub tab rides in the address (T171)", () => {
   // A hub tab never leaks onto another page's address.
   assert.equal(routeHash({ page: "Settings", hubTab: "payroll" }), "#/settings");
 });
+
+test("T663: an event report has its own address and sits under its home", () => {
+  const route = { page: "Event report", reportId: "ger 1/a" };
+  assert.equal(routeHash(route), "#/event-reports/ger%201%2Fa");
+  assert.deepEqual(parseRouteHash(routeHash(route)), route);
+  assert.equal(parseRouteHash("#/event-reports"), null);
+  const base = { page: "Event report", groupOf: () => "Workspace", isCategory: false, personName: null, chartFrom: { page: "Scheduling", siteId: null } };
+  assert.deepEqual(breadcrumbTrail({ ...base, siteName: () => "Maple House", detailSiteId: "s1" }), [
+    { label: "Sites & programs", page: "Sites & programs" },
+    { label: "Maple House", page: "Site detail", siteId: "s1" },
+    { label: "Event report (GER)" },
+  ]);
+  // A home the reader cannot open is not offered as a link.
+  assert.deepEqual(
+    breadcrumbTrail({ ...base, siteName: () => null, detailSiteId: null }).map((c) => c.label),
+    ["Sites & programs", "Event report (GER)"],
+  );
+});

@@ -22,6 +22,7 @@ import {
   buildConsultationPacketPdf,
   consultationPacketFileName,
 } from "../../pdf/consultationPacketPdf";
+import { buildEventReportsPdf, eventReportsFileName } from "../../pdf/eventReportsPdf";
 import {
   buildIndividualProfilePdf,
   individualProfileFileName,
@@ -419,6 +420,31 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
       logoDataUrl: await logoOf(ctx),
     });
     return docFile(doc, shiftNotesFileName(person.name, from, to));
+  },
+
+  "event-reports": async (ctx, scope) => {
+    const site = siteOf(ctx, scope);
+    const from = need(scope.from, "Choose a start date first.");
+    const to = need(scope.to, "Choose an end date first.");
+    const people = [...ctx.workspace.individuals, ...(ctx.workspace.dischargedIndividuals ?? [])];
+    // A draft is still its author's working copy, not a filed report.
+    const reports = (await ctx.api.listGerReports({ siteId: site.id }))
+      .filter((row) => row.status !== "draft" && row.eventDate >= from && row.eventDate <= to)
+      .sort((a, b) => b.eventDate.localeCompare(a.eventDate));
+    const generatedAt = new Date().toISOString();
+    const doc = buildEventReportsPdf({
+      agencyName: ctx.session.agencyName,
+      siteName: site.name,
+      from,
+      to,
+      reports,
+      nameOf: (id) => people.find((row) => row.id === id)?.name ?? "An Individual",
+      generatedByName: ctx.session.fullName,
+      generatedAt,
+      agencyIdentity: ctx.session.agencyIdentity,
+      logoDataUrl: ctx.workspace.branding.logoUrl ?? null,
+    });
+    return docFile(doc, eventReportsFileName(site.name, from, to));
   },
 
   "equipment-check": async (ctx, scope) => {

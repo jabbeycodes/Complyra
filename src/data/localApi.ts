@@ -1859,6 +1859,7 @@ export interface ComplyraApi {
   listGerReports(input: GerReportFilter): Promise<GerReport[]>;
   /** Submitted/approved reports across the session's sites (dashboard). */
   listAgencyGerReports(): Promise<GerReport[]>;
+  getGerReport(id: string): Promise<GerReport | null>;
   createGerReport(draft: GerReportDraft): Promise<GerReport>;
   updateGerReport(id: string, draft: GerReportDraft): Promise<GerReport>;
   submitGerReport(id: string): Promise<GerReport>;
@@ -15405,6 +15406,17 @@ export class LocalApi implements ComplyraApi {
     );
     if (!input.individualId) for (const row of rows) this.queueGerOverdueNotifications(session, row);
     return sortGerReports(rows);
+  }
+
+  /** T663: one report by id; null when it is gone or outside this person's access. */
+  async getGerReport(id: string): Promise<GerReport | null> {
+    const session = assertSession(this.store);
+    if (!canViewGerReports(session)) return null;
+    try {
+      return this.findGerReport(session, id);
+    } catch {
+      return null;
+    }
   }
 
   async listAgencyGerReports(): Promise<GerReport[]> {
