@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { chartCarePlan, chartCarePlanWaiting, type CarePlanSources } from "./chartCarePlan";
+import { chartCarePlan, chartCarePlanWaiting, planSignatureLine, type CarePlanSources } from "./chartCarePlan";
 import { individualReadinessFrom } from "./individualReadiness";
 import { HostedApi } from "./hostedApi";
 import { LocalApi, MemoryStore } from "./localApi";
@@ -130,4 +130,10 @@ test("the database readiness function includes house-level assignments and keeps
   assert.match(sql, /sa\.individual_id is null and sa\.site_id = v_site/);
   assert.match(sql, /private\.can_read_individual/);
   assert.match(sql, /isp\.configure/);
+});
+
+test("T742: a plan nobody was asked to sign never reads as 0 of 0 assigned staff", () => {
+  assert.equal(planSignatureLine({ signedCount: 0, assignedCount: 0 }), "No staff have been asked to sign it yet");
+  assert.equal(planSignatureLine({ signedCount: 1, assignedCount: 4 }), "1 of 4 staff asked to sign has signed");
+  assert.equal(planSignatureLine({ signedCount: 0, assignedCount: 2 }), "0 of 2 staff asked to sign have signed");
 });

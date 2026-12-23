@@ -79,6 +79,7 @@ import {
 import { findAppointmentOverlaps, overlapsToConfirm, saveCheckingOverlap } from "../data/appointmentSafeguards";
 import { openPrintable, printableWithin } from "../data/openFile";
 import { settleWithin } from "../data/settleWithin";
+import { planSignatureLine } from "../data/chartCarePlan";
 import { IMAGE_LIMIT_MS, imageDataUrlForPdf } from "../data/pdfImage";
 import {
   canEditCover,
@@ -844,8 +845,7 @@ export default function IndividualChart({
             <p>{stack.carePlan.title}</p>
             <p>
               {stack.carePlan.versionLabel ? `${stack.carePlan.versionLabel} · ` : ""}
-              {stack.carePlan.signedCount}/{stack.carePlan.assignedCount} assigned
-              staff signed
+              {planSignatureLine(stack.carePlan)}
             </p>
             {stack.carePlan.documentVersionId && (
               <div className="chart-actions">

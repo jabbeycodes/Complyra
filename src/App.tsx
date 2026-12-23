@@ -803,6 +803,8 @@ function WorkspaceApp() {
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, [session, inMobileContext, forceDesktop]);
+  const pageRef = useRef(page);
+  pageRef.current = page;
   // NAV-AUDIT (2026-12-01): the address bar is the source of truth for the
   // page. Back/Forward (popstate), pasted links and old label bookmarks all
   // resolve through parseRouteHash; a hash that is not a route (an in-page
@@ -825,6 +827,10 @@ function WorkspaceApp() {
         window.history.replaceState(null, "", routeHash({ page: "Overview" }));
         return;
       }
+      // T744: the lists share one search field's text. Back, Forward and
+      // links drop it on a page change, as navigate() does; it used to
+      // filter the next list down to nothing.
+      if (route.page !== pageRef.current) setQuery("");
       if (route.page === "Individual chart" || route.page === "Site detail") {
         setPendingRoute(route);
         return;
@@ -918,10 +924,13 @@ function WorkspaceApp() {
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, []);
-  // The search dropdown never follows the user across pages (batch 13).
+  // The search never follows the user (batch 13). T744: that includes its
+  // text, which reopened the old results on the next focus, and a move that
+  // keeps the page (one chart or home to another), which left them open.
   useEffect(() => {
     setSearchOpen(false);
-  }, [page]);
+    setGlobalQuery("");
+  }, [page, person, detailSiteId, eventReportId, messageThreadId, forceDesktop]);
   // KIOSK-TIME-CLOCK: punch-only standalone page — no session, no app
   // shell, no nav. Renders before every other gate so a kiosk never needs
   // a login. Leaving the hash unmounts the kiosk and restores the app.
