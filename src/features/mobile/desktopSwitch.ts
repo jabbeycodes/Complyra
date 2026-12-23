@@ -145,3 +145,6 @@ export function restoredShellView(historyState: unknown): string | null {
       : undefined;
   return typeof view === "string" && RESTORABLE_SHELL_VIEWS.has(view) ? view : null;
 }
+
+/** T727: marks the entry of the landing page opened over the shell, whose address it shares. */
+export const PAGE_OVER_SHELL = "pageOverShell";

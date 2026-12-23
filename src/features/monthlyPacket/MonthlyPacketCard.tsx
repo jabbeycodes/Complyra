@@ -28,7 +28,7 @@ export default function MonthlyPacketCard({ load }: {
           ))}
         </select>
       </label>
-      <div className="print-download-row">
+      <div className="print-download-row clear-of-nav">
         <PrintDownloadButtons what={`clinician packet for ${monthLabel(month)}`} load={() => load(month)} />
       </div>
     </section>

@@ -19,7 +19,7 @@ export default function EmergencySheetCard({ profile, facts, load }: {
         {gaps.length ? <AlertCircle size={20} aria-hidden="true" /> : <CheckCircle2 size={20} aria-hidden="true" />}
         <span>{gaps.length ? <><strong>Not recorded yet:</strong> {gaps.join("; ")}.</> : "Everything on this sheet is recorded."}</span>
       </p>
-      <div className="print-download-row">
+      <div className="print-download-row clear-of-nav">
         <PrintDownloadButtons what="emergency sheet" load={load} />
       </div>
     </section>

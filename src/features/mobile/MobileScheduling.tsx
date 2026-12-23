@@ -40,9 +40,11 @@ import { useAssigneeClearanceWarning } from "../training/clearanceWarning";
 import { AssigneeReadinessFlag } from "../readiness/ReadinessVerdict";
 import {
   accountabilityLine,
+  shiftCountText,
   shiftTimeLabel,
   staffPicksForShift,
   weekDayShifts,
+  weekShiftsByHouse,
   yourShiftText,
   type SchedStaffChoice,
 } from "./scheduling";
@@ -83,7 +85,8 @@ export default function MobileScheduling({
       : (sites[0]?.id ?? null),
   );
   const [weekStart, setWeekStart] = useState<string>(() => currentWeekStart());
-  const [shifts, setShifts] = useState<HrShift[]>([]);
+  // Every house's shifts (T724), so an empty house can say where they are.
+  const [allShifts, setAllShifts] = useState<HrShift[]>([]);
   const [accountability, setAccountability] = useState<
     Map<string, ShiftAccountability>
   >(new Map());
@@ -131,7 +134,7 @@ export default function MobileScheduling({
       const range = coverageQueryWindow(forWeekStart);
       try {
         const [rows, openings] = await Promise.all([
-          store.listShifts(range.fromIso, range.toIso, forSiteId),
+          store.listShifts(range.fromIso, range.toIso),
           openShiftStore.listOpenShifts().catch(() => null),
         ]);
         if (ticket !== loadTicket.current) return;
@@ -140,7 +143,7 @@ export default function MobileScheduling({
             (row) => row.siteId === forSiteId && row.kind === "temporary" && row.status === "open" && row.startsAt && row.endsAt,
           ) ?? null,
         );
-        setShifts(rows.filter((row) => row.status !== "cancelled"));
+        setAllShifts(rows.filter((row) => row.status !== "cancelled"));
         // Accountability reads the same local coverage buckets the shift
         // list just loaded (the demo seed lands with that load), so it
         // runs after — the desktop board's order. A failed read leaves
@@ -174,10 +177,26 @@ export default function MobileScheduling({
     void load(siteId, weekStart);
   }, [load, siteId, weekStart]);
 
+  const shifts = useMemo(
+    () => allShifts.filter((shift) => shift.siteId === siteId),
+    [allShifts, siteId],
+  );
+  const { houses, noHouse } = useMemo(
+    () => weekShiftsByHouse({ sites, shifts: allShifts, dates }),
+    [sites, allShifts, dates],
+  );
+  const hereCount = houses.find((house) => house.id === siteId)?.count ?? 0;
+  const elsewhere = houses.filter((house) => house.id !== siteId && house.count > 0);
+  const elsewhereCount = elsewhere.reduce((sum, house) => sum + house.count, 0);
+
   const days = useMemo(
     () => weekDayShifts({ dates, shifts, accountability, todayIso }),
     [dates, shifts, accountability, todayIso],
   );
+  // Seven "No shifts published." lines say no more than the one above them.
+  const emptyWeek =
+    hereCount === 0 &&
+    !(postings ?? []).some((row) => dates.some((date) => shiftTouchesDate(row.startsAt!, row.endsAt!, date)));
   const nowIso = new Date().toISOString();
 
   async function takeOff(shift: HrShift) {
@@ -332,9 +351,37 @@ export default function MobileScheduling({
         </p>
       )}
 
+      {loaded && !error && (
+        <div className="msh-week-houses" role="status">
+          <p>
+            <strong>
+              {site?.name}: {hereCount === 0 ? "no shifts" : shiftCountText(hereCount)} this week.
+            </strong>
+            {elsewhereCount > 0 && ` Other houses: ${shiftCountText(elsewhereCount)}.`}
+            {noHouse > 0 &&
+              canManage &&
+              ` ${shiftCountText(noHouse)} saved without a house: open Team Schedule to set it.`}
+          </p>
+          {hereCount === 0 &&
+            elsewhere.map((house) => (
+              <button
+                key={house.id}
+                type="button"
+                className="msh-chip-button"
+                onClick={() => {
+                  setSiteId(house.id);
+                  setNotice("");
+                }}
+              >
+                Show {house.name} ({shiftCountText(house.count)})
+              </button>
+            ))}
+        </div>
+      )}
+
       {!loaded ? (
         <p className="msh-empty">Loading this week's coverage…</p>
-      ) : (
+      ) : emptyWeek ? null : (
         days.map((day) => {
           const offered = (postings ?? []).filter((row) => shiftTouchesDate(row.startsAt!, row.endsAt!, day.date));
           return (

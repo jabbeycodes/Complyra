@@ -380,20 +380,6 @@
   outline: 3px solid var(--color-accent);
   outline-offset: -3px;
 }
-/* The collapsed remnant: same glass, a 48px target, a spring when it
- * appears. */
-.msh-bottomnav-remnant {
-  min-height: var(--tap-min);
-  padding: 8px 20px;
-  font-size: 14px;
-  color: var(--color-ink-2);
-  background: var(--glass-sheet);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
-  border: 1px solid var(--glass-hairline);
-  box-shadow: var(--glass-rim-top), var(--glass-depth);
-}
-
 /* The mobile shell header: a frosted band once content scrolls under it. */
 .msh-header {
   background: var(--glass-paper);

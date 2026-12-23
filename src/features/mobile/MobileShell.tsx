@@ -8,6 +8,8 @@ import {
   ChevronDown,
   ClipboardList,
   Clock,
+  FolderCheck,
+  FolderOpen,
   HeartPulse,
   House,
   LibraryBig,
@@ -62,7 +64,7 @@ import {
   type TrackingCategoryId,
 } from "./today";
 import { centralNowHhmm, formatCentralTime } from "./mar";
-import { startAtTop } from "./startAtTop";
+import { startAtTop } from "../../navigation/scrollPlace";
 import { taskHouseSuffix } from "./taskText";
 import { useTodayTracking } from "./useTodayTracking";
 import { personMedStatus } from "./people";
@@ -136,6 +138,8 @@ const TILE_ICONS: Record<MobileTileId, LucideIcon> = {
   checklists: ListChecks,
   houseCard: Wallet,
   reports: LibraryBig,
+  documents: FolderOpen,
+  binderBoard: FolderCheck,
   qaReview: BadgeCheck,
 };
 
@@ -384,7 +388,10 @@ export default function MobileShell({
   const viewFromHistory = useRef(false);
   const viewRef = useRef(view);
   viewRef.current = view;
-  useEffect(() => {
+  // T727: written before the new screen paints or scrolls. Written later, the
+  // old entry was still current while the window went to the top, so Back
+  // found "top" as the place the person had left.
+  useLayoutEffect(() => {
     if (viewFromHistory.current) {
       viewFromHistory.current = false;
       return;
@@ -502,10 +509,9 @@ export default function MobileShell({
 
   // A screen opened by a tap starts at its top, and so does the shell when
   // it comes back from a full page: the window kept that page's scroll, so
-  // Home opened at its bottom. Back and Forward keep the browser's place.
-  useLayoutEffect(() => {
-    if (!viewFromHistory.current) startAtTop();
-  }, [view]);
+  // Home opened at its bottom. Back and Forward keep the place it was left
+  // at (startAtTop leaves those alone).
+  useLayoutEffect(startAtTop, [view]);
 
   // The "Your shift" strip: the signed-in person's own shift today at
   // the picked home, with the accountability engine's counts for its
@@ -610,6 +616,12 @@ export default function MobileShell({
         break;
       case "reports":
         setView("reports");
+        break;
+      case "documents":
+        nav.openPage("Documents");
+        break;
+      case "binderBoard":
+        nav.openHubTab?.("binder-board");
         break;
       case "qaReview":
         setView("qa");

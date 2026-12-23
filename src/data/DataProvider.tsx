@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createApi, isSupabaseConfigured, type ComplyraApi, type WorkspaceView } from "./index";
+import { plainWorkspace } from "./plainWorkspace";
 import { LoadStallWatchdog, workspaceLoadPending } from "./loadWatchdog";
 import { clearAllMessageDrafts } from "./messageDrafts";
 import type { LoginInput, SessionUser } from "./types";
@@ -103,7 +104,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       }
       const view = await api.loadWorkspace(active);
       if (request !== requestId.current) return;
-      setWorkspace(view);
+      setWorkspace(plainWorkspace(view));
       setError("");
     } catch (err) {
       if (request !== requestId.current) return;
@@ -137,7 +138,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
           (existing.platformAdmin || existing.agencyStatus === "active")
         ) {
           const view = await api.loadWorkspace(existing);
-          if (!cancelled && request === requestId.current) setWorkspace(view);
+          if (!cancelled && request === requestId.current) setWorkspace(plainWorkspace(view));
         }
       } catch (err) {
         if (!cancelled && request === requestId.current) {

@@ -152,10 +152,15 @@ test("the account view says when the person is at work now", async () => {
   } });
   try {
     const { api, admin, dsp } = await setup();
-    const before = await api.getStaffAccountStatus(dsp.id);
-    assert.deepEqual([before.clockedIn, before.shiftInProgress], [false, false]);
     const hub = createHrStore({ agencyId: admin.agencyId, userId: admin.userId, roleKey: admin.roleKey });
     const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+    // The demo week gives this person day shifts. Left in, this test's result
+    // depended on the hour it ran: they overlap "now" for most of a workday.
+    for (const shift of await hub.listShifts(at(-24 * 14), at(24 * 28))) {
+      if (shift.staffId === dsp.id) await hub.updateShift(shift.id, { status: "cancelled" });
+    }
+    const before = await api.getStaffAccountStatus(dsp.id);
+    assert.deepEqual([before.clockedIn, before.shiftInProgress], [false, false]);
     await hub.addPunchForStaff({ staffId: dsp.id, siteId: dsp.siteId, kind: "in", punchedAt: at(-1), reason: "Tablet was down" });
     await hub.createShift({ staffId: dsp.id, siteId: dsp.siteId!, title: "Now", startsAt: at(-1), endsAt: at(5), status: "published" } as HrShiftInput);
     const during = await api.getStaffAccountStatus(dsp.id);

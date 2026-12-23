@@ -17,6 +17,7 @@
  * a chart in another tab is never missing here. Only an RN activates; other
  * viewers see the queue read-only with that said in words.
  */
+import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Download, FileWarning, Printer, RefreshCw, TriangleAlert } from "lucide-react";
 import { Empty, PageHeading, formatDateLong } from "../../components";
@@ -216,7 +217,7 @@ export default function MedicationOrdersPage({
             </header>
             <p>
               <button className="table-title" onClick={() => onOpenPerson(order.individualName)}>
-                {order.individualName}
+                {plainText(order.individualName)}
               </button>
               {order.siteName ? ` · ${order.siteName}` : ""} · {reviewPhrase(order)}
             </p>
@@ -253,7 +254,7 @@ export default function MedicationOrdersPage({
               </header>
               <p>
                 <button className="table-title" onClick={() => onOpenPerson(order.individualName)}>
-                  {order.individualName}
+                  {plainText(order.individualName)}
                 </button>
                 {order.siteName ? ` · ${order.siteName}` : ""} · Active
               </p>
@@ -297,7 +298,7 @@ export default function MedicationOrdersPage({
             </header>
             <p>
               <button className="table-title" onClick={() => onOpenPerson(order.individualName)}>
-                {order.individualName}
+                {plainText(order.individualName)}
               </button>
               {order.siteName ? ` · ${order.siteName}` : ""} · {order.route}
             </p>
