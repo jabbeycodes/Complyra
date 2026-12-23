@@ -9759,7 +9759,7 @@ html:has(.app-shell.mobile-context) {
         [contenteditable="true"]
       ):focus
   )
-  :is(.msh-bottomnav, .msh-bottomnav-remnant) {
+  :is(.msh-bottomnav, .msh-bottomnav-dock, .msh-bottomnav-remnant) {
   display: none;
 }
 

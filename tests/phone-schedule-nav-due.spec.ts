@@ -1,0 +1,97 @@
+import { test, expect, type Page } from "./fixtures";
+
+/**
+ * Design audit, 2026-12-23. T747: nothing on Scheduling shows, or can be
+ * tapped, around the phone's bottom navigation. T748: overdue work is a count
+ * of its own, so the bars for the work still ahead can be compared.
+ */
+test.setTimeout(120_000);
+
+async function toShellHome(page: Page) {
+  await page.goto("/");
+  await page.getByLabel("Provider code").fill("EVERGREEN-MO");
+  await page.getByLabel("Username").fill("sarah.mitchell");
+  await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  const home = page.getByRole("heading", { name: "Today at Cedar House" });
+  const picker = page.getByText("Select your home");
+  await expect(home.or(picker).first()).toBeVisible({ timeout: 30_000 });
+  if (await picker.isVisible()) await page.getByRole("button", { name: /Cedar House/ }).first().click();
+  await expect(home).toBeVisible();
+}
+
+/** What the page shows, or a finger would reach, around the bar at each scroll place. */
+const underNav = (page: Page) =>
+  page.evaluate(async () => {
+    const frame = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const found = new Set<string>();
+    const end = document.documentElement.scrollHeight - innerHeight;
+    for (let y = 0; y <= end + 60; y += 60) {
+      window.scrollTo({ top: Math.min(y, end), behavior: "instant" });
+      await frame();
+      const bar = document.querySelector(".msh-bottomnav, .msh-bottomnav-remnant")!.getBoundingClientRect();
+      for (const x of [4, 30, innerWidth / 2, innerWidth - 30, innerWidth - 4])
+        for (const at of [bar.top - 4, bar.top + 3, bar.bottom - 3, innerHeight - 2]) {
+          const el = document.elementFromPoint(x, Math.min(at, innerHeight - 2));
+          if (el && !el.closest(".msh-bottomnav, .msh-bottomnav-dock, .msh-bottomnav-remnant"))
+            found.add(`${el.className || el.tagName}: ${(el.textContent ?? "").slice(0, 30)}`);
+        }
+    }
+    return [...found];
+  });
+
+for (const [width, height] of [[390, 844], [390, 667], [360, 568]] as const) {
+  test(`T747: Scheduling ends above the navigation at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await toShellHome(page);
+    await page.getByRole("navigation", { name: "Mobile" }).getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("dialog", { name: "More" }).getByRole("button", { name: /^Scheduling/ }).click();
+    await expect(page.locator(".msh-sched-card").first()).toBeVisible();
+    expect(await underNav(page)).toEqual([]);
+
+    // The last shift's own buttons come fully clear at the end of the week.
+    const dock = (await page.locator(".msh-bottomnav-dock").boundingBox())!;
+    const last = page.locator(".msh-day-group").last();
+    const box = (await last.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(dock.y);
+    const cancel = page.locator(".msh-sched-card").getByRole("button", { name: "Cancel shift" }).last();
+    expect(Math.round((await cancel.boundingBox())!.height)).toBeGreaterThanOrEqual(48);
+  });
+}
+
+for (const width of [390, 1440]) {
+  test(`T748: due bars share a scale without the overdue count at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    if (width === 390) await toShellHome(page);
+    else {
+      await page.goto("/");
+      await page.getByLabel("Provider code").fill("EVERGREEN-MO");
+      await page.getByLabel("Username").fill("sarah.mitchell");
+      await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
+      await page.getByRole("button", { name: "Sign in" }).click();
+      await expect(page.locator(".topbar")).toBeVisible({ timeout: 30_000 });
+    }
+    await page.evaluate(() => (location.hash = "#/dashboard"));
+    const card = page.locator("section[aria-labelledby=dash-timeline-title]");
+    await expect(card.locator(".dash-due-bar")).toHaveCount(5);
+    const rows = await card.locator(".dash-due-bar").evaluateAll((els) =>
+      els.map((el) => ({
+        count: Number(el.querySelector("strong")!.textContent),
+        fill: el.querySelector(".dash-due-fill")?.getBoundingClientRect().width ?? 0,
+        track: el.querySelector(".dash-due-track")!.getBoundingClientRect().width,
+        height: Math.round(el.getBoundingClientRect().height),
+      })),
+    );
+    const max = Math.max(...rows.map((r) => r.count));
+    expect(max).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(Math.abs(row.fill - (row.track * row.count) / max)).toBeLessThanOrEqual(4);
+      expect(row.height).toBeGreaterThanOrEqual(48);
+    }
+    // The overdue count opens the overdue list and nothing else.
+    const alert = card.getByRole("button", { name: /overdue or missing now/ });
+    await alert.click();
+    await expect(page.locator("#dash-overdue button.dash-row").first()).toBeVisible();
+    await expect(card.locator(".dash-due-bar")).toHaveCount(0);
+  });
+}

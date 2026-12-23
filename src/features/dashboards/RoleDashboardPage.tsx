@@ -55,7 +55,7 @@ import {
   type DashboardFilterState,
   type PersonRow,
 } from "./dashboardFilters";
-import { HouseBars, StatusDonut, TimelineColumns, TrendColumns, TypeBars } from "./DashboardCharts";
+import { DueSummary, HouseBars, StatusDonut, TrendColumns, TypeBars } from "./DashboardCharts";
 import { FilterBar, KpiRow, ManagerGroups, PeopleList, WorkList } from "./DashboardParts";
 import { houseManagerHouses, managerGroups, programManagerScope } from "./dashboardScope";
 import { ROLE_TYPES, useDashboardData } from "./useDashboardData";
@@ -287,13 +287,13 @@ export default function RoleDashboardPage({
           <div className="panel-heading">
             <div>
               <h2 id="dash-timeline-title">When it falls due</h2>
-              <p>Open work by due date. Tap a column to list it.</p>
+              <p>Open work by due date. Tap a row to list it.</p>
             </div>
           </div>
           {loading ? (
             <ChartLoading />
           ) : (
-            <TimelineColumns
+            <DueSummary
               buckets={timeline}
               onPick={(bucket) => {
                 setFilters({ ...filters, ...timelineDrill(bucket) });
