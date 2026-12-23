@@ -47,3 +47,14 @@ export async function homePickerShown(page: Page): Promise<boolean> {
     .waitFor({ timeout: 30_000 });
   return picker.isVisible();
 }
+
+/**
+ * The Employee Hub's sections on a phone (T754): one button naming the open
+ * section, and a sheet listing them all.
+ */
+export const hubSection = (page: Page) => page.locator(".hub-section-nav .section-picker-current strong");
+export async function openHubSection(page: Page, name: string) {
+  await page.getByRole("navigation", { name: "Employee Hub sections" }).getByRole("button").click();
+  await page.getByRole("dialog", { name: "Employee Hub sections" }).getByRole("button", { name: new RegExp(`^${name}`) }).click();
+  await expect(hubSection(page)).toHaveText(name);
+}
