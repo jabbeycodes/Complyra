@@ -19,6 +19,7 @@ import {
   LogOut,
   MessageSquare,
   Search,
+  IdCard,
   Users,
   Wallet,
   Zap,
@@ -136,6 +137,7 @@ const TILE_ICONS: Record<MobileTileId, LucideIcon> = {
   myHub: Briefcase,
   myTasks: ListTodo,
   individuals: Users,
+  staff: IdCard,
   appointments: CalendarDays,
   checklists: ListChecks,
   houseCard: Wallet,
@@ -644,6 +646,9 @@ export default function MobileShell({
         break;
       case "individuals":
         setView("people");
+        break;
+      case "staff":
+        nav.openPage("Staff");
         break;
       case "appointments":
         nav.openPage("Appointments");

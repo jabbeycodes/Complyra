@@ -17,6 +17,7 @@ import {
   canDeactivateStaff,
   deactivationPoints,
   everyStaff,
+  noDeactivatedText,
   reactivatedMessage,
   staffAccountStatus,
   staffForFilter,
@@ -247,4 +248,23 @@ test("hosted: deactivate and reactivate call the server functions and return wha
 test("hosted: a refusal shows the database's own words", async () => {
   const api = hosted(() => ({ data: null, error: { message: "This is the agency's only administrator." } }));
   await assert.rejects(() => api.deactivateStaff("u1", "Left", true), /only administrator/);
+});
+
+test("T717: a program manager reads who is deactivated and can change nothing", async () => {
+  const { api, dsp } = await setup();
+  await invite(api, "t717pm", "program_manager");
+  await api.deactivateStaff(dsp.id, "Left", true);
+  await signInAs(api, "t717pm");
+  const pm = (await api.getSession())!;
+  assert.equal(canDeactivateStaff(pm.permissions), false);
+  const workspace = await api.loadWorkspace(pm);
+  assert.deepEqual(workspace.deactivatedStaff!.map((row) => [row.id, staffAccountStatus(row)]), [[dsp.id, "deactivated"]]);
+  await assert.rejects(() => api.reactivateStaff(dsp.id, "Back", true), /permission/);
+  await assert.rejects(() => api.getStaffAccountStatus(dsp.id), /permission/, "nor read the reason");
+});
+
+test("T717: with nobody deactivated, only someone who can deactivate is told how", () => {
+  assert.match(noDeactivatedText(true), /open Manage access/);
+  assert.doesNotMatch(noDeactivatedText(false), /Manage access/);
+  assert.match(noDeactivatedText(false), /administrator or HR/);
 });
