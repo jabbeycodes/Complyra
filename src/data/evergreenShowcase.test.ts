@@ -13,6 +13,8 @@ import { binderKeyMatches, isRequiredBinderItem, type BinderTemplateSection } fr
 import { evaluateInRatioGate } from "../features/training/gate";
 import { drillsForMonth, safetyComplete, type HomeSafetyReport } from "./monthlyChecks";
 import { delegationStatusForObligation } from "./delegationStatus";
+import { summarizePersonalCompliance } from "../features/personalCompliance/personalCompliance";
+import { loadTodayTracking } from "../features/mobile/useTodayTracking";
 import { SELF_PACED_ATTESTATION } from "../features/training/courseCatalog";
 
 const NOW = new Date("2026-12-22T18:30:00.000Z"); // 12:30 p.m. Central
@@ -251,8 +253,8 @@ describe("Evergreen showcase: gaps found on the hosted screens", () => {
       for (const kind of ["immunization", "vitals", "lab"]) assert.ok(mine("health_track_entries").some((row) => row.kind === kind), kind);
       assert.ok(mine("adaptive_equipment").length > 0, "equipment");
       assert.ok(mine("life_events").length > 0 && mine("behavior_plans").length === 1);
-      // Morgan's note for today is Alex's, and it is not due until the shift ends.
-      assert.equal(mine("shift_notes").some((row) => row.note_date === TODAY), id !== PEOPLE[1]);
+      // One person's note at each home is not due until the day shift ends.
+      assert.equal(mine("shift_notes").some((row) => row.note_date === TODAY), id !== PEOPLE[1] && id !== PEOPLE[2]);
     }
   });
   it("has the administrator's signature on every plan item at both homes", () => {
@@ -336,6 +338,10 @@ describe("Evergreen showcase: staff compliance and training", () => {
         delegations: [], docAcks: acks,
       }, NOW.toISOString());
       assert.deepEqual(results.filter((row) => row.status === "missing_or_expired").map((row) => row.requirement.label), [], username);
+      // The phone's "My compliance" donut: still cleared, with one thing to renew, so it never reads 100%.
+      const mineNow = summarizePersonalCompliance(results);
+      assert.equal(mineNow.dueSoon, 1, `${username}: one certificate to renew soon`);
+      assert.ok(mineNow.percentCurrent > 0 && mineNow.percentCurrent < 100, `${username}: ${mineNow.percentCurrent}%`);
 
       const [binder] = mine("hr_binders");
       const wallet = new Set(mine("hr_binder_documents").filter((row) => row.status === "verified").map((row) => row.item_key));
@@ -427,7 +433,9 @@ describe("Evergreen showcase: agency records", () => {
         assert.ok(safetyComplete({ lines: safety.lines } as HomeSafetyReport));
       }
       const lists = rowsOf("hm_weekly_checklists").filter((row) => row.site_id === site);
-      const open = lists.filter((row) => row.status !== "submitted");
+      const inHand = lists.filter((row) => row.status === "open");
+      assert.deepEqual(inHand.map((row) => row.week_of), ["2026-12-20"], "only this week's is still being filled in");
+      const open = lists.filter((row) => row.status === "overdue");
       assert.ok(lists.length >= 8 && lists.every((row) => row.status !== "submitted" || row.submitted_at));
       assert.equal(open.length, site === pad(11) ? 2 : 3);
       assert.ok(lists.every((row) => row.due_at && (!row.submitted_at || String(row.submitted_at) <= String(row.due_at))), "handed in by its due time");
@@ -514,5 +522,53 @@ describe("Evergreen showcase: the one slip", () => {
       assert.equal(open.length, 2, `month ${month + 1}`);
       assert.ok(open.every((row) => !["fire", "medical_emergency"].includes(String(row.drill_type))));
     }
+  });
+});
+
+describe("Evergreen showcase: Today's tracking on the phone's Home", () => {
+  /** The app's own Home loader, reading the seeded rows. */
+  const builtAt = new Map<string, typeof built>();
+  const homeAt = async (iso: string, site: string, roleKey: string, canChecklist: boolean) => {
+    mock.timers.setTime(Date.parse(iso));
+    try {
+      const from = builtAt.get(iso) ?? buildEvergreenShowcase(input({ now: new Date(iso) }));
+      builtAt.set(iso, from);
+      const names = new Map(from.writes.filter((write) => write.table === "medications" && write.mode === "upsert").flatMap((write) => write.rows).map((row) => [row.id, row]));
+      const { summary } = await loadTodayTracking({
+        roleKey, siteId: site, canChecklist,
+        people: (site === pad(11) ? PEOPLE.slice(0, 2) : PEOPLE.slice(2)).map((id) => ({ id, name: id })),
+        api: {
+          getSiteShiftNotes: async () => rowsOf("shift_notes", from).filter((row) => row.note_date).map((row) => ({ individualId: row.individual_id, noteDate: row.note_date })),
+          getMedInventory: async (id: string) => rowsOf("med_inventory", from).filter((row) => row.individual_id === id).map((row) => ({ medicationId: row.medication_id, medicationName: names.get(row.medication_id)!.name, kind: "scheduled", doseTimes: row.dose_times })),
+          getMedDoseMarks: async (id: string, date: string) => rowsOf("med_dose_marks", from).filter((row) => row.individual_id === id && row.dose_date === date).map((row) => ({ medicationId: row.medication_id, doseTime: row.dose_time, status: row.status })),
+          getIspData: async (id: string) => ({ programs: rowsOf("isp_programs", from).filter((row) => row.individual_id === id).map((row) => ({ status: row.status, effectiveOn: row.effective_on, expiresOn: row.expires_on })) }),
+          listWeeklyChecklists: async () => rowsOf("hm_weekly_checklists", from).filter((row) => row.site_id === site).map((row) => ({ weekOf: row.week_of, weekStart: row.week_start, items: row.items })),
+        } as unknown as Parameters<typeof loadTodayTracking>[0]["api"],
+      });
+      return summary;
+    } finally {
+      mock.timers.setTime(NOW.getTime());
+    }
+  };
+
+  it("is under way at both homes on every day of the week, at any hour: never 0%, never 100%", async () => {
+    // Sunday Dec 20 to Saturday Dec 26, and the first days of a new month and year.
+    for (const date of ["2026-12-20", "2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26", "2026-12-31", "2027-01-01"]) {
+      for (const time of ["00:10", "07:10", "09:10", "15:10", "23:50"]) {
+        for (const site of [pad(11), pad(12)]) {
+          const summary = await homeAt(new Date(`${date}T${time}:00-06:00`).toISOString(), site, "administrator", true);
+          assert.deepEqual(summary.segments.map((part) => part.id), ["medications", "ispData", "checklists"]);
+          assert.ok(summary.overallPercent > 0 && summary.overallPercent < 100, `${date} ${time} ${site.slice(-2)}: ${summary.overallPercent}%`);
+        }
+      }
+    }
+  });
+
+  it("shows some of today's items recorded and some not, in the hours screenshots are taken", async () => {
+    const parts = async (site: string, roleKey: string, canChecklist: boolean) => (await homeAt("2026-12-24T16:10:00.000Z", site, roleKey, canChecklist)).segments.map((part) => `${part.label} ${part.fractionText}`);
+    assert.deepEqual(await parts(pad(11), "administrator", true), ["Medications 2 of 5", "ISP Data 1 of 2", "Checklists 15 of 26"]);
+    assert.deepEqual(await parts(pad(12), "house_manager", true), ["Medications 4 of 4", "ISP Data 1 of 2", "Checklists 15 of 26"]);
+    // A DSP has no checklists, and is still part way through the day shift.
+    assert.deepEqual(await parts(pad(12), "dsp", false), ["Medications 4 of 4", "ISP Data 1 of 2"]);
   });
 });

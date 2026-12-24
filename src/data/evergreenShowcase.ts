@@ -237,6 +237,14 @@ const MISSED_CHECKLISTS: { site: string; weeksAgo: number }[] = [
 ];
 /** One scheduled drill not run at each home. Never the fire or medical drill. */
 const MISSED_DRILLS: { site: string; monthsAgo: number }[] = [{ site: CEDAR, monthsAgo: 1 }, { site: WILLOW, monthsAgo: 2 }];
+/**
+ * The phone's Home shows today under way, never finished and never empty: this
+ * week's checklist is part answered at each home (more each day), and one note
+ * waits for its shift to end. A manager sees both; a DSP does not see checklists.
+ */
+const CHECKLIST_PROGRESS = { first: 6, perDay: 3 };
+/** Each person's own card has one certificate to renew soon. They stay cleared to work. */
+const RENEW_SOON = ["Driver's License", "TB Screening"];
 /** Willow's site review found one thing to fix. */
 const REVIEW_FINDING = { site: WILLOW, line: "ext-grounds", comment: "Back gate latch sticks. Repair requested." };
 
@@ -664,8 +672,12 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
       };
     });
   }));
-  // Yesterday's slip is the missing note. Today's is only not due yet, so it stays unwritten until its shift ends.
-  const missingNotes = new Set([slipNote(day(-1)), ...(passed(today, slip(today).ends, 0) ? [] : [slipNote(today)])]);
+  // Yesterday's slip is the missing note. Today's, and one at Willow, are only not due yet, so they stay unwritten until the shift ends.
+  const missingNotes = new Set([
+    slipNote(day(-1)),
+    ...(passed(today, slip(today).ends, 0) ? [] : [slipNote(today)]),
+    ...(passed(today, "15:00", 0) ? [] : [showcaseId(noteKey("reese", today, "day"))]),
+  ]);
   const added = worked.filter(({ note }) => !missingNotes.has(note.id));
   const noteOnFile = new Map((existing.shift_notes ?? []).map((row) => [row.id, row.deleted_at]));
   // An earlier run may have written yesterday's note, or taken back one that is no longer the slip.
@@ -783,14 +795,20 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
   const missedChecklist = (row: ReturnType<typeof checklist>) => ({
     ...row, status: "overdue", submitted_at: null, late: true, late_flagged_at: centralInstant(addDaysIso(row.week_of, 9), "08:00"), items: buildChecklistItems(), service_logs: [], attestation: null,
   });
+  // The checklist in hand: its week runs Monday to Sunday, so on a Sunday it is still last Monday's.
+  const openWeek = weekOfSundayIso(day(-1));
+  const answered = CHECKLIST_PROGRESS.first + CHECKLIST_PROGRESS.perDay * weekdayOf(day(-1));
+  const openChecklist = (row: ReturnType<typeof checklist>) => ({
+    ...row, status: "open", submitted_at: null, items: row.items.map((item, index) => (index < answered ? item : { ...item, answer: null })), service_logs: [], attestation: null,
+  });
   const missed = new Set(MISSED_CHECKLISTS.map(({ site, weeksAgo }) => `${site}|${addDaysIso(thisWeek, -7 * weeksAgo)}`));
-  const lists = [CEDAR, WILLOW].flatMap((site) => Array.from({ length: 8 }, (_, i) => addDaysIso(thisWeek, -7 * (i + 1))).map((week) => checklist(idFor("hm_weekly_checklists", { site_id: site, week_of: week }), site, week)));
+  const lists = [CEDAR, WILLOW].flatMap((site) => [...new Set([openWeek, ...Array.from({ length: 8 }, (_, i) => addDaysIso(thisWeek, -7 * (i + 1)))])].map((week) => checklist(idFor("hm_weekly_checklists", { site_id: site, week_of: week }), site, week)));
   const listed = new Set(lists.map((row) => row.id));
   for (const row of existing.hm_weekly_checklists ?? []) {
     if (listed.has(String(row.id)) || row.status === "submitted" || String(row.week_of) >= thisWeek) continue;
     lists.push(checklist(String(row.id), String(row.site_id), String(row.week_of)));
   }
-  push("hm_weekly_checklists", "upsert", lists.map((row) => (missed.has(`${row.site_id}|${row.week_of}`) ? missedChecklist(row) : row)));
+  push("hm_weekly_checklists", "upsert", lists.map((row) => (row.week_of === openWeek ? openChecklist(row) : missed.has(`${row.site_id}|${row.week_of}`) ? missedChecklist(row) : row)));
   push("qa_audits", "insert", convert(db.qaAudits), "agency_id,site_id,year,quarter");
   push("qa_audit_items", "insert", convert(db.qaAuditItems, { rename: { key: "item_key" }, add: { scored_at: at(-20) } }), "audit_id,item_key");
   push("qa_schedules", "insert", convert(db.qaSchedules), "agency_id,site_id");
@@ -834,7 +852,7 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
   push("staff_certificates", "upsert", members.flatMap((member, index) => ([
     ["CPR & First Aid", 730, 300], ["Level 1 Medication Aide (L1MA)", 730, 500], ["Insulin Administration", 730, 450], ["CPI", 730, member.username === "casey.adams" ? 26 : 380], ["PBS", 730, 410],
     ["Relias Driving Certificate", 365, 240], ["Driver's License", 1460, 600], ["TB Screening", 365, 200],
-  ] as const).map(([name, term, left]) => ({
+  ] as const).map(([name, term, current]) => ({ name, term, left: index < roster.length && name === RENEW_SOON[index % RENEW_SOON.length] ? 18 : current })).map(({ name, term, left }) => ({
     // Audit Me looks for these two by the app's own short names; the CPI row keeps the id it was first given.
     id: showcaseId(`certificate:${member.username}:${name === "CPI" ? "Crisis Prevention (CPI)" : name}`), agency_id: AGENCY_ID, user_id: member.id, cert_name: name, issued_on: day(left + index - term), expires_on: day(left + index), entered_by: member.id === sarah.id ? james.id : sarah.id,
   }))));

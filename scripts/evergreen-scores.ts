@@ -17,6 +17,7 @@ import { isSiteReviewInPlace, normalizeSiteFacts } from "../src/data/siteReview"
 import { DEMO_PASSWORD, type SessionUser } from "../src/data/types";
 import { consentRequirementItems } from "../src/features/overview/consentCompliance";
 import { housePool } from "../src/features/overview/houseCompliance";
+import { loadTodayTracking } from "../src/features/mobile/useTodayTracking";
 import { buildScoreSet, scoreOf, type ScoreKind, type ScorePool } from "../src/features/scores/scoreModel";
 import { currentWeekStart, coverageQueryWindow } from "../src/features/coverage/coverageWeek";
 
@@ -34,6 +35,9 @@ export function standingProblems(found: Awaited<ReturnType<typeof readEvergreenS
   for (const house of found.houses) {
     inBand(`${house.name} ring`, house.ring);
     if (!house.agency.attention.length || !house.dmh.attention.length) problems.push(`${house.name} has an empty attention list`);
+  }
+  for (const house of found.houses) {
+    if (house.today.percent <= 0 || house.today.percent >= 100) problems.push(`${house.name} reads ${house.today.percent}% on the phone's Today's tracking, which should be under way`);
   }
   const notes = found.houses.flatMap((house) => house.due.filter((item) => item.kind === "shift_note"));
   if (notes.length !== 1 || !notes[0].staff) problems.push(`expected one missing Shift note with a name on it, found ${notes.length}`);
@@ -56,6 +60,9 @@ export async function readEvergreenScores(api: HostedApi, session: SessionUser, 
   ]);
   const latest = sites.flatMap((site) => audits.filter((row) => row.siteId === site.id && row.status === "finalized").sort((a, b) => b.year - a.year || b.quarter - a.quarter).slice(0, 1));
   const qaAudits = await Promise.all(latest.map(async (audit) => ({ audit, items: await api.getQaAuditItems(audit.id) })));
+
+  // Today's tracking on the phone's Home, as this administrator sees it.
+  const tracking = await Promise.all(sites.map((site) => loadTodayTracking({ api, roleKey: session.roleKey, siteId: site.id, people: people.filter((person) => person.siteId === site.id), canChecklist: true })));
 
   // The Dashboard and house donuts (useScoreSet).
   const consent = { kind: "ready" as const, items: consentRequirementItems(consents, new Map(sites.map((site) => [site.id, site.name]))) };
@@ -84,6 +91,7 @@ export async function readEvergreenScores(api: HostedApi, session: SessionUser, 
       /** The Overview's house ring. */
       ring: housePool(site.name, workspace.requirements, consent).population.score,
       ...scoresFor([site.id]),
+      today: { percent: tracking[index].summary.overallPercent, parts: tracking[index].summary.segments.map((part) => `${part.label} ${part.fractionText}`) },
       /** The house page's "Due items": yesterday's notes and today's doses. */
       due: due[index].items.map((item) => ({ kind: item.kind, severity: item.severity, person: item.individualName, staff: item.shift?.staffName ?? null, text: `${item.title} · ${item.line2} · ${item.line3}` })),
       /** The house page's Coverage tab: ended shifts this week with something missing, by owner. */
@@ -107,6 +115,7 @@ async function main() {
   console.log(`Audit Me ${found.audit.score}`);
   for (const [name, row] of [["All homes", found.combined], ...found.houses.map((house) => [house.name, house] as const)] as const) console.log(`${name}: Agency ${row.agency.score}, DMH ${row.dmh.score}, QA ${row.qa.score}`);
   for (const house of found.houses) {
+    console.log(`${house.name} phone Home, today: ${house.today.percent}% (${house.today.parts.join(", ")})`);
     for (const row of house.due) console.log(`${house.name} due: ${row.text}`);
     for (const row of house.missingByShift) console.log(`${house.name} shift ${row.startsAt}, ${row.owner}: ${row.missing.join("; ")}`);
   }

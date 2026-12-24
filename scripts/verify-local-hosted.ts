@@ -31,7 +31,7 @@ const session = await api.signIn({ agencyCode: 'EVERGREEN-MO', username: 'sarah.
 // Before this check adds records of its own: the seeded demo reads healthy but not perfect, from the records alone.
 const standing = await readEvergreenScores(api, session);
 assert.deepEqual(standingProblems(standing), []);
-console.log(`PASS demo standing: Audit Me ${standing.audit.score}, Agency ${standing.combined.agency.score}, DMH ${standing.combined.dmh.score}, QA ${standing.combined.qa.score}`);
+console.log(`PASS demo standing: Audit Me ${standing.audit.score}, Agency ${standing.combined.agency.score}, DMH ${standing.combined.dmh.score}, QA ${standing.combined.qa.score}, phone today ${standing.houses.map((house) => `${house.name} ${house.today.percent}% (${house.today.parts.join(", ")})`).join("; ")}`);
 const suffix = Date.now();
 const site = await api.createSite({ name: `Audit test ${suffix}`, address: '100 Fictional Lane', programName: 'Audit verification' });
 const person = await api.createIndividual({ fullName: `Fictional audit ${suffix}`, dateOfBirth: '1990-03-01', siteId: site.id });
