@@ -76,6 +76,37 @@ test.describe("desktop", () => {
   });
 });
 
+for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+  test(`T744: the result count is the first line of the search panel and stays there (${viewport.width}px)`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    if (viewport.width === 390) {
+      await signInPhone(page);
+      await go(page, "#/individuals");
+      await page.getByRole("button", { name: "Open search" }).click();
+    } else await signIn(page);
+    const field = page.getByLabel("Search people, homes, and requirements");
+    await field.fill("cedar", { timeout: 30_000 });
+    const panel = page.locator(".search-results");
+    const shown = panel.locator(".search-count");
+    await expect(shown).toHaveText(/^\d+ results shown$/);
+    await expect(shown).toBeInViewport({ ratio: 1 });
+    await expect(page.locator(".global-search [role=status]")).toHaveText(await shown.innerText());
+    await panel.evaluate((el) => Promise.all(el.getAnimations().map((run) => run.finished)));
+    const offset = async () => (await shown.boundingBox())!.y - (await panel.boundingBox())!.y;
+    expect(await offset()).toBeLessThan(4);
+    const rowTop = (await panel.getByRole("option").first().boundingBox())!.y;
+    expect(rowTop).toBeGreaterThan((await shown.boundingBox())!.y + (await shown.boundingBox())!.height - 1);
+    if (viewport.width === 390) {
+      expect(await panel.evaluate((el) => ((el.scrollTop = el.scrollHeight), el.scrollTop))).toBeGreaterThan(0);
+      expect(await offset()).toBeLessThan(4);
+    }
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/t744-${viewport.width}.png` });
+    await field.fill("zzzz");
+    await expect(panel).toContainText("No matching records");
+    await expect(shown).toHaveCount(0);
+  });
+}
+
 for (const { name, viewport, pick } of [
   { name: "390px", viewport: { width: 390, height: 844 }, pick: false },
   { name: "Mobile view on a 1280px window", viewport: { width: 1280, height: 800 }, pick: true },
