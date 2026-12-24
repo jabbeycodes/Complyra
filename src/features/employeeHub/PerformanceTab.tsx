@@ -389,7 +389,7 @@ export function PerformanceTab({
               <input
                 value={signature}
                 onChange={(e) => setSignature(e.target.value)}
-                placeholder={session.fullName}
+                placeholder={plainText(session.fullName)}
                 autoComplete="name"
               />
             </label>
@@ -547,7 +547,7 @@ export function PerformanceTab({
               <input
                 value={signature}
                 onChange={(e) => setSignature(e.target.value)}
-                placeholder={session.fullName}
+                placeholder={plainText(session.fullName)}
                 autoComplete="name"
               />
             </label>

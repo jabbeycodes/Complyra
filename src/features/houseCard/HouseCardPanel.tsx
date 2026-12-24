@@ -800,7 +800,7 @@ export default function HouseCardPanel({
               <input
                 type="text"
                 value={signature}
-                placeholder={session.fullName}
+                placeholder={plainText(session.fullName)}
                 onChange={(e) => setSignature(e.target.value)}
               />
             </label>
