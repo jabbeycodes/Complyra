@@ -897,7 +897,7 @@ h1 {
 }
 .stat-value > .stat-descriptor {
   font:
-    400 10px "DM Sans Variable",
+    400 13px "DM Sans Variable",
     sans-serif;
   letter-spacing: 0;
   color: var(--color-h-4a4036);

@@ -459,6 +459,7 @@
 }
 .dash-legend-row strong { font-variant-numeric: tabular-nums; }
 .dash-legend-row small {
+  font-size: 13px;
   color: var(--color-text-quiet);
   text-align: right;
   font-variant-numeric: tabular-nums;

@@ -744,12 +744,12 @@
  *     line at 390px, and every item stays a 48px+ target.
  * ---------------------------------------------------------------- */
 .msh-bottomnav[data-count="5"] {
-  padding-inline: 8px;
+  padding-inline: 6px;
 }
 .msh-bottomnav[data-count="5"] .msh-nav-bead {
-  --slot: calc((100% - 16px - 2px * (var(--nav-count) - 1)) / var(--nav-count));
-  left: calc(8px + var(--nav-index) * (var(--slot) + 2px));
-  right: calc(8px + (var(--nav-count) - 1 - var(--nav-index)) * (var(--slot) + 2px));
+  --slot: calc((100% - 12px - 2px * (var(--nav-count) - 1)) / var(--nav-count));
+  left: calc(6px + var(--nav-index) * (var(--slot) + 2px));
+  right: calc(6px + (var(--nav-count) - 1 - var(--nav-index)) * (var(--slot) + 2px));
 }
 .msh-bottomnav[data-count="5"] .msh-nav-item {
   min-width: 0;
@@ -757,8 +757,12 @@
 }
 .msh-bottomnav[data-count="5"] .msh-nav-label {
   font-size: 13px;
-  letter-spacing: 0;
+  letter-spacing: -0.03em;
   white-space: nowrap;
+}
+/* The bead and ink mark the open tab; one weight keeps "Dashboard" inside it. */
+.msh-bottomnav[data-count="5"] .msh-nav-item.active .msh-nav-label {
+  font-weight: 700;
 }
 
 /* Forced colors drop backgrounds and shadows, so the selection shapes

@@ -1814,8 +1814,7 @@ button.msh-site-chip:active,
 }
 
 .msh-nav-label {
-  /* 12px: at 13px "Dashboard" fills its fifth of a 390px bar edge to edge. */
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.01em;
 }
