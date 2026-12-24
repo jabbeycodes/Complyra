@@ -4,6 +4,9 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
+-- Newer storage builds refuse direct SQL deletes from storage.objects unless
+-- this is set. Here it lets the delete reach the policies under test.
+select set_config('storage.allow_delete_query', 'true', true);
 select plan(55);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 

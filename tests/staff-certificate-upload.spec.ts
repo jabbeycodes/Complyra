@@ -104,6 +104,8 @@ test("phone: a DSP sends a photo, HR sends it back with a reason, and nothing on
   await form.getByLabel("What is it for?").selectOption({ label: TYPE });
   await form.getByLabel("Name on the certificate").fill("Course card");
   await form.getByLabel("Date completed").fill("2026-09-01");
+  // The dialog scales up as it opens; measure it once it has settled.
+  await form.evaluate((el) => Promise.all(el.getAnimations().map((run) => run.finished)));
   for (const control of await form.locator("input, select, button[type=submit]").all()) {
     expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(48);
   }
