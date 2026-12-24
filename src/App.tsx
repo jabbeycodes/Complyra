@@ -61,10 +61,11 @@ import {
   ChartColumn,
 } from "lucide-react";
 import Dashboard from "./Dashboard";
-import MobileShell, { type ShellView } from "./features/mobile/MobileShell";
+import MobileShell, { shellSites, type ShellView } from "./features/mobile/MobileShell";
 import PlatformBottomNav from "./features/mobile/PlatformBottomNav";
-import { activeBottomNavForPage, type BottomNavId } from "./features/mobile/bottomNav";
-import { desktopTargetFor, opensPageFromPhone, PAGE_OVER_SHELL, restoredShellView, shellOwnsRoute } from "./features/mobile/desktopSwitch";
+import { activeBottomNavForPage, currentTileForPage, tileTarget, type BottomNavId } from "./features/mobile/bottomNav";
+import type { MobileTileId } from "./features/mobile/tiles";
+import { desktopTargetFor, opensPageFromPhone, PAGE_OVER_SHELL, restoredShellView, shellOwnsRoute, staysOpenInMobileView } from "./features/mobile/desktopSwitch";
 import "./features/mobile/mobile.css";
 import GlobalSearch from "./components/GlobalSearch";
 import NotificationBell from "./features/notifications/NotificationBell";
@@ -116,7 +117,7 @@ import AgencyLogoStep from "./auth/AgencyLogoStep";
 import { logoStepSkipped, needsLogoStep, rememberLogoStepSkipped } from "./auth/logoStep";
 import ChangePasswordScreen from "./auth/ChangePasswordScreen";
 import PendingAgencyScreen from "./auth/PendingAgencyScreen";
-import { signatureCount } from "./pdf/acknowledgmentPdf";
+import { countSignatures, planSignatureLine } from "./data/planSignatures";
 import AcknowledgmentSheet from "./features/AcknowledgmentSheet";
 import AddIndividualForm from "./features/AddIndividualForm";
 import IntakeWorkspace from "./features/intake/IntakeWorkspace";
@@ -171,7 +172,7 @@ const RoleDashboardPage = lazy(() => import("./features/dashboards/RoleDashboard
 const ScoresGuidePage = lazy(() => import("./features/scoresGuide/ScoresGuidePage"));
 // LIFEPATH-P4-IMPORT (certificates)
 import { Award, ShieldAlert } from "lucide-react";
-import { chartAccessNotice, siteAccessNotice, type AccessNotice } from "./features/access/accessNotice";
+import { chartAccessNotice, sheetAccessNotice, siteAccessNotice, type AccessNotice } from "./features/access/accessNotice";
 import { ActivityLog } from "./features/ActivityLog";
 import CertificateManager from "./features/certificates/CertificateManager";
 const CommandCenter = lazy(() => import("./components/CommandCenter"));
@@ -380,8 +381,9 @@ function WorkspaceApp() {
   // PCSP-DOCUMENTS-MOUNT (2026-11-12): the upload card hands a finished
   // extraction to the review page through this selection; null shows the
   // review queue itself.
+  // F-541-1: the address names the open review, so a link or reload reopens it.
   const [extractionUploadId, setExtractionUploadId] = useState<string | null>(
-    null,
+    () => parseRouteHash(window.location.hash)?.uploadId ?? null,
   );
   const notifications = useWorkspaceNotifications();
   // MESSAGING: unread total for the nav badge + chart deep-link focus.
@@ -450,6 +452,8 @@ function WorkspaceApp() {
   const [chartReturn, setChartReturn] = useState<{ page: string; siteId: string | null } | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [packet, setPacket] = useState<PacketDetail | null>(null);
+  // F-541-1: a sheet's address waiting for the workspace to load.
+  const [pendingSheetId, setPendingSheetId] = useState<string | null>(null);
   const [globalQuery, setGlobalQuery] = useState("");
   // Header search dropdown visibility is explicit state: it used to be a
   // pure function of the query text, so it stayed rendered (over unrelated
@@ -516,12 +520,11 @@ function WorkspaceApp() {
   // this once at mount; it remounts on every return from a deep link.
   const [shellStart, setShellStart] = useState<{
     view: ShellView;
-    sheet: boolean;
+    hubSection?: "timeclock";
   }>(() => ({
     // T171 shell leg: a reload comes back to the shell screen it left
     // (kept in the reloaded entry's history.state, see restoredShellView).
     view: (restoredShellView(window.history.state) as ShellView | null) ?? "home",
-    sheet: false,
   }));
   // The restored screen is a one-time start: once the shell has rendered
   // with it, later returns to the shell start from their own intent (the
@@ -533,7 +536,7 @@ function WorkspaceApp() {
     shellRestorePending.current = false;
     setShellStart((current) => ({ ...current, view: "home" }));
   }, [shellRendered]);
-  const goShellDestination = (id: BottomNavId) => {
+  const goShellDestination = (id: Exclude<BottomNavId, "more">) => {
     // The Dashboard tab opens the Dashboard page itself (PR #430) — it is
     // a platform page, so the pill stays on the page layout.
     if (id === "dashboard") {
@@ -547,11 +550,28 @@ function WorkspaceApp() {
           : id === "people"
             ? "people"
             : "home",
-      sheet: id === "more",
     });
     giveAddressToShell();
     if (viewMode === "desktop") pickViewMode("mobile");
     else setForceDesktop(false);
+  };
+  // A screen picked in the More sheet over a full page. The page keeps its
+  // own history entry, so Back returns to it.
+  const openShellFromPage = (view: ShellView, hubSection?: "timeclock") => {
+    setShellStart({ view, hubSection });
+    setMessageThreadId(null);
+    window.history.pushState(null, "", window.location.hash);
+    giveAddressToShell();
+    setForceDesktop(false);
+  };
+  const openTileFromPage = (id: MobileTileId) => {
+    const target = tileTarget(id, (next) => pageVisible(session!, next));
+    if ("view" in target) {
+      openShellFromPage(target.view as ShellView, target.hubSection);
+      return;
+    }
+    if (target.hubTab) setHubFocusTab(target.hubTab);
+    navigate(target.page);
   };
   // The full page a My Tasks row opened (null = none): the bottom nav keeps
   // Tasks marked there. A task's chart used to mark People instead.
@@ -797,7 +817,7 @@ function WorkspaceApp() {
       // A screen that needs a person picked in memory cannot come back.
       if (!restored) window.history.replaceState({ mobileView: "home" }, "");
       shellRestorePending.current = restored !== null && restored !== "home";
-      setShellStart({ view: restored ?? "home", sheet: false });
+      setShellStart({ view: restored ?? "home" });
       setForceDesktop(false);
     };
     window.addEventListener("popstate", onPop);
@@ -842,6 +862,10 @@ function WorkspaceApp() {
       setPage(route.page);
       if (route.hubTab) setHubFocusTab(route.hubTab);
       if (route.page === "Messages") setMessageThreadId(route.threadId ?? null);
+      if (route.page === "Extraction review") setExtractionUploadId(route.uploadId ?? null);
+      // Back from a sheet closes it; its own address opens it.
+      setPacket(null);
+      setPendingSheetId(route.packetId ?? null);
       if (route.page === "Event report") setEventReportId(route.reportId ?? null);
       // Old label bookmarks and notification paths settle on the page's slug.
       const canonical = routeHash(route);
@@ -895,6 +919,18 @@ function WorkspaceApp() {
       window.history.replaceState(null, "", routeHash({ page: "Sites & programs" }));
     }
   }, [pendingRoute, session, workspace]);
+  // F-541-1: only a sheet already in this viewer's own list opens.
+  useEffect(() => {
+    if (!pendingSheetId || !session || !workspace) return;
+    setPendingSheetId(null);
+    const sheet = packetsVisibleTo(session, workspace.packets).find((row) => row.packet.id === pendingSheetId);
+    if (sheet) {
+      setPacket(sheet);
+      return;
+    }
+    setAccessNotice(sheetAccessNotice());
+    window.history.replaceState(null, "", routeHash({ page: "Acknowledgments" }));
+  }, [pendingSheetId, session, workspace]);
   // KIOSK-TIME-CLOCK: keep the standalone kiosk screen in sync with the hash.
   useEffect(() => {
     const syncKioskHash = () => setKioskHash(window.location.hash);
@@ -1250,6 +1286,8 @@ function WorkspaceApp() {
     // menu used to open the desktop board under that same address, so a
     // reload swapped the screen and took the menu away with it.
     if (next === "Scheduling" && inMobileContext && !session!.platformAdmin) setForceDesktop(false);
+    // Opening the page lands on the list, not on the review last opened.
+    if (next === "Extraction review") setExtractionUploadId(null);
     setPage(next);
     setStatus(nextStatus);
     setQuery("");
@@ -1338,10 +1376,31 @@ function WorkspaceApp() {
     );
   }
 
-  function handleDocumentUploaded(uploadId: string) {
+  // F-541-1: one review and one sheet each have an address, like a message
+  // thread: opening is a new history entry (Back returns to the list),
+  // closing settles the entry on the list.
+  function openReview(uploadId: string | null) {
     setExtractionUploadId(uploadId);
+    if (uploadId) {
+      pushRoute(routeHash({ page: "Extraction review", uploadId }));
+      startAtTop();
+    } else window.history.replaceState(null, "", routeHash({ page: "Extraction review" }));
+  }
+  function openSheet(sheet: PacketDetail) {
+    setPacket(sheet);
+    pushRoute(routeHash({ page: "Acknowledgments", packetId: sheet.packet.id }));
+  }
+  function closeSheet() {
+    setPacket(null);
+    if (parseRouteHash(window.location.hash)?.packetId) {
+      window.history.replaceState(null, "", routeHash({ page: "Acknowledgments" }));
+    }
+  }
+
+  function handleDocumentUploaded(uploadId: string) {
     if (session && canReviewDocuments(session)) {
       navigate("Extraction review");
+      openReview(uploadId);
     } else {
       notify("Extraction is ready for review.");
     }
@@ -1688,7 +1747,7 @@ function WorkspaceApp() {
             }
           }}
           startView={shellStart.view}
-          startSheetOpen={shellStart.sheet}
+          startHubSection={shellStart.hubSection}
           // T592/T618: the phone inbox reads and writes the same route state
           // as the desktop Messages page (#/messages/<id>).
           messagesRouted={page === "Messages"}
@@ -1791,9 +1850,6 @@ function WorkspaceApp() {
                 <button
                   key={name}
                   onClick={() => {
-                    // A fresh nav entry lands on the review queue, not on
-                    // whichever extraction was last selected.
-                    if (name === "Extraction review") setExtractionUploadId(null);
                     navigate(name);
                   }}
                   aria-current={page === name ? "page" : undefined}
@@ -1848,7 +1904,10 @@ function WorkspaceApp() {
           )}
           <button
             className="nav-item"
-            onClick={() => pickViewMode("mobile")}
+            onClick={() => {
+              pickViewMode("mobile");
+              if (staysOpenInMobileView(page)) setForceDesktop(true);
+            }}
           >
             <Smartphone size={18} />
             <span>Mobile view</span>
@@ -1897,7 +1956,7 @@ function WorkspaceApp() {
             {returnToShell && (
               <ShellReturnButton
                 onReturn={() => {
-                  setShellStart({ view: "home", sheet: false });
+                  setShellStart({ view: "home" });
                   giveAddressToShell();
                   setForceDesktop(false);
                 }}
@@ -3198,10 +3257,10 @@ function WorkspaceApp() {
                     title="Acknowledgments"
                     description="One sheet per person. Export includes anyone who has not signed."
                   />
-                  <section className="panel">
+                  <section className="panel ack-list">
                     {visiblePackets.length ? (
                       <div className="table-scroll">
-                        <table>
+                        <table data-stack="">
                           <thead>
                             <tr>
                               <th>Individual</th>
@@ -3223,7 +3282,7 @@ function WorkspaceApp() {
                                   <td>
                                     <button
                                       className="table-title"
-                                      onClick={() => setPacket(item)}
+                                      onClick={() => openSheet(item)}
                                     >
                                       {plainText(item.individual.fullName)}
                                     </button>
@@ -3231,9 +3290,9 @@ function WorkspaceApp() {
                                       DOB {formatDateLong(item.individual.dateOfBirth)}
                                     </span>
                                   </td>
-                                  <td>{item.packet.whatAcknowledging}</td>
-                                  <td>{signatureCount(item.rows)}</td>
-                                  <td>
+                                  <td data-label="Document">{item.packet.whatAcknowledging}</td>
+                                  <td data-label="Signatures">{planSignatureLine(countSignatures(item.rows))}</td>
+                                  <td data-label="Status">
                                     <Badge
                                       status={
                                         item.packet.status === "open"
@@ -3245,7 +3304,7 @@ function WorkspaceApp() {
                                   <td>
                                     <button
                                       className="text-button"
-                                      onClick={() => setPacket(item)}
+                                      onClick={() => openSheet(item)}
                                     >
                                       Open sheet <ArrowRight size={14} />
                                     </button>
@@ -3386,7 +3445,7 @@ function WorkspaceApp() {
               {page === "Extraction review" && (
                 <ExtractionReviewPage
                   initialUploadId={extractionUploadId}
-                  onSelectUpload={setExtractionUploadId}
+                  onSelectUpload={openReview}
                   onOpenChart={(name, sectionId) => openPersonChart(name, sectionId)}
                 />
               )}
@@ -4282,7 +4341,7 @@ function WorkspaceApp() {
       {packet && (
         <Modal
           title="PCSP acknowledgment sheet"
-          onClose={() => setPacket(null)}
+          onClose={closeSheet}
           wide
         >
           <AcknowledgmentSheet
@@ -4290,7 +4349,8 @@ function WorkspaceApp() {
               workspace.packets.find((item) => item.packet.id === packet.packet.id) ??
               packet
             }
-            onClose={() => setPacket(null)}
+            document={data.plans.find((item) => item.id === packet.version.id)}
+            onClose={closeSheet}
           />
         </Modal>
       )}
@@ -4320,6 +4380,11 @@ function WorkspaceApp() {
             activeId={activeBottomNavForPage(page)}
             onDestination={goShellDestination}
             fromTasks={taskPage === page}
+            currentTile={() => currentTileForPage(page, parseRouteHash(window.location.hash)?.hubTab)}
+            onTile={openTileFromPage}
+            onSwitchHome={shellSites(session, workspace).length > 1 ? () => openShellFromPage("sites") : undefined}
+            onDesktopView={() => pickViewMode("desktop")}
+            onSignOut={() => void signOut()}
           />
         )}
     </div>

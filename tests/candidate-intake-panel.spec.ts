@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "./fixtures";
+import { test, expect, hubSection, openHubSection, type Page } from "./fixtures";
 
 /**
  * Candidate intake runs only against hosted Supabase (the RPCs hold the
@@ -24,13 +24,16 @@ for (const [label, width] of [["desktop", 1440], ["phone", 390]] as const) {
     await openEmployeeHub(page);
     await page.setViewportSize({ width, height: 900 });
 
-    const tabs = page.getByRole("tablist").first();
-    await expect(tabs).toBeVisible();
+    // On a phone the tabs are one button and a list (T754).
+    const phone = label === "phone";
+    if (phone) await expect(hubSection(page)).toBeVisible();
+    else await expect(page.getByRole("tablist").first()).toBeVisible();
     await expect(page.getByRole("tab", { name: "Candidates" })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Candidate intake" })).toHaveCount(0);
 
     // Another hub tab still opens and renders.
-    await page.getByRole("tab", { name: "Team Compliance" }).click();
+    if (phone) await openHubSection(page, "Team Compliance");
+    else await page.getByRole("tab", { name: "Team Compliance" }).click();
     await expect(page.getByRole("region", { name: "Team compliance" })).toBeVisible();
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

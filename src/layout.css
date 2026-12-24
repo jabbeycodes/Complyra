@@ -427,12 +427,11 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
 
 /* ---- 5. Tab strips ---- */
 /* One row that scrolls sideways; the page brings the selected tab into
-   view. Wrapped onto ten rows, the Hub's tabs filled a phone's first
-   screen and the chart's covered a third of it while reading. */
+   view. Wrapped, the chart's covered a third of the screen while reading.
+   (The Employee Hub's twenty tabs are a SectionPicker here, T754.) */
 @media (max-width: 900px) {
   .tabs,
-  .chart-section-nav ul,
-  .hub-page .hub-tabs-wrap {
+  .chart-section-nav ul {
     flex-wrap: nowrap;
     max-width: 100%;
     overflow-x: auto;
@@ -442,37 +441,12 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
     white-space: nowrap;
   }
   .tabs::-webkit-scrollbar,
-  .chart-section-nav ul::-webkit-scrollbar,
-  .hub-page .hub-tabs-wrap::-webkit-scrollbar {
+  .chart-section-nav ul::-webkit-scrollbar {
     display: none;
   }
   .tabs > button,
-  .chart-section-nav li,
-  .hub-page .hub-tab {
+  .chart-section-nav li {
     flex: none;
-  }
-  .hub-page .hub-tabs-wrap {
-    margin-inline: calc(-1 * var(--page-inline));
-    padding: 2px var(--page-inline);
-    max-width: none;
-  }
-  /* T724: a tab cut by the screen's edge read as a layout fault. It fades
-     out on whichever side still has more tabs, so the row reads as one that
-     continues. Without scroll-driven animations only the right side fades. */
-  .hub-page .hub-tabs-wrap {
-    mask-image: linear-gradient(
-      to right,
-      transparent,
-      #000 var(--tabs-more-left),
-      #000 calc(100% - var(--tabs-more-right)),
-      transparent
-    );
-  }
-  @supports (animation-timeline: scroll(self inline)) {
-    .hub-page .hub-tabs-wrap {
-      animation: tabs-more linear both;
-      animation-timeline: scroll(self inline);
-    }
   }
   .chart-section-nav {
     /* Measured by ChartSectionNav (T579); the old guess is the fallback. */
@@ -853,20 +827,4 @@ main .checkbox-row input[type="checkbox"],
 }
 .app-shell.mobile-context .menu-grid-cell + .menu-grid-cell {
   border-top: 1px dashed var(--color-h-e2ded7);
-}
-
-@property --tabs-more-left {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-@property --tabs-more-right {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 40px;
-}
-@keyframes tabs-more {
-  0% { --tabs-more-left: 0px; --tabs-more-right: 40px; }
-  4%, 96% { --tabs-more-left: 40px; --tabs-more-right: 40px; }
-  100% { --tabs-more-left: 40px; --tabs-more-right: 0px; }
 }

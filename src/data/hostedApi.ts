@@ -5,6 +5,7 @@ import {
   type HousePhoneClock,
 } from "./housePhoneClock";
 import { chartCarePlan, chartCarePlanWaiting } from "./chartCarePlan";
+import { countSignatures, withSheetCounts } from "./planSignatures";
 import {
   mapIntakeDraft,
   normalizeIntakeDraftFields,
@@ -4120,6 +4121,8 @@ export class HostedApi implements ComplyraApi {
         userId: String(row.user_id),
         siteId: (row.site_id as string | null) ?? null,
         individualId: (row.individual_id as string | null) ?? null,
+        startsOn: String(row.starts_on),
+        endsOn: (row.ends_on as string | null) ?? null,
       })),
     };
     const stackFor = (person: IndividualRecord) =>
@@ -6382,13 +6385,14 @@ export class HostedApi implements ComplyraApi {
     if (!signatureName.trim() || !signatureMark) {
       throw new Error("Type your legal name and add a signature mark.");
     }
+    const signature = {
+      signature_name: signatureName.trim(),
+      signature_mark: signatureMark,
+      signed_at: new Date().toISOString(),
+    };
     const { error: updateError } = await this.client
       .from("obligation_signatures")
-      .update({
-        signature_name: signatureName.trim(),
-        signature_mark: signatureMark,
-        signed_at: new Date().toISOString(),
-      })
+      .update(signature)
       .eq("id", signatureId);
     throwIf(updateError, "Could not save the signature.");
     await this.audit(
@@ -6398,6 +6402,43 @@ export class HostedApi implements ComplyraApi {
       "obligation_signature",
       row!.id as string,
     );
+    if (item.kind === "pcsp" && item.documentVersionId) {
+      await this.signOwnSheetRow(session, item.documentVersionId, { ...signature, opened_at: String(row!.opened_at) });
+    }
+  }
+
+  /** T742: the plan signed on the chart has a signature sheet too; one signature files on both. */
+  private async signOwnSheetRow(
+    session: SessionUser,
+    documentVersionId: string,
+    signature: { signature_name: string; signature_mark: string; signed_at: string; opened_at: string },
+  ) {
+    const failed = "Your signature is saved on the chart, but not on the PCSP signature sheet. Open the sheet in Acknowledgments and sign it there.";
+    const { data: sheets, error: sheetError } = await this.client
+      .from("acknowledgment_packets")
+      .select("id, what_acknowledging")
+      .eq("document_version_id", documentVersionId)
+      .eq("status", "open");
+    if (sheetError) throw new Error(failed);
+    for (const sheet of sheets ?? []) {
+      const { data: filed, error } = await this.client
+        .from("acknowledgment_rows")
+        .update(signature)
+        .eq("packet_id", sheet.id)
+        .eq("user_id", session.userId)
+        .is("signed_at", null)
+        .select("id");
+      if (error) throw new Error(failed);
+      for (const row of filed ?? []) {
+        await this.audit(
+          session,
+          "acknowledgment.signed",
+          `${session.fullName} signed ${sheet.what_acknowledging} from the chart`,
+          "acknowledgment_row",
+          row.id as string,
+        );
+      }
+    }
   }
 
   async submitPlanPacket(individualId: string) {
@@ -9276,12 +9317,10 @@ export class HostedApi implements ComplyraApi {
     const items = input.obligations.filter((item) => item.individualId === person.id);
     const views = sortObligations(items).map((item) => {
       const itemSigs = input.signatures.filter((row) => row.obligationId === item.id);
-      return {
-        item,
-        mySignature: itemSigs.find((row) => row.userId === session.userId) ?? null,
-        signedCount: itemSigs.filter((row) => row.signedAt).length,
-        assignedCount: itemSigs.length,
-      };
+      return withSheetCounts(
+        { item, mySignature: itemSigs.find((row) => row.userId === session.userId) ?? null, ...countSignatures(itemSigs) },
+        input,
+      );
     });
     const required = views.filter((view) => view.item.mode === "required");
     const checked = views.filter((view) => view.item.mode === "checked");

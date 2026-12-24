@@ -6,7 +6,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { chartCarePlan, chartCarePlanWaiting, planSignatureLine, type CarePlanSources } from "./chartCarePlan";
+import { chartCarePlan, chartCarePlanWaiting, type CarePlanSources } from "./chartCarePlan";
+import { planSignatureLine } from "./planSignatures";
 import { individualReadinessFrom } from "./individualReadiness";
 import { HostedApi } from "./hostedApi";
 import { LocalApi, MemoryStore } from "./localApi";
