@@ -11,24 +11,30 @@ import {
 } from "lucide-react";
 import { Badge, formatDateLong } from "../components";
 import { useData } from "../data/DataProvider";
+import { countSignatures, planSignatureLine } from "../data/planSignatures";
+import { confirmingStaffIds, planStaffLine, sheetForReadiness } from "../data/planStaff";
 import { downloadBlob } from "../data/openFile";
 import { can, isPrivileged } from "../data/status";
 import type { PacketDetail } from "../data/types";
+import type { Plan } from "../domain";
 import {
   buildAcknowledgmentPdf,
   packetFileName,
-  signatureCount,
   sortAcknowledgmentRows,
 } from "../pdf/acknowledgmentPdf";
 import { agencyStateCode, siteLocationFrom } from "../data/siteAddress";
+import DocumentFileActions from "./documents/DocumentFileActions";
 import SignaturePad from "./SignaturePad";
 import ComplyrerRecordMark from "../components/ComplyrerRecordMark";
 
 export default function AcknowledgmentSheet({
   detail,
+  document,
   onClose,
 }: {
   detail: PacketDetail;
+  /** The PCSP this sheet is for, when this viewer can read documents. */
+  document?: Plan;
   onClose: () => void;
 }) {
   const { api, session, workspace, refresh } = useData();
@@ -42,6 +48,15 @@ export default function AcknowledgmentSheet({
     session != null &&
     isPrivileged(session.role) &&
     can(session, "acknowledgments.manage");
+
+  // F-541-2: the same sentence the chart's Staff readiness shows.
+  const confirming =
+    canManage && workspace && detail.packet.status === "open"
+      ? confirmingStaffIds(
+          workspace.planStacks.find((row) => row.individualId === detail.packet.individualId)?.currentHouseStaffIds,
+          workspace.staff,
+        )
+      : null;
 
   async function run(action: () => Promise<void>) {
     setError("");
@@ -85,15 +100,19 @@ export default function AcknowledgmentSheet({
         </div>
         <div>
           <dt>Signatures</dt>
-          <dd>{signatureCount(detail.rows)}</dd>
+          <dd>{planSignatureLine(countSignatures(detail.rows))}</dd>
         </div>
       </dl>
       <p className="form-help">
         This sheet is for the PCSP document: staff who work with {plainText(detail.individual.fullName)}, and their managers.
         Staff confirm the published ISP data separately, on the chart.
       </p>
+      {confirming && (
+        <p className="ack-count-line">{planStaffLine(sheetForReadiness(detail.rows), confirming)}</p>
+      )}
+      {document && <DocumentFileActions plan={document} />}
       <div className="table-scroll">
-        <table>
+        <table data-stack="">
           <thead>
             <tr>
               <th>Staff member</th>
@@ -110,8 +129,8 @@ export default function AcknowledgmentSheet({
                     <span className="cell-sub">Added for this sheet</span>
                   ) : null}
                 </td>
-                <td>{row.signedAt ? row.signatureName : "Pending"}</td>
-                <td>
+                <td data-label="Signature">{row.signedAt ? row.signatureName : "Pending"}</td>
+                <td data-label="Date">
                   {row.signedAt
                     ? new Date(row.signedAt).toLocaleString()
                     : "—"}

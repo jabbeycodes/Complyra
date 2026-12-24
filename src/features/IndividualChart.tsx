@@ -49,6 +49,7 @@ import {
   medSupplyStatusFromInventory,
 } from "../data/complianceStatus";
 import { useData } from "../data/DataProvider";
+import { planForReadiness } from "../data/planStaff";
 import {
   canLogPrnDose,
   canRecordDelivery,
@@ -79,7 +80,7 @@ import {
 import { findAppointmentOverlaps, overlapsToConfirm, saveCheckingOverlap } from "../data/appointmentSafeguards";
 import { openPrintable, printableWithin } from "../data/openFile";
 import { settleWithin } from "../data/settleWithin";
-import { planSignatureLine } from "../data/chartCarePlan";
+import { planSignatureLine } from "../data/planSignatures";
 import { IMAGE_LIMIT_MS, imageDataUrlForPdf } from "../data/pdfImage";
 import {
   canEditCover,
@@ -1482,6 +1483,11 @@ export default function IndividualChart({
             checklist the first time they are assigned. They check off each
             item, then sign. House manager countersigns.
           </p>
+          {stack.carePlan && (
+            <p className="stack-help">
+              These are training signatures. The PCSP is signed on its own: {planSignatureLine(stack.carePlan)}.
+            </p>
+          )}
           {houseTraining.length === 0 && (
             <p>No assigned staff training sheets yet.</p>
           )}
@@ -1520,6 +1526,7 @@ export default function IndividualChart({
             canViewReadiness={
               canConfigureIspData(chartSession) || hasPermission(chartSession, "acknowledgments.manage")
             }
+            planSignatures={planForReadiness(workspace, individualId)}
             shiftClock={shiftClockFromFacts(
               workspace?.sites.find((site) => site.id === chartPerson.siteId) ?? {
                 dayShiftStart: "06:00",

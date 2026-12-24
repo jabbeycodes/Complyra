@@ -5763,6 +5763,30 @@ th {
   background: var(--color-h-faf6ef);
   touch-action: none;
 }
+.ack-count-line {
+  margin: 0;
+  font-weight: 600;
+}
+/* F-541-1: 48px targets on the sheet, its list and the review list. */
+.ack-list :is(.table-title, .text-button),
+.ack-sheet .button,
+.ack-sheet :is(input, select),
+.doc-queue-row .button {
+  min-height: var(--tap-min);
+}
+.extraction-review {
+  display: contents;
+}
+@media (max-width: 860px) {
+  .extraction-review :is(.button, select, input:not([type="checkbox"], [type="radio"])),
+  .candidate-preview .button,
+  .modal-head .icon-button {
+    min-height: var(--tap-min);
+  }
+  .modal-head .icon-button {
+    min-width: var(--tap-min);
+  }
+}
 .ack-sign,
 .ack-manage {
   display: grid;

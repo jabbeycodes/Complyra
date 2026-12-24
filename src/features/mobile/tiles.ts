@@ -39,7 +39,9 @@ export type MobileTileId =
   | "reports"
   | "documents"
   | "binderBoard"
-  | "qaReview";
+  | "qaReview"
+  | "pcspReviews"
+  | "signatureSheets";
 
 export interface MobileTile {
   id: MobileTileId;
@@ -234,6 +236,20 @@ const TILE_DEFS: {
     label: "QA Review",
     hint: "Quarterly audits for this home",
     visible: (ctx) => ctx.canPage("QA Review"),
+  },
+  {
+    // F-541-1: the two PCSP pages had no door on a phone. Each follows its
+    // own desktop page gate (documents.review; sign_own / manage / audit).
+    id: "pcspReviews",
+    label: "PCSP reviews",
+    hint: "Check what was read from an uploaded plan",
+    visible: (ctx) => ctx.canPage("Extraction review"),
+  },
+  {
+    id: "signatureSheets",
+    label: "Signature sheets",
+    hint: "Read a PCSP, sign it, see who has signed",
+    visible: (ctx) => ctx.canPage("Acknowledgments"),
   },
 ];
 

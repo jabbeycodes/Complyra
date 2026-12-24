@@ -116,6 +116,8 @@ const ACTIVE_BY_PAGE: Record<string, BottomNavId> = {
   "Report Library": "more",
   // T735: the document records. (The Binder Board is an Employee Hub tab.)
   Documents: "more",
+  "Extraction review": "more", // F-541-1
+  Acknowledgments: "more", // F-541-1
   "QA Review": "more",
   Messages: "more",
 };
@@ -167,6 +169,8 @@ const TILE_TARGETS: Record<Exclude<MobileTileId, "checklists">, TileTarget> = {
   houseCard: { view: "housecard" },
   reports: { view: "reports" },
   documents: { page: "Documents" },
+  pcspReviews: { page: "Extraction review" },
+  signatureSheets: { page: "Acknowledgments" },
   binderBoard: { page: "Employee Hub", hubTab: "binder-board" },
   qaReview: { view: "qa" },
   staff: { page: "Staff" },
@@ -179,6 +183,8 @@ export function tileTarget(id: MobileTileId, canPage: (page: string) => boolean)
 const TILE_BY_PAGE: Record<string, MobileTileId> = {
   Appointments: "appointments",
   Documents: "documents",
+  "Extraction review": "pcspReviews",
+  Acknowledgments: "signatureSheets",
   "Employee Hub": "myHub",
   "Weekly checklist": "checklists",
   "Checklist assignments": "checklists",

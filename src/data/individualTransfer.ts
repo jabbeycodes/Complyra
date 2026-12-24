@@ -170,6 +170,8 @@ export interface HouseStaffAssignment {
   userId: string;
   siteId: string | null;
   individualId: string | null;
+  startsOn: string;
+  endsOn: string | null;
 }
 
 /**
@@ -178,7 +180,8 @@ export interface HouseStaffAssignment {
  * person-level assignment to them (D68). The readiness item "Staff assigned
  * with a training sheet" counts only these, so after a move it recomputes
  * for the new house: the old house's training sheets stay on the chart as
- * history but no longer count.
+ * history but no longer count. An assignment counts from its first day to its
+ * last, the rule private.plan_confirming_staff() applies on hosted.
  */
 export function currentHouseStaffIds(
   person: { id: string; siteId: string | null | undefined },
@@ -195,6 +198,7 @@ export function currentHouseStaffIds(
   }
   for (const a of assignments) {
     if (!active.has(a.userId)) continue;
+    if (a.startsOn.slice(0, 10) > today || (a.endsOn && a.endsOn.slice(0, 10) < today)) continue;
     if (a.individualId === person.id) ids.add(a.userId);
     else if (!a.individualId && person.siteId && a.siteId === person.siteId) ids.add(a.userId);
   }

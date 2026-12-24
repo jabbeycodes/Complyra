@@ -799,7 +799,7 @@ export default function ExtractionReviewPage({
   }
 
   return (
-    <>
+    <div className="extraction-review">
       <PageHeading
         title={uploadId ? "Review extraction" : "Extraction review"}
         description={
@@ -1121,7 +1121,7 @@ export default function ExtractionReviewPage({
           <Empty title="Not found" text="That upload could not be loaded. It may have been removed." />
         </section>
       )}
-    </>
+    </div>
   );
 }
 

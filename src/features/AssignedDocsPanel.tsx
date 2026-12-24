@@ -1,4 +1,4 @@
-import { planSignatureLine } from "../data/chartCarePlan";
+import { planSignatureLine } from "../data/planSignatures";
 import { useState } from "react";
 import { Check, FileText, LockKeyhole, PenLine, Trash2 } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
