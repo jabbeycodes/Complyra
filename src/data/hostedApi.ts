@@ -20120,10 +20120,12 @@ async function signInErrorMessage(error: unknown): Promise<string> {
       if (body.code === "not_recognized" && body.error?.startsWith(LOGIN_FAILED_MESSAGE)) {
         return body.error;
       }
+      if (body.code === "not_recognized" || body.code === "invalid_input") return LOGIN_FAILED_MESSAGE;
     } catch {
-      /* fall through to the generic message */
+      /* fall through to the retry message */
     }
-    return LOGIN_FAILED_MESSAGE;
   }
+  // Anything else did not come from the function: the platform answers for it
+  // when it cannot start (BOOT_ERROR). That says nothing about the password.
   return LOGIN_RETRY_MESSAGE;
 }
