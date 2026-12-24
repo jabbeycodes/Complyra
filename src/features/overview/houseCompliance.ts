@@ -18,17 +18,47 @@
  * callers pass a ConsentScoreInput (consentCompliance.ts) and its scored
  * consent items are sliced into each house by the same site-name match,
  * so the donut, the counts, and the score all include consents. When
- * the input is "unknown" the row is flagged `consentUnknown` and its
- * figures are requirements-only — surfaces must not present them as the
- * house's final score.
+ * the input is "unknown" the row is flagged `consentUnknown` and carries
+ * no figures (T43) — surfaces show a loading state, never a partial
+ * requirements-only score.
  */
 
-import { metrics, type Requirement } from "../../domain";
+import type { Requirement } from "../../domain";
 import {
   CONSENT_SCORE_EXCLUDED,
   consentTalliesFromItems,
   type ConsentScoreInput,
 } from "./consentCompliance";
+import { poolLoadState, requirementPopulation } from "./requirementPopulation";
+
+/**
+ * THE house score pool (T43). Every surface that shows one house's
+ * compliance score — the Overview house donuts and program-site cards,
+ * the program-site page hero (on every tab of that page), the Sites
+ * list cards, and the mobile home band — builds it here, so the same
+ * house shows the same number with the same basis everywhere:
+ * the house's requirements (pending review included, Phase 7) plus,
+ * once the consent register has loaded, its scored consent items.
+ * While the register is loading or failed the population carries no
+ * figures (requirementPopulation's honest-load rule), so a partial,
+ * requirements-only number can never be shown as the house's score.
+ */
+export function housePool(
+  siteName: string,
+  requirements: Requirement[],
+  consent: ConsentScoreInput = CONSENT_SCORE_EXCLUDED,
+) {
+  const items = [
+    ...requirements.filter((r) => r.site === siteName),
+    ...(consent.kind === "ready"
+      ? consent.items.filter((r) => r.site === siteName)
+      : []),
+  ];
+  return {
+    items,
+    population: requirementPopulation(items, true, poolLoadState(consent)),
+  };
+}
 
 export interface HouseComplianceRow {
   siteId: string;
@@ -41,9 +71,11 @@ export interface HouseComplianceRow {
   overdue: number;
   dueSoon: number;
   review: number;
+  /** The shared house population (housePool) these figures come from. */
+  population: ReturnType<typeof requirementPopulation>;
   /**
-   * True when the viewer's consent register has not loaded: the row's
-   * figures exclude consents and are NOT the house's final score.
+   * True when the viewer's consent register has not loaded (or failed):
+   * the row carries no figures — the house's score is not known yet.
    */
   consentUnknown: boolean;
   /** Scored consent items in this row (empty when consents don't count). */
@@ -63,18 +95,19 @@ export function houseComplianceRows(
       ? sites.filter((s) => s.name === focusSite)
       : sites;
   return scoped.map((site) => {
-    const requirements = allItems.filter((r) => r.site === site.name);
-    const consentItems =
-      consent.kind === "ready"
-        ? consent.items.filter((r) => r.site === site.name)
-        : [];
-    const items = [...requirements, ...consentItems];
+    const { items, population } = housePool(site.name, allItems, consent);
     const tallies = consentTalliesFromItems(items);
     return {
       siteId: site.id,
       siteName: site.name,
       items,
-      ...metrics(items),
+      score: population.score,
+      total: population.total,
+      done: population.done,
+      overdue: population.overdue,
+      dueSoon: population.dueSoon,
+      review: population.review,
+      population,
       consentUnknown: consent.kind === "unknown",
       consentTotal: tallies.total,
       consentCurrent: tallies.current,

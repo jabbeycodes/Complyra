@@ -47,6 +47,19 @@ export function desktopTargetFor(input: {
 }
 
 /**
+ * T592/T618: pages whose address the phone inbox writes: only Messages.
+ * Scheduling (T653) has its own address too, written by scheduleAddress
+ * below. Every other shell screen keeps the landing page's address
+ * (restoredShellView), because their page addresses (#/hub, …) open the
+ * desktop page over the shell. A conversation needs a real address on the
+ * phone too: a reload, Back/Forward or a copied link must reopen the SAME
+ * conversation, on the same #/messages/<id> the desktop uses.
+ */
+export function shellOwnsRoute(routePage: string | null | undefined): boolean {
+  return routePage === "Messages";
+}
+
+/**
  * A link that names a page (a notification, an email, a pasted URL)
  * opened at phone width. It used to stop on the shell's home picker and
  * drop the page. Now it opens that page under the top bar's "Home"
@@ -62,7 +75,76 @@ export function opensPageFromPhone(input: {
   const { routePage, landingPage, canPage } = input;
   if (!routePage) return false;
   if (routePage === landingPage || routePage === "Overview") return false;
+  // T592/T618 (PR #520 retest): the shell has its own Messages screen,
+  // which owns #/messages and #/messages/<id> at phone width (see
+  // shellOwnsRoute), so a message link, a reload and Back/Forward all land
+  // in the phone inbox instead of the desktop page squeezed onto a phone.
+  if (shellOwnsRoute(routePage)) return false;
+  // T653: the phone's own Scheduling screen owns #/scheduling.
+  if (routePage === "Scheduling") return false;
   // Chart and home links resolve their own access once data loads.
   if (routePage === "Individual chart" || routePage === "Site detail") return true;
   return canPage(routePage);
 }
+
+/**
+ * T653: the address a phone screen should carry for the schedule. Scheduling
+ * has its own address so a reload, a copied link and Desktop view all name
+ * the screen being looked at; leaving it gives the landing page's address
+ * back. null = leave the address alone.
+ */
+export function scheduleAddress(input: {
+  view: string;
+  currentHash: string;
+  scheduleHash: string;
+  landingHash: string;
+}): string | null {
+  const { view, currentHash, scheduleHash, landingHash } = input;
+  if (view === "scheduling") return currentHash === scheduleHash ? null : scheduleHash;
+  return currentHash === scheduleHash ? landingHash : null;
+}
+
+/**
+ * T171 shell leg (partner retest, 2026-12-11): the shell screen a reload
+ * should come back to, read from the reloaded history entry.
+ *
+ * Every shell screen is already a history entry (same address, the screen
+ * in history.state.mobileView, NAV-AUDIT 2026-12-01), and the browser keeps
+ * an entry's state across a reload. The shell only ever read its start
+ * screen from App's intent, so a reload on My Hub came back to Home. The
+ * screen is not put in the address: there, #/hub names the Employee Hub
+ * PAGE, which opens over the shell (opensPageFromPhone); the shell's own
+ * address stays the landing page, as #453 set it.
+ *
+ * Only screens that stand on their own come back. Screens that need a
+ * person picked in memory (spending, care plans, consents, life events)
+ * and "Your shift" (absent when there is no shift) fall back to Home.
+ */
+const RESTORABLE_SHELL_VIEWS = new Set([
+  "home",
+  "sites",
+  "mar",
+  "isp",
+  "health",
+  "quicklog",
+  "messages",
+  "scheduling",
+  "tasks",
+  "people",
+  "housecard",
+  "hub",
+  "reports",
+  "qa",
+  "notifications",
+]);
+
+export function restoredShellView(historyState: unknown): string | null {
+  const view =
+    historyState && typeof historyState === "object"
+      ? (historyState as { mobileView?: unknown }).mobileView
+      : undefined;
+  return typeof view === "string" && RESTORABLE_SHELL_VIEWS.has(view) ? view : null;
+}
+
+/** T727: marks the entry of the landing page opened over the shell, whose address it shares. */
+export const PAGE_OVER_SHELL = "pageOverShell";

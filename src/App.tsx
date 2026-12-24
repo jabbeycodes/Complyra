@@ -1,16 +1,19 @@
+import TrainingTemplateSettings from "./features/training/TrainingTemplateSettings";
 import AgencyIdentitySettings from "./features/settings/AgencyIdentityFields";
 import PublicConsentSigning from "./features/consents/PublicConsentSigning";
+import { consentSigningRoute } from "./data/consentSigningLink";
 import { centralTodayIso } from "./data/menuRecords";
 import Consents from "./features/consents/Consents";
 import ConsentsWorkspace from "./features/consents/ConsentsWorkspace";
 import { useConsentRegister } from "./features/consents/useConsentRegister";
+import { canViewIndividualReadiness, useIndividualReadiness } from "./features/readiness/useIndividualReadiness";
+import { IndividualReadinessCompact } from "./features/readiness/IndividualReadinessSummary";
 import {
   consentRequirementItems,
-  consentTalliesFromItems,
   type ConsentScoreInput,
 } from "./features/overview/consentCompliance";
 import { watchLayout } from "./narrowLayout";
-import { Fragment, lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   LayoutDashboard,
   Users,
@@ -42,13 +45,11 @@ import {
   Send,
   CalendarDays,
   Filter,
-  Menu,
   CheckCheck,
   BookOpen,
   BadgeCheck,
   LibraryBig,
   CircleAlert,
-  ChevronLeft,
   ChevronRight,
   RotateCcw,
   PenLine,
@@ -57,19 +58,29 @@ import {
   ServerCog,
   Smartphone,
   Trophy,
+  ChartColumn,
 } from "lucide-react";
 import Dashboard from "./Dashboard";
-import MobileShell, { type ShellView } from "./features/mobile/MobileShell";
+import MobileShell, { shellSites, type ShellView } from "./features/mobile/MobileShell";
 import PlatformBottomNav from "./features/mobile/PlatformBottomNav";
-import type { BottomNavId } from "./features/mobile/bottomNav";
-import { desktopTargetFor, opensPageFromPhone } from "./features/mobile/desktopSwitch";
+import { activeBottomNavForPage, currentTileForPage, tileTarget, type BottomNavId } from "./features/mobile/bottomNav";
+import type { MobileTileId } from "./features/mobile/tiles";
+import { desktopTargetFor, opensPageFromPhone, PAGE_OVER_SHELL, restoredShellView, shellOwnsRoute } from "./features/mobile/desktopSwitch";
 import "./features/mobile/mobile.css";
 import GlobalSearch from "./components/GlobalSearch";
 import NotificationBell from "./features/notifications/NotificationBell";
 import NotificationsPanel from "./features/notifications/NotificationsPanel";
 import { useWorkspaceNotifications } from "./features/notifications/useWorkspaceNotifications";
-import { notificationDestination } from "./features/notifications/notify";
-import { breadcrumbTrail, chartBackLabel, isStandaloneHash, parseRouteHash, routeHash, type Route } from "./navigation/routes";
+import { eventReportNoticeId, notificationDestination } from "./features/notifications/notify";
+import EventReportPage from "./features/ger/EventReportPage";
+import type { SiteDetailTabId } from "./features/siteDetail/siteTabs";
+import { APPOINTMENTS_TAB_ID } from "./features/sectionLinks";
+import { rememberShiftFocus, shiftIdFromLink } from "./data/shiftSafeguards";
+import { startAtTop } from "./navigation/scrollPlace";
+import { DrawerMenuButton, NavDrawer, setDrawerOpen, WhileDrawerClosed } from "./navigation/NavDrawer";
+import ShellReturnButton from "./features/mobile/ShellReturnButton";
+import { plainText } from "./data/plainText";
+import { arrivalLinkHash, breadcrumbTrail, chartBackLabel, initialPageForHash, isStandaloneHash, OPENED_OVER_SHELL_KEY, parseRouteHash, routeHash, type Route } from "./navigation/routes";
 import {
   Avatar,
   Badge,
@@ -100,17 +111,20 @@ import {
 import { siteFilterForCreatedRecord } from "./data/siteFilterReveal";
 import AuthEntry from "./auth/AuthEntry";
 import SetPasswordScreen from "./auth/SetPasswordScreen";
-import { canResetStaffPassword } from "./data/passwordRecovery";
+import { canResetStaffPassword, setPasswordRoute } from "./data/passwordRecovery";
 import { ComplyRerWordmark } from "./brand/ComplyrerBrand";
 import AgencyLogoStep from "./auth/AgencyLogoStep";
 import { logoStepSkipped, needsLogoStep, rememberLogoStepSkipped } from "./auth/logoStep";
 import ChangePasswordScreen from "./auth/ChangePasswordScreen";
 import PendingAgencyScreen from "./auth/PendingAgencyScreen";
+import { signatureCount } from "./pdf/acknowledgmentPdf";
 import AcknowledgmentSheet from "./features/AcknowledgmentSheet";
 import AddIndividualForm from "./features/AddIndividualForm";
+import IntakeWorkspace from "./features/intake/IntakeWorkspace";
 import AddSiteForm from "./features/AddSiteForm";
 import { CHART_DOCUMENT_MAX_BYTES, CHART_DOCUMENT_MAX_LABEL, CHART_DOCUMENT_TOO_LARGE } from "./data/documentLimits";
 import IndividualChart from "./features/IndividualChart";
+import { DischargedList } from "./features/discharge/DischargedList";
 import {
   defaultOverviewSiteFilter,
   overviewSnapshotLabel,
@@ -132,10 +146,15 @@ import AgencyLogoSettings, { AgencyMark } from "./features/AgencyLogoSettings";
 import ProfileSignatureSection from "./features/signatures/ProfileSignatureSection";
 import SignatureSettingsSection from "./features/signatures/SignatureSettingsSection";
 import HousePhoneClockSettings from "./features/settings/HousePhoneClockSettings";
+import { seesHousePhoneClock } from "./data/housePhoneClock";
 import { DeleteAccountSection } from "./features/settings/DeleteAccountSection";
 import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
+import { documentDateLabel, versionsOf } from "./features/documents/documentRecords";
+import DocumentFileActions, { EarlierNameNote } from "./features/documents/DocumentFileActions";
+import PipelineGrantsControl from "./features/roles/PipelineGrantsControl";
+import { DISCHARGE_GRANT_KEYS, INTAKE_GRANT_KEYS, PAYROLL_GRANT_KEYS, PROTECTED_VALUE_GRANT_KEYS, STAFF_ASSIGNMENT_GRANT_KEYS, TIME_EXCEPTION_GRANT_KEYS, TIMECLOCK_GRANT_KEYS, TRANSFER_GRANT_KEYS } from "./data/ispConfiguration";
 import {
   canReviewDocuments,
 } from "./features/documents/documents";
@@ -149,8 +168,12 @@ import StaffCompliancePage from "./features/training/StaffCompliancePage";
 // LIFEPATH-P3-IMPORT (delegation forms)
 import DelegationsPage from "./features/delegations/DelegationsPage";
 const QaAuditsPage = lazy(() => import("./features/qa/QaAuditsPage"));
+const RoleDashboardPage = lazy(() => import("./features/dashboards/RoleDashboardPage"));
+const ScoresGuidePage = lazy(() => import("./features/scoresGuide/ScoresGuidePage"));
 // LIFEPATH-P4-IMPORT (certificates)
-import { Award } from "lucide-react";
+import { Award, ShieldAlert } from "lucide-react";
+import { chartAccessNotice, siteAccessNotice, type AccessNotice } from "./features/access/accessNotice";
+import { ActivityLog } from "./features/ActivityLog";
 import CertificateManager from "./features/certificates/CertificateManager";
 const CommandCenter = lazy(() => import("./components/CommandCenter"));
 import StaffCertificatesModal from "./features/certificates/StaffCertificatesModal";
@@ -166,6 +189,7 @@ import MedicationOrdersPage from "./features/medicationOrders/MedicationOrdersPa
 import { CarFront as MileageNavIcon } from "lucide-react";
 import MileagePage from "./features/mileage/MileagePage";
 import ReportLibraryPage from "./features/reports/ReportLibraryPage";
+import { rememberPrint } from "./data/printChoices";
 // HR-EMPLOYEE-HUB (2026-09-16)
 import { Briefcase } from "lucide-react";
 import EmployeeHubPage from "./features/employeeHub/EmployeeHubPage";
@@ -175,11 +199,14 @@ import SchedulingPage from "./features/scheduling/SchedulingPage";
 // MESSAGING: staff-to-staff internal messaging (auditors excluded by design).
 import { MessageSquare } from "lucide-react";
 import MessagesPage from "./features/messaging/MessagesPage";
+import { messageNoticeThreadId } from "./features/notifications/notify";
 import { useMessageUnread } from "./features/messaging/useMessageUnread";
 import SiteDetailPage from "./features/siteDetail/SiteDetailPage";
 import SitesList, { programSiteCountLabel } from "./features/sites/SitesList";
 import InactivityGuard from "./security/InactivityGuard";
 import HelpPage from "./features/help/HelpPage";
+import QaAuditorGrantControl from "./features/QaAuditorGrantControl";
+import { canManageQaAuditorGrants } from "./data/qaAuditorGrant";
 import AssignRoleControl from "./features/AssignRoleControl";
 import InviteMemberForm from "./features/InviteMemberForm";
 import OperatorHome from "./features/operator/OperatorHome";
@@ -188,12 +215,25 @@ import OperatorSettings from "./features/operator/OperatorSettings";
 import OperatorBottomNav from "./features/operator/OperatorBottomNav";
 import { OPERATOR_NAV } from "./features/operator/operatorNav";
 import ResetPasswordControl from "./features/ResetPasswordControl";
+import SignInLockControl from "./features/SignInLockControl";
+import StaffAccountControl from "./features/StaffAccountControl";
+import StaffStatusBadge from "./features/StaffStatusBadge";
+import {
+  canDeactivateStaff,
+  noDeactivatedText,
+  staffAccountStatus,
+  staffForFilter,
+  type StaffStatusFilter,
+} from "./data/staffDeactivation";
+import { canUnlockSignIn } from "./data/signInLockout";
 import RolesAccessPage from "./features/RolesAccessPage";
 import { useData } from "./data/DataProvider";
+import FamilyView from "./features/family/FamilyView";
 import { furthestReminderDay } from "./data/rules";
 import { useOperatingRules } from "./features/employeeHub/useOvertimeLines";
-import { individualsAtSite, packetsVisibleTo, personalQueue, requirementsVisibleTo, sitesVisibleTo, staffVisibleTo } from "./data/dashboard";
-import { canCreateIndividual } from "./data/permissions";
+import { individualsInScope } from "./data/siteCapacity";
+import { individualsAtSite, isAgencyWideViewer, packetsVisibleTo, personalQueue, requirementsVisibleTo, sitesVisibleTo, staffVisibleTo } from "./data/dashboard";
+import StaffAssignmentsControl from "./features/roles/StaffAssignmentsControl";
 import { canResetSampleWorkspace } from "./data/workspaceReset";
 import { can, defaultLandingPage, pageVisible, roleLabel } from "./data/status";
 import { REQUIREMENT_STATUS_TABS, matchesStatusTab } from "./data/statusTabs";
@@ -205,6 +245,7 @@ import { DEMO_TOUR_SEEN_KEY, isDemoSession } from "./demo/tourSteps";
 // KIOSK-TIME-CLOCK (2026-09-16): standalone punch-only page, no app shell.
 import KioskClockPage from "./features/kiosk/KioskClockPage";
 import { StaffReadinessLoaderCell } from "./features/readiness/ReadinessVerdict";
+import { requirementListEmpty, scopeHomesText } from "./data/emptyScope";
 
 const KIOSK_HASH_PREFIX = "#/clock/k/";
 
@@ -269,22 +310,35 @@ export default function App() {
     const current = session?.userId ?? null;
     if (signedInUserId.current && !current) {
       const currentHash = window.location.hash;
-      if (currentHash && !currentHash.startsWith(KIOSK_HASH_PREFIX) &&
-          !currentHash.startsWith("#/set-password/")) {
+      // T499: no standalone token page (consent signing, set-password,
+      // kiosk, activation links) is ever cleared when a staff session ends —
+      // a signer mid-packet on a shared device stays on their page.
+      if (currentHash && !isStandaloneHash(currentHash)) {
         window.history.replaceState(null, "", window.location.pathname + window.location.search);
         setHash("");
       }
     }
     signedInUserId.current = current;
   }, [session?.userId]);
-  const token = /^#\/set-password\/([0-9a-f]{64})$/.exec(hash)?.[1];
-  if (token) return <SetPasswordScreen key={token} token={token} />;
+  // T495: every set-password address opens the set-password page — a
+  // cut-short or malformed token gets a plain explanation there, never the
+  // bare Sign in page.
+  const recovery = setPasswordRoute(hash);
+  if (recovery) return <SetPasswordScreen key={hash} token={recovery.token} />;
+  // T499: every consent-signing address opens the signing page, outside the
+  // session-keyed workspace, so a staff sign-in or sign-out in the same tab
+  // can neither reroute the signer nor wipe what they have entered. A
+  // cut-short or malformed link gets a plain explanation there, never the
+  // staff Sign in page.
+  const consentRoute = consentSigningRoute(hash);
+  if (consentRoute) return <PublicConsentSigning key={consentRoute.token} route={consentRoute} />;
   return <WorkspaceApp key={session?.userId ?? "signed-out"} />;
 }
 
 function WorkspaceApp() {
   const {
     session,
+    viewer,
     workspace,
     loading,
     loadStalled,
@@ -296,13 +350,34 @@ function WorkspaceApp() {
     usingHostedBackend,
   } = useData();
   const operating = useOperatingRules(session);
+  // Activity-log search asks the server (the page itself lists only the
+  // newest entries). Stable per api/session so the search effect settles.
+  const activitySearch = useMemo(
+    () =>
+      api?.searchActivity && session
+        ? (text: string) => api.searchActivity!(session, text)
+        : undefined,
+    [api, session],
+  );
+  // T148: the page reads its own latest entries (same shared reader).
+  const activityLoad = useMemo(
+    () =>
+      api?.listActivity && session
+        ? () => api.listActivity!(session)
+        : undefined,
+    [api, session],
+  );
   // CONSENT SCORE (founder decision, 2026-11-02): the consent register
   // feeds the compliance scores below; its state is adapted to a
   // ConsentScoreInput once the visible sites are known (after the
   // workspace gate). Until it is ready, composites withhold their
   // consent-inclusive verdicts rather than present partial figures.
   const consentRegisterState = useConsentRegister();
-  const [page, setPage] = useState("Overview");
+  // D63: the one Individual readiness computation, shared with every surface.
+  const readinessOf = useIndividualReadiness();
+  // T171: start on the page the address names, so the visibility gate
+  // below judges the requested page instead of a placeholder Overview.
+  const [page, setPage] = useState(() => initialPageForHash(window.location.hash));
   // PCSP-DOCUMENTS-MOUNT (2026-11-12): the upload card hands a finished
   // extraction to the review page through this selection; null shows the
   // review queue itself.
@@ -312,15 +387,27 @@ function WorkspaceApp() {
   const notifications = useWorkspaceNotifications();
   // MESSAGING: unread total for the nav badge + chart deep-link focus.
   const messageUnread = useMessageUnread();
-  const [messageFocus, setMessageFocus] = useState<string | null>(null);
+  // T592: the open conversation, read from and written to the address
+  // (#/messages/<threadId>); null = the conversation list.
+  const [messageThreadId, setMessageThreadId] = useState<string | null>(
+    () => parseRouteHash(window.location.hash)?.threadId ?? null,
+  );
   // PERSONAL-COMPLIANCE: deep-link into the Employee Hub's My Compliance
   // tab from the dashboards' personal compliance card/strip.
-  const [hubFocusTab, setHubFocusTab] = useState<string | null>(null);
+  // T171 tab leg: a reload or a link naming a hub tab (#/hub/payroll)
+  // opens on that tab; the hub writes its tab back into the address.
+  const [hubFocusTab, setHubFocusTab] = useState<string | null>(
+    () => parseRouteHash(window.location.hash)?.hubTab ?? null,
+  );
   // SETTINGS-DISCOVERY: a hub deep-link may also name a subview inside
   // the tab (the Binder Board's "templates" view, where the binder
   // template editor lives). Set only by the Settings discovery links,
   // alongside hubFocusTab, and consumed/cleared with it on hub mount.
   const [hubFocusSubview, setHubFocusSubview] = useState<string | null>(null);
+  // T571: the Staff page's "View assignments" opens a person's binder
+  // when they own no Individual requirements (a new hire's assignments
+  // are their binder and training, not register rows).
+  const [hubFocusStaff, setHubFocusStaff] = useState<string | null>(null);
   const openMyCompliance = () => {
     setHubFocusTab("compliance");
     navigate("Employee Hub");
@@ -337,6 +424,7 @@ function WorkspaceApp() {
   // Page audit 2026-12-01: role and password controls open per person
   // from the Staff table's Access column instead of sitting in every row.
   const [accessStaffId, setAccessStaffId] = useState<string | null>(null);
+  const [staffStatusFilter, setStaffStatusFilter] = useState<StaffStatusFilter>("current");
   const [certStaff, setCertStaff] = useState<{ id: string; name: string } | null>(
     null,
   );
@@ -347,11 +435,20 @@ function WorkspaceApp() {
   // "Med count & supply" row opens the chart AT the medication board).
   const [chartSection, setChartSection] = useState<string | null>(null);
   const [detailSiteId, setDetailSiteId] = useState<string | null>(null);
+  // T663: the event report (GER) the address names.
+  const [eventReportId, setEventReportId] = useState<string | null>(
+    () => parseRouteHash(window.location.hash)?.reportId ?? null,
+  );
+  const [siteStartTab, setSiteStartTab] = useState<SiteDetailTabId | undefined>();
+  // Where a house's Back button returns: the Overview or Dashboard when
+  // the house was entered from there, otherwise Sites & programs.
+  const [siteReturnPage, setSiteReturnPage] = useState<string | null>(null);
   // NAV-AUDIT: a chart/site address waiting for the workspace to load.
   const [pendingRoute, setPendingRoute] = useState<Route | null>(null);
+  // Admission upgrade: why an address did not open (never a silent redirect).
+  const [accessNotice, setAccessNotice] = useState<AccessNotice | null>(null);
   // Where a chart's Back button returns: the page (and site) it was opened from.
   const [chartReturn, setChartReturn] = useState<{ page: string; siteId: string | null } | null>(null);
-  const [reportSitePreset, setReportSitePreset] = useState<string | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [packet, setPacket] = useState<PacketDetail | null>(null);
   const [globalQuery, setGlobalQuery] = useState("");
@@ -359,7 +456,6 @@ function WorkspaceApp() {
   // pure function of the query text, so it stayed rendered (over unrelated
   // pages) until the query was manually cleared (batch 13).
   const [searchOpen, setSearchOpen] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
   const [logoStepDoneFor, setLogoStepDoneFor] = useState<string | null>(null);
   // Mobile shell view mode: "auto" follows the viewport width, "mobile" and
   // "desktop" are the user's explicit picks (persisted). forceDesktop covers
@@ -421,9 +517,29 @@ function WorkspaceApp() {
   // this once at mount; it remounts on every return from a deep link.
   const [shellStart, setShellStart] = useState<{
     view: ShellView;
-    sheet: boolean;
-  }>({ view: "home", sheet: false });
-  const goShellDestination = (id: BottomNavId) => {
+    hubSection?: "timeclock";
+  }>(() => ({
+    // T171 shell leg: a reload comes back to the shell screen it left
+    // (kept in the reloaded entry's history.state, see restoredShellView).
+    view: (restoredShellView(window.history.state) as ShellView | null) ?? "home",
+  }));
+  // The restored screen is a one-time start: once the shell has rendered
+  // with it, later returns to the shell start from their own intent (the
+  // Home return, the bottom nav, the view switch) exactly as before.
+  const shellRestorePending = useRef(shellStart.view !== "home");
+  const shellRendered = mobileActive && !!session && !!workspace;
+  useEffect(() => {
+    if (!shellRendered || !shellRestorePending.current) return;
+    shellRestorePending.current = false;
+    setShellStart((current) => ({ ...current, view: "home" }));
+  }, [shellRendered]);
+  const goShellDestination = (id: Exclude<BottomNavId, "more">) => {
+    // The Dashboard tab opens the Dashboard page itself (PR #430) — it is
+    // a platform page, so the pill stays on the page layout.
+    if (id === "dashboard") {
+      navigate("Dashboard");
+      return;
+    }
     setShellStart({
       view:
         id === "tasks"
@@ -431,11 +547,32 @@ function WorkspaceApp() {
           : id === "people"
             ? "people"
             : "home",
-      sheet: id === "more",
     });
+    giveAddressToShell();
     if (viewMode === "desktop") pickViewMode("mobile");
     else setForceDesktop(false);
   };
+  // A screen picked in the More sheet over a full page. The page keeps its
+  // own history entry, so Back returns to it.
+  const openShellFromPage = (view: ShellView, hubSection?: "timeclock") => {
+    setShellStart({ view, hubSection });
+    setMessageThreadId(null);
+    window.history.pushState(null, "", window.location.hash);
+    giveAddressToShell();
+    setForceDesktop(false);
+  };
+  const openTileFromPage = (id: MobileTileId) => {
+    const target = tileTarget(id, (next) => pageVisible(session!, next));
+    if ("view" in target) {
+      openShellFromPage(target.view as ShellView, target.hubSection);
+      return;
+    }
+    if (target.hubTab) setHubFocusTab(target.hubTab);
+    navigate(target.page);
+  };
+  // The full page a My Tasks row opened (null = none): the bottom nav keeps
+  // Tasks marked there. A task's chart used to mark People instead.
+  const [taskPage, setTaskPage] = useState<string | null>(null);
   const [operatorAgencyId, setOperatorAgencyId] = useState<string | null>(null);
   const [tourOpen, setTourOpen] = useState(false);
   const demoMode = isDemoSession(session);
@@ -561,20 +698,78 @@ function WorkspaceApp() {
   // A link that names a page, opened at phone width (on arrival or while
   // the shell is up), opens that page under the top bar's "Home" return
   // instead of stopping on the shell's home picker.
-  // A reload is not a link: the shell keeps the page's old address while
-  // it is up, so a reload there must come back to the shell.
-  const arrivalHash = useRef(
-    (performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined)
-      ?.type === "reload"
-      ? ""
-      : window.location.hash,
-  );
+  // T171: the shell keeps a desktop page's old address while it is up (the
+  // window went narrow over it), so a plain reload there comes back to the
+  // shell. A reload of a page OPENED OVER the shell (#/hub from a tile) is
+  // read as a link, so it comes back to that page. The tab remembers which
+  // case it is in (OPENED_OVER_SHELL_KEY, kept in step with returnToShell
+  // below). Read once on the first render, before any effect clears it.
+  const arrivalHash = useRef<string | null>(null);
+  if (arrivalHash.current === null) {
+    let openedOverShell = false;
+    try {
+      openedOverShell = window.sessionStorage.getItem(OPENED_OVER_SHELL_KEY) === "1";
+    } catch {
+      // Storage unavailable — a reload comes back to the shell.
+    }
+    arrivalHash.current = arrivalLinkHash(
+      window.location.hash,
+      (performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined)?.type,
+      openedOverShell,
+    );
+  }
+  // Cleared only when a page over the shell actually closes (true → false),
+  // never on mount: WorkspaceApp remounts when the session is restored
+  // (it is keyed on the user), and a mount-time clear would wipe the
+  // marker before the restored instance reads it.
+  const wasReturnToShell = useRef(returnToShell);
+  useEffect(() => {
+    const closed = wasReturnToShell.current && !returnToShell;
+    wasReturnToShell.current = returnToShell;
+    try {
+      if (returnToShell) window.sessionStorage.setItem(OPENED_OVER_SHELL_KEY, "1");
+      else if (closed) window.sessionStorage.removeItem(OPENED_OVER_SHELL_KEY);
+    } catch {
+      // Storage unavailable — reloads fall back to the shell.
+    }
+  }, [returnToShell]);
+  // An explicit return to the shell (the top bar's Home, the bottom nav)
+  // gives the address back to the shell: the shell stands in for the
+  // landing page (opensPageFromPhone keeps the landing page in the shell),
+  // so the address names what is on screen and a reload stays on the
+  // shell. This is deliberately NOT tied to the layout flipping to the
+  // shell: a desktop window that goes narrow for a moment (a resize, a
+  // rotated tablet, a full-page screenshot) must come back to the page
+  // and address it had, such as an open chart.
+  const giveAddressToShell = () => {
+    if (!session) return;
+    const landing = defaultLandingPage(session);
+    setPage(landing);
+    const shellHash = routeHash({ page: landing });
+    if (window.location.hash !== shellHash) {
+      window.history.replaceState(window.history.state, "", shellHash);
+    }
+  };
   useEffect(() => {
     if (!session) return;
-    const openFromPhone = (hash: string) => {
+    // true: the address opened a page over the shell; false: it stays in
+    // the shell; null: not at phone width.
+    const openFromPhone = (hash: string): boolean | null => {
       const phone = viewMode === "mobile" || (viewMode === "auto" && narrowViewport);
-      if (!phone) return;
+      if (!phone) return null;
       const route = parseRouteHash(hash);
+      // T592/T618: Back (or a link) onto a conversation address, from a
+      // desktop page opened over the shell (a chart opened from a thread),
+      // returns to the phone inbox that owns that address.
+      // T653: the phone has its own Scheduling screen, which owns this
+      // address: a link, a reload or Back opens it, not the desktop page.
+      if (
+        shellOwnsRoute(route?.page) ||
+        (route?.page === "Scheduling" && pageVisible(session, "Scheduling"))
+      ) {
+        setForceDesktop(false);
+        return false;
+      }
       if (
         opensPageFromPhone({
           routePage: route?.page ?? null,
@@ -583,16 +778,50 @@ function WorkspaceApp() {
         })
       ) {
         setForceDesktop(true);
+        return true;
       }
+      return false;
     };
     if (arrivalHash.current) {
-      openFromPhone(arrivalHash.current);
+      if (openFromPhone(arrivalHash.current) === false) {
+        // The arrival address stays in the shell, so no page is open over
+        // it; drop a marker left behind (e.g. by a sign-out).
+        try {
+          window.sessionStorage.removeItem(OPENED_OVER_SHELL_KEY);
+        } catch {
+          // Storage unavailable — nothing to clear.
+        }
+      }
       arrivalHash.current = "";
     }
-    const onHashChange = () => openFromPhone(window.location.hash);
+    const onHashChange = () => {
+      openFromPhone(window.location.hash);
+    };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, [session, viewMode, narrowViewport]);
+  // T727: Back from a full page opened over the phone shell reopens the shell
+  // on the screen it was opened from. The address alone cannot say so: the
+  // shell shares the landing page's address, so the desktop page used to stay
+  // up under it. Forward onto that page opens the page again.
+  useEffect(() => {
+    if (!session || session.platformAdmin || !inMobileContext) return;
+    const onPop = (event: PopStateEvent) => {
+      const state = event.state as { mobileView?: string; [PAGE_OVER_SHELL]?: boolean } | null;
+      if (state?.[PAGE_OVER_SHELL]) setForceDesktop(true);
+      if (!state?.mobileView || !forceDesktop) return;
+      const restored = restoredShellView(state) as ShellView | null;
+      // A screen that needs a person picked in memory cannot come back.
+      if (!restored) window.history.replaceState({ mobileView: "home" }, "");
+      shellRestorePending.current = restored !== null && restored !== "home";
+      setShellStart({ view: restored ?? "home" });
+      setForceDesktop(false);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [session, inMobileContext, forceDesktop]);
+  const pageRef = useRef(page);
+  pageRef.current = page;
   // NAV-AUDIT (2026-12-01): the address bar is the source of truth for the
   // page. Back/Forward (popstate), pasted links and old label bookmarks all
   // resolve through parseRouteHash; a hash that is not a route (an in-page
@@ -615,6 +844,10 @@ function WorkspaceApp() {
         window.history.replaceState(null, "", routeHash({ page: "Overview" }));
         return;
       }
+      // T744: the lists share one search field's text. Back, Forward and
+      // links drop it on a page change, as navigate() does; it used to
+      // filter the next list down to nothing.
+      if (route.page !== pageRef.current) setQuery("");
       if (route.page === "Individual chart" || route.page === "Site detail") {
         setPendingRoute(route);
         return;
@@ -624,6 +857,9 @@ function WorkspaceApp() {
       setChartSection(null);
       setDetailSiteId(null);
       setPage(route.page);
+      if (route.hubTab) setHubFocusTab(route.hubTab);
+      if (route.page === "Messages") setMessageThreadId(route.threadId ?? null);
+      if (route.page === "Event report") setEventReportId(route.reportId ?? null);
       // Old label bookmarks and notification paths settle on the page's slug.
       const canonical = routeHash(route);
       if (!route.anchor && window.location.hash !== canonical) {
@@ -647,9 +883,10 @@ function WorkspaceApp() {
     // Same scope as the lists: only people and sites this user can see.
     const visibleSites = sitesVisibleTo(session, workspace.sites, workspace.staff, workspace.assignmentSiteIds);
     if (pendingRoute.page === "Individual chart") {
-      const match = workspace.individuals.find(
-        (p) => p.id === pendingRoute.individualId && visibleSites.some((row) => row.name === p.site),
-      );
+      const match = individualsInScope(workspace.individuals, visibleSites, workspace.assignedIndividualIds)
+        .find((p) => p.id === pendingRoute.individualId) ??
+        // T456: an archived (discharged) chart the viewer may read.
+        workspace.dischargedIndividuals?.find((p) => p.id === pendingRoute.individualId);
       if (match && pageVisible(session, "Individual chart")) {
         setPerson(match.name);
         setChartSection(pendingRoute.anchor ?? null);
@@ -657,6 +894,7 @@ function WorkspaceApp() {
         setPage("Individual chart");
       } else {
         const fallback = pageVisible(session, "Individuals") ? "Individuals" : defaultLandingPage(session);
+        setAccessNotice(chartAccessNotice(session.roleKey, fallback, pageVisible(session, "Individual chart")));
         setPage(fallback);
         window.history.replaceState(null, "", routeHash({ page: fallback }));
       }
@@ -664,10 +902,12 @@ function WorkspaceApp() {
     }
     const siteMatch = visibleSites.find((row) => row.id === pendingRoute.siteId);
     setPerson(null);
+    setSiteStartTab(undefined);
     if (siteMatch) {
       setDetailSiteId(siteMatch.id);
       setPage("Site detail");
     } else {
+      setAccessNotice(siteAccessNotice(session.roleKey, "Sites & programs"));
       setPage("Sites & programs");
       window.history.replaceState(null, "", routeHash({ page: "Sites & programs" }));
     }
@@ -695,20 +935,19 @@ function WorkspaceApp() {
           return;
         }
         setGlobalQuery("");
-        setMobileOpen(false);
+        setDrawerOpen(false);
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, []);
-  useEffect(() => {
-    document.body.classList.toggle("nav-open", mobileOpen);
-    return () => document.body.classList.remove("nav-open");
-  }, [mobileOpen]);
-  // The search dropdown never follows the user across pages (batch 13).
+  // The search never follows the user (batch 13). T744: that includes its
+  // text, which reopened the old results on the next focus, and a move that
+  // keeps the page (one chart or home to another), which left them open.
   useEffect(() => {
     setSearchOpen(false);
-  }, [page]);
+    setGlobalQuery("");
+  }, [page, person, detailSiteId, eventReportId, messageThreadId, forceDesktop]);
   // KIOSK-TIME-CLOCK: punch-only standalone page — no session, no app
   // shell, no nav. Renders before every other gate so a kiosk never needs
   // a login. Leaving the hash unmounts the kiosk and restores the app.
@@ -716,8 +955,6 @@ function WorkspaceApp() {
   if (kioskToken !== null) {
     return <KioskClockPage token={kioskToken} />;
   }
-  const consentToken = /^#\/consent-sign\/([0-9a-f]{64})$/.exec(kioskHash)?.[1];
-  if (consentToken) return <PublicConsentSigning token={consentToken} />;
   if (loading) {
     if (loadStalled) {
       return (
@@ -728,6 +965,11 @@ function WorkspaceApp() {
       );
     }
     return <BrandLoader status="Loading workspace…" />;
+  }
+  // PHASE 8: a family-access viewer gets the read-only family view and
+  // nothing else — no staff shell, no navigation, no write controls.
+  if (!session && viewer) {
+    return <FamilyView home={viewer} onSignOut={() => void signOut()} />;
   }
   if (!session) {
     return <AuthEntry />;
@@ -796,17 +1038,31 @@ function WorkspaceApp() {
         }
       : consentRegisterState.kind === "excluded"
         ? { kind: "excluded" }
-        : { kind: "unknown" };
-  const individuals = workspace.individuals.filter((person) =>
-    sites.some((row) => row.name === person.site),
-  );
+        : {
+            kind: "unknown",
+            reason: consentRegisterState.kind === "error" ? "error" : "loading",
+          };
+  // T179: Individuals in scope are the PLACEMENTS at the visible sites
+  // (siteId first, name only for rows without one) — the same rule every
+  // site count reads, so a site card and the People list cannot disagree.
+  // D68 retest: plus anyone a person-level assignment opens — their house
+  // is deliberately not a visible site, so placement alone would drop them.
+  const individuals = individualsInScope(workspace.individuals, sites, workspace.assignedIndividualIds);
   // Wave 6 item 4: the Staff directory follows the same site scoping as
   // every other staff list (staffVisibleTo) — a house manager sees the
   // staff of her homes, not the whole agency.
   const staff = staffVisibleTo(session, workspace.staff, workspace.assignmentSiteIds);
   // One visible-staff collection drives BOTH the header count and the table
   // rows, so the two can never disagree when a site or search filter is set.
-  const visibleStaff = staff.filter(
+  // T664: deactivated people are a separate list, shown only by the Account
+  // status filter; the access panel finds either kind.
+  const deactivatedStaff = staffVisibleTo(
+    session,
+    workspace.deactivatedStaff ?? [],
+    workspace.assignmentSiteIds,
+  );
+  const staffInStatus = staffForFilter(staffStatusFilter, staff, deactivatedStaff);
+  const visibleStaff = staffInStatus.filter(
     (s) =>
       s.name.toLowerCase().includes(query.toLowerCase()) &&
       (site === "All sites" || s.site === site),
@@ -828,7 +1084,8 @@ function WorkspaceApp() {
     (p) =>
       (site === "All sites" || p.site === site) &&
       (status === "All statuses" || p.status === status) &&
-      p.name.toLowerCase().includes(query.toLowerCase()),
+      // T572: the box says "Search documents or individuals", so both match.
+      `${p.name} ${p.person}`.toLowerCase().includes(query.toLowerCase()),
   );
   const selected = selectedId
     ? (data.requirements.find((r) => r.id === selectedId) ?? null)
@@ -836,29 +1093,45 @@ function WorkspaceApp() {
   const canManage = can(session, "requirements.approve");
   const canUpload = can(session, "documents.upload");
   const canAddSite = can(session, "sites.create");
-  const canAddPerson = canCreateIndividual(session.roleKey);
+  // D62: Add an individual opens Intake — saving a draft or activating,
+  // each its own grantable capability.
+  const canAddPerson = can(session, "intake.activate") || can(session, "intake.save_draft");
   const canInvite = can(session, "members.invite");
   // LIFEPATH-P4 (certificates): who may open the staff certificates section.
   const canViewCerts =
     can(session, "hr.view_staff") || can(session, "certificates.manage");
   const canAssign = can(session, "members.assign_roles");
+  // ISP workflow P1: per-person grants of the PCSP pipeline permissions.
+  const canManagePipelineGrants = can(session, "roles.manage");
+  // T454: the additive house / person assignment list (role default or a
+  // per-person grant; the RPCs re-check).
+  const canManageAssignments = can(session, "members.manage_assignments");
   // HR-ROLES (2026-09-13): the Roles & access page edits role templates —
   // HR can assign roles to people but cannot redefine the roles themselves.
   const canManageRoles = can(session, "roles.manage");
   const canCompleteWork = can(session, "requirements.complete");
   const canExportAudit = can(session, "audit.export");
   const canResetPassword = canResetStaffPassword(session.roleKey);
+  // T495: clear a staff member's sign-in lockout (members.unlock_sign_in).
+  const canUnlockSignInHere = canUnlockSignIn(session.permissions);
+  // T664: turn a leaver's sign-in off or back on (members.deactivate).
+  const canDeactivateHere = canDeactivateStaff(session.permissions);
   // Wave 7N (batches 76/78): the sample-workspace reset is destructive
   // and workspace-level — administrator + local/demo mode only; hosted
   // mode and every other role do not render it (or its Settings section).
   const canResetWorkspace = canResetSampleWorkspace(session, usingHostedBackend);
   const visibleSiteNames = new Set(sites.map((row) => row.name));
+  // D68 retest: an assigned person's own requirements show without their house.
+  const assignedIndividualIds = new Set(workspace.assignedIndividualIds ?? []);
   // DSP-ASSIGNED-SCOPE: a DSP's Requirements surface (list, category
   // pages, search, counts) holds only requirements they own — see
   // requirementsVisibleTo. Other roles keep the site-scoped list.
+  // D68 retest: an Individual's requirement follows the Individual even
+  // when their house is not in visibleSiteNames (person-only assignment).
   const visibleRequirements = requirementsVisibleTo(
     session,
-    data.requirements.filter((r) => visibleSiteNames.has(r.site)),
+    data.requirements.filter((r) =>
+      visibleSiteNames.has(r.site) || (r.individualId != null && assignedIndividualIds.has(r.individualId))),
   );
   // DSP-ASSIGNED-SCOPE: the Acknowledgments page and its nav badge
   // show a DSP only sheets carrying their own signature row.
@@ -919,6 +1192,26 @@ function WorkspaceApp() {
   const filtered = statusPool.filter(
     (r) => status === "All statuses" || matchesStatusTab(r.status, status),
   );
+  // T629/T630: what the list holds with every filter cleared, so an empty
+  // list can say whether filters hide items or the scope truly has none.
+  const requirementPagePool = visibleRequirements.filter(
+    (r) =>
+      (!isCategory || r.category === page) &&
+      (page !== "Review queue" || r.status === "Pending review"),
+  );
+  // T657: hidden counts follow the signed-in person's homes, never the
+  // screen size, so each count says which homes it covers.
+  const scopeHomes = scopeHomesText(sites.length, isAgencyWideViewer(session));
+  const requirementEmpty = requirementListEmpty({
+    page,
+    filters: [
+      site !== "All sites" ? site : null,
+      query.trim() ? `search \u201c${query.trim()}\u201d` : null,
+      page !== "Review queue" && status !== "All statuses" ? status : null,
+    ].filter((label): label is string => Boolean(label)),
+    inScope: requirementPagePool.length,
+    scope: scopeHomes,
+  });
   const auditItems = scoped.filter(
     (r) =>
       (auditCategory === "All categories" || r.category === auditCategory) &&
@@ -927,6 +1220,31 @@ function WorkspaceApp() {
       r.due >= auditFrom &&
       r.due <= auditTo,
   );
+  // T630: the audit register says which filters emptied it and clears
+  // them in one tap (dates widen to cover every requirement in scope).
+  const auditEmpty = requirementListEmpty({
+    page: "Audit center",
+    filters: [
+      site !== "All sites" ? site : null,
+      auditPerson !== "All individuals" ? auditPerson : null,
+      auditOwner !== "All staff" ? auditOwner : null,
+      auditCategory !== "All categories" ? auditCategory : null,
+      auditFrom && auditTo ? `due ${formatDate(auditFrom)} to ${formatDate(auditTo)}` : null,
+    ].filter((label): label is string => Boolean(label)),
+    inScope: visibleRequirements.length,
+    scope: scopeHomes,
+  });
+  function clearAuditFilters() {
+    setSite("All sites");
+    setAuditPerson("All individuals");
+    setAuditOwner("All staff");
+    setAuditCategory("All categories");
+    const dues = visibleRequirements.map((r) => r.due).filter(Boolean).sort();
+    if (dues.length > 0) {
+      setAuditFrom(dues[0]);
+      setAuditTo(dues[dues.length - 1]);
+    }
+  }
   function scrollWhenPresent(hash: string) {
     const started = Date.now();
     const tick = () => {
@@ -944,18 +1262,61 @@ function WorkspaceApp() {
     if (next !== "Individual chart") setPerson(null);
     if (next !== "Individual chart") setChartSection(null);
     if (next !== "Site detail") setDetailSiteId(null);
+    if (next === "Messages") setMessageThreadId(null);
+    // T671: on a phone #/scheduling is the shell's own screen (T653). The
+    // menu used to open the desktop board under that same address, so a
+    // reload swapped the screen and took the menu away with it.
+    if (next === "Scheduling" && inMobileContext && !session!.platformAdmin) setForceDesktop(false);
     setPage(next);
     setStatus(nextStatus);
     setQuery("");
-    setMobileOpen(false);
+    setDrawerOpen(false);
+    setTaskPage(null);
     pushRoute(routeHash({ page: next }));
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    startAtTop();
   }
   // NAV-AUDIT: each page change is a history entry, so the browser's Back
   // and Forward buttons move between pages instead of leaving the app.
   function pushRoute(hash: string) {
-    if (window.location.hash === hash) return;
+    if (window.location.hash === hash) {
+      // T727: the phone shell shares the landing page's address, so opening
+      // that page over the shell is a new entry all the same. Without one,
+      // Back skipped the screen it was opened from.
+      if (inMobileContext && restoredShellView(window.history.state)) {
+        window.history.pushState({ [PAGE_OVER_SHELL]: true }, "", hash);
+      }
+      return;
+    }
+    // T171 tab leg: the hub keeps its tab in the address (#/hub/payroll).
+    // Opening the hub while it is open is not a new page; its tab (and a
+    // focus intent beside this call) settle the address in place.
+    if (
+      parseRouteHash(hash)?.page === "Employee Hub" &&
+      parseRouteHash(window.location.hash)?.page === "Employee Hub"
+    ) {
+      return;
+    }
     window.history.pushState(null, "", hash);
+  }
+  // T591/T592: open one conversation on the Messages page, with its own
+  // address. From another page this is a new history entry; inside
+  // Messages, opening a thread is too (Back returns to the list), while
+  // closing one after Hide or a failed open replaces the entry.
+  function openMessageThread(threadId: string | null, options: { replace?: boolean } = {}) {
+    if (!pageVisible(session!, "Messages")) return;
+    const hash = routeHash({ page: "Messages", threadId: threadId ?? undefined });
+    if (page !== "Messages") {
+      // One history entry for "went to this conversation": navigate()
+      // pushes #/messages, which the thread address then replaces.
+      navigate("Messages");
+      setMessageThreadId(threadId);
+      if (window.location.hash !== hash) window.history.replaceState(null, "", hash);
+      return;
+    }
+    setMessageThreadId(threadId);
+    if (window.location.hash === hash) return;
+    if (options.replace) window.history.replaceState(null, "", hash);
+    else window.history.pushState(null, "", hash);
   }
   // PCSP-DOCUMENTS-MOUNT (2026-11-12): upload completion hands off to the
   // extraction review page with the new upload selected — for roles that
@@ -986,9 +1347,11 @@ function WorkspaceApp() {
     }
     openPersonChart(name);
     notify(
-      followUp?.aiError
-        ? `${summary} AI extraction did not finish: ${followUp.aiError}`
-        : summary,
+      followUp?.aiSkippedNoText
+        ? `${summary} The PCSP is on the chart but was not AI-processed. ${followUp.aiSkippedReason ?? "No text could be read from it."}`
+        : followUp?.aiError
+          ? `${summary} AI extraction did not finish: ${followUp.aiError}`
+          : summary,
     );
   }
 
@@ -1000,31 +1363,36 @@ function WorkspaceApp() {
       notify("Extraction is ready for review.");
     }
   }
-  function openPersonChart(name: string, sectionId?: string, fromPhoneShell = false) {
+  function openPersonChart(name: string, sectionId?: string, standsAlone = false) {
     // NAV-AUDIT: remember where the chart was opened from (a site's
     // Individuals tab, Appointments, the Overview…) so its Back button
     // returns there with the same site, not always to the Individuals list.
     // A chart bridged from the phone shell returns to Individuals: the
-    // desktop page underneath was never on screen.
-    if (fromPhoneShell) {
+    // desktop page underneath was never on screen. So does one opened from
+    // the bell (T663): a notice does not belong to the page under it.
+    if (standsAlone) {
       setChartReturn(null);
     } else if (page !== "Individual chart") {
       setChartReturn({ page, siteId: page === "Site detail" ? detailSiteId : null });
     }
+    setTaskPage(null);
+    // T728: a name read outside the workspace may still carry typed tags.
+    name = plainText(name);
     setPerson(name);
     setChartSection(sectionId ?? null);
     setPage("Individual chart");
     setQuery("");
-    setMobileOpen(false);
-    const id = individuals.find((p) => p.name === name)?.id;
+    setDrawerOpen(false);
+    const id = individuals.find((p) => p.name === name)?.id ??
+      workspace?.dischargedIndividuals?.find((p) => p.name === name)?.id;
     if (id) pushRoute(routeHash({ page: "Individual chart", individualId: id }));
-    if (!sectionId) window.scrollTo({ top: 0, behavior: "smooth" });
+    if (!sectionId) startAtTop();
   }
   function closePersonChart() {
     const back = chartReturn;
     setChartReturn(null);
     if (back?.page === "Site detail" && back.siteId) {
-      openSiteDetail(back.siteId);
+      openSiteDetail(back.siteId, siteReturnPage);
       return;
     }
     navigate(back && pageVisible(session!, back.page) ? back.page : "Individuals");
@@ -1039,15 +1407,30 @@ function WorkspaceApp() {
     const next = siteFilterForCreatedRecord(site, siteName);
     if (next !== site) setSite(next);
   }
-  function openSiteDetail(siteId: string) {
+  // T663: open one event report, from a notice or an Overview row.
+  function openEventReport(reportId: string) {
+    if (!pageVisible(session!, "Event report")) return;
+    setPerson(null);
+    setChartSection(null);
+    setDetailSiteId(null);
+    setEventReportId(reportId);
+    setPage("Event report");
+    setQuery("");
+    setDrawerOpen(false);
+    pushRoute(routeHash({ page: "Event report", reportId }));
+    startAtTop();
+  }
+  function openSiteDetail(siteId: string, from: string | null = null, tab?: SiteDetailTabId) {
+    setSiteStartTab(tab);
+    setSiteReturnPage(from);
     setPerson(null);
     setChartSection(null);
     setDetailSiteId(siteId);
     setPage("Site detail");
     setQuery("");
-    setMobileOpen(false);
+    setDrawerOpen(false);
     pushRoute(routeHash({ page: "Site detail", siteId }));
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    startAtTop();
   }
   function selectRequirement(r: Requirement) {
     setSelectedId(r.id);
@@ -1205,6 +1588,8 @@ function WorkspaceApp() {
       title: "Programs",
       items: [
         ["Overview", LayoutDashboard],
+        // Role dashboards (2026-12-07): a separate page beside the Overview.
+        ["Dashboard", ChartColumn],
         ["Scheduling", CalendarClock],
         ["Individuals", Users],
         ["Appointments", CalendarDays],
@@ -1289,6 +1674,8 @@ function WorkspaceApp() {
           session={session}
           workspace={workspace}
           queueItems={personalItems}
+          priorities={alertItems}
+          notifications={notifications}
           onSignOut={() => void signOut()}
           onDesktopView={({ view, siteId }) => {
             // Batch 28: preserve the current screen + house scope —
@@ -1300,6 +1687,11 @@ function WorkspaceApp() {
               canPage: (page) => pageVisible(session, page),
             });
             pickViewMode("desktop");
+            if (target.page === "Messages" && page === "Messages") {
+              // T618: the inbox already owns the address (#/messages[/<id>]);
+              // the desktop page opens on the same conversation.
+              return;
+            }
             if (target.page === "Site detail" && target.siteId) {
               openSiteDetail(target.siteId);
             } else {
@@ -1313,11 +1705,29 @@ function WorkspaceApp() {
             }
           }}
           startView={shellStart.view}
-          startSheetOpen={shellStart.sheet}
+          startHubSection={shellStart.hubSection}
+          // T592/T618: the phone inbox reads and writes the same route state
+          // as the desktop Messages page (#/messages/<id>).
+          messagesRouted={page === "Messages"}
+          messageThreadId={messageThreadId}
+          homeHash={routeHash({ page: defaultLandingPage(session) })}
+          onMessagesRoute={(threadId) => {
+            if (threadId === undefined) {
+              if (page === "Messages") setPage(defaultLandingPage(session));
+              setMessageThreadId(null);
+              return;
+            }
+            if (!pageVisible(session, "Messages")) return;
+            setPage("Messages");
+            setMessageThreadId(threadId);
+          }}
+          scheduleRouted={page === "Scheduling"}
+          onScheduleRoute={(open) => setPage(open ? "Scheduling" : defaultLandingPage(session))}
           nav={{
-            openPage: (next) => {
+            openPage: (next, fromTasks) => {
               setForceDesktop(true);
               navigate(next);
+              if (fromTasks) setTaskPage(next);
             },
             openMyCompliance: () => {
               setForceDesktop(true);
@@ -1328,13 +1738,27 @@ function WorkspaceApp() {
               setHubFocusTab(tab);
               navigate("Employee Hub");
             },
-            openPersonChart: (name, sectionId) => {
+            openPersonChart: (name, sectionId, fromTasks) => {
               setForceDesktop(true);
               openPersonChart(name, sectionId, true);
+              if (fromTasks) setTaskPage("Individual chart");
             },
             openSite: (siteId) => {
               setForceDesktop(true);
               openSiteDetail(siteId);
+            },
+            openEventReport: (reportId) => {
+              setForceDesktop(true);
+              openEventReport(reportId);
+            },
+            // Open priorities on the phone Home: the row opens the same
+            // requirement drawer the desktop bell dialog's row opens.
+            openRequirement: (requirementId) => {
+              const row = data.requirements.find((r) => r.id === requirementId);
+              if (!row) return;
+              setForceDesktop(true);
+              selectRequirement(row);
+              if (pageVisible(session, "Requirements")) navigate("Requirements");
             },
           }}
         />
@@ -1346,18 +1770,11 @@ function WorkspaceApp() {
     <ConfirmDialogHost />
     <ToastHost />
     <div className={`app-shell${inMobileContext ? " mobile-context" : ""}`}>
-      {mobileOpen && (
-        <button
-          className="mobile-backdrop"
-          aria-label="Close navigation"
-          onClick={() => setMobileOpen(false)}
-        />
-      )}
-      <aside className={`sidebar ${mobileOpen ? "mobile-open" : ""}`}>
+      <NavDrawer>
         <button
           className="sidebar-close icon-button"
           aria-label="Close navigation"
-          onClick={() => setMobileOpen(false)}
+          onClick={() => setDrawerOpen(false)}
         >
           <X size={20} />
         </button>
@@ -1366,7 +1783,9 @@ function WorkspaceApp() {
           onClick={() => navigate(session.platformAdmin ? "Platform" : "Overview")}
           aria-label="Complyrer home"
         >
-          <ComplyRerWordmark size={33} />
+          {/* At the scale of the 48px nav rows below it (chrome rollout,
+              2026-12-09) — chrome.css section 9. */}
+          <ComplyRerWordmark size={28} />
         </button>
         <button className="agency-picker" onClick={() => setModal("agency")}>
           <AgencyMark name={session.agencyName} logoUrl={workspace.branding.logoUrl} />
@@ -1389,7 +1808,6 @@ function WorkspaceApp() {
                 <button
                   key={name}
                   onClick={() => {
-                    if (name === "Report Library") setReportSitePreset(null);
                     // A fresh nav entry lands on the review queue, not on
                     // whichever extraction was last selected.
                     if (name === "Extraction review") setExtractionUploadId(null);
@@ -1401,9 +1819,12 @@ function WorkspaceApp() {
                   <Icon size={18} />
                   <span>{name}</span>
                   {name === "Review queue" &&
-                    metrics(data.requirements).review > 0 && (
+                    metrics(visibleRequirements).review > 0 && (
+                      // T629: the badge counts the same scope the queue
+                      // lists (the viewer's visible requirements), never
+                      // the whole agency's.
                       <span className="nav-count">
-                        {metrics(data.requirements).review}
+                        {metrics(visibleRequirements).review}
                       </span>
                     )}
                   {name === "Messages" && messageUnread > 0 && (
@@ -1477,7 +1898,7 @@ function WorkspaceApp() {
             <ChevronDown size={14} />
           </button>
         </div>
-      </aside>
+      </NavDrawer>
       <div className="main-shell page-shell">
         {/* A page opened from the phone shell carries one bar, not three:
             the way back to the shell sits in the top bar, and the demo
@@ -1491,27 +1912,15 @@ function WorkspaceApp() {
         <header className="topbar">
           <div className="breadcrumb">
             {returnToShell && (
-              <button
-                type="button"
-                className="mobile-return-bar"
-                aria-label="Back to mobile home"
-                onClick={() => {
-                  setShellStart({ view: "home", sheet: false });
+              <ShellReturnButton
+                onReturn={() => {
+                  setShellStart({ view: "home" });
+                  giveAddressToShell();
                   setForceDesktop(false);
                 }}
-              >
-                <ChevronLeft size={18} aria-hidden="true" />
-                Home
-              </button>
+              />
             )}
-            <button
-              className="icon-button mobile-menu"
-              onClick={() => setMobileOpen(true)}
-              aria-label="Open navigation"
-              aria-expanded={mobileOpen}
-            >
-              <Menu size={21} />
-            </button>
+            <DrawerMenuButton />
             {/* NAV-AUDIT: the trail names the page's real sidebar section and
                 links back up through drill-downs (chart → site → sites). */}
             {breadcrumbTrail({
@@ -1550,6 +1959,7 @@ function WorkspaceApp() {
           </div>
           <div className="topbar-actions">
             <GlobalSearch
+              mobileView={inMobileContext}
               inputRef={searchRef}
               query={globalQuery}
               onQueryChange={setGlobalQuery}
@@ -1588,6 +1998,19 @@ function WorkspaceApp() {
           </div>
         </header>
         <main>
+          {accessNotice && accessNotice.page === page && (
+            <section className="access-notice" role="alert" aria-labelledby="access-notice-title">
+              <div>
+                <h2 id="access-notice-title">
+                  <ShieldAlert size={18} aria-hidden="true" /> {accessNotice.title}
+                </h2>
+                <p>{accessNotice.message}</p>
+              </div>
+              <button type="button" className="button" onClick={() => setAccessNotice(null)}>
+                Got it
+              </button>
+            </section>
+          )}
           <Suspense fallback={<BrandLoader variant="compact" status="Loading workspace page…" />}>
           {page === "Overview" ? (
             <Dashboard
@@ -1608,10 +2031,16 @@ function WorkspaceApp() {
               // the home's own page. Agency-wide roles keep the board.
               showCoverageBoard={session.roleKey !== "house_manager"}
               onOpenMyCompliance={openMyCompliance}
+              onOpenTeamSchedule={() => {
+                setHubFocusTab("team-schedule");
+                navigate("Employee Hub");
+              }}
               onSite={setSite}
               onNavigate={navigate}
               onRequirement={selectRequirement}
               onOpenPerson={openPersonChart}
+              onOpenEventReport={openEventReport}
+              onOpenHouse={(siteId) => openSiteDetail(siteId, "Overview")}
               onCopilot={() => setModal("copilot")}
               onActivity={
                 pageVisible(session, "Activity log")
@@ -1637,6 +2066,24 @@ function WorkspaceApp() {
                       </button>
                     )}
                   </PageHeading>
+                  {page === "Requirements" && (
+                    // T172: this register is requirements on Individuals'
+                    // records and sites — not the viewer's own readiness.
+                    // Say which population it holds and where the other
+                    // lives, so "All requirements 0" never reads as a
+                    // verdict on the viewer's own (assigned) requirements.
+                    <p className="stack-help requirements-scope-note">
+                      {session.roleKey === "dsp"
+                        ? "Requirements on Individuals' records that are assigned to you."
+                        : "Requirements on Individuals' records and program sites in your scope."}{" "}
+                      Your own readiness requirements (certifications, trainings,
+                      New Hire Binder) are counted in{" "}
+                      <button type="button" className="text-button" onClick={openMyCompliance}>
+                        My Compliance
+                      </button>
+                      .
+                    </p>
+                  )}
                   {/* One status control: the tabs. They cover every status
                       (Overdue includes Expired) and show their counts, so the
                       separate status dropdown is gone. The Review queue holds
@@ -1689,6 +2136,28 @@ function WorkspaceApp() {
                     <RequirementTable
                       items={filtered}
                       onSelect={selectRequirement}
+                      empty={
+                        <Empty
+                          title={requirementEmpty.title}
+                          text={requirementEmpty.text}
+                          mark={requirementEmpty.mark}
+                          actions={
+                            requirementEmpty.filtered ? (
+                              <button
+                                type="button"
+                                className="button"
+                                onClick={() => {
+                                  setQuery("");
+                                  setSite("All sites");
+                                  setStatus("All statuses");
+                                }}
+                              >
+                                Clear filters
+                              </button>
+                            ) : undefined
+                          }
+                        />
+                      }
                     />
                   </section>
                 </>
@@ -1756,26 +2225,16 @@ function WorkspaceApp() {
                   <div className="people-grid">
                     {visibleIndividuals
                       .map((p) => {
-                        // Consent currency counts toward this person's
-                        // readiness (founder decision, 2026-11-02): the
-                        // scored consent items join the person's pool.
-                        // While the register is unknown the card withholds
-                        // its verdict rather than present a partial one.
-                        const personConsentItems =
-                          consentScore.kind === "ready"
-                            ? consentScore.items.filter(
-                                (r) => r.person === p.name,
-                              )
-                            : [];
-                        const consentUnknown = consentScore.kind === "unknown";
-                        const personConsent =
-                          consentTalliesFromItems(personConsentItems);
-                        const pm = metrics([
-                          ...data.requirements.filter(
-                            (r) => r.person === p.name,
-                          ),
-                          ...personConsentItems,
-                        ]);
+                        // D63 (founder decision 2026-12-17, closes T18):
+                        // ONE readiness score per Individual — the fixed
+                        // required set, "x of y" with the missing items
+                        // named. Same computation as the chart and the
+                        // dashboard (useIndividualReadiness). The register
+                        // tasks below are counted, never a second percent.
+                        const readiness = readinessOf(p.id);
+                        const registerOverdue = metrics(
+                          data.requirements.filter((r) => r.person === p.name),
+                        ).overdue;
                         const renewals =
                           session && canSeeRenewals(session.roleKey)
                             ? (
@@ -1818,77 +2277,40 @@ function WorkspaceApp() {
                                 )}
                               </ul>
                             )}
-                            {p.onboardingReadiness !== undefined && (
-                              <div className="person-card-progress">
-                                <span>Onboarding readiness</span>
-                                <strong>{p.onboardingReadiness}%</strong>
-                              </div>
+                            {session && canViewIndividualReadiness(session.roleKey) && (
+                              <IndividualReadinessCompact readiness={readiness} />
                             )}
-                            <div className="person-card-progress">
-                              <span>{consentScore.kind === "excluded" ? "Requirement compliance" : "Requirements and consents"}</span>
-                              <strong>
-                                {consentUnknown ? "—" : `${pm.score}%`}
-                              </strong>
-                            </div>
-                            <div className="progress-track">
-                              <span
-                                style={{
-                                  width: `${consentUnknown ? 0 : pm.score}%`,
-                                }}
-                              />
-                            </div>
-                            {personConsent.total > 0 && (
-                              <p className="stack-help">
-                                Consents: {personConsent.current} of{" "}
-                                {personConsent.total} current
-                                {personConsent.notCurrent > 0
-                                  ? ` · ${personConsent.notCurrent} not current`
-                                  : ""}
+                            {registerOverdue > 0 && (
+                              <p className="stack-help overdue-text">
+                                {registerOverdue} register task{registerOverdue === 1 ? "" : "s"} overdue
                               </p>
                             )}
-                            <div className="person-card-bottom">
-                              <span>
-                                {pm.total}{" "}
-                                {personConsent.total > 0
-                                  ? "tracked items"
-                                  : "requirements"}
-                              </span>
-                              {consentUnknown ? (
-                                <span>
-                                  Consent records still loading — readiness
-                                  is not final.
-                                </span>
-                              ) : pm.overdue ? (
-                                <span className="overdue-text">
-                                  {pm.overdue} need attention
-                                </span>
-                              ) : (
-                                <span className="positive">
-                                  <Check size={13} /> On track
-                                </span>
-                              )}
-                            </div>
                           </button>
                         );
                       })}
                   </div>
                   )}
+                  {/* T456: discharged people, read-only charts. */}
+                  <DischargedList
+                    people={workspace.dischargedIndividuals ?? []}
+                    query={query}
+                    onOpen={(name) => openPersonChart(name)}
+                  />
                 </>
               )}
               {page === "Intake" && (
                 <>
                   <PageHeading
                     title="Intake"
-                    description="Intake creates an Individual and places them on a program site."
+                    description="Intake creates an Individual and places them on a program site. Save a draft when details are still missing."
                   />
-                  <section className="panel intake-panel">
-                    <AddIndividualForm
-                      onCreated={(name, _uploaded, siteName, followUp) => {
-                        revealCreatedSite(siteName);
-                        finishIntake(name, siteName, followUp);
-                      }}
-                    />
-                  </section>
+                  {/* D62: Intake drafts list + the intake form. */}
+                  <IntakeWorkspace
+                    onCreated={(name, _uploaded, siteName, followUp) => {
+                      revealCreatedSite(siteName);
+                      finishIntake(name, siteName, followUp);
+                    }}
+                  />
                 </>
               )}
               {page === "Consents" && <ConsentsWorkspace />}
@@ -1898,26 +2320,63 @@ function WorkspaceApp() {
               {page === "Individual chart" && person && (
                 <IndividualChart
                   individualId={
-                    individuals.find((p) => p.name === person)?.id ?? ""
+                    individuals.find((p) => p.name === person)?.id ??
+                    workspace.dischargedIndividuals?.find((p) => p.name === person)?.id ??
+                    ""
                   }
                   initialSection={chartSection}
                   onBack={closePersonChart}
                   backLabel={chartBackLabel(chartReturn, sites)}
-                  onOpenMessageThread={(threadId) => {
-                    setMessageFocus(threadId);
-                    navigate("Messages");
-                  }}
+                  onOpenMessageThread={(threadId) => openMessageThread(threadId)}
                   onOpenExtraction={handleDocumentUploaded}
+                />
+              )}
+              {page === "Dashboard" && (
+                <RoleDashboardPage
+                  sites={sites}
+                  requirements={visibleRequirements}
+                  consentScore={consentScore}
+                  onNavigate={(next, nextStatus) => navigate(next, nextStatus)}
+                  onOpenHouse={(siteId) => openSiteDetail(siteId, "Dashboard")}
+                  onOpenPerson={(name, section) => openPersonChart(name, section)}
+                  onOpenRequirement={(id) => {
+                    const row = visibleRequirements.find((r) => r.id === id);
+                    if (row) selectRequirement(row);
+                    else navigate("Requirements");
+                  }}
+                  onOpenStaff={(name) => {
+                    // The Staff list, narrowed to this person: their
+                    // readiness, open requirements and certificates.
+                    navigate("Staff");
+                    setQuery(name);
+                  }}
+                />
+              )}
+              {page === "Event report" && eventReportId && (
+                <EventReportPage
+                  reportId={eventReportId}
+                  homes={sites}
+                  onHome={setDetailSiteId}
+                  onBack={() => navigate(defaultLandingPage(session))}
+                  onSeeAll={(siteId) => openSiteDetail(siteId, null, "reporting")}
                 />
               )}
               {page === "Site detail" && detailSiteId && (
                 <SiteDetailPage
                   siteId={detailSiteId}
-                  onBack={() => navigate("Sites & programs")}
+                  initialTab={siteStartTab}
+                  backLabel={siteReturnPage ? `Back to ${siteReturnPage}` : undefined}
+                  onBack={() =>
+                    navigate(
+                      siteReturnPage && pageVisible(session, siteReturnPage)
+                        ? siteReturnPage
+                        : "Sites & programs",
+                    )
+                  }
                   onOpenIndividual={(name) => openPersonChart(name)}
                   onOpenPage={(next) => navigate(next)}
                   onOpenReports={(siteId) => {
-                    setReportSitePreset(siteId);
+                    rememberPrint(session, { siteId }, workspace?.individuals ?? []);
                     navigate("Report Library");
                   }}
                 />
@@ -1929,6 +2388,7 @@ function WorkspaceApp() {
                     sites={sites}
                     individuals={individuals}
                     requirements={data.requirements}
+                    consentScore={consentScore}
                     siteReviews={workspace.siteReviews}
                     siteFilter={site}
                     onSiteFilter={setSite}
@@ -1975,14 +2435,68 @@ function WorkspaceApp() {
                           onChange={(e) => setQuery(e.target.value)}
                         />
                       </div>
-                      <span className="muted">{visibleStaff.length} team members</span>
+                      <div className="staff-status-filter">
+                        {/* T717: read-only for everyone who can open this
+                            page; changing an account is members.deactivate. */}
+                        <label>
+                          Account status
+                          <select
+                            value={staffStatusFilter}
+                            onChange={(e) => setStaffStatusFilter(e.target.value as StaffStatusFilter)}
+                          >
+                            <option value="current">Current staff ({staff.length})</option>
+                            <option value="deactivated">Deactivated ({deactivatedStaff.length})</option>
+                            <option value="all">Everyone ({staff.length + deactivatedStaff.length})</option>
+                          </select>
+                        </label>
+                        <span className="muted">
+                          {visibleStaff.length} {visibleStaff.length === 1 ? "team member" : "team members"}
+                        </span>
+                      </div>
                     </div>
                     {visibleStaff.length === 0 ? (
-                      <Empty
-                        title="No matching staff"
-                        text="No team members match your search. Try a different name or clear the search."
-                        mark="quiet"
-                      />
+                      // T630: a filtered-empty names its filters and clears
+                      // them in one tap; a truly empty directory says so.
+                      staffStatusFilter === "deactivated" && deactivatedStaff.length === 0 ? (
+                        <Empty
+                          title="No deactivated accounts"
+                          text={noDeactivatedText(canDeactivateHere)}
+                          mark="quiet"
+                          actions={
+                            <button type="button" className="button" onClick={() => setStaffStatusFilter("current")}>
+                              Show current staff
+                            </button>
+                          }
+                        />
+                      ) : staff.length > 0 && (query.trim() || site !== "All sites") ? (
+                        <Empty
+                          title="No staff match your search"
+                          text={`Showing only: ${[staffStatusFilter === "deactivated" ? "deactivated accounts" : null, site !== "All sites" ? site : null, query.trim() ? `search \u201c${query.trim()}\u201d` : null].filter(Boolean).join(" \u00b7 ")}. ${staffInStatus.length} team member${staffInStatus.length === 1 ? "" : "s"} in your scope (${scopeHomes}) ${staffInStatus.length === 1 ? "is" : "are"} outside these filters.`}
+                          mark="quiet"
+                          actions={
+                            <button
+                              type="button"
+                              className="button"
+                              onClick={() => {
+                                setQuery("");
+                                setSite("All sites");
+                              }}
+                            >
+                              Clear search
+                            </button>
+                          }
+                        />
+                      ) : (
+                        <Empty
+                          title="No team members yet"
+                          text={
+                            canInvite
+                              ? "No staff are in your scope yet. Use Add member to invite the first one."
+                              : "No staff are in your scope yet."
+                          }
+                          mark="quiet"
+                        />
+                      )
                     ) : (
                     <>
                     <p className="table-note">Readiness is the one READY / NOT READY verdict, read from each staff member's readiness requirements and New Hire Binder — the same verdict Team Compliance, My Compliance and the schedule show. Open requirements counts the visible requirement register only; zero open requirements is not an all-clear result.</p>
@@ -1996,19 +2510,20 @@ function WorkspaceApp() {
                             <th>Open requirements</th>
                             {/* LIFEPATH-P4 (certificates) */}
                             {canViewCerts && <th>Certificates</th>}
-                            {(canAssign || canResetPassword) && <th>Access</th>}
+                            {(canAssign || canResetPassword || canUnlockSignInHere || canDeactivateHere || canManagePipelineGrants || canManageAssignments) && <th>Access</th>}
                             <th />
                           </tr>
                         </thead>
                         <tbody>
                           {visibleStaff.map((s) => (
-                              <tr key={s.name}>
+                              <tr key={s.id}>
                                 <td>
                                   <span className="person-cell">
                                     <Avatar name={s.name} />
                                     <span>
                                       <strong>{s.name}</strong>
                                       <span className="cell-sub">{s.username || s.email}</span>
+                                      <StaffStatusBadge status={staffAccountStatus(s, centralTodayIso())} />
                                     </span>
                                   </span>
                                 </td>
@@ -2029,7 +2544,9 @@ function WorkspaceApp() {
                                   </span>
                                 </td>
                                 <td className="cell-wrap readiness-cell">
-                                  <StaffReadinessLoaderCell staffId={s.id} roleKey={s.roleKey} compact />
+                                  {s.accountStatus === "deactivated"
+                                    ? "Not counted"
+                                    : <StaffReadinessLoaderCell staffId={s.id} roleKey={s.roleKey} compact />}
                                 </td>
                                 <td className="cell-wrap">
                                   {can(session, "individuals.view") ? (
@@ -2065,7 +2582,7 @@ function WorkspaceApp() {
                                     )}
                                   </td>
                                 )}
-                                {(canAssign || canResetPassword) && (
+                                {(canAssign || canResetPassword || canUnlockSignInHere || canDeactivateHere || canManagePipelineGrants || canManageAssignments) && (
                                   <td>
                                     <button
                                       type="button"
@@ -2083,6 +2600,17 @@ function WorkspaceApp() {
                                     aria-label={`View assignments for ${s.name}`}
                                     title="View assignments"
                                     onClick={() => {
+                                      // T571: someone who owns no Individual
+                                      // requirements would land on an empty
+                                      // register; their assignments are their
+                                      // New Hire Binder and training.
+                                      const ownsRequirements = visibleRequirements.some((r) => r.owner === s.name);
+                                      if (!ownsRequirements && pageVisible(session, "Employee Hub")) {
+                                        setHubFocusTab("binder");
+                                        setHubFocusStaff(s.id);
+                                        navigate("Employee Hub");
+                                        return;
+                                      }
                                       navigate("Requirements");
                                       setQuery(s.name);
                                     }}
@@ -2101,9 +2629,40 @@ function WorkspaceApp() {
                   {/* LIFEPATH-P4 (certificates): staff-profile certificates section */}
                   {(() => {
                     const member = accessStaffId
-                      ? visibleStaff.find((m) => m.id === accessStaffId)
+                      ? [...staff, ...deactivatedStaff].find((m) => m.id === accessStaffId)
                       : undefined;
                     if (!member) return null;
+                    const account = canDeactivateHere && (
+                      <section>
+                        <h3>Account</h3>
+                        <StaffAccountControl
+                          key={`${member.id}-account`}
+                          userId={member.id}
+                          name={member.name}
+                          onChanged={notify}
+                        />
+                      </section>
+                    );
+                    // T664: with sign-in off there is no access to set; the
+                    // one thing to do here is turn it back on.
+                    if (member.accountStatus === "deactivated") {
+                      return (
+                        <Modal
+                          title={`Access for ${member.name}`}
+                          onClose={() => setAccessStaffId(null)}
+                        >
+                          <div className="staff-access">
+                            <p className="cell-sub">
+                              {member.role} · {member.site || "No assigned site"} ·{" "}
+                              {member.username || member.email}
+                            </p>
+                            {account || (
+                              <p>This account is deactivated. Sign-in is off and records are kept.</p>
+                            )}
+                          </div>
+                        </Modal>
+                      );
+                    }
                     return (
                       <Modal
                         title={`Access for ${member.name}`}
@@ -2127,6 +2686,209 @@ function WorkspaceApp() {
                               />
                             </section>
                           )}
+                          {canManageAssignments && (
+                            <section>
+                              <h3>Extra houses and people</h3>
+                              <p className="cell-sub">
+                                Give {member.name} more houses or people to work with, alongside their home house.
+                                Every change is logged.
+                              </p>
+                              <StaffAssignmentsControl
+                                key={`${member.id}-assignments`}
+                                userId={member.id}
+                                name={member.name}
+                                homeSiteName={member.siteId ? member.site : ""}
+                                onChanged={notify}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>PCSP pipeline permissions</h3>
+                              <p className="cell-sub">
+                                Grant these to anyone, whatever their role. Every change is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={member.id}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Protected cover sheet values</h3>
+                              <p className="cell-sub">
+                                Full SSN, date of birth and driver’s license number. HR holds this by default; grant it to
+                                anyone else here. Every grant, revoke and reveal is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-protected`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={PROTECTED_VALUE_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Who can manage houses and people</h3>
+                              <p className="cell-sub">
+                                Administrators hold this by default; grant it to anyone else here. Every grant and
+                                revoke is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-assignment-grant`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={STAFF_ASSIGNMENT_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Payroll</h3>
+                              <p className="cell-sub">
+                                HR and administrators hold these by default. Grant any of them to anyone else here.
+                                Every grant and revoke is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-payroll`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={PAYROLL_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Time clock</h3>
+                              <p className="cell-sub">
+                                HR and administrators hold these by default. Grant either of them to anyone else
+                                here. Every grant and revoke is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-timeclock`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={TIMECLOCK_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Intake</h3>
+                              <p className="cell-sub">
+                                Saving intake drafts and activating Individuals. Administrators, program managers,
+                                house managers and nurses hold these by default; grant them to anyone else here.
+                                Every grant and revoke is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-intake-grant`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={INTAKE_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Time exceptions</h3>
+                              <p className="cell-sub">
+                                The exception queue for missed punches and other time problems. Administrators, HR,
+                                program managers and house managers hold it by default; grant it to anyone else here.
+                                They see only the houses they already work in. Every grant and revoke is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-time-exceptions`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={TIME_EXCEPTION_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {/* T528 / T534: the move and discharge keys are
+                              grantable per person (set_pipeline_permission_grant
+                              carries both); without these sections they could
+                              only be switched for a whole role. */}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Moving people between houses</h3>
+                              <p className="cell-sub">
+                                Administrators and program managers hold this by default; grant it to anyone else
+                                here. Every grant, revoke and move is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-transfer-grant`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={TRANSFER_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {canManagePipelineGrants && (
+                            <section>
+                              <h3>Discharging people</h3>
+                              <p className="cell-sub">
+                                Administrators and program managers hold this by default; grant it to anyone else
+                                here. Holders can also read discharged people’s charts. Every grant, revoke and
+                                discharge is logged.
+                              </p>
+                              <PipelineGrantsControl
+                                key={`${member.id}-discharge-grant`}
+                                userId={member.id}
+                                name={member.name}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                                keys={DISCHARGE_GRANT_KEYS}
+                                showHistory={false}
+                              />
+                            </section>
+                          )}
+                          {canManageQaAuditorGrants(session) && (
+                            <section>
+                              <h3>QA auditor</h3>
+                              <QaAuditorGrantControl
+                                userId={member.id}
+                                roleKey={member.roleKey}
+                                onChanged={notify}
+                              />
+                            </section>
+                          )}
+                          {canUnlockSignInHere && (
+                            <section>
+                              <h3>Sign-in</h3>
+                              <SignInLockControl
+                                key={`${member.id}-sign-in`}
+                                userId={member.id}
+                                name={member.name}
+                                onUnlocked={notify}
+                              />
+                            </section>
+                          )}
                           {canResetPassword && (
                             <section>
                               <h3>Password</h3>
@@ -2139,6 +2901,7 @@ function WorkspaceApp() {
                               />
                             </section>
                           )}
+                          {account}
                         </div>
                       </Modal>
                     );
@@ -2220,9 +2983,11 @@ function WorkspaceApp() {
                         <thead>
                           <tr>
                             <th>Document</th>
+                            <th>Individual</th>
                             <th>Site</th>
                             <th>Version</th>
                             <th>Effective date</th>
+                            <th>Uploaded</th>
                             <th>Status</th>
                             <th />
                           </tr>
@@ -2242,16 +3007,19 @@ function WorkspaceApp() {
                                     <span>
                                       <strong>{p.name}</strong>
                                       <small>
-                                        {p.pages} pages · Sample document record
+                                        {p.pages} {p.pages === 1 ? "page" : "pages"}
+                                        {demoMode ? " · Sample document record" : ""}
                                       </small>
                                     </span>
                                   </button>
                                 </td>
+                                <td>{p.person}</td>
                                 <td>{p.site}</td>
                                 <td>
                                   <span className="version">{p.version}</span>
                                 </td>
-                                <td>{formatDateLong(p.effective)}</td>
+                                <td>{documentDateLabel(p.effective)}</td>
+                                <td>{documentDateLabel(p.uploadedAt)}</td>
                                 <td>
                                   <Badge status={p.status} />
                                 </td>
@@ -2353,6 +3121,13 @@ function WorkspaceApp() {
                         onChange={(e) => setAuditTo(e.target.value)}
                       />
                     </label>
+                    {/* T655: beside the filters it clears, so it is never
+                        down the page under the floating navigation. */}
+                    {auditItems.length < visibleRequirements.length && (
+                      <button type="button" className="button audit-filters-clear" onClick={clearAuditFilters}>
+                        Clear audit filters
+                      </button>
+                    )}
                   </section>
                   {auditFrom > auditTo && (
                     <div className="inline-error">
@@ -2415,6 +3190,20 @@ function WorkspaceApp() {
                     <RequirementTable
                       items={auditItems}
                       onSelect={selectRequirement}
+                      empty={
+                        <Empty
+                          title={auditEmpty.title}
+                          text={auditEmpty.text}
+                          mark={auditEmpty.mark}
+                          actions={
+                            auditEmpty.filtered ? (
+                              <button type="button" className="button" onClick={clearAuditFilters}>
+                                Clear filters
+                              </button>
+                            ) : undefined
+                          }
+                        />
+                      }
                     />
                   </section>
                 </>
@@ -2434,8 +3223,7 @@ function WorkspaceApp() {
                             <tr>
                               <th>Individual</th>
                               <th>Document</th>
-                              <th>Signed</th>
-                              <th>Pending</th>
+                              <th>Signatures</th>
                               <th>Status</th>
                               <th />
                             </tr>
@@ -2454,19 +3242,14 @@ function WorkspaceApp() {
                                       className="table-title"
                                       onClick={() => setPacket(item)}
                                     >
-                                      {item.individual.fullName}
+                                      {plainText(item.individual.fullName)}
                                     </button>
                                     <span className="cell-sub">
-                                      DOB {formatDate(item.individual.dateOfBirth)}
+                                      DOB {formatDateLong(item.individual.dateOfBirth)}
                                     </span>
                                   </td>
                                   <td>{item.packet.whatAcknowledging}</td>
-                                  <td>
-                                    {item.rows.filter((row) => row.signedAt).length}
-                                  </td>
-                                  <td>
-                                    {item.rows.filter((row) => !row.signedAt).length}
-                                  </td>
+                                  <td>{signatureCount(item.rows)}</td>
                                   <td>
                                     <Badge
                                       status={
@@ -2505,42 +3288,16 @@ function WorkspaceApp() {
               {page === "Activity log" && (
                 <>
                   <PageHeading title="Activity" />
-                  <section className="panel timeline-panel">
-                    {data.activity.length === 0 && (
-                      <Empty title="No activity yet" text="Completed work, documents and alerts appear here." mark="quiet" />
-                    )}
-                    {data.activity.map((a) => (
-                      <div className="timeline-row" key={a.id}>
-                        <span
-                          className={`activity-icon ${a.kind === "complete" ? "green" : a.kind === "alert" ? "red" : "purple"}`}
-                        >
-                          {a.kind === "complete" ? (
-                            <Check size={17} />
-                          ) : a.kind === "alert" ? (
-                            <CircleAlert size={17} />
-                          ) : (
-                            <FileText size={17} />
-                          )}
-                        </span>
-                        <div>
-                          <h3>{a.text}</h3>
-                          <p>{a.detail}</p>
-                        </div>
-                        <time>
-                          {new Date(a.time).toLocaleString("en-US", {
-                            month: "short",
-                            day: "numeric",
-                            hour: "numeric",
-                            minute: "2-digit",
-                          })}
-                        </time>
-                      </div>
-                    ))}
-                  </section>
+                  <ActivityLog
+                    activity={data.activity}
+                    search={activitySearch}
+                    load={activityLoad}
+                  />
                   <p className="quiet-note">
-                    This local demonstration timeline is editable browser data.
-                    A tamper-resistant server audit trail is part of the
-                    production architecture.
+                    Every entry here is written to your agency&apos;s server
+                    audit trail the moment the work happens — who did it, what
+                    changed, and when. Entries are append-only and cannot be
+                    edited from this page.
                   </p>
                 </>
               )}
@@ -2589,22 +3346,41 @@ function WorkspaceApp() {
               {/* LIFEPATH-P7-PAGE (mileage tracking) */}
               {page === "Mileage" && <MileagePage />}
               {/* HR-EMPLOYEE-HUB-PAGE (2026-09-16) */}
-              {page === "Scheduling" && <SchedulingPage onNavigate={navigate} />}
+              {page === "Scheduling" && <SchedulingPage
+                  onNavigate={navigate}
+                  onOpenHubTab={(tab) => {
+                    setHubFocusTab(tab);
+                    navigate("Employee Hub");
+                  }}
+                />}
               {page === "Employee Hub" && (
                 <EmployeeHubPage
                   focusTab={hubFocusTab}
                   focusSubview={hubFocusSubview}
+                  focusStaffId={hubFocusStaff}
                   onFocusHandled={() => {
                     setHubFocusTab(null);
                     setHubFocusSubview(null);
+                    setHubFocusStaff(null);
+                  }}
+                  onTabChange={(tab) => {
+                    // T171 tab leg: the address names the open tab, so a
+                    // reload (desktop or over the phone shell) comes back
+                    // to it. Replaced, not pushed: switching tabs is not a
+                    // page change, so Back still leaves the hub as before.
+                    if (parseRouteHash(window.location.hash)?.page !== "Employee Hub") return;
+                    const next = routeHash({ page: "Employee Hub", hubTab: tab ?? undefined });
+                    if (window.location.hash !== next) {
+                      window.history.replaceState(window.history.state, "", next);
+                    }
                   }}
                 />
               )}
               {/* MESSAGING-PAGE: staff inbox (participants only). */}
               {page === "Messages" && (
                 <MessagesPage
-                  focusThreadId={messageFocus}
-                  onFocusHandled={() => setMessageFocus(null)}
+                  threadId={messageThreadId}
+                  onThreadChange={(threadId, options) => openMessageThread(threadId, options)}
                   onOpenIndividual={(individualId) => {
                     const target = workspace.individuals.find(
                       (item) => item.id === individualId,
@@ -2628,12 +3404,13 @@ function WorkspaceApp() {
                 <ExtractionReviewPage
                   initialUploadId={extractionUploadId}
                   onSelectUpload={setExtractionUploadId}
+                  onOpenChart={(name, sectionId) => openPersonChart(name, sectionId)}
                 />
               )}
               {/* QA-AUDIT-PAGE (2026-09-14) */}
               {page === "QA Review" && <QaAuditsPage />}
               {page === "Report Library" && (
-                <ReportLibraryPage presetSiteId={reportSitePreset} />
+                <ReportLibraryPage />
               )}
               {page === "Settings" && !session.platformAdmin && (
                 <AgencySettings
@@ -2685,6 +3462,7 @@ function WorkspaceApp() {
                     compliance: (
                       <>
                         <MonthlyDueSettings onSaved={notify} />
+                        <TrainingTemplateSettings onSaved={notify} />
                         <SettingsDiscoverySection session={session} area="compliance" onOpen={openSettingsTarget} />
                     {canExportAudit && (
                       <div className="settings-row">
@@ -2711,17 +3489,20 @@ function WorkspaceApp() {
                     signatures: <SignatureSettingsSection onSaved={notify} />,
                     homes: (
                       <>
-                        <div className="settings-row">
-                          <span>
-                            <strong>Shift times and home facts</strong>
-                            <small>{programSiteCountLabel(sites.length)}</small>
-                            <small>Set on each home’s own page. Agency rules apply to every home.</small>
-                          </span>
-                          <button className="button" onClick={() => navigate("Sites & programs")}>
-                            Open homes
-                          </button>
-                        </div>
-                        <HousePhoneClockSettings onSaved={notify} />
+                        {["administrator", "program_manager", "house_manager"].includes(session.roleKey) && (
+                          <div className="settings-row">
+                            <span>
+                              <strong>Shift times and home facts</strong>
+                              <small>{programSiteCountLabel(sites.length)}</small>
+                              <small>Set on each home’s own page. Agency rules apply to every home.</small>
+                            </span>
+                            <button className="button" onClick={() => navigate("Sites & programs")}>
+                              Open homes
+                            </button>
+                          </div>
+                        )}
+                        {/* D64 ripple: offered only to holders of timeclock.manage_remote_punch. */}
+                        {seesHousePhoneClock(session) && <HousePhoneClockSettings onSaved={notify} />}
                       </>
                     ),
                     personal: (
@@ -2787,6 +3568,9 @@ function WorkspaceApp() {
                   demoMode={demoMode}
                   onRestartTour={() => setTourOpen(true)}
                 />
+              )}
+              {page === "Scores guide" && session && (
+                <ScoresGuidePage onBack={() => navigate("Employee Hub")} />
               )}
             </>
           )}
@@ -3078,9 +3862,12 @@ function WorkspaceApp() {
           </div>
           <h2 className="detail-title">{plan.name}</h2>
           <p className="detail-subtitle">
-            {plan.site} · {plan.pages} pages · Effective{" "}
-            {formatDateLong(plan.effective)}
+            {plan.person} · {plan.site} · {plan.pages} {plan.pages === 1 ? "page" : "pages"} · Effective{" "}
+            {documentDateLabel(plan.effective)} · Uploaded {documentDateLabel(plan.uploadedAt)}
           </p>
+          <EarlierNameNote plan={plan} />
+          <DocumentFileActions key={plan.id} plan={plan} />
+          {demoMode && !plan.hasFile && (
           <div className="review-callout">
             <FileText size={22} />
             <div>
@@ -3092,16 +3879,15 @@ function WorkspaceApp() {
               </p>
             </div>
           </div>
+          )}
           <h3 className="section-label">Version history</h3>
           <div className="version-list">
-            {data.plans
-              .filter((p) => p.name === plan.name)
-              .sort((a, b) => b.effective.localeCompare(a.effective))
+            {versionsOf(data.plans, plan)
               .map((p) => (
                 <div key={p.id}>
                   <span>
                     <strong>{p.version}</strong>
-                    <small>Effective {formatDateLong(p.effective)}</small>
+                    <small>Effective {documentDateLabel(p.effective)}</small>
                   </span>
                   <Badge status={p.status} />
                 </div>
@@ -3312,14 +4098,21 @@ function WorkspaceApp() {
         </Modal>
       )}
       {modal === "notifications" && (
-        <Modal title="Your notifications" onClose={() => setModal(null)}>
+        // T575: one frame — the Modal's title and close; the panel adds neither.
+        <Modal title="Notifications" onClose={() => setModal(null)}>
           <NotificationsPanel {...notifications}
             onMarkRead={(id) => void notifications.markRead(id)}
             onMarkManyRead={(ids) => void notifications.markManyRead(ids)}
             onMarkAllRead={() => void notifications.markAllAsRead()}
             onRetry={() => void notifications.refresh()}
-            onClose={() => setModal(null)}
             onNavigate={(link, row) => {
+              // T663: an event report notice opens that report.
+              const reportId = eventReportNoticeId(row);
+              if (reportId && pageVisible(session, "Event report")) {
+                setModal(null);
+                openEventReport(reportId);
+                return;
+              }
               const target = notificationDestination(link);
               if (!target || !pageVisible(session, target.page)) {
                 notify("This notification's destination is unavailable for your current access.");
@@ -3332,19 +4125,36 @@ function WorkspaceApp() {
                 ? workspace.individuals.find((item) => item.id === individualId)
                 : undefined;
               setModal(null);
+              // T591: a message notice opens its conversation. Rows stored
+              // before the thread link carry "/messages"; their entity id
+              // still names the thread.
+              if (target.page === "Messages") {
+                const threadId = messageNoticeThreadId(row);
+                if (threadId) {
+                  openMessageThread(threadId);
+                  return;
+                }
+              }
+              if (person && row.type.startsWith("appointment.")) {
+                openPersonChart(person.name, APPOINTMENTS_TAB_ID, true);
+                return;
+              }
               if (person) {
-                openPersonChart(person.name);
+                openPersonChart(person.name, undefined, true);
                 const hash = target.hash ?? (row.entity_type === "shift_note" ? "#chart-shift-notes" : null);
                 if (hash) scrollWhenPresent(hash);
                 return;
               }
               if (target.page === "Employee Hub") {
-                const hubSection = /^\/hub\/(candidates|binder|documents)$/.exec(link)?.[1];
+                // D72: shift notices open My Schedule on that shift
+                // (/hub/schedule#shift-<id>); schedulers land on Team Schedule.
+                const hubSection = /^\/hub\/(candidates|binder|documents|cover-sheets|schedule|team-schedule|open-shifts)(?:#[\w-]+)?$/.exec(link)?.[1];
                 if (hubSection) setHubFocusTab(hubSection);
+                rememberShiftFocus(shiftIdFromLink(link));
               }
               navigate(target.page);
             }} />
-          {alertItems.length > 0 && <h3>Open priorities</h3>}
+          {alertItems.length > 0 && <h3 className="notif-priorities-title">Open priorities</h3>}
           {alertItems.length > 0 && (
             alertItems.map((r) => (
               <button
@@ -3503,15 +4313,17 @@ function WorkspaceApp() {
       )}
       {/* Platform bottom navigation (mobile context only): the same
           role-gated pill the shell carries, across the regular pages.
-          Hidden on the Weekly checklist — its own sticky sign-&-submit
-          bar owns the bottom there — and whenever a dialog is open, so
-          it can never cover a save action. */}
-      {inMobileContext && session.platformAdmin && modal === null && confirm === null && !mobileOpen && (
-        <OperatorBottomNav page={page} onNavigate={navigate} onMore={() => setMobileOpen(true)} />
+          T582: it stays on the Weekly checklist too (hiding it made the
+          page read as leaving the phone view); the checklist's sign-&-submit
+          bar floats just above it. Hidden whenever a dialog is open, so it
+          can never cover a save action. */}
+      {inMobileContext && session.platformAdmin && modal === null && confirm === null && (
+        <WhileDrawerClosed>
+          <OperatorBottomNav page={page} onNavigate={navigate} onMore={() => setDrawerOpen(true)} />
+        </WhileDrawerClosed>
       )}
       {inMobileContext &&
         !session.platformAdmin &&
-        page !== "Weekly checklist" &&
         modal === null &&
         confirm === null &&
         editDraft === null &&
@@ -3522,14 +4334,14 @@ function WorkspaceApp() {
           <PlatformBottomNav
             session={session}
             queueCount={personalItems.length}
-            activeId={
-              page === "Individuals" || page === "Individual chart"
-                ? "people"
-                : page === "Overview"
-                  ? "home"
-                  : null
-            }
+            activeId={activeBottomNavForPage(page)}
             onDestination={goShellDestination}
+            fromTasks={taskPage === page}
+            currentTile={() => currentTileForPage(page, parseRouteHash(window.location.hash)?.hubTab)}
+            onTile={openTileFromPage}
+            onSwitchHome={shellSites(session, workspace).length > 1 ? () => openShellFromPage("sites") : undefined}
+            onDesktopView={() => pickViewMode("desktop")}
+            onSignOut={() => void signOut()}
           />
         )}
     </div>

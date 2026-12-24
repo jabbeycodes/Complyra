@@ -44,6 +44,20 @@ export const CERT_STATUS_CLASS: Record<CertExpiryStatus, string> = {
   expired: "badge expired",
 };
 
+/**
+ * Renewal date `years` after an issue date (ISO yyyy-mm-dd), for kinds with a
+ * fixed cycle such as biennial CPR/First Aid. 29 February rolls back to
+ * 28 February. Null when the issue date is not a full ISO date.
+ */
+export function renewalFromIssue(issuedOn: string, years: number): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(issuedOn)) return null;
+  const [year, month, day] = issuedOn.split("-").map(Number);
+  const date = new Date(Date.UTC(year + years, month - 1, day));
+  if (Number.isNaN(date.getTime())) return null;
+  if (date.getUTCMonth() !== month - 1) date.setUTCDate(0);
+  return date.toISOString().slice(0, 10);
+}
+
 export function validateCertificateDates(issuedOn: string, expiresOn: string): void {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(issuedOn) || Number.isNaN(Date.parse(issuedOn))) {
     throw new Error("Enter a valid issue date.");

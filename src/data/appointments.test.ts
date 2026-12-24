@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  appointmentCountText,
   appointmentChangeDetail,
   appointmentStatus,
   appointmentStatusLabel,
@@ -273,4 +274,10 @@ test("appointment audit detail lists from → to without rewriting the author", 
   assert.ok(detail.includes("End: 10:15 → 11:00"));
   assert.ok(detail.includes("Reason: Follow-up → Med review"));
   assert.ok(!detail.includes("Consultant:"));
+});
+
+test("T560: the range count is one spaced sentence", () => {
+  assert.equal(appointmentCountText(4), "4 appointments in this range.");
+  assert.equal(appointmentCountText(1), "1 appointment in this range.");
+  assert.equal(appointmentCountText(0), "0 appointments in this range.");
 });

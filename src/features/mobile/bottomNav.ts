@@ -6,14 +6,19 @@
  * always followed). Home and More always render — Home is the shell
  * itself, and More carries whatever tiles the pill does not.
  *
+ * Dashboard (founder order, 2026-12-09): the roles that have a Dashboard
+ * page (PR #430 — roleDashboardKind) get it as its own tab, next to Home.
+ * It is a page of the platform, not a shell view, so the caller says
+ * whether the role can open it; roles without one keep the four-item dock.
+ *
  * There is deliberately no "Meds" destination (founder directive,
  * 2026-10-31: medications live UNDER Health on mobile). Health is the
  * single door for health + medications; it rides the tile grid and the
  * More sheet like every other non-pill surface.
  */
-import type { MobileTile, MobileTileId } from "./tiles";
+import { checklistsTilePage, type MobileTile, type MobileTileId } from "./tiles";
 
-export type BottomNavId = "home" | "tasks" | "people" | "more";
+export type BottomNavId = "home" | "dashboard" | "tasks" | "people" | "more";
 
 export interface BottomNavItem {
   id: BottomNavId;
@@ -28,12 +33,18 @@ const PILL_TILES: Partial<Record<BottomNavId, MobileTileId>> = {
 
 /**
  * Pill destinations for this user, in display order:
- * Home · Tasks · People · More — minus any destination whose tile the
- * role cannot use. Never more than four; Home and More always render.
+ * Home · Dashboard · Tasks · People · More — minus any destination the
+ * role cannot use. Never more than five; Home and More always render.
+ * `dashboard` is whether the role can open the Dashboard page
+ * (pageVisible(session, "Dashboard")).
  */
-export function bottomNavItems(tiles: MobileTile[]): BottomNavItem[] {
+export function bottomNavItems(
+  tiles: MobileTile[],
+  { dashboard = false }: { dashboard?: boolean } = {},
+): BottomNavItem[] {
   const ids = new Set(tiles.map((tile) => tile.id));
   const items: BottomNavItem[] = [{ id: "home", label: "Home" }];
+  if (dashboard) items.push({ id: "dashboard", label: "Dashboard" });
   if (ids.has("myTasks")) items.push({ id: "tasks", label: "Tasks" });
   if (ids.has("individuals")) items.push({ id: "people", label: "People" });
   items.push({ id: "more", label: "More" });
@@ -80,7 +91,106 @@ const ACTIVE_BY_VIEW: Record<string, BottomNavId> = {
   housecard: "more",
 };
 
-/** The pill destination a shell screen belongs to (More for utility screens). */
-export function activeBottomNavFor(view: string): BottomNavId {
+/**
+ * The pill destination a shell screen belongs to (More for utility
+ * screens). T671: Notifications opens from the bell, not from any pill
+ * destination, so none is marked there; the bell itself is.
+ */
+export function activeBottomNavFor(view: string): BottomNavId | null {
+  if (view === "notifications") return null;
   return ACTIVE_BY_VIEW[view] ?? "more";
+}
+
+const ACTIVE_BY_PAGE: Record<string, BottomNavId> = {
+  Overview: "home",
+  Dashboard: "dashboard",
+  Individuals: "people",
+  "Individual chart": "people",
+  // T671: the pages the More sheet's tiles open.
+  Staff: "more", // T718
+  Appointments: "more",
+  "Employee Hub": "more",
+  "Weekly checklist": "more",
+  "Checklist assignments": "more",
+  "House Card": "more",
+  "Report Library": "more",
+  // T735: the document records. (The Binder Board is an Employee Hub tab.)
+  Documents: "more",
+  "QA Review": "more",
+  Messages: "more",
+};
+
+/** The pill destination a full page belongs to; null when it has none. */
+export function activeBottomNavForPage(page: string): BottomNavId | null {
+  return ACTIVE_BY_PAGE[page] ?? null;
+}
+
+const TILE_BY_VIEW: Record<string, MobileTileId> = {
+  isp: "ispData",
+  health: "health",
+  mar: "health",
+  quicklog: "quickLog",
+  messages: "messages",
+  scheduling: "scheduling",
+  hub: "myHub",
+  housecard: "houseCard",
+  reports: "reports",
+  qa: "qaReview",
+};
+
+/** T671: the More row for the screen on view, so the sheet can mark it. */
+export function currentTileFor(view: string): MobileTileId | null {
+  return TILE_BY_VIEW[view] ?? null;
+}
+
+/**
+ * Where a More row leads when it is tapped on a full page (Appointments, the
+ * Employee Hub, …) instead of inside the phone shell: another full page, or
+ * the shell opened on that screen. Every tile needs a line here, so a new
+ * tile cannot be a row that does nothing.
+ */
+export type TileTarget =
+  | { page: string; hubTab?: string }
+  | { view: string; hubSection?: "timeclock" };
+
+const TILE_TARGETS: Record<Exclude<MobileTileId, "checklists">, TileTarget> = {
+  ispData: { view: "isp" },
+  health: { view: "health" },
+  quickLog: { view: "quicklog" },
+  messages: { view: "messages" },
+  scheduling: { view: "scheduling" },
+  timeClock: { view: "hub", hubSection: "timeclock" },
+  myHub: { view: "hub" },
+  myTasks: { view: "tasks" },
+  individuals: { view: "people" },
+  appointments: { page: "Appointments" },
+  houseCard: { view: "housecard" },
+  reports: { view: "reports" },
+  documents: { page: "Documents" },
+  binderBoard: { page: "Employee Hub", hubTab: "binder-board" },
+  qaReview: { view: "qa" },
+  staff: { page: "Staff" },
+};
+
+export function tileTarget(id: MobileTileId, canPage: (page: string) => boolean): TileTarget {
+  return id === "checklists" ? { page: checklistsTilePage(canPage) } : TILE_TARGETS[id];
+}
+
+const TILE_BY_PAGE: Record<string, MobileTileId> = {
+  Appointments: "appointments",
+  Documents: "documents",
+  "Employee Hub": "myHub",
+  "Weekly checklist": "checklists",
+  "Checklist assignments": "checklists",
+  "House Card": "houseCard",
+  "Report Library": "reports",
+  "QA Review": "qaReview",
+  Messages: "messages",
+  Staff: "staff",
+};
+
+/** The More row for a full page, so the sheet can say "You are here". */
+export function currentTileForPage(page: string, hubTab?: string): MobileTileId | null {
+  if (page === "Employee Hub" && hubTab === "binder-board") return "binderBoard";
+  return TILE_BY_PAGE[page] ?? null;
 }

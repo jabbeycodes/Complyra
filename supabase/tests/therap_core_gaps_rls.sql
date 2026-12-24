@@ -65,8 +65,6 @@ select is((select count(*)::int from ger_reports where id='f2700000-0000-0000-00
   'Another DSP cannot edit the author''s draft');
 select lives_ok($$delete from ger_reports where id='f2700000-0000-0000-0000-000000000001'$$,
   'Cross-user delete runs without error but must touch no row');
-select is((select count(*)::int from ger_reports where id='f2700000-0000-0000-0000-000000000001'),1,
-  'Another DSP cannot delete the author''s draft');
 -- Reporter-only read (20261206120000): this second DSP is assigned to the
 -- same Individual, so individual scope passes — only the tightened SELECT
 -- policy can keep the house-mate's report out of their hands.
@@ -76,11 +74,21 @@ select is((select count(*)::int from ger_reports where id='f2700000-0000-0000-00
 -- ── GER: lifecycle — submit, review, approve, then the body locks ──
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d2700000-0000-0000-0000-000000000001"}',true);
 select is((select count(*)::int from ger_reports where id='f2700000-0000-0000-0000-000000000001'),1,
-  'The author reads their own event report');
+  'The author still reads their own report after another DSP tried to delete it');
 select lives_ok($$update ger_reports set description='Slipped on a wet kitchen floor.' where id='f2700000-0000-0000-0000-000000000001'$$,
   'The author edits their own draft');
 select lives_ok($$update ger_reports set status='submitted' where id='f2700000-0000-0000-0000-000000000001'$$,
   'The author submits their draft');
+-- An agency may grant review to a DSP: that person then reads what they review.
+reset role;
+update agency_roles set permissions = permissions || '{"ger.review": true}' where agency_id='a2700000-0000-0000-0000-000000000001' and template_key='dsp';
+set local role authenticated;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d2700000-0000-0000-0000-000000000002"}',true);
+select is((select count(*)::int from ger_reports where id='f2700000-0000-0000-0000-000000000001'),1,
+  'A DSP the agency lets review event reports can read them');
+reset role;
+update agency_roles set permissions = permissions || '{"ger.review": false}' where agency_id='a2700000-0000-0000-0000-000000000001' and template_key='dsp';
+set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d2700000-0000-0000-0000-000000000003"}',true);
 select is((select count(*)::int from ger_reports where id='f2700000-0000-0000-0000-000000000001'),1,
   'A house manager reads the house event report list');
@@ -159,8 +167,10 @@ select lives_ok($$delete from behavior_entries where id='f2700000-0000-0000-0000
   'A nurse delete of a behavior entry at another home runs but must touch no row');
 select is((select count(*)::int from behavior_entries where id='f2700000-0000-0000-0000-000000000002'),1,
   'A nurse cannot delete a behavior entry at a home they are not assigned to');
-select lives_ok($$delete from health_track_entries where id='f2700000-0000-0000-0000-000000000003'$$,
-  'A nurse delete of a health entry at another home runs but must touch no row');
+-- T493 (20261220120000): hard DELETE is withdrawn from every caller —
+-- removal is a void with a reason (void_health_track_entry).
+select throws_ok($$delete from health_track_entries where id='f2700000-0000-0000-0000-000000000003'$$,
+  '42501', null, 'A nurse cannot hard-delete a health entry (no caller can; removal is a void)');
 select is((select count(*)::int from health_track_entries where id='f2700000-0000-0000-0000-000000000003'),1,
   'A nurse cannot delete a health entry at a home they are not assigned to');
 

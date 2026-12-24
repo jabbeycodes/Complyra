@@ -145,6 +145,12 @@ test("ger: read scope — managers read the house list, a DSP is reporter-only",
     assert.equal(canReadGerReport(houseMates, sessionFor(role)), true, role);
   }
 
+  // An agency can let a DSP review reports; a reviewer must be able to open them.
+  const reviewer = sessionFor("dsp");
+  reviewer.userId = "dsp-user";
+  reviewer.permissions = { ...reviewer.permissions, "ger.review": true };
+  assert.equal(canReadGerReport(houseMates, reviewer), true);
+
   // HR never reads event reports; no session reads nothing extra.
   assert.equal(canReadAllGerReports(sessionFor("hr")), false);
   assert.equal(canReadGerReport(houseMates, sessionFor("hr")), false);

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import HowScoredLink from "../scoresGuide/HowScoredLink";
+import QaScoreDonut from "../qa/QaScoreDonut";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import { can } from "../../data/status";
@@ -243,6 +245,9 @@ function AuditDetail({
         {audit.status === "finalized" ? "Finalized" : "In progress"}
       </strong>
       {score && (
+        <QaScoreDonut score={score} label={audit.status === "finalized" ? "Final score" : "Score so far"} />
+      )}
+      {score && (
         <p className="msh-status-text">
           {audit.status === "finalized" ? "Final score" : "Score so far"}:{" "}
           {score.pct !== null ? `${score.pct}%` : "not scored yet"} ·{" "}
@@ -253,6 +258,7 @@ function AuditDetail({
             : ""}
         </p>
       )}
+      {score && <HowScoredLink section="qa-audit" />}
       {error && (
         <p className="msh-alert" role="alert">
           {error}

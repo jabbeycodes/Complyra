@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Download, LockKeyhole } from "lucide-react";
 import { Badge, formatDate, Modal } from "../../components";
 import { useData } from "../../data/DataProvider";
-import { openPrintable } from "../../data/openFile";
+import { openPrintable, printableWithin } from "../../data/openFile";
 import {
   canSignAsDelegatingRn,
   canToggleDelegation,
@@ -81,7 +81,7 @@ export default function DelegationFormDetail({
     setPdfBusy(true);
     setError("");
     try {
-      const { blob, name } = await api.getDelegationPdf({ obligationId });
+      const { blob, name } = await printableWithin(() => api.getDelegationPdf({ obligationId }));
       await openPrintable(name, blob, "download");
     } catch (err) {
       setError((err as Error).message);

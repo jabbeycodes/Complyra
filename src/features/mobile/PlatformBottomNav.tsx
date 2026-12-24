@@ -11,14 +11,18 @@
  *
  * Tapping a destination hands the intent to the app, which returns to
  * the mobile shell at that destination — the pill's destinations are
- * shell views, and there is exactly one implementation of each.
+ * shell views, and there is exactly one implementation of each. More is not
+ * a destination: its sheet opens here, over the page, and only a tapped row
+ * goes anywhere. (It used to return to the shell first, so the page and its
+ * address were gone before anything was picked.)
  */
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { pageVisible } from "../../data/status";
 import type { SessionUser } from "../../data/types";
 import BottomNavPill from "./BottomNavPill";
-import { bottomNavItems, type BottomNavId } from "./bottomNav";
-import { mobileTiles } from "./tiles";
+import { bottomNavItems, moreSheetTiles, type BottomNavId } from "./bottomNav";
+import { MoreSheet } from "./MobileShell";
+import { mobileTiles, type MobileTileId } from "./tiles";
 import { useScrollCollapse } from "./useScrollCollapse";
 import "./mobile.css";
 
@@ -26,33 +30,64 @@ export default function PlatformBottomNav({
   session,
   queueCount,
   activeId,
+  fromTasks = false,
   onDestination,
+  currentTile,
+  onTile,
+  onSwitchHome,
+  onDesktopView,
+  onSignOut,
 }: {
   session: SessionUser;
   queueCount: number;
   activeId: BottomNavId | null;
-  onDestination: (id: BottomNavId) => void;
+  /** This page was opened from a row in My Tasks, so Tasks stays marked. */
+  fromTasks?: boolean;
+  onDestination: (id: Exclude<BottomNavId, "more">) => void;
+  /** The More row for this page, read when the sheet opens. */
+  currentTile: () => MobileTileId | null;
+  onTile: (id: MobileTileId) => void;
+  onSwitchHome?: () => void;
+  onDesktopView: () => void;
+  onSignOut: () => void;
 }) {
-  const items = useMemo(
+  const [moreOpen, setMoreOpen] = useState(false);
+  const tiles = useMemo(
     () =>
-      bottomNavItems(
-        mobileTiles({
-          roleKey: session.roleKey,
-          permissions: session.permissions,
-          canPage: (page) => pageVisible(session, page),
-        }),
-      ),
+      mobileTiles({
+        roleKey: session.roleKey,
+        permissions: session.permissions,
+        canPage: (page) => pageVisible(session, page),
+      }),
     [session],
+  );
+  const items = useMemo(
+    () => bottomNavItems(tiles, { dashboard: pageVisible(session, "Dashboard") }),
+    [tiles, session],
   );
   const { collapsed, restore } = useScrollCollapse();
   return (
-    <BottomNavPill
-      items={items}
-      activeId={activeId}
-      taskCount={queueCount}
-      onSelect={onDestination}
-      collapsed={collapsed}
-      onRestore={restore}
-    />
+    <>
+      <BottomNavPill
+        items={items}
+        activeId={fromTasks ? "tasks" : activeId}
+        taskCount={queueCount}
+        onSelect={(id) => (id === "more" ? setMoreOpen(true) : onDestination(id))}
+        collapsed={collapsed}
+        onRestore={restore}
+      />
+      {moreOpen && (
+        <MoreSheet
+          tiles={moreSheetTiles(tiles)}
+          currentTile={currentTile()}
+          userName={session.fullName}
+          onTile={onTile}
+          onSwitchHome={onSwitchHome}
+          onDesktopView={onDesktopView}
+          onSignOut={onSignOut}
+          onClose={() => setMoreOpen(false)}
+        />
+      )}
+    </>
   );
 }

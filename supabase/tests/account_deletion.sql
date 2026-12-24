@@ -77,7 +77,10 @@ select lives_ok($$select prepare_account_deletion()$$, 'Running it again is safe
 reset role;
 
 select is((select count(*)::int from memberships where user_id='d8000000-0000-0000-0000-000000000001'), 0, 'Memberships end');
-select is((select ends_on from staff_assignments where user_id='d8000000-0000-0000-0000-000000000001'), (now() at time zone 'America/Chicago')::date, 'Assignments end today');
+-- D68: assignments are on/off — ending them removes them; the row is kept in assignment history.
+select ok((select count(*) from staff_assignments where user_id='d8000000-0000-0000-0000-000000000001') = 0
+  and (select reason from staff_assignment_history where user_id='d8000000-0000-0000-0000-000000000001') = 'account_deleted',
+  'Assignments end: removed, and kept in assignment history as account deleted');
 select is((select active from profiles where id='d8000000-0000-0000-0000-000000000001'), false, 'Profile is inactive');
 select isnt((select deleted_at from profiles where id='d8000000-0000-0000-0000-000000000001'), null, 'Profile is marked deleted');
 select is((select email from profiles where id='d8000000-0000-0000-0000-000000000001'), 'deleted-d8000000-0000-0000-0000-000000000001@deleted.invalid', 'Email is cleared');

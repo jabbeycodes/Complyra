@@ -5,7 +5,10 @@ import { sweepAgencies } from "./sweep.ts";
 
 /**
  * sweep-operating-reminders — missing Shift notes, unmarked doses, and
- * open PRN follow-ups when nobody has the app open.
+ * open PRN follow-ups when nobody has the app open; also medication-order
+ * and certificate expiry reminders at each agency's configured lead times.
+ * Certificate reminders reach the holder and the agency's HR and
+ * Administrator seats through queue_certificate_reminders (service role only).
  *
  * The signed-in bell uses the same notice list. This job judges yesterday
  * and the dose clock in America/Chicago. It inserts through

@@ -94,7 +94,7 @@ export default function MobileGerLog({
       <button type="button" className="msh-text-button" onClick={onBack}>
         ‹ Quick log
       </button>
-      <h3 className="msh-pass-title">Incident reports — {siteName}</h3>
+      <h3 className="msh-pass-title">Incident reports (GER) — {siteName}</h3>
       {canCreate && (
         <button
           type="button"

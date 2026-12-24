@@ -89,15 +89,21 @@ test.describe("app host copies", () => {
   test("login footer opens Privacy, Terms, and Security", async ({ page }) => {
     await page.goto(app);
     await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
-    await page.getByRole("navigation", { name: "Legal" }).getByRole("link", { name: "Privacy" }).click();
-    await expect(page.getByRole("heading", { name: "Privacy Policy" })).toBeVisible();
+    // The sign-in footer opens legal pages in a new tab (in-app browser on the phone).
+    const [privacy] = await Promise.all([
+      page.waitForEvent("popup"),
+      page.getByRole("navigation", { name: "Legal" }).getByRole("link", { name: "Privacy" }).click(),
+    ]);
+    await expect(privacy).toHaveURL(`${app}/privacy`);
+    await expect(privacy.getByRole("heading", { name: "Privacy Policy" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
     await page.goto(`${app}/terms`);
     await expect(page.getByRole("heading", { name: "Terms of Service" })).toBeVisible();
     await page.goto(`${app}/security`);
     await expect(page.getByRole("heading", { name: "Security" })).toBeVisible();
   });
 
-  test("Book a demo on legal pages and login goes to /site#contact, not SPA /#contact", async ({
+  test("Book a demo: legal pages go to /site#contact, the login footer to the marketing contact form", async ({
     page,
   }) => {
     await page.goto(`${app}/privacy`);
@@ -111,7 +117,7 @@ test.describe("app host copies", () => {
     await page.goto(app);
     await expect(
       page.getByRole("navigation", { name: "Legal" }).getByRole("link", { name: "Book a demo" }),
-    ).toHaveAttribute("href", "/site#contact");
+    ).toHaveAttribute("href", "https://complyrer.com/#contact");
   });
 
   test("app host /site#contact prepares the same demo email", async ({ page }) => {
@@ -140,7 +146,21 @@ test.describe("homepage content and layout", () => {
   });
 
   test("everything essential works without JavaScript", async ({ browser }) => {
-    const context = await browser.newContext({ javaScriptEnabled: false });
+    // This test checks the no-JS content and the native <details>
+    // disclosure, not motion (the reduced-motion and scroll tests below
+    // cover that). On a loaded CI runner the page's infinite CSS
+    // animations under the backdrop-filtered sticky nav, plus
+    // scroll-behavior:smooth, starved the renderer: Playwright's click
+    // loop logged "element is not stable" / "outside of the viewport" and
+    // then made no progress for ~29s. Reduced motion turns those off via
+    // the page's own prefers-reduced-motion rule. The Google Fonts request
+    // is stubbed so a slow CDN cannot reflow the page under the click
+    // (display=swap); the fallback font is what a no-JS visitor on a
+    // blocked network sees anyway.
+    const context = await browser.newContext({ javaScriptEnabled: false, reducedMotion: "reduce" });
+    await context.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, (route) =>
+      route.fulfill({ status: 200, contentType: "text/css", body: "" }),
+    );
     const p = await context.newPage();
     await p.goto(`${marketing}/`);
     await expect(p.getByRole("heading", { level: 1 })).toBeVisible();
