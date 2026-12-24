@@ -209,7 +209,7 @@ export default function SiteTrainingReadiness({
       )}
       {onOpenTraining && (
         <div className="site-panel-actions">
-          <button type="button" className="button touch" onClick={onOpenTraining}>
+          <button type="button" className="button" onClick={onOpenTraining}>
             Open sheets on the Training page
           </button>
         </div>
