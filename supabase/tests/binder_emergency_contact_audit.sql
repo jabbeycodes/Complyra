@@ -129,11 +129,12 @@ select is((select detail from audit_events
 
 -- ---------------- 5. Removed (HR) ----------------
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"b2e00000-0000-0000-0000-000000000012"}',true);
-set local role authenticated;
+-- The app has no delete path and members hold no DELETE grant, so the row is
+-- removed as the database owner with HR's session: the trigger must still
+-- attribute it.
 select lives_ok(
   $$delete from hr_emergency_contacts where id='b2e00000-0000-0000-0000-000000000041'$$,
-  'HR removes the emergency contact');
-reset role;
+  'The emergency contact is removed');
 select is((select actor_id::text from audit_events
            where action='binder.emergency_contact_removed' and target_id='b2e00000-0000-0000-0000-000000000041'),
   'b2e00000-0000-0000-0000-000000000012', 'The removal entry names HR as actor');
