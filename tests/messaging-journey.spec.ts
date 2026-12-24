@@ -307,3 +307,92 @@ test("T592/T653 phone: Messages and Scheduling each keep their own address when 
   await expect(threadTitle(page)).toHaveText(title);
   expect(page.url()).toBe(threadUrl);
 });
+
+/**
+ * Dec 23 sim messaging-unread finding: a conversation read "1 unread",
+ * and after its name was searched and the search cleared — without opening
+ * it — the badge was reported gone. Looking for a conversation is not
+ * reading it (Therap SComm parity, D66): only opening it clears the badge.
+ */
+const UNREAD_TITLE = "Harper Soto — morning blood pressure recheck";
+
+test("Dec 23 unread, desktop: searching and clearing keeps unread; opening clears it", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await signInDesktop(page);
+  const nav = page.locator(".sidebar").getByRole("button", { name: /^Messages/ });
+  await nav.click();
+  const row = page.locator(".message-thread-row").filter({ hasText: UNREAD_TITLE });
+  const stillUnread = async () => {
+    await expect(row.getByText("Unread · 1", { exact: true })).toBeVisible({ timeout: 20_000 });
+    await expect(nav).toHaveAccessibleName("Messages 1");
+    await expect(page.locator("#thread-heading")).toHaveCount(0);
+  };
+  await stillUnread();
+
+  // By name (with Enter), then by words inside the unread message.
+  const search = page.getByRole("searchbox", { name: "Search conversations and messages" });
+  for (const words of ["Harper Soto", "recheck and put the reading"]) {
+    await search.fill(words);
+    await search.press("Enter");
+    await expect(page.locator(".message-search-status")).toHaveText(/ · \d+ messages?$/);
+    await stillUnread();
+    await search.fill("");
+    await expect(page.locator(".message-thread-row")).not.toHaveCount(1);
+    await stillUnread();
+  }
+  await expect(page).toHaveURL(/#\/messages$/);
+
+  // Away and back, browser Back, and a reload.
+  await page.locator(".sidebar").getByRole("button", { name: /^Individuals/ }).click();
+  await expect(page).not.toHaveURL(/#\/messages/);
+  await nav.click();
+  await stillUnread();
+  await page.locator(".sidebar").getByRole("button", { name: /^Individuals/ }).click();
+  await page.goBack();
+  await stillUnread();
+  await page.reload();
+  await stillUnread();
+
+  // Reading a different conversation leaves this one unread.
+  await page.locator(".message-thread-row").filter({ hasText: "Saturday coverage" }).click();
+  await expect(page.locator("#thread-heading")).toHaveText(/Saturday coverage/);
+  await expect(row.getByText("Unread · 1", { exact: true })).toBeVisible();
+  await expect(nav).toHaveAccessibleName("Messages 1");
+
+  await row.click();
+  await expect(page.locator("#thread-heading")).toHaveText(UNREAD_TITLE);
+  await expect(row.getByText(/Unread/)).toHaveCount(0);
+  await expect(nav).toHaveAccessibleName("Messages");
+});
+
+test("Dec 23 unread, phone: searching and clearing keeps unread; opening clears it", async ({ page }) => {
+  await signInPhoneInbox(page);
+  const row = page.locator(".msh-list .msh-row").filter({ hasText: UNREAD_TITLE });
+  const stillUnread = async () => {
+    await expect(row.getByText("Unread · 1", { exact: true })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText("1 unread message", { exact: true })).toBeVisible();
+    await expect(threadTitle(page)).toHaveCount(0);
+  };
+  await stillUnread();
+  const search = page.getByRole("searchbox", { name: "Search conversations and messages" });
+  await search.fill("Harper Soto");
+  await search.press("Enter");
+  await expect(page.getByText(/^1 conversation · \d+ messages?$/)).toBeVisible();
+  await stillUnread();
+  await search.fill("");
+  await stillUnread();
+  await expect(page).toHaveURL(/#\/messages$/);
+
+  await page.getByRole("navigation", { name: "Mobile" }).getByRole("button", { name: /Home/ }).click();
+  await page.getByRole("button", { name: /Messages/ }).first().click();
+  await stillUnread();
+  await page.reload();
+  await stillUnread();
+
+  await row.click();
+  await expect(threadTitle(page)).toHaveText(UNREAD_TITLE);
+  await page.getByRole("button", { name: "‹ Conversations" }).click();
+  await expect(row).toBeVisible();
+  await expect(row.getByText(/Unread/)).toHaveCount(0);
+  await expect(page.getByText(/unread message/)).toHaveCount(0);
+});
