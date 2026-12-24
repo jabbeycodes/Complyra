@@ -16,7 +16,7 @@ begin;
 
 -- 1. The shared consent decision ------------------------------------------
 
-create function private.photo_consent_allows(p_agency_id uuid, p_individual_id uuid)
+create or replace function private.photo_consent_allows(p_agency_id uuid, p_individual_id uuid)
 returns boolean language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare
   v_mode text := private.rule_value(p_agency_id, null, 'documentation.photo_consent') #>> '{}';
@@ -82,7 +82,7 @@ exception when invalid_text_representation then
 end;
 $$;
 
-create function private.can_delete_unlinked_individual_photo(p_name text)
+create or replace function private.can_delete_unlinked_individual_photo(p_name text)
 returns boolean language plpgsql stable security definer set search_path = public, pg_temp as $$
 begin
   if p_name !~ '^[0-9a-f-]{36}/[0-9a-f-]{36}/[0-9a-f-]{36}\.jpg$' then return false; end if;
@@ -93,6 +93,7 @@ exception when invalid_text_representation then
 end;
 $$;
 
+drop policy if exists individual_photos_storage_delete on storage.objects;
 create policy individual_photos_storage_delete on storage.objects
 for delete to authenticated
 using (bucket_id = 'individual-photos' and private.can_delete_unlinked_individual_photo(name));
