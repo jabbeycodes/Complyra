@@ -123,6 +123,11 @@ export default function AiDraftPanel({
   const [dictationPaused, setDictationPaused] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const errorLine = useRef<HTMLParagraphElement>(null);
+  // The tapped button can be at the edge of the screen, with the message past it.
+  useEffect(() => {
+    if (error) errorLine.current?.scrollIntoView?.({ block: "nearest" });
+  }, [error]);
   const [draft, setDraft] = useState<ShiftNoteDraft | null>(null);
   const [usedScores, setUsedScores] = useState<Set<string>>(new Set());
   const [addedChecks, setAddedChecks] = useState<Set<number>>(new Set());
@@ -365,9 +370,8 @@ export default function AiDraftPanel({
         {listening && <p className="ai-draft-listening">Listening… speak naturally, then tap Stop.</p>}
         {dictationPaused && <p className="ai-draft-note">{dictationPaused}</p>}
       </div>
-      {/* Above the buttons: below them it can be off the screen after a tap. */}
       {error && (
-        <p className="ai-draft-error" role="alert">
+        <p ref={errorLine} className="ai-draft-error" role="alert">
           {error}
         </p>
       )}

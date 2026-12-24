@@ -136,6 +136,11 @@ for (const width of [390, 1440]) {
       "The microphone is off for Complyrer. Turn it on in your device settings to dictate, or type your notes instead.",
     );
     await expect(panel.getByRole("alert"), "seen without scrolling").toBeInViewport({ ratio: 1 });
+    const uncovered = await panel.getByRole("alert").evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return [box.top + 2, box.bottom - 2].every((y) => el.contains(document.elementFromPoint(box.left + 4, y)));
+    });
+    expect(uncovered, "no bar covers it").toBe(true);
     await expect(panel.getByRole("button", { name: "Dictate" })).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("refused.png") });
     await panel.getByLabel("Your words").fill("She brushed her teeth after one reminder");

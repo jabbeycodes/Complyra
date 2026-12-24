@@ -10926,6 +10926,8 @@ html:has(.app-shell.mobile-context) {
 .ai-draft-error {
   color: var(--red);
   font-weight: 600;
+  /* Clear of the fixed bars when it is brought into view. */
+  scroll-margin-block: calc(76px + env(safe-area-inset-top, 0px)) calc(100px + env(safe-area-inset-bottom, 0px));
 }
 .ai-draft-result {
   border-top: 1px solid var(--border);
