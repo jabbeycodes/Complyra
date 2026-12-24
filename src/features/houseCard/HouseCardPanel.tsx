@@ -790,7 +790,7 @@ export default function HouseCardPanel({
           <section className="hc-section" aria-label="Close the month">
             <h3>Close {monthLabel(month)}</h3>
             <p className="stack-help">
-              Closing signs the month off as {session.fullName}. After
+              Closing signs the month off as {plainText(session.fullName)}. After
               closing, new entries cannot be back-dated into this month;
               corrections stay possible and are marked as post-close
               corrections.

@@ -1,3 +1,4 @@
+import { initials, plainText } from "../../data/plainText";
 import { APPOINTMENTS_TAB_ID } from "../sectionLinks";
 import { everyStaff } from "../../data/staffDeactivation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -181,13 +182,6 @@ const TONE_LABELS: Record<PersonalWorkItem["tone"], string> = {
 
 function siteStorageKey(userId: string) {
   return `complyrer.mobileSite.${userId}`;
-}
-
-function initialsOf(fullName: string) {
-  const parts = fullName.trim().split(/\s+/);
-  const first = parts[0]?.[0] ?? "";
-  const last = parts.length > 1 ? parts[parts.length - 1][0] : "";
-  return `${first}${last}`.toUpperCase();
 }
 
 /**
@@ -748,7 +742,7 @@ export default function MobileShell({
   );
 
   const greeting = greetingForHour(centralHour());
-  const firstName = session.fullName.split(" ")[0];
+  const firstName = plainText(session.fullName).split(" ")[0];
   const summaryParts: string[] = [];
   if (!tracking.loading && tracking.medsLeft !== null) {
     summaryParts.push(
@@ -826,8 +820,8 @@ export default function MobileShell({
             <MobileAccountMenu
               open={menuOpen}
               onOpenChange={setMenuOpen}
-              fullName={session.fullName}
-              initials={initialsOf(session.fullName)}
+              fullName={plainText(session.fullName)}
+              initials={initials(session.fullName)}
               roleLine={`${roleLabel(session.roleKey, session.jobTitle)} · ${session.agencyName}`}
               canSwitchHome={sites.length > 1}
               onSwitchHome={() => setView("sites")}
@@ -870,7 +864,7 @@ export default function MobileShell({
                   : "Nothing outstanding right now."}
               </p>
               <p className="msh-greeting-identity">
-                {session.fullName} ·{" "}
+                {plainText(session.fullName)} ·{" "}
                 {roleLabel(session.roleKey, session.jobTitle)} ·{" "}
                 {session.agencyName}
               </p>
@@ -1509,7 +1503,7 @@ export default function MobileShell({
         <MoreSheet
           tiles={sheetTiles}
           currentTile={currentTile}
-          userName={session.fullName}
+          userName={plainText(session.fullName)}
           onTile={openTile}
           onSwitchHome={sites.length > 1 ? () => setView("sites") : undefined}
           onDesktopView={() => onDesktopView({ view, siteId: scopedSite?.id ?? null })}

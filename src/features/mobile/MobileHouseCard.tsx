@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Printer, Wallet } from "lucide-react";
 import { Empty, formatDate } from "../../components";
@@ -700,7 +701,7 @@ export default function MobileHouseCard({
             <div className="hc-section">
               <h3>Close {monthLabel(month)}</h3>
               <p className="stack-help">
-                Closing signs the month off as {session.fullName}. After
+                Closing signs the month off as {plainText(session.fullName)}. After
                 closing, new entries cannot be back-dated into this month;
                 corrections stay possible and are marked as post-close
                 corrections.

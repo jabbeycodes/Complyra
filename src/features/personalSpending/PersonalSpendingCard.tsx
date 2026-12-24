@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 /**
  * PERSONAL SPENDING — Individual chart section: one person's own money.
  *
@@ -843,7 +844,7 @@ export function PersonalSpendingSection({
               <section className="ps-section" aria-label="Close the month">
                 <h3>Close {monthLabel(month)}</h3>
                 <p className="stack-help">
-                  Closing signs the month off as {session.fullName}, with{" "}
+                  Closing signs the month off as {plainText(session.fullName)}, with{" "}
                   {individualName}&rsquo;s sign-off recorded alongside.
                   After closing, only managers can record or void entries
                   in this month, and what they write is marked as a

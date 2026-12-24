@@ -1934,7 +1934,7 @@ function WorkspaceApp() {
           >
             <Avatar name={session.fullName} color="peach" />
             <span>
-              <strong>{session.fullName}</strong>
+              <strong>{plainText(session.fullName)}</strong>
               <small>{session.platformAdmin ? "Platform operator" : roleLabel(session.roleKey, session.jobTitle)}</small>
             </span>
             <ChevronDown size={14} />
@@ -3552,7 +3552,7 @@ function WorkspaceApp() {
                         <div className="settings-row">
                           <span>
                             <strong>Profile and signature</strong>
-                            <small>Signed in as {session.fullName} ({session.username}).</small>
+                            <small>Signed in as {plainText(session.fullName)} ({session.username}).</small>
                           </span>
                           <button className="button" onClick={() => setModal("profile")}>
                             Open your account
@@ -4266,7 +4266,7 @@ function WorkspaceApp() {
           <div className="profile-heading">
             <Avatar name={session.fullName} color="peach" />
             <div>
-              <h2>{session.fullName}</h2>
+              <h2>{plainText(session.fullName)}</h2>
               <p>
                 {session.jobTitle} · {session.username}
               </p>

@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 /**
  * LIFEPATH-P2: Staff compliance profile + training engine UI.
  *
@@ -879,9 +880,9 @@ function ProfilePanel({
                               )}
                               <br />
                               <small className="muted">
-                                Trainer: {signoff.trainerName}
+                                Trainer: {plainText(signoff.trainerName)}
                                 {signoff.selfTraining ? " (self-training — flagged for review)" : ""}{" "}
-                                · Recorded by: {signerName}
+                                · Recorded by: {plainText(signerName ?? "")}
                               </small>
                             </>
                           ) : (
