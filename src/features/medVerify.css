@@ -33,21 +33,21 @@
   display: grid;
   gap: 4px;
 }
-.med-facts > div {
+.med-facts > :is(div, .med-fact) {
   display: grid;
   grid-template-columns: 7.5em minmax(0, 1fr);
   gap: 10px;
 }
-.med-facts dt {
+.med-facts :is(dt, .med-fact-label) {
   color: var(--color-muted);
 }
-.med-facts dd {
+.med-facts :is(dd, .med-fact-value) {
   margin: 0;
   font-weight: 700;
   color: var(--color-ink);
   overflow-wrap: anywhere;
 }
-.med-facts dd.is-missing {
+.med-facts .is-missing {
   color: var(--color-status-missing);
 }
 
@@ -55,6 +55,29 @@
 .med-verify {
   display: grid;
   gap: 10px;
+}
+/* T758: the panel and the pass heading stop between the header and the
+   navigation. Up to 720px the page's own scroll padding already clears the
+   header; adding to it would waste a short phone (as T733). */
+.med-verify,
+.msh-mar .msh-pass-title {
+  scroll-margin-block: calc(var(--msh-header-height) + 12px) calc(var(--nav-clear) + 12px);
+}
+@media (max-width: 720px) {
+  .med-verify,
+  .msh-mar .msh-pass-title {
+    scroll-margin-top: 0;
+  }
+}
+/* The held row's own padding sits in the space the form already has, so the
+   form is no longer than before and its heading is not pushed off. */
+.msh-main .msh-form > .msh-form-actions.clear-of-nav {
+  margin-block: -10px;
+}
+/* A field reached by keyboard stops above the held Back and Save row. Set on
+   the page: a text box ignores its own scroll margin when it takes focus. */
+html:has(.msh-main.with-nav .msh-form > .clear-of-nav) {
+  scroll-padding-bottom: calc(var(--nav-clear) + 84px);
 }
 .med-verify-person {
   display: flex;
