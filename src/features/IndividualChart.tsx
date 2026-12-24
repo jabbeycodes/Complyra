@@ -1485,7 +1485,7 @@ export default function IndividualChart({
           </p>
           {stack.carePlan && (
             <p className="stack-help">
-              These are training signatures. The care plan (PCSP) is signed on its own: {planSignatureLine(stack.carePlan)}.
+              These are training signatures. The PCSP is signed on its own: {planSignatureLine(stack.carePlan)}.
             </p>
           )}
           {houseTraining.length === 0 && (
