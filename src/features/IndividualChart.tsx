@@ -4,7 +4,7 @@ import { trainingAtCurrentHouse } from "../data/individualTransfer";
 import CareScreeningSection from "./CareScreeningSection";
 import { canViewIndividualReadiness, useIndividualReadiness } from "./readiness/useIndividualReadiness";
 import { IndividualReadinessPanel } from "./readiness/IndividualReadinessSummary";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import ChartSectionNav from "./ChartSectionNav";
 import "./chartRefresh.css";
 import { formatPillCount } from "./mobile/medcount";
@@ -208,8 +208,7 @@ export default function IndividualChart({
     workspace?.dischargedPlanStacks?.find((item) => item.individualId === individualId);
   const person = workspace?.individuals.find((item) => item.id === individualId) ?? dischargedPerson;
   // HIPAA audit controls: the server keeps a record of who opened this chart.
-  const recordView = useMemo(() => api.recordChartView?.bind(api), [api]);
-  useRecordChartView(recordView, individualId, Boolean(session && stack && person));
+  useRecordChartView(api, individualId, Boolean(session && stack && person));
   const [error, setError] = useState("");
   const [followup, setFollowup] = useState<Record<string, { indication: string; result: string }>>({});
   // LIFEPATH-P3: which delegation's form detail is open (template toggle lives there).

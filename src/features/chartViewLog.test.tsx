@@ -18,8 +18,8 @@ async function mount(node: React.ReactNode) {
   return { container, render, unmount: () => React.act(async () => { root.unmount(); }) };
 }
 
-function Chart({ id, ready = true, record }: { id: string; ready?: boolean; record: (id: string) => Promise<void> }) {
-  useRecordChartView(record, id, ready, [10, 10]);
+function Chart({ id, ready = true, api }: { id: string; ready?: boolean; api: { recordChartView: (id: string) => Promise<void> } }) {
+  useRecordChartView(api, id, ready, [10, 10]);
   return null;
 }
 
@@ -36,13 +36,13 @@ describe("chart view recording", () => {
 
   it("records once the chart is on screen, not again on re-render, and again for the next person", async () => {
     const seen: string[] = [];
-    const record = async (id: string) => { seen.push(id); };
-    const view = await mount(<Chart id="p1" ready={false} record={record} />);
+    const api = { recordChartView: async (id: string) => { seen.push(id); } };
+    const view = await mount(<Chart id="p1" ready={false} api={api} />);
     assert.deepEqual(seen, [], "a chart that never opened is not a view");
-    await view.render(<Chart id="p1" record={record} />);
-    await view.render(<Chart id="p1" record={record} />);
+    await view.render(<Chart id="p1" api={api} />);
+    await view.render(<Chart id="p1" api={api} />);
     assert.deepEqual(seen, ["p1"]);
-    await view.render(<Chart id="p2" record={record} />);
+    await view.render(<Chart id="p2" api={api} />);
     assert.deepEqual(seen, ["p1", "p2"]);
     await React.act(async () => { document.dispatchEvent(new window.Event("visibilitychange")); await settle(); });
     assert.deepEqual(seen, ["p1", "p2", "p2"], "coming back asks again; the server decides if it is a new visit");
@@ -53,7 +53,7 @@ describe("chart view recording", () => {
     const quiet = console.error;
     console.error = () => {};
     let tries = 0;
-    const view = await mount(<Chart id="p1" record={async () => { tries++; throw new Error("offline"); }} />);
+    const view = await mount(<Chart id="p1" api={{ recordChartView: async () => { tries++; throw new Error("offline"); } }} />);
     await settle(80);
     console.error = quiet;
     assert.equal(tries, 3);

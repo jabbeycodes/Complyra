@@ -32,16 +32,31 @@ test("an auditor sees one entry for a chart opened twice", async ({ page }, test
 
   await page.getByLabel("Search chart views").fill("nobody by this name");
   await expect(page.getByText("No matching activity")).toBeVisible();
+});
 
-  // Phone width: nothing runs off the side and the tabs are easy to tap.
-  await page.getByLabel("Search chart views").fill("");
+test("on a phone, opening a person from Health is recorded and the list fits", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await page.getByLabel("Provider code").fill("EVERGREEN-MO");
+  await page.getByLabel("Username").fill("sarah.mitchell");
+  await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  const pick = page.getByText("Select your home");
+  const home = page.getByRole("heading", { name: /Today at/ });
+  await expect(home.or(pick).first()).toBeVisible({ timeout: 30_000 });
+  if (await pick.isVisible()) await page.getByRole("button", { name: /Cedar House/ }).first().click();
+  await page.locator(".msh-tile", { hasText: "Health" }).first().click();
+  await page.getByRole("button", { name: /Ellis Hart/ }).first().click();
+  await page.getByRole("button", { name: /Care plans/ }).click();
+  await expect(page.getByRole("heading", { name: "Care plans" }).first()).toBeVisible();
+
+  await page.goto("/#/activity");
   const tab = page.getByRole("tab", { name: "Chart views" });
-  if (await tab.isVisible()) {
-    expect((await tab.boundingBox())!.height).toBeGreaterThanOrEqual(48);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
-    await page.screenshot({ path: testInfo.outputPath("chart-views-phone.png") });
-  }
+  await tab.click();
+  await expect(page.locator(".timeline-row", { hasText: "opened Ellis Hart's chart" })).toHaveCount(1);
+  expect((await tab.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  await page.screenshot({ path: testInfo.outputPath("chart-views-phone.png") });
 });
 
 for (const [role, username] of [["HR", "tanya.brooks"], ["a program manager", "melissa.grant"]]) {
