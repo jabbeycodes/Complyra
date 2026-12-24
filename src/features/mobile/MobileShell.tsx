@@ -1598,7 +1598,10 @@ export function MoreSheet({
             ›
           </span>
         </button>
-        {/* T653: signing out was only behind the initials button. */}
+      </div>
+      {/* T653: signing out was only behind the initials button.
+          T778: and then a full scroll below the fold; it stays on screen. */}
+      <div className="msh-sheet-foot">
         <button type="button" className="msh-row" onClick={closeThen(onSignOut)}>
           <span className="msh-tile-icon" aria-hidden="true">
             <LogOut size={22} />
