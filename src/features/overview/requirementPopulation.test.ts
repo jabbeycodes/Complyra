@@ -53,7 +53,7 @@ test('Juniper phone house card does not render a passing percentage for zero sou
  const {createElement}=await import('react');
  const {renderToStaticMarkup}=await import('react-dom/server');
  const {MobileComplianceBandHouse}=await import('../mobile/MobileComplianceBand');
- const html=renderToStaticMarkup(createElement(MobileComplianceBandHouse,{row:{siteId:'juniper',siteName:'Juniper',items:[],score:100,total:0,done:0,overdue:0,dueSoon:0,review:0,consentUnknown:false,consentTotal:0,consentCurrent:0,consentNotCurrent:0},onOpen:()=>{}}));
+ const html=renderToStaticMarkup(createElement(MobileComplianceBandHouse,{row:{siteId:'juniper',siteName:'Juniper',items:[],score:100,total:0,done:0,overdue:0,dueSoon:0,review:0,population:requirementPopulation([]),consentUnknown:false,consentTotal:0,consentCurrent:0,consentNotCurrent:0},onOpen:()=>{}}));
  assert.match(html,/Not assessed/);
  assert.doesNotMatch(html,/100%|On track|Nothing overdue/);
 });
@@ -72,7 +72,8 @@ test('combined population: one requirement and one consent are labelled and coun
  assert.match(result.explanation,/Requirements and consents in this scope, scored together/);
  assert.doesNotMatch(result.explanation,/register only/i);
  // The denominator/count wording the Overview renders agrees with the label.
- assert.equal(`of ${result.total} active ${result.itemNoun}`,'of 2 active requirements and consents');
+ assert.equal(`of ${result.total} ${result.itemNoun}`,'of 2 requirements and consents');
+ assert.equal(result.basis,'1 of 2 requirements and consents complete (50%).');
  assert.equal(`${result.overdue} overdue ${result.itemNoun}`,'1 overdue requirements and consents');
  // A clean combined population does not claim only requirements are clear.
  const clean=requirementPopulation([requirement,{...consent,status:'Compliant'} as Requirement]);
@@ -81,10 +82,38 @@ test('combined population: one requirement and one consent are labelled and coun
  const solo=requirementPopulation([requirement]);
  assert.equal(solo.includesConsents,false);
  assert.equal(solo.scopeName,'Requirement register');
- assert.equal(`of ${solo.total} active ${solo.itemNoun}`,'of 1 active requirements');
+ assert.equal(`of ${solo.total} ${solo.itemNoun}`,'of 1 requirements');
  assert.equal(solo.status,'No overdue requirements');
- assert.match(solo.explanation,/Requirement register only\. Consents, monthly checks/);
- // While the consent register is still loading, a register-only pool says
- // the score is not final instead of presenting it as the whole picture.
- assert.match(requirementPopulation([requirement],true,true).explanation,/consent records are still loading, so this score is not final/);
+ assert.match(solo.explanation,/Requirement register only, including items waiting for review\. Consents, monthly checks/);
+});
+test('T43 honest load: a pool still loading or failed carries no figures at all',()=>{
+ const requirement={id:'r1',site:'Juniper',status:'Compliant',category:'Required forms'} as Requirement;
+ const overdue={id:'r2',site:'Juniper',status:'Overdue',category:'Required forms'} as Requirement;
+ const loading=requirementPopulation([requirement,overdue],true,'loading');
+ assert.deepEqual([loading.total,loading.done,loading.overdue,loading.dueSoon,loading.review,loading.score],[0,0,0,0,0,0]);
+ assert.equal(loading.assessed,false);
+ assert.equal(loading.final,false);
+ assert.equal(loading.scoreText,'Loading…');
+ assert.equal(loading.status,'Loading');
+ assert.equal(loading.basis,'');
+ assert.doesNotMatch(loading.scoreText+loading.explanation,/\d+%|register only/i);
+ assert.match(loading.explanation,/Consent records are still loading/);
+ const failed=requirementPopulation([requirement],true,'error');
+ assert.equal(failed.scoreText,'Unavailable');
+ assert.equal(failed.status,'Unavailable');
+ assert.equal(failed.final,false);
+ assert.match(failed.explanation,/could not be loaded/);
+ assert.doesNotMatch(failed.explanation,/still loading/);
+});
+test('T44: the basis states the arithmetic, pending review counted as not yet complete',()=>{
+ const items=[
+  {id:'a',site:'Juniper',status:'Compliant'},{id:'b',site:'Juniper',status:'Compliant'},{id:'c',site:'Juniper',status:'Compliant'},
+  {id:'d',site:'Juniper',status:'Pending review'},
+  ...Array.from({length:25},(_,i)=>({id:`o${i}`,site:'Juniper',status:'Overdue'})),
+ ] as Requirement[];
+ const result=requirementPopulation(items);
+ // 29 items on the donut, 29 in the denominator: "3 of 29", never "3 of 28".
+ assert.equal(result.total,29);
+ assert.equal(result.scoreText,'10%');
+ assert.equal(result.basis,'3 of 29 requirements complete (10%). 1 waiting for review counts as not yet complete.');
 });

@@ -69,6 +69,18 @@
   background: var(--color-paper-3);
 }
 
+/* D67: a system-kept house staff group. Text label, never color alone. */
+.message-group-label {
+  display: inline-block;
+  border: 1px solid var(--color-rule);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-ink);
+  background: var(--color-paper-2, var(--color-paper-3));
+}
+
 .message-view {
   border: 1px solid var(--color-rule);
   border-radius: var(--radius-card);
@@ -188,4 +200,183 @@
   gap: 8px;
   flex-wrap: wrap;
   margin: 8px 0 12px;
+}
+
+/* T594: search over conversations and message text. */
+.messages-column {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.message-search {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.message-search-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--tap-min, 48px);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-pill, 999px);
+  background: var(--color-paper-3);
+  padding: 0 14px;
+  color: var(--color-muted);
+}
+
+.message-search-field:focus-within {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.message-search-field input {
+  flex: 1;
+  min-width: 0;
+  min-height: 46px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+  color: var(--color-ink);
+}
+
+.message-search-field input:focus {
+  outline: none;
+}
+
+.message-search-status {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-muted);
+}
+
+.message-search-hits {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.message-search-hits h3 {
+  margin: 8px 0 0;
+  font-size: 15px;
+  color: var(--color-ink);
+}
+
+.message-hit {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-height: var(--tap-min, 48px);
+  text-align: left;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-card);
+  background: var(--color-paper-3);
+  padding: 12px 14px;
+  cursor: pointer;
+  font: inherit;
+  color: var(--color-ink);
+}
+
+.message-hit-snippet {
+  font-size: 13px;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.message-thread-row {
+  min-height: var(--tap-min, 48px);
+}
+
+/* A message reached from search: a heavier border AND a "Search match"
+   text label, never color alone. */
+.message-bubble.found {
+  border: 2px solid var(--color-ink);
+}
+
+/* T621 (PR #520 retest): why a conversation matched the search. */
+.message-match-reason {
+  margin: 2px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.message-found-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+  color: var(--color-ink);
+}
+
+.message-view h2:focus {
+  outline: none;
+}
+
+.message-view h2:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* T596: counter / over-limit line under a message box. */
+.message-length {
+  margin: -4px 0 0;
+  min-height: 1.2em;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.message-length:empty {
+  min-height: 0;
+  margin: 0;
+}
+
+.message-length.over {
+  color: var(--color-status-missing);
+}
+
+.message-length.over::before {
+  content: "⚠ ";
+}
+
+/* T596: privacy note under the "About an Individual" picker. */
+.message-privacy-note {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--color-status-due);
+  border-radius: var(--radius-card);
+  background: var(--color-status-due-bg);
+  color: var(--color-ink);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.message-privacy-note svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--color-status-due);
+}
+
+/* T630: the idle reading pane (no conversation open). Hidden on a single
+   column, where the list itself is the screen. */
+.message-view-idle .empty-state {
+  padding: 32px 16px;
+}
+@media (max-width: 860px) {
+  .message-view-idle {
+    display: none;
+  }
 }

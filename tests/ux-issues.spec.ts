@@ -151,11 +151,26 @@ test("searching Ellis does not list five identical current PCSP rows", async ({
 test("search empty state copy is unchanged", async ({ page }) => {
   await signIn(page);
   await page.getByLabel("Search people, homes, and requirements").fill("zzzz-no-such-record");
-  // Since UI SDK slice 10b the empty state is the Command empty
-  // element (a role="status" div), not a <p>; pin the exact copy.
+  // The empty state is a plain div in the Command empty slot (T665: the
+  // search's own status line does the announcing); pin the exact copy.
   await expect(
     page
       .locator(".search-results")
       .getByText("No matching records. Try a name or site.", { exact: true }),
   ).toHaveText("No matching records. Try a name or site.");
+});
+
+// Full test (2026-12-05): at phone width the Overview "My compliance"
+// strip squeezed its text into a column two or three words wide, beside
+// the "View my compliance" button. The text now takes the row and the
+// button wraps below it.
+test("my compliance strip keeps its text readable on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await signIn(page);
+  const strip = page.locator("section.personal-strip");
+  await expect(strip).toBeVisible();
+  const copy = await box(strip.locator(".personal-strip-copy"));
+  expect(copy.width).toBeGreaterThan(200);
+  const button = await box(strip.getByRole("button", { name: /View my compliance/ }));
+  expect(button.top).toBeGreaterThanOrEqual(copy.top + copy.height - 1);
 });

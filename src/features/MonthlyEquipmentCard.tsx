@@ -14,7 +14,7 @@ import {
   monthLabel,
   type MonthlyTone,
 } from "../data/monthlyChecks";
-import { openPrintable } from "../data/openFile";
+import { openPrintable, printableWithin } from "../data/openFile";
 import { useData } from "../data/DataProvider";
 
 function badgeFor(tone: MonthlyTone) {
@@ -98,11 +98,11 @@ export default function MonthlyEquipmentCard({
           disabled={!view.complete}
           onClick={() =>
             run(async () => {
-              const file = await api.downloadMonthlyCheck({
+              const file = await printableWithin(() => api.downloadMonthlyCheck({
                 kind: "equipment",
                 id: individualId,
                 monthKey,
-              });
+              }));
               await openPrintable(file.name, file.blob, "download");
             })
           }

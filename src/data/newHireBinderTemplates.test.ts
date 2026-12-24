@@ -218,7 +218,8 @@ describe("required vs optional completeness math", () => {
       }),
       TODAY,
     );
-    assert.equal(derived.optionalItems, 3);
+    // 3 optional preset items + the T569 Form I-9 slot (tracked, not counted).
+    assert.equal(derived.optionalItems, 4);
     assert.equal(derived.percentComplete, 100);
     assert.equal(derived.satisfiedItems, derived.totalItems);
     assert.equal(binderGaps(derived).length, 0);
@@ -245,7 +246,8 @@ describe("required vs optional completeness math", () => {
     assert.equal(derived.totalItems, 1);
     assert.equal(derived.satisfiedItems, 0);
     assert.equal(derived.percentComplete, 0);
-    assert.equal(derived.optionalItems, 1);
+    // The optional item + the T569 Form I-9 slot (tracked, not counted).
+    assert.equal(derived.optionalItems, 2);
   });
 });
 

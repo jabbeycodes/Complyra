@@ -22,6 +22,8 @@ export interface Requirement {
   id: string;
   title: string;
   person: string;
+  /** The Individual it belongs to (null / absent = site-wide). */
+  individualId?: string | null;
   site: string;
   category: Category;
   owner: string;
@@ -50,6 +52,12 @@ export interface Plan {
   effective: string;
   status: "Active" | "Pending review" | "Archived";
   pages: number;
+  /** T572/T598: the Individual the document belongs to (id), for the chart and the list. */
+  individualId?: string;
+  /** T572: when this version was uploaded (ISO), when the record knows it. */
+  uploadedAt?: string | null;
+  /** T675: whether the original file is stored with this version (some older records hold details only). */
+  hasFile?: boolean;
 }
 export const DEMO_DATE = "2026-09-11";
 export const categories: Category[] = [
@@ -364,16 +372,24 @@ export const seedActivity: Activity[] = [
     kind: "alert",
   },
 ];
+/**
+ * The compliance score for one pool of items. ONE pool (Phase 7
+ * denominator call, 2026-12-06): every item passed in counts, pending-
+ * review items included — they sit in the denominator as not yet
+ * complete. That is the same pool the status-mix donut draws, so a
+ * surface's "N items", its "X of N complete" and its percent always
+ * describe the same records (T44). `review` reports how many of `total`
+ * are waiting for review, so surfaces can say so in plain words.
+ */
 export function metrics(items: Requirement[]) {
-  const active = items.filter((r) => r.status !== "Pending review");
-  const done = active.filter((r) => r.status === "Compliant").length;
+  const done = items.filter((r) => r.status === "Compliant").length;
   return {
-    score: active.length ? Math.round((done / active.length) * 100) : 100,
-    total: active.length,
+    score: items.length ? Math.round((done / items.length) * 100) : 100,
+    total: items.length,
     done,
-    overdue: active.filter((r) => ["Overdue", "Expired"].includes(r.status))
+    overdue: items.filter((r) => ["Overdue", "Expired"].includes(r.status))
       .length,
-    dueSoon: active.filter((r) => r.status === "Due soon").length,
+    dueSoon: items.filter((r) => r.status === "Due soon").length,
     review: items.filter((r) => r.status === "Pending review").length,
   };
 }

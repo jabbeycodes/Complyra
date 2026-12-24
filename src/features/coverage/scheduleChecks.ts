@@ -7,8 +7,8 @@
  *    this house or any other (agency-wide shifts are read for this).
  *  - Weekly hours: counted per the agency's work week (Sunday or Monday
  *    start) across every house. Reaching the approaching line warns.
- *    Passing the overtime line (limit + tolerance) needs approval, so the
- *    scheduler must note who approved it.
+ *    Passing the overtime line (limit + tolerance) requires a reason on
+ *    the coverage board. Recording the reason does not approve overtime.
  *  - Approved time off: scheduling someone on a day they have approved
  *    leave needs a reason (the request itself is not changed here).
  *  - Not cleared for in-ratio work: a DSP not yet training-cleared may
@@ -38,7 +38,7 @@ export interface ApprovedLeave {
   dates: string[];
 }
 
-export type CheckReasonKind = "overtime" | "uncleared" | "time_off";
+export type CheckReasonKind = "overtime" | "uncleared" | "time_off" | "not_ready" | "unchecked";
 
 export interface AssignmentCheck {
   /** Hard stops: the shift cannot be saved as is. */
@@ -78,8 +78,11 @@ export function weekHoursFor(shifts: readonly CheckShift[], staffId: string, wee
 }
 
 export function formatHours(hours: number): string {
-  const rounded = Math.round(hours * 4) / 4;
-  return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(2).replace(/0$/, "")} h`;
+  const minutes = Math.round(hours * 60);
+  if (minutes % 15 === 0) return `${minutes / 60} h`;
+  const wholeHours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  return wholeHours ? `${wholeHours} h ${remainder} min` : `${remainder} min`;
 }
 
 function overlaps(a: { startsAt: string; endsAt: string }, b: { startsAt: string; endsAt: string }): boolean {
@@ -107,6 +110,12 @@ export function checkAssignment(input: {
   approvedLeave: readonly ApprovedLeave[];
   uncleared: boolean;
   lines: OvertimeLines;
+  /**
+   * T586: the person's unmet readiness requirements. Empty = READY; `null`
+   * = not checked yet (loading, failed or never read), which needs the same
+   * manager's reason as NOT READY — it is never treated as READY.
+   */
+  notReady?: readonly string[] | null;
 }): AssignmentCheck {
   const others = input.agencyShifts.filter((shift) => shift.id !== input.shiftId);
   const blockers: string[] = [];
@@ -130,7 +139,7 @@ export function checkAssignment(input: {
   if (status === "overtime") {
     needsReason.push({
       kind: "overtime",
-      text: `This puts ${input.staffName} at ${formatHours(weekHours)} this week, past the ${formatHours(flagLine)} overtime line. Overtime needs approval: note who approved it.`,
+      text: `This puts ${input.staffName} at ${formatHours(weekHours)} this week, past the ${formatHours(flagLine)} overtime line. Enter the reason for scheduling overtime.`,
     });
   } else if (status === "approaching" || weekHours > input.lines.weeklyLimitHours) {
     warnings.push(
@@ -153,17 +162,51 @@ export function checkAssignment(input: {
     });
   }
 
+  if (input.notReady === null) {
+    needsReason.push({
+      kind: "unchecked",
+      text: `${input.staffName}'s readiness has not been checked yet. Wait a moment, or give a manager's reason to publish them anyway.`,
+    });
+  } else if (input.notReady && input.notReady.length > 0) {
+    const shown = input.notReady.slice(0, 3).join("; ");
+    const more = input.notReady.length > 3 ? `; and ${input.notReady.length - 3} more` : "";
+    needsReason.push({
+      kind: "not_ready",
+      text: `${input.staffName} is NOT READY: ${shown}${more}. Publishing them needs a manager's reason.`,
+    });
+  }
+
   return { blockers, needsReason, warnings, weekHours };
 }
 
+const OVERRIDE_LABELS: Record<CheckReasonKind, string> = {
+  overtime: "Overtime reason",
+  uncleared: "Not-cleared override",
+  time_off: "Working approved time off",
+  not_ready: "Published while NOT READY",
+  unchecked: "Published before readiness was checked",
+};
+
 /** What a shift's notes carry when a scheduler overrode a check. */
 export function overrideNote(kinds: readonly CheckReasonKind[], reason: string): string {
-  const label: Record<CheckReasonKind, string> = {
-    overtime: "Overtime approved",
-    uncleared: "Not-cleared override",
-    time_off: "Working approved time off",
-  };
-  return `${kinds.map((kind) => label[kind]).join(" · ")}: ${reason.trim()}`;
+  return `${kinds.map((kind) => OVERRIDE_LABELS[kind]).join(" · ")}: ${reason.trim()}`;
+}
+
+export function splitShiftReason(notes: string | null | undefined): { prefix: string; reason: string } {
+  const text = notes ?? "";
+  const separator = text.indexOf(": ");
+  if (separator !== -1) {
+    const labels = text.slice(0, separator).split(" · ");
+    if (labels.every((label) => label === "Overtime approved" || Object.values(OVERRIDE_LABELS).includes(label))) {
+      return { prefix: text.slice(0, separator + 2), reason: text.slice(separator + 2) };
+    }
+  }
+  return { prefix: "", reason: text };
+}
+
+/** Older coverage saves wrote this prefix after collecting only a reason. */
+export function shiftNotesForDisplay(notes: string | null): string | null {
+  return notes?.replace(/^Overtime approved(?= · |:)/, "Overtime reason") ?? null;
 }
 
 export interface BulkRow {
@@ -186,6 +229,12 @@ export function planBulkRows<T extends BulkRow>(input: {
   unclearedIds: ReadonlySet<string>;
   lines: OvertimeLines;
   nameOf: (staffId: string) => string;
+  /**
+   * T586: each person's readiness (`[]` READY, reasons when NOT READY,
+   * `null` not checked). NOT READY and unchecked staff are never put on the
+   * floor by a bulk fill.
+   */
+  readinessOf?: (staffId: string) => readonly string[] | null;
 }): { keep: T[]; skipped: { row: T; why: string }[] } {
   const keep: T[] = [];
   const skipped: { row: T; why: string }[] = [];
@@ -195,6 +244,17 @@ export function planBulkRows<T extends BulkRow>(input: {
     if (input.unclearedIds.has(row.staffId)) {
       skipped.push({ row, why: `${name} is not cleared to work alone` });
       continue;
+    }
+    if (input.readinessOf) {
+      const readiness = input.readinessOf(row.staffId);
+      if (readiness === null) {
+        skipped.push({ row, why: `${name}'s readiness is not checked yet` });
+        continue;
+      }
+      if (readiness.length > 0) {
+        skipped.push({ row, why: `${name} is NOT READY` });
+        continue;
+      }
     }
     if (placed.some((shift) => shift.staffId === row.staffId && overlaps(shift, row))) {
       skipped.push({ row, why: `${name} is already working then` });

@@ -133,7 +133,36 @@ select.kiosk-input {
   color: var(--color-h-cbbfa8);
 }
 
-/* PIN dots */
+/* Signed-in identity: the staff photo is the compensating control for a
+   credential others could learn, so it leads the home step. */
+
+.kiosk-identity {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+
+.kiosk-photo {
+  width: 128px;
+  height: 128px;
+  border-radius: 999px;
+  object-fit: cover;
+  border: 3px solid var(--color-h-e8dcc8);
+}
+
+.kiosk-photo-initials {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 44px;
+  font-weight: 700;
+  background: var(--color-h-6b5d4a);
+  color: var(--color-h-fbf7ec);
+}
+
+/* Entry dots (last 4) */
 
 .kiosk-pin-dots {
   display: flex;
@@ -189,13 +218,6 @@ select.kiosk-input {
 
 .kiosk-btn-clockout {
   background: var(--color-h-8b5e3c);
-  color: var(--color-h-fbf7ec);
-  min-height: 96px;
-  font-size: 1.9rem;
-}
-
-.kiosk-btn-break {
-  background: var(--color-h-7a5a1e);
   color: var(--color-h-fbf7ec);
   min-height: 96px;
   font-size: 1.9rem;
@@ -340,8 +362,7 @@ select.kiosk-input {
     min-height: 76px;
   }
   .kiosk-btn-clockin,
-  .kiosk-btn-clockout,
-  .kiosk-btn-break {
+  .kiosk-btn-clockout {
     min-height: 84px;
     font-size: 1.6rem;
   }
@@ -355,8 +376,7 @@ select.kiosk-input {
     min-height: 60px;
   }
   .kiosk-btn-clockin,
-  .kiosk-btn-clockout,
-  .kiosk-btn-break {
+  .kiosk-btn-clockout {
     min-height: 76px;
   }
   .kiosk-panel {

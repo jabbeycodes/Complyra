@@ -32,3 +32,29 @@ export async function openMobileMar(page: Page) {
   if (await healthRow.isVisible()) await healthRow.click();
   await expect(picker).toBeVisible();
 }
+
+/**
+ * Phone sign-in lands on the home picker (several homes) or straight in the
+ * shell home (one home). Waits for whichever comes and says if it is the
+ * picker. Waiting on the picker alone costs its whole timeout, every run,
+ * for people who have one home.
+ */
+export async function homePickerShown(page: Page): Promise<boolean> {
+  const picker = page.getByText("Select your home");
+  await picker
+    .or(page.getByRole("heading", { name: /Today at/ }))
+    .first()
+    .waitFor({ timeout: 30_000 });
+  return picker.isVisible();
+}
+
+/**
+ * The Employee Hub's sections on a phone (T754): one button naming the open
+ * section, and a sheet listing them all.
+ */
+export const hubSection = (page: Page) => page.locator(".hub-section-nav .section-picker-current strong");
+export async function openHubSection(page: Page, name: string) {
+  await page.getByRole("navigation", { name: "Employee Hub sections" }).getByRole("button").click();
+  await page.getByRole("dialog", { name: "Employee Hub sections" }).getByRole("button", { name: new RegExp(`^${name}`) }).click();
+  await expect(hubSection(page)).toHaveText(name);
+}

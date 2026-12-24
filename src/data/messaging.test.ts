@@ -21,6 +21,15 @@ import {
   type MessageRow,
 } from "./messaging";
 
+/**
+ * D67: every house's staff group sits in its members' inboxes too. These
+ * tests are about conversations staff start themselves, so they look at
+ * direct threads only (house groups: messaging.localSiteGroups.test.ts).
+ */
+async function directThreads(api: LocalApi) {
+  return (await api.listMessageThreads()).filter((row) => row.kind === "direct");
+}
+
 function store() {
   return new MemoryStore(structuredClone(createEvergreenSeed()));
 }
@@ -77,7 +86,7 @@ test("a new thread notifies the recipient once per unread burst; read state is p
   await api.signOut();
   await api.signIn(login(DEMO_DSP_USERNAME));
   assert.equal(await api.getMessageUnreadTotal(), 2);
-  const inbox = await api.listMessageThreads();
+  const inbox = await directThreads(api);
   assert.equal(inbox.length, 1);
   assert.equal(inbox[0].unreadCount, 2);
   assert.equal(inbox[0].title, "Morning meds");
@@ -120,7 +129,7 @@ test("replies flow back and the inbox preview follows the newest message", async
 
   await api.signOut();
   await api.signIn(login(DEMO_ADMIN_USERNAME));
-  const inbox = await api.listMessageThreads();
+  const inbox = await directThreads(api);
   assert.equal(inbox[0].unreadCount, 1);
   assert.match(inbox[0].lastMessagePreview, /Yes, I can\./);
   const detail = await api.getMessageThread(threadId);
@@ -138,7 +147,7 @@ test("non-participants cannot see or open a thread", async () => {
   });
   await api.signOut();
   await api.signIn(login(DEMO_HM_USERNAME));
-  assert.deepEqual(await api.listMessageThreads(), []);
+  assert.deepEqual(await directThreads(api), []);
   assert.equal(await api.getMessageUnreadTotal(), 0);
   await assert.rejects(
     () => api.getMessageThread(threadId),
@@ -170,7 +179,7 @@ test("adding a participant writes a visible system note and opens the thread to 
 
   await api.signOut();
   await api.signIn(login(DEMO_NURSE_USERNAME));
-  const inbox = await api.listMessageThreads();
+  const inbox = await directThreads(api);
   assert.equal(inbox.length, 1);
   assert.equal(inbox[0].id, threadId);
   const detail = await api.getMessageThread(threadId);
@@ -205,7 +214,7 @@ test("auditors are excluded from messaging entirely", async () => {
   await api.changePassword("TempPass!1", "Auditor!own2");
   assert.equal(auditor.roleKey, "auditor");
   assert.deepEqual(await api.listMessageContacts(), []);
-  assert.deepEqual(await api.listMessageThreads(), []);
+  assert.deepEqual(await directThreads(api), []);
   assert.equal(await api.getMessageUnreadTotal(), 0);
   await assert.rejects(
     () =>
@@ -237,19 +246,19 @@ test("hiding a thread removes it for that user only, until a newer message arriv
   await api.signOut();
   await api.signIn(login(DEMO_DSP_USERNAME));
   await api.hideMessageThread(threadId);
-  assert.deepEqual(await api.listMessageThreads(), []);
+  assert.deepEqual(await directThreads(api), []);
 
   await api.signOut();
   await api.signIn(login(DEMO_ADMIN_USERNAME));
   assert.ok(
-    (await api.listMessageThreads()).some((row) => row.id === threadId),
+    (await directThreads(api)).some((row) => row.id === threadId),
     "others still see it",
   );
   await api.sendMessage(threadId, "Any update?");
 
   await api.signOut();
   await api.signIn(login(DEMO_DSP_USERNAME));
-  const inbox = await api.listMessageThreads();
+  const inbox = await directThreads(api);
   assert.equal(inbox.length, 1, "a newer message brings the thread back");
   assert.equal(inbox[0].unreadCount, 2);
 });

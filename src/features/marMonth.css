@@ -241,10 +241,12 @@ tr.is-prn .mar-month-medcol {
 }
 .mar-month-cell.is-refused,
 .mar-month-cell.is-held,
+.mar-month-cell.is-wasted,
 .mar-month-cell.is-loa,
 .mar-month-cell.is-on_hold,
 .mar-month-code.is-refused,
 .mar-month-code.is-held,
+.mar-month-code.is-wasted,
 .mar-month-code.is-loa,
 .mar-month-code.is-on_hold {
   background: var(--color-status-due-bg);
@@ -304,6 +306,21 @@ tr.is-prn .mar-month-medcol {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+/* T614: plain-words meaning of each outcome code (Held vs On hold). */
+.mar-month-definitions {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 10px;
+  margin: 8px 0 0;
+  font-size: 0.78rem;
+}
+.mar-month-definitions dt {
+  font-weight: 700;
+}
+.mar-month-definitions dd {
+  margin: 0;
+  color: var(--color-muted);
 }
 .mar-month-code {
   display: inline-grid;
@@ -576,4 +593,35 @@ tr.is-prn .mar-month-medcol {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
+}
+
+/* T614/T616/T617: MAR Day outcome form, saved notice, locked note, PRN. */
+.mar-notice {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--color-status-good-bg);
+  color: var(--color-status-good);
+  font-weight: 600;
+}
+.mar-outcome-form {
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  background: var(--color-sheet-soft);
+}
+.mar-outcome-form .mar-actions {
+  justify-content: flex-start;
+}
+.mar-outcome-form input {
+  min-height: 48px;
+}
+.mar-locked-note {
+  margin: 0;
+  max-width: 220px;
+  text-align: right;
+}
+.mar-prn {
+  margin-top: 12px;
 }

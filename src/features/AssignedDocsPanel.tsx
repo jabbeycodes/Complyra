@@ -1,3 +1,4 @@
+import { planSignatureLine } from "../data/chartCarePlan";
 import { useState } from "react";
 import { Check, FileText, LockKeyhole, PenLine, Trash2 } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
@@ -6,10 +7,11 @@ import { confirmDialog } from "../components/ConfirmDialog";
 import { useData } from "../data/DataProvider";
 import { can } from "../data/status";
 import { canSignTrainingAsHm, todayIso } from "../data/chart";
-import { openPrintable } from "../data/openFile";
+import { openPrintable, printableWithin } from "../data/openFile";
 import {
   canEditCover,
   canEditExtraction,
+  CoverSaveConflictError,
   canSignAsDelegatingRn,
   canToggleDelegation,
   canRemoveRenewalFile,
@@ -18,12 +20,15 @@ import {
   isObligationActive,
   renewalBadge,
   staffCanSignDelegation,
+  CODE_STATUSES,
+  normalizeCodeStatus,
   type ClinicalEvidenceKind,
   type ClinicalRenewalView,
   type IndividualProfile,
   type ObligationView,
 } from "../data/planStack";
 import type { TrainingRowView } from "../data/chart";
+import { ADMISSION_LONG_MAX } from "../data/admission";
 import SignaturePad from "./SignaturePad";
 import PhysicianOrdersList from "./medicationOrders/PhysicianOrdersList";
 import TrainingSignCard from "./TrainingSignCard";
@@ -59,13 +64,27 @@ export default function AssignedDocsPanel({
   const [protocolTitle, setProtocolTitle] = useState("");
   const [shiftDraft, setShiftDraft] = useState("");
   const [profile, setProfile] = useState<IndividualProfile | null>(null);
+  // T524: the stored copy the cover editor was opened from. Only the fields
+  // that differ from it are saved, and a newer save by someone else to the
+  // same field is refused instead of silently overwritten.
+  const [coverBaseline, setCoverBaseline] = useState<IndividualProfile | null>(null);
+  const [coverSaving, setCoverSaving] = useState(false);
+  const [coverStatus, setCoverStatus] = useState<{
+    tone: "ok" | "error" | "pending";
+    text: string;
+    stale?: boolean;
+    /** T527: the cover page on file, as read for a refused save. */
+    latest?: IndividualProfile;
+  } | null>(null);
+  // T527: "Show the latest" is reloading; the fields hold still meanwhile.
+  const [coverReloading, setCoverReloading] = useState(false);
   const [discontinueId, setDiscontinueId] = useState<string | null>(null);
   const [discontinueTitle, setDiscontinueTitle] = useState("");
   const [discontinueFile, setDiscontinueFile] = useState<File | undefined>();
 
   if (!session || !stack || !person) return null;
 
-  const editCover = canEditCover(session.roleKey);
+  const canEditCoverPage = canEditCover(session.roleKey);
   const editExtract = canEditExtraction(
     session.roleKey,
     can(session, "requirements.approve"),
@@ -79,6 +98,87 @@ export default function AssignedDocsPanel({
   const showRenewals = stack.renewals.length > 0;
   const uploadRenewal = canUploadRenewal(session.roleKey);
   const activeProfile = profile ?? stack.profile;
+
+  /** Edit one cover field; the first edit pins the copy the edit started from. */
+  function editCover(next: IndividualProfile) {
+    if (!profile) setCoverBaseline(stack!.profile);
+    setCoverStatus(null);
+    setProfile(next);
+  }
+
+  /**
+   * T527: show what is on file now, in place. The copy the editor was opened
+   * from is stale (that is why the save was refused), so it is never shown:
+   * the fields first show the stored copy read for the refused save, then
+   * the freshly reloaded one. Nothing is unmounted, so the reader stays
+   * where they are on the chart.
+   */
+  async function showLatestCover() {
+    const latest = coverStatus?.latest;
+    if (latest) {
+      setProfile(latest);
+      setCoverBaseline(latest);
+    }
+    setCoverReloading(true);
+    setCoverStatus({ tone: "pending", text: "Loading the latest cover page…" });
+    try {
+      await refresh();
+      // The reloaded workspace carries the current cover page.
+      setProfile(null);
+      setCoverBaseline(null);
+      setCoverStatus({ tone: "ok", text: "Showing the latest cover page on file. Make your change again if it is still needed." });
+    } catch {
+      setCoverStatus(
+        latest
+          ? {
+              tone: "error",
+              text: "The rest of the chart could not reload. The cover page shows what was on file when your save was refused.",
+            }
+          : { tone: "error", text: "Could not load the latest cover page. Try again.", stale: true },
+      );
+    } finally {
+      setCoverReloading(false);
+    }
+  }
+
+  async function saveCover() {
+    const draft = activeProfile;
+    setCoverSaving(true);
+    setCoverStatus(null);
+    try {
+      // Resolves with the profile READ BACK from the server after the write.
+      const saved = await api.updateIndividualProfile(individualId, draft, {
+        baseline: coverBaseline ?? stack!.profile,
+      });
+      // Show what is stored, never the stale workspace copy, while the
+      // workspace reloads.
+      setProfile(saved);
+      setCoverBaseline(saved);
+      setCoverStatus({ tone: "ok", text: "Cover page saved and checked against what is on file." });
+      try {
+        await refresh();
+        // The reloaded workspace now carries the saved copy; drop the local
+        // one unless the person has started another edit.
+        setProfile((current) => (current === saved ? null : current));
+        setCoverBaseline((current) => (current === saved ? null : current));
+      } catch {
+        setCoverStatus({
+          tone: "ok",
+          text: "Cover page saved and checked against what is on file. The rest of the page could not reload yet; it will catch up on the next refresh.",
+        });
+      }
+    } catch (err) {
+      setCoverStatus({
+        tone: "error",
+        text: (err as Error).message || "Not saved. Try again.",
+        stale: err instanceof CoverSaveConflictError,
+        latest: err instanceof CoverSaveConflictError ? err.latest : undefined,
+      });
+      if (err instanceof ChartChangeIncompleteError) await refresh().catch(() => undefined);
+    } finally {
+      setCoverSaving(false);
+    }
+  }
 
   async function run(action: () => Promise<void>) {
     setError("");
@@ -108,7 +208,7 @@ export default function AssignedDocsPanel({
         </div>
       )}
 
-      <section className="cover-fields">
+      <section className="cover-fields chart-anchor" id="chart-cover-page">
         <h3 className="section-label">Cover page</h3>
         <div className="cover-grid">
           {(
@@ -130,9 +230,9 @@ export default function AssignedDocsPanel({
               {label}
               <input
                 value={activeProfile[key]}
-                disabled={!editCover}
+                disabled={!canEditCoverPage || coverReloading}
                 onChange={(e) =>
-                  setProfile({ ...activeProfile, [key]: e.target.value })
+                  editCover({ ...activeProfile, [key]: e.target.value })
                 }
               />
             </label>
@@ -148,10 +248,10 @@ export default function AssignedDocsPanel({
             Sex
             <select
               aria-label="Sex"
-              disabled={!editCover}
+              disabled={!canEditCoverPage || coverReloading}
               value={activeProfile.sex}
               onChange={(e) =>
-                setProfile({
+                editCover({
                   ...activeProfile,
                   sex: e.target.value as IndividualProfile["sex"],
                 })
@@ -167,10 +267,10 @@ export default function AssignedDocsPanel({
             DMH / Medicaid / waiver
             <select
               aria-label="Medicaid status"
-              disabled={!editCover}
+              disabled={!canEditCoverPage || coverReloading}
               value={activeProfile.medicaidStatus}
               onChange={(e) =>
-                setProfile({
+                editCover({
                   ...activeProfile,
                   medicaidStatus: e.target.value as IndividualProfile["medicaidStatus"],
                 })
@@ -196,23 +296,122 @@ export default function AssignedDocsPanel({
               {label}
               <input
                 value={activeProfile[key]}
-                disabled={!editCover}
+                disabled={!canEditCoverPage || coverReloading}
                 onChange={(e) =>
-                  setProfile({ ...activeProfile, [key]: e.target.value })
+                  editCover({ ...activeProfile, [key]: e.target.value })
                 }
               />
             </label>
           ))}
         </div>
-        {editCover && (
-          <button
-            className="button"
-            onClick={() =>
-              run(() => api.updateIndividualProfile(individualId, activeProfile))
-            }
-          >
-            Save cover page
-          </button>
+        <h3 className="section-label" id="chart-admission-care">
+          Admission care details
+        </h3>
+        <p className="stack-help">
+          Captured once at intake. Staff see mobility, communication and
+          known risks on the Overview; a PM or administrator keeps them
+          current here.
+        </p>
+        <div className="cover-grid">
+          {(
+            [
+              ["fundingSource", "Funding source"],
+              ["medicaidNumber", "Medicaid number"],
+            ] as const
+          ).map(([key, label]) => (
+            <label key={key}>
+              {label}
+              <input
+                value={activeProfile[key] ?? ""}
+                disabled={!canEditCoverPage || coverReloading}
+                onChange={(e) =>
+                  editCover({ ...activeProfile, [key]: e.target.value })
+                }
+              />
+            </label>
+          ))}
+          {(
+            [
+              ["mobility", "Mobility"],
+              ["communication", "Communication"],
+              ["risks", "Known risks"],
+            ] as const
+          ).map(([key, label]) => (
+            <label key={key}>
+              {label}
+              <textarea
+                rows={2}
+                maxLength={ADMISSION_LONG_MAX}
+                value={activeProfile[key] ?? ""}
+                disabled={!canEditCoverPage || coverReloading}
+                onChange={(e) =>
+                  editCover({ ...activeProfile, [key]: e.target.value })
+                }
+              />
+            </label>
+          ))}
+        </div>
+        <h3 className="section-label">Emergency sheet</h3>
+        <p className="stack-help">
+          Printed on the emergency sheet. Copy the code status from the signed
+          order; leave it as Not recorded until you have seen one.
+        </p>
+        <div className="cover-grid">
+          <label>
+            Code status
+            <select
+              disabled={!canEditCoverPage || coverReloading}
+              value={activeProfile.codeStatus ?? ""}
+              onChange={(e) => editCover({ ...activeProfile, codeStatus: normalizeCodeStatus(e.target.value) })}
+            >
+              <option value="">Not recorded</option>
+              {CODE_STATUSES.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Where the signed order is kept
+            <input
+              maxLength={200}
+              value={activeProfile.codeStatusNote ?? ""}
+              disabled={!canEditCoverPage || coverReloading}
+              onChange={(e) => editCover({ ...activeProfile, codeStatusNote: e.target.value })}
+            />
+          </label>
+        </div>
+        {canEditCoverPage && (
+          <div className="cover-save">
+            <button
+              type="button"
+              className="button"
+              disabled={coverSaving || coverReloading}
+              aria-busy={coverSaving || undefined}
+              onClick={() => void saveCover()}
+            >
+              {coverSaving ? "Saving…" : "Save cover page"}
+            </button>
+            {coverStatus?.tone === "ok" && (
+              <p className="signed-flag cover-save-note" role="status">
+                <Check size={16} aria-hidden="true" /> {coverStatus.text}
+              </p>
+            )}
+            {coverStatus?.tone === "pending" && (
+              <p className="stack-help cover-save-note" role="status" aria-busy="true">
+                {coverStatus.text}
+              </p>
+            )}
+            {coverStatus?.tone === "error" && (
+              <p className="form-error cover-save-note" role="alert">
+                {coverStatus.text}
+              </p>
+            )}
+            {coverStatus?.stale && (
+              <button type="button" className="button ghost small" onClick={() => void showLatestCover()}>
+                Show the latest
+              </button>
+            )}
+          </div>
         )}
       </section>
 
@@ -320,10 +519,8 @@ export default function AssignedDocsPanel({
           }
           onOpenTraining={async (mode) => {
             if (!stack.myTraining) return;
-            const file = await api.getChartFile({
-              type: "training",
-              id: stack.myTraining.checklist.id,
-            });
+            const { id } = stack.myTraining.checklist;
+            const file = await printableWithin(() => api.getChartFile({ type: "training", id }));
             if (!file) throw new Error("That file is not stored yet.");
             await openPrintable(file.name, file.blob, mode);
           }}
@@ -743,7 +940,7 @@ function RequiredList({
               </p>
             )}
             <small>
-              {view.signedCount}/{view.assignedCount} assigned staff signed
+              {planSignatureLine(view)}
               {view.item.sourcePage ? ` · p.${view.item.sourcePage}` : ""}
             </small>
             <div className="obligation-actions">

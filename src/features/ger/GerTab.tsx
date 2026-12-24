@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Printer, Plus } from "lucide-react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CircleAlert, Printer, Plus } from "lucide-react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { Badge, Empty, formatDate } from "../../components";
 import { useData } from "../../data/DataProvider";
@@ -11,10 +11,15 @@ import {
   GER_SEVERITIES,
   canEditGerReportBody,
   deriveGerResolutionDisplay,
+  formatGerDue,
+  gerDeadlines,
+  gerOverdueText,
+  GER_DEADLINE_STATE,
   type GerReport,
   type GerReportDraft,
   type GerSeverity,
 } from "../../data/ger";
+import { GER_STATUS_LABELS } from "../mobile/fieldLogs";
 
 /**
  * Reporting tab (program site): event reports for the people at this home.
@@ -88,9 +93,9 @@ function gerPrintHtml(report: GerReport, individualName: string, brand: PrintHtm
     : "None recorded";
   return brandedPrintHtml({
     brand,
-    title: `Event report — ${individualName}`,
+    title: `Event report (GER) — ${individualName}`,
     styles: `body{line-height:1.45}h1{font-size:20px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #444;padding:6px 8px;text-align:left;vertical-align:top}th{width:200px;background:#eee}`,
-    bodyHtml: `<h1>Event report</h1>
+    bodyHtml: `<h1>Event report (GER)</h1>
 <p><strong>${esc(individualName)}</strong> · ${esc(report.eventType)} · Severity: ${esc(report.severity)}</p>
 <table>
 <tr><th>Event date / time</th><td>${esc(report.eventDate)} ${esc(report.eventTime)}</td></tr>
@@ -100,7 +105,7 @@ function gerPrintHtml(report: GerReport, individualName: string, brand: PrintHtm
 <tr><th>Notifications made</th><td>${notifications}</td></tr>
 <tr><th>Witnesses</th><td>${esc(report.witnesses)}</td></tr>
 <tr><th>Reported by</th><td>${esc(report.reporterName)} — signed ${esc(report.reporterSignature)} on ${esc(report.reporterDate)}</td></tr>
-<tr><th>Status</th><td>${esc(report.status)}</td></tr>
+<tr><th>Status</th><td>${esc(GER_STATUS_LABELS[report.status])}</td></tr>
 <tr><th>Follow-up</th><td>${esc(RESOLUTION_LABELS[deriveGerResolutionDisplay(report)] ?? report.resolutionStatus)}${report.closureNote ? ` — ${esc(report.closureNote)}` : ""}</td></tr>
 </table>`,
   });
@@ -111,18 +116,24 @@ export default function GerTab({
   siteName,
   individuals,
   staff,
+  reportId = null,
+  onReportGone,
 }: {
   siteId: string;
   siteName: string;
   individuals: SitePerson[];
   staff: SiteStaffMember[];
+  /** T663: show only this report, without the home's list (EventReportPage). */
+  reportId?: string | null;
+  /** The shown report was deleted. */
+  onReportGone?: () => void;
 }) {
   const { api, session, workspace } = useData();
   const [reports, setReports] = useState<GerReport[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState<"all" | "review" | "followup" | "resolved">("all");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(reportId);
   const [draft, setDraft] = useState<GerReportDraft | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [reviewNote, setReviewNote] = useState("");
@@ -152,8 +163,11 @@ export default function GerTab({
   }, [load]);
 
   const nameOf = useCallback(
-    (id: string) => individuals.find((p) => p.id === id)?.name ?? "An Individual",
-    [individuals],
+    (id: string) =>
+      // A discharged person's report is still worked until it is closed.
+      [...individuals, ...(workspace?.individuals ?? []), ...(workspace?.dischargedIndividuals ?? [])]
+        .find((p) => p.id === id)?.name ?? "An Individual",
+    [individuals, workspace],
   );
 
   const selected = useMemo(
@@ -174,6 +188,14 @@ export default function GerTab({
       });
     }
   }, [selected]);
+
+  // T663: opened from a notice or a link, the report itself takes focus, so
+  // a screen reader starts at the event instead of the top of the app.
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const shown = selected !== null;
+  useEffect(() => {
+    if (reportId && shown) headingRef.current?.focus({ preventScroll: true });
+  }, [reportId, shown]);
 
   const visible = useMemo(() => {
     if (!reports) return [];
@@ -221,11 +243,30 @@ export default function GerTab({
 
   if (!session) return null;
 
+  const overdueText = selected
+    ? gerOverdueText(selected).replace(/^ · /, "") ||
+      (deriveGerResolutionDisplay(selected) === "overdue" ? "Overdue: follow-up" : "")
+    : "";
+  const reviewer = selected?.reviewedByUserId
+    ? workspace?.staff.find((member) => member.id === selected.reviewedByUserId)?.name
+    : undefined;
+
   return (
     <div className="ger-tab">
+      {reportId && !draft && (
+        <>
+          {error && (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          )}
+          {reports === null && !error && <p role="status">Loading the event report…</p>}
+        </>
+      )}
+      {(!reportId || draft) && (
       <div className="panel">
         <div className="panel-heading">
-          <h2>Event reports — {siteName}</h2>
+          <h2>Event reports (GER) — {siteName}</h2>
           {canCreate && !draft && (
             <button
               type="button"
@@ -289,10 +330,11 @@ export default function GerTab({
                 {visible.map((report) => {
                   const display = deriveGerResolutionDisplay(report);
                   return (
-                    <li key={report.id} className="record-row">
+                    <li key={report.id} className={`record-row${report.id === selectedId ? " is-open" : ""}`}>
                       <button
                         type="button"
                         className="record-row-main"
+                        aria-current={report.id === selectedId ? "true" : undefined}
                         onClick={() => setSelectedId(report.id)}
                       >
                         <strong>
@@ -306,10 +348,11 @@ export default function GerTab({
                         <span className="muted">
                           {" "}
                           · Follow-up: {RESOLUTION_LABELS[display]}
+                          {gerOverdueText(report)}
                         </span>
                       </button>
                       <Badge status={`Severity: ${report.severity}`} />
-                      <Badge status={report.status} />
+                      <Badge status={GER_STATUS_LABELS[report.status]} />
                     </li>
                   );
                 })}
@@ -521,11 +564,12 @@ export default function GerTab({
           </form>
         )}
       </div>
+      )}
 
       {selected && !draft && (
-        <div className="panel ger-detail">
+        <div className={`panel ger-detail${reportId ? " is-opened" : ""}`}>
           <div className="panel-heading">
-            <h3>
+            <h3 ref={headingRef} tabIndex={-1}>
               {selected.eventType} — {nameOf(selected.individualId)}
             </h3>
             <button
@@ -544,6 +588,15 @@ export default function GerTab({
               <Printer size={15} aria-hidden /> Print
             </button>
           </div>
+          <p className="ger-status-line">
+            <Badge status={GER_STATUS_LABELS[selected.status]} />
+            <Badge status={`Severity: ${selected.severity}`} />
+            {overdueText && (
+              <span className="ger-overdue">
+                <CircleAlert size={16} aria-hidden /> {overdueText}
+              </span>
+            )}
+          </p>
           <dl className="ger-fields">
             <dt>Severity</dt>
             <dd>{selected.severity}</dd>
@@ -579,9 +632,20 @@ export default function GerTab({
             </dd>
             <dt>Status</dt>
             <dd>
-              {selected.status}
+              {GER_STATUS_LABELS[selected.status]}
+              {selected.reviewedAt
+                ? `${reviewer ? ` by ${reviewer}` : ""}, ${formatGerDue(selected.reviewedAt)}`
+                : ""}
               {selected.reviewNote ? ` — ${selected.reviewNote}` : ""}
             </dd>
+            {gerDeadlines(selected).map((deadline) => (
+              <Fragment key={deadline.kind}>
+                <dt>{deadline.label} due</dt>
+                <dd>
+                  {formatGerDue(deadline.dueAt)} · {GER_DEADLINE_STATE[deadline.state]}
+                </dd>
+              </Fragment>
+            ))}
           </dl>
 
           {canEditGerReportBody(selected, session) && canCreate && (
@@ -620,6 +684,7 @@ export default function GerTab({
                     void run(async () => {
                       await api.deleteGerReport(selected.id);
                       setSelectedId(null);
+                      onReportGone?.();
                     })
                   }
                 >

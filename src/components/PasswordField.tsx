@@ -1,5 +1,6 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { Eye, EyeOff } from "lucide-react";
+import { FieldError } from "./FormField";
 import {
   PasswordInput,
   PasswordInputControl,
@@ -11,10 +12,9 @@ import {
  * @ui-sdk/react's Password Input (slice 4). Masked by default: the
  * person typing may reveal their own entry with the eye toggle, but a
  * password is never rendered in plain text just because a form happens
- * to hold it. Used for every temporary-password entry (agency setup,
- * platform agency creation, staff account creation) and sign-in, so a
- * credential being handed to someone else is not left readable on
- * screen while the rest of the form is filled in.
+ * to hold it. Used for agency setup, platform agency creation, employee
+ * activation, and sign-in so credentials stay masked while the rest of
+ * the form is filled in.
  *
  * The SDK toggle keeps the caret and focus in the field on a pointer
  * press, wires its own aria-pressed/aria-controls, and re-hides the
@@ -29,6 +29,9 @@ export default function PasswordField({
   minLength,
   required,
   autoComplete = "new-password",
+  tag,
+  hint,
+  error,
 }: {
   id?: string;
   label: string;
@@ -37,12 +40,28 @@ export default function PasswordField({
   minLength?: number;
   required?: boolean;
   autoComplete?: string;
+  /** Words beside the label, such as "Required" (kept out of the label itself). */
+  tag?: ReactNode;
+  /** The rule, shown before anything is typed. */
+  hint?: string;
+  error?: string;
 }) {
   const autoId = useId();
   const inputId = id ?? autoId;
+  const hintId = `${inputId}-hint`;
+  const errorId = `${inputId}-error`;
+  const describedBy = [hint && hintId, error && errorId].filter(Boolean).join(" ") || undefined;
   return (
     <div className="form-label">
-      <label htmlFor={inputId}>{label}</label>
+      {tag ? (
+        <div className="field-head">
+          <label htmlFor={inputId}>{label}</label>
+          {tag}
+        </div>
+      ) : (
+        <label htmlFor={inputId}>{label}</label>
+      )}
+      {hint && <p className="form-help" id={hintId}>{hint}</p>}
       <PasswordInput
         className="password-field"
         value={value}
@@ -50,7 +69,12 @@ export default function PasswordField({
         autoComplete={autoComplete}
         required={required}
       >
-        <PasswordInputControl id={inputId} minLength={minLength} />
+        <PasswordInputControl
+          id={inputId}
+          minLength={minLength}
+          aria-describedby={describedBy}
+          aria-invalid={error ? true : undefined}
+        />
         <PasswordInputToggle
           render={(props, state) => (
             <button
@@ -67,6 +91,7 @@ export default function PasswordField({
           )}
         />
       </PasswordInput>
+      {error && <FieldError id={errorId}>{error}</FieldError>}
     </div>
   );
 }

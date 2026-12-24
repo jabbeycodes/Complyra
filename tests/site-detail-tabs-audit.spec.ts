@@ -5,7 +5,7 @@ const TABS = [
   "Individuals",
   "QA Review",
   "Checklists",
-  "Training",
+  "Training & Readiness",
   "Medications",
   "Mileage",
   "Shift notes",

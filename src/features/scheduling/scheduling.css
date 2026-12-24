@@ -1,0 +1,213 @@
+/* Scheduling safeguards (D72). Paper/Ink/Moss palette, rounded, 48px targets.
+ * Status is always icon + words; the tint only repeats what the words say. */
+
+.sched-tap {
+  min-height: var(--tap-min, 48px);
+}
+
+.sched-week-banner,
+.sched-next {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 12px 16px;
+  align-items: center;
+  padding: 16px 18px;
+  border-radius: var(--radius-card-lg, 20px);
+  border: 1px solid var(--color-rule, #b59a74);
+  background: var(--color-sheet, #fffdf8);
+  color: var(--color-ink, #241e18);
+  margin: 0 0 16px;
+}
+
+.sched-week-banner h3,
+.sched-next h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-display-sm, 1.05rem);
+  letter-spacing: var(--tracking-display, -0.03em);
+}
+
+.sched-week-banner p,
+.sched-next p {
+  margin: 4px 0 0;
+  font-family: var(--font-body);
+  line-height: 1.45;
+}
+
+.sched-week-banner.is-good { background: var(--color-status-good-bg, #e2ead8); }
+.sched-week-banner.is-good .sched-week-icon { color: var(--color-status-good, #2f5a2c); }
+.sched-week-banner.is-due { background: var(--color-status-due-bg, #f5eacb); }
+.sched-week-banner.is-due .sched-week-icon { color: var(--color-status-due, #76520f); }
+.sched-week-banner.is-missing { background: var(--color-status-missing-bg, #f6ddd6); }
+.sched-week-banner.is-missing .sched-week-icon { color: var(--color-status-missing, #8b302b); }
+
+.sched-week-hint,
+.sched-muted {
+  color: var(--color-text-quiet, #6b5c4e);
+}
+
+.sched-holds {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.sched-hold {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border-radius: var(--radius-chip, 10px);
+  background: var(--color-status-due-bg, #f5eacb);
+  color: var(--color-ink, #241e18);
+  line-height: 1.4;
+}
+
+.sched-hold svg { flex: none; margin-top: 2px; color: var(--color-status-due, #76520f); }
+.sched-hold.is-past,
+.sched-hold.is-not_ready { background: var(--color-status-missing-bg, #f6ddd6); }
+.sched-hold.is-past svg,
+.sched-hold.is-not_ready svg { color: var(--color-status-missing, #8b302b); }
+
+.sched-review { display: grid; gap: 18px; }
+
+.sched-review-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 8px;
+  font-family: var(--font-display);
+}
+
+.sched-review-head.is-good svg { color: var(--color-status-good, #2f5a2c); }
+.sched-review-head.is-missing svg { color: var(--color-status-missing, #8b302b); }
+
+.sched-review-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.sched-review-list > li {
+  padding: 10px 12px;
+  border-radius: var(--radius-chip, 10px);
+  border: 1px solid var(--color-line, #dccdb4);
+  background: var(--color-sheet-soft, #f6efe3);
+}
+
+.sched-check {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: var(--tap-min, 48px);
+  font-weight: 600;
+}
+
+.sched-check input { width: 24px; height: 24px; accent-color: var(--color-accent, #3f5c3b); }
+
+.sched-reason { display: grid; gap: 6px; font-weight: 600; }
+
+.sched-reason textarea {
+  font: inherit;
+  padding: 10px 12px;
+  border-radius: var(--radius-chip, 10px);
+  border: 1px solid var(--color-rule, #b59a74);
+  background: var(--color-paper-3, #fffdf8);
+}
+
+.sched-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+
+.sched-confirm { display: grid; gap: 12px; }
+
+.sched-confirm-what {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-weight: 700;
+  margin: 0;
+}
+
+.sched-ack {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 4px;
+  font-size: 0.95rem;
+}
+
+.sched-ack.is-seen { color: var(--color-status-good, #2f5a2c); }
+.sched-ack.is-unseen { color: var(--color-status-due, #76520f); }
+
+.sched-next { background: var(--color-paper-2, #efe4d4); }
+.sched-next .sched-next-icon { color: var(--color-accent, #3f5c3b); }
+.sched-next.is-empty { grid-template-columns: auto 1fr; }
+
+.sched-next-eyebrow {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-clay, #8b5e3c);
+}
+
+.sched-next-site {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.sched-next-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
+
+.sched-saved {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 12px 14px;
+  border-radius: var(--radius-chip, 10px);
+  background: var(--color-status-good-bg, #e2ead8);
+  color: var(--color-ink, #241e18);
+  margin: 0 0 12px;
+  font-weight: 600;
+}
+
+.sched-saved svg { color: var(--color-status-good, #2f5a2c); flex: none; }
+
+.sched-overlap {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-chip, 10px);
+  background: var(--color-status-missing-bg, #f6ddd6);
+  border: 1px solid var(--color-status-missing, #8b302b);
+}
+
+.sched-overlap p { margin: 0; display: flex; gap: 8px; align-items: flex-start; }
+.sched-overlap svg { flex: none; color: var(--color-status-missing, #8b302b); margin-top: 2px; }
+
+.hub-list-item.is-focused {
+  outline: 3px solid var(--color-accent, #3f5c3b);
+  outline-offset: 2px;
+  border-radius: var(--radius-chip, 10px);
+}
+
+@media (max-width: 640px) {
+  .sched-week-banner,
+  .sched-next {
+    grid-template-columns: auto 1fr;
+  }
+  .sched-week-banner > button,
+  .sched-next-actions {
+    grid-column: 1 / -1;
+    justify-content: stretch;
+  }
+  .sched-next-actions > button,
+  .sched-week-banner > button {
+    width: 100%;
+    justify-content: center;
+  }
+}

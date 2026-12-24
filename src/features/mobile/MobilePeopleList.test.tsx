@@ -61,3 +61,14 @@ test("empty list shows the caller's empty text and no sheet", () => {
   assert.match(html, /No Individuals at this home\./);
   assert.doesNotMatch(html, /msh-people-sheet/);
 });
+
+test("T581: the Individuals tab always offers name search; other pickers keep the 6+ rule", () => {
+  const two = [person("a", "Ellis Hart", "Cedar House"), person("b", "Reese Lang", "Cedar House")];
+  const tab = renderToStaticMarkup(<MobilePeopleList people={two} onPick={noop} showCount searchable />);
+  assert.match(tab, /aria-label="Find an Individual by name"/);
+  assert.match(tab, /type="search"/);
+  const picker = renderToStaticMarkup(<MobilePeopleList people={two} onPick={noop} />);
+  assert.doesNotMatch(picker, /type="search"/);
+  const one = renderToStaticMarkup(<MobilePeopleList people={two.slice(0, 1)} onPick={noop} searchable />);
+  assert.doesNotMatch(one, /type="search"/, "one person needs no search");
+});

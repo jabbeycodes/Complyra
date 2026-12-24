@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 
 import {
   buildRightNowModel,
+  notArrivedEmptyText,
   type RightNowInputs,
 } from "./rightNow";
 import type {
@@ -514,4 +515,26 @@ test("tonight: during the day the strip judges the overnight that starts tonight
     }),
   );
   assert.equal(covered.tonight[0].state, "covered");
+});
+
+test("T558: the not-arrived empty state matches what was scheduled", () => {
+  const none = buildRightNowModel(inputs({ shiftsToday: [], punchesToday: [] }));
+  assert.equal(none.scheduledToday, 0);
+  assert.equal(notArrivedEmptyText(none), "No one is scheduled today");
+
+  const later = buildRightNowModel(
+    inputs({
+      shiftsToday: [shift({ staffId: "u-alex", startsAt: `${TODAY}T19:00:00`, endsAt: `${TODAY}T23:00:00` })],
+      punchesToday: [],
+    }),
+  );
+  assert.equal(later.notArrived.length, 0);
+  assert.equal(notArrivedEmptyText(later), "No shift has started yet today");
+
+  const onlyGaps = buildRightNowModel(
+    inputs({ shiftsToday: [shift({ staffId: null }), shift({ staffId: "u-casey", status: "cancelled" })], punchesToday: [] }),
+  );
+  assert.equal(notArrivedEmptyText(onlyGaps), "No one is scheduled today");
+
+  assert.equal(notArrivedEmptyText({ scheduledToday: 2, startedSoFar: 1 }), "Everyone expected has arrived");
 });

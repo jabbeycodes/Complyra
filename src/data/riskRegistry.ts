@@ -147,7 +147,7 @@ const certificatesSource: RiskSource = {
         title: `${cert.staffName} — ${cert.kind} ${cert.daysRemaining < 0 ? "expired" : "expiring"}`,
         detail:
           cert.daysRemaining < 0
-            ? `Expired ${daysLabel(cert.daysRemaining)} ago. Upload a renewed certificate to restore clearance.`
+            ? `Expired ${daysLabel(cert.daysRemaining)} ago. A renewed certificate must be on file to restore clearance.`
             : `Expires in ${cert.daysRemaining}d (${cert.expiresOn}). Renew now to avoid a compliance gap.`,
         dueOn: cert.expiresOn,
         daysRemaining: cert.daysRemaining,

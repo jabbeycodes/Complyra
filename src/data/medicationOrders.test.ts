@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  EMPTY_ORDER_SAFETY_FIELDS,
   ORDER_REVIEW_LEAD_DAYS,
   buildReconciliationChecklist,
   compareOrderExpiry,
@@ -59,6 +60,7 @@ function order(overrides: Partial<MedicationOrder> = {}): MedicationOrder {
     discontinuedByName: "",
     discontinuedAt: null,
     discontinueReason: "",
+    ...EMPTY_ORDER_SAFETY_FIELDS,
     createdAt: `${TODAY}T00:00:00.000Z`,
     updatedAt: `${TODAY}T00:00:00.000Z`,
     ...overrides,

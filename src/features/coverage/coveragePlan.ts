@@ -2,6 +2,7 @@ import {
   SHIFT_BLOCK_ORDER,
   blockFullyCovered,
   formatClock,
+  formatRange,
   shiftSpanOnServiceDate,
   usualOwnerForBlock,
   type ShiftBlockDef,
@@ -21,6 +22,7 @@ export type HouseWriter = { userId: string; name: string };
 
 export type OwedLine = {
   blockId: ShiftBlockId;
+  carryover: boolean;
   text: string;
 };
 
@@ -35,8 +37,9 @@ function dueLabel(endsAt: string, graceMinutes: number): string {
  * One line per house block. A person on a published shift owes the note after
  * their own end. Truth rule: a line names someone as covering a block ONLY
  * when an assigned shift actually covers it. Hours nobody covers read
- * "Not covered" — the usual DSP (or, in an empty week, every assigned DSP)
- * is named only as owing the note, never as holding the block. A covering
+ * "Not covered" — on a day with shifts the usual DSP is named only as owing
+ * the note, never as holding the block. T558: a day nobody is scheduled
+ * names no one as owing a note — nobody was on duty. A covering
  * DSP listed in `unclearedStaffIds` is flagged in the line: scheduled is
  * not the same as cleared to work alone.
  */
@@ -46,15 +49,34 @@ export function owedLinesForDay(input: {
   shifts: PlanShift[];
   writers: HouseWriter[];
   graceMinutes: number;
-  weekHasSchedule: boolean;
   /** DSP user ids positively known to be not cleared for in-ratio work. */
   unclearedStaffIds?: ReadonlySet<string>;
 }): OwedLine[] {
   const assigned = input.shifts.filter((shift) => shift.staffId);
   const open = input.shifts.filter((shift) => !shift.staffId);
-  const dayHasSchedule = input.weekHasSchedule;
-  return SHIFT_BLOCK_ORDER.map((blockId) => {
+  // `shifts` holds the shifts that touch this calendar day (assigned and open).
+  const dayHasSchedule = input.shifts.length > 0;
+  // The schedule grid uses calendar days. Note ownership and due times
+  // still follow the full shift, including its end on the following day.
+  const segments = SHIFT_BLOCK_ORDER.flatMap((blockId) => {
     const block = input.blocks[blockId];
+    const today = { ...block, endMin: Math.min(block.endMin, 1440), carryover: false };
+    const segments = today.endMin > today.startMin ? [today] : [];
+    if (block.endMin > 1440) {
+      segments.push({
+        ...block,
+        startMin: Math.max(0, block.startMin - 1440),
+        endMin: block.endMin - 1440,
+        carryover: true,
+      });
+    }
+    return segments;
+  });
+  return segments.map((block) => {
+    const { id: blockId, carryover } = block;
+    const label = input.blocks[blockId].endMin > 1440
+      ? `${block.label} ${formatRange(block.startMin, block.endMin)}`
+      : block.label;
     const covering = assigned.filter((shift) => {
       const span = shiftSpanOnServiceDate(shift.startsAt, shift.endsAt, input.date);
       return Boolean(span && span.start < block.endMin && block.startMin < span.end);
@@ -69,7 +91,6 @@ export function owedLinesForDay(input: {
     });
     const full = blockFullyCovered(spans, block.startMin, block.endMin);
     const owner = usualOwnerForBlock(input.writers, blockId);
-    const names = input.writers.map((writer) => writer.name);
     const uncleared = input.unclearedStaffIds;
     const displayName = (shift: PlanShift) =>
       `${shift.staffName}${shift.staffId && uncleared?.has(shift.staffId) ? " (not cleared to work alone)" : ""}`;
@@ -77,7 +98,7 @@ export function owedLinesForDay(input: {
       const who = covering
         .map((shift) => `${displayName(shift)}, note due ${dueLabel(shift.endsAt, input.graceMinutes)}`)
         .join(" · ");
-      return { blockId, text: `${block.label} · ${who}` };
+      return { blockId, carryover, text: `${label} · ${who}` };
     }
     if (covering.length > 0) {
       const who = covering.map((shift) => displayName(shift)).join(", ");
@@ -85,20 +106,20 @@ export function owedLinesForDay(input: {
         ? input.writers.find((writer) => writer.userId !== owner.userId) ?? null
         : owner;
       const rest = gapOwner ? `${gapOwner.name} owes the note for the rest` : "the rest of this block is still open";
-      return { blockId, text: `${block.label} · ${who} covers part · ${rest}` };
+      return { blockId, carryover, text: `${label} · ${who} covers part · ${rest}` };
     }
     if (openHere) {
       const duty = owner ? ` · ${owner.name} owes the note until someone does` : "";
-      return { blockId, text: `${block.label} · Open for a PRN · nobody has taken it${duty}` };
+      return { blockId, carryover, text: `${label} · Open for a PRN · nobody has taken it${duty}` };
     }
     if (dayHasSchedule && owner) {
-      return { blockId, text: `${block.label} · Not covered · no one is scheduled · ${owner.name} owes the note` };
+      return { blockId, carryover, text: `${label} · Not covered · no one is scheduled · ${owner.name} owes the note` };
     }
-    if (names.length === 0) return { blockId, text: `${block.label} · nobody assigned` };
-    return {
-      blockId,
-      text: `${block.label} · Not covered · no one is scheduled · ${names.join(" and ")} ${names.length === 1 ? "owes" : "owe"} the note`,
-    };
+    if (!dayHasSchedule) {
+      // T558: nobody is named as owing a note for a day nobody works.
+      return { blockId, carryover, text: `${label} · Not covered · no one is scheduled` };
+    }
+    return { blockId, carryover, text: `${label} · Not covered · no one is scheduled · nobody assigned to this home` };
   });
 }
 
@@ -109,6 +130,27 @@ export type FillRow = {
   end: string;
   title: string;
 };
+
+/** T650: the usual blocks nobody (and no posting) covers on a day, still ahead. */
+export function openBlocksForDay(input: {
+  date: string;
+  blocks: Record<ShiftBlockId, ShiftBlockDef>;
+  existing: PlanShift[];
+  now?: Date;
+}): Array<{ blockId: ShiftBlockId; start: string; end: string }> {
+  const now = (input.now ?? new Date()).getTime();
+  return rowsToFill({
+    dates: [input.date],
+    blocks: input.blocks,
+    existing: input.existing,
+    // Only the hours matter here, so one stand-in owner per block.
+    writers: [{ userId: "", name: "" }],
+  }).flatMap((row) => {
+    const blockId = SHIFT_BLOCK_ORDER.find((id) => row.title === `${input.blocks[id].label} coverage`);
+    if (!blockId || Date.parse(chicagoShiftInstants(row.date, row.start, row.end).startsAt) <= now) return [];
+    return [{ blockId, start: row.start, end: row.end }];
+  });
+}
 
 /** Usual DSP on each block the published week does not already cover. */
 export function rowsToFill(input: {

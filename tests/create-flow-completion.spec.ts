@@ -1,4 +1,6 @@
 import { test, expect, type Page } from "./fixtures";
+import { confirmAdmit, fillAdmissionEssentials } from "./admission-intake";
+import { activateEmployee } from "./employee-activation";
 
 // Wave 7G — create-flow completion (simulation batches 2 + 3).
 //
@@ -48,13 +50,15 @@ async function addPersonByHand(
   await dialog.getByLabel("Legal name").fill(name);
   await dialog.getByLabel("Date of birth").fill("1990-05-05");
   await dialog.getByLabel("Program site").selectOption({ label: siteName });
+  await fillAdmissionEssentials(dialog);
   await dialog.getByRole("button", { name: "Add Individual", exact: true }).click();
+  await confirmAdmit(page);
   // The chart's <h1> is the person's name (a consents subheading repeats
   // it, so target the h1 itself).
   await expect(page.locator("h1").filter({ hasText: name })).toBeVisible();
 }
 
-test("batch 2: staff list shows a member created right after adding a site, no reload", async ({
+test("batch 2: staff list shows a member invited after adding a site and activating", async ({
   page,
 }) => {
   await signIn(page);
@@ -64,16 +68,14 @@ test("batch 2: staff list shows a member created right after adding a site, no r
   await page.getByRole("button", { name: "Add member" }).click();
   const dialog = page.getByRole("dialog", { name: "Add a member" });
   await dialog.getByLabel("Full name").fill("Completion Staffer");
-  await dialog.getByLabel("Temporary password").fill("Completion!123");
-  await dialog.getByRole("button", { name: "Create member account" }).click();
-  await expect(page.locator(".invite-success")).toBeVisible();
+  await dialog.getByLabel("Username").fill("completion.staffer");
+  await dialog.getByLabel("Contact email").fill("staffer@example.invalid");
+  await dialog.getByRole("button", { name: "Create activation invitation" }).click();
+  const link = await dialog.getByLabel("Activation link").inputValue();
   await page.getByRole("button", { name: "Close dialog" }).click();
   await expect(page.locator("dialog[open]")).toHaveCount(0);
-
-  // No reload: the new (agency-wide) member is in the Staff list even
-  // though adding the site had scoped the app to that empty house.
-  // (The row's Access and assignments buttons name the person too, so
-  // match the one row rather than a cell.)
+  await activateEmployee(page, link, "Completion!123");
+  await page.getByRole("button", { name: "Staff", exact: true }).click();
   await expect(
     page.locator("table tbody tr", { hasText: "Completion Staffer" }),
   ).toHaveCount(1);

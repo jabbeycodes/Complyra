@@ -13,7 +13,7 @@
  *   (updateShift with a staffId patch). The engine attributes the whole
  *   window to whoever the shift names when it is read, so the card's
  *   owner and counts follow the new assignee immediately.
- * - "Take off" is the desktop button's own action: it cancels the shift
+ * - "Cancel shift" is the desktop button's own action: it cancels the shift
  *   row (updateShift with status "cancelled"). It does NOT return the
  *   shift to open — the desktop board has no unassign-to-open action,
  *   and this view does not invent one.
@@ -175,6 +175,37 @@ export function accountabilityLine(
   const more =
     acc.missingItems.length > 3 ? ` · and ${acc.missingItems.length - 3} more` : "";
   return `${head} · ${counts} · ${verb}: ${labels.join("; ")}${more}`;
+}
+
+/**
+ * T724: where the week's shifts are. The phone board shows one house, while
+ * Team Schedule lists every house, so an empty house read as "nothing is
+ * published" beside "4 of 4 published". Counts the same shifts Team Schedule
+ * does: not cancelled, touching a day of the week, in a house on `sites`.
+ * `noHouse` is shifts saved without a house, which no house's board shows.
+ */
+export function weekShiftsByHouse(input: {
+  sites: readonly { id: string; name: string }[];
+  shifts: readonly HrShift[];
+  dates: readonly string[];
+}): { houses: { id: string; name: string; count: number }[]; noHouse: number } {
+  const week = input.shifts.filter(
+    (shift) =>
+      shift.status !== "cancelled" &&
+      input.dates.some((date) => shiftTouchesDate(shift.startsAt, shift.endsAt, date)),
+  );
+  return {
+    houses: input.sites.map((site) => ({
+      ...site,
+      count: week.filter((shift) => shift.siteId === site.id).length,
+    })),
+    noHouse: week.filter((shift) => !shift.siteId).length,
+  };
+}
+
+/** "1 shift", "4 shifts". */
+export function shiftCountText(count: number): string {
+  return `${count} ${count === 1 ? "shift" : "shifts"}`;
 }
 
 export interface DayShifts {
