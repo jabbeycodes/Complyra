@@ -10987,6 +10987,15 @@ html:has(.app-shell.mobile-context) {
   color: var(--muted);
   font-size: 14px;
 }
+.ai-draft-sentences summary,
+.ai-draft-scores summary {
+  /* A full finger-sized row; padding keeps the browser's own open/close arrow. */
+  box-sizing: border-box;
+  min-height: var(--tap-min);
+  padding-block: 14px;
+  line-height: 20px;
+  cursor: pointer;
+}
 .ai-draft-sources {
   margin: 4px 0 0;
   padding-left: 16px;

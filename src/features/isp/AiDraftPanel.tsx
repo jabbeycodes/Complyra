@@ -104,12 +104,23 @@ export default function AiDraftPanel({
   const [status, setStatus] = useState<NoteDraftingStatus | null>(null);
   const [open, setOpen] = useState(false);
   const [words, setWords] = useState("");
-  const [inputMode, setInputMode] = useState<"voice" | "typed">("typed");
+  /** What is in "Your words" right now, for dictation that starts or ends between renders. */
+  const wordsNow = useRef("");
+  const changeWords = (next: string) => {
+    wordsNow.current = next;
+    setWords(next);
+  };
+  const inputMode = useRef<"voice" | "typed">("typed");
   const [support, setSupport] = useState<DictationSupport | null>(null);
-  const [listening, setListening] = useState(false);
+  /** "starting" covers the permission question and a first-time language download. */
+  const [dictation, setDictation] = useState<"off" | "starting" | "listening">("off");
+  const listening = dictation === "listening";
   const session = useRef<DictationSession | null>(null);
-  /** What was in "Your words" when dictation started; the transcript is added after it. */
+  /** Goes up when dictation is given up, so one still starting turns itself off. */
+  const dictationRun = useRef(0);
+  /** What was in "Your words" when listening began; the transcript is added after it. */
   const dictationBase = useRef("");
+  const [dictationPaused, setDictationPaused] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<ShiftNoteDraft | null>(null);
@@ -146,6 +157,7 @@ export default function AiDraftPanel({
 
   useEffect(
     () => () => {
+      dictationRun.current += 1;
       void session.current?.cancel();
     },
     [],
@@ -187,51 +199,99 @@ export default function AiDraftPanel({
     .map((id) => tasks.find((t) => t.id === id)?.title)
     .filter((title): title is string => Boolean(title));
 
-  const toggleDictation = async () => {
-    setError("");
-    if (listening) {
-      const text = (await session.current?.stop()) ?? "";
-      session.current = null;
-      setListening(false);
-      const base = dictationBase.current;
-      if (text) setWords(base ? `${base}\n${text}` : text);
-      return;
+  const withTranscript = (text: string) =>
+    [dictationBase.current, text].filter(Boolean).join("\n");
+
+  /** Stop listening and keep the last words, which can arrive after the tap. */
+  const stopDictation = async () => {
+    const current = session.current;
+    session.current = null;
+    const run = ++dictationRun.current;
+    const text = (await current?.stop()) ?? "";
+    // Closed meanwhile: what was heard so far is already in the box.
+    if (dictationRun.current !== run) return;
+    if (text) {
+      inputMode.current = "voice";
+      changeWords(withTranscript(text));
     }
+    setDictation("off");
+  };
+
+  /** Turn the microphone off now, including when it is still starting. */
+  const cancelDictation = () => {
+    dictationRun.current += 1;
+    void session.current?.cancel();
+    session.current = null;
+    setDictation("off");
+  };
+
+  const startListening = async () => {
     if (!support?.available) return;
+    const run = ++dictationRun.current;
+    const live = () => dictationRun.current === run;
+    let base: string | null = null;
+    // The box stays open for typing until listening begins, so read it then.
+    const keepTyped = () => {
+      if (base === null) dictationBase.current = base = wordsNow.current.trim();
+    };
+    let ended = false;
+    setDictation("starting");
     try {
-      const base = words.trim();
-      dictationBase.current = base;
-      session.current = await startDictation(support.engine, {
-        onText: (text) => setWords(base ? `${base}\n${text}` : text),
-        onError: (message) => {
-          setError(message);
-          setListening(false);
+      const started = await startDictation(support.engine, {
+        onText: (text) => {
+          if (!live() || !text) return;
+          keepTyped();
+          inputMode.current = "voice";
+          changeWords(withTranscript(text));
+        },
+        onEnd: (message, kind) => {
+          ended = true;
+          if (!live()) return;
+          session.current = null;
+          setDictation("off");
+          if (kind === "problem") setError(message);
+          else setDictationPaused(message);
         },
       });
-      setInputMode("voice");
-      setListening(true);
+      if (!live()) {
+        // Closed, drafted or left while it was starting: never leave the microphone on.
+        void started.cancel();
+        return;
+      }
+      if (ended) return;
+      keepTyped();
+      session.current = started;
+      setDictation("listening");
     } catch (e) {
+      if (!live()) return;
       setError((e as Error).message);
-      setListening(false);
+      setDictation("off");
     }
+  };
+
+  const toggleDictation = () => {
+    if (session.current) return void stopDictation();
+    // Still starting, or still waiting for the last words after Stop.
+    if (dictation !== "off") return;
+    setError("");
+    setDictationPaused("");
+    void startListening();
   };
 
   const makeDraft = async () => {
     // One draft per note: a second draft could otherwise be mixed into text from the first.
-    if (inserted) return;
-    if (listening) {
-      await session.current?.stop();
-      session.current = null;
-      setListening(false);
-    }
+    if (inserted || busy) return;
     setBusy(true);
     setError("");
+    setDictationPaused("");
+    if (session.current) await stopDictation();
+    else cancelDictation();
     try {
       const next = await api.draftShiftNote({
         individualId,
         programId,
-        inputText: words,
-        inputMode,
+        inputText: wordsNow.current,
+        inputMode: inputMode.current,
       });
       setDraft(next);
       setUsedScores(new Set());
@@ -290,21 +350,24 @@ export default function AiDraftPanel({
           aria-label="Your words"
           value={words}
           onChange={(e) => {
-            setWords(e.target.value);
-            if (!listening && inputMode === "voice" && !e.target.value.trim()) setInputMode("typed");
+            changeWords(e.target.value);
+            if (!e.target.value.trim()) inputMode.current = "typed";
           }}
+          // The transcript rewrites this box as it grows; an edit made now would be lost.
+          readOnly={listening}
           rows={5}
           placeholder={"- Brushed her teeth with one reminder\n- Said no to her shower, she was tired"}
         />
       </label>
-      {listening && (
-        <p className="ai-draft-listening" aria-live="polite">
-          Listening… speak naturally, then tap Stop.
-        </p>
-      )}
+      {/* Always in the page, so a screen reader hears each change. */}
+      <div role="status">
+        {dictation === "starting" && <p className="ai-draft-note">Getting the microphone ready…</p>}
+        {listening && <p className="ai-draft-listening">Listening… speak naturally, then tap Stop.</p>}
+        {dictationPaused && <p className="ai-draft-note">{dictationPaused}</p>}
+      </div>
       <div className="ai-draft-actions">
         {support?.available && (
-          <button type="button" className={btn("secondary")} onClick={() => void toggleDictation()} aria-pressed={listening}>
+          <button type="button" className={btn("secondary")} onClick={toggleDictation} aria-disabled={dictation === "starting"}>
             {listening ? <Square size={16} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}{" "}
             {listening ? "Stop" : "Dictate"}
           </button>
@@ -316,8 +379,8 @@ export default function AiDraftPanel({
           type="button"
           className={btn("secondary")}
           onClick={() => {
-            void session.current?.cancel();
-            setListening(false);
+            cancelDictation();
+            setDictationPaused("");
             setOpen(false);
             // Closing keeps any AI text already in the note, and its link.
             setDraft(null);

@@ -385,6 +385,161 @@ describe("AI draft panel in the shift-note form", () => {
     }
   });
 
+  /** The panel open in the form, with a recogniser the test drives by hand. */
+  async function withRecognizer(
+    run: (h: Awaited<ReturnType<typeof render>> & {
+      made: Array<{ aborted: boolean; stops: number; hear(text: string, isFinal?: boolean): void; fail(error?: string): void }>;
+      button(label: string): HTMLButtonElement | undefined;
+      words(): HTMLTextAreaElement;
+      waitFor(ms?: number): Promise<void>;
+    }) => Promise<void>,
+    opts: { available?: () => Promise<string>; install?: () => Promise<boolean> } = {},
+  ) {
+    const { dictationEnv } = await import("./dictation");
+    const saved = { ...dictationEnv };
+    const made: Recognizer[] = [];
+    class Recognizer {
+      aborted = false;
+      stops = 0;
+      onresult: ((e: unknown) => void) | null = null;
+      onerror: ((e: unknown) => void) | null = null;
+      onend: (() => void) | null = null;
+      static available = opts.available ?? (async () => "available");
+      static install = opts.install;
+      constructor() { made.push(this); }
+      start() {}
+      stop() { this.stops += 1; }
+      abort() { this.aborted = true; this.onend?.(); }
+      hear(text: string, isFinal = true) { this.onresult?.({ results: [Object.assign([{ transcript: text }], { isFinal })] }); }
+      fail(error?: string) { if (error) this.onerror?.({ error }); this.onend?.(); }
+    }
+    Object.defineProperty(Recognizer.prototype, "processLocally", { value: false, writable: true });
+    dictationEnv.isNative = () => false;
+    dictationEnv.webCtor = () => Recognizer as never;
+    // Nothing but the drafting API may carry words off the device.
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (() => assert.fail("dictation must not make a network request")) as never;
+    try {
+      const h = await render({});
+      await h.click("Draft with AI from your words");
+      const button = (label: string) => [...h.container.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
+      const words = () => h.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Your words"]')!;
+      const waitFor = (ms = 10) => h.act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+      await run({ ...h, made, button, words, waitFor });
+    } finally {
+      globalThis.fetch = realFetch;
+      Object.assign(dictationEnv, saved);
+    }
+  }
+
+  it("a refused microphone leaves a plain way forward, and typing still makes the draft", async () => {
+    await withRecognizer(async ({ made, act, click, type, button, words, container, drafts }) => {
+      await click("Dictate");
+      await act(async () => made[0].fail("not-allowed"));
+      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /Turn it on in your device settings.*type your notes instead/);
+      assert.ok(button("Dictate"), "not stuck on Stop");
+      assert.equal(words().readOnly, false);
+      await type('textarea[aria-label="Your words"]', "brushed her teeth after one reminder");
+      await click("Draft note");
+      assert.equal(drafts[0].inputMode, "typed", "nothing was dictated");
+    });
+  });
+
+  it("listening that ends by itself says so, keeps the words, and dictation can go on", async () => {
+    await withRecognizer(async ({ made, act, click, button, words, container, drafts }) => {
+      await click("Dictate");
+      assert.match(container.textContent ?? "", /Listening…/);
+      await act(async () => made[0].hear("brushed her teeth"));
+      await act(async () => made[0].fail());
+      assert.doesNotMatch(container.textContent ?? "", /Listening…/);
+      assert.match(container.textContent ?? "", /Dictation stopped\. Tap Dictate to keep going, or type the rest\./);
+      assert.equal(container.querySelector('[role="alert"]'), null, "going quiet is not an error");
+      await click("Dictate");
+      await act(async () => made[1].hear("then watched tv"));
+      assert.equal(words().value, "brushed her teeth\nthen watched tv");
+      assert.ok(button("Stop"));
+      assert.equal(drafts.length, 0, "no words leave the device while dictating");
+    });
+  });
+
+  it("Draft note while listening sends the last words too", async () => {
+    await withRecognizer(async ({ made, act, click, waitFor, words, drafts }) => {
+      await click("Dictate");
+      await act(async () => made[0].hear("brushed her teeth after one", false));
+      await click("Draft note");
+      assert.equal(made[0].stops, 1);
+      assert.equal(drafts.length, 0, "waits for the recogniser to finish");
+      await act(async () => {
+        made[0].hear("brushed her teeth after one reminder");
+        made[0].fail();
+      });
+      await waitFor();
+      assert.equal(drafts[0].inputText, "brushed her teeth after one reminder");
+      assert.equal(drafts[0].inputMode, "voice");
+      assert.equal(words().value, "brushed her teeth after one reminder");
+    });
+  });
+
+  it("a second tap on Stop does not start listening again", async () => {
+    await withRecognizer(async ({ made, act, click, waitFor, button }) => {
+      await click("Dictate");
+      await click("Stop");
+      await click("Stop");
+      assert.equal(made.length, 1);
+      await act(async () => made[0].fail());
+      await waitFor();
+      assert.ok(button("Dictate"));
+    });
+  });
+
+  it("closing while the microphone is starting never leaves it on; typing is open meanwhile", async () => {
+    let installed: (ok: boolean) => void = () => {};
+    await withRecognizer(
+      async ({ made, click, type, waitFor, button, words, container }) => {
+        await click("Dictate");
+        assert.match(container.textContent ?? "", /Getting the microphone ready…/);
+        await click("Dictate");
+        await type('textarea[aria-label="Your words"]', "typed while waiting");
+        await click("Close");
+        installed(true);
+        await waitFor();
+        assert.equal(made.length, 1, "one tap, one recogniser");
+        assert.equal(made[0].aborted, true, "turned off as soon as it was ready");
+        await click("Draft with AI from your words");
+        assert.ok(button("Dictate"));
+        assert.equal(words().value, "typed while waiting");
+      },
+      { available: async () => "downloadable", install: () => new Promise((resolve) => { installed = resolve; }) },
+    );
+  });
+
+  it("words typed while the microphone was starting are kept above the transcript", async () => {
+    let installed: (ok: boolean) => void = () => {};
+    await withRecognizer(
+      async ({ made, act, click, type, waitFor, words }) => {
+        await click("Dictate");
+        await type('textarea[aria-label="Your words"]', "she ate lunch");
+        installed(true);
+        await waitFor();
+        assert.equal(words().readOnly, true, "an edit now would be overwritten");
+        await act(async () => made[0].hear("then watched tv"));
+        assert.equal(words().value, "she ate lunch\nthen watched tv");
+      },
+      { available: async () => "downloadable", install: () => new Promise((resolve) => { installed = resolve; }) },
+    );
+  });
+
+  it("where speech cannot stay on the device, there is no Dictate button and the reason says to type", async () => {
+    await withRecognizer(
+      async ({ button, container, made }) => {
+        assert.equal(button("Dictate"), undefined);
+        assert.match(container.textContent ?? "", /dictation is off here\. Type your notes instead\./);
+        assert.equal(made.length, 0);
+      },
+      { available: async () => "unavailable" },
+    );
+  });
+
   it("shows the server's plain refusal and keeps the DSP's words", async () => {
     const { container, click, type } = await render({
       draftShiftNote: async () => {

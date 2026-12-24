@@ -27,18 +27,36 @@ export type DictationSupport =
 export const DICTATION_UNAVAILABLE =
   "This device can't turn speech into text on the device itself, so dictation is off here. Type your notes instead.";
 
+/** Every message says what to do next, and typing always works. */
+export const DICTATION_DENIED =
+  "The microphone is off for Complyrer. Turn it on in your device settings to dictate, or type your notes instead.";
+export const DICTATION_NO_MICROPHONE =
+  "This device has no microphone Complyrer can use. Type your notes instead.";
+export const DICTATION_FAILED = "Dictation stopped working. Tap Dictate to try again, or type your notes instead.";
+export const DICTATION_PAUSED = "Dictation stopped. Tap Dictate to keep going, or type the rest.";
+
+/** How long Stop waits for the recogniser's last words. */
+const LAST_WORDS_MS = 2500;
+
 export interface DictationSession {
-  /** Stop listening; resolves with the final transcript. */
+  /** Stop listening; resolves with the final transcript. Never rejects. */
   stop(): Promise<string>;
+  /** Turn the microphone off and drop anything still to come. Never rejects. */
   cancel(): Promise<void>;
 }
 
 export interface DictationHandlers {
   /** The transcript so far (replaces, not appends). */
   onText(text: string): void;
-  onEnd?(text: string): void;
-  onError?(message: string): void;
+  /**
+   * Listening ended without stop() or cancel(): the person went quiet, the
+   * time limit passed ("paused"), or something went wrong ("problem"). Called
+   * at most once, after the last onText. The microphone is off by then.
+   */
+  onEnd(message: string, kind: "paused" | "problem"): void;
 }
+
+const after = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 // ---------------------------------------------------------------------------
 // Web Speech (on-device only)
@@ -124,23 +142,49 @@ export async function startDictation(
 
 async function startNative(handlers: DictationHandlers, language: string): Promise<DictationSession> {
   const plugin = await dictationEnv.plugin();
-  const permission = await plugin.requestPermissions();
-  if (permission.speechRecognition !== "granted") {
-    throw new Error("Allow the microphone and speech recognition for Complyrer in Settings to dictate.");
-  }
+  const permission = await plugin.requestPermissions().catch(() => null);
+  if (permission?.speechRecognition !== "granted") throw new Error(DICTATION_DENIED);
+
   let accumulated = "";
   let current = "";
   const text = () => [accumulated, current].filter(Boolean).join(" ").trim();
-  const partial = await plugin.addListener("partialResults", (event) => {
-    if (typeof event.accumulated === "string") accumulated = event.accumulated;
-    if (event.matches?.[0] !== undefined) current = event.matches[0];
-    else if (event.accumulated !== undefined) current = "";
-    handlers.onText(text());
+  /** stop() or cancel() was called, or onEnd has been reported. */
+  let closed = false;
+  let sessionId: number | undefined;
+  let markStopped = () => {};
+  const stopped = new Promise<void>((resolve) => {
+    markStopped = resolve;
   });
-  const errors = await plugin.addListener("error", (event) => {
-    handlers.onError?.(event.message || "Dictation stopped.");
-  });
+  const handles: Array<{ remove(): Promise<void> }> = [];
+  const cleanup = async () => {
+    await Promise.all(handles.splice(0).map((handle) => handle.remove().catch(() => undefined)));
+  };
+  const end = (message: string, kind: "paused" | "problem") => {
+    if (closed) return;
+    closed = true;
+    void cleanup();
+    handlers.onEnd(message, kind);
+  };
+
   try {
+    handles.push(
+      await plugin.addListener("partialResults", (event) => {
+        if (typeof event.accumulated === "string") accumulated = event.accumulated;
+        if (event.matches?.[0] !== undefined) current = event.matches[0];
+        else if (event.accumulated !== undefined) current = "";
+        handlers.onText(text());
+      }),
+    );
+    handles.push(
+      await plugin.addListener("listeningState", (event) => {
+        if (event.state === "startingListening" || event.state === "started") sessionId = event.sessionId;
+        // A late "stopped" from an earlier session is not this one ending.
+        if (event.state !== "stopped" || event.sessionId !== sessionId) return;
+        markStopped();
+        if (event.reason === "error") end(DICTATION_FAILED, "problem");
+        else end(DICTATION_PAUSED, "paused");
+      }),
+    );
     await plugin.start({
       language,
       partialResults: true,
@@ -152,43 +196,49 @@ async function startNative(handlers: DictationHandlers, language: string): Promi
       popup: false,
     });
   } catch (e) {
-    await partial.remove();
-    await errors.remove();
-    throw new Error((e as Error).message || DICTATION_UNAVAILABLE);
+    closed = true;
+    await cleanup();
+    // The plugin's own wording is for developers; only a refusal is told apart.
+    throw new Error(/denied|permission/i.test((e as Error)?.message ?? "") ? DICTATION_DENIED : DICTATION_UNAVAILABLE);
   }
-  const cleanup = async () => {
-    await partial.remove();
-    await errors.remove();
-  };
   return {
     async stop() {
-      try {
-        await plugin.stop();
-      } finally {
-        await cleanup();
+      if (!closed) {
+        closed = true;
+        await plugin.stop().catch(() => undefined);
+        // Android answers stop() before the last words arrive; "stopped" follows them.
+        await Promise.race([stopped, after(LAST_WORDS_MS)]);
       }
-      handlers.onEnd?.(text());
+      await cleanup();
       return text();
     },
     async cancel() {
-      try {
-        await plugin.stop();
-      } finally {
-        await cleanup();
-      }
+      if (closed) return;
+      closed = true;
+      await cleanup();
+      await plugin.stop().catch(() => undefined);
     },
   };
 }
 
+/** Web Speech error codes that end dictation for a reason worth telling. */
+const WEB_PROBLEMS: Record<string, string> = {
+  "not-allowed": DICTATION_DENIED,
+  "service-not-allowed": DICTATION_DENIED,
+  "audio-capture": DICTATION_NO_MICROPHONE,
+  "language-not-supported": DICTATION_UNAVAILABLE,
+};
+
 async function startWeb(handlers: DictationHandlers, language: string): Promise<DictationSession> {
   const Ctor = dictationEnv.webCtor();
   if (!Ctor || !("processLocally" in Ctor.prototype)) throw new Error(DICTATION_UNAVAILABLE);
-  const state = await Ctor.available?.({ langs: [language], processLocally: true });
+  const options = { langs: [language], processLocally: true };
+  const state = await Ctor.available?.(options).catch(() => "unavailable");
   if (state !== "available") {
     // Install the on-device language pack (user gesture already happened).
     const installed = await Promise.race([
-      Ctor.install?.({ langs: [language], processLocally: true }) ?? Promise.resolve(false),
-      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 30_000)),
+      Ctor.install?.(options).catch(() => false) ?? Promise.resolve(false),
+      after(30_000).then(() => false),
     ]);
     if (!installed) throw new Error(DICTATION_UNAVAILABLE);
   }
@@ -201,11 +251,16 @@ async function startWeb(handlers: DictationHandlers, language: string): Promise<
   let finalText = "";
   let interim = "";
   const text = () => `${finalText} ${interim}`.replace(/\s+/g, " ").trim();
-  let ended: (() => void) | null = null;
-  const endedPromise = new Promise<void>((resolve) => {
-    ended = resolve;
+  /** stop() or cancel() was called, or onEnd has been reported. */
+  let closed = false;
+  let cancelled = false;
+  let problem = "";
+  let markStopped = () => {};
+  const stopped = new Promise<void>((resolve) => {
+    markStopped = resolve;
   });
   rec.onresult = (event) => {
+    if (cancelled) return;
     finalText = "";
     interim = "";
     for (let i = 0; i < event.results.length; i++) {
@@ -216,21 +271,37 @@ async function startWeb(handlers: DictationHandlers, language: string): Promise<
     }
     handlers.onText(text());
   };
+  // The browser always follows an error with `end`; that is where it is told.
   rec.onerror = (event) => {
     if (event.error && event.error !== "no-speech" && event.error !== "aborted") {
-      handlers.onError?.(event.error === "not-allowed" ? "Allow the microphone to dictate." : "Dictation stopped.");
+      problem = WEB_PROBLEMS[event.error] ?? DICTATION_FAILED;
     }
   };
-  rec.onend = () => ended?.();
-  rec.start();
+  rec.onend = () => {
+    markStopped();
+    if (closed) return;
+    closed = true;
+    if (problem) handlers.onEnd(problem, "problem");
+    else handlers.onEnd(DICTATION_PAUSED, "paused");
+  };
+  try {
+    rec.start();
+  } catch {
+    throw new Error(DICTATION_FAILED);
+  }
   return {
     async stop() {
-      rec.stop();
-      await Promise.race([endedPromise, new Promise((r) => setTimeout(r, 2000))]);
-      handlers.onEnd?.(text());
+      if (!closed) {
+        closed = true;
+        rec.stop();
+        await Promise.race([stopped, after(LAST_WORDS_MS)]);
+      }
       return text();
     },
     async cancel() {
+      cancelled = true;
+      if (closed) return;
+      closed = true;
       rec.abort();
     },
   };
