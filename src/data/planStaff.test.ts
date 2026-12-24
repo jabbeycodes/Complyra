@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { LocalApi, MemoryStore } from "./localApi";
 import { confirmingStaffIds, ispConfirmedLine, planForReadiness, planStaffLine, sheetForReadiness } from "./planStaff";
+import { houseStaffIdsBySite, staffAtHouse } from "./individualTransfer";
 import { createEvergreenSeed, DEMO_ADMIN_USERNAME, DEMO_AGENCY_CODE } from "./seed";
 import * as appTypes from "./types";
 
@@ -145,4 +146,34 @@ test("hosted: readiness and the sheet both read the one staff rule", () => {
   const sql = readFileSync("supabase/migrations/20261223020000_f541_plan_staff_one_rule.sql", "utf8");
   assert.equal(sql.match(/from private\.plan_confirming_staff\(/g)?.length, 2);
   assert.match(sql, /revoke all on function private\.plan_confirming_staff\(uuid, uuid\) from public, anon, authenticated/);
+});
+
+test("T773: a house's own staff list is the list its people's charts use", async () => {
+  const { api, person, add } = await setup();
+  add("home", "dsp", { home: true });
+  add("house", "nurse", { house: true });
+  add("other", "dsp", { other: true });
+  const workspace = await api.getWorkspace();
+  const atHouse = staffAtHouse(workspace.staff, person.siteId, workspace.houseStaffIds).map((row) => row.id).sort();
+  assert.deepEqual(atHouse, ["home", "house"]);
+  assert.deepEqual(atHouse, workspace.planStacks.find((row) => row.individualId === person.id)!.currentHouseStaffIds);
+  // Before the list is in hand, the home house is all that is known.
+  assert.deepEqual(staffAtHouse(workspace.staff, person.siteId, undefined).map((row) => row.id), ["home"]);
+});
+
+test("T773: a person-level, ended or future assignment does not add anyone to the house", () => {
+  const member = (userId: string) => ({ userId, siteId: "elsewhere" });
+  const row = { siteId: "s1", individualId: null, startsOn: "2026-01-01", endsOn: null };
+  const ids = houseStaffIdsBySite(
+    ["s1", "s2"],
+    ["now", "ended", "future", "person"].map(member),
+    [
+      { ...row, userId: "now" },
+      { ...row, userId: "ended", endsOn: "2026-02-01" },
+      { ...row, userId: "future", startsOn: "2027-01-01" },
+      { ...row, userId: "person", individualId: "p1" },
+    ],
+    "2026-09-12",
+  );
+  assert.deepEqual(ids, { s1: ["now"], s2: [] });
 });

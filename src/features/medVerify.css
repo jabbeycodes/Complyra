@@ -90,7 +90,7 @@
   .mar-card .mar-person {
     position: sticky;
     /* Under the page header and the chart's section bar (ChartSectionNav). */
-    top: calc(var(--chart-nav-top, 8px) + var(--chart-nav-height, 0px));
+    top: calc(var(--chart-nav-top, 0px) + var(--chart-nav-height, 0px));
     z-index: 2;
     border-bottom: 1px solid var(--color-line);
   }

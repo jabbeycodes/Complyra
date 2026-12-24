@@ -247,6 +247,7 @@ import {
 import {
   cleanTransferReason,
   currentHouseStaffIds,
+  houseStaffIdsBySite,
   transferReasonProblem,
   type HouseStaffAssignment,
   type HouseStaffMembership,
@@ -4280,6 +4281,7 @@ export class HostedApi implements ComplyraApi {
       session,
       assignmentSiteIds,
       assignedIndividualIds,
+      houseStaffIds: houseStaffIdsBySite(sites.map((site) => site.id), houseStaff.memberships, houseStaff.assignments, todayIso()),
       sites: sites.map((site, i) => ({
         id: site.id,
         name: site.name,
