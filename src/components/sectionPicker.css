@@ -5,9 +5,10 @@
   min-width: 0;
   min-height: 56px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 6px 12px;
   padding: 6px 8px 6px 16px;
   border: 0;
   border-radius: calc(var(--radius-card-lg) - 4px);
@@ -22,7 +23,10 @@
   outline-offset: 1px;
 }
 .section-picker-current {
-  min-width: 0;
+  /* T765: at least as wide as its longest word, so on a narrow phone
+     "Sections" moves to its own line before the name is cut. */
+  flex: 1 1 min-content;
+  min-width: min-content;
   display: flex;
   flex-direction: column;
   line-height: 1.2;
