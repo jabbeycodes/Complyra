@@ -421,8 +421,9 @@ describe("Tabs migration (slice 7)", () => {
         profile={profile}
         canManage
         canComplete={false}
-        onCreate={async () => {}}
-        onUpdate={async () => {}}
+        onCreate={async () => true}
+        onUpdate={async () => true}
+        overlapsFor={() => ({ samePerson: [], sameHome: [] })}
         onDelete={async () => {}}
         onGenerate={async () => {}}
         onComplete={async () => {}}

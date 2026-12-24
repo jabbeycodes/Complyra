@@ -40,9 +40,11 @@ import { useAssigneeClearanceWarning } from "../training/clearanceWarning";
 import { AssigneeReadinessFlag } from "../readiness/ReadinessVerdict";
 import {
   accountabilityLine,
+  shiftCountText,
   shiftTimeLabel,
   staffPicksForShift,
   weekDayShifts,
+  weekShiftsByHouse,
   yourShiftText,
   type SchedStaffChoice,
 } from "./scheduling";
@@ -53,7 +55,7 @@ import {
  * A phone layout over the desktop board's own stores and semantics
  * (features/coverage/SiteCoverageBoard): shifts load through the HR
  * store, assignments write the assignee of record with updateShift,
- * "Take off" cancels the shift row exactly as the desktop button does,
+ * "Cancel shift" cancels the shift row exactly as the desktop button does,
  * and there is no publish step because the desktop board writes rows
  * directly as published. The accountability line on every card is the
  * Phase 2 engine's rollup (getShiftAccountability) printed in words —
@@ -68,22 +70,21 @@ export default function MobileScheduling({
   session,
   sites,
   staff,
-  initialSiteId,
+  siteId,
+  onSiteChange,
 }: {
   api: ComplyraApi;
   session: SessionUser;
   sites: { id: string; name: string }[];
   staff: SchedStaffChoice[];
-  initialSiteId: string | null;
+  /** T672: the shell holds the picked house, so its header can name it. */
+  siteId: string | null;
+  onSiteChange: (siteId: string) => void;
 }) {
   const todayIso = centralTodayIso();
-  const [siteId, setSiteId] = useState<string | null>(() =>
-    initialSiteId && sites.some((site) => site.id === initialSiteId)
-      ? initialSiteId
-      : (sites[0]?.id ?? null),
-  );
   const [weekStart, setWeekStart] = useState<string>(() => currentWeekStart());
-  const [shifts, setShifts] = useState<HrShift[]>([]);
+  // Every house's shifts (T724), so an empty house can say where they are.
+  const [allShifts, setAllShifts] = useState<HrShift[]>([]);
   const [accountability, setAccountability] = useState<
     Map<string, ShiftAccountability>
   >(new Map());
@@ -131,7 +132,7 @@ export default function MobileScheduling({
       const range = coverageQueryWindow(forWeekStart);
       try {
         const [rows, openings] = await Promise.all([
-          store.listShifts(range.fromIso, range.toIso, forSiteId),
+          store.listShifts(range.fromIso, range.toIso),
           openShiftStore.listOpenShifts().catch(() => null),
         ]);
         if (ticket !== loadTicket.current) return;
@@ -140,7 +141,7 @@ export default function MobileScheduling({
             (row) => row.siteId === forSiteId && row.kind === "temporary" && row.status === "open" && row.startsAt && row.endsAt,
           ) ?? null,
         );
-        setShifts(rows.filter((row) => row.status !== "cancelled"));
+        setAllShifts(rows.filter((row) => row.status !== "cancelled"));
         // Accountability reads the same local coverage buckets the shift
         // list just loaded (the demo seed lands with that load), so it
         // runs after — the desktop board's order. A failed read leaves
@@ -174,10 +175,26 @@ export default function MobileScheduling({
     void load(siteId, weekStart);
   }, [load, siteId, weekStart]);
 
+  const shifts = useMemo(
+    () => allShifts.filter((shift) => shift.siteId === siteId),
+    [allShifts, siteId],
+  );
+  const { houses, noHouse } = useMemo(
+    () => weekShiftsByHouse({ sites, shifts: allShifts, dates }),
+    [sites, allShifts, dates],
+  );
+  const hereCount = houses.find((house) => house.id === siteId)?.count ?? 0;
+  const elsewhere = houses.filter((house) => house.id !== siteId && house.count > 0);
+  const elsewhereCount = elsewhere.reduce((sum, house) => sum + house.count, 0);
+
   const days = useMemo(
     () => weekDayShifts({ dates, shifts, accountability, todayIso }),
     [dates, shifts, accountability, todayIso],
   );
+  // Seven "No shifts published." lines say no more than the one above them.
+  const emptyWeek =
+    hereCount === 0 &&
+    !(postings ?? []).some((row) => dates.some((date) => shiftTouchesDate(row.startsAt!, row.endsAt!, date)));
   const nowIso = new Date().toISOString();
 
   async function takeOff(shift: HrShift) {
@@ -190,18 +207,18 @@ export default function MobileScheduling({
         agencyId: session.agencyId,
         userId: session.userId,
       });
-      // The desktop board's own "Take off": the shift row is cancelled.
+      // The desktop board's own "Cancel shift": the shift row is cancelled.
       await store.updateShift(shift.id, { status: "cancelled" });
       setRemoving(null);
       setNotice(
         shift.staffId && shift.status === "published"
           ? `Shift cancelled. ${nameById.get(shift.staffId) ?? "The staff member"} was notified.`
-          : "Shift taken off the board.",
+          : "Shift cancelled.",
       );
       await load(siteId, weekStart);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Could not take this shift off.",
+        err instanceof Error ? err.message : "Could not cancel this shift.",
       );
     } finally {
       setBusy(false);
@@ -273,7 +290,7 @@ export default function MobileScheduling({
           <AppSelect
             value={siteId ?? ""}
             onChange={(next) => {
-              setSiteId(next);
+              onSiteChange(next);
               setNotice("");
             }}
             ariaLabel="House"
@@ -332,9 +349,37 @@ export default function MobileScheduling({
         </p>
       )}
 
+      {loaded && !error && (
+        <div className="msh-week-houses" role="status">
+          <p>
+            <strong>
+              {site?.name}: {hereCount === 0 ? "no shifts" : shiftCountText(hereCount)} this week.
+            </strong>
+            {elsewhereCount > 0 && ` Other houses: ${shiftCountText(elsewhereCount)}.`}
+            {noHouse > 0 &&
+              canManage &&
+              ` ${shiftCountText(noHouse)} saved without a house: open Team Schedule to set it.`}
+          </p>
+          {hereCount === 0 &&
+            elsewhere.map((house) => (
+              <button
+                key={house.id}
+                type="button"
+                className="msh-chip-button"
+                onClick={() => {
+                  onSiteChange(house.id);
+                  setNotice("");
+                }}
+              >
+                Show {house.name} ({shiftCountText(house.count)})
+              </button>
+            ))}
+        </div>
+      )}
+
       {!loaded ? (
         <p className="msh-empty">Loading this week's coverage…</p>
-      ) : (
+      ) : emptyWeek ? null : (
         days.map((day) => {
           const offered = (postings ?? []).filter((row) => shiftTouchesDate(row.startsAt!, row.endsAt!, day.date));
           return (
@@ -385,7 +430,7 @@ export default function MobileScheduling({
                           disabled={busy}
                           onClick={() => setRemoving(shift)}
                         >
-                          Take off
+                          Cancel shift
                         </button>
                       </div>
                     )}

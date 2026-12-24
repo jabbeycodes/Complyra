@@ -406,6 +406,46 @@ describe("GlobalSearch (slice 10b Command migration)", () => {
     await unmount(root, container);
   });
 
+  it("T744: the count comes before the results, on screen and for a screen reader", async () => {
+    const events: string[] = [];
+    const { container, root } = await mount(<Harness events={events} />);
+    const status = container.querySelector('[role="status"]')!;
+    assert.equal(status.textContent, "", "mounted and quiet before a search, so the change is announced");
+    const input = container.querySelector("input")!;
+    await React.act(async () => {
+      input.focus();
+      await settle();
+    });
+    await type(input, "e");
+    assert.equal(container.querySelector('[role="status"]'), status);
+    assert.equal(status.textContent, "5 results shown");
+    assert.ok(
+      status.compareDocumentPosition(panel(container)!) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
+      "read before the list",
+    );
+    const shown = panel(container)!.firstElementChild!;
+    assert.equal(shown.className, "search-count");
+    assert.equal(shown.textContent, "5 results shown");
+    assert.equal(shown.getAttribute("aria-hidden"), "true", "said once, by the status line");
+    await React.act(async () => {
+      keydown(input, "Escape");
+      await settle();
+    });
+    assert.equal(status.textContent, "");
+    await unmount(root, container);
+
+    const none = await mount(<Harness events={events} directoryHits={[]} requirementHits={[]} />);
+    const field = none.container.querySelector("input")!;
+    await React.act(async () => {
+      field.focus();
+      await settle();
+    });
+    await type(field, "zzz");
+    assert.equal(none.container.querySelector('[role="status"]')!.textContent, "No matching records");
+    assert.equal(panel(none.container)!.querySelector(".search-count"), null);
+    await unmount(none.root, none.container);
+  });
+
   it("Escape closes the panel and keeps the query; refocusing reopens with the same hits", async () => {
     const events: string[] = [];
     const { container, root } = await mount(<Harness events={events} />);

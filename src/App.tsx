@@ -45,13 +45,11 @@ import {
   Send,
   CalendarDays,
   Filter,
-  Menu,
   CheckCheck,
   BookOpen,
   BadgeCheck,
   LibraryBig,
   CircleAlert,
-  ChevronLeft,
   ChevronRight,
   RotateCcw,
   PenLine,
@@ -63,10 +61,11 @@ import {
   ChartColumn,
 } from "lucide-react";
 import Dashboard from "./Dashboard";
-import MobileShell, { type ShellView } from "./features/mobile/MobileShell";
+import MobileShell, { shellSites, type ShellView } from "./features/mobile/MobileShell";
 import PlatformBottomNav from "./features/mobile/PlatformBottomNav";
-import type { BottomNavId } from "./features/mobile/bottomNav";
-import { desktopTargetFor, opensPageFromPhone, restoredShellView, shellOwnsRoute } from "./features/mobile/desktopSwitch";
+import { activeBottomNavForPage, currentTileForPage, tileTarget, type BottomNavId } from "./features/mobile/bottomNav";
+import type { MobileTileId } from "./features/mobile/tiles";
+import { desktopTargetFor, opensPageFromPhone, PAGE_OVER_SHELL, restoredShellView, shellOwnsRoute, staysOpenInMobileView } from "./features/mobile/desktopSwitch";
 import "./features/mobile/mobile.css";
 import GlobalSearch from "./components/GlobalSearch";
 import NotificationBell from "./features/notifications/NotificationBell";
@@ -75,7 +74,12 @@ import { useWorkspaceNotifications } from "./features/notifications/useWorkspace
 import { eventReportNoticeId, notificationDestination } from "./features/notifications/notify";
 import EventReportPage from "./features/ger/EventReportPage";
 import type { SiteDetailTabId } from "./features/siteDetail/siteTabs";
+import { APPOINTMENTS_TAB_ID } from "./features/sectionLinks";
 import { rememberShiftFocus, shiftIdFromLink } from "./data/shiftSafeguards";
+import { startAtTop } from "./navigation/scrollPlace";
+import { DrawerMenuButton, NavDrawer, setDrawerOpen, WhileDrawerClosed } from "./navigation/NavDrawer";
+import ShellReturnButton from "./features/mobile/ShellReturnButton";
+import { plainText } from "./data/plainText";
 import { arrivalLinkHash, breadcrumbTrail, chartBackLabel, initialPageForHash, isStandaloneHash, OPENED_OVER_SHELL_KEY, parseRouteHash, routeHash, type Route } from "./navigation/routes";
 import {
   Avatar,
@@ -113,7 +117,7 @@ import AgencyLogoStep from "./auth/AgencyLogoStep";
 import { logoStepSkipped, needsLogoStep, rememberLogoStepSkipped } from "./auth/logoStep";
 import ChangePasswordScreen from "./auth/ChangePasswordScreen";
 import PendingAgencyScreen from "./auth/PendingAgencyScreen";
-import { signatureCount } from "./pdf/acknowledgmentPdf";
+import { countSignatures, planSignatureLine } from "./data/planSignatures";
 import AcknowledgmentSheet from "./features/AcknowledgmentSheet";
 import AddIndividualForm from "./features/AddIndividualForm";
 import IntakeWorkspace from "./features/intake/IntakeWorkspace";
@@ -168,7 +172,7 @@ const RoleDashboardPage = lazy(() => import("./features/dashboards/RoleDashboard
 const ScoresGuidePage = lazy(() => import("./features/scoresGuide/ScoresGuidePage"));
 // LIFEPATH-P4-IMPORT (certificates)
 import { Award, ShieldAlert } from "lucide-react";
-import { chartAccessNotice, siteAccessNotice, type AccessNotice } from "./features/access/accessNotice";
+import { chartAccessNotice, sheetAccessNotice, siteAccessNotice, type AccessNotice } from "./features/access/accessNotice";
 import { ActivityLog } from "./features/ActivityLog";
 import CertificateManager from "./features/certificates/CertificateManager";
 const CommandCenter = lazy(() => import("./components/CommandCenter"));
@@ -185,6 +189,7 @@ import MedicationOrdersPage from "./features/medicationOrders/MedicationOrdersPa
 import { CarFront as MileageNavIcon } from "lucide-react";
 import MileagePage from "./features/mileage/MileagePage";
 import ReportLibraryPage from "./features/reports/ReportLibraryPage";
+import { rememberPrint } from "./data/printChoices";
 // HR-EMPLOYEE-HUB (2026-09-16)
 import { Briefcase } from "lucide-react";
 import EmployeeHubPage from "./features/employeeHub/EmployeeHubPage";
@@ -215,6 +220,7 @@ import StaffAccountControl from "./features/StaffAccountControl";
 import StaffStatusBadge from "./features/StaffStatusBadge";
 import {
   canDeactivateStaff,
+  noDeactivatedText,
   staffAccountStatus,
   staffForFilter,
   type StaffStatusFilter,
@@ -375,8 +381,9 @@ function WorkspaceApp() {
   // PCSP-DOCUMENTS-MOUNT (2026-11-12): the upload card hands a finished
   // extraction to the review page through this selection; null shows the
   // review queue itself.
+  // F-541-1: the address names the open review, so a link or reload reopens it.
   const [extractionUploadId, setExtractionUploadId] = useState<string | null>(
-    null,
+    () => parseRouteHash(window.location.hash)?.uploadId ?? null,
   );
   const notifications = useWorkspaceNotifications();
   // MESSAGING: unread total for the nav badge + chart deep-link focus.
@@ -443,15 +450,15 @@ function WorkspaceApp() {
   const [accessNotice, setAccessNotice] = useState<AccessNotice | null>(null);
   // Where a chart's Back button returns: the page (and site) it was opened from.
   const [chartReturn, setChartReturn] = useState<{ page: string; siteId: string | null } | null>(null);
-  const [reportSitePreset, setReportSitePreset] = useState<string | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [packet, setPacket] = useState<PacketDetail | null>(null);
+  // F-541-1: a sheet's address waiting for the workspace to load.
+  const [pendingSheetId, setPendingSheetId] = useState<string | null>(null);
   const [globalQuery, setGlobalQuery] = useState("");
   // Header search dropdown visibility is explicit state: it used to be a
   // pure function of the query text, so it stayed rendered (over unrelated
   // pages) until the query was manually cleared (batch 13).
   const [searchOpen, setSearchOpen] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
   const [logoStepDoneFor, setLogoStepDoneFor] = useState<string | null>(null);
   // Mobile shell view mode: "auto" follows the viewport width, "mobile" and
   // "desktop" are the user's explicit picks (persisted). forceDesktop covers
@@ -513,12 +520,11 @@ function WorkspaceApp() {
   // this once at mount; it remounts on every return from a deep link.
   const [shellStart, setShellStart] = useState<{
     view: ShellView;
-    sheet: boolean;
+    hubSection?: "timeclock";
   }>(() => ({
     // T171 shell leg: a reload comes back to the shell screen it left
     // (kept in the reloaded entry's history.state, see restoredShellView).
     view: (restoredShellView(window.history.state) as ShellView | null) ?? "home",
-    sheet: false,
   }));
   // The restored screen is a one-time start: once the shell has rendered
   // with it, later returns to the shell start from their own intent (the
@@ -530,7 +536,7 @@ function WorkspaceApp() {
     shellRestorePending.current = false;
     setShellStart((current) => ({ ...current, view: "home" }));
   }, [shellRendered]);
-  const goShellDestination = (id: BottomNavId) => {
+  const goShellDestination = (id: Exclude<BottomNavId, "more">) => {
     // The Dashboard tab opens the Dashboard page itself (PR #430) — it is
     // a platform page, so the pill stays on the page layout.
     if (id === "dashboard") {
@@ -544,11 +550,28 @@ function WorkspaceApp() {
           : id === "people"
             ? "people"
             : "home",
-      sheet: id === "more",
     });
     giveAddressToShell();
     if (viewMode === "desktop") pickViewMode("mobile");
     else setForceDesktop(false);
+  };
+  // A screen picked in the More sheet over a full page. The page keeps its
+  // own history entry, so Back returns to it.
+  const openShellFromPage = (view: ShellView, hubSection?: "timeclock") => {
+    setShellStart({ view, hubSection });
+    setMessageThreadId(null);
+    window.history.pushState(null, "", window.location.hash);
+    giveAddressToShell();
+    setForceDesktop(false);
+  };
+  const openTileFromPage = (id: MobileTileId) => {
+    const target = tileTarget(id, (next) => pageVisible(session!, next));
+    if ("view" in target) {
+      openShellFromPage(target.view as ShellView, target.hubSection);
+      return;
+    }
+    if (target.hubTab) setHubFocusTab(target.hubTab);
+    navigate(target.page);
   };
   // The full page a My Tasks row opened (null = none): the bottom nav keeps
   // Tasks marked there. A task's chart used to mark People instead.
@@ -780,6 +803,28 @@ function WorkspaceApp() {
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, [session, viewMode, narrowViewport]);
+  // T727: Back from a full page opened over the phone shell reopens the shell
+  // on the screen it was opened from. The address alone cannot say so: the
+  // shell shares the landing page's address, so the desktop page used to stay
+  // up under it. Forward onto that page opens the page again.
+  useEffect(() => {
+    if (!session || session.platformAdmin || !inMobileContext) return;
+    const onPop = (event: PopStateEvent) => {
+      const state = event.state as { mobileView?: string; [PAGE_OVER_SHELL]?: boolean } | null;
+      if (state?.[PAGE_OVER_SHELL]) setForceDesktop(true);
+      if (!state?.mobileView || !forceDesktop) return;
+      const restored = restoredShellView(state) as ShellView | null;
+      // A screen that needs a person picked in memory cannot come back.
+      if (!restored) window.history.replaceState({ mobileView: "home" }, "");
+      shellRestorePending.current = restored !== null && restored !== "home";
+      setShellStart({ view: restored ?? "home" });
+      setForceDesktop(false);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [session, inMobileContext, forceDesktop]);
+  const pageRef = useRef(page);
+  pageRef.current = page;
   // NAV-AUDIT (2026-12-01): the address bar is the source of truth for the
   // page. Back/Forward (popstate), pasted links and old label bookmarks all
   // resolve through parseRouteHash; a hash that is not a route (an in-page
@@ -802,6 +847,10 @@ function WorkspaceApp() {
         window.history.replaceState(null, "", routeHash({ page: "Overview" }));
         return;
       }
+      // T744: the lists share one search field's text. Back, Forward and
+      // links drop it on a page change, as navigate() does; it used to
+      // filter the next list down to nothing.
+      if (route.page !== pageRef.current) setQuery("");
       if (route.page === "Individual chart" || route.page === "Site detail") {
         setPendingRoute(route);
         return;
@@ -813,6 +862,10 @@ function WorkspaceApp() {
       setPage(route.page);
       if (route.hubTab) setHubFocusTab(route.hubTab);
       if (route.page === "Messages") setMessageThreadId(route.threadId ?? null);
+      if (route.page === "Extraction review") setExtractionUploadId(route.uploadId ?? null);
+      // Back from a sheet closes it; its own address opens it.
+      setPacket(null);
+      setPendingSheetId(route.packetId ?? null);
       if (route.page === "Event report") setEventReportId(route.reportId ?? null);
       // Old label bookmarks and notification paths settle on the page's slug.
       const canonical = routeHash(route);
@@ -866,6 +919,18 @@ function WorkspaceApp() {
       window.history.replaceState(null, "", routeHash({ page: "Sites & programs" }));
     }
   }, [pendingRoute, session, workspace]);
+  // F-541-1: only a sheet already in this viewer's own list opens.
+  useEffect(() => {
+    if (!pendingSheetId || !session || !workspace) return;
+    setPendingSheetId(null);
+    const sheet = packetsVisibleTo(session, workspace.packets).find((row) => row.packet.id === pendingSheetId);
+    if (sheet) {
+      setPacket(sheet);
+      return;
+    }
+    setAccessNotice(sheetAccessNotice());
+    window.history.replaceState(null, "", routeHash({ page: "Acknowledgments" }));
+  }, [pendingSheetId, session, workspace]);
   // KIOSK-TIME-CLOCK: keep the standalone kiosk screen in sync with the hash.
   useEffect(() => {
     const syncKioskHash = () => setKioskHash(window.location.hash);
@@ -889,20 +954,19 @@ function WorkspaceApp() {
           return;
         }
         setGlobalQuery("");
-        setMobileOpen(false);
+        setDrawerOpen(false);
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, []);
-  useEffect(() => {
-    document.body.classList.toggle("nav-open", mobileOpen);
-    return () => document.body.classList.remove("nav-open");
-  }, [mobileOpen]);
-  // The search dropdown never follows the user across pages (batch 13).
+  // The search never follows the user (batch 13). T744: that includes its
+  // text, which reopened the old results on the next focus, and a move that
+  // keeps the page (one chart or home to another), which left them open.
   useEffect(() => {
     setSearchOpen(false);
-  }, [page]);
+    setGlobalQuery("");
+  }, [page, person, detailSiteId, eventReportId, messageThreadId, forceDesktop]);
   // KIOSK-TIME-CLOCK: punch-only standalone page — no session, no app
   // shell, no nav. Renders before every other gate so a kiosk never needs
   // a login. Leaving the hash unmounts the kiosk and restores the app.
@@ -1212,22 +1276,22 @@ function WorkspaceApp() {
     };
     window.setTimeout(tick, 50);
   }
-  // A page that opens starts at the top at once. Gliding there took half a
-  // second in which its content passed under the header, so a tap aimed at
-  // the page landed on the header instead (PR #528: on the open search).
-  function startAtTop() {
-    window.scrollTo({ top: 0, behavior: "instant" });
-  }
   function navigate(next: string, nextStatus = "All statuses") {
     if (!pageVisible(session!, next)) return;
     if (next !== "Individual chart") setPerson(null);
     if (next !== "Individual chart") setChartSection(null);
     if (next !== "Site detail") setDetailSiteId(null);
     if (next === "Messages") setMessageThreadId(null);
+    // T671: on a phone #/scheduling is the shell's own screen (T653). The
+    // menu used to open the desktop board under that same address, so a
+    // reload swapped the screen and took the menu away with it.
+    if (next === "Scheduling" && inMobileContext && !session!.platformAdmin) setForceDesktop(false);
+    // Opening the page lands on the list, not on the review last opened.
+    if (next === "Extraction review") setExtractionUploadId(null);
     setPage(next);
     setStatus(nextStatus);
     setQuery("");
-    setMobileOpen(false);
+    setDrawerOpen(false);
     setTaskPage(null);
     pushRoute(routeHash({ page: next }));
     startAtTop();
@@ -1235,7 +1299,15 @@ function WorkspaceApp() {
   // NAV-AUDIT: each page change is a history entry, so the browser's Back
   // and Forward buttons move between pages instead of leaving the app.
   function pushRoute(hash: string) {
-    if (window.location.hash === hash) return;
+    if (window.location.hash === hash) {
+      // T727: the phone shell shares the landing page's address, so opening
+      // that page over the shell is a new entry all the same. Without one,
+      // Back skipped the screen it was opened from.
+      if (inMobileContext && restoredShellView(window.history.state)) {
+        window.history.pushState({ [PAGE_OVER_SHELL]: true }, "", hash);
+      }
+      return;
+    }
     // T171 tab leg: the hub keeps its tab in the address (#/hub/payroll).
     // Opening the hub while it is open is not a new page; its tab (and a
     // focus intent beside this call) settle the address in place.
@@ -1304,10 +1376,31 @@ function WorkspaceApp() {
     );
   }
 
-  function handleDocumentUploaded(uploadId: string) {
+  // F-541-1: one review and one sheet each have an address, like a message
+  // thread: opening is a new history entry (Back returns to the list),
+  // closing settles the entry on the list.
+  function openReview(uploadId: string | null) {
     setExtractionUploadId(uploadId);
+    if (uploadId) {
+      pushRoute(routeHash({ page: "Extraction review", uploadId }));
+      startAtTop();
+    } else window.history.replaceState(null, "", routeHash({ page: "Extraction review" }));
+  }
+  function openSheet(sheet: PacketDetail) {
+    setPacket(sheet);
+    pushRoute(routeHash({ page: "Acknowledgments", packetId: sheet.packet.id }));
+  }
+  function closeSheet() {
+    setPacket(null);
+    if (parseRouteHash(window.location.hash)?.packetId) {
+      window.history.replaceState(null, "", routeHash({ page: "Acknowledgments" }));
+    }
+  }
+
+  function handleDocumentUploaded(uploadId: string) {
     if (session && canReviewDocuments(session)) {
       navigate("Extraction review");
+      openReview(uploadId);
     } else {
       notify("Extraction is ready for review.");
     }
@@ -1325,11 +1418,13 @@ function WorkspaceApp() {
       setChartReturn({ page, siteId: page === "Site detail" ? detailSiteId : null });
     }
     setTaskPage(null);
+    // T728: a name read outside the workspace may still carry typed tags.
+    name = plainText(name);
     setPerson(name);
     setChartSection(sectionId ?? null);
     setPage("Individual chart");
     setQuery("");
-    setMobileOpen(false);
+    setDrawerOpen(false);
     const id = individuals.find((p) => p.name === name)?.id ??
       workspace?.dischargedIndividuals?.find((p) => p.name === name)?.id;
     if (id) pushRoute(routeHash({ page: "Individual chart", individualId: id }));
@@ -1363,9 +1458,9 @@ function WorkspaceApp() {
     setEventReportId(reportId);
     setPage("Event report");
     setQuery("");
-    setMobileOpen(false);
+    setDrawerOpen(false);
     pushRoute(routeHash({ page: "Event report", reportId }));
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    startAtTop();
   }
   function openSiteDetail(siteId: string, from: string | null = null, tab?: SiteDetailTabId) {
     setSiteStartTab(tab);
@@ -1375,7 +1470,7 @@ function WorkspaceApp() {
     setDetailSiteId(siteId);
     setPage("Site detail");
     setQuery("");
-    setMobileOpen(false);
+    setDrawerOpen(false);
     pushRoute(routeHash({ page: "Site detail", siteId }));
     startAtTop();
   }
@@ -1652,7 +1747,7 @@ function WorkspaceApp() {
             }
           }}
           startView={shellStart.view}
-          startSheetOpen={shellStart.sheet}
+          startHubSection={shellStart.hubSection}
           // T592/T618: the phone inbox reads and writes the same route state
           // as the desktop Messages page (#/messages/<id>).
           messagesRouted={page === "Messages"}
@@ -1717,18 +1812,11 @@ function WorkspaceApp() {
     <ConfirmDialogHost />
     <ToastHost />
     <div className={`app-shell${inMobileContext ? " mobile-context" : ""}`}>
-      {mobileOpen && (
-        <button
-          className="mobile-backdrop"
-          aria-label="Close navigation"
-          onClick={() => setMobileOpen(false)}
-        />
-      )}
-      <aside className={`sidebar ${mobileOpen ? "mobile-open" : ""}`}>
+      <NavDrawer>
         <button
           className="sidebar-close icon-button"
           aria-label="Close navigation"
-          onClick={() => setMobileOpen(false)}
+          onClick={() => setDrawerOpen(false)}
         >
           <X size={20} />
         </button>
@@ -1762,10 +1850,6 @@ function WorkspaceApp() {
                 <button
                   key={name}
                   onClick={() => {
-                    if (name === "Report Library") setReportSitePreset(null);
-                    // A fresh nav entry lands on the review queue, not on
-                    // whichever extraction was last selected.
-                    if (name === "Extraction review") setExtractionUploadId(null);
                     navigate(name);
                   }}
                   aria-current={page === name ? "page" : undefined}
@@ -1820,7 +1904,10 @@ function WorkspaceApp() {
           )}
           <button
             className="nav-item"
-            onClick={() => pickViewMode("mobile")}
+            onClick={() => {
+              pickViewMode("mobile");
+              if (staysOpenInMobileView(page)) setForceDesktop(true);
+            }}
           >
             <Smartphone size={18} />
             <span>Mobile view</span>
@@ -1853,7 +1940,7 @@ function WorkspaceApp() {
             <ChevronDown size={14} />
           </button>
         </div>
-      </aside>
+      </NavDrawer>
       <div className="main-shell page-shell">
         {/* A page opened from the phone shell carries one bar, not three:
             the way back to the shell sits in the top bar, and the demo
@@ -1867,28 +1954,15 @@ function WorkspaceApp() {
         <header className="topbar">
           <div className="breadcrumb">
             {returnToShell && (
-              <button
-                type="button"
-                className="mobile-return-bar"
-                aria-label="Back to mobile home"
-                onClick={() => {
-                  setShellStart({ view: "home", sheet: false });
+              <ShellReturnButton
+                onReturn={() => {
+                  setShellStart({ view: "home" });
                   giveAddressToShell();
                   setForceDesktop(false);
                 }}
-              >
-                <ChevronLeft size={18} aria-hidden="true" />
-                Home
-              </button>
+              />
             )}
-            <button
-              className="icon-button mobile-menu"
-              onClick={() => setMobileOpen(true)}
-              aria-label="Open navigation"
-              aria-expanded={mobileOpen}
-            >
-              <Menu size={21} />
-            </button>
+            <DrawerMenuButton />
             {/* NAV-AUDIT: the trail names the page's real sidebar section and
                 links back up through drill-downs (chart → site → sites). */}
             {breadcrumbTrail({
@@ -2344,7 +2418,7 @@ function WorkspaceApp() {
                   onOpenIndividual={(name) => openPersonChart(name)}
                   onOpenPage={(next) => navigate(next)}
                   onOpenReports={(siteId) => {
-                    setReportSitePreset(siteId);
+                    rememberPrint(session, { siteId }, workspace?.individuals ?? []);
                     navigate("Report Library");
                   }}
                 />
@@ -2404,19 +2478,19 @@ function WorkspaceApp() {
                         />
                       </div>
                       <div className="staff-status-filter">
-                        {(canDeactivateHere || can(session, "hr.view_staff") || deactivatedStaff.length > 0) && (
-                          <label>
-                            Account status
-                            <select
-                              value={staffStatusFilter}
-                              onChange={(e) => setStaffStatusFilter(e.target.value as StaffStatusFilter)}
-                            >
-                              <option value="current">Current staff ({staff.length})</option>
-                              <option value="deactivated">Deactivated ({deactivatedStaff.length})</option>
-                              <option value="all">Everyone ({staff.length + deactivatedStaff.length})</option>
-                            </select>
-                          </label>
-                        )}
+                        {/* T717: read-only for everyone who can open this
+                            page; changing an account is members.deactivate. */}
+                        <label>
+                          Account status
+                          <select
+                            value={staffStatusFilter}
+                            onChange={(e) => setStaffStatusFilter(e.target.value as StaffStatusFilter)}
+                          >
+                            <option value="current">Current staff ({staff.length})</option>
+                            <option value="deactivated">Deactivated ({deactivatedStaff.length})</option>
+                            <option value="all">Everyone ({staff.length + deactivatedStaff.length})</option>
+                          </select>
+                        </label>
                         <span className="muted">
                           {visibleStaff.length} {visibleStaff.length === 1 ? "team member" : "team members"}
                         </span>
@@ -2428,7 +2502,7 @@ function WorkspaceApp() {
                       staffStatusFilter === "deactivated" && deactivatedStaff.length === 0 ? (
                         <Empty
                           title="No deactivated accounts"
-                          text="When someone leaves, open Manage access on their row to deactivate their account. They will be listed here."
+                          text={noDeactivatedText(canDeactivateHere)}
                           mark="quiet"
                           actions={
                             <button type="button" className="button" onClick={() => setStaffStatusFilter("current")}>
@@ -3183,10 +3257,10 @@ function WorkspaceApp() {
                     title="Acknowledgments"
                     description="One sheet per person. Export includes anyone who has not signed."
                   />
-                  <section className="panel">
+                  <section className="panel ack-list">
                     {visiblePackets.length ? (
                       <div className="table-scroll">
-                        <table>
+                        <table data-stack="">
                           <thead>
                             <tr>
                               <th>Individual</th>
@@ -3208,17 +3282,17 @@ function WorkspaceApp() {
                                   <td>
                                     <button
                                       className="table-title"
-                                      onClick={() => setPacket(item)}
+                                      onClick={() => openSheet(item)}
                                     >
-                                      {item.individual.fullName}
+                                      {plainText(item.individual.fullName)}
                                     </button>
                                     <span className="cell-sub">
                                       DOB {formatDateLong(item.individual.dateOfBirth)}
                                     </span>
                                   </td>
-                                  <td>{item.packet.whatAcknowledging}</td>
-                                  <td>{signatureCount(item.rows)}</td>
-                                  <td>
+                                  <td data-label="Document">{item.packet.whatAcknowledging}</td>
+                                  <td data-label="Signatures">{planSignatureLine(countSignatures(item.rows))}</td>
+                                  <td data-label="Status">
                                     <Badge
                                       status={
                                         item.packet.status === "open"
@@ -3230,7 +3304,7 @@ function WorkspaceApp() {
                                   <td>
                                     <button
                                       className="text-button"
-                                      onClick={() => setPacket(item)}
+                                      onClick={() => openSheet(item)}
                                     >
                                       Open sheet <ArrowRight size={14} />
                                     </button>
@@ -3371,14 +3445,14 @@ function WorkspaceApp() {
               {page === "Extraction review" && (
                 <ExtractionReviewPage
                   initialUploadId={extractionUploadId}
-                  onSelectUpload={setExtractionUploadId}
+                  onSelectUpload={openReview}
                   onOpenChart={(name, sectionId) => openPersonChart(name, sectionId)}
                 />
               )}
               {/* QA-AUDIT-PAGE (2026-09-14) */}
               {page === "QA Review" && <QaAuditsPage />}
               {page === "Report Library" && (
-                <ReportLibraryPage presetSiteId={reportSitePreset} />
+                <ReportLibraryPage />
               )}
               {page === "Settings" && !session.platformAdmin && (
                 <AgencySettings
@@ -4103,6 +4177,10 @@ function WorkspaceApp() {
                   return;
                 }
               }
+              if (person && row.type.startsWith("appointment.")) {
+                openPersonChart(person.name, APPOINTMENTS_TAB_ID, true);
+                return;
+              }
               if (person) {
                 openPersonChart(person.name, undefined, true);
                 const hash = target.hash ?? (row.entity_type === "shift_note" ? "#chart-shift-notes" : null);
@@ -4263,7 +4341,7 @@ function WorkspaceApp() {
       {packet && (
         <Modal
           title="PCSP acknowledgment sheet"
-          onClose={() => setPacket(null)}
+          onClose={closeSheet}
           wide
         >
           <AcknowledgmentSheet
@@ -4271,7 +4349,8 @@ function WorkspaceApp() {
               workspace.packets.find((item) => item.packet.id === packet.packet.id) ??
               packet
             }
-            onClose={() => setPacket(null)}
+            document={data.plans.find((item) => item.id === packet.version.id)}
+            onClose={closeSheet}
           />
         </Modal>
       )}
@@ -4281,8 +4360,10 @@ function WorkspaceApp() {
           page read as leaving the phone view); the checklist's sign-&-submit
           bar floats just above it. Hidden whenever a dialog is open, so it
           can never cover a save action. */}
-      {inMobileContext && session.platformAdmin && modal === null && confirm === null && !mobileOpen && (
-        <OperatorBottomNav page={page} onNavigate={navigate} onMore={() => setMobileOpen(true)} />
+      {inMobileContext && session.platformAdmin && modal === null && confirm === null && (
+        <WhileDrawerClosed>
+          <OperatorBottomNav page={page} onNavigate={navigate} onMore={() => setDrawerOpen(true)} />
+        </WhileDrawerClosed>
       )}
       {inMobileContext &&
         !session.platformAdmin &&
@@ -4296,17 +4377,14 @@ function WorkspaceApp() {
           <PlatformBottomNav
             session={session}
             queueCount={personalItems.length}
-            activeId={
-              page === "Individuals" || page === "Individual chart"
-                ? "people"
-                : page === "Overview"
-                  ? "home"
-                  : page === "Dashboard"
-                    ? "dashboard"
-                    : null
-            }
+            activeId={activeBottomNavForPage(page)}
             onDestination={goShellDestination}
             fromTasks={taskPage === page}
+            currentTile={() => currentTileForPage(page, parseRouteHash(window.location.hash)?.hubTab)}
+            onTile={openTileFromPage}
+            onSwitchHome={shellSites(session, workspace).length > 1 ? () => openShellFromPage("sites") : undefined}
+            onDesktopView={() => pickViewMode("desktop")}
+            onSignOut={() => void signOut()}
           />
         )}
     </div>

@@ -2495,6 +2495,12 @@ function addMedicationOrders(db: LocalDatabase) {
   ];
   for (const spec of specs) {
     const id = `order-showcase-${spec.slug}`;
+    // T746: an active order's route and directions show on the MAR.
+    const fed = db.medications.find((row) => row.id === spec.medicationId);
+    if (fed) {
+      fed.route ??= "Oral";
+      fed.directions ??= spec.schedule;
+    }
     if (db.medicationOrders.some((row) => row.id === id)) continue;
     const order: MedicationOrder = {
       id,

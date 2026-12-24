@@ -25,6 +25,7 @@
  * automatically and lands in the delegation review queue (confirmed
  * inline on the item card). No separate draft step is needed.
  */
+import { plainText } from "../../data/plainText";
 import {
   PHYSICIAN_ORDER_CATEGORIES,
   PHYSICIAN_ORDER_CATEGORY_LABELS,
@@ -798,7 +799,7 @@ export default function ExtractionReviewPage({
   }
 
   return (
-    <>
+    <div className="extraction-review">
       <PageHeading
         title={uploadId ? "Review extraction" : "Extraction review"}
         description={
@@ -850,7 +851,7 @@ export default function ExtractionReviewPage({
                     {row.fileName}
                   </div>
                   <p className="doc-hint" style={{ marginTop: 4 }}>
-                    {row.individualName} · {documentTypeLabel(row.documentType)} · uploaded {formatDateLong(row.createdAt)}
+                    {plainText(row.individualName)} · {documentTypeLabel(row.documentType)} · uploaded {formatDateLong(row.createdAt)}
                   </p>
                 </div>
                 {statusBadge(row.status)}
@@ -870,7 +871,7 @@ export default function ExtractionReviewPage({
               <div className="doc-queue-main">
                 <div style={{ fontWeight: 600, fontSize: 15 }}>{extraction.fileName}</div>
                 <p className="doc-hint" style={{ marginTop: 4 }}>
-                  {extraction.individualName} · {documentTypeLabel(extraction.documentType)} · uploaded {formatDateLong(extraction.createdAt)}
+                  {plainText(extraction.individualName)} · {documentTypeLabel(extraction.documentType)} · uploaded {formatDateLong(extraction.createdAt)}
                   {extraction.reviewedAt && ` · reviewed ${formatDateLong(extraction.reviewedAt)}${extraction.reviewedBy ? ` by ${extraction.reviewedBy}` : ""}`}
                 </p>
               </div>
@@ -1120,7 +1121,7 @@ export default function ExtractionReviewPage({
           <Empty title="Not found" text="That upload could not be loaded. It may have been removed." />
         </section>
       )}
-    </>
+    </div>
   );
 }
 

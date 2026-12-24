@@ -3,6 +3,7 @@
  * still has to do, each with a way to do it. Nothing reads "Added" here
  * unless the chart holds it.
  */
+import { plainText } from "../../data/plainText";
 import { useEffect, useState, type ReactNode } from "react";
 import { AlertTriangle, ArrowRight, CheckCircle2, Clock3 } from "lucide-react";
 import { formatDateLong } from "../../components";
@@ -207,7 +208,7 @@ export default function PlanChartStatus({
   return (
     <section className="panel plan-chart" aria-labelledby="plan-chart-heading" style={{ marginTop: 16 }}>
       <div className="panel-heading">
-        <h2 id="plan-chart-heading">What is on {extraction.individualName}’s chart</h2>
+        <h2 id="plan-chart-heading">What is on {plainText(extraction.individualName)}’s chart</h2>
         <p>From this PCSP. Anything marked Needs you is not finished.</p>
       </div>
       <ul className="plan-chart-list">

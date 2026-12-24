@@ -10,6 +10,7 @@
  * dashboards and reports follow.
  */
 import type { CarePlanView } from "./chart";
+import { planSheetCount } from "./planSignatures";
 import type { AcknowledgmentPacket, AcknowledgmentRow, DocumentRecord, DocumentVersion } from "./types";
 
 /** The plan obligation, for its signatures and for plans entered without a document. */
@@ -55,16 +56,14 @@ export function chartCarePlan(individualId: string, sources: CarePlanSources): C
   if (current) {
     const { version, document } = current;
     const obligation = obligations.find((row) => row.documentVersionId === version.id);
-    const packetIds = new Set(
-      sources.packets.filter((row) => row.documentVersionId === version.id).map((row) => row.id),
-    );
-    const signers = sources.rows.filter((row) => packetIds.has(row.packetId));
+    // T742: the sheet is the count; the plan item's own only when there is none.
+    const count = planSheetCount(version.id, sources) ?? obligation;
     return {
       title: obligation?.title ?? document.title,
       versionLabel: version.versionLabel,
       documentVersionId: version.id,
-      signedCount: obligation?.signedCount ?? signers.filter((row) => row.signedAt).length,
-      assignedCount: obligation?.assignedCount ?? signers.length,
+      signedCount: count?.signedCount ?? 0,
+      assignedCount: count?.assignedCount ?? 0,
       expiresOn: version.expiresOn,
     };
   }

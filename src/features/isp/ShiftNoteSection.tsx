@@ -1,4 +1,5 @@
 import { SHIFT_NOTES_PREVIEW, visibleShiftNotes } from "../chartSectionList";
+import type { PlanForReadiness } from "../../data/planStaff";
 import { useEffect, useState } from "react";
 import { Download, Printer } from "lucide-react";
 import { Empty } from "../../components";
@@ -578,6 +579,7 @@ export default function ShiftNoteSection({
   defaultWaiverService,
   onOpenNotes,
   canViewReadiness = false,
+  planSignatures,
 }: {
   individualId: string;
   data: IspChartData;
@@ -598,6 +600,8 @@ export default function ShiftNoteSection({
   defaultWaiverService: string;
   /** ISP workflow P1: HM / configurer readiness view on a published plan. */
   canViewReadiness?: boolean;
+  /** The PCSP's signatures, for the readiness line. */
+  planSignatures?: PlanForReadiness;
   /** Print or download the selected window. Omitted when the chart has no session. */
   onOpenNotes?: (
     mode: "download" | "print",
@@ -654,7 +658,12 @@ export default function ShiftNoteSection({
             Noting against <strong>{program.name}</strong> (plan year {program.planYear}).
           </p>
           {canViewReadiness && program.requiresAcknowledgement && (
-            <IspReadinessPanel api={api} programId={program.id} version={program.acknowledgements?.length ?? 0} />
+            <IspReadinessPanel
+              api={api}
+              programId={program.id}
+              version={program.acknowledgements?.length ?? 0}
+              planSignatures={planSignatures}
+            />
           )}
           {canEnter && !entryUnlocked && (
             <PlanAcknowledgement program={program} api={api} runIsp={runIsp} />

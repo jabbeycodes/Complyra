@@ -5,6 +5,7 @@ import {
   type HousePhoneClock,
 } from "./housePhoneClock";
 import { chartCarePlan, chartCarePlanWaiting } from "./chartCarePlan";
+import { countSignatures, withSheetCounts } from "./planSignatures";
 import {
   intakeDraftSaveProblem,
   normalizeIntakeDraftFields,
@@ -3599,9 +3600,7 @@ function localAcknowledgingStaff(store: MemoryStore, individual: IndividualRecor
     currentHouseStaffIds(
       individual,
       store.db.memberships.filter((m) => m.agencyId === individual.agencyId),
-      store.db.assignments.filter(
-        (a) => a.agencyId === individual.agencyId && a.startsOn <= today && (!a.endsOn || a.endsOn >= today),
-      ),
+      store.db.assignments.filter((a) => a.agencyId === individual.agencyId),
       today,
     ),
   );
@@ -3618,7 +3617,7 @@ function localAcknowledgingStaff(store: MemoryStore, individual: IndividualRecor
     const membership = store.db.memberships.find(
       (m) => m.userId === userId && m.agencyId === individual.agencyId,
     );
-    if (!profile || profile.deletedAt) return [];
+    if (!profile || profile.deletedAt || profile.deactivatedAt) return [];
     return [{ userId, name: profile.fullName, roleKey: membership?.roleKey ?? membership?.role ?? "" }];
   });
 }
@@ -4267,12 +4266,10 @@ function mapPlanStack(
     const rows = store.db.obligationSignatures.filter(
       (row) => row.obligationId === item.id,
     );
-    return {
-      item,
-      mySignature: rows.find((row) => row.userId === session.userId) ?? null,
-      signedCount: rows.filter((row) => row.signedAt).length,
-      assignedCount: rows.length,
-    };
+    return withSheetCounts(
+      { item, mySignature: rows.find((row) => row.userId === session.userId) ?? null, ...countSignatures(rows) },
+      store.db,
+    );
   });
   const required = views.filter((view) => view.item.mode === "required");
   const checked = views.filter((view) => view.item.mode === "checked");
@@ -4375,7 +4372,10 @@ function syncPacketRoster(store: MemoryStore, packet: AcknowledgmentPacket): num
   const existing = new Set(
     store.db.rows.filter((r) => r.packetId === packet.id).map((r) => r.userId),
   );
-  for (const userId of assignedUserIds(store, individual)) {
+  // F-541-2: everyone Staff readiness counts is on the sheet, including staff
+  // whose home house this is without an assignment row.
+  const confirming = localAcknowledgingStaff(store, individual).map((row) => row.userId);
+  for (const userId of new Set([...assignedUserIds(store, individual), ...confirming])) {
     if (existing.has(userId)) continue;
     const profile = store.db.profiles.find((p) => p.id === userId)!;
     if (profile.deactivatedAt) continue;
@@ -9623,6 +9623,9 @@ export class LocalApi implements ComplyraApi {
       existing.pillsPerDay = fields.pillsPerDay;
       existing.sourceOrderId = order.id;
       existing.prescriptionFileId = order.prescriptionFileId ?? null;
+      // Hosted twin: the medication_orders_sync_directions trigger.
+      existing.route = order.route;
+      existing.directions = order.schedule;
     } else {
       medicationId = `med-${crypto.randomUUID().slice(0, 8)}`;
       this.store.db.medications.push({
@@ -9639,6 +9642,8 @@ export class LocalApi implements ComplyraApi {
         lastCountdownOn: null,
         sourceOrderId: order.id,
         prescriptionFileId: order.prescriptionFileId ?? null,
+        route: order.route,
+        directions: order.schedule,
       });
     }
     // Project the order's dose times onto the MAR schedule (med_inventory).
@@ -10073,6 +10078,23 @@ export class LocalApi implements ComplyraApi {
       "obligation_signature",
       row.id,
     );
+    // T742: the same plan has a signature sheet; one signature files on both.
+    if (item.kind === "pcsp") {
+      const sheet = this.store.db.packets.find(
+        (p) => p.documentVersionId === item.documentVersionId && p.status === "open",
+      );
+      const onSheet = this.store.db.rows.find((r) => r.packetId === sheet?.id && r.userId === session.userId && !r.signedAt);
+      if (sheet && onSheet) {
+        Object.assign(onSheet, {
+          openedAt: onSheet.openedAt ?? row.openedAt,
+          signatureName: row.signatureName,
+          signatureMark: row.signatureMark,
+          signedAt: row.signedAt,
+        });
+        log(this.store, session, "acknowledgment.signed",
+          `${session.fullName} signed ${sheet.whatAcknowledging} from the chart`, "acknowledgment_row", onSheet.id);
+      }
+    }
     await persistMeta(this.store);
   }
 
@@ -12523,6 +12545,7 @@ export class LocalApi implements ComplyraApi {
     const person = accessibleIndividual(this.store, session, input.individualId);
     const draft = validateAppointmentDraft(input);
     ensurePlanCollections(this.store);
+    const overlap = await this.assertAppointmentFree(draft, person.id, null, input.overlapConfirmed);
     const now = new Date().toISOString();
     const row: Appointment = {
       id: crypto.randomUUID(),
@@ -12543,6 +12566,8 @@ export class LocalApi implements ComplyraApi {
       "appointment",
       row.id,
     );
+    if (overlap) this.logAppointmentOverlap(session, row);
+    await this.notifyAppointment(session, "appointment.scheduled", row);
     await persistMeta(this.store);
     return { id: row.id };
   }
@@ -12561,6 +12586,10 @@ export class LocalApi implements ComplyraApi {
     accessibleIndividual(this.store, session, row.individualId);
     const draft = validateAppointmentDraft(patch);
     const detail = appointmentChangeDetail(row, draft);
+    const before = { ...row };
+    const { appointmentMoved, visitRetimed } = await import("./appointmentSafeguards");
+    const overlap =
+      visitRetimed(before, draft) && (await this.assertAppointmentFree(draft, row.individualId, row.id, patch.overlapConfirmed));
     const now = new Date().toISOString();
     Object.assign(row, draft, {
       updatedBy: session.userId,
@@ -12568,7 +12597,98 @@ export class LocalApi implements ComplyraApi {
       updatedAt: now,
     });
     log(this.store, session, "appointment.updated", detail, "appointment", row.id);
+    if (overlap) this.logAppointmentOverlap(session, row);
+    if (appointmentMoved(before, row)) await this.notifyAppointment(session, "appointment.changed", row, before);
     await persistMeta(this.store);
+  }
+
+  /**
+   * T687, mirroring private.appointment_guard: refuses a second visit for
+   * one Individual at the same time unless it was confirmed. True when a
+   * confirmed overlap is being saved.
+   */
+  private async assertAppointmentFree(
+    draft: AppointmentDraft,
+    individualId: string,
+    ownId: string | null,
+    confirmed = false,
+  ): Promise<boolean> {
+    const { AppointmentOverlapError, appointmentOverlapRefusal, visitsOverlap } = await import("./appointmentSafeguards");
+    const clash = this.store.db.appointments.find(
+      (item) =>
+        item.individualId === individualId && item.id !== ownId && !isAppointmentRemoved(item) && visitsOverlap(item, draft),
+    );
+    if (clash && !confirmed) throw new AppointmentOverlapError(appointmentOverlapRefusal(clash));
+    return Boolean(clash);
+  }
+
+  private logAppointmentOverlap(session: SessionUser, row: Appointment) {
+    log(
+      this.store,
+      session,
+      "appointment.overlap_confirmed",
+      `Saved at the same time as another appointment: ${row.consultant} on ${row.startsOn}`,
+      "appointment",
+      row.id,
+    );
+  }
+
+  /** T688, mirroring private.appointment_after_write: tell staff on save. */
+  private async notifyAppointment(
+    session: SessionUser,
+    type: import("./appointmentSafeguards").AppointmentNoticeType,
+    row: Appointment,
+    before?: Appointment,
+  ) {
+    const { APPOINTMENT_FALLBACK_LINE, appointmentAudience, appointmentFallbackAudience, appointmentNotice } =
+      await import("./appointmentSafeguards");
+    const { appointmentSpan } = await import("./appointmentReminders");
+    const person = this.store.db.individuals.find((item) => item.id === row.individualId);
+    const visits = before ? [row, before] : [row];
+    const spans = visits.map(appointmentSpan);
+    if (!person || person.status === "discharged" || row.completedAt) return;
+    if (Math.max(...spans.map((span) => span.endMs)) <= Date.now()) return;
+    const { createHrStore } = await import("./hrStore");
+    const day = 86_400_000;
+    const shifts = await createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey })
+      .listShifts(
+        new Date(Math.min(...spans.map((span) => span.startMs)) - 2 * day).toISOString(),
+        new Date(Math.max(...spans.map((span) => span.endMs)) + 2 * day).toISOString(),
+      )
+      .catch(() => [] as import("./hr").HrShift[]);
+    const told = new Set(
+      visits.flatMap((visit) =>
+        appointmentAudience({
+          visit,
+          siteId: person.siteId,
+          memberships: this.store.db.memberships,
+          assignments: this.store.db.assignments,
+          shifts,
+          today: centralTodayIso(),
+        }),
+      ),
+    );
+    told.delete(session.userId);
+    const notice = appointmentNotice(type, person.fullName, row, before);
+    if (told.size === 0) {
+      notice.body += ` ${APPOINTMENT_FALLBACK_LINE}`;
+      appointmentFallbackAudience({
+        agencyId: session.agencyId, actorId: session.userId, memberships: this.store.db.memberships, today: centralTodayIso(),
+      }).forEach((userId) => told.add(userId));
+    }
+    for (const userId of told) {
+      this.pushRecognitionNotification({
+        agencyId: session.agencyId,
+        userId,
+        roleKey: null,
+        type,
+        ...notice,
+        deepLink: `/plans/${encodeURIComponent(row.individualId)}#chart-appointments`,
+        entityType: "appointment",
+        entityId: row.id,
+        dedupeKey: `${type}:${row.id}:${userId}:${crypto.randomUUID()}`,
+      });
+    }
   }
 
   async deleteAppointment(appointmentId: string) {
@@ -12595,6 +12715,7 @@ export class LocalApi implements ComplyraApi {
       "appointment",
       appointmentId,
     );
+    await this.notifyAppointment(session, "appointment.cancelled", row);
     await persistMeta(this.store);
   }
 

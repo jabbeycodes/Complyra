@@ -1,3 +1,4 @@
+import { APPOINTMENTS_TAB_ID } from "../sectionLinks";
 import { everyStaff } from "../../data/staffDeactivation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -8,6 +9,9 @@ import {
   ChevronDown,
   ClipboardList,
   Clock,
+  FileSearch,
+  FolderCheck,
+  FolderOpen,
   HeartPulse,
   House,
   LibraryBig,
@@ -15,7 +19,9 @@ import {
   ListTodo,
   LogOut,
   MessageSquare,
+  PenLine,
   Search,
+  IdCard,
   Users,
   Wallet,
   Zap,
@@ -42,10 +48,11 @@ import { AppSelect } from "../../components/AppSelect";
 import { routeHash } from "../../navigation/routes";
 import { scheduleAddress } from "./desktopSwitch";
 import type { WorkspaceNotifications } from "../notifications/useWorkspaceNotifications";
-import { checklistsTilePage, mobileTiles, type MobileTileId } from "./tiles";
+import { checklistsTilePage, mobileTiles, type MobileTile, type MobileTileId } from "./tiles";
 import {
   activeBottomNavFor,
   bottomNavItems,
+  currentTileFor,
   moreSheetTiles,
   shellBottomNavVisible,
   type BottomNavId,
@@ -62,7 +69,7 @@ import {
   type TrackingCategoryId,
 } from "./today";
 import { centralNowHhmm, formatCentralTime } from "./mar";
-import { startAtTop } from "./startAtTop";
+import { startAtTop } from "../../navigation/scrollPlace";
 import { taskHouseSuffix } from "./taskText";
 import { useTodayTracking } from "./useTodayTracking";
 import { personMedStatus } from "./people";
@@ -132,11 +139,16 @@ const TILE_ICONS: Record<MobileTileId, LucideIcon> = {
   myHub: Briefcase,
   myTasks: ListTodo,
   individuals: Users,
+  staff: IdCard,
   appointments: CalendarDays,
   checklists: ListChecks,
   houseCard: Wallet,
   reports: LibraryBig,
+  documents: FolderOpen,
+  binderBoard: FolderCheck,
   qaReview: BadgeCheck,
+  pcspReviews: FileSearch,
+  signatureSheets: PenLine,
 };
 
 const VIEW_TITLES: Partial<Record<ShellView, string>> = {
@@ -178,6 +190,18 @@ function initialsOf(fullName: string) {
   return `${first}${last}`.toUpperCase();
 }
 
+/**
+ * DSP-ASSIGNED-SCOPE (founder ruling, 2026-10-31): a DSP's home picker and
+ * scoped home come only from their assigned homes — membership home plus
+ * active assignment sites (sitesVisibleTo, the same rule the desktop
+ * applies). Other roles keep the workspace list as delivered.
+ */
+export function shellSites(session: SessionUser, workspace: WorkspaceView) {
+  return session.roleKey === "dsp"
+    ? sitesVisibleTo(session, workspace.sites, workspace.staff, workspace.assignmentSiteIds)
+    : workspace.sites;
+}
+
 export default function MobileShell({
   api,
   session,
@@ -189,7 +213,7 @@ export default function MobileShell({
   onDesktopView,
   nav,
   startView,
-  startSheetOpen,
+  startHubSection,
   messageThreadId = null,
   messagesRouted = false,
   homeHash,
@@ -229,8 +253,8 @@ export default function MobileShell({
    * has no remembered home: nothing is scoped until a home is picked.
    */
   startView?: ShellView;
-  /** Open the More sheet on arrival (the pill's More destination). */
-  startSheetOpen?: boolean;
+  /** Which part of My Hub to open on, when startView is the hub. */
+  startHubSection?: HubSection;
   /**
    * T592/T618: the conversation the address names (#/messages/<id>), from
    * App's single route state; null = the inbox list. The phone inbox and
@@ -254,15 +278,7 @@ export default function MobileShell({
 }) {
   // The agency's operating rules (dose window for Up next).
   const operatingRules = useOperatingRules(session);
-  // DSP-ASSIGNED-SCOPE (founder ruling, 2026-10-31): a DSP's home
-  // picker and scoped home come only from their assigned homes —
-  // membership home plus active assignment sites (sitesVisibleTo, the
-  // same rule the desktop applies). Other roles keep the workspace
-  // list as delivered.
-  const sites =
-    session.roleKey === "dsp"
-      ? sitesVisibleTo(session, workspace.sites, workspace.staff, workspace.assignmentSiteIds)
-      : workspace.sites;
+  const sites = shellSites(session, workspace);
   const [siteId, setSiteId] = useState<string | null>(() => {
     try {
       return window.localStorage.getItem(siteStorageKey(session.userId));
@@ -310,7 +326,7 @@ export default function MobileShell({
   const [chartPersonId, setChartPersonId] = useState<string | null>(null);
   // Where the next hub entry should land: the home compliance band
   // deep-links to My Compliance; the hub tile starts at the hub home.
-  const [hubStartSection, setHubStartSection] = useState<HubSection>("home");
+  const [hubStartSection, setHubStartSection] = useState<HubSection>(startHubSection ?? "home");
   const staffNames = useMemo(
     () => new Map(everyStaff(workspace).map((member) => [member.id, member.name])),
     [workspace],
@@ -329,9 +345,7 @@ export default function MobileShell({
   // T581: true only when Home's "Find a person" opened the Individuals tab,
   // so the People tab itself never pops the keyboard up uninvited.
   const [peopleSearchFocus, setPeopleSearchFocus] = useState(false);
-  const [sheetOpen, setSheetOpen] = useState<boolean>(
-    () => startSheetOpen ?? false,
-  );
+  const [sheetOpen, setSheetOpen] = useState(false);
 
   const tiles = useMemo(
     () =>
@@ -384,7 +398,10 @@ export default function MobileShell({
   const viewFromHistory = useRef(false);
   const viewRef = useRef(view);
   viewRef.current = view;
-  useEffect(() => {
+  // T727: written before the new screen paints or scrolls. Written later, the
+  // old entry was still current while the window went to the top, so Back
+  // found "top" as the place the person had left.
+  useLayoutEffect(() => {
     if (viewFromHistory.current) {
       viewFromHistory.current = false;
       return;
@@ -502,10 +519,9 @@ export default function MobileShell({
 
   // A screen opened by a tap starts at its top, and so does the shell when
   // it comes back from a full page: the window kept that page's scroll, so
-  // Home opened at its bottom. Back and Forward keep the browser's place.
-  useLayoutEffect(() => {
-    if (!viewFromHistory.current) startAtTop();
-  }, [view]);
+  // Home opened at its bottom. Back and Forward keep the place it was left
+  // at (startAtTop leaves those alone).
+  useLayoutEffect(startAtTop, [view]);
 
   // The "Your shift" strip: the signed-in person's own shift today at
   // the picked home, with the accountability engine's counts for its
@@ -542,6 +558,16 @@ export default function MobileShell({
     () => sitesVisibleTo(session, workspace.sites, workspace.staff, workspace.assignmentSiteIds),
     [session, workspace],
   );
+  // T672: the house picked on the Scheduling screen, held here so the
+  // header names the house on view. It never changes the home the rest of
+  // the shell records against; it opens on that home.
+  const [schedPickId, setSchedPickId] = useState<string | null>(null);
+  const schedSite =
+    schedSites.find((site) => site.id === schedPickId) ??
+    schedSites.find((site) => site.id === scopedSite?.id) ??
+    schedSites[0] ??
+    null;
+  const headerSite = view === "scheduling" ? schedSite : scopedSite;
 
   // T562: one source with the desktop — same rows, same unread count.
   const notifRows = notifications.notifications;
@@ -566,6 +592,7 @@ export default function MobileShell({
 
   const pickSite = (id: string) => {
     setSiteId(id);
+    setSchedPickId(null);
     try {
       window.localStorage.setItem(siteStorageKey(session.userId), id);
     } catch {
@@ -611,6 +638,12 @@ export default function MobileShell({
       case "reports":
         setView("reports");
         break;
+      case "documents":
+        nav.openPage("Documents");
+        break;
+      case "binderBoard":
+        nav.openHubTab?.("binder-board");
+        break;
       case "qaReview":
         setView("qa");
         break;
@@ -620,6 +653,9 @@ export default function MobileShell({
       case "individuals":
         setView("people");
         break;
+      case "staff":
+        nav.openPage("Staff");
+        break;
       case "appointments":
         nav.openPage("Appointments");
         break;
@@ -628,6 +664,12 @@ export default function MobileShell({
         break;
       case "houseCard":
         setView("housecard");
+        break;
+      case "pcspReviews":
+        nav.openPage("Extraction review");
+        break;
+      case "signatureSheets":
+        nav.openPage("Acknowledgments");
         break;
     }
   };
@@ -669,7 +711,8 @@ export default function MobileShell({
     else if (id === "people") setView("people");
   };
 
-  const activeNav: BottomNavId = activeBottomNavFor(view);
+  const activeNav = activeBottomNavFor(view);
+  const currentTile = currentTileFor(view);
 
   // The pill shows on EVERY shell screen (batches 28–30) — see
   // shellBottomNavVisible. In the MAR the pass tab bar stacks above
@@ -739,14 +782,15 @@ export default function MobileShell({
           {!workspace.branding?.logoUrl && (
             <span className="msh-brand-agency">{session.agencyName}</span>
           )}
-          {scopedSite && (
-            <span className="msh-brand-home">• {scopedSite.name}</span>
+          {headerSite && (
+            <span className="msh-brand-home">• {headerSite.name}</span>
           )}
         </div>
         <div className="msh-header-actions">
           <button
             type="button"
             className="msh-bell"
+            aria-current={view === "notifications" ? "page" : undefined}
             aria-label={
               unreadCount > 0
                 ? `Notifications, ${unreadCount} unread`
@@ -787,7 +831,7 @@ export default function MobileShell({
       </header>
 
       {view !== "home" && (
-        <div className="msh-subheader">
+        <div className={`msh-subheader${view === "reports" ? " pinned" : ""}`}>
           <button
             type="button"
             className="msh-text-button"
@@ -1178,7 +1222,8 @@ export default function MobileShell({
             session={session}
             sites={schedSites.map((site) => ({ id: site.id, name: site.name }))}
             staff={workspace.staff}
-            initialSiteId={scopedSite?.id ?? null}
+            siteId={schedSite?.id ?? null}
+            onSiteChange={setSchedPickId}
           />
         )}
 
@@ -1404,10 +1449,10 @@ export default function MobileShell({
                       } else if (row.type.startsWith("hr.open_shift")) {
                         if (nav.openHubTab) nav.openHubTab("open-shifts");
                         else nav.openPage("Employee Hub");
-                      } else if (row.type === "appointment.reminder") {
+                      } else if (row.type.startsWith("appointment.")) {
                         const personId = row.deep_link.match(/^\/plans\/([^#/?]+)/)?.[1];
                         const person = workspace.individuals.find((entry) => entry.id === personId);
-                        if (person) nav.openPersonChart(person.name, "chart-appointments");
+                        if (person) nav.openPersonChart(person.name, APPOINTMENTS_TAB_ID);
                       }
                     }}
                   >
@@ -1444,92 +1489,109 @@ export default function MobileShell({
       )}
 
       {sheetOpen && (
-        <MobileSheet
-          title="More"
-          backdropLabel="Close more menu"
-          closeButton
+        <MoreSheet
+          tiles={sheetTiles}
+          currentTile={currentTile}
+          userName={session.fullName}
+          onTile={openTile}
+          onSwitchHome={sites.length > 1 ? () => setView("sites") : undefined}
+          onDesktopView={() => onDesktopView({ view, siteId: scopedSite?.id ?? null })}
+          onSignOut={onSignOut}
           onClose={() => setSheetOpen(false)}
-        >
-          <div className="msh-list">
-              {sheetTiles.map((tile) => {
-                const Icon = TILE_ICONS[tile.id];
-                return (
-                  <button
-                    key={tile.id}
-                    type="button"
-                    className="msh-row"
-                    onClick={() => {
-                      setSheetOpen(false);
-                      openTile(tile.id);
-                    }}
-                  >
-                    <span className="msh-tile-icon" aria-hidden="true">
-                      <Icon size={22} />
-                    </span>
-                    <span className="msh-row-main">
-                      <strong>{tile.label}</strong>
-                      <small>{tile.hint}</small>
-                    </span>
-                    <span className="msh-chevron" aria-hidden="true">
-                      ›
-                    </span>
-                  </button>
-                );
-              })}
-              {sites.length > 1 && (
-              <button
-                type="button"
-                className="msh-row"
-                onClick={() => {
-                  setSheetOpen(false);
-                  setView("sites");
-                }}
-              >
-                <span className="msh-row-main">
-                  <strong>Switch home</strong>
-                  <small>Scope everything to another home</small>
-                </span>
-                <span className="msh-chevron" aria-hidden="true">
-                  ›
-                </span>
-              </button>
-              )}
-              <button
-                type="button"
-                className="msh-row"
-                onClick={() => {
-                  setSheetOpen(false);
-                  onDesktopView({ view, siteId: scopedSite?.id ?? null });
-                }}
-              >
-                <span className="msh-row-main">
-                  <strong>Desktop view</strong>
-                  <small>Use the full desktop layout</small>
-                </span>
-                <span className="msh-chevron" aria-hidden="true">
-                  ›
-                </span>
-              </button>
-              {/* T653: signing out was only behind the initials button. */}
-              <button
-                type="button"
-                className="msh-row"
-                onClick={() => {
-                  setSheetOpen(false);
-                  onSignOut();
-                }}
-              >
-                <span className="msh-tile-icon" aria-hidden="true">
-                  <LogOut size={22} />
-                </span>
-                <span className="msh-row-main">
-                  <strong>Sign out</strong>
-                  <small>Signed in as {session.fullName}</small>
-                </span>
-              </button>
-          </div>
-        </MobileSheet>
+        />
       )}
     </div>
+  );
+}
+
+/**
+ * The More sheet, on shell screens and (through PlatformBottomNav) on the full
+ * pages the shell opens. It lies over whatever is on screen: opening it never
+ * moves the person or the address.
+ */
+export function MoreSheet({
+  tiles,
+  currentTile,
+  userName,
+  onTile,
+  onSwitchHome,
+  onDesktopView,
+  onSignOut,
+  onClose,
+}: {
+  tiles: MobileTile[];
+  /** The row for the screen underneath, marked "You are here". */
+  currentTile: MobileTileId | null;
+  userName: string;
+  onTile: (id: MobileTileId) => void;
+  /** Absent when the person has only one home. */
+  onSwitchHome?: () => void;
+  onDesktopView: () => void;
+  onSignOut: () => void;
+  onClose: () => void;
+}) {
+  const closeThen = (action: () => void) => () => {
+    onClose();
+    action();
+  };
+  return (
+    <MobileSheet title="More" backdropLabel="Close more menu" closeButton onClose={onClose}>
+      <div className="msh-list">
+        {tiles.map((tile) => {
+          const Icon = TILE_ICONS[tile.id];
+          return (
+            <button
+              key={tile.id}
+              type="button"
+              className="msh-row"
+              aria-current={tile.id === currentTile ? "page" : undefined}
+              onClick={closeThen(() => onTile(tile.id))}
+            >
+              <span className="msh-tile-icon" aria-hidden="true">
+                <Icon size={22} />
+              </span>
+              <span className="msh-row-main">
+                <strong>{tile.label}</strong>
+                <small>{tile.hint}</small>
+              </span>
+              {tile.id === currentTile && <span className="msh-current">You are here</span>}
+              <span className="msh-chevron" aria-hidden="true">
+                ›
+              </span>
+            </button>
+          );
+        })}
+        {onSwitchHome && (
+          <button type="button" className="msh-row" onClick={closeThen(onSwitchHome)}>
+            <span className="msh-row-main">
+              <strong>Switch home</strong>
+              <small>Scope everything to another home</small>
+            </span>
+            <span className="msh-chevron" aria-hidden="true">
+              ›
+            </span>
+          </button>
+        )}
+        <button type="button" className="msh-row" onClick={closeThen(onDesktopView)}>
+          <span className="msh-row-main">
+            <strong>Desktop view</strong>
+            <small>Use the full desktop layout</small>
+          </span>
+          <span className="msh-chevron" aria-hidden="true">
+            ›
+          </span>
+        </button>
+        {/* T653: signing out was only behind the initials button. */}
+        <button type="button" className="msh-row" onClick={closeThen(onSignOut)}>
+          <span className="msh-tile-icon" aria-hidden="true">
+            <LogOut size={22} />
+          </span>
+          <span className="msh-row-main">
+            <strong>Sign out</strong>
+            <small>Signed in as {userName}</small>
+          </span>
+        </button>
+      </div>
+    </MobileSheet>
   );
 }

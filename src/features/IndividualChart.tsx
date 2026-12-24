@@ -20,7 +20,7 @@ import {
   unchartedDosesNote,
   unchartedDosesSinceCount,
 } from "../data/medInventory";
-import { scrollToSectionId } from "./sectionLinks";
+import { APPOINTMENTS_TAB_ID, scrollToSectionId } from "./sectionLinks";
 import { formatCentralTime } from "./mobile/mar";
 import type {
   MedDoseMark,
@@ -49,6 +49,7 @@ import {
   medSupplyStatusFromInventory,
 } from "../data/complianceStatus";
 import { useData } from "../data/DataProvider";
+import { planForReadiness } from "../data/planStaff";
 import {
   canLogPrnDose,
   canRecordDelivery,
@@ -73,9 +74,13 @@ import {
   canCompleteAppointments,
   canManageAppointments,
   canSeeAppointments,
+  caseloadAppointmentsFromWorkspace,
+  type AppointmentDraft,
 } from "../data/appointments";
+import { findAppointmentOverlaps, overlapsToConfirm, saveCheckingOverlap } from "../data/appointmentSafeguards";
 import { openPrintable, printableWithin } from "../data/openFile";
 import { settleWithin } from "../data/settleWithin";
+import { planSignatureLine } from "../data/planSignatures";
 import { IMAGE_LIMIT_MS, imageDataUrlForPdf } from "../data/pdfImage";
 import {
   canEditCover,
@@ -121,6 +126,7 @@ import LifeEventsCard from "./lifeEvents/LifeEventsCard";
 import EmergencySheetCard from "./emergencySheet/EmergencySheetCard";
 import { emergencySheetFacts, loadEmergencySheet } from "./emergencySheet/loadEmergencySheet";
 import MonthlyPacketCard from "./monthlyPacket/MonthlyPacketCard";
+import { readPrintChoices, rememberPrint, type PrintFields } from "../data/printChoices";
 import { loadMonthlyPacket } from "./monthlyPacket/loadMonthlyPacket";
 import { canAccessReportLibrary } from "./reports/reportLibrary";
 import FamilyAccessCard from "./family/FamilyAccessCard";
@@ -405,6 +411,25 @@ export default function IndividualChart({
     return ok;
   }
 
+  // T687: the same overlap check as the Appointments page.
+  const caseloadVisits = () =>
+    caseloadAppointmentsFromWorkspace(workspace?.planStacks ?? [], workspace?.individuals ?? []);
+  const appointmentOverlaps = (id: string | null, draft: AppointmentDraft) =>
+    findAppointmentOverlaps({ ...draft, id, individualId, siteId: chartPerson.siteId }, caseloadVisits());
+  async function saveAppointment(
+    id: string | null,
+    draft: AppointmentDraft,
+    save: (overlapConfirmed: boolean) => Promise<unknown>,
+  ): Promise<boolean> {
+    let saved = false;
+    const before = caseloadVisits().find((row) => row.id === id);
+    const overlaps = overlapsToConfirm(before, draft, appointmentOverlaps(id, draft));
+    const ok = await run(async () => {
+      saved = await saveCheckingOverlap({ overlaps, confirm: confirmDialog, save });
+    });
+    return ok && saved;
+  }
+
   async function run(action: () => Promise<void>): Promise<boolean> {
     setError("");
     try {
@@ -420,11 +445,17 @@ export default function IndividualChart({
     }
   }
 
+  // T732: what is printed (or picked to print) here is what the Report
+  // Library opens on. Only looking at a chart changes nothing.
+  const printingHere = (patch: Partial<PrintFields> = {}) =>
+    rememberPrint(chartSession, { individualId, ...patch }, workspace?.individuals ?? []);
+
   // Issue #81: "Print profile" — agency-branded Individual face sheet with the
   // Overview content. Kept distinct from "Generate consultation", which is
   // appointment-scoped.
   async function printProfile(mode: "print" | "download" = "print") {
     if (!workspace) return;
+    printingHere();
     const file = await printableWithin(makeProfile);
     // T600: report what really happened (printed or downloaded) so the
     // Overview can say so; a silent tap was the defect.
@@ -560,6 +591,7 @@ export default function IndividualChart({
       agencyIdentity: chartSession.agencyIdentity,
       logoDataUrl: workspace.branding.logoUrl ?? null,
     });
+    printingHere({ from, to });
     await openPrintable(shiftNotesFileName(chartPerson.name, from, to), doc.output("blob") as Blob, mode);
   }
 
@@ -753,11 +785,19 @@ export default function IndividualChart({
               <EmergencySheetCard
                 profile={profile}
                 facts={emergencySheetFacts(chartPerson, chartStack)}
-                load={() => loadEmergencySheet({ api, session: chartSession, workspace, individualId })}
+                load={() => {
+                  printingHere();
+                  return loadEmergencySheet({ api, session: chartSession, workspace, individualId });
+                }}
               />
               {canAccessReportLibrary(chartSession.roleKey) && (
                 <MonthlyPacketCard
-                  load={(month) => loadMonthlyPacket({ api, session: chartSession, workspace, individualId, month })}
+                  chosenMonth={readPrintChoices(chartSession).shared.monthKey}
+                  onMonth={(monthKey) => printingHere({ monthKey })}
+                  load={(month) => {
+                    printingHere({ monthKey: month });
+                    return loadMonthlyPacket({ api, session: chartSession, workspace, individualId, month });
+                  }}
                 />
               )}
             </>
@@ -806,8 +846,7 @@ export default function IndividualChart({
             <p>{stack.carePlan.title}</p>
             <p>
               {stack.carePlan.versionLabel ? `${stack.carePlan.versionLabel} · ` : ""}
-              {stack.carePlan.signedCount}/{stack.carePlan.assignedCount} assigned
-              staff signed
+              {planSignatureLine(stack.carePlan)}
             </p>
             {stack.carePlan.documentVersionId && (
               <div className="chart-actions">
@@ -1015,15 +1054,18 @@ export default function IndividualChart({
             profile={profile}
             canManage={manageAppointments}
             canComplete={completeAppointments}
+            overlapsFor={appointmentOverlaps}
+            startOnAppointments={initialSection === APPOINTMENTS_TAB_ID}
             onCreate={(draft) =>
-              run(() =>
-                api.createAppointment({
-                  individualId,
-                  ...draft,
-                }).then(() => undefined),
-              ).then(() => undefined)
+              saveAppointment(null, draft, (overlapConfirmed) =>
+                api.createAppointment({ individualId, ...draft, overlapConfirmed }),
+              )
             }
-            onUpdate={(id, draft) => run(() => api.updateAppointment(id, draft)).then(() => undefined)}
+            onUpdate={(id, draft) =>
+              saveAppointment(id, draft, (overlapConfirmed) =>
+                api.updateAppointment(id, { ...draft, overlapConfirmed }),
+              )
+            }
             onDelete={(id) => run(() => api.deleteAppointment(id)).then(() => undefined)}
             onGenerate={generatePacket}
             buildPacketFile={async (appointment, visit) => {
@@ -1416,6 +1458,7 @@ export default function IndividualChart({
             onMarksChanged={() => void loadMedData()}
             photoUrl={person.photoUrl}
             color={person.color}
+            profile={profile}
           />
         )}
 
@@ -1440,6 +1483,11 @@ export default function IndividualChart({
             checklist the first time they are assigned. They check off each
             item, then sign. House manager countersigns.
           </p>
+          {stack.carePlan && (
+            <p className="stack-help">
+              These are training signatures. The PCSP is signed on its own: {planSignatureLine(stack.carePlan)}.
+            </p>
+          )}
           {houseTraining.length === 0 && (
             <p>No assigned staff training sheets yet.</p>
           )}
@@ -1478,6 +1526,7 @@ export default function IndividualChart({
             canViewReadiness={
               canConfigureIspData(chartSession) || hasPermission(chartSession, "acknowledgments.manage")
             }
+            planSignatures={planForReadiness(workspace, individualId)}
             shiftClock={shiftClockFromFacts(
               workspace?.sites.find((site) => site.id === chartPerson.siteId) ?? {
                 dayShiftStart: "06:00",
