@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   SegmentedControl,
   SegmentedControlIndicator,
@@ -52,8 +52,8 @@ import {
   type MarPassMed,
 } from "./mar";
 import MarMonthGrid from "../MarMonthGrid";
-import { AllergyLine, MedFacts } from "../MedVerify";
-import { medFactsLine } from "../../data/medVerify";
+import { AllergyLine, MedFactLines, MedFacts } from "../MedVerify";
+import { startAtTop } from "../../navigation/scrollPlace";
 import { pairMarksWithExceptions } from "../../data/marMonth";
 import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 import "./marPhone.css";
@@ -233,6 +233,24 @@ function VerifyPanel({
       </h3>
       <MedFacts med={med} time={time} />
     </div>
+  );
+}
+
+/**
+ * T758: the open pass's heading. Opened from far down the list, or returned to
+ * from a dose form, the page keeps its scroll; the heading comes into view if
+ * the header or the navigation would cut it, and nothing moves otherwise.
+ */
+function PassTitle({ doseTime }: { doseTime: string }) {
+  const title = useRef<HTMLHeadingElement>(null);
+  // Braces: current browsers return a promise here, which is not a cleanup.
+  useLayoutEffect(() => {
+    title.current?.scrollIntoView({ block: "nearest" });
+  }, []);
+  return (
+    <h3 className="msh-pass-title" ref={title}>
+      {formatDoseTime(doseTime)} pass
+    </h3>
   );
 }
 
@@ -446,7 +464,7 @@ function AdministerForm({
           {error}
         </p>
       )}
-      <div className="msh-form-actions">
+      <div className="msh-form-actions clear-of-nav">
         <button type="button" className="msh-button secondary" onClick={onCancel}>
           Back
         </button>
@@ -649,7 +667,7 @@ function RefillCountForm({
           {error}
         </p>
       )}
-      <div className="msh-form-actions">
+      <div className="msh-form-actions clear-of-nav">
         <button type="button" className="msh-button secondary" onClick={onCancel}>
           Back
         </button>
@@ -733,7 +751,7 @@ function PrnDoseForm({
           {error}
         </p>
       )}
-      <div className="msh-form-actions">
+      <div className="msh-form-actions clear-of-nav">
         <button type="button" className="msh-button secondary" onClick={onCancel}>
           Back
         </button>
@@ -797,6 +815,8 @@ export default function MobileMar({
   }, [personId, dateIso, tab, passTime]);
 
   const person = people.find((row) => row.id === personId) ?? null;
+  // T758: a person's page starts at its top, not where the list was scrolled.
+  useLayoutEffect(startAtTop, [personId]);
   // The agency's med-pass window places each pass on the timeline.
   const rules = useOperatingRules(session);
   const nowMinutes = hhmmToMinutes(centralNowHhmm());
@@ -1089,7 +1109,9 @@ export default function MobileMar({
                       <span className="msh-tl-node" aria-hidden="true" />
                       <span className="msh-tl-body">
                         <span className="msh-tl-head">
-                          <span className="msh-tl-time">{formatDoseTime(pass.doseTime)}</span>
+                          <span className="msh-tl-time">
+                            <small>Scheduled time</small> {formatDoseTime(pass.doseTime)}
+                          </span>
                           <span className="msh-tl-state">{PASS_STATE_LABEL[state]}</span>
                         </span>
                         <span className="msh-tl-meds">
@@ -1098,10 +1120,8 @@ export default function MobileMar({
                               key={med.inventory.medicationId}
                               className={med.mark ? "msh-tl-med is-recorded" : "msh-tl-med"}
                             >
-                              <strong>
-                                {med.inventory.medicationName} {med.inventory.strength}
-                              </strong>
-                              <span>{medFactsLine(med.inventory)}</span>
+                              <strong>{med.inventory.medicationName}</strong>{" "}
+                              <MedFactLines med={med.inventory} />
                             </span>
                           ))}
                         </span>
@@ -1126,7 +1146,7 @@ export default function MobileMar({
           >
             ‹ All passes
           </button>
-          <h3 className="msh-pass-title">{formatDoseTime(activePass.doseTime)} pass</h3>
+          <PassTitle doseTime={activePass.doseTime} />
           <p className="msh-pass-summary">{passSummaryText(activePass)}</p>
           <div className="msh-list">
             {activePass.meds.map((med) => {
@@ -1157,10 +1177,11 @@ export default function MobileMar({
                       <Pill size={22} />
                     </span>
                     <span className="msh-row-main">
-                      <strong>
-                        {med.inventory.medicationName} {med.inventory.strength}
-                      </strong>
-                      <span className="msh-med-facts">{medFactsLine(med.inventory)}</span>
+                      <strong>{med.inventory.medicationName}</strong>
+                      <MedFactLines
+                        med={med.inventory}
+                        time={`${formatDoseTime(activePass.doseTime)} Central`}
+                      />
                       <small>{frequencyText(med.inventory.doseTimes)}</small>
                       <small className="msh-status-text">
                         {doseStatusText(med.mark)}
@@ -1286,10 +1307,8 @@ export default function MobileMar({
                   <Pill size={22} />
                 </span>
                 <span className="msh-row-main">
-                  <strong>
-                    {item.medicationName} {item.strength}
-                  </strong>
-                  <span className="msh-med-facts">{medFactsLine(item)}</span>
+                  <strong>{item.medicationName}</strong>
+                  <MedFactLines med={item} />
                   <small>As needed (PRN)</small>
                   <small>
                     {item.prnDosesSinceDelivery} dose
