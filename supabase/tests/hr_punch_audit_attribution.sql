@@ -6,7 +6,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(7);
+select plan(8);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -18,7 +18,8 @@ insert into sites(id,agency_id,program_id,name) values
 insert into auth.users(id,email) values
  ('dac20000-0000-0000-0000-000000000002','hc1b-hm@example.invalid'),
  ('dac20000-0000-0000-0000-000000000003','hc1b-dsp@example.invalid');
-update profiles set must_change_password = false where id::text like 'dac20000-%';
+update profiles set must_change_password = false, home_agency_id = 'aac20000-0000-0000-0000-000000000001'
+ where id::text like 'dac20000-%';
 update profiles set full_name='Test Manager'
  where id='dac20000-0000-0000-0000-000000000002';
 update profiles set full_name='Test Staff'
@@ -39,6 +40,10 @@ select ok((select detail like '%Test Manager%' and detail like '%Test Staff%'
            from audit_events
            where agency_id='aac20000-0000-0000-0000-000000000001' and action='timeclock.punch_added'),
   'The punch-added audit detail names the manager and the staff member');
+select ok((select detail like '%' || to_char((now() - interval '1 hour') at time zone 'America/Chicago', 'FMHH12:MI AM') || '%'
+           from audit_events
+           where agency_id='aac20000-0000-0000-0000-000000000001' and action='timeclock.punch_added'),
+  'The time in the sentence is the home''s local time');
 select is((select metadata->>'actor_name' from audit_events
            where agency_id='aac20000-0000-0000-0000-000000000001' and action='timeclock.punch_added'),
   'Test Manager', 'The punch-added audit metadata names the actor');
