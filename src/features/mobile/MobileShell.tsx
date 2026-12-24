@@ -1220,7 +1220,7 @@ export default function MobileShell({
           <MobileScheduling
             api={api}
             session={session}
-            sites={schedSites.map((site) => ({ id: site.id, name: site.name }))}
+            sites={schedSites}
             staff={workspace.staff}
             siteId={schedSite?.id ?? null}
             onSiteChange={setSchedPickId}

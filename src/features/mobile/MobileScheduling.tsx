@@ -9,7 +9,7 @@ import { cancelPostingQuestion, type HrOpenShift } from "../../data/openShifts";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import { AppSelect } from "../../components/AppSelect";
 import { can } from "../../data/status";
-import { canEditSiteReview } from "../../data/siteReview";
+import { canEditSiteReview, normalizeSiteFacts, type SiteFacts } from "../../data/siteReview";
 import {
   accountabilityStateLabel,
   type ShiftAccountability,
@@ -25,6 +25,7 @@ import {
   weekDates,
 } from "../coverage/coverageWeek";
 import { centralTodayIso, formatCentralTime } from "./mar";
+import AddShiftSheet from "./AddShiftSheet";
 import MobileSheet from "./MobileSheet";
 import { ConfirmShiftRemoval } from "../scheduling/ShiftSafeguards";
 import {
@@ -75,7 +76,8 @@ export default function MobileScheduling({
 }: {
   api: ComplyraApi;
   session: SessionUser;
-  sites: { id: string; name: string }[];
+  /** With each house's usual shift hours, to say which are not covered. */
+  sites: ({ id: string; name: string } & Partial<SiteFacts>)[];
   staff: SchedStaffChoice[];
   /** T672: the shell holds the picked house, so its header can name it. */
   siteId: string | null;
@@ -98,6 +100,8 @@ export default function MobileScheduling({
   const [assignShift, setAssignShift] = useState<HrShift | null>(null);
   // T588: the shift waiting on "Yes, cancel the shift".
   const [removing, setRemoving] = useState<HrShift | null>(null);
+  /** The sheet that puts a new shift on this week. */
+  const [adding, setAdding] = useState(false);
   const loadTicket = useRef(0);
 
   const canManage =
@@ -331,6 +335,19 @@ export default function MobileScheduling({
         {dayHeading(dates[0])} to {dayHeading(dates[6])} · The person on a
         shift is accountable for everything due in its window.
       </p>
+      {canManage && site && (
+        <button
+          type="button"
+          className="msh-button primary block"
+          disabled={busy}
+          onClick={() => {
+            setNotice("");
+            setAdding(true);
+          }}
+        >
+          Assign a shift
+        </button>
+      )}
 
       {error && (
         <p className="msh-alert" role="alert">
@@ -475,6 +492,24 @@ export default function MobileScheduling({
           busy={busy}
           onConfirm={() => void takeOff(removing)}
           onClose={() => setRemoving(null)}
+        />
+      )}
+      {adding && site && (
+        <AddShiftSheet
+          api={api}
+          session={session}
+          site={site}
+          facts={normalizeSiteFacts(site)}
+          siteNames={sites}
+          staff={staff}
+          weekStart={weekStart}
+          todayIso={todayIso}
+          onClose={() => setAdding(false)}
+          onSaved={(message) => {
+            setAdding(false);
+            setNotice(message);
+            void load(site.id, weekStart);
+          }}
         />
       )}
       {assignShift && (

@@ -115,7 +115,7 @@ export interface StaffPick {
 export function staffPicksForShift(input: {
   staff: readonly SchedStaffChoice[];
   todayIso: string;
-  shift: HrShift;
+  shift: Pick<HrShift, "id" | "siteId" | "startsAt" | "endsAt">;
   timeOff: readonly HrTimeOffRequest[];
   allShifts: readonly HrShift[];
 }): StaffPick[] {
