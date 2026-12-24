@@ -163,8 +163,11 @@
   padding: 0;
 }
 
+/* Days outside the list's dates are still buttons, so they stay readable:
+   a quieter surface instead of a faded number. */
 .appointments-cell.muted {
-  opacity: 0.55;
+  background: transparent;
+  color: var(--color-muted);
 }
 
 .appointments-cell.today {

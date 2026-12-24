@@ -25,7 +25,8 @@
   --border: #b59a74;
   --text: #241e18;
   --green: #4d6b42;
-  --red: #b56a4e;
+  /* 4.09:1 under white badge text before; the overdue tone is 6.8:1. */
+  --red: var(--color-overdue-text);
   --white: #ffffff;
   --focus-ring: #b7c4a8;
   --sidebar: 236px;
@@ -318,7 +319,7 @@ button:hover:not(:disabled) {
 .nav-count {
   border-radius: 4px;
   background: var(--color-h-e8dcc8);
-  color: var(--clay);
+  color: var(--color-ink-2);
   padding: 2px 6px;
   font-size: 12px;
 }

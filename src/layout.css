@@ -613,7 +613,10 @@ main .checkbox-row input[type="checkbox"],
   .hc-link-button::after {
     content: "";
     position: absolute;
-    inset: -11px 0;
+    inset-inline: 0;
+    top: 50%;
+    height: max(100%, var(--tap-min));
+    transform: translateY(-50%);
   }
 }
 
@@ -827,4 +830,15 @@ main .checkbox-row input[type="checkbox"],
 }
 .app-shell.mobile-context .menu-grid-cell + .menu-grid-cell {
   border-top: 1px dashed var(--color-h-e2ded7);
+}
+
+/* ---- 10. Finger-sized controls in the mobile view ----
+   Buttons, chips and pickers that a feature sizes at 36 to 41px for a mouse
+   are the full --tap-min here. One rule, so a new page gets it too. */
+.app-shell.mobile-context .page-shell :is(.button, .dash-chip, .activity-link),
+.app-shell.mobile-context .page-shell :is(.cw-segment, .tabs, [role="tablist"]) button,
+.app-shell.mobile-context .page-shell .icon-button,
+.app-shell.mobile-context .sidebar-close,
+.app-shell.mobile-context .page-shell select {
+  min-height: var(--tap-min);
 }
