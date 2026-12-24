@@ -322,6 +322,7 @@ import {
   cleanTransferReason,
   currentHouseStaffIds,
   houseFullMessage,
+  assignedHouseIds,
   transferReasonProblem,
   transferSiteOption,
   type TransferInput,
@@ -2736,6 +2737,8 @@ export interface WorkspaceView {
     hiredOn: string | null;
     /** profiles.supervisor_id — who supervises this staff member. */
     supervisorId?: string | null;
+    /** Houses they are assigned to today besides their home house (rows the viewer may read). */
+    assignedSiteIds?: string[];
     /** T664: absent = active. "deactivated" only appears in deactivatedStaff. */
     accountStatus?: "active" | "not_started" | "deactivated";
   }[];
@@ -4702,6 +4705,7 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
               (s) => s.id === membership.siteId && s.agencyId === session.agencyId,
             )?.name ?? null)
           : null,
+        assignedSiteIds: assignedHouseIds(store.db.assignments, profile.id, today),
         email: profile.email,
         username: profile.username,
         appRole: membership.role,
