@@ -169,6 +169,7 @@ const TILE_TARGETS: Record<Exclude<MobileTileId, "checklists">, TileTarget> = {
   documents: { page: "Documents" },
   binderBoard: { page: "Employee Hub", hubTab: "binder-board" },
   qaReview: { view: "qa" },
+  staff: { page: "Staff" },
 };
 
 export function tileTarget(id: MobileTileId, canPage: (page: string) => boolean): TileTarget {
@@ -185,6 +186,7 @@ const TILE_BY_PAGE: Record<string, MobileTileId> = {
   "Report Library": "reports",
   "QA Review": "qaReview",
   Messages: "messages",
+  Staff: "staff",
 };
 
 /** The More row for a full page, so the sheet can say "You are here". */
