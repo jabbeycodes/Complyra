@@ -6,6 +6,8 @@ import { test, expect, type Page } from "./fixtures";
  * refused, not found, and away from the house. Demo sign-ins only.
  */
 const HR = "tanya.brooks";
+const MANAGER = "james.wilson";
+const MANAGER_ID = "00000000-0000-4000-8000-000000000202";
 const STAFF = { username: "casey.adams", id: "00000000-0000-4000-8000-000000000206" };
 const WILLOW = { id: "00000000-0000-4000-8000-000000000012", name: "Willow House" };
 const AT_HOUSE = { latitude: 38.627, longitude: -90.1994, accuracy: 12 };
@@ -77,6 +79,33 @@ async function allowPhoneClock(page: Page) {
   }, STAFF.id);
 }
 
+/** The house manager reads the same punch in words, never coordinates. */
+async function managerSeesNoLocation(page: Page) {
+  await page.getByRole("button", { name: /^Account menu/ }).click();
+  await page.getByRole("menuitem", { name: /^Sign out/ }).click();
+  await expect(page.getByLabel("Provider code")).toBeVisible();
+  await page.evaluate(() => localStorage.setItem("complyrer.viewMode", "desktop"));
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await signIn(page, MANAGER);
+  // The demo keeps one store per person; the hosted one is shared. Hand the
+  // manager the staff member's saved punches, exactly as they were saved.
+  await page.evaluate(({ staff, manager }) => {
+    const root = JSON.parse(localStorage.getItem("complyrer.hr.v1") ?? "{}");
+    for (const agency of Object.values(root) as Record<string, { punches: { staffId: string }[] }>[]) {
+      if (agency[staff] && agency[manager]) agency[manager].punches.push(...agency[staff].punches.filter((p) => p.staffId === staff));
+    }
+    localStorage.setItem("complyrer.hr.v1", JSON.stringify(root));
+  }, { staff: STAFF.id, manager: MANAGER_ID });
+  await page.reload();
+  await page.locator(".sidebar").getByRole("button", { name: "Employee Hub", exact: true }).click();
+  await page.getByRole("tab", { name: "Attendance" }).click();
+  await expect(page.getByText(/^In .*: No location shared$/)).toBeVisible();
+  await page.getByRole("tab", { name: "Exceptions" }).click();
+  await expect(page.getByText(/^Clocked in at .*\. The phone did not share a location\.$/)).toBeVisible();
+  await expect(page.getByRole("main")).not.toContainText(String(AT_HOUSE.latitude));
+  await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/gps-clock-manager-exceptions.png` });
+}
+
 test.describe("GPS clock-in on the phone", () => {
   const cases = [
     { name: "allowed, at the house", width: 390, position: AT_HOUSE, saved: true, says: null },
@@ -114,6 +143,7 @@ test.describe("GPS clock-in on the phone", () => {
       await page.screenshot({
         path: `${process.env.WALKTHROUGH_DIR}/gps-clock-${c.width}-${c.name.replace(/\W+/g, "-")}.png`,
       });
+      if (c.name === "refused by the person") await managerSeesNoLocation(page);
     });
   }
 });
