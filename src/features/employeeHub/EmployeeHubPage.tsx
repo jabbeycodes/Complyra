@@ -111,6 +111,7 @@ import {
   releaseShiftsForApprovedTimeOff,
   restoreShiftsForCancelledTimeOff,
   shiftsForTimeOffRequest,
+  timeOffShiftWindow,
   type TimeOffCoverageOutcome,
 } from "../../data/timeOffCoverage";
 import {
@@ -3216,10 +3217,8 @@ function TimeOffTab({
     setDecisionNote("");
     if (!impact[request.id]) {
       try {
-        const shifts = await store.listShifts(
-          `${request.startsOn}T00:00:00`,
-          `${request.endsOn}T23:59:59.999`,
-        );
+        const { from, to } = timeOffShiftWindow(request);
+        const shifts = await store.listShifts(from, to);
         setImpact((prev) => ({
           ...prev,
           [request.id]: shiftsForTimeOffRequest(shifts, request),

@@ -1,3 +1,4 @@
+import { agencyDay } from "./agencyDay";
 import {
   canChangeHousePhoneClock,
   PHONE_CLOCK_REFUSED_MESSAGE,
@@ -10552,7 +10553,7 @@ export class LocalApi implements ComplyraApi {
         Date.parse(event.createdAt) >= weekAgo,
     ).length;
     if (uses >= rules.prnFrequencyReviewCount) {
-      const week = givenAt.slice(0, 10);
+      const week = agencyDay(givenAt);
       this.notifyRole({
         userId: null,
         roleKey: "nurse",
@@ -19638,7 +19639,7 @@ export class LocalApi implements ComplyraApi {
         const p = packetById.get(r.packetId);
         if (!p || !r.signedAt) return false;
         const dueDate = p.endsOn ?? addDays(p.startsOn, 14);
-        return r.signedAt.slice(0, 10) <= dueDate;
+        return agencyDay(r.signedAt) <= dueDate;
       }).length;
       const result = scoreDspWeek({
         trainingShare,

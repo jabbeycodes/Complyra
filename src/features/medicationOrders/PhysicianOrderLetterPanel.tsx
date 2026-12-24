@@ -253,7 +253,7 @@ export default function PhysicianOrderLetterPanel({
         <div className="letter-status">
           <p>
             <strong>{ORDER_REQUEST_STATUS_LABELS[open.status]}</strong>
-            {open.printedAt ? ` · Printed ${formatDate(open.printedAt.slice(0, 10))}` : ""}
+            {open.printedAt ? ` · Printed ${formatDate(open.printedAt)}` : ""}
             {` · ${open.items.length} order${open.items.length === 1 ? "" : "s"}`}
             {open.physician.name ? ` · ${open.physician.name}` : ""}
           </p>

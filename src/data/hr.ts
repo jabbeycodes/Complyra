@@ -34,6 +34,7 @@
  *    in summarizeTimecard; the exporter only escapes and formats.
  */
 
+import { agencyDay } from "./agencyDay";
 import { evidenceNames, looselyNames } from "./evidenceMatch";
 import { DEFAULT_OVERTIME_LINES, type OvertimeLines } from "./rules";
 
@@ -3085,13 +3086,13 @@ export function scheduledVsActual(
 
   for (const shift of shifts) {
     if (shift.status !== "published") continue;
-    cell(dateKeyOf(shift.startsAt)).scheduled += Math.max(
+    cell(agencyDay(shift.startsAt)).scheduled += Math.max(
       0,
       Math.round((parseTime(shift.endsAt) - parseTime(shift.startsAt)) / MS_PER_MINUTE),
     );
   }
   for (const segment of pairPunches(punches)) {
-    cell(dateKeyOf(segment.clockIn)).actual += segment.minutes;
+    cell(agencyDay(segment.clockIn)).actual += segment.minutes;
   }
 
   return [...byDate.entries()]
