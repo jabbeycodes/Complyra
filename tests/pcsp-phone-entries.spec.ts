@@ -252,7 +252,7 @@ test("the sheet and Staff readiness say the same sentence, before and after the 
   const signers = before + 1;
   await expect(line).toContainText(`of ${signers} staff asked to sign`);
   const sheetSays = await line.innerText();
-  expect(sheetSays).toContain("also confirm the ISP data");
+  expect(sheetSays).toContain("also asked to confirm the ISP data");
   await page.screenshot({ path: `${SHOTS}/f541-sheet-1440.png` });
   await page.keyboard.press("Escape");
   await page.locator(".sidebar").getByRole("button", { name: "Individuals", exact: true }).click();

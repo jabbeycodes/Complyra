@@ -72,7 +72,7 @@ test("home, house and person staff are counted the same on the sheet and in Staf
   assert.deepEqual([...confirming].sort(), here);
   const open = planForReadiness(workspace, person.id);
   assert.equal(planStaffLine(open, confirming), planStaffLine(open, await ready()));
-  assert.match(planStaffLine(open, confirming), new RegExp(`^PCSP signatures: 0 of ${on.length} staff asked to sign have signed\\. 4 of those ${on.length} also confirm`));
+  assert.match(planStaffLine(open, confirming), new RegExp(`^PCSP signatures: 0 of ${on.length} staff asked to sign have signed\\. 4 of those ${on.length} are also asked to confirm`));
 });
 
 test("the hosted shape: a sheet of 6 beside 8 staff says who is missing, then agrees once updated", async () => {
@@ -88,13 +88,13 @@ test("the hosted shape: a sheet of 6 beside 8 staff says who is missing, then ag
   const before = sheetForReadiness(s.db.rows.filter((row) => row.packetId === packet.id));
   assert.equal(
     planStaffLine(before, await ready()),
-    `PCSP signatures: 0 of ${managers.length + 3} staff asked to sign have signed. 8 staff confirm the ISP data; 5 of them are not on the PCSP sheet yet.`,
+    `PCSP signatures: 0 of ${managers.length + 3} staff asked to sign have signed. 8 staff are asked to confirm the ISP data; 5 of them are not on the PCSP sheet yet.`,
   );
 
   await api.updatePacketRoster(packet.id);
   assert.equal(
     planStaffLine(planForReadiness(await api.loadWorkspace((await api.getSession())!), person.id), await ready()),
-    `PCSP signatures: 0 of ${managers.length + 8} staff asked to sign have signed. 8 of those ${managers.length + 8} also confirm the ISP data.`,
+    `PCSP signatures: 0 of ${managers.length + 8} staff asked to sign have signed. 8 of those ${managers.length + 8} are also asked to confirm the ISP data.`,
   );
 });
 
@@ -127,12 +127,12 @@ test("the sentence in its small cases", () => {
   const line = (ids: string[], confirming: string[]) =>
     planStaffLine(sheetForReadiness(ids.map((userId) => ({ userId, signedAt: null }))), confirming);
   assert.equal(line(["a", "b"], []), "PCSP signatures: 0 of 2 staff asked to sign have signed. Nobody who confirms the ISP data (direct support staff, nurses, house managers) works here yet.");
-  assert.equal(line(["a"], ["a"]), "PCSP signatures: 0 of 1 staff asked to sign have signed. The same staff also confirm the ISP data.");
-  assert.equal(line(["a"], ["b"]), "PCSP signatures: 0 of 1 staff asked to sign have signed. 1 staff confirms the ISP data; 1 of them is not on the PCSP sheet yet.");
-  assert.equal(line([], ["a", "b"]), "PCSP signatures: No staff have been asked to sign it yet. 2 staff confirm the ISP data.");
+  assert.equal(line(["a"], ["a"]), "PCSP signatures: 0 of 1 staff asked to sign have signed. The same staff are also asked to confirm the ISP data.");
+  assert.equal(line(["a"], ["b"]), "PCSP signatures: 0 of 1 staff asked to sign have signed. 1 staff is asked to confirm the ISP data; 1 of them is not on the PCSP sheet yet.");
+  assert.equal(line([], ["a", "b"]), "PCSP signatures: No staff have been asked to sign it yet. 2 staff are asked to confirm the ISP data.");
   // No sheet: the chart's own count, so Staff readiness never says otherwise.
   const chart = { packets: [], planStacks: [{ individualId: "p", carePlan: { documentVersionId: "v2", signedCount: 1, assignedCount: 3 } }] };
-  assert.equal(planStaffLine(planForReadiness(chart, "p"), ["a"]), "PCSP signatures: 1 of 3 staff asked to sign has signed. 1 staff confirms the ISP data.");
+  assert.equal(planStaffLine(planForReadiness(chart, "p"), ["a"]), "PCSP signatures: 1 of 3 staff asked to sign has signed. 1 staff is asked to confirm the ISP data.");
   // A sheet for another version of the plan does not answer for this one.
   const older = { packet: { individualId: "p", documentVersionId: "v1", status: "open" }, rows: [{ userId: "a", signedAt: null }] };
   assert.deepEqual(planForReadiness({ ...chart, packets: [older] }, "p"), planForReadiness(chart, "p"));

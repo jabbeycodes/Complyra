@@ -58,7 +58,7 @@ export function ispConfirmedLine(confirmed: number, asked: number): string {
 
 export function planStaffLine({ count, onSheet }: PlanForReadiness, confirming: readonly string[]): string {
   const signatures = `PCSP signatures: ${planSignatureLine(count)}.`;
-  const confirm = `${confirming.length} staff ${confirming.length === 1 ? "confirms" : "confirm"} the ISP data`;
+  const confirm = `${confirming.length} staff ${confirming.length === 1 ? "is" : "are"} asked to confirm the ISP data`;
   if (confirming.length === 0) {
     return `${signatures} Nobody who confirms the ISP data (direct support staff, nurses, house managers) works here yet.`;
   }
@@ -66,6 +66,6 @@ export function planStaffLine({ count, onSheet }: PlanForReadiness, confirming: 
   const on = new Set(onSheet);
   const missing = confirming.filter((id) => !on.has(id)).length;
   if (missing > 0) return `${signatures} ${confirm}; ${missing} of them ${missing === 1 ? "is" : "are"} not on the PCSP sheet yet.`;
-  if (confirming.length === on.size) return `${signatures} The same staff also confirm the ISP data.`;
-  return `${signatures} ${confirming.length} of those ${on.size} also ${confirming.length === 1 ? "confirms" : "confirm"} the ISP data.`;
+  if (confirming.length === on.size) return `${signatures} The same staff are also asked to confirm the ISP data.`;
+  return `${signatures} ${confirming.length} of those ${on.size} ${confirming.length === 1 ? "is" : "are"} also asked to confirm the ISP data.`;
 }
