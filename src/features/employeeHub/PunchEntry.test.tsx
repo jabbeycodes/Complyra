@@ -272,6 +272,8 @@ describe("punch attribution interactions", () => {
       getTimecardApproval: async () => null,
       listPunchCorrections: async () => [editLedgerEntry],
       listMissedPunchReports: async () => [],
+      listTimecardEvents: async () => [],
+      listTimeOffRequests: async () => [],
       getOvertimeRules: async () => null,
     } as unknown as HrStore;
     const session = {
