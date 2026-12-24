@@ -2536,6 +2536,18 @@ export function timeOffBalanceView(
   };
 }
 
+/**
+ * What the request form says when the hours pass what is available. Submit
+ * stays open: the store holds the balance of record and refuses the request.
+ */
+export function overBalanceWarning(
+  view: Pick<TimeOffBalanceView, "projectedHours"> | null,
+  leaveLabel: string,
+): string | null {
+  if (!view || view.projectedHours >= 0) return null;
+  return `This is more than your available ${leaveLabel} — submitting will be blocked unless a manager adjusts your balance first.`;
+}
+
 /** Only a pending request can be decided; decisions are final. */
 export function assertCanDecideTimeOff(request: Pick<HrTimeOffRequest, "status">): void {
   if (request.status !== "pending") {

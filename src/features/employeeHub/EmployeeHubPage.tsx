@@ -90,6 +90,7 @@ import {
   LEAVE_TYPES,
   ledgerHistory,
   leaveTypeDebitsBalance,
+  overBalanceWarning,
   pendingTimeOffHours,
   TIME_OFF_NOTE_MAX,
   timeOffBalanceView,
@@ -3161,6 +3162,7 @@ function TimeOffTab({
   const preview = debits
     ? timeOffBalanceView(ledger, mine, session.userId, kind, chosenHours)
     : null;
+  const overBalance = overBalanceWarning(preview, LEAVE_TYPE_LABELS[kind]);
   const myUsed = approvedTimeOffHours(mine, session.userId, kind);
   const myPending = pendingTimeOffHours(mine, session.userId, kind);
 
@@ -3610,12 +3612,9 @@ function TimeOffTab({
             )}
           </p>
         )}
-        {preview && preview.projectedHours < 0 && (
+        {overBalance && (
           <p className="hub-balance-line">
-            <span className="hub-balance-warn">
-              This is more than your available {LEAVE_TYPE_LABELS[kind]} — submitting will be
-              blocked unless a manager adjusts your balance first.
-            </span>
+            <span className="hub-balance-warn">{overBalance}</span>
           </p>
         )}
         <div className="hub-form-actions">
