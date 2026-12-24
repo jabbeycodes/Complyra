@@ -584,6 +584,17 @@ function mapPhysicianOrder(row: Record<string, unknown>): PhysicianOrderLine {
     createdAt: String(row.created_at ?? ""),
   };
 }
+import {
+  fileSha256,
+  isSubmissionPath,
+  submissionPath,
+  validateDecision,
+  validateSubmission,
+  type CertificateFile,
+  type CertificateSubmission,
+  type DecideCertificateInput,
+  type SubmitCertificateInput,
+} from "./certificateSubmissions";
 // LIFEPATH-P4 (certificates): expiry countdown + file validation helpers.
 import {
   daysRemaining,
@@ -12983,6 +12994,8 @@ export class HostedApi implements ComplyraApi {
       fileName: (row.file_name as string) ?? null,
       enteredBy: row.entered_by as string,
       createdAt: row.created_at as string,
+      requirementId: (row.requirement_id as string) ?? null,
+      issuer: (row.issuer as string) ?? null,
     };
   }
 
@@ -13131,7 +13144,8 @@ export class HostedApi implements ComplyraApi {
     this.requireCertificateWrite(session);
     const row = await this.fetchCertificateRow(session, id);
     const cert = this.mapCertificate(row);
-    if (cert.filePath) {
+    // A file the staff member sent stays with their submission.
+    if (cert.filePath && !isSubmissionPath(cert.filePath)) {
       await this.client.storage.from("staff-certificates").remove([cert.filePath]);
     }
     const { error } = await this.client.from("staff_certificates").delete().eq("id", id);
@@ -13181,6 +13195,139 @@ export class HostedApi implements ComplyraApi {
       .createSignedUrl(cert.filePath, 300);
     throwIf(error, "Could not open the certificate file.");
     return data!.signedUrl;
+  }
+
+  // Staff-sent certificates (20261224150000). Both writes are one database
+  // call each: the record, its audit entry and its notices land together.
+  private mapSubmission(row: Record<string, unknown>): CertificateSubmission {
+    const text = (key: string) => (row[key] == null ? null : String(row[key]));
+    const day = (key: string) => text(key)?.slice(0, 10) ?? null;
+    return {
+      id: String(row.id),
+      agencyId: String(row.agency_id),
+      userId: String(row.user_id),
+      staffName: (row.staff as { full_name?: string } | null)?.full_name ?? "Unknown staff",
+      status: row.status as CertificateSubmission["status"],
+      certName: String(row.cert_name),
+      requirementId: text("requirement_id"),
+      typeLabel: text("type_label"),
+      issuedOn: day("issued_on") ?? "",
+      expiresOn: day("expires_on"),
+      issuer: text("issuer"),
+      filePath: String(row.storage_path),
+      fileName: String(row.file_name),
+      fileSha256: String(row.file_sha256),
+      sameFileAsOther: row.same_file_as_other === true,
+      submittedAt: String(row.submitted_at),
+      decidedBy: text("decided_by"),
+      decidedAt: text("decided_at"),
+      decisionReason: text("decision_reason"),
+      certificateId: text("certificate_id"),
+    };
+  }
+
+  private submissionRows() {
+    return this.client
+      .from("staff_certificate_submissions")
+      .select("*, staff:profiles!staff_certificate_submissions_user_id_agency_id_fkey(full_name)");
+  }
+
+  async submitCertificate(input: SubmitCertificateInput): Promise<void> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "hub.access");
+    validateSubmission(input, centralTodayIso());
+    const id = crypto.randomUUID();
+    const path = submissionPath(session.agencyId, session.userId, id, input.file.name);
+    const sha = await fileSha256(await input.file.arrayBuffer());
+    const files = this.client.storage.from("staff-certificates");
+    const { error: uploadError } = await files.upload(path, input.file, {
+      contentType: input.file.type || "application/pdf",
+      upsert: false,
+    });
+    if (uploadError) throw new Error("Could not send the file. Check your connection and try again.");
+    const { error } = await this.client.rpc("submit_staff_certificate", {
+      p_id: id,
+      p_agency_id: session.agencyId,
+      p_cert_name: input.certName.trim(),
+      p_issued_on: input.issuedOn,
+      p_expires_on: input.expiresOn,
+      p_issuer: input.issuer,
+      p_requirement_id: input.requirementId,
+      p_type_label: input.typeLabel,
+      p_storage_path: path,
+      p_file_name: input.file.name.slice(-255),
+      p_file_sha256: sha,
+    });
+    if (error) {
+      // Refused (e.g. already sent). The database lets the sender remove only
+      // a file that never became a submission.
+      await files.remove([path]).catch(() => undefined);
+      throwIf(error, "Could not send the certificate.");
+    }
+  }
+
+  async listMyCertificateSubmissions(): Promise<CertificateSubmission[]> {
+    const session = await this.requireSession();
+    const { data, error } = await this.submissionRows()
+      .eq("agency_id", session.agencyId)
+      .eq("user_id", session.userId)
+      .order("submitted_at", { ascending: false });
+    throwIf(error, "Could not load the certificates you sent.");
+    return (data ?? []).map((row) => this.mapSubmission(row as Record<string, unknown>));
+  }
+
+  async listCertificateSubmissions(): Promise<CertificateSubmission[]> {
+    const session = await this.requireSession();
+    this.requireCertificateWrite(session);
+    const [waiting, decided] = await Promise.all([
+      this.submissionRows().eq("agency_id", session.agencyId).eq("status", "pending")
+        .order("submitted_at", { ascending: true }),
+      this.submissionRows().eq("agency_id", session.agencyId).neq("status", "pending")
+        .order("decided_at", { ascending: false }).limit(30),
+    ]);
+    throwIf(waiting.error ?? decided.error, "Could not load certificates to review.");
+    return [...(waiting.data ?? []), ...(decided.data ?? [])]
+      .map((row) => this.mapSubmission(row as Record<string, unknown>));
+  }
+
+  async decideCertificateSubmission(input: DecideCertificateInput): Promise<void> {
+    const session = await this.requireSession();
+    this.requireCertificateWrite(session);
+    validateDecision(input, centralTodayIso());
+    const { error } = await this.client.rpc("decide_staff_certificate", input.approve
+      ? {
+          p_id: input.submissionId,
+          p_approve: true,
+          p_cert_name: input.certName.trim(),
+          p_issued_on: input.issuedOn,
+          p_expires_on: input.expiresOn,
+          p_issuer: input.issuer,
+          p_requirement_id: input.requirementId,
+          p_replace_id: input.replaceCertificateId,
+        }
+      : { p_id: input.submissionId, p_approve: false, p_reason: input.reason.trim() });
+    throwIf(error, "Could not save your decision.");
+    notifyReadinessChanged();
+  }
+
+  async certificateSubmissionFile(id: string): Promise<CertificateFile> {
+    await this.requireSession();
+    const { data: row, error } = await this.client
+      .from("staff_certificate_submissions")
+      .select("storage_path, file_name")
+      .eq("id", id)
+      .maybeSingle();
+    throwIf(error, "Could not open the certificate file.");
+    if (!row) throw new Error("You do not have permission to do that.");
+    const file = row as { storage_path: string; file_name: string };
+    // Downloaded with the caller's own session: no shareable link is made.
+    const { data, error: fileError } = await this.client.storage.from("staff-certificates").download(file.storage_path);
+    if (fileError || !data) throw new Error("Could not open the certificate file.");
+    return {
+      bytes: new Uint8Array(await data.arrayBuffer()),
+      contentType: data.type || "application/pdf",
+      fileName: file.file_name,
+    };
   }
   // ===== AUDIT-READINESS HOSTED (corrective actions) =====
   // AUDIT-READINESS: corrective-action workflow (HostedApi, Supabase).

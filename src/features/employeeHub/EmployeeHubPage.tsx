@@ -212,6 +212,7 @@ import {
   StaffingPatternRow,
 } from "./StaffingBoard";
 import { BinderTab } from "../newHireBinder/BinderPanel";
+import { useMyCertificates } from "../certificates/MyCertificateUploads";
 import ReadinessDonut from "../personalCompliance/ReadinessDonut";
 import {
   NO_ITEMS_ASSIGNED_TEXT,
@@ -2605,6 +2606,7 @@ export function MyComplianceTab({
   // compliance card and the phone band draw their donut from — no second
   // scoring path, no extra fetch.
   const summary = summarizePersonalCompliance(items);
+  const certificates = useMyCertificates(session, own.readiness);
   // The donut renders wherever this tab renders its population: an empty
   // ring (not assessed) when the population is genuinely empty — never
   // silently absent beside a list.
@@ -2619,6 +2621,7 @@ export function MyComplianceTab({
         {DUE_SOON_DAYS} days are flagged.
       </p>
       {error && <div className="hub-error" role="alert">{error}</div>}
+      {!loading && evidence && certificates.panel}
       <div className={`hub-compliance-layout${showDonut ? " has-donut" : ""}`}>
         {!loading && evidence && (
           <div className="readiness-self hub-compliance-verdict" aria-label="My readiness">
@@ -2666,6 +2669,7 @@ export function MyComplianceTab({
                         {item.evidenceNote ? ` · ${item.evidenceNote}` : ""}
                         {item.dueOn ? ` · due ${fmtDate(item.dueOn)}` : ""}
                       </span>
+                      {certificates.rowAction(item)}
                     </div>
                     <span className={statusClass(item.status)}>{item.status.replace(/_/g, " ")}</span>
                   </li>

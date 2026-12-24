@@ -1449,6 +1449,11 @@ export default function MobileShell({
                       } else if (row.type.startsWith("hr.open_shift")) {
                         if (nav.openHubTab) nav.openHubTab("open-shifts");
                         else nav.openPage("Employee Hub");
+                      } else if (row.type === "certificate.submitted") {
+                        nav.openPage("Certificates");
+                      } else if (row.type === "certificate.approved" || row.type === "certificate.rejected") {
+                        setHubStartSection("compliance");
+                        setView("hub");
                       } else if (row.type.startsWith("appointment.")) {
                         const personId = row.deep_link.match(/^\/plans\/([^#/?]+)/)?.[1];
                         const person = workspace.individuals.find((entry) => entry.id === personId);

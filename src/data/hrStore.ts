@@ -3607,7 +3607,7 @@ export class SupabaseHrStore implements HrStore {
     try {
       const { data, error } = await this.client
         .from("staff_certificates")
-        .select("cert_name, expires_on")
+        .select("*")
         .eq("agency_id", this.agencyId)
         .eq("user_id", staffId);
       throwIf(error, "certificates");
@@ -3615,6 +3615,7 @@ export class SupabaseHrStore implements HrStore {
         key: String(r.cert_name ?? ""),
         name: String(r.cert_name ?? ""),
         expiresOn: String(r.expires_on ?? ""),
+        requirementId: r.requirement_id == null ? null : String(r.requirement_id),
       }));
     } catch {
       // Best effort: evidence stays empty where the schema is unavailable.
