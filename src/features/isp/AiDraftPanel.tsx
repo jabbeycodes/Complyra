@@ -365,6 +365,12 @@ export default function AiDraftPanel({
         {listening && <p className="ai-draft-listening">Listening… speak naturally, then tap Stop.</p>}
         {dictationPaused && <p className="ai-draft-note">{dictationPaused}</p>}
       </div>
+      {/* Above the buttons: below them it can be off the screen after a tap. */}
+      {error && (
+        <p className="ai-draft-error" role="alert">
+          {error}
+        </p>
+      )}
       <div className="ai-draft-actions">
         {support?.available && (
           <button type="button" className={btn("secondary")} onClick={toggleDictation} aria-disabled={dictation === "starting"}>
@@ -399,11 +405,6 @@ export default function AiDraftPanel({
         </p>
       )}
       {support && !support.available && <p className="ai-draft-note">{support.reason}</p>}
-      {error && (
-        <p className="ai-draft-error" role="alert">
-          {error}
-        </p>
-      )}
 
       {draft && (
         <div className="ai-draft-result" aria-live="polite">

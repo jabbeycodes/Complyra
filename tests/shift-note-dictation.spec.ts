@@ -135,6 +135,7 @@ for (const width of [390, 1440]) {
     await expect(panel.getByRole("alert")).toHaveText(
       "The microphone is off for Complyrer. Turn it on in your device settings to dictate, or type your notes instead.",
     );
+    await expect(panel.getByRole("alert"), "seen without scrolling").toBeInViewport({ ratio: 1 });
     await expect(panel.getByRole("button", { name: "Dictate" })).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("refused.png") });
     await panel.getByLabel("Your words").fill("She brushed her teeth after one reminder");
