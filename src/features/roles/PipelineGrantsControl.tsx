@@ -11,6 +11,7 @@
  * this person's grant / revoke entries, read from the Activity log itself
  * (api.listActivity, the same reader as the Activity page; no second store).
  */
+import { agencyDay } from "../../data/agencyDay";
 import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Circle } from "lucide-react";
 import { useData } from "../../data/DataProvider";
@@ -142,7 +143,7 @@ export default function PipelineGrantsControl({
                       <>
                         <CheckCircle2 size={12} aria-hidden /> Granted
                         {grant.grantedByName ? ` by ${grant.grantedByName}` : ""} on{" "}
-                        {grant.grantedAt.slice(0, 10)}.
+                        {agencyDay(grant.grantedAt)}.
                       </>
                     ) : (
                       <>

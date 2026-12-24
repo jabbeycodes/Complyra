@@ -583,7 +583,7 @@ export function PersonalSpendingSection({
             {close ? (
               <p className="ps-close-note">
                 <strong>{monthLabel(month)} is closed and signed</strong> by{" "}
-                {close.printedName} on {formatDate(close.signedAt.slice(0, 10))}
+                {close.printedName} on {formatDate(close.signedAt)}
                 . Closing balance at sign-off:{" "}
                 {formatCents(close.closingBalanceCents)}.{" "}
                 {signoffSummary(close, individualName)}
@@ -1017,7 +1017,7 @@ export function PersonalSpendingSection({
                 <br />
                 Signature: {close.signatureText}
                 <br />
-                Date signed: {formatDate(close.signedAt.slice(0, 10))}
+                Date signed: {formatDate(close.signedAt)}
               </p>
               {close.individualSignoff === "individual_signed" ? (
                 <p>
@@ -1025,7 +1025,7 @@ export function PersonalSpendingSection({
                   <br />
                   Sign-off: the Individual signed this statement.
                   <br />
-                  Date signed: {formatDate(close.signedAt.slice(0, 10))}
+                  Date signed: {formatDate(close.signedAt)}
                 </p>
               ) : (
                 <p>
@@ -1037,7 +1037,7 @@ export function PersonalSpendingSection({
                   <br />
                   Signature: {close.secondStaffSignatureText ?? ""}
                   <br />
-                  Date signed: {formatDate(close.signedAt.slice(0, 10))}
+                  Date signed: {formatDate(close.signedAt)}
                 </p>
               )}
             </>

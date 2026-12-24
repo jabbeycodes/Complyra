@@ -1,3 +1,4 @@
+import { agencyDay } from "../../data/agencyDay";
 import { useCallback, useEffect, useState } from "react";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
@@ -221,7 +222,7 @@ export default function MobileBinder({
                         {row.note && <small>{row.note}</small>}
                         {doc && (
                           <small>
-                            {doc.fileName} · uploaded {doc.uploadedAt.slice(0, 10)}
+                            {doc.fileName} · uploaded {agencyDay(doc.uploadedAt)}
                             {doc.status === "verified" &&
                               ` · Verified by ${doc.verifiedByName ?? "HR"} on ${doc.verifiedAt?.slice(0, 10) ?? ""}`}
                             {doc.status === "returned" &&

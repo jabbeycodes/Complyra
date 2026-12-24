@@ -196,16 +196,20 @@ test("Team Schedule corrects a past shift only with a reason", async ({ page }) 
   expect(await stored(page, "past")).toMatchObject({ correctionReason: "Left an hour early" });
 });
 
+async function openPhoneScheduling(page: Page, width: number) {
+  await page.setViewportSize({ width, height: 844 });
+  await signIn(page, "mobile");
+  const home = page.getByRole("heading", { name: "Today at Cedar House" });
+  const picker = page.getByText("Select your home");
+  await expect(home.or(picker).first()).toBeVisible({ timeout: 30_000 });
+  if (await picker.isVisible()) await page.getByRole("button", { name: /Cedar House/ }).first().click();
+  await page.getByRole("navigation", { name: "Mobile" }).getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("dialog", { name: "More" }).getByRole("button", { name: /^Scheduling/ }).click();
+}
+
 for (const width of [390, 360]) {
   test(`phone at ${width}px: clashes cannot be picked and a past shift is corrected with a reason`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 844 });
-    await signIn(page, "mobile");
-    const home = page.getByRole("heading", { name: "Today at Cedar House" });
-    const picker = page.getByText("Select your home");
-    await expect(home.or(picker).first()).toBeVisible({ timeout: 30_000 });
-    if (await picker.isVisible()) await page.getByRole("button", { name: /Cedar House/ }).first().click();
-    await page.getByRole("navigation", { name: "Mobile" }).getByRole("button", { name: "More", exact: true }).click();
-    await page.getByRole("dialog", { name: "More" }).getByRole("button", { name: /^Scheduling/ }).click();
+    await openPhoneScheduling(page, width);
 
     const cards = page.locator(".msh-sched-card");
     await cards.filter({ hasText: "Open evening" }).getByRole("button", { name: "Assign", exact: true }).click();
@@ -233,5 +237,57 @@ for (const width of [390, 360]) {
     await save.click();
     await expect(sheet).toBeHidden();
     expect(await stored(page, "past")).toMatchObject({ staffId: TAYLOR, correctionReason: "Taylor covered" });
+  });
+
+  test(`phone at ${width}px: a new shift follows the same rules as a change`, async ({ page }) => {
+    await openPhoneScheduling(page, width);
+    const sheet = page.getByRole("dialog", { name: /^Assign a shift/ });
+    const who = sheet.getByRole("combobox", { name: "Who is working" });
+    const newest = () => page.evaluate(({ agency, sarah, known }) =>
+      JSON.parse(localStorage.getItem("complyrer.hr.v1")!)[agency][sarah].shifts
+        .find((row: { id: string }) => !known.includes(row.id)),
+    { agency: AGENCY, sarah: SARAH, known: SHIFTS.map((row) => row.id) });
+
+    // Tonight, over Jordan's shift at the other house.
+    await page.getByRole("button", { name: "Assign a shift", exact: true }).click();
+    await sheet.getByLabel("Starts").fill("22:15");
+    await sheet.getByLabel("Ends").fill("23:15");
+    await who.click();
+    const working = page.getByRole("group", { name: "Already working then" });
+    await expect(working.getByRole("option", { name: /Jordan Lee.*Already on/ })).toHaveAttribute("aria-disabled", "true");
+    await page.getByRole("group", { name: "Not assigned to this house" }).getByRole("option", { name: /Sarah Mitchell/ }).click();
+    await expect(sheet.getByText(/Sarah Mitchell: .*Needs a written reason/)).toBeVisible({ timeout: 30_000 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    const box = (await who.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    const save = sheet.getByRole("button", { name: "Save shift" });
+    await expect(save).toBeDisabled();
+    await sheet.getByLabel(/^Reason/).fill("Covering a sick call");
+    await save.click();
+    await expect(sheet).toHaveCount(0);
+    expect(await newest()).toMatchObject({ staffId: SARAH, notes: expect.stringContaining("Covering a sick call") });
+    expect((await newest()).notes).toContain("outside");
+
+    // Yesterday evening is over: it is recorded as a correction, and nobody is "notified".
+    await page.evaluate(({ agency, sarah, known }) => {
+      const all = JSON.parse(localStorage.getItem("complyrer.hr.v1")!);
+      all[agency][sarah].shifts = all[agency][sarah].shifts.filter((row: { id: string }) => known.includes(row.id));
+      localStorage.setItem("complyrer.hr.v1", JSON.stringify(all));
+    }, { agency: AGENCY, sarah: SARAH, known: SHIFTS.map((row) => row.id) });
+    await page.getByRole("button", { name: "Assign a shift", exact: true }).click();
+    await sheet.getByRole("combobox", { name: "Day" }).click();
+    await page.getByRole("option", { name: /Sep 11/ }).click();
+    await sheet.getByLabel("Starts").fill("16:00");
+    await sheet.getByLabel("Ends").fill("20:00");
+    await who.click();
+    await page.getByRole("option", { name: /Alex Morgan/ }).click();
+    const correct = sheet.getByRole("button", { name: "Save correction" });
+    await expect(sheet.getByText(/already ended/).first()).toBeVisible();
+    await expect(correct).toBeDisabled();
+    await sheet.getByLabel(/^Reason/).fill("Left off the schedule");
+    await correct.click();
+    await expect(sheet).toHaveCount(0);
+    await expect(page.getByText(/^Past shift corrected: .*Alex Morgan/)).toBeVisible();
+    expect(await newest()).toMatchObject({ staffId: ALEX, correctionReason: "Left off the schedule" });
   });
 }

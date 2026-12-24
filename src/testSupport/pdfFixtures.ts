@@ -101,6 +101,11 @@ export function textPdf(pageCount: number): Uint8Array {
   );
 }
 
+/** A one-page PDF carrying exactly these lines. */
+export function linesPdf(lines: string[]): Uint8Array {
+  return buildPdf([{ content: textStream(lines), usesFont: true, usesImage: false }]);
+}
+
 /**
  * A scanned PDF: every page is a full-page image. With `stamp`, each page
  * also carries a scanner's "Page n of N" text stamp — still a scan.

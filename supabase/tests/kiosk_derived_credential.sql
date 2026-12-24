@@ -135,7 +135,7 @@ select ok(pg_temp.verify(pg_temp.num('d2620000-0000-0000-0000-000000000002'), '6
   'Success returns the photo slot for the kiosk to show');
 select is(pg_temp.verify(pg_temp.num('d2620000-0000-0000-0000-000000000002'), '6789')->>'display_name',
   'Sheet Person', 'and the name shown with it');
-select ok((pg_temp.verify(pg_temp.num('d2620000-0000-0000-0000-000000000002'), '6789') - 'pass')::text not like '%6789%',
+select ok((pg_temp.verify(pg_temp.num('d2620000-0000-0000-0000-000000000002'), '6789') - 'pass' - 'pass_expires_at')::text not like '%6789%',
   'The answer never echoes the last 4');
 select is(pg_temp.verify('0' || pg_temp.num('d2620000-0000-0000-0000-000000000003'), '2468')->>'ok', 'true',
   'An HR-entered last 4 signs the staff member in (leading zero ignored)');

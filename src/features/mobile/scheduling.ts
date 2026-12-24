@@ -111,6 +111,13 @@ export interface StaffPick {
   overlapWarning: string | null;
 }
 
+/** The headings `staffPicksForShift` rows sit under, in its order. */
+export const PICK_GROUP_LABELS: Record<CandidateGroup, string> = {
+  here: "Staff at this house",
+  outside: "Not assigned to this house",
+  unavailable: "Already working then",
+};
+
 /**
  * Who may be put on `shift`: the house's own staff, then people from outside
  * it, then those already on an overlapping shift. Staff with approved time

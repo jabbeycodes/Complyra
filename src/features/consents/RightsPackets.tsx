@@ -1,3 +1,4 @@
+import { agencyDay } from "../../data/agencyDay";
 import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useState } from 'react';
 import { useData } from '../../data/DataProvider';
@@ -145,7 +146,7 @@ export default function RightsPackets({ individualId, attentionOnly = false, sit
           <dt>Reviewed by</dt><dd>{latest.reviewedBy}{latest.signer?.witness ? ` · witness ${latest.signer.witness}` : ''}</dd>
           <dt>Evidence</dt><dd>{latest.status === 'filed' ? 'Signed paper copy filed' : 'Signed in Complyrer'}</dd>
         </>}
-        {awaiting && <><dt>Awaiting</dt><dd>{awaiting.signerName} · started {formatDateLong(awaiting.createdAt.slice(0, 10))}</dd></>}
+        {awaiting && <><dt>Awaiting</dt><dd>{awaiting.signerName} · started {formatDateLong(awaiting.createdAt)}</dd></>}
       </dl>}
       <div className="cx-buttons">
         {manage && awaiting && <>
@@ -165,7 +166,7 @@ export default function RightsPackets({ individualId, attentionOnly = false, sit
         <label>Expected signer<input required value={signerName} onChange={e => setSignerName(e.target.value)} /></label>
         <div className="cx-form-actions"><button type="button" className="button" onClick={() => setStartingFor(null)}>Cancel</button><button className="button primary" disabled={busy}>Start packet</button></div>
       </form>}
-      {history.length > 0 && <details className="cx-history"><summary>Packet history ({history.length})</summary>{history.map(p => <p key={p.id}>{isCompletedRightsPacket(p) ? `Packet date ${p.packetOn} · signed by ${p.signer?.printedName} (${p.signer?.authority}) · ${p.status}` : `Started ${p.createdAt.slice(0, 10)} · awaiting signature · expected signer ${p.signerName}`}</p>)}</details>}
+      {history.length > 0 && <details className="cx-history"><summary>Packet history ({history.length})</summary>{history.map(p => <p key={p.id}>{isCompletedRightsPacket(p) ? `Packet date ${p.packetOn} · signed by ${p.signer?.printedName} (${p.signer?.authority}) · ${p.status}` : `Started ${agencyDay(p.createdAt)} · awaiting signature · expected signer ${p.signerName}`}</p>)}</details>}
     </article>;
     })}
     {completing && <form className="cx-form" onSubmit={e => { e.preventDefault(); void run(async () => {

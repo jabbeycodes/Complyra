@@ -5,7 +5,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(82);
+select plan(83);
 
 insert into agencies (id, name, agency_code, state_code, status) values
  ('a2630000-0000-0000-0000-000000000001', 'Cover sheet test agency', 'COVERTEST-MO', 'MO', 'active'),
@@ -46,6 +46,13 @@ create function pg_temp.as_user(p_user text) returns void language sql as $$
 $$;
 create function pg_temp.sheet() returns uuid language sql stable as $$
   select current_setting('test.sheet')::uuid;
+$$;
+-- A payload without its record ids and timestamps. Both are random digits, so
+-- a search for 4 digits finds them by chance now and then. Only a whole value
+-- in exactly that shape is dropped; digits anywhere else are still found.
+create function pg_temp.without_ids_and_times(p_payload jsonb) returns text language sql immutable as $$
+  select regexp_replace(p_payload::text,
+    '"([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?[+-]\d\d:\d\d)"', '""', 'g');
 $$;
 
 -- ---------------------------------------------------------------- access ---
@@ -260,12 +267,14 @@ select is(cover_sheet_manage('a2630000-0000-0000-0000-000000000001', 'detail', p
   '••••3456', 'HR detail shows the license number masked to its last 4');
 select ok(cover_sheet_manage('a2630000-0000-0000-0000-000000000001', 'detail', pg_temp.sheet())::text !~ '123456789|123-45-6789|1990-04-02|S2110123456',
   'No HR detail field returns the full SSN, date of birth or license number');
-select ok(cover_sheet_manage('a2630000-0000-0000-0000-000000000001', 'list')::text !~ '123456789|123-45-6789|6789|1990-04-02|S2110123456',
+select is(pg_temp.without_ids_and_times('{"id":"aaaa6789-0000-4000-8000-000000003456","at":"2026-12-24T12:44:34.456789+00:00","leak":"6789","note":"id 6789","n":6789}'),
+  '{"n": 6789, "at": "", "id": "", "leak": "6789", "note": "id 6789"}', 'The digit search ignores ids and timestamps and nothing else');
+select ok(pg_temp.without_ids_and_times(cover_sheet_manage('a2630000-0000-0000-0000-000000000001', 'list')) !~ '123456789|123-45-6789|6789|1990-04-02|S2110123456',
   'The tracking list carries no SSN, not even the last 4');
 select is((cover_sheet_manage('a2630000-0000-0000-0000-000000000001', 'detail', pg_temp.sheet())->'section3'->>'sealValid'),
   'true', 'The signature seal, rebuilt from the stored row, verifies');
 select pg_temp.as_user('d2630000-0000-0000-0000-000000000002');
-select ok(cover_sheet_manager('detail', pg_temp.sheet())::text !~ '6789|1990-04-02|3456|Elm St',
+select ok(pg_temp.without_ids_and_times(cover_sheet_manager('detail', pg_temp.sheet())) !~ '6789|1990-04-02|3456|Elm St',
   'The manager''s view carries no protected value and no address');
 reset role;
 select ok(not exists (select 1 from audit_events where agency_id = 'a2630000-0000-0000-0000-000000000001'

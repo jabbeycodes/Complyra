@@ -99,7 +99,8 @@ describe("T746: verify before recording (rendered)", () => {
     setGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const element = dom.window.Element.prototype as unknown as Record<string, unknown>;
     element.getAnimations = () => [];
-    element.scrollIntoView = () => {};
+    // A promise, as current browsers return: an effect must not hand it back.
+    element.scrollIntoView = () => Promise.resolve();
     element.checkVisibility = () => true;
     element.showPopover = () => {};
     element.hidePopover = () => {};
@@ -166,7 +167,12 @@ describe("T746: verify before recording (rendered)", () => {
     const { container, done } = await phone();
     await click(container.querySelector(".msh-person-row"), "person");
     const card = container.querySelector(".msh-tl-button")!.textContent ?? "";
-    for (const fact of ["Simulamine 10 mg tablet", "By mouth · One tablet with food", "Testolol 5 mg", "Route and directions not on file"]) {
+    // T757: each fact carries its own label, and a missing one says so.
+    for (const fact of [
+      "Scheduled time 8:00 AM",
+      "Simulamine Dose 10 mg tablet Route By mouth Directions One tablet with food",
+      "Testolol Dose 5 mg Route Not on file Directions Not on file",
+    ]) {
       assert.ok(card.includes(fact), `${fact} in: ${card}`);
     }
     await done();
@@ -177,7 +183,16 @@ describe("T746: verify before recording (rendered)", () => {
     await click(container.querySelector(".msh-person-row"), "person");
     await click(container.querySelector(".msh-tl-button"), "pass");
     const row = container.querySelector(".msh-med-main")!;
-    assert.ok(row.textContent?.includes("By mouth · One tablet with food"), row.textContent ?? "");
+    assert.ok(
+      row.textContent?.includes(
+        "Dose 10 mg tablet Route By mouth Scheduled time 8:00 AM Central Directions One tablet with food",
+      ),
+      row.textContent ?? "",
+    );
+    // A missing fact is named and does not stop the dose from being recorded.
+    const gap = container.querySelectorAll<HTMLButtonElement>(".msh-med-main")[1];
+    assert.ok(gap.textContent?.includes("Route Not on file"), gap.textContent ?? "");
+    assert.equal(gap.disabled, false);
     await click(row, "med row");
     const form = container.querySelector("form.msh-form")!;
     const check = form.querySelector(".med-verify");
@@ -200,7 +215,7 @@ describe("T746: verify before recording (rendered)", () => {
     const { container, done } = await phone();
     await click(container.querySelector(".msh-person-row"), "person");
     await click(byText(container, "PRN"), "PRN tab");
-    assert.ok(container.textContent?.includes("Under the tongue · One every 6 hours as needed"));
+    assert.ok(container.textContent?.includes("Dose 2 mg Route Under the tongue Directions One every 6 hours as needed"));
     await click(byText(container, "Log dose"), "Log dose");
     const form = container.querySelector("form.msh-form")!;
     const text = form.querySelector(".med-verify")?.textContent ?? "";

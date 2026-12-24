@@ -4,13 +4,12 @@ import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import type { HrShift, HrTimeOffRequest } from "../../data/hr";
 import { createHrStore } from "../../data/hrStore";
-import type { CandidateGroup } from "../../data/shiftEligibility";
 import { createOpenShiftStore } from "../../data/openShiftStore";
 import { cancelPostingQuestion, type HrOpenShift } from "../../data/openShifts";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import { AppSelect } from "../../components/AppSelect";
 import { can } from "../../data/status";
-import { canEditSiteReview } from "../../data/siteReview";
+import { canEditSiteReview, normalizeSiteFacts, type SiteFacts } from "../../data/siteReview";
 import {
   accountabilityStateLabel,
   type ShiftAccountability,
@@ -26,6 +25,7 @@ import {
   weekDates,
 } from "../coverage/coverageWeek";
 import { centralTodayIso, formatCentralTime } from "./mar";
+import AddShiftSheet from "./AddShiftSheet";
 import MobileSheet from "./MobileSheet";
 import { ConfirmShiftRemoval } from "../scheduling/ShiftSafeguards";
 import {
@@ -42,6 +42,7 @@ import { readinessReasonText } from "../../data/staffReadiness";
 import { useAssigneeClearanceWarning } from "../training/clearanceWarning";
 import { AssigneeReadinessFlag } from "../readiness/ReadinessVerdict";
 import {
+  PICK_GROUP_LABELS,
   accountabilityLine,
   shiftCountText,
   shiftTimeLabel,
@@ -78,7 +79,8 @@ export default function MobileScheduling({
 }: {
   api: ComplyraApi;
   session: SessionUser;
-  sites: { id: string; name: string }[];
+  /** With each house's usual shift hours, to say which are not covered. */
+  sites: ({ id: string; name: string } & Partial<SiteFacts>)[];
   staff: SchedStaffChoice[];
   /** T672: the shell holds the picked house, so its header can name it. */
   siteId: string | null;
@@ -101,6 +103,8 @@ export default function MobileScheduling({
   const [assignShift, setAssignShift] = useState<HrShift | null>(null);
   // T588: the shift waiting on "Yes, cancel the shift".
   const [removing, setRemoving] = useState<HrShift | null>(null);
+  /** The sheet that puts a new shift on this week. */
+  const [adding, setAdding] = useState(false);
   const loadTicket = useRef(0);
 
   const canManage =
@@ -339,6 +343,19 @@ export default function MobileScheduling({
         {dayHeading(dates[0])} to {dayHeading(dates[6])} · The person on a
         shift is accountable for everything due in its window.
       </p>
+      {canManage && site && (
+        <button
+          type="button"
+          className="msh-button primary block"
+          disabled={busy}
+          onClick={() => {
+            setNotice("");
+            setAdding(true);
+          }}
+        >
+          Assign a shift
+        </button>
+      )}
 
       {error && (
         <p className="msh-alert" role="alert">
@@ -487,6 +504,24 @@ export default function MobileScheduling({
           onClose={() => setRemoving(null)}
         />
       )}
+      {adding && site && (
+        <AddShiftSheet
+          api={api}
+          session={session}
+          site={site}
+          facts={normalizeSiteFacts(site)}
+          siteNames={sites}
+          staff={staff}
+          weekStart={weekStart}
+          todayIso={todayIso}
+          onClose={() => setAdding(false)}
+          onSaved={(message) => {
+            setAdding(false);
+            setNotice(message);
+            void load(site.id, weekStart);
+          }}
+        />
+      )}
       {assignShift && (
         <AssignSheet
           api={api}
@@ -516,12 +551,6 @@ export default function MobileScheduling({
  * data/shiftEligibility.ts). A shift that is over is corrected here, with a
  * written reason.
  */
-const PICK_GROUP_LABELS: Record<CandidateGroup, string> = {
-  here: "Staff at this house",
-  outside: "Not assigned to this house",
-  unavailable: "Already working then",
-};
-
 const HOLD_REASON_LABELS: Partial<Record<PublishHoldKind, string>> = {
   past: "Reason for the correction (kept with the shift)",
   outside: "Reason for covering from outside this house (kept with the shift)",

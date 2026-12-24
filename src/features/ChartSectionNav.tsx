@@ -54,11 +54,11 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
     if (!root || typeof window === "undefined") return;
     const topbar = document.querySelector<HTMLElement>(".topbar");
     const read = () => {
-      let top = 8;
+      let top = 0;
       if (topbar) {
         const style = window.getComputedStyle(topbar);
         if (style.position === "sticky" || style.position === "fixed") {
-          top = Math.round((parseFloat(style.top) || 0) + topbar.getBoundingClientRect().height + 8);
+          top = Math.round((parseFloat(style.top) || 0) + topbar.getBoundingClientRect().height);
         }
       }
       root.style.setProperty("--chart-nav-top", `${top}px`);

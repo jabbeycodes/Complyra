@@ -1,3 +1,4 @@
+import { agencyDay } from "../data/agencyDay";
 import { everyStaff } from "../data/staffDeactivation";
 import { useCallback, useEffect, useState } from 'react';
 import { useData } from '../data/DataProvider';
@@ -151,7 +152,7 @@ export default function CareScreeningSection({
     {data.plans.filter(p => ['active', 'draft'].includes(p.status)).map(plan => <article className="care-record" key={plan.id}>
       <h3>{plan.title} — {plan.status}</h3>{overdueCare(plan) && <strong>Review overdue</strong>}
       {plan.items.map((item, index) => <div key={index}><h4>{item.need}</h4><p><strong>Goal:</strong> {item.goal}</p><p><strong>Interventions:</strong> {item.interventions}</p><p><strong>Responsible roles:</strong> {item.roles.map(r => roleLabel(r)).join(', ')}</p><p><strong>Review date:</strong> {item.review_on}</p></div>)}
-      {plan.approved_at && <p>Approved {plan.approved_at.slice(0, 10)} by {names(plan.approved_by!)}.</p>}
+      {plan.approved_at && <p>Approved {agencyDay(plan.approved_at)} by {names(plan.approved_by!)}.</p>}
       <div className="chart-actions">
         {plan.status === 'draft' && canApproveCare(session.roleKey) && <button className="button primary" disabled={busy} onClick={() => void save({
           action: 'approve',
