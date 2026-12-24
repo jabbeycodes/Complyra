@@ -9,19 +9,19 @@ import { AlertTriangle, CheckCircle2, Clock3 } from "lucide-react";
 import { formatDate } from "../../components";
 import type { IspReadiness } from "../../data/ispConfiguration";
 import type { ComplyraApi } from "../../data/localApi";
-import { planStaffLine } from "../../data/planStaff";
+import { ispConfirmedLine, planStaffLine, type PlanForReadiness } from "../../data/planStaff";
 
 export default function IspReadinessPanel({
   api,
   programId,
   version = 0,
-  sheetUserIds,
+  planSignatures,
 }: {
   api: Pick<ComplyraApi, "getIspReadiness">;
   programId: string;
   version?: number;
-  /** Who is on this person's open signature sheet; null = none open; absent = not known here. */
-  sheetUserIds?: readonly string[] | null;
+  /** The PCSP's signatures; absent = not known here. */
+  planSignatures?: PlanForReadiness;
 }) {
   const [readiness, setReadiness] = useState<IspReadiness | null>(null);
   const [error, setError] = useState("");
@@ -46,8 +46,8 @@ export default function IspReadinessPanel({
     <div className="isp-readiness" role="region" aria-labelledby={`isp-readiness-${programId}`}>
       <h3 id={`isp-readiness-${programId}`}>Staff readiness</h3>
       <p className="doc-hint">
-        {readiness && sheetUserIds !== undefined
-          ? planStaffLine(sheetUserIds, readiness.rows.map((row) => row.userId))
+        {readiness && planSignatures
+          ? planStaffLine(planSignatures, readiness.rows.map((row) => row.userId))
           : "Counts staff who confirm the published ISP data. The PCSP signature sheet is counted on its own."}
       </p>
       {error && (
@@ -59,7 +59,7 @@ export default function IspReadinessPanel({
         <>
           {readiness.rows.length > 0 && (
             <p className="isp-readiness-summary">
-              {readiness.acknowledgedCount} acknowledged · {readiness.pendingCount} still pending
+              {ispConfirmedLine(readiness.acknowledgedCount, readiness.rows.length)}
             </p>
           )}
           {readiness.blocking.map((reason) => (

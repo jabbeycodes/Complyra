@@ -218,6 +218,37 @@
   font-size: 19px;
 }
 
+/* T752: the Report Library is one long page, and its Home button and name slid
+   under the bar above, cut in half on the way. They stay below it instead.
+   --msh-pinned-end is where they end, for whatever has to stop beneath them. */
+:root {
+  --msh-header-height: calc(var(--tap-min) + 16px + env(safe-area-inset-top, 0px));
+  --msh-pinned-end: calc(var(--msh-header-height) + var(--tap-min) + 12px);
+}
+.msh-subheader.pinned {
+  position: sticky;
+  top: var(--msh-header-height);
+  z-index: 19;
+  padding-block: 4px 8px;
+  background: var(--sand);
+}
+/* A short screen (an iPhone's browser, or any phone on its side) has room for
+   one bar, or an open report's fields end up behind its buttons (T733). The
+   Home row is the one that stays; the bar above it scrolls away with the page. */
+@media (max-height: 700px) {
+  :root {
+    --msh-pinned-end: calc(var(--tap-min) + 12px + env(safe-area-inset-top, 0px));
+  }
+  .msh-header:has(+ .msh-subheader.pinned) {
+    position: relative;
+  }
+  .msh-subheader.pinned {
+    top: env(safe-area-inset-top, 0px);
+    /* Fills the strip beside the camera, so the page never shows above it. */
+    box-shadow: 0 calc(-1 * env(safe-area-inset-top, 0px)) 0 var(--sand);
+  }
+}
+
 .msh-main {
   flex: 1;
   width: 100%;
@@ -1862,14 +1893,22 @@ html:has(.msh-bottomnav-remnant) {
 .app-shell.mobile-context .panel:has(.clear-of-nav) {
   overflow: clip;
 }
-/* An opened report starts right under the header. Up to 720px the page's own
-   scroll padding already clears the header; adding to it wasted a quarter of
-   a short phone (T733). */
-.report-scope-card {
-  scroll-margin-top: calc(84px + env(safe-area-inset-top, 0px));
+/* An opened report, or a control reached by keyboard, stops right under the
+   pinned Home row (T752). Up to 720px the page's own scroll padding already
+   clears the header, so only the rest is added there (T733). */
+.report-scope-card,
+.msh-subheader.pinned + .msh-main.with-nav :is(a, button, input, select) {
+  scroll-margin-top: calc(var(--msh-pinned-end) + 8px);
 }
 @media (max-width: 720px) {
-  .report-scope-card {
+  .report-scope-card,
+  .msh-subheader.pinned + .msh-main.with-nav :is(a, button, input, select) {
+    scroll-margin-top: 44px;
+  }
+}
+@media (max-width: 720px) and (max-height: 700px) {
+  .report-scope-card,
+  .msh-subheader.pinned + .msh-main.with-nav :is(a, button, input, select) {
     scroll-margin-top: 0;
   }
 }

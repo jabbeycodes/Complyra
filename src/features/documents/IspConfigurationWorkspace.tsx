@@ -32,7 +32,7 @@ import { AlertTriangle, CheckCircle2, Clock3, Plus, Send, Trash2 } from "lucide-
 import { Badge } from "../../components";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import { useData } from "../../data/DataProvider";
-import { openSheetUserIds } from "../../data/planStaff";
+import { planForReadiness } from "../../data/planStaff";
 import {
   ISP_FREQUENCY_LABELS,
   ISP_SCALE_KEYS,
@@ -499,7 +499,7 @@ export default function IspConfigurationWorkspace({
               api={api}
               programId={view.published?.id ?? view.program.id}
               version={version}
-              sheetUserIds={openSheetUserIds(workspace?.packets, view.program.individualId)}
+              planSignatures={planForReadiness(workspace, view.program.individualId)}
             />
           )}
         </>

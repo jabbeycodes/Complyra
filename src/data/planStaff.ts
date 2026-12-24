@@ -6,19 +6,37 @@
  * screens show both numbers in this one sentence.
  */
 import { ACKNOWLEDGING_ROLE_KEYS } from "./ispConfiguration";
+import { countSignatures, planSignatureLine, type PlanSignatureCount } from "./planSignatures";
 
-type SheetLike = {
-  packet: { individualId: string; status: string };
-  rows: readonly { userId: string }[];
-};
+type SheetRow = { userId: string; signedAt: string | null };
 
-/** Who is on this person's open signature sheet; null when none is open. */
-export function openSheetUserIds(
-  packets: readonly SheetLike[] | undefined,
+/** What Staff readiness needs to know about the plan's signatures. */
+export interface PlanForReadiness {
+  count: PlanSignatureCount;
+  /** Who is on the open signature sheet; null when none is open. */
+  onSheet: readonly string[] | null;
+}
+
+export function sheetForReadiness(rows: readonly SheetRow[]): PlanForReadiness {
+  return { count: countSignatures(rows), onSheet: rows.map((row) => row.userId) };
+}
+
+/** The chart's own count, with the people on the open sheet for that same plan. */
+export function planForReadiness(
+  workspace:
+    | {
+        packets: readonly { packet: { individualId: string; documentVersionId: string; status: string }; rows: readonly SheetRow[] }[];
+        planStacks: readonly { individualId: string; carePlan: (PlanSignatureCount & { documentVersionId: string | null }) | null }[];
+      }
+    | null
+    | undefined,
   individualId: string,
-): string[] | null {
-  const sheet = packets?.find((row) => row.packet.individualId === individualId && row.packet.status === "open");
-  return sheet ? sheet.rows.map((row) => row.userId) : null;
+): PlanForReadiness {
+  const plan = workspace?.planStacks.find((row) => row.individualId === individualId)?.carePlan;
+  const sheet = workspace?.packets.find(({ packet }) =>
+    packet.individualId === individualId && packet.status === "open" && (!plan || packet.documentVersionId === plan.documentVersionId));
+  if (sheet) return sheetForReadiness(sheet.rows);
+  return { count: plan ?? countSignatures([]), onSheet: null };
 }
 
 /** The staff here who confirm the ISP data; null when this viewer has no staff list for the house. */
@@ -33,16 +51,21 @@ export function confirmingStaffIds(
     .map((row) => row.id);
 }
 
-export function planStaffLine(sheet: readonly string[] | null, confirming: readonly string[]): string {
+/** "3 of 8 staff have confirmed it": the ISP data count, worded apart from the PCSP signatures. */
+export function ispConfirmedLine(confirmed: number, asked: number): string {
+  return `ISP data: ${confirmed} of ${asked} staff ${confirmed === 1 ? "has" : "have"} confirmed it`;
+}
+
+export function planStaffLine({ count, onSheet }: PlanForReadiness, confirming: readonly string[]): string {
+  const signatures = `PCSP signatures: ${planSignatureLine(count)}.`;
   const confirm = `${confirming.length} staff ${confirming.length === 1 ? "confirms" : "confirm"} the ISP data`;
-  if (!sheet) return `${confirm}. No PCSP signature sheet is open.`;
-  const on = new Set(sheet);
-  const missing = confirming.filter((id) => !on.has(id)).length;
-  const people = `${on.size} ${on.size === 1 ? "person is" : "people are"} on the PCSP signature sheet.`;
-  if (missing > 0) return `${people} ${confirm}; ${missing} of them ${missing === 1 ? "is" : "are"} not on the sheet yet.`;
   if (confirming.length === 0) {
-    return `${people} Nobody who confirms the ISP data (direct support staff, nurses, house managers) works here yet.`;
+    return `${signatures} Nobody who confirms the ISP data (direct support staff, nurses, house managers) works here yet.`;
   }
-  if (confirming.length === on.size) return `${people} All of them also confirm the ISP data.`;
-  return `${people} ${confirming.length} of them also ${confirming.length === 1 ? "confirms" : "confirm"} the ISP data.`;
+  if (!onSheet || onSheet.length === 0) return `${signatures} ${confirm}.`;
+  const on = new Set(onSheet);
+  const missing = confirming.filter((id) => !on.has(id)).length;
+  if (missing > 0) return `${signatures} ${confirm}; ${missing} of them ${missing === 1 ? "is" : "are"} not on the PCSP sheet yet.`;
+  if (confirming.length === on.size) return `${signatures} The same staff also confirm the ISP data.`;
+  return `${signatures} ${confirming.length} of those ${on.size} also ${confirming.length === 1 ? "confirms" : "confirm"} the ISP data.`;
 }

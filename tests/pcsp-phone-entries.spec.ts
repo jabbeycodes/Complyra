@@ -72,7 +72,7 @@ test("signature sheets: from More to a sheet, its document, Back, a reload and a
   await open.click();
   await expect(page).toHaveURL(/#\/acknowledgments\/[^/]+$/);
   const sheet = page.getByRole("dialog").first();
-  await expect(sheet.locator(".ack-count-line")).toContainText("PCSP signature sheet");
+  await expect(sheet.locator(".ack-count-line")).toContainText("PCSP signatures:");
   await tall(sheet.getByRole("button"));
   await uncovered(sheet.getByRole("button").last());
   await noSideways(page);
@@ -245,12 +245,12 @@ test("the sheet and Staff readiness say the same sentence, before and after the 
   await expect(line).toBeVisible();
   const rows = page.locator(".ack-sheet tbody tr");
   const before = await rows.count();
-  await expect(line).toContainText(`${before} people are on`);
+  await expect(line).toContainText(`of ${before} staff asked to sign`);
   await page.getByRole("button", { name: /Update staff list/ }).click();
   // The sentence reads much the same before the update lands; the new row does not.
   await expect(rows).toHaveCount(before + 1);
   const signers = before + 1;
-  await expect(line).toContainText(`${signers} people are on`);
+  await expect(line).toContainText(`of ${signers} staff asked to sign`);
   const sheetSays = await line.innerText();
   expect(sheetSays).toContain("also confirm the ISP data");
   await page.screenshot({ path: `${SHOTS}/f541-sheet-1440.png` });
@@ -259,5 +259,14 @@ test("the sheet and Staff readiness say the same sentence, before and after the 
   await page.getByRole("button", { name: /Ellis Hart/ }).first().click();
   const readiness = page.locator("#chart-shift-notes").getByRole("region", { name: "Staff readiness" });
   await expect(readiness).toContainText(sheetSays, { timeout: 20_000 });
+  // T742: every other place that states this plan's count says the same.
+  const count = `1 of ${signers} staff asked to sign has signed`;
+  expect(sheetSays).toContain(count);
+  await expect(readiness).toContainText(/ISP data: \d+ of \d+ staff ha(s|ve) confirmed it/);
+  await expect(page.locator("#chart-pcsp")).toContainText(count);
+  await expect(page.locator("#chart-staff")).toContainText(count);
+  await expect(page.locator(".obligation-card:not(.training-card)", { hasText: "PCSP for Ellis Hart" })).toContainText(count);
   await readiness.screenshot({ path: `${SHOTS}/f541-readiness-1440.png` });
+  await page.evaluate(() => void (location.hash = "#/acknowledgments"));
+  await expect(page.locator(".ack-list tbody tr", { hasText: "Ellis Hart" })).toContainText(count);
 });

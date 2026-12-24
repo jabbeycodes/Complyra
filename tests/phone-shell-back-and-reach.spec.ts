@@ -1,5 +1,5 @@
 import { test as realClock } from "@playwright/test";
-import { test, expect, type Page } from "./fixtures";
+import { test, expect, hubSection, type Page } from "./fixtures";
 
 /**
  * Phone findings of 2026-12-22: Back returns to the place a screen was left
@@ -220,5 +220,5 @@ test("T692: More opens the document records and the Binder Board", async ({ page
   await page.goBack();
   await expect(page.getByRole("heading", { name: "Today at Cedar House" })).toBeVisible();
   await openMore(page, "Binder Board");
-  await expect(page.getByRole("tab", { name: "Binder Board" })).toHaveAttribute("aria-selected", "true");
+  await expect(hubSection(page)).toHaveText("Binder Board");
 });

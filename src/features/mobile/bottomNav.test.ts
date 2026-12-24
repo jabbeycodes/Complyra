@@ -4,6 +4,8 @@ import {
   activeBottomNavFor,
   activeBottomNavForPage,
   currentTileFor,
+  currentTileForPage,
+  tileTarget,
   bottomNavItems,
   moreSheetTiles,
   shellBottomNavVisible,
@@ -12,6 +14,7 @@ import { mobileTiles, type MobileTileContext } from "./tiles";
 import { LocalApi, MemoryStore } from "../../data/localApi";
 import { createEvergreenSeed, DEMO_AGENCY_CODE } from "../../data/seed";
 import { pageVisible } from "../../data/status";
+import { PAGE_SLUGS } from "../../navigation/routes";
 import * as appTypes from "../../data/types";
 
 const DEMO_PASSWORD_VALUE: string = (
@@ -275,6 +278,39 @@ test("T671: the More sheet can mark the screen on view", () => {
   assert.equal(currentTileFor("scheduling"), "scheduling");
   assert.equal(currentTileFor("home"), null);
   assert.equal(currentTileFor("notifications"), null);
+});
+
+test("the More sheet marks the full page under it", () => {
+  assert.equal(currentTileForPage("Appointments"), "appointments");
+  assert.equal(currentTileForPage("Documents"), "documents");
+  assert.equal(currentTileForPage("Employee Hub", "binder-board"), "binderBoard");
+  assert.equal(currentTileForPage("Employee Hub", "payroll"), "myHub");
+  assert.equal(currentTileForPage("Checklist assignments"), "checklists");
+  assert.equal(currentTileForPage("Overview"), null);
+});
+
+test("every page that keeps More marked has a row to mark, and a row's page is that row", () => {
+  const all = mobileTiles(
+    ctx({
+      roleKey: "administrator",
+      permissions: { "hub.access": true, "individuals.view": true, "messages.use": true },
+      canPage: () => true,
+    }),
+  );
+  for (const page of Object.keys(PAGE_SLUGS)) {
+    if (activeBottomNavForPage(page) === "more") assert.ok(currentTileForPage(page), page);
+  }
+  for (const tile of moreSheetTiles(all)) {
+    const target = tileTarget(tile.id, () => true);
+    if ("page" in target) {
+      assert.equal(currentTileForPage(target.page, target.hubTab), tile.id);
+      assert.equal(activeBottomNavForPage(target.page), "more", tile.id);
+    } else {
+      assert.equal(activeBottomNavFor(target.view), tile.id === "health" ? "people" : "more", tile.id);
+    }
+  }
+  // A PM oversees checklists instead of filling one in (T551).
+  assert.deepEqual(tileTarget("checklists", (page) => page !== "Weekly checklist"), { page: "Checklist assignments" });
 });
 
 test("the More sheet carries the tiles the pill does not", () => {

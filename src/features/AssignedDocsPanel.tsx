@@ -1,3 +1,4 @@
+import { planSignatureLine } from "../data/planSignatures";
 import { useState } from "react";
 import { Check, FileText, LockKeyhole, PenLine, Trash2 } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
@@ -939,7 +940,7 @@ function RequiredList({
               </p>
             )}
             <small>
-              {view.signedCount}/{view.assignedCount} assigned staff signed
+              {planSignatureLine(view)}
               {view.item.sourcePage ? ` · p.${view.item.sourcePage}` : ""}
             </small>
             <div className="obligation-actions">

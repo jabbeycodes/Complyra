@@ -11,7 +11,8 @@ import {
 } from "lucide-react";
 import { Badge, formatDateLong } from "../components";
 import { useData } from "../data/DataProvider";
-import { confirmingStaffIds, planStaffLine } from "../data/planStaff";
+import { countSignatures, planSignatureLine } from "../data/planSignatures";
+import { confirmingStaffIds, planStaffLine, sheetForReadiness } from "../data/planStaff";
 import { downloadBlob } from "../data/openFile";
 import { can, isPrivileged } from "../data/status";
 import type { PacketDetail } from "../data/types";
@@ -19,7 +20,6 @@ import type { Plan } from "../domain";
 import {
   buildAcknowledgmentPdf,
   packetFileName,
-  signatureCount,
   sortAcknowledgmentRows,
 } from "../pdf/acknowledgmentPdf";
 import { agencyStateCode, siteLocationFrom } from "../data/siteAddress";
@@ -100,7 +100,7 @@ export default function AcknowledgmentSheet({
         </div>
         <div>
           <dt>Signatures</dt>
-          <dd>{signatureCount(detail.rows)}</dd>
+          <dd>{planSignatureLine(countSignatures(detail.rows))}</dd>
         </div>
       </dl>
       <p className="form-help">
@@ -108,7 +108,7 @@ export default function AcknowledgmentSheet({
         Staff confirm the published ISP data separately, on the chart.
       </p>
       {confirming && (
-        <p className="ack-count-line">{planStaffLine(detail.rows.map((row) => row.userId), confirming)}</p>
+        <p className="ack-count-line">{planStaffLine(sheetForReadiness(detail.rows), confirming)}</p>
       )}
       {document && <DocumentFileActions plan={document} />}
       <div className="table-scroll">

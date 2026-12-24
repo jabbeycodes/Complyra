@@ -41,6 +41,15 @@ insert into staff_assignments(agency_id,user_id,individual_id,site_id,starts_on,
  ('a5410000-0000-0000-0000-000000000001','d5410000-0000-0000-0000-000000000003',null,'c5410000-0000-0000-0000-000000000001','2026-01-01',null),
  ('a5410000-0000-0000-0000-000000000001','d5410000-0000-0000-0000-000000000004','e5410000-0000-0000-0000-000000000001',null,'2026-01-01',null),
  ('a5410000-0000-0000-0000-000000000001','d5410000-0000-0000-0000-000000000005',null,'c5410000-0000-0000-0000-000000000001','2026-01-01',null);
+-- An ended and a future assignment count nowhere. A new row cannot carry
+-- those dates (D68), so they are set on it afterwards, as old data has them.
+insert into staff_assignments(agency_id,user_id,individual_id,site_id,starts_on) values
+ ('a5410000-0000-0000-0000-000000000001','d5410000-0000-0000-0000-000000000006',null,'c5410000-0000-0000-0000-000000000001','2026-01-01'),
+ ('a5410000-0000-0000-0000-000000000001','d5410000-0000-0000-0000-000000000006','e5410000-0000-0000-0000-000000000001',null,'2026-01-01');
+update staff_assignments set ends_on='2026-02-01'
+ where user_id='d5410000-0000-0000-0000-000000000006' and individual_id is null;
+update staff_assignments set starts_on='2999-01-01'
+ where user_id='d5410000-0000-0000-0000-000000000006' and individual_id is not null;
 
 insert into documents(id,agency_id,individual_id,title,kind) values
  ('f5410000-0000-0000-0000-000000000001','a5410000-0000-0000-0000-000000000001','e5410000-0000-0000-0000-000000000001','Plan','pcsp');
