@@ -229,7 +229,7 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
     <div data-tour="training">
       <PageHeading
         title="Training"
-        description="In-home training and site readiness: every item acknowledged or marked N/A, the agency's training-hour minimums, and both signatures before working in-ratio."
+        description="In-home training and site readiness: every item acknowledged or marked N/A, and both signatures, before working in-ratio. Training hours are kept as a record."
       >
         {canRoster && (
           <button className="button" onClick={() => setSelected(session.userId)}>
@@ -309,9 +309,6 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
                     </ul>
                   </div>
                   <div className="clearance-meta">
-                    <span className="muted">
-                      {row.hoursTotal.toFixed(1)}h ({row.hoursWithHm.toFixed(1)}h HM)
-                    </span>
                     <button className="button" onClick={() => setSelected(row.userId)}>
                       Open profile
                     </button>
