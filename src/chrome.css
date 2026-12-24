@@ -118,7 +118,7 @@
     border-color: var(--color-line);
     background: var(--color-sheet-soft);
     color: var(--color-muted);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
   }
   /* Focus: the capsule lifts a step and takes the house focus ring. */
@@ -371,7 +371,7 @@
   font-weight: 800;
 }
 .msh-nav-label {
-  font-size: 12px;
+  font-size: 13px;
 }
 .msh-nav-item:active {
   transform: scale(var(--press-scale));
@@ -586,7 +586,7 @@
 /* No logo: the initials are a round chip like the avatar beside it. */
 .msh-brand .agency-mark:not(.has-logo) {
   border-radius: var(--radius-pill);
-  font-size: 11px;
+  font-size: 13px;
 }
 .msh-brand-agency {
   font-family: var(--font-display);
@@ -756,7 +756,7 @@
   padding-inline: 0;
 }
 .msh-bottomnav[data-count="5"] .msh-nav-label {
-  font-size: 11px;
+  font-size: 13px;
   letter-spacing: 0;
   white-space: nowrap;
 }

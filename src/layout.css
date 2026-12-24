@@ -231,7 +231,7 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
   }
   table[data-stack] > :is(tbody, tfoot) > tr > [data-label]::before {
     content: attr(data-label);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
     letter-spacing: normal;
     text-transform: none;
@@ -356,7 +356,7 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
 }
 :where(.app-shell.mobile-context) table[data-stack] > :is(tbody, tfoot) > tr > [data-label]::before {
   content: attr(data-label);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   letter-spacing: normal;
   text-transform: none;
@@ -741,7 +741,9 @@ main .checkbox-row input[type="checkbox"],
 }
 /* Staff readiness: the reason someone is NOT READY is read whole in the
    mobile view ("Staff training…" was cut off beside the badge). */
-.app-shell.mobile-context table[data-stack] .readiness-reasons-inline {
+.app-shell.mobile-context table[data-stack] .readiness-reasons-inline,
+.data-table .readiness-verdict-block.is-compact .readiness-reasons-inline,
+td .readiness-verdict-block.is-compact .readiness-reasons-inline {
   max-width: none;
   overflow: visible;
   text-overflow: clip;

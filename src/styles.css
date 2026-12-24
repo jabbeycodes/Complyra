@@ -170,7 +170,7 @@ button:hover:not(:disabled) {
   color: var(--clay);
 }
 .brand-tagline {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 650;
   letter-spacing: 0;
   color: var(--color-h-4a4036);
@@ -205,7 +205,7 @@ button:hover:not(:disabled) {
 .agency-picker small {
   display: block;
   color: var(--color-text-quiet);
-  font-size: 12px;
+  font-size: 13px;
   margin-top: 4px;
   white-space: nowrap;
   overflow: hidden;
@@ -226,7 +226,7 @@ button:hover:not(:disabled) {
   border-radius: 8px;
   flex-shrink: 0;
   overflow: hidden;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
 }
 .agency-mark.has-logo {
@@ -265,7 +265,7 @@ button:hover:not(:disabled) {
   object-fit: contain;
 }
 .agency-logo-preview em {
-  font-size: 10px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   text-align: center;
   padding: 4px;
@@ -320,11 +320,11 @@ button:hover:not(:disabled) {
   background: var(--color-h-e8dcc8);
   color: var(--clay);
   padding: 2px 6px;
-  font-size: 12px;
+  font-size: 13px;
 }
 .nav-new {
   color: var(--color-h-4a4036);
-  font-size: 9px;
+  font-size: 13px;
   border: 1px solid var(--color-h-ece9e5);
   border-radius: 4px;
   padding: 3px 4px;
@@ -352,7 +352,7 @@ button:hover:not(:disabled) {
   gap: 7px;
 }
 .assistant-card-top > span {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
   letter-spacing: 0.02em;
   white-space: nowrap;
@@ -363,12 +363,12 @@ button:hover:not(:disabled) {
   color: var(--color-h-726152);
 }
 .assistant-card > span:nth-child(3) {
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.6;
   color: var(--color-h-4a4036);
 }
 .assistant-card b {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   display: flex;
   justify-content: space-between;
@@ -398,7 +398,7 @@ button:hover:not(:disabled) {
 }
 .profile small {
   display: block;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   margin-top: 4px;
   white-space: nowrap;
@@ -424,7 +424,7 @@ button:hover:not(:disabled) {
 .avatar.small {
   width: 28px;
   height: 28px;
-  font-size: 11px;
+  font-size: 13px;
 }
 .avatar.has-photo {
   overflow: hidden;
@@ -544,7 +544,7 @@ button:hover:not(:disabled) {
 kbd {
   white-space: nowrap;
   font-family: inherit;
-  font-size: 11px;
+  font-size: 13px;
   padding: 3px 5px;
   border: 1px solid var(--color-h-eceae6);
   border-radius: 4px;
@@ -621,7 +621,7 @@ kbd {
 }
 .search-results .search-meta {
   color: var(--color-h-6b6257);
-  font-size: 11px;
+  font-size: 13px;
 }
 .search-results strong {
   font-size: 14px;
@@ -629,7 +629,7 @@ kbd {
   color: var(--color-h-5f5145);
 }
 .search-results small {
-  font-size: 12px;
+  font-size: 13px;
   display: block;
   margin-top: 4px;
   color: var(--color-h-4a4036);
@@ -646,7 +646,7 @@ main {
   min-height: calc(100vh - 108px);
 }
 .eyebrow {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 650;
   letter-spacing: 1.7px;
   color: var(--color-h-4a4036);
@@ -774,7 +774,7 @@ h1 {
   border: 0;
   padding: 8px 18px 8px 0;
   color: var(--color-text-quiet);
-  font-size: 12px;
+  font-size: 13px;
   min-height: 32px;
 }
 .scope-divider {
@@ -786,11 +786,11 @@ h1 {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .snapshot-label {
-  font-size: 11px;
+  font-size: 13px;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -828,7 +828,7 @@ h1 {
   color: var(--color-h-5a7756);
 }
 .readiness-banner p {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-86968a);
   margin-top: 5px;
 }
@@ -837,7 +837,7 @@ h1 {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 550;
   color: var(--color-h-6a8b65);
   padding: 8px 0 8px 10px;
@@ -866,7 +866,7 @@ h1 {
   align-items: center;
   justify-content: space-between;
   gap: 5px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .stat-icon {
@@ -922,7 +922,7 @@ h1 {
   align-items: center;
   flex-wrap: wrap;
   gap: 5px;
-  font-size: 10px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   min-height: 15px;
 }
@@ -1035,7 +1035,7 @@ h1 {
   letter-spacing: -0.15px;
 }
 .panel-heading p {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   margin-top: 7px;
 }
@@ -1150,7 +1150,7 @@ h1 {
   }
 }
 .count-pill {
-  font-size: 11px;
+  font-size: 13px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1162,7 +1162,7 @@ h1 {
   font-weight: 500;
 }
 .neutral-count {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   font-weight: 400;
   margin-left: 2px;
@@ -1173,7 +1173,7 @@ h1 {
   justify-content: center;
   gap: 8px;
   color: var(--color-text-quiet);
-  font-size: 11px;
+  font-size: 13px;
   white-space: nowrap;
   padding: 3px 0;
   font-weight: 500;
@@ -1218,7 +1218,7 @@ h1 {
 }
 .risk-copy > span {
   display: block;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   margin-top: 4px;
 }
@@ -1226,7 +1226,7 @@ h1 {
   padding: 0 4px;
 }
 .risk-copy .risk-meta {
-  font-size: 10px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   margin-top: 7px;
 }
@@ -1251,7 +1251,7 @@ h1 {
   padding: 13px var(--panel-inline);
   background: var(--color-h-fdfdfd);
   color: var(--color-text-quiet);
-  font-size: 10px;
+  font-size: 13px;
 }
 .category-panel {
   display: flex;
@@ -1274,12 +1274,12 @@ h1 {
   display: flex;
   justify-content: space-between;
   gap: 10px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   margin-bottom: 8px;
 }
 .category-row strong {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--color-h-4a4036);
 }
@@ -1309,7 +1309,7 @@ h1 {
   padding: 0 var(--panel-inline) 18px;
   display: flex;
   gap: 13px;
-  font-size: 9px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 .category-key > span {
@@ -1383,7 +1383,7 @@ h1 {
   margin-left: 2px;
 }
 .agency-hero-score span {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-d7e2cc);
 }
 .agency-hero-score.warn strong {
@@ -1457,7 +1457,7 @@ h1 {
 }
 .site-score-card > small {
   color: var(--color-h-4a4036);
-  font-size: 12px;
+  font-size: 13px;
 }
 .site-score-value {
   font-family: var(--font-display);
@@ -1478,7 +1478,7 @@ h1 {
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   margin-top: 4px;
 }
@@ -1533,7 +1533,7 @@ h1 {
 }
 .personal-queue-row em {
   font-style: normal;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-8b5e3c);
   white-space: nowrap;
 }
@@ -1544,13 +1544,13 @@ h1 {
   padding-bottom: 12px;
 }
 .right-now-scope {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--color-h-8b5e3c);
   margin-left: 4px;
 }
 .right-now-asof {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   white-space: nowrap;
   padding-top: 4px;
@@ -1610,7 +1610,7 @@ h1 {
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: uppercase;
@@ -1633,7 +1633,7 @@ h1 {
 }
 .right-now-row small {
   display: block;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .right-now-empty {
@@ -1643,7 +1643,7 @@ h1 {
 }
 .right-now-more {
   display: block;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 550;
   color: var(--color-h-8b5e3c);
 }
@@ -1811,13 +1811,13 @@ h1 {
   color: var(--color-h-241e18);
 }
 .personal-compliance-item-main small {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-6b6257);
   text-transform: capitalize;
 }
 .personal-compliance-item-status {
   flex: 0 0 auto;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 650;
   color: var(--color-h-4a4036);
 }
@@ -1907,7 +1907,7 @@ table {
   white-space: nowrap;
 }
 th {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 450;
   color: var(--color-h-4a4036);
   background: var(--color-h-fbfbfb);
@@ -1942,14 +1942,14 @@ td > svg {
   color: var(--color-text-quiet);
 }
 .sites-table th {
-  font-size: 10px;
+  font-size: 13px;
   padding: 11px 15px;
 }
 .sites-table th:first-child {
   padding-left: var(--panel-inline);
 }
 .sites-table td {
-  font-size: 11px;
+  font-size: 13px;
   padding: 13px 15px;
 }
 .sites-table td:first-child {
@@ -1967,13 +1967,13 @@ td > svg {
   padding: 0;
 }
 .site-name strong {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   display: block;
   font-weight: 500;
 }
 .site-name small {
-  font-size: 10px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   display: block;
   margin-top: 4px;
@@ -2002,7 +2002,7 @@ td > svg {
 }
 .site-attention {
   color: var(--color-h-c79782);
-  font-size: 10px;
+  font-size: 13px;
   background: var(--color-h-f8f3eb);
   padding: 4px 6px;
   border-radius: 4px;
@@ -2012,7 +2012,7 @@ td > svg {
   align-items: center;
   gap: 4px;
   color: var(--color-h-9bb498);
-  font-size: 10px;
+  font-size: 13px;
 }
 .activity-list {
   padding: 0 var(--panel-inline);
@@ -2042,7 +2042,7 @@ td > svg {
   flex-shrink: 0;
 }
 .activity-row strong {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--color-h-4a4036);
   line-height: 1.5;
@@ -2050,14 +2050,14 @@ td > svg {
   margin-top: 1px;
 }
 .activity-row p {
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.8;
   color: var(--color-text-quiet);
   margin-top: 4px;
   max-width: 205px;
 }
 .activity-row small {
-  font-size: 9px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   display: block;
   margin-top: 5px;
@@ -2070,7 +2070,7 @@ td > svg {
   padding: 11px var(--panel-inline);
   border-top: 1px solid var(--color-h-f1f0ee);
   margin-top: auto;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-3a3228);
   display: flex;
   align-items: center;
@@ -2105,7 +2105,7 @@ td > svg {
   font-weight: 500;
 }
 .copilot-banner small {
-  font-size: 11px;
+  font-size: 13px;
   display: block;
   margin-top: 5px;
   color: var(--color-text-quiet);
@@ -2115,14 +2115,14 @@ td > svg {
   align-items: center;
   gap: 16px;
   margin-left: auto;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-link);
   white-space: nowrap;
 }
 .page-footer {
   display: flex;
   justify-content: space-between;
-  font-size: 10px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   padding: 20px 0 0;
 }
@@ -2138,14 +2138,14 @@ td > svg {
   gap: 8px;
   background: var(--color-h-fbfbfb);
   color: var(--color-h-4a4036);
-  font-size: 9px;
+  font-size: 13px;
   letter-spacing: 0.6px;
   padding: 0;
 }
 .demo-strip > span:nth-child(2) {
   letter-spacing: 0;
   color: var(--color-text-quiet);
-  font-size: 10px;
+  font-size: 13px;
 }
 .demo-dot {
   width: 4px;
@@ -2155,7 +2155,7 @@ td > svg {
 }
 .demo-strip button {
   min-height: 44px;
-  font-size: 10px;
+  font-size: 13px;
   letter-spacing: 0;
   margin-left: auto;
   display: flex;
@@ -2213,7 +2213,7 @@ td > svg {
 .tabs > button > span {
   margin-left: 5px;
   background: var(--color-h-f0eeeb);
-  font-size: 11px;
+  font-size: 13px;
   padding: 2px 5px;
   border-radius: 4px;
 }
@@ -2265,10 +2265,10 @@ td > svg {
   align-items: center;
   gap: 10px;
   color: var(--color-text-quiet);
-  font-size: 11px;
+  font-size: 13px;
 }
 .filter-right select {
-  font-size: 12px;
+  font-size: 13px;
 }
 .table-title {
   padding: 0;
@@ -2283,7 +2283,7 @@ td > svg {
 }
 .cell-sub {
   display: block;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   margin-top: 6px;
 }
@@ -2291,13 +2291,13 @@ td > svg {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 13px;
 }
 .overdue-text {
   color: var(--color-overdue-text) !important;
 }
 .muted {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 .list-controls {
@@ -2348,7 +2348,7 @@ td > svg {
 .person-card > p {
   display: flex;
   gap: 5px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   align-items: center;
   margin: 9px 0 23px;
@@ -2356,7 +2356,7 @@ td > svg {
 .person-card-progress {
   display: flex;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   margin-bottom: 8px;
 }
@@ -2368,7 +2368,7 @@ td > svg {
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  font-size: 10px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   margin-top: 15px;
 }
@@ -2416,7 +2416,7 @@ td > svg {
   font-size: 16px;
 }
 .add-site-tile > span:last-child {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-241e18);
   max-width: 18ch;
   margin: 0 auto;
@@ -2437,7 +2437,7 @@ td > svg {
 .location-card .heading-actions .button {
   min-height: 44px;
   padding: 6px 8px;
-  font-size: 12px;
+  font-size: 13px;
   white-space: nowrap;
 }
 .location-card .heading-actions .button.full {
@@ -2470,14 +2470,14 @@ td > svg {
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 6px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-6b6156);
   margin-top: 3px;
   overflow-wrap: anywhere;
 }
 .program-tag {
   display: inline-flex;
-  font-size: 10px;
+  font-size: 13px;
   color: var(--color-link);
   padding: 2px 6px;
   border: 1px solid var(--color-h-eeebe7);
@@ -2502,7 +2502,7 @@ td > svg {
   font-size: 13px;
 }
 .location-stat > span {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   line-height: 1.2;
 }
@@ -2513,7 +2513,7 @@ td > svg {
 }
 .location-stat > em {
   font-style: normal;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-8a5340);
   white-space: nowrap;
 }
@@ -2526,18 +2526,18 @@ td > svg {
   padding-top: 8px;
 }
 .location-manager > span:nth-child(2) {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 .location-manager small {
   display: block;
-  font-size: 10px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   margin-top: 4px;
 }
 .location-manager .muted {
   margin-left: auto;
-  font-size: 10px;
+  font-size: 13px;
 }
 .document-name {
   display: flex;
@@ -2564,7 +2564,7 @@ td > svg {
 .document-name small {
   display: block;
   color: var(--color-text-quiet);
-  font-size: 11px;
+  font-size: 13px;
   margin-top: 5px;
 }
 .version {
@@ -2572,11 +2572,11 @@ td > svg {
   background: var(--color-h-f7f6f5);
   padding: 4px 7px;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 .audit-mode {
-  font-size: 12px;
+  font-size: 13px;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -2615,7 +2615,7 @@ td > svg {
 }
 .audit-filters label,
 .form-label {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   display: flex;
   flex-direction: column;
@@ -2650,7 +2650,7 @@ td > svg {
 }
 .audit-summary > div span {
   display: block;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   margin-top: 4px;
 }
@@ -2658,7 +2658,7 @@ td > svg {
   margin-left: auto;
 }
 .quiet-note {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   line-height: 1.8;
   display: flex;
@@ -2707,14 +2707,14 @@ td > svg {
   color: var(--color-text-quiet);
 }
 .timeline-row p {
-  font-size: 12px;
+  font-size: 13px;
   margin-top: 7px;
   color: var(--color-text-quiet);
 }
 .timeline-row time {
   margin-left: auto;
   color: var(--color-text-quiet);
-  font-size: 12px;
+  font-size: 13px;
   white-space: nowrap;
 }
 .settings-panel {
@@ -2748,7 +2748,7 @@ td > svg {
 .settings-row small {
   display: block;
   color: var(--color-text-quiet);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.8;
   margin-top: 6px;
 }
@@ -2945,7 +2945,7 @@ td > svg {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 .detail-status-left {
@@ -2960,7 +2960,7 @@ td > svg {
   border: 0;
   background: none;
   padding: 4px 2px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--color-h-6b5d4f);
   cursor: pointer;
@@ -3013,7 +3013,7 @@ td > svg {
 }
 .detail-grid small {
   display: block;
-  font-size: 12px;
+  font-size: 13px;
   letter-spacing: 0;
   color: var(--color-h-4a4036);
   margin-bottom: 10px;
@@ -3026,7 +3026,7 @@ td > svg {
 }
 .detail-grid span {
   display: block;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   margin-top: 6px;
 }
@@ -3060,7 +3060,7 @@ td > svg {
   line-height: 1.6;
 }
 .source-card small {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   display: block;
   margin-top: 4px;
@@ -3119,7 +3119,7 @@ td > svg {
   overflow-wrap: anywhere;
 }
 .evidence-confirmed small {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-a3b598);
 }
 .review-callout {
@@ -3164,12 +3164,12 @@ td > svg {
   overflow-wrap: anywhere;
 }
 .upload-zone > span {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 .upload-zone input {
   width: 100%;
-  font-size: 12px;
+  font-size: 13px;
   margin-top: 4px;
   padding-left: 40px;
   color: var(--color-text-quiet);
@@ -3229,7 +3229,7 @@ td > svg {
   color: var(--color-link);
 }
 .plan-list small {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   display: block;
   margin-top: 6px;
@@ -3250,7 +3250,7 @@ td > svg {
   color: var(--color-link);
 }
 .version-list small {
-  font-size: 12px;
+  font-size: 13px;
   display: block;
   margin-top: 6px;
   color: var(--color-text-quiet);
@@ -3284,7 +3284,7 @@ td > svg {
 }
 .copilot-disclosure {
   text-align: center;
-  font-size: 10px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   padding: 9px;
   background: var(--color-h-fbfaf8);
@@ -3372,12 +3372,12 @@ td > svg {
   text-align: left;
   padding: 12px 0;
   border-top: 1px solid var(--color-h-efece7);
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-5c8453);
 }
 .answer-source small {
   display: block;
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.8;
   color: var(--color-text-quiet);
   margin-top: 5px;
@@ -3401,7 +3401,7 @@ td > svg {
   color: var(--color-link);
 }
 .notification-row small {
-  font-size: 11px;
+  font-size: 13px;
   display: block;
   margin-top: 6px;
   color: var(--color-text-quiet);
@@ -3625,7 +3625,7 @@ td {
     font-size: 14px;
   }
   .stat-foot {
-    font-size: 12px;
+    font-size: 13px;
   }
   .stat-value {
     font-size: 40px;
@@ -3643,7 +3643,7 @@ td {
     font-size: 13px;
   }
   .risk-copy .risk-meta {
-    font-size: 12px;
+    font-size: 13px;
   }
   .risk-row {
     padding: 19px 0;
@@ -3653,7 +3653,7 @@ td {
     height: 40px;
   }
   .badge {
-    font-size: 11px;
+    font-size: 13px;
   }
   .category-row > div:first-child,
   .category-row strong {
@@ -3663,17 +3663,17 @@ td {
     padding: 7px 0 12px;
   }
   .category-key {
-    font-size: 10px;
+    font-size: 13px;
   }
   .sites-table td,
   .sites-table th {
-    font-size: 12px;
+    font-size: 13px;
   }
   .site-name strong {
     font-size: 14px;
   }
   .site-name small {
-    font-size: 11px;
+    font-size: 13px;
   }
   .sites-table td {
     padding-top: 16px;
@@ -3683,19 +3683,19 @@ td {
     font-size: 13px;
   }
   .activity-row p {
-    font-size: 12px;
+    font-size: 13px;
   }
   .activity-row small {
-    font-size: 11px;
+    font-size: 13px;
   }
   .activity-row {
     padding-bottom: 22px;
   }
   .text-button {
-    font-size: 12px;
+    font-size: 13px;
   }
   .page-footer {
-    font-size: 11px;
+    font-size: 13px;
   }
 }
 @media (max-width: 1190px) {
@@ -3717,7 +3717,7 @@ td {
     gap: 9px;
   }
   .assistant-card-top > span {
-    font-size: 11px;
+    font-size: 13px;
   }
   .brand-tagline {
     letter-spacing: 1.4px;
@@ -3730,7 +3730,7 @@ td {
   }
   .stat-foot {
     white-space: normal;
-    font-size: 10px;
+    font-size: 13px;
   }
   .stat-foot > span:nth-child(2) {
     display: none;
@@ -3739,7 +3739,7 @@ td {
     font-size: 33px;
   }
   .stat-value > .stat-descriptor {
-    font-size: 11px;
+    font-size: 13px;
   }
   .sparkline {
     width: 60px;
@@ -3756,7 +3756,7 @@ td {
     gap: 5px;
   }
   .risk-copy .risk-meta {
-    font-size: 9px;
+    font-size: 13px;
   }
   .panel-heading {
     padding: 0 0 18px;
@@ -3801,17 +3801,17 @@ td {
     align-items: flex-start;
   }
   .heading-row .button {
-    font-size: 12px;
+    font-size: 13px;
     padding: 8px 10px;
   }
   .risk-end .badge {
-    font-size: 9px;
+    font-size: 13px;
   }
   .risk-copy strong {
-    font-size: 12px;
+    font-size: 13px;
   }
   .activity-row p {
-    font-size: 10px;
+    font-size: 13px;
   }
   .topbar-actions {
     gap: 15px;
@@ -3844,7 +3844,7 @@ td {
     font-size: 13px;
   }
   .agency-picker small {
-    font-size: 11px;
+    font-size: 13px;
   }
   .agency-mark {
     width: 28px;
@@ -3857,16 +3857,16 @@ td {
     padding: 12px 9px;
   }
   .assistant-card-top > span {
-    font-size: 11px;
+    font-size: 13px;
   }
   .assistant-card strong {
-    font-size: 12px;
+    font-size: 13px;
   }
   .profile small {
-    font-size: 10px;
+    font-size: 13px;
   }
   .profile strong {
-    font-size: 12px;
+    font-size: 13px;
   }
   main {
     padding-block: 24px 25px;
@@ -3888,10 +3888,10 @@ td {
     font-size: 13px;
   }
   .readiness-banner p {
-    font-size: 11px;
+    font-size: 13px;
   }
   .readiness-banner button {
-    font-size: 11px;
+    font-size: 13px;
     gap: 6px;
   }
   .readiness-symbol {
@@ -3908,7 +3908,7 @@ td {
     font-size: 13px;
   }
   .stat-foot {
-    font-size: 11px;
+    font-size: 13px;
   }
   .stat-foot > span:nth-child(2) {
     display: inline;
@@ -3929,13 +3929,13 @@ td {
     font-size: 14px;
   }
   .risk-copy > span {
-    font-size: 12px;
+    font-size: 13px;
   }
   .risk-copy .risk-meta {
-    font-size: 11px;
+    font-size: 13px;
   }
   .risk-end .badge {
-    font-size: 11px;
+    font-size: 13px;
   }
   .category-list {
     display: grid;
@@ -3943,7 +3943,7 @@ td {
     column-gap: 24px;
   }
   .category-key {
-    font-size: 10px;
+    font-size: 13px;
   }
   .category-key > span:last-child {
     display: flex;
@@ -3960,7 +3960,7 @@ td {
     display: none;
   }
   .activity-row strong {
-    font-size: 11px;
+    font-size: 13px;
   }
   .sites-table th:nth-child(2),
   .sites-table td:nth-child(2) {
@@ -3983,10 +3983,10 @@ td {
     line-height: 1.6;
   }
   .copilot-banner strong {
-    font-size: 12px;
+    font-size: 13px;
   }
   .copilot-banner-action {
-    font-size: 11px;
+    font-size: 13px;
     gap: 5px;
   }
   .page-heading {
@@ -3996,7 +3996,7 @@ td {
     font-size: 26px;
   }
   .page-heading .button {
-    font-size: 12px;
+    font-size: 13px;
   }
   .audit-filters {
     grid-template-columns: repeat(2, 1fr);
@@ -4009,19 +4009,19 @@ td {
     margin-left: 0;
   }
   .timeline-row time {
-    font-size: 10px;
+    font-size: 13px;
   }
   .tabs {
     gap: 18px;
   }
   .tabs > button {
-    font-size: 12px;
+    font-size: 13px;
   }
   .tabs-right select {
     max-width: 120px;
   }
   .stat-value > .stat-descriptor {
-    font-size: 12px;
+    font-size: 13px;
   }
   .stat-label {
     font-size: 13px;
@@ -4050,7 +4050,7 @@ td {
     height: 33px;
   }
   .brand-tagline {
-    font-size: 10px;
+    font-size: 13px;
     letter-spacing: 1.5px;
   }
   .nav-item {
@@ -4066,7 +4066,7 @@ td {
     width: 34px;
   }
   .assistant-card-top > span {
-    font-size: 11px;
+    font-size: 13px;
   }
   .assistant-card strong {
     font-size: 13px;
@@ -4080,7 +4080,7 @@ td {
     font-size: 13px;
   }
   .profile small {
-    font-size: 11px;
+    font-size: 13px;
   }
   .mobile-backdrop {
     position: fixed;
@@ -4125,7 +4125,7 @@ td {
     padding-block: 23px 25px;
   }
   .eyebrow {
-    font-size: 10px;
+    font-size: 13px;
     margin-bottom: 10px;
   }
   .heading-row {
@@ -4157,7 +4157,7 @@ td {
     gap: 10px;
   }
   .date-label {
-    font-size: 11px;
+    font-size: 13px;
     gap: 5px;
   }
   .snapshot-label {
@@ -4170,7 +4170,7 @@ td {
     padding-inline: 7px;
   }
   .select-shell select {
-    font-size: 11px;
+    font-size: 13px;
     padding-right: 0;
   }
   .readiness-banner {
@@ -4179,11 +4179,11 @@ td {
     padding: 13px 12px;
   }
   .readiness-banner strong {
-    font-size: 12px;
+    font-size: 13px;
     line-height: 1.7;
   }
   .readiness-banner p {
-    font-size: 11px;
+    font-size: 13px;
     line-height: 1.7;
   }
   .readiness-banner button {
@@ -4247,7 +4247,7 @@ td {
     white-space: normal;
   }
   .stat-label {
-    font-size: 11px;
+    font-size: 13px;
     gap: 3px;
   }
   .stat-icon {
@@ -4266,11 +4266,11 @@ td {
     font-size: 20px;
   }
   .stat-value > .stat-descriptor {
-    font-size: 11px;
+    font-size: 13px;
     margin-left: 7px;
   }
   .stat-foot {
-    font-size: 10px;
+    font-size: 13px;
     gap: 4px;
     min-height: 23px;
   }
@@ -4294,10 +4294,10 @@ td {
     font-size: 14px;
   }
   .panel-heading p {
-    font-size: 11px;
+    font-size: 13px;
   }
   .text-button {
-    font-size: 10px;
+    font-size: 13px;
     gap: 4px;
   }
   .risk-row {
@@ -4312,14 +4312,14 @@ td {
     width: 16px;
   }
   .risk-copy strong {
-    font-size: 12px;
+    font-size: 13px;
   }
   .risk-copy > span {
-    font-size: 10px;
+    font-size: 13px;
     line-height: 1.7;
   }
   .risk-copy .risk-meta {
-    font-size: 9px;
+    font-size: 13px;
     max-width: 200px;
     line-height: 1.7;
   }
@@ -4330,11 +4330,11 @@ td {
     display: none;
   }
   .risk-end .badge {
-    font-size: 9px;
+    font-size: 13px;
     padding: 4px 5px;
   }
   .priority-footer {
-    font-size: 9px;
+    font-size: 13px;
     padding: 12px var(--panel-inline);
   }
   .category-list {
@@ -4359,7 +4359,7 @@ td {
     padding: 15px 10px;
   }
   .sites-table th {
-    font-size: 10px;
+    font-size: 13px;
     padding: 11px 10px;
   }
   .sites-table td:first-child,
@@ -4374,10 +4374,10 @@ td {
     gap: 7px;
   }
   .site-name strong {
-    font-size: 11px;
+    font-size: 13px;
   }
   .site-name small {
-    font-size: 9px;
+    font-size: 13px;
   }
   .inline-progress {
     gap: 5px;
@@ -4398,11 +4398,11 @@ td {
     font-size: 13px;
   }
   .activity-row p {
-    font-size: 11px;
+    font-size: 13px;
     max-width: none;
   }
   .activity-row small {
-    font-size: 10px;
+    font-size: 13px;
   }
   .activity-row {
     gap: 12px;
@@ -4417,11 +4417,11 @@ td {
     gap: 10px;
   }
   .copilot-banner strong {
-    font-size: 12px;
+    font-size: 13px;
     line-height: 1.5;
   }
   .copilot-banner small {
-    font-size: 10px;
+    font-size: 13px;
     max-width: 250px;
   }
   .copilot-banner-action {
@@ -4436,7 +4436,7 @@ td {
     flex-shrink: 0;
   }
   .page-footer {
-    font-size: 9px;
+    font-size: 13px;
     line-height: 1.8;
     gap: 20px;
   }
@@ -4449,7 +4449,7 @@ td {
     font-size: 6px;
   }
   .demo-strip > span:nth-child(2) {
-    font-size: 9px;
+    font-size: 13px;
   }
   .demo-strip button {
     font-size: 0;
@@ -4478,7 +4478,7 @@ td {
     white-space: nowrap;
   }
   .tabs > button {
-    font-size: 12px;
+    font-size: 13px;
   }
   .tabs-right {
     display: none;
@@ -4514,15 +4514,15 @@ td {
     font-size: 14px;
   }
   .person-card > p {
-    font-size: 11px;
+    font-size: 13px;
     gap: 4px;
   }
   .person-card-progress {
-    font-size: 10px;
+    font-size: 13px;
   }
   .person-card-bottom {
     flex-direction: column;
-    font-size: 10px;
+    font-size: 13px;
   }
   .location-card {
     padding: 12px;
@@ -4531,21 +4531,21 @@ td {
     font-size: 15px;
   }
   .location-top .badge {
-    font-size: 9px;
+    font-size: 13px;
   }
   .location-top .house-icon {
     width: 32px;
     height: 32px;
   }
   .location-title p {
-    font-size: 11px;
+    font-size: 13px;
   }
   .location-stat > strong {
     font-size: 20px;
   }
   .location-stat > span,
   .location-stat > em {
-    font-size: 10px;
+    font-size: 13px;
   }
   .location-manager {
     gap: 6px;
@@ -4555,14 +4555,14 @@ td {
     margin-left: 0;
   }
   .location-manager > span:nth-child(2) {
-    font-size: 11px;
+    font-size: 13px;
   }
   .list-controls select {
     max-width: 150px;
-    font-size: 12px;
+    font-size: 13px;
   }
   .list-controls > span {
-    font-size: 11px;
+    font-size: 13px;
     line-height: 1.8;
   }
   .audit-filters {
@@ -4570,11 +4570,11 @@ td {
     gap: 15px;
   }
   .audit-filters label {
-    font-size: 11px;
+    font-size: 13px;
   }
   .audit-filters input,
   .audit-filters select {
-    font-size: 12px;
+    font-size: 13px;
     padding: 9px;
   }
   .audit-intro {
@@ -4586,7 +4586,7 @@ td {
     font-size: 14px;
   }
   .audit-intro p {
-    font-size: 12px;
+    font-size: 13px;
   }
   .audit-summary {
     gap: 24px;
@@ -4595,13 +4595,13 @@ td {
     font-size: 28px;
   }
   .audit-summary > div span {
-    font-size: 10px;
+    font-size: 13px;
   }
   .audit-summary > .button {
     width: 100%;
   }
   .quiet-note {
-    font-size: 11px;
+    font-size: 13px;
   }
   .timeline-panel {
     padding: 3px 16px;
@@ -4614,14 +4614,14 @@ td {
     font-size: 13px;
   }
   .timeline-row p {
-    font-size: 11px;
+    font-size: 13px;
     line-height: 1.7;
   }
   .timeline-row > div {
     flex: 1;
   }
   .timeline-row time {
-    font-size: 10px;
+    font-size: 13px;
     margin-left: 40px;
     width: 100%;
   }
@@ -4629,7 +4629,7 @@ td {
     padding: 20px var(--panel-inline);
   }
   .settings-row small {
-    font-size: 11px;
+    font-size: 13px;
   }
   .modal {
     max-height: calc(100dvh - 30px);
@@ -4655,7 +4655,7 @@ td {
     gap: 12px;
   }
   .form-label {
-    font-size: 11px;
+    font-size: 13px;
   }
   .form-label input,
   .form-label select,
@@ -4663,7 +4663,7 @@ td {
     font-size: 13px;
   }
   .toast {
-    font-size: 12px;
+    font-size: 13px;
     padding: 13px 15px;
     min-width: 300px;
   }
@@ -4674,35 +4674,35 @@ td {
     gap: 8px;
   }
   .notification-row strong {
-    font-size: 12px;
+    font-size: 13px;
   }
   .notification-row .badge {
-    font-size: 9px;
+    font-size: 13px;
   }
   .profile-heading h2 {
     font-size: 19px;
   }
   .profile-heading p {
-    font-size: 12px;
+    font-size: 13px;
   }
   .plan-list > button {
     gap: 9px;
     padding: 12px;
   }
   .plan-list > button > span:nth-child(2) {
-    font-size: 12px;
+    font-size: 13px;
   }
   .agency-details {
-    font-size: 11px;
+    font-size: 13px;
   }
   .help-brand h2 {
     font-size: 23px;
   }
   .help-steps p {
-    font-size: 12px;
+    font-size: 13px;
   }
   .activity-link {
-    font-size: 12px;
+    font-size: 13px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -4716,7 +4716,7 @@ td {
 }
 /* Readable text with lavender reserved for navigation and emphasis. */
 .brand-tagline {
-  font-size: 9px;
+  font-size: 13px;
   letter-spacing: 1.5px;
 }
 .panel-heading h2 {
@@ -4728,7 +4728,7 @@ td {
   color: var(--color-h-4a4036);
 }
 .text-button {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-link);
 }
 .stat-label {
@@ -4736,7 +4736,7 @@ td {
   color: var(--color-h-4a4036);
 }
 .stat-foot {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .stat-value > .stat-descriptor {
@@ -4747,15 +4747,15 @@ td {
   color: var(--color-h-645649);
 }
 .risk-copy > span {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .risk-copy .risk-meta {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .priority-footer {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .category-row > div:first-child,
@@ -4764,15 +4764,15 @@ td {
   color: var(--color-text-quiet);
 }
 .category-key {
-  font-size: 10px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .sites-table th {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .sites-table td {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .site-name strong {
@@ -4780,7 +4780,7 @@ td {
   color: var(--color-text-quiet);
 }
 .site-name small {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .activity-row strong {
@@ -4788,15 +4788,15 @@ td {
   color: var(--color-text-quiet);
 }
 .activity-row p {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .activity-row small {
-  font-size: 10px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .activity-link {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-link);
 }
 .copilot-banner strong {
@@ -4804,7 +4804,7 @@ td {
   color: var(--color-h-4a4036);
 }
 .copilot-banner small {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-link);
 }
 .copilot-banner-action {
@@ -4812,12 +4812,12 @@ td {
   color: var(--color-text-quiet);
 }
 .page-footer {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .site-attention,
 .all-good {
-  font-size: 11px;
+  font-size: 13px;
 }
 .positive {
   color: var(--color-h-628b5e);
@@ -4851,7 +4851,7 @@ td {
   color: var(--color-text-quiet);
 }
 .cell-sub {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 td {
@@ -4859,7 +4859,7 @@ td {
   color: var(--color-h-4a4036);
 }
 th {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .person-cell {
@@ -4879,7 +4879,7 @@ th {
   color: var(--color-text-quiet);
 }
 .document-name small {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .form-label {
@@ -4948,87 +4948,87 @@ th {
     font-size: 13px;
   }
   .risk-copy > span {
-    font-size: 11px;
+    font-size: 13px;
   }
   .risk-copy .risk-meta {
-    font-size: 10px;
+    font-size: 13px;
   }
   .panel-heading h2 {
     font-size: 14px;
   }
   .panel-heading p {
-    font-size: 12px;
+    font-size: 13px;
   }
   .stat-label {
-    font-size: 12px;
+    font-size: 13px;
   }
   .stat-foot {
-    font-size: 10px;
+    font-size: 13px;
   }
   .category-row > div:first-child,
   .category-row strong {
-    font-size: 12px;
+    font-size: 13px;
   }
 }
 @media (max-width: 720px) {
   .brand-tagline {
-    font-size: 9px;
+    font-size: 13px;
   }
   .risk-copy strong {
     font-size: 13px;
   }
   .risk-copy > span {
-    font-size: 11px;
+    font-size: 13px;
   }
   .risk-copy .risk-meta {
-    font-size: 10px;
+    font-size: 13px;
   }
   .risk-end .badge {
-    font-size: 10px;
+    font-size: 13px;
   }
   .stat-label {
-    font-size: 11px;
+    font-size: 13px;
   }
   .stat-foot {
-    font-size: 10px;
+    font-size: 13px;
   }
   .panel-heading h2 {
     font-size: 14px;
   }
   .panel-heading p {
-    font-size: 12px;
+    font-size: 13px;
   }
   .text-button {
-    font-size: 11px;
+    font-size: 13px;
   }
   .site-name strong {
-    font-size: 12px;
+    font-size: 13px;
   }
   .site-name small {
-    font-size: 10px;
+    font-size: 13px;
   }
   .sites-table th,
   .sites-table td {
-    font-size: 11px;
+    font-size: 13px;
   }
   .site-attention,
   .all-good {
-    font-size: 10px;
+    font-size: 13px;
   }
   .priority-footer {
-    font-size: 10px;
+    font-size: 13px;
   }
   .copilot-banner strong {
-    font-size: 12px;
+    font-size: 13px;
   }
   .copilot-banner small {
-    font-size: 11px;
+    font-size: 13px;
   }
   .copilot-banner-action {
     font-size: 0;
   }
   .page-footer {
-    font-size: 10px;
+    font-size: 13px;
   }
   .person-card h2 {
     font-size: 15px;
@@ -5917,7 +5917,7 @@ th {
   font-size: 17px;
 }
 .kind-pill {
-  font-size: 11px;
+  font-size: 13px;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   font-weight: 700;
@@ -6138,7 +6138,7 @@ th {
   flex-wrap: wrap;
   gap: 6px 8px;
   align-items: center;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .person-renewals li span:first-child {
@@ -6163,7 +6163,7 @@ th {
 }
 .due-chip-month {
   display: block;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 800;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -6443,7 +6443,7 @@ th {
   flex-wrap: wrap;
 }
 .alone-time-stamp {
-  font-size: 12px;
+  font-size: 13px;
 }
 .alone-time-remove {
   display: inline-flex;
@@ -6536,7 +6536,7 @@ th {
 .menu-grid-slot-label {
   display: none;
   font-weight: 600;
-  font-size: 12px;
+  font-size: 13px;
   margin-bottom: 4px;
 }
 .menu-empty {
@@ -6555,7 +6555,7 @@ th {
   font-weight: 600;
 }
 .menu-entry-stamp {
-  font-size: 12px;
+  font-size: 13px;
   margin: 2px 0 0;
 }
 .menu-entry-actions {
@@ -6573,7 +6573,7 @@ th {
   margin-top: 4px;
 }
 .menu-history-line {
-  font-size: 12px;
+  font-size: 13px;
   margin: 4px 0 0;
   padding-top: 4px;
   border-top: 1px dashed var(--color-h-e2ded7);
@@ -6687,7 +6687,7 @@ th {
   min-width: 0;
 }
 .overview-identity-lines dt {
-  font-size: 11px;
+  font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--muted);
@@ -6708,7 +6708,7 @@ th {
   min-width: 0;
 }
 .overview-care-needs dt {
-  font-size: 11px;
+  font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--muted);
@@ -6764,7 +6764,7 @@ th {
 }
 .overview-task-freq,
 .overview-task-done {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
 }
 .overview-task-done {
@@ -6811,7 +6811,7 @@ th {
   color: var(--purple-dark);
 }
 .overview-group-label {
-  font-size: 12px;
+  font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--muted);
@@ -7107,7 +7107,7 @@ th {
 .safety-line label {
   display: grid;
   gap: 4px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .monthly-form {
@@ -7186,7 +7186,7 @@ th {
 .monthly-due-form label {
   display: grid;
   gap: 4px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .monthly-due-form input {
@@ -7233,7 +7233,7 @@ th {
 .site-review-line label {
   display: grid;
   gap: 4px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .site-review-facts .check-row,
@@ -7266,7 +7266,7 @@ th {
 .evidence-note {
   grid-column: 1 / -1;
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-5f5145);
 }
 .evidence-note {
@@ -7407,7 +7407,7 @@ body.nav-open {
     text-align: left;
   }
   .demo-strip {
-    font-size: 11px;
+    font-size: 13px;
     letter-spacing: 0;
     padding: 10px 0 max(10px, env(safe-area-inset-bottom));
   }
@@ -7586,7 +7586,7 @@ body.nav-open {
   flex-wrap: wrap;
 }
 .cert-row-meta {
-  font-size: 12px;
+  font-size: 13px;
   margin-top: 4px;
 }
 .cert-row-actions {
@@ -7632,7 +7632,7 @@ body.nav-open {
   margin: 0 0 4px;
 }
 .delegation-paper-sub {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   margin: 0;
 }
@@ -7640,7 +7640,7 @@ body.nav-open {
   margin: 16px 0;
 }
 .delegation-section h4 {
-  font-size: 12px;
+  font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.6px;
   color: var(--color-h-6d6257);
@@ -7679,7 +7679,7 @@ body.nav-open {
   gap: 2px;
 }
 .delegation-label {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 .delegation-value {
@@ -7740,12 +7740,12 @@ body.nav-open {
   margin: 6px 0;
 }
 .delegation-note {
-  font-size: 12px;
+  font-size: 13px;
   font-style: italic;
   color: var(--color-text-quiet);
 }
 .delegation-small {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 .delegation-blank {
@@ -7753,7 +7753,7 @@ body.nav-open {
 }
 .delegation-warn {
   color: var(--color-h-a04a2a);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 .delegation-toolbar {
@@ -7826,14 +7826,14 @@ body.nav-open {
   list-style: none;
   margin: 0;
   padding: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a7a3f);
 }
 .delegation-competency-edit {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 12px;
+  font-size: 13px;
   margin-top: 6px;
 }
 .delegation-review-banner {
@@ -7947,7 +7947,7 @@ body.nav-open {
 
 /* Complyrer record mark — discreet provenance line on generated documents. */
 .record-mark {
-  font-size: 11px;
+  font-size: 13px;
   font-style: italic;
   color: var(--color-text-quiet);
   margin: 22px 0 4px;
@@ -8137,7 +8137,7 @@ body.nav-open {
   margin-bottom: 8px;
 }
 .tour-step-count {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -8208,7 +8208,7 @@ body.nav-open {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .qa-filter-row select,
@@ -8280,7 +8280,7 @@ button.qa-row:hover {
   color: var(--color-h-4a4036);
 }
 .qa-status {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   padding: 4px 10px;
   border-radius: 999px;
@@ -8300,7 +8300,7 @@ button.qa-row:hover {
   color: var(--color-h-a13b2f);
 }
 .qa-tone {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   padding: 4px 10px;
   border-radius: 999px;
@@ -8358,7 +8358,7 @@ button.qa-row:hover {
   font-size: 14px;
 }
 .qa-score-label {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .qa-score-summary strong {
@@ -8417,7 +8417,7 @@ button.qa-row:hover {
   color: var(--color-h-4a4036);
 }
 .qa-result {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   padding: 4px 10px;
   border-radius: 999px;
@@ -8460,7 +8460,7 @@ button.qa-row:hover {
   margin: 4px 0 0;
 }
 .qa-locked-note {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 .qa-score-row {
@@ -8674,7 +8674,7 @@ button.qa-row:hover {
   align-items: center;
   gap: 8px;
   margin-top: 24px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 
@@ -8719,7 +8719,7 @@ button.qa-row:hover {
   max-width: 460px;
 }
 .qa-review-badge .qa-badge-caption {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-6b6156);
 }
 .qa-review-badge .qa-badge-sections {
@@ -9024,7 +9024,7 @@ button.qa-row:hover {
   background: var(--moss);
   color: var(--white);
   font-weight: 600;
-  font-size: 12px;
+  font-size: 13px;
 }
 @media (max-width: 700px) {
   .isp-level-row {
@@ -9071,7 +9071,7 @@ button.qa-row:hover {
   margin-left: auto;
   color: var(--color-text-quiet);
   font-weight: 500;
-  font-size: 12px;
+  font-size: 13px;
 }
 .disclosure-panel {
   padding-bottom: 6px;
@@ -9121,7 +9121,7 @@ button.qa-row:hover {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 500;
   padding: 4px 7px;
   border-radius: 4px;
@@ -9536,7 +9536,7 @@ button.qa-row:hover {
   margin: 0;
 }
 .health-entry-stamp {
-  font-size: 12px;
+  font-size: 13px;
   margin: 6px 0 0;
 }
 .health-entry-actions {
@@ -9548,7 +9548,7 @@ button.qa-row:hover {
   list-style: none;
   margin: 6px 0 0;
   padding: 0;
-  font-size: 12px;
+  font-size: 13px;
 }
 .health-history-line,
 .health-voided-list li {
@@ -9921,7 +9921,7 @@ html:has(.app-shell.mobile-context) {
 }
 .doc-confidence {
   margin-left: 8px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-muted);
 }
 .doc-flag {
@@ -9929,7 +9929,7 @@ html:has(.app-shell.mobile-context) {
   align-items: center;
   gap: 4px;
   margin-left: 8px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--color-h-92400e);
 }
@@ -9947,7 +9947,7 @@ html:has(.app-shell.mobile-context) {
   gap: 8px;
 }
 .doc-item-kind {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -10113,10 +10113,10 @@ html:has(.app-shell.mobile-context) {
 .person-card h2 { color: var(--color-ink); }
 .person-renewals.is-compact { margin: 0 0 16px; gap: 6px; }
 .person-renewals.is-compact li { flex-wrap: nowrap; justify-content: space-between; align-items: baseline; font-size: 13px; }
-.person-renewal-when { flex: none; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.person-renewal-when { flex: none; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .person-renewal-when.overdue { color: var(--color-status-missing); }
 .person-renewal-when.due_soon { color: var(--color-status-due); }
-.person-renewals-more { font-size: 12px; color: var(--color-muted); }
+.person-renewals-more { font-size: 13px; color: var(--color-muted); }
 /* Wide tables at 1024 (page audit 2026-12-01). The global
    `table { white-space: nowrap }` made every table as wide as its
    longest line, so at 1024px (691px of content beside the sidebar)

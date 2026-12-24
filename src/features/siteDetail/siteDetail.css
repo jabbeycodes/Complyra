@@ -97,7 +97,7 @@
 
 .site-hero-score span,
 .site-hero-stat span {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 
@@ -141,7 +141,7 @@
 }
 
 .site-hero-person .insight-chip {
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .site-hero-people-summary {
@@ -385,7 +385,7 @@
 }
 
 .fact-list dt {
-  font-size: 12px;
+  font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--color-text-quiet);
@@ -491,7 +491,7 @@
 .export-scope {
   margin: 2px 0 0;
   padding-inline: var(--panel-inline);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .site-detail-error {
@@ -632,7 +632,7 @@
 }
 
 .individual-highlight-open {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--color-h-3f5c3b);
   white-space: nowrap;
@@ -640,7 +640,7 @@
 
 .individual-highlight-more {
   margin: 8px 0 0;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--color-h-3f5c3b);
 }
@@ -675,7 +675,7 @@
 }
 
 .individual-highlight-row dt {
-  font-size: 11px;
+  font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--color-text-quiet);
@@ -712,7 +712,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-6b5f52);
 }
 
