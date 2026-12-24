@@ -316,7 +316,7 @@ declare
   t text;
   r record;
 begin
-  -- Row level security, forced for the table owner too.
+  -- Row level security, forced for the table owner too, and grants.
   foreach t in array array[
     'isp_note_settings', 'isp_goals', 'isp_objectives', 'isp_trackables',
     'isp_trackable_assignments', 'isp_shift_patterns', 'isp_shift_assignments',
@@ -329,6 +329,10 @@ begin
       execute format('alter table public.%I enable row level security', t);
       execute format('alter table public.%I force row level security', t);
     end if;
+    -- New tables get no grants by default on current Supabase, so say them.
+    -- Hosted already has these; the row policies below decide who gets in.
+    execute format('grant select, insert, update on public.%I to authenticated', t);
+    execute format('grant all on public.%I to service_role', t);
   end loop;
 
   for r in

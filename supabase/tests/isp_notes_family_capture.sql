@@ -6,7 +6,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(47);
+select plan(48);
 
 create function pg_temp.family() returns setof text language sql as $$
   select unnest(array['isp_note_settings','isp_goals','isp_objectives','isp_trackables',
@@ -39,6 +39,9 @@ select is((select count(*)::int from pg_temp.family() f cross join unnest(array[
   'No signed-in or signed-out role can erase from any table');
 select is((select count(*)::int from pg_temp.family() f cross join unnest(array['SELECT','INSERT','UPDATE']) p(priv)
   where has_table_privilege('anon', 'public.'||f, p.priv)), 0, 'Signed-out callers cannot read or write any table');
+select is((select count(*)::int from pg_temp.family() f where has_table_privilege('service_role', 'public.'||f, 'SELECT')
+  and has_table_privilege('service_role', 'public.'||f, 'INSERT') and has_table_privilege('service_role', 'public.'||f, 'UPDATE')
+  and has_table_privilege('service_role', 'public.'||f, 'DELETE')), 14, 'Server maintenance keeps full access');
 
 -- ---- Fixture ---------------------------------------------------------------
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
