@@ -1,5 +1,5 @@
 import { test as realClock } from "@playwright/test";
-import { test, expect, type Page } from "./fixtures";
+import { test, expect, hubSection, type Page } from "./fixtures";
 
 /**
  * T735–T738 (partner retest of #548, 2026-12-23): More stays marked on the
@@ -60,7 +60,7 @@ for (const { name, viewport, pick } of SIZES) {
       await expect(page.getByRole("heading", { name: "Documents", exact: true }).first()).toBeVisible();
       await expect(marked).toHaveAttribute("aria-label", "More");
       await openMore(page, "Binder Board");
-      await expect(page.getByRole("tab", { name: "Binder Board" })).toHaveAttribute("aria-selected", "true");
+      await expect(hubSection(page)).toHaveText("Binder Board");
       await expect(marked).toHaveAttribute("aria-label", "More");
     });
 

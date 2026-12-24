@@ -61,9 +61,10 @@ import {
   ChartColumn,
 } from "lucide-react";
 import Dashboard from "./Dashboard";
-import MobileShell, { type ShellView } from "./features/mobile/MobileShell";
+import MobileShell, { shellSites, type ShellView } from "./features/mobile/MobileShell";
 import PlatformBottomNav from "./features/mobile/PlatformBottomNav";
-import { activeBottomNavForPage, type BottomNavId } from "./features/mobile/bottomNav";
+import { activeBottomNavForPage, currentTileForPage, tileTarget, type BottomNavId } from "./features/mobile/bottomNav";
+import type { MobileTileId } from "./features/mobile/tiles";
 import { desktopTargetFor, opensPageFromPhone, PAGE_OVER_SHELL, restoredShellView, shellOwnsRoute } from "./features/mobile/desktopSwitch";
 import "./features/mobile/mobile.css";
 import GlobalSearch from "./components/GlobalSearch";
@@ -516,12 +517,11 @@ function WorkspaceApp() {
   // this once at mount; it remounts on every return from a deep link.
   const [shellStart, setShellStart] = useState<{
     view: ShellView;
-    sheet: boolean;
+    hubSection?: "timeclock";
   }>(() => ({
     // T171 shell leg: a reload comes back to the shell screen it left
     // (kept in the reloaded entry's history.state, see restoredShellView).
     view: (restoredShellView(window.history.state) as ShellView | null) ?? "home",
-    sheet: false,
   }));
   // The restored screen is a one-time start: once the shell has rendered
   // with it, later returns to the shell start from their own intent (the
@@ -533,7 +533,7 @@ function WorkspaceApp() {
     shellRestorePending.current = false;
     setShellStart((current) => ({ ...current, view: "home" }));
   }, [shellRendered]);
-  const goShellDestination = (id: BottomNavId) => {
+  const goShellDestination = (id: Exclude<BottomNavId, "more">) => {
     // The Dashboard tab opens the Dashboard page itself (PR #430) — it is
     // a platform page, so the pill stays on the page layout.
     if (id === "dashboard") {
@@ -547,11 +547,28 @@ function WorkspaceApp() {
           : id === "people"
             ? "people"
             : "home",
-      sheet: id === "more",
     });
     giveAddressToShell();
     if (viewMode === "desktop") pickViewMode("mobile");
     else setForceDesktop(false);
+  };
+  // A screen picked in the More sheet over a full page. The page keeps its
+  // own history entry, so Back returns to it.
+  const openShellFromPage = (view: ShellView, hubSection?: "timeclock") => {
+    setShellStart({ view, hubSection });
+    setMessageThreadId(null);
+    window.history.pushState(null, "", window.location.hash);
+    giveAddressToShell();
+    setForceDesktop(false);
+  };
+  const openTileFromPage = (id: MobileTileId) => {
+    const target = tileTarget(id, (next) => pageVisible(session!, next));
+    if ("view" in target) {
+      openShellFromPage(target.view as ShellView, target.hubSection);
+      return;
+    }
+    if (target.hubTab) setHubFocusTab(target.hubTab);
+    navigate(target.page);
   };
   // The full page a My Tasks row opened (null = none): the bottom nav keeps
   // Tasks marked there. A task's chart used to mark People instead.
@@ -797,7 +814,7 @@ function WorkspaceApp() {
       // A screen that needs a person picked in memory cannot come back.
       if (!restored) window.history.replaceState({ mobileView: "home" }, "");
       shellRestorePending.current = restored !== null && restored !== "home";
-      setShellStart({ view: restored ?? "home", sheet: false });
+      setShellStart({ view: restored ?? "home" });
       setForceDesktop(false);
     };
     window.addEventListener("popstate", onPop);
@@ -1688,7 +1705,7 @@ function WorkspaceApp() {
             }
           }}
           startView={shellStart.view}
-          startSheetOpen={shellStart.sheet}
+          startHubSection={shellStart.hubSection}
           // T592/T618: the phone inbox reads and writes the same route state
           // as the desktop Messages page (#/messages/<id>).
           messagesRouted={page === "Messages"}
@@ -1897,7 +1914,7 @@ function WorkspaceApp() {
             {returnToShell && (
               <ShellReturnButton
                 onReturn={() => {
-                  setShellStart({ view: "home", sheet: false });
+                  setShellStart({ view: "home" });
                   giveAddressToShell();
                   setForceDesktop(false);
                 }}
@@ -4320,6 +4337,11 @@ function WorkspaceApp() {
             activeId={activeBottomNavForPage(page)}
             onDestination={goShellDestination}
             fromTasks={taskPage === page}
+            currentTile={() => currentTileForPage(page, parseRouteHash(window.location.hash)?.hubTab)}
+            onTile={openTileFromPage}
+            onSwitchHome={shellSites(session, workspace).length > 1 ? () => openShellFromPage("sites") : undefined}
+            onDesktopView={() => pickViewMode("desktop")}
+            onSignOut={() => void signOut()}
           />
         )}
     </div>

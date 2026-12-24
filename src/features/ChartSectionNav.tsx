@@ -13,8 +13,8 @@
  * measured height instead of a guessed offset.
  */
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { Check, ChevronLeft, ChevronRight, List } from "lucide-react";
-import MobileSheet from "./mobile/MobileSheet";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import SectionPicker, { usePhoneLayout } from "../components/SectionPicker";
 import { activeSectionKey, CHART_SECTIONS, type ChartSectionDef } from "./chartSectionList";
 
 const READING_LINE = 120;
@@ -42,10 +42,8 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
   // platform's CSS carousel scroll buttons, which are not yet in every
   // browser we support).
   const [more, setMore] = useState({ overflow: false, before: false, after: false });
-  // T579: phone layout (a phone-wide window, or the mobile view at any
-  // width) and the open state of the all-sections sheet.
-  const [compact, setCompact] = useState(false);
-  const [sheetOpen, setSheetOpen] = useState(false);
+  // T579: one button and a sheet of rows on a phone.
+  const compact = usePhoneLayout();
 
   // T579/T583: stick just below the page header. The header is sticky on
   // phones and its height changes (a long page title takes its own line),
@@ -54,10 +52,8 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
   useEffect(() => {
     const root = rootRef.current;
     if (!root || typeof window === "undefined") return;
-    const query = window.matchMedia?.("(max-width: 900px)");
     const topbar = document.querySelector<HTMLElement>(".topbar");
     const read = () => {
-      setCompact(Boolean(query?.matches || root.closest(".mobile-context")));
       let top = 8;
       if (topbar) {
         const style = window.getComputedStyle(topbar);
@@ -68,13 +64,11 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
       root.style.setProperty("--chart-nav-top", `${top}px`);
     };
     read();
-    query?.addEventListener?.("change", read);
     const observer =
       topbar && typeof ResizeObserver !== "undefined" ? new ResizeObserver(read) : null;
     if (topbar) observer?.observe(topbar);
     window.addEventListener("resize", read);
     return () => {
-      query?.removeEventListener?.("change", read);
       observer?.disconnect();
       window.removeEventListener("resize", read);
       root.style.removeProperty("--chart-nav-top");
@@ -212,58 +206,17 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
   if (compact) {
     const current = present.find((def) => def.key === active) ?? present[0];
     return (
-      <>
-        <nav className="chart-section-nav is-compact" aria-label="Chart sections">
-          <button
-            type="button"
-            className="chart-section-picker"
-            aria-haspopup="dialog"
-            aria-expanded={sheetOpen}
-            onClick={() => setSheetOpen(true)}
-          >
-            <span className="chart-section-picker-current">
-              <small>Section</small>
-              <strong>{current.label}</strong>
-            </span>
-            <span className="chart-section-picker-all">
-              <List size={20} aria-hidden="true" />
-              Sections
-            </span>
-          </button>
-        </nav>
-        {sheetOpen && (
-          <MobileSheet
-            title="Chart sections"
-            backdropLabel="Close chart sections"
-            className="chart-section-sheet"
-            onClose={() => setSheetOpen(false)}
-          >
-            <ul className="chart-section-sheet-list">
-              {present.map((def) => (
-                <li key={def.key}>
-                  <button
-                    type="button"
-                    className={def.key === current.key ? "chart-section-row is-active" : "chart-section-row"}
-                    aria-current={def.key === current.key ? "location" : undefined}
-                    onClick={() => {
-                      setSheetOpen(false);
-                      // Jump once the sheet has let go of scroll and focus.
-                      window.setTimeout(() => jump(def), 60);
-                    }}
-                  >
-                    <span>{def.label}</span>
-                    {def.key === current.key && (
-                      <span className="chart-section-row-here">
-                        <Check size={18} aria-hidden="true" /> You are here
-                      </span>
-                    )}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </MobileSheet>
-        )}
-      </>
+      <SectionPicker
+        className="chart-section-nav is-compact"
+        label="Chart sections"
+        sections={present}
+        currentKey={current.key}
+        onPick={(key) => {
+          const def = present.find((row) => row.key === key);
+          // Jump once the sheet has let go of scroll and focus.
+          if (def) window.setTimeout(() => jump(def), 60);
+        }}
+      />
     );
   }
 
