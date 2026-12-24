@@ -160,13 +160,16 @@
   background: var(--color-h-f9fafb);
 }
 
-/* Phone: the status sits above the text so a long label can't squeeze it. */
+/* Phone: the status or date sits above the text so it can't squeeze it (a
+   deadline's title ran under its own "Overdue" label). */
 @media (max-width: 39.99rem) {
-  .cc-item-readiness {
+  .cc-item-readiness,
+  .cc-item:has(> .cc-item-date) {
     flex-direction: column;
   }
 
-  .cc-item-readiness .cc-item-body {
+  .cc-item-readiness .cc-item-body,
+  .cc-item:has(> .cc-item-date) .cc-item-body {
     width: 100%;
   }
 }
