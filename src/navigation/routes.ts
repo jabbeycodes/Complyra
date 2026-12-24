@@ -16,6 +16,7 @@ import { notificationDestination } from "../features/notifications/notify";
 /** One slug per page. The page label stays the in-app key. */
 export const PAGE_SLUGS: Record<string, string> = {
   Overview: "overview",
+  Dashboard: "dashboard",
   Scheduling: "scheduling",
   Platform: "platform",
   Agencies: "agencies",
@@ -51,6 +52,8 @@ export const PAGE_SLUGS: Record<string, string> = {
   Recognition: "recognition",
   Settings: "settings",
   Help: "help",
+  /** Scores & what they mean (Employee Hub area). */
+  "Scores guide": "scores",
 };
 
 const categorySlug = (category: string) =>
@@ -67,7 +70,24 @@ export type Route = {
   siteId?: string;
   /** An element id to scroll to once the page renders. */
   anchor?: string;
+  /**
+   * T171 tab leg: the Employee Hub tab the address names (`#/hub/payroll`).
+   * Absent = the hub's default tab. The hub owns which ids exist for the
+   * viewer; an id it cannot open falls back to the default tab.
+   */
+  hubTab?: string;
+  /**
+   * T592: the open conversation on the Messages page (`#/messages/<id>`).
+   * Absent = the conversation list. Whether the viewer may read the thread
+   * is decided by the messaging API (participants only), not here.
+   */
+  threadId?: string;
+  /** T663: the event report on the "Event report" page (`#/event-reports/<id>`). */
+  reportId?: string;
 };
+
+/** The Employee Hub's address segment shape for a tab id. */
+const HUB_TAB_ID = /^[a-z][a-z0-9-]*$/;
 
 export function routeHash(route: Route): string {
   if (route.page === "Individual chart" && route.individualId) {
@@ -76,6 +96,15 @@ export function routeHash(route: Route): string {
   }
   if (route.page === "Site detail" && route.siteId) {
     return `#/sites/${encodeURIComponent(route.siteId)}`;
+  }
+  if (route.page === "Employee Hub" && route.hubTab && HUB_TAB_ID.test(route.hubTab)) {
+    return `#/${PAGE_SLUGS["Employee Hub"]}/${route.hubTab}`;
+  }
+  if (route.page === "Messages" && route.threadId) {
+    return `#/${PAGE_SLUGS.Messages}/${encodeURIComponent(route.threadId)}`;
+  }
+  if (route.page === "Event report" && route.reportId) {
+    return `#/event-reports/${encodeURIComponent(route.reportId)}`;
   }
   const slug = PAGE_SLUGS[route.page];
   return slug ? `#/${slug}` : `#${encodeURIComponent(route.page)}`;
@@ -91,11 +120,16 @@ function decode(value: string): string | null {
 
 /**
  * Hashes owned by standalone screens that render outside the app shell:
- * the punch-only kiosk and the account-free consent signing page. The
- * router must never rewrite or redirect them.
+ * the punch-only kiosk and the account-free token pages (consent signing,
+ * candidate intake, employee and family activation, the applicant cover
+ * sheet). The router must never rewrite or redirect them: a link pasted
+ * into a tab where the app is already up arrives as a hashchange that the
+ * router sees before main.tsx's public-route switch, and rewriting it to
+ * #/overview strands the visitor on Sign in (T263 retest, 2026-12-13).
+ * Whether a token is valid is decided by each page and its RPC, not here.
  */
 export function isStandaloneHash(hash: string): boolean {
-  return /^#?\/(clock\/k|consent-sign|candidate-intake|employee-activate|set-password)\//.test(hash);
+  return /^#?\/(?:(?:clock\/k|candidate-intake|employee-activate|cover-sheet)\/|(?:family-activate|set-password|consent-sign)(?:\/|$)|setup\/?$)/.test(hash);
 }
 
 /** Parse a location hash into a route, or null when it is not a route. */
@@ -117,6 +151,28 @@ export function parseRouteHash(hash: string): Route | null {
       const id = decode(site[1]);
       return id ? { page: "Site detail", siteId: id } : null;
     }
+    // The hub's tab rides in the address like a drill-down id. The older
+    // notification links (#/hub/binder, #/hub/candidates) already had
+    // this shape, so they now open their tab through the same path.
+    const hubTab = /^\/hub\/([^/]+)$/.exec(path);
+    if (hubTab && HUB_TAB_ID.test(hubTab[1])) {
+      return { page: "Employee Hub", hubTab: hubTab[1], anchor };
+    }
+    // T592: a conversation has its own address, so a notification, a
+    // reload or Back reopens that thread instead of the inbox overview.
+    const thread = /^\/messages\/([^/]+)$/.exec(path);
+    if (thread) {
+      const id = decode(thread[1]);
+      return id ? { page: "Messages", threadId: id } : null;
+    }
+    // T663: an event report has its own address, so a notification, a
+    // reload or a shared link opens that report. Who may read it is decided
+    // by the event report API, not here.
+    const report = /^\/event-reports\/([^/]+)$/.exec(path);
+    if (report) {
+      const id = decode(report[1]);
+      return id ? { page: "Event report", reportId: id } : null;
+    }
     const exact = PAGE_BY_SLUG[path.slice(1)];
     if (exact) return { page: exact, anchor };
     // Older notification deep links (/meds, /audit, /corrective-actions…).
@@ -128,6 +184,58 @@ export function parseRouteHash(hash: string): Route | null {
   const label = decode(raw)?.trim();
   if (label && PAGE_SLUGS[label]) return { page: label };
   return null;
+}
+
+/**
+ * T171 (partner QA, 2026-12-10): the page the app shell renders on its
+ * FIRST paint, read from the address the browser loaded.
+ *
+ * The page state used to start at "Overview" and only pick up the
+ * address in a later effect. The page-visibility gate ran first, so any
+ * viewer who cannot open the Overview (a DSP) was redirected to their
+ * landing page — and the address rewritten — before the route was ever
+ * read: a reload of #/hub came back on #/individuals. Starting from the
+ * address means the gate judges the page the user actually asked for.
+ *
+ * Drill-down addresses start on their list page (the chart or site
+ * resolves once the workspace loads, exactly as before); an address that
+ * is not a route keeps the old "Overview" start.
+ */
+export function initialPageForHash(hash: string): string {
+  const route = parseRouteHash(hash);
+  if (!route) return "Overview";
+  if (route.page === "Individual chart") return "Individuals";
+  if (route.page === "Site detail") return "Sites & programs";
+  return route.page;
+}
+
+/**
+ * T171 follow-up: the per-tab marker that a desktop page is open over the
+ * phone shell (opened from a tile, a task or a link at phone width). It
+ * lives in sessionStorage, so it survives a reload of that tab and nothing
+ * else.
+ */
+export const OPENED_OVER_SHELL_KEY = "complyrer.openedOverShell";
+
+/**
+ * T171 follow-up: the address the phone shell should read as a link on
+ * arrival ("" = none, the shell shows its own Home).
+ *
+ * A followed link or a typed address always counts. A reload counts only
+ * when the page being reloaded was opened over the shell. Otherwise the
+ * address is one the shell is standing over: a desktop page left at its
+ * old address when the window went narrow. Reading that address as a link
+ * forced the desktop layout at phone width (the agency-logo-phone spec
+ * lost its phone header). When the browser does not report the
+ * navigation type, the address counts, as it did before.
+ */
+export function arrivalLinkHash(
+  hash: string,
+  navigationType: string | undefined,
+  openedOverShell: boolean,
+): string {
+  if (navigationType === "reload" && !openedOverShell) return "";
+  return hash;
 }
 
 /** The chart's Back button names where it returns. */
@@ -178,8 +286,22 @@ export function breadcrumbTrail(input: {
       { label: siteName(detailSiteId) ?? "Site" },
     ];
   }
+  // T663: an event report belongs to its home, whatever page the reader was
+  // on when the notice came in.
+  if (page === "Event report") {
+    const home = siteName(detailSiteId);
+    return [
+      { label: "Sites & programs", page: "Sites & programs" },
+      ...(home && detailSiteId ? [{ label: home, page: "Site detail", siteId: detailSiteId }] : []),
+      { label: "Event report (GER)" },
+    ];
+  }
   if (isCategory) {
     return [{ label: "Requirements", page: "Requirements" }, { label: page }];
+  }
+  // The scores guide lives with the Employee Hub (its header links here).
+  if (page === "Scores guide") {
+    return [{ label: "Employee Hub", page: "Employee Hub" }, { label: "Scores & what they mean" }];
   }
   const group = groupOf(page);
   return group && group !== page ? [{ label: group }, { label: page }] : [{ label: page }];

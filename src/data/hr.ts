@@ -15,10 +15,14 @@
  *  - A work segment is attributed to the calendar date its CLOCK-IN falls
  *    on (night-shift rule): a 22:00–06:00 shift counts toward the day it
  *    started, so daily totals never split one shift across two days.
- *  - Punch pairing is FIFO per staff member: each "out" closes the earliest
- *    still-open "in". An "in" that arrives while another is still open is
- *    kept as its own open segment AND flagged as an overlapping_punch
- *    exception — the data is anomalous, so both segments stay visible.
+ *  - Punch pairing follows the clock SESSION, the same state machine the
+ *    kiosk reads from the server (kioskStateFromPunches in hrStore.ts): an
+ *    "in" opens a session, an "out" closes the open session, and the pair is
+ *    (the "in" that opened it, that "out"). An "in" recorded while a session
+ *    is already open is a REPEAT clock-in: it opens nothing, earns no hours,
+ *    is never an open/"Missing" punch, and is flagged as an overlapping_punch
+ *    exception and returned as its own anomaly line (T278). An "out" with no
+ *    open session is a stray clock-out, likewise its own line, no hours.
  *  - summarizeTimecard treats the supplied punches as ONE work week and
  *    computes overtime as minutes beyond 40h for that week. For a pay
  *    period use summarizePayPeriod (payPeriod.ts), which groups by week.
@@ -49,6 +53,13 @@ export interface HrShift {
   status: "scheduled" | "published" | "cancelled";
   notes: string | null;
   createdBy: string;
+  /**
+   * D72: when the assigned staff member tapped "Got it" on this version of
+   * the shift. Cleared whenever the time, house or person changes.
+   */
+  acknowledgedAt?: string | null;
+  /** T585: the scheduler's written reason for an overlapping assignment. */
+  overlapReason?: string | null;
 }
 
 /**
@@ -100,7 +111,12 @@ export interface HrPunch {
   /** True when punched from a personal device under a hub.remote_punch grant. */
   remote?: boolean;
   roundedPunchedAt?: string | null;
-  /** jsonb attestation payload, e.g. {"meal_break_taken": true}. */
+  /**
+   * jsonb attestation payload. Null on new punches (T277 removed the kiosk
+   * meal-break question); historical kiosk out punches may carry
+   * {"meal_break_taken": true|false, "asked_at": ...}. Display-only data:
+   * nothing computes pay or deductions from it.
+   */
   attestation?: unknown;
   /** Groups the out->in pair that is a transfer between sites/individuals. */
   transferGroup?: string | null;
@@ -135,6 +151,10 @@ export interface HrPayPeriod {
   status: "open" | "locked" | "exported";
   lockedBy: string | null;
   lockedAt: string | null;
+  /** D64 / T443: why the period was last reopened (set on reopen, cleared on lock/export). */
+  reopenReason?: string | null;
+  reopenedBy?: string | null;
+  reopenedAt?: string | null;
 }
 
 export interface HrTimecardApproval {
@@ -146,7 +166,150 @@ export interface HrTimecardApproval {
   decidedBy: string | null;
   decidedAt: string | null;
   note: string | null;
+  /**
+   * T136: what an approval covers, frozen at approval. Paid minutes and
+   * overtime minutes as the approver reviewed them, the exact punches
+   * (verified by the server) and a server snapshot of those punches. A punch
+   * recorded or changed later never alters these; it opens an amendment.
+   * Null on a timecard that is not approved (and approvedMinutes on approvals
+   * made before the freeze existed).
+   */
+  approvedMinutes?: number | null;
+  approvedOvertimeMinutes?: number | null;
+  approvedPunchIds?: string[] | null;
+  approvedPunches?: HrApprovedPunch[] | null;
+  /**
+   * T136: null = exactly as approved. "open" = changed since approval,
+   * waiting for the owner to re-submit; "submitted" = waiting for someone
+   * else to re-approve (or return) the changes.
+   */
+  amendmentStatus?: "open" | "submitted" | null;
+  amendmentOpenedAt?: string | null;
+  amendmentSubmittedAt?: string | null;
+  /** The reviewer's reason when they returned the changes. */
+  amendmentNote?: string | null;
+  /**
+   * Time exception system: the approver's override note when the timecard
+   * was approved while critical exceptions were still pending (null when
+   * none was needed). Logged to Activity with the approver.
+   */
+  exceptionOverrideNote?: string | null;
 }
+
+/** One covered punch as it stood when the timecard was approved. */
+export interface HrApprovedPunch {
+  id: string;
+  kind: HrPunch["kind"];
+  punchedAt: string;
+}
+
+/** What a reviewer saw when approving: the punches and the hours. */
+export interface TimecardReview {
+  punchIds: string[];
+  minutes: number;
+  overtimeMinutes: number;
+}
+
+/**
+ * PAYROLL-INTEGRITY (T108/T109): one entry in a timecard's append-only
+ * decision history. Each entry belongs to exactly one timecard (pay period +
+ * person) and carries who acted, when, and the note they wrote — the same
+ * attributed shape as the time-off history (HrTimeOffEvent). Hosted, the
+ * rows are written by a server trigger, never by the browser.
+ */
+export interface HrTimecardEvent {
+  id: string;
+  approvalId: string;
+  payPeriodId: string;
+  staffId: string;
+  actorId: string | null;
+  /**
+   * T136 adds the amendment steps: "amended" (a punch recorded, changed or
+   * removed after approval — `detail` says which), "resubmitted",
+   * "amendment_returned" (with the reviewer's note) and "reapproved".
+   */
+  event:
+    | "submitted"
+    | "approved"
+    | "changes_requested"
+    | "amended"
+    | "resubmitted"
+    | "reapproved"
+    | "amendment_returned";
+  note: string | null;
+  createdAt: string;
+  /** Approved minutes recorded with an approval or re-approval. */
+  minutes?: number | null;
+  /** What changed, for an "amended" entry. */
+  detail?: string | null;
+}
+
+/**
+ * T111 / T459: which reviewer decisions a timecard still offers. An APPROVED
+ * timecard is settled: neither "Approve" (which would overwrite the
+ * approver, time and note) nor "Request changes" is offered. Reopening an
+ * approved timecard is a separate, recorded flow — not a reviewer decision.
+ * The stores and the database guard enforce the same rule.
+ */
+export function timecardDecisionActions(
+  approval: Pick<HrTimecardApproval, "status" | "amendmentStatus"> | null,
+): { canApprove: boolean; canRequestChanges: boolean } {
+  // T136: changes made since approval and re-submitted by the owner are
+  // decided like a submission — re-approve them, or return them.
+  if (approval?.status === "approved") {
+    const resubmitted = approval.amendmentStatus === "submitted";
+    return { canApprove: resubmitted, canRequestChanges: resubmitted };
+  }
+  // T459: only a submitted timecard is decided. Not submitted (no row or
+  // pending) and returned-for-changes cards wait for the owner. The hours
+  // and period-start rules sit on top (timecardGate in payrollIntegrity.ts).
+  const submitted = approval?.status === "submitted";
+  return { canApprove: submitted, canRequestChanges: submitted };
+}
+
+export const TIMECARD_ALREADY_APPROVED =
+  "This timecard is already approved. An approved timecard cannot be decided again.";
+export const TIMECARD_CHANGED_SINCE_APPROVAL =
+  "This timecard changed since it was approved. It must be re-submitted before it can be approved again.";
+export const TIMECARD_CHANGED_WHILE_REVIEWING =
+  "This timecard changed while you were reviewing it. Reload it and review the hours again.";
+export const TIMECARD_RETURN_NEEDS_REASON =
+  "Say what needs to change before returning the timecard.";
+
+/**
+ * T136: where a timecard stands, including changes since its approval.
+ * "changed" = a punch was recorded, edited or removed after approval and
+ * the owner has not re-submitted; "resubmitted" = waiting for re-approval.
+ */
+export type TimecardState =
+  | "not_submitted"
+  | "pending"
+  | "submitted"
+  | "changes_requested"
+  | "approved"
+  | "changed"
+  | "resubmitted";
+
+export function timecardState(
+  approval: Pick<HrTimecardApproval, "status" | "amendmentStatus"> | null,
+): TimecardState {
+  if (!approval) return "not_submitted";
+  if (approval.status === "approved") {
+    if (approval.amendmentStatus === "open") return "changed";
+    if (approval.amendmentStatus === "submitted") return "resubmitted";
+  }
+  return approval.status;
+}
+
+export const TIMECARD_STATE_LABEL: Record<TimecardState, string> = {
+  not_submitted: "Not submitted",
+  pending: "pending",
+  submitted: "submitted",
+  changes_requested: "changes requested",
+  approved: "approved",
+  changed: "Changed since approval",
+  resubmitted: "Re-submitted since approval",
+};
 
 export interface HrDocument {
   id: string;
@@ -421,13 +584,26 @@ interface PairedPunch {
 }
 
 /**
- * Core punch analysis shared by pairPunches and detectExceptions.
- * Groups by staff, sorts by time, and walks a FIFO queue of open "in"s:
- * each "out" closes the earliest still-open "in"; an "out" with nothing open
- * is orphan data and is ignored (the clock-out guard prevents new ones).
- * An "in" that arrives while the queue is non-empty is recorded as an
- * overlap AND kept as its own open segment — the anomaly stays visible in
- * both the segments list and the exception feed.
+ * Core punch analysis shared by pairPunches, detectExceptions, the pay-period
+ * summary, the payroll export and the approval snapshot.
+ *
+ * T278: pairing follows the clock SESSION, not sequence position. hr_punches
+ * carries no column linking an "out" to the "in" it closed (shift_id points at
+ * a scheduled shift, transfer_group at transfer legs), so the recorded linkage
+ * is the punch state machine itself — the one the kiosk reads from the server
+ * (kioskStateFromPunches / kioskSessionOpen in hrStore.ts): an "in" opens a
+ * session, an "out" closes WHATEVER session is open. So:
+ *  - "in" with no open session  -> opens a session (the shift's clock-in).
+ *  - "in" while a session is open -> a repeat clock-in. It opens nothing and
+ *    is returned in `overlaps` (overlapping_punch exception, its own timecard
+ *    line). It never becomes an open segment, so it can never render as a
+ *    "Missing" clock-out the kiosk would call closed.
+ *  - "out" with an open session  -> closes it: the pair is (opening "in", out).
+ *  - "out" with no open session  -> stray clock-out, returned in `strayOuts`.
+ * The old FIFO walk paired the Nth "in" with the Nth "out", so one pre-A2
+ * double clock-in shifted every later pair by one: wrong pairs, hours counted
+ * twice over the overlap, and a phantom open punch on a closed shift.
+ * Sessions never overlap, so total minutes never exceed clocked-in time.
  * Non-pairable kinds ("break_in", "break_out", "transfer") are timeline
  * events, never segment boundaries: they neither open nor close segments,
  * so a transfer logged between an "in" and an "out" never breaks pairing.
@@ -435,6 +611,7 @@ interface PairedPunch {
 function analyzePunches(punches: HrPunch[]): {
   segments: PairedPunch[];
   overlaps: HrPunch[];
+  strayOuts: HrPunch[];
 } {
   const byStaff = new Map<string, HrPunch[]>();
   for (const punch of punches) {
@@ -444,23 +621,13 @@ function analyzePunches(punches: HrPunch[]): {
   }
   const segments: PairedPunch[] = [];
   const overlaps: HrPunch[] = [];
+  const strayOuts: HrPunch[] = [];
   for (const list of byStaff.values()) {
-    const sorted = [...list].sort((a, b) =>
-      a.punchedAt < b.punchedAt ? -1 : a.punchedAt > b.punchedAt ? 1 : 0,
-    );
-    const open: HrPunch[] = [];
-    for (const punch of sorted) {
-      if (punch.kind === "in") {
-        if (open.length > 0) overlaps.push(punch);
-        open.push(punch);
-      } else if (punch.kind === "out") {
-        const match = open.shift(); // FIFO: earliest open "in" closes first
-        if (match) segments.push({ in: match, out: punch });
-        // else: orphan "out" — ignored; validateClockOut prevents new ones.
-      }
-      // break_in / break_out / transfer: timeline events, not pairable.
+    for (const step of walkSessions(list)) {
+      if (step.type === "session") segments.push({ in: step.in, out: step.out });
+      else if (step.type === "repeat_in") overlaps.push(step.punch);
+      else strayOuts.push(step.punch);
     }
-    for (const remaining of open) segments.push({ in: remaining, out: null });
   }
   segments.sort((a, b) =>
     a.in.punchedAt < b.in.punchedAt
@@ -471,7 +638,98 @@ function analyzePunches(punches: HrPunch[]): {
           ? -1
           : 1,
   );
-  return { segments, overlaps };
+  return { segments, overlaps, strayOuts };
+}
+
+type SessionStep<P extends Pick<HrPunch, "kind" | "punchedAt">> =
+  | { type: "session"; in: P; out: P | null }
+  | { type: "repeat_in"; punch: P; openSince: P }
+  | { type: "stray_out"; punch: P };
+
+/**
+ * One person's punches as clock sessions, in time order. Times compare as
+ * instants (the server writes "+00:00", the browser "Z"); equal instants keep
+ * their input order. Callers pass ONE staff member's punches.
+ */
+function walkSessions<P extends Pick<HrPunch, "kind" | "punchedAt">>(
+  punches: P[],
+): SessionStep<P>[] {
+  const sorted = punches
+    .map((punch, index) => ({ punch, index, ms: parseTime(punch.punchedAt) }))
+    .sort((a, b) => {
+      const byTime =
+        Number.isNaN(a.ms) || Number.isNaN(b.ms)
+          ? a.punch.punchedAt < b.punch.punchedAt
+            ? -1
+            : a.punch.punchedAt > b.punch.punchedAt
+              ? 1
+              : 0
+          : a.ms - b.ms;
+      return byTime || a.index - b.index;
+    })
+    .map((entry) => entry.punch);
+  const steps: SessionStep<P>[] = [];
+  let open: { type: "session"; in: P; out: P | null } | null = null;
+  for (const punch of sorted) {
+    if (punch.kind === "in") {
+      if (open) {
+        steps.push({ type: "repeat_in", punch, openSince: open.in });
+      } else {
+        open = { type: "session", in: punch, out: null };
+        steps.push(open);
+      }
+    } else if (punch.kind === "out") {
+      if (open) {
+        open.out = punch;
+        open = null;
+      } else {
+        steps.push({ type: "stray_out", punch });
+      }
+    }
+    // break_in / break_out / transfer: timeline events, not pairable.
+  }
+  return steps;
+}
+
+/**
+ * One line of a person's timecard, in time order (T278). A "shift" is a true
+ * clock session (out === null only when the session is genuinely still open);
+ * "repeat_in" is a clock-in recorded while already clocked in (no hours);
+ * "stray_out" is a clock-out with no open clock-in (no hours).
+ */
+export type TimecardLine =
+  | { type: "shift"; in: HrPunch; out: HrPunch | null; minutes: number }
+  | { type: "repeat_in"; punch: HrPunch; openSince: HrPunch }
+  | { type: "stray_out"; punch: HrPunch };
+
+export function timecardLines(punches: HrPunch[]): TimecardLine[] {
+  const byStaff = new Map<string, HrPunch[]>();
+  for (const punch of punches) {
+    const list = byStaff.get(punch.staffId);
+    if (list) list.push(punch);
+    else byStaff.set(punch.staffId, [punch]);
+  }
+  const lines: Array<{ at: number; line: TimecardLine }> = [];
+  for (const list of byStaff.values()) {
+    for (const step of walkSessions(list)) {
+      if (step.type === "session") {
+        lines.push({
+          at: parseTime(step.in.punchedAt),
+          line: {
+            type: "shift",
+            in: step.in,
+            out: step.out,
+            minutes: step.out ? minutesBetween(step.in.punchedAt, step.out.punchedAt) : 0,
+          },
+        });
+      } else {
+        lines.push({ at: parseTime(step.punch.punchedAt), line: step });
+      }
+    }
+  }
+  return lines
+    .sort((a, b) => (Number.isNaN(a.at) || Number.isNaN(b.at) ? 0 : a.at - b.at))
+    .map((entry) => entry.line);
 }
 
 /**
@@ -480,6 +738,17 @@ function analyzePunches(punches: HrPunch[]): {
  * duration is unknown until the shift closes, and detectExceptions decides
  * whether the open punch is a problem.
  */
+/**
+ * The punch records behind each work segment (same session pairing as
+ * pairPunches, in clock-in order). D53: the payroll export reads the site
+ * off the paired punches to attribute each segment's hours to a site.
+ */
+export function pairPunchRecords(
+  punches: HrPunch[],
+): Array<{ in: HrPunch; out: HrPunch | null }> {
+  return analyzePunches(punches).segments.map((segment) => ({ ...segment }));
+}
+
 export function pairPunches(punches: HrPunch[]): WorkSegment[] {
   return analyzePunches(punches).segments.map((segment) => ({
     staffId: segment.in.staffId,
@@ -654,16 +923,15 @@ function openInPunch(punches: HrPunch[], nowIso?: string): HrPunch | null {
     cutoff === null
       ? punches
       : punches.filter((p) => parseTime(p.punchedAt) <= cutoff);
-  const stack: HrPunch[] = [];
-  const sorted = [...relevant].sort((a, b) =>
-    a.punchedAt < b.punchedAt ? -1 : a.punchedAt > b.punchedAt ? 1 : 0,
-  );
-  for (const punch of sorted) {
-    if (punch.kind === "in") stack.push(punch);
-    else if (punch.kind === "out" && stack.length > 0) stack.pop();
-    // break_in / break_out / transfer never open or close a session.
+  // T278: the same session walk as the timecard and the kiosk — an "out"
+  // closes the open session even after a repeat clock-in (the old LIFO stack
+  // left the first "in" open there, disagreeing with the kiosk).
+  const steps = walkSessions(relevant);
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i];
+    if (step.type === "session") return step.out === null ? step.in : null;
   }
-  return stack.length > 0 ? stack[stack.length - 1] : null;
+  return null;
 }
 
 /**
@@ -1038,7 +1306,15 @@ export function rollupCompliance(
 /* ------------------------------------------------------------------ */
 
 export interface PayrollRow {
+  /** The staff member's internal id (profile UUID). Never written to the CSV. */
   employeeId: string;
+  /**
+   * T261: the staff member's payroll EMPLOYEE NUMBER (a whole number, 100
+   * and up, unique within the agency — hr_staff_employee_numbers). This is
+   * what the CSV's employee_id column carries: Paycor / ADP / Gusto key on
+   * a simple employee number, never on an internal UUID.
+   */
+  employeeNumber: number;
   employeeEmail: string;
   employeeName: string;
   periodStart: string;
@@ -1050,6 +1326,203 @@ export interface PayrollRow {
   vacationHours: number;
   bereavementHours: number;
   totalHours: number;
+  /** D53: the site these hours were worked at (null = no site on the punches, or leave). */
+  siteId?: string | null;
+  siteName?: string | null;
+  /**
+   * D53: the staff member's hourly pay rate AT THIS SITE, as an exact
+   * decimal string (normalizePayRate). Null = no rate on file for that
+   * person at that site — the cell is written EMPTY, never 0, so the
+   * payroll processor falls back to the employee's default rate instead of
+   * paying $0. An input for the processor only: Complyrer computes no pay.
+   */
+  payRate?: string | null;
+}
+
+/* ------------------------------------------------------------------ */
+/* D53: per-site pay rates (inputs for the payroll processor only)      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * One staff member's hourly pay rate at one site (hr_staff_site_pay_rates).
+ * The staff-per-site assignment is the unit: one person can hold a
+ * different rate at each home. The rate is money, so it travels as an
+ * exact decimal STRING end to end (numeric(12,4) in the database, read
+ * back as text) — never a JS float. There is no effective dating: the
+ * export applies the current rate (see D53 report).
+ */
+export interface HrStaffSitePayRate {
+  id: string;
+  agencyId: string;
+  staffId: string;
+  siteId: string;
+  /** Exact decimal string, e.g. "17.50" or "15.375". */
+  hourlyRate: string;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+/** Same bound as the database check (hr_staff_site_pay_rates_rate_range). */
+export const MAX_HOURLY_PAY_RATE = 10_000;
+
+/**
+ * Validates a typed hourly rate and returns its canonical exact decimal
+ * string (up to 4 decimal places, trailing zeros after the cents trimmed:
+ * "$17.5" -> "17.50", "15.3750" -> "15.375"). Throws a plain-language
+ * error for anything that is not a positive amount. Pure string handling:
+ * the amount never passes through a float, so nothing is rounded.
+ */
+export function normalizePayRate(input: string): string {
+  const raw = input.trim().replace(/^\$\s*/, "").replace(/,/g, "");
+  const match = /^(\d{1,8})(?:\.(\d{0,4}))?$/.exec(raw);
+  if (!match) {
+    throw new Error("Enter the hourly rate as an amount, like 17.50 (up to 4 decimal places).");
+  }
+  const whole = match[1].replace(/^0+(?=\d)/, "");
+  const fraction = (match[2] ?? "").replace(/0+$/, "").padEnd(2, "0");
+  const canonical = `${whole}.${fraction}`;
+  if (/^0\.0+$/.test(canonical)) throw new Error("The hourly rate must be more than $0.");
+  if (Number(whole) >= MAX_HOURLY_PAY_RATE) {
+    throw new Error(`The hourly rate must be less than $${MAX_HOURLY_PAY_RATE.toLocaleString("en-US")}.`);
+  }
+  return canonical;
+}
+
+/**
+ * Display/CSV form of a stored rate: at least two decimals, and every
+ * stored digit kept — money never truncates ("15.3750" -> "15.375",
+ * "17.5" -> "17.50"). Input that is not a decimal string is returned as-is
+ * rather than reformatted through a float.
+ */
+export function formatPayRate(rate: string): string {
+  const match = /^(-?\d+)(?:\.(\d*))?$/.exec(rate.trim());
+  if (!match) return rate.trim();
+  const fraction = (match[2] ?? "").replace(/0+$/, "").padEnd(2, "0");
+  return `${match[1]}.${fraction}`;
+}
+
+/** The rate on file for a staff member at a site, or null. */
+export function payRateFor(
+  rates: readonly Pick<HrStaffSitePayRate, "staffId" | "siteId" | "hourlyRate">[],
+  staffId: string,
+  siteId: string | null | undefined,
+): string | null {
+  if (!siteId) return null;
+  return rates.find((r) => r.staffId === staffId && r.siteId === siteId)?.hourlyRate ?? null;
+}
+
+/* ------------------------------------------------------------------ */
+/* T261: payroll employee numbers                                       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * One staff member's payroll employee number (hr_staff_employee_numbers).
+ * Assigned by the database when the membership is created (existing staff
+ * were backfilled from 100 in creation order); unique within the agency
+ * and never reused. Editable in Payroll → Pay settings.
+ */
+export interface HrStaffEmployeeNumber {
+  agencyId: string;
+  staffId: string;
+  employeeNumber: number;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+/** Same bounds as the database check (hr_staff_employee_numbers_range). */
+export const MIN_EMPLOYEE_NUMBER = 100;
+export const MAX_EMPLOYEE_NUMBER = 999_999_999;
+
+export const EMPLOYEE_NUMBER_RANGE_MESSAGE = "Employee numbers are whole numbers from 100 up.";
+
+/** True for a whole number inside the allowed range. */
+export function isValidEmployeeNumber(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= MIN_EMPLOYEE_NUMBER &&
+    value <= MAX_EMPLOYEE_NUMBER
+  );
+}
+
+/**
+ * Validates a typed employee number ("  104 " -> 104). Throws a plain
+ * message for anything that is not a whole number from 100 up.
+ */
+export function normalizeEmployeeNumber(input: string | number): number {
+  const raw = String(input).trim();
+  if (!/^\d{1,9}$/.test(raw)) throw new Error(EMPLOYEE_NUMBER_RANGE_MESSAGE);
+  const value = Number(raw);
+  if (!isValidEmployeeNumber(value)) throw new Error(EMPLOYEE_NUMBER_RANGE_MESSAGE);
+  return value;
+}
+
+/** The message shown when a number is already held (or was held) by someone else. */
+export function employeeNumberTakenMessage(employeeNumber: number): string {
+  return `Employee number ${employeeNumber} is already taken in this agency. Numbers are never reused — choose a different number.`;
+}
+
+/**
+ * Maps a failed employee-number write to a human message. Never returns
+ * backend text: every database error code the write can raise has its own
+ * sentence, and anything else is a plain retry message.
+ */
+export function employeeNumberWriteMessage(
+  error: { code?: string | null } | null | undefined,
+  employeeNumber: number,
+): string {
+  switch (error?.code) {
+    case "23505":
+      return employeeNumberTakenMessage(employeeNumber);
+    case "23514":
+    case "22003":
+      return EMPLOYEE_NUMBER_RANGE_MESSAGE;
+    case "42501":
+      return "You don't have permission to change employee numbers.";
+    case "22023":
+      return "That person is not a member of this agency.";
+    default:
+      return "Could not save the employee number. Please try again.";
+  }
+}
+
+/**
+ * The employee numbers for the people being exported. Reads the numbers on
+ * file; anyone without one is given the next number by the server
+ * (ensureEmployeeNumbers — a permission-checked write that persists the
+ * number and logs it to Activity), never invented here. Throws rather than
+ * return a person without a valid number: the export must never write a
+ * blank or a UUID in employee_id.
+ */
+export async function resolvePayrollEmployeeNumbers(
+  store: {
+    listEmployeeNumbers(): Promise<HrStaffEmployeeNumber[]>;
+    ensureEmployeeNumbers(
+      staffIds: string[],
+    ): Promise<Pick<HrStaffEmployeeNumber, "staffId" | "employeeNumber">[]>;
+  },
+  staffIds: readonly string[],
+): Promise<Map<string, number>> {
+  const wanted = [...new Set(staffIds)];
+  const numbers = new Map<string, number>();
+  if (wanted.length === 0) return numbers;
+  const want = new Set(wanted);
+  for (const row of await store.listEmployeeNumbers()) {
+    if (!want.has(row.staffId)) continue;
+    if (isValidEmployeeNumber(row.employeeNumber)) numbers.set(row.staffId, row.employeeNumber);
+  }
+  const missing = wanted.filter((id) => !numbers.has(id));
+  if (missing.length > 0) {
+    for (const row of await store.ensureEmployeeNumbers(missing)) {
+      if (isValidEmployeeNumber(row.employeeNumber)) numbers.set(row.staffId, row.employeeNumber);
+    }
+  }
+  if (wanted.some((id) => !numbers.has(id))) {
+    throw new Error(
+      "Some staff in this export have no employee number and one could not be assigned. Nothing was exported — check Payroll → Pay settings and try again.",
+    );
+  }
+  return numbers;
 }
 
 const PAYROLL_CSV_HEADERS = [
@@ -1065,6 +1538,11 @@ const PAYROLL_CSV_HEADERS = [
   "vacation_hours",
   "bereavement_hours",
   "total_hours",
+  // D53: appended (not inserted) so positional import templates built on
+  // the original twelve columns keep working.
+  "site_id",
+  "site_name",
+  "pay_rate",
 ] as const;
 
 /**
@@ -1092,8 +1570,10 @@ function formatHours(hours: number): string {
  * for any of the three:
  *  - employee_id / employee_email: the stable employee identifier. Paycor
  *    matches on employee ID (email as fallback); ADP's batch import keys on
- *    the employee/company code; Gusto matches on email. Keep employee_id as
- *    the payroll system's ID once assigned, email as the human fallback.
+ *    the employee/company code; Gusto matches on email. T261: employee_id
+ *    is the staff member's EMPLOYEE NUMBER (100+, unique per agency,
+ *    editable in Pay settings so it can match the processor's own ID) —
+ *    never the internal UUID; email is the human fallback.
  *  - period_start / period_end: the pay period the hours belong to (maps to
  *    the pay-period selector in each vendor's import; all three reject rows
  *    outside an open period).
@@ -1102,18 +1582,35 @@ function formatHours(hours: number): string {
  *  - pto / sick / vacation / bereavement_hours: map to the vendor's leave
  *    earnings codes; source is approved time-off requests (paidLeaveHours in
  *    payPeriod.ts), not punches.
- *  - total_hours: informational checksum (the sum of every hour bucket);
- *    vendors recompute from the buckets, but the column lets payroll spot a
- *    bad row before importing.
+ *  - total_hours: informational checksum (the sum of every hour bucket on
+ *    the row); vendors recompute from the buckets, but the column lets
+ *    payroll spot a bad row before importing.
+ *  - site_id / site_name / pay_rate (D53): one row per employee per SITE
+ *    worked in the period (payrollRowsForStaff, payrollSites.ts), carrying
+ *    the employee's hourly rate at that site — the vendors' "rate override"
+ *    / per-line rate on an hours import, so a multi-site week blends from
+ *    correct inputs. Overtime is attributed to the site where the hours
+ *    past the threshold were worked (chronological). Leave hours ride the
+ *    row with no site and no rate (paid at the employee's default rate).
+ *    A missing rate is an EMPTY cell, never 0. Complyrer computes no gross
+ *    and no premium: the processor does (including the FLSA weighted
+ *    regular rate for overtime across two rates).
  * Verify the column mapping against the vendor's import template on first
  * use — earnings-code names differ per tenant.
  */
 export function buildPayrollCsvExport(rows: PayrollRow[]): string {
   const lines = [PAYROLL_CSV_HEADERS.join(",")];
   for (const row of rows) {
+    // T261: employee_id is always a real employee number — a row without
+    // one stops the export rather than write a blank or a UUID.
+    if (!isValidEmployeeNumber(row.employeeNumber)) {
+      throw new Error(
+        `${row.employeeName || "A staff member"} has no employee number, so the payroll file was not created. Set one in Payroll → Pay settings and export again.`,
+      );
+    }
     lines.push(
       [
-        csvEscapeCell(row.employeeId),
+        String(row.employeeNumber),
         csvEscapeCell(row.employeeEmail),
         csvEscapeCell(row.employeeName),
         csvEscapeCell(row.periodStart),
@@ -1125,6 +1622,9 @@ export function buildPayrollCsvExport(rows: PayrollRow[]): string {
         formatHours(row.vacationHours),
         formatHours(row.bereavementHours),
         formatHours(row.totalHours),
+        csvEscapeCell(row.siteId ?? ""),
+        csvEscapeCell(row.siteName ?? ""),
+        row.payRate ? csvEscapeCell(formatPayRate(row.payRate)) : "",
       ].join(","),
     );
   }
@@ -1447,17 +1947,47 @@ export interface HrAccrualLedgerEntry {
   accrued: number;
   used: number;
   adjustment: number;
-  /** Running balance AFTER this entry: prev + accrued - used + adjustment. */
+  /**
+   * Running balance stored when the entry was posted. INFORMATIONAL only
+   * (H-04, 2026-12-05): balances are computed from the full entry chain
+   * (currentLeaveBalance sums every entry's movements), so a reversal
+   * posted later corrects the balance everywhere.
+   */
   balance: number;
+  /** The reason / description ("time-off <id>", an adjustment reason, …). */
   note: string | null;
   createdAt: string;
+  /**
+   * H-04: set on a REVERSING entry — the id of the original it undoes.
+   * The ledger is append-only: a mistaken entry is never edited or
+   * deleted; a reversal referencing it is posted instead. Absent/null on
+   * every ordinary entry (and on rows written before reversals existed).
+   */
+  reversesEntryId?: string | null;
+  /** Who posted the entry (null on system rows and legacy rows). */
+  createdBy?: string | null;
+  /**
+   * Duplicate-submission key, unique per agency when present: one form
+   * submission, one time-off debit/restore, one carryover, one reversal
+   * per original. A retried or double-clicked submission reuses its key
+   * and is rejected; a correction is a NEW submission (a reversal keyed on
+   * its original), so it is never mistaken for a duplicate.
+   */
+  submissionKey?: string | null;
 }
 
 export type LedgerEntryInput = Pick<HrAccrualLedgerEntry, "staffId" | "leaveType"> &
   Partial<
     Pick<
       HrAccrualLedgerEntry,
-      "payPeriodId" | "periodStart" | "accrued" | "used" | "adjustment" | "note"
+      | "payPeriodId"
+      | "periodStart"
+      | "accrued"
+      | "used"
+      | "adjustment"
+      | "note"
+      | "reversesEntryId"
+      | "submissionKey"
     >
   >;
 
@@ -1508,10 +2038,15 @@ export interface HrShiftSwap {
   decisionNote: string | null;
   createdAt: string;
   updatedAt: string;
+  /** T651: who posted it, when a manager did so for the requester. */
+  postedBy?: string | null;
 }
 
 export type ShiftSwapInput = Pick<HrShiftSwap, "offeredShiftId"> &
-  Partial<Pick<HrShiftSwap, "requestedShiftId" | "targetStaffId">>;
+  Partial<Pick<HrShiftSwap, "requestedShiftId" | "targetStaffId">> & {
+    /** T651: a schedule manager posts this person's shift for them. */
+    onBehalfOfStaffId?: string | null;
+  };
 
 /**
  * Completed full years of service as of a YYYY-MM-DD date. Floors to whole
@@ -1634,31 +2169,158 @@ export function applyCarryover(
   return { carried, forfeited: positive - carried };
 }
 
+/** An entry's movement: accrued − used + adjustment. */
+export function ledgerEntryNet(
+  entry: Pick<HrAccrualLedgerEntry, "accrued" | "used" | "adjustment">,
+): number {
+  return entry.accrued - entry.used + entry.adjustment;
+}
+
 /**
- * Current leave balance = the balance of the latest ledger entry for that
- * leave type (ordered by periodStart, then createdAt); 0 when no entries.
+ * Current leave balance, computed from the FULL entry chain (H-04,
+ * 2026-12-05): the sum of every entry's movement for that leave type —
+ * originals and reversals alike — so a reversed mistake nets to zero
+ * wherever a balance is shown, whatever order entries were posted in.
+ * 0 when no entries. (It used to read the stored running balance of the
+ * latest row, which a correction posted later could never fix.)
  */
 export function currentLeaveBalance(
   entries: HrAccrualLedgerEntry[],
   leaveType: LeaveType,
 ): number {
-  let latest: HrAccrualLedgerEntry | null = null;
+  let total = 0;
   for (const entry of entries) {
     if (entry.leaveType !== leaveType) continue;
-    if (
-      latest === null ||
-      entry.periodStart > latest.periodStart ||
-      (entry.periodStart === latest.periodStart &&
-        // >= : on an exact timestamp tie the later-fed entry wins — both
-        // stores feed the ledger in posting order, so a debit and its
-        // restoring adjustment posted in the same millisecond still
-        // resolve to the adjustment.
-        entry.createdAt >= latest.createdAt)
-    ) {
-      latest = entry;
-    }
+    total += ledgerEntryNet(entry);
   }
-  return latest ? latest.balance : 0;
+  // Round away binary noise from fractional hours (0.1 + 0.2 …).
+  return Math.round(total * 1000) / 1000;
+}
+
+/* -------------------- Ledger history + reversals (H-04) -------------------- */
+
+/** Chain order: period, then posting time. */
+export function compareLedgerEntries(a: HrAccrualLedgerEntry, b: HrAccrualLedgerEntry): number {
+  if (a.periodStart !== b.periodStart) return a.periodStart < b.periodStart ? -1 : 1;
+  if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
+  return 0;
+}
+
+export interface LedgerHistoryRow {
+  entry: HrAccrualLedgerEntry;
+  /** Movement of this entry (accrued − used + adjustment). */
+  net: number;
+  /** Chain balance after this entry, for its leave type. */
+  runningBalance: number;
+  /** The original this entry reverses (reversal rows only). */
+  reverses: HrAccrualLedgerEntry | null;
+  /** The reversal that undid this entry, when one exists. */
+  reversedBy: HrAccrualLedgerEntry | null;
+}
+
+/**
+ * The ledger as history: every entry in chain order with its running
+ * balance, each original linked to its reversal and each reversal to its
+ * original. Nothing is hidden — a reversed entry stays in the history.
+ */
+export function ledgerHistory(
+  entries: HrAccrualLedgerEntry[],
+  leaveType?: LeaveType,
+): LedgerHistoryRow[] {
+  const scoped = entries
+    .filter((e) => !leaveType || e.leaveType === leaveType)
+    .slice()
+    .sort(compareLedgerEntries);
+  const byId = new Map(scoped.map((e) => [e.id, e]));
+  const reversalOf = new Map<string, HrAccrualLedgerEntry>();
+  for (const entry of scoped) {
+    if (entry.reversesEntryId) reversalOf.set(entry.reversesEntryId, entry);
+  }
+  const running = new Map<LeaveType, number>();
+  return scoped.map((entry) => {
+    const net = ledgerEntryNet(entry);
+    const next = Math.round(((running.get(entry.leaveType) ?? 0) + net) * 1000) / 1000;
+    running.set(entry.leaveType, next);
+    return {
+      entry,
+      net,
+      runningBalance: next,
+      reverses: entry.reversesEntryId ? byId.get(entry.reversesEntryId) ?? null : null,
+      reversedBy: reversalOf.get(entry.id) ?? null,
+    };
+  });
+}
+
+export const LEDGER_DUPLICATE_ERROR =
+  "This entry was already posted — the duplicate submission was not added.";
+export const LEDGER_ALREADY_REVERSED_ERROR =
+  "This entry has already been reversed. Each entry can be reversed once.";
+export const LEDGER_REVERSAL_OF_REVERSAL_ERROR =
+  "A reversing entry cannot itself be reversed — post a new entry instead.";
+export const LEDGER_REVERSAL_REASON_ERROR =
+  "Say why this entry is being reversed — the reason is recorded on the ledger.";
+export const LEDGER_ENTRY_NOT_FOUND_ERROR = "That ledger entry was not found.";
+
+/**
+ * Why a reversal of `original` would be refused (empty = allowed):
+ * a reversal must name its original, carry a reason, never reverse a
+ * reversal, and never reverse the same entry twice.
+ */
+export function validateLedgerReversal(
+  entries: HrAccrualLedgerEntry[],
+  original: HrAccrualLedgerEntry | null | undefined,
+  reason: string,
+): string[] {
+  if (!original) return [LEDGER_ENTRY_NOT_FOUND_ERROR];
+  const errors: string[] = [];
+  if (original.reversesEntryId) errors.push(LEDGER_REVERSAL_OF_REVERSAL_ERROR);
+  if (entries.some((e) => e.reversesEntryId === original.id)) {
+    errors.push(LEDGER_ALREADY_REVERSED_ERROR);
+  }
+  if (!reason.trim()) errors.push(LEDGER_REVERSAL_REASON_ERROR);
+  return errors;
+}
+
+/**
+ * The reversing entry for `original`: the exact opposite movement, booked
+ * to the original's period (so period sums correct too), linked by id,
+ * with the reason as its note and a submission key that makes a second
+ * reversal of the same entry a duplicate.
+ */
+export function buildLedgerReversal(
+  original: HrAccrualLedgerEntry,
+  reason: string,
+): LedgerEntryInput {
+  return {
+    staffId: original.staffId,
+    leaveType: original.leaveType,
+    payPeriodId: original.payPeriodId,
+    periodStart: original.periodStart,
+    accrued: 0,
+    used: 0,
+    adjustment: -ledgerEntryNet(original),
+    note: reason.trim(),
+    reversesEntryId: original.id,
+    submissionKey: `reversal:${original.id}`,
+  };
+}
+
+/**
+ * The duplicate guard the stores apply before posting (the database
+ * enforces the same rules with unique indexes): a submission key already
+ * on the ledger, or a second reversal of the same original, is refused.
+ */
+export function ledgerDuplicateError(
+  entries: HrAccrualLedgerEntry[],
+  input: LedgerEntryInput,
+): string | null {
+  if (input.submissionKey && entries.some((e) => e.submissionKey === input.submissionKey)) {
+    return input.reversesEntryId ? LEDGER_ALREADY_REVERSED_ERROR : LEDGER_DUPLICATE_ERROR;
+  }
+  if (input.reversesEntryId && entries.some((e) => e.reversesEntryId === input.reversesEntryId)) {
+    return LEDGER_ALREADY_REVERSED_ERROR;
+  }
+  return null;
 }
 
 /**
@@ -1913,7 +2575,7 @@ export function assertCanCancelTimeOff(
 
 /* ------------------------------ shift swaps ----------------------------- */
 
-function shiftsOverlap(a: HrShift, b: HrShift): boolean {
+export function shiftsOverlap(a: HrShift, b: HrShift): boolean {
   return (
     parseTime(a.startsAt) < parseTime(b.endsAt) &&
     parseTime(b.startsAt) < parseTime(a.endsAt)
@@ -2032,13 +2694,43 @@ export interface HrMissedPunchReport {
 }
 
 /** Mirrors the jsonb returned by public.verify_kiosk_pin. */
+/**
+ * T262: the verify_kiosk_credential answer (employee number + SSN last 4).
+ * `bad_credential` is the ONE refusal for an unknown number and a wrong
+ * last 4 alike; `credential_missing` means the staff record has no last 4
+ * yet (HR must add it). The last 4 itself is never part of any answer.
+ */
+export type KioskCredentialFailure =
+  | "bad_token"
+  | "bad_credential"
+  | "credential_missing"
+  | "locked";
+
 export interface KioskVerifyResult {
   ok: boolean;
-  reason?: "bad_token" | "bad_pin" | "locked";
+  reason?: KioskCredentialFailure;
   staffId?: string;
   displayName?: string | null;
+  /** The staff photo shown on the kiosk after a correct entry (null when none). */
+  photoUrl?: string | null;
+  /** Short-lived clock pass every kiosk punch for this sign-in must carry. */
+  pass?: string | null;
+  passExpiresAt?: string | null;
   attemptsLeft?: number | null;
   lockedUntil?: string | null;
+}
+
+/**
+ * T262: one staff member's kiosk sign-in status, as HR sees it. Never
+ * carries the digits: only where the last 4 comes from (the signed cover
+ * sheet, an HR entry) or null when it is missing.
+ */
+export interface ClockSignInStatus {
+  staffId: string;
+  fullName: string;
+  employeeNumber: number | null;
+  last4Source: "cover_sheet" | "hr" | null;
+  lockedUntil: string | null;
 }
 
 /** Agency defaults when no hr_punch_rules row exists. */

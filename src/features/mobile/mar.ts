@@ -7,6 +7,7 @@
  * a dose to a different day. Calendar math on ISO dates is done on the date
  * string itself so it can never drift across a timezone boundary.
  */
+import { doseSlotScheduled } from "../../data/doseSchedule";
 import type {
   MedDoseMark,
   MedDoseMarkStatus,
@@ -124,6 +125,9 @@ export const DOSE_MARK_LABELS: Record<MedDoseMarkStatus, string> = {
   missed: "Missed",
   loa: "LOA",
   on_hold: "On hold",
+  refused: "Refused",
+  held: "Held",
+  wasted: "Wasted",
 };
 
 /** Status line for one dose: text always, never color alone. */
@@ -171,6 +175,11 @@ export interface MarPass {
 export function groupPasses(
   inventory: MedInventoryView[],
   marks: MedDoseMark[],
+  /**
+   * T119: the agency day being shown. When given, slots before an activated
+   * order's first dose are left out (a recorded mark still shows).
+   */
+  dateIso?: string,
 ): MarPass[] {
   const markByKey = new Map<string, MedDoseMark>();
   for (const mark of marks) {
@@ -180,10 +189,9 @@ export function groupPasses(
   for (const item of inventory) {
     if (item.kind !== "scheduled") continue;
     for (const doseTime of item.doseTimes) {
-      const med: MarPassMed = {
-        inventory: item,
-        mark: markByKey.get(`${item.medicationId}|${doseTime}`) ?? null,
-      };
+      const mark = markByKey.get(`${item.medicationId}|${doseTime}`) ?? null;
+      if (dateIso && !mark && !doseSlotScheduled(item, dateIso, doseTime)) continue;
+      const med: MarPassMed = { inventory: item, mark };
       const list = byTime.get(doseTime) ?? [];
       list.push(med);
       byTime.set(doseTime, list);

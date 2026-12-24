@@ -56,7 +56,7 @@ test("open work ranks above compliant copies of the same person", () => {
 // collections already scoped to the caller's readable sites; these
 // fixtures model that post-scope input (a Juniper-only caller never
 // receives Maple rows at all).
-import { directoryNameMatches, searchDirectory } from "./search";
+import { directoryNameMatches, searchDirectory, startsAWord } from "./search";
 
 const directoryFixture = {
   individuals: [
@@ -123,4 +123,15 @@ test("directory search cannot leak records the caller never received", () => {
 test("directory search matches nothing on an empty query", () => {
   assert.equal(searchDirectory(directoryFixture, "   ").length, 0);
   assert.equal(directoryNameMatches("Alex Rivera", ""), false);
+});
+
+test("T663: search words match from the start of a word", () => {
+  assert.equal(startsAWord("Event reports (GER)", "GER"), true);
+  assert.equal(startsAWord("House manager checklists", "GER"), false);
+  assert.equal(startsAWord("Monthly mileage sheet", "mile"), true);
+  assert.equal(startsAWord("Monthly mileage sheet", "monthly mil"), true);
+  assert.equal(startsAWord("anything", "  "), false);
+  // The search box is plain text, never a pattern.
+  assert.equal(startsAWord("Cost (total)", "(total)"), true);
+  assert.equal(startsAWord("Cost total", ".*"), false);
 });

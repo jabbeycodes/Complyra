@@ -1,6 +1,10 @@
 /**
  * Missed-punch review — managers approve or deny pending
- * hr_missed_punch_reports with an optional note. Approving hands the
+ * hr_missed_punch_reports. A denial needs a note the employee can read (time
+ * exception system, 2026-12-18; the database refuses one without it); an
+ * approval's note is optional. The time exception queue (Exceptions tab) is
+ * where reports are decided in the hub; this card remains for its tests and
+ * any host that still renders it. Approving hands the
  * report to the store, which creates the punch rows and writes the
  * correction-ledger entry; denying closes the report with the manager's
  * note. Decided reports stay visible below as an audit trail.
@@ -15,6 +19,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, X } from "lucide-react";
 import { Empty } from "../../components";
 import type { HrMissedPunchReport } from "../../data/hr";
+import { MISSED_PUNCH_DENY_NOTE_REQUIRED, missedPunchDenyNeedsNote } from "../../data/timeExceptions";
 import type { HrStore } from "../../data/hrStore";
 import type { SessionUser } from "../../data/types";
 import {
@@ -99,6 +104,10 @@ export function MissedPunchReview({
   const decided = reports.filter((r) => r.status !== "pending");
 
   const decide = async (report: HrMissedPunchReport, approve: boolean) => {
+    if (missedPunchDenyNeedsNote(approve, decisionNote)) {
+      setError(MISSED_PUNCH_DENY_NOTE_REQUIRED);
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -156,7 +165,7 @@ export function MissedPunchReview({
                 {decidingId === r.id ? (
                   <div className="hub-inline-form" style={{ marginTop: 8 }}>
                     <label>
-                      Note (optional)
+                      Note — required to deny; the employee will see it
                       <input
                         value={decisionNote}
                         onChange={(e) => setDecisionNote(e.target.value)}

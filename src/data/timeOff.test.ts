@@ -533,3 +533,153 @@ test("time-off coverage: approval releases shifts; cancellation restores them", 
     removeLocalStorageShim();
   }
 });
+
+/* ------------------- H-04: append-only ledger + reversals ------------------ */
+
+test("H-04 local store: post an entry, reverse it — balance restored, history kept, no second reversal", async () => {
+  installLocalStorageShim();
+  try {
+    const employee = createHrStore({ agencyId: AGENCY, userId: EMP });
+    const manager = createHrStore({ agencyId: AGENCY, userId: MGR });
+    await seedBank(employee, manager);
+    const before = currentLeaveBalance(
+      await employee.listLedgerEntries(EMP, { leaveType: "pto" }),
+      "pto",
+    );
+    assert.equal(before, 80);
+
+    // A mistaken +1h test adjustment, posted by the manager (HR path).
+    const mistake = await manager.postLedgerEntry({
+      staffId: EMP,
+      leaveType: "pto",
+      adjustment: 1,
+      note: "test adjustment",
+      submissionKey: "adjustment:form-1",
+    });
+    assert.equal(mistake.createdBy, MGR);
+    // The employee's own view (a separate store handle) sees it.
+    assert.equal(
+      currentLeaveBalance(await employee.listLedgerEntries(EMP, { leaveType: "pto" }), "pto"),
+      81,
+    );
+
+    // The same submission again is a duplicate…
+    await assert.rejects(
+      () =>
+        manager.postLedgerEntry({
+          staffId: EMP,
+          leaveType: "pto",
+          adjustment: 1,
+          note: "test adjustment",
+          submissionKey: "adjustment:form-1",
+        }),
+      /already posted/,
+    );
+    // …a reversal needs a reason…
+    await assert.rejects(() => manager.reverseLedgerEntry(mistake.id, "  "), /Say why/);
+
+    // …and the reversal itself is a correction, not a duplicate.
+    const reversal = await manager.reverseLedgerEntry(mistake.id, "Posted by mistake");
+    assert.equal(reversal.reversesEntryId, mistake.id);
+    assert.equal(reversal.adjustment, -1);
+    assert.equal(reversal.note, "Posted by mistake");
+    assert.equal(reversal.createdBy, MGR);
+    assert.ok(reversal.createdAt);
+    assert.equal(reversal.periodStart, mistake.periodStart);
+
+    // Balance back to the pre-entry value on every handle.
+    const reloaded = createHrStore({ agencyId: AGENCY, userId: EMP });
+    const chain = await reloaded.listLedgerEntries(EMP, { leaveType: "pto" });
+    assert.equal(currentLeaveBalance(chain, "pto"), before);
+    assert.equal(
+      currentLeaveBalance(await manager.listLedgerEntries(EMP, { leaveType: "pto" }), "pto"),
+      before,
+    );
+    // The original is still in the history, linked to its reversal.
+    const original = chain.find((e) => e.id === mistake.id);
+    assert.ok(original, "the original entry is never deleted");
+    assert.equal(original.adjustment, 1);
+    assert.equal(original.note, "test adjustment");
+    assert.equal(chain.filter((e) => e.reversesEntryId === mistake.id).length, 1);
+
+    // A second reversal of the same entry is rejected; so is reversing the reversal.
+    await assert.rejects(
+      () => manager.reverseLedgerEntry(mistake.id, "again"),
+      /already been reversed/,
+    );
+    await assert.rejects(
+      () => manager.reverseLedgerEntry(reversal.id, "undo"),
+      /cannot itself be reversed/,
+    );
+    assert.equal(
+      (await reloaded.listLedgerEntries(EMP, { leaveType: "pto" })).length,
+      chain.length,
+      "rejected reversals post nothing",
+    );
+    await assert.rejects(() => manager.reverseLedgerEntry("no-such-entry", "why"), /not found/);
+  } finally {
+    removeLocalStorageShim();
+  }
+});
+
+test("H-04 local store: two entries in the same period no longer collide; a time-off debit posts once", async () => {
+  installLocalStorageShim();
+  try {
+    const employee = createHrStore({ agencyId: AGENCY, userId: EMP });
+    const manager = createHrStore({ agencyId: AGENCY, userId: MGR });
+    await seedBank(employee, manager);
+    await manager.postLedgerEntry({
+      staffId: EMP,
+      leaveType: "pto",
+      periodStart: "2026-01-05",
+      adjustment: 4,
+      note: "correction one",
+      submissionKey: "adjustment:a",
+    });
+    await manager.postLedgerEntry({
+      staffId: EMP,
+      leaveType: "pto",
+      periodStart: "2026-01-05",
+      adjustment: -2,
+      note: "correction two",
+      submissionKey: "adjustment:b",
+    });
+    assert.equal(
+      currentLeaveBalance(await employee.listLedgerEntries(EMP, { leaveType: "pto" }), "pto"),
+      82,
+    );
+
+    // A time-off debit carries its request's key: posting it again is refused.
+    const startsOn = futureDate(20);
+    const created = await employee.createTimeOffRequest({
+      kind: "pto",
+      startsOn,
+      endsOn: startsOn,
+      reason: "Appointment",
+      days: buildRequestDays(startsOn, startsOn, 8),
+      siteId: "site-1",
+    });
+    await manager.decideTimeOffRequest(created.id, true);
+    const debit = (await employee.listLedgerEntries(EMP, { leaveType: "pto" })).find(
+      (e) => e.submissionKey === `time-off:${created.id}:debit`,
+    );
+    assert.ok(debit);
+    await assert.rejects(
+      () =>
+        manager.postLedgerEntry({
+          staffId: EMP,
+          leaveType: "pto",
+          used: 8,
+          note: `time-off ${created.id}`,
+          submissionKey: `time-off:${created.id}:debit`,
+        }),
+      /already posted/,
+    );
+    assert.equal(
+      currentLeaveBalance(await employee.listLedgerEntries(EMP, { leaveType: "pto" }), "pto"),
+      74,
+    );
+  } finally {
+    removeLocalStorageShim();
+  }
+});

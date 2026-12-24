@@ -147,7 +147,8 @@ test("quick-log sheets prefill the time of day only for kinds that carry one", (
   const now = new Date("2026-10-29T14:05:00.000Z"); // 9:05 AM Central (CDT)
   assert.equal(initialHealthDetails("seizure", now).timeOfDay, "09:05");
   assert.equal(initialHealthDetails("glucose", now).timeOfDay, "09:05");
-  assert.deepEqual(initialHealthDetails("vitals", now), {});
+  // T493: a vitals check now captures its time, prefilled to Central now.
+  assert.equal(initialHealthDetails("vitals", now).timeOfDay, "09:05");
   assert.deepEqual(initialHealthDetails("skin", now), {});
 });
 

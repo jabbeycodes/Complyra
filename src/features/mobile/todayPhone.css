@@ -217,3 +217,12 @@
   top: 6px;
   right: calc(50% - 32px);
 }
+
+/* T633: an empty day shows a dash and "Nothing due today", never "0%". */
+.msh-donut-center .msh-donut-none {
+  color: var(--color-muted);
+}
+/* T633: Up next names its scope under the heading. */
+.msh-upnext-scope {
+  margin: 2px 0 0;
+}

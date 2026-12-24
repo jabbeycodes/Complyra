@@ -422,10 +422,13 @@ Deno.serve(async (req) => {
     const individualIds = [...new Set(((equipment ?? []) as Row[]).map((e) => str(e.individual_id)))];
     const individualSite = new Map<string, string>();
     if (individualIds.length > 0) {
+      // T456: a discharged person's equipment is not the house's to check
+      // (their chart is read-only and no month log opens for it).
       const { data: individuals } = await admin
         .from("individuals")
         .select("id, site_id")
-        .in("id", individualIds);
+        .in("id", individualIds)
+        .eq("status", "active");
       for (const i of (individuals ?? []) as Row[]) {
         individualSite.set(str(i.id), str(i.site_id));
       }

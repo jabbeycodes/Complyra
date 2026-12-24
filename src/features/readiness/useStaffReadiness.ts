@@ -29,6 +29,13 @@ import {
   type StaffReadiness,
 } from "../../data/staffReadiness";
 import type { SessionUser } from "../../data/types";
+import { settleWithin } from "../../data/settleWithin";
+
+/**
+ * T580: a verdict that has not arrived by now is reported as failed
+ * (with a plain message) instead of leaving "Loading…" on screen forever.
+ */
+export const READINESS_LIMIT_MS = 30_000;
 
 /**
  * Optional injection point for the readiness store/API (tests, previews).
@@ -175,7 +182,11 @@ export function useStaffReadiness(
     // Keep the previous verdicts on screen while re-deriving, so a
     // verification flips the badge in place instead of flashing "Loading".
     setState((prev) => ({ ...prev, loading: prev.byStaff.size === 0, error: "" }));
-    readStaffReadiness(store, api, session, subjects, revision)
+    settleWithin(
+      readStaffReadiness(store, api, session, subjects, revision),
+      READINESS_LIMIT_MS,
+      "Compliance took too long to load. Check your connection, then open this page again.",
+    )
       .then((byStaff) => {
         if (!cancelled) setState({ loading: false, error: "", byStaff });
       })

@@ -2,28 +2,51 @@
  * Punch entry outside the clock button (H-C1).
  *
  * - MissedPunchReportForm: staff tell their manager about a punch they
- *   missed. The report lands in the manager's Missed-punch review queue
- *   (Attendance tab), where approving it writes the punch.
+ *   missed (day, Clock in / Clock out, time, required reason). The report
+ *   lands in the manager's time exception queue (Exceptions tab), where
+ *   approving it writes the punch and denying it needs a note.
  * - ManagerPunchPanel: a timecard reviewer adds a punch for a staff member
  *   or edits one. Each change is stamped with who made it and when, and the
  *   original time stays in the correction ledger.
  */
 import { useEffect, useState } from "react";
-import { Pencil, Plus, Send } from "lucide-react";
+import { Check, Clock, Pencil, Plus, Send, X } from "lucide-react";
 import { AppSelect } from "../../components/AppSelect";
 import type { HrMissedPunchReport, HrPunch, HrPunchCorrection } from "../../data/hr";
 import type { HrStore, ManagerPunchKind } from "../../data/hrStore";
 import type { SessionUser } from "../../data/types";
 
+/** D59: there are no breaks — a manager adds or sets clock in / clock out only. */
 const KIND_OPTIONS: Array<{ value: ManagerPunchKind; label: string }> = [
   { value: "in", label: "Clock in" },
   { value: "out", label: "Clock out" },
-  { value: "break_in", label: "Break start" },
-  { value: "break_out", label: "Break end" },
 ];
 
+/** Labels for every stored kind, including historical break punches. */
+const KIND_LABELS: Record<HrPunch["kind"], string> = {
+  in: "Clock in",
+  out: "Clock out",
+  break_in: "Break start",
+  break_out: "Break end",
+  transfer: "Transfer",
+};
+
 export function punchKindLabel(kind: HrPunch["kind"]): string {
-  return KIND_OPTIONS.find((o) => o.value === kind)?.label ?? "Transfer";
+  return KIND_LABELS[kind] ?? "Transfer";
+}
+
+/**
+ * The kind picker for a form. Editing a historical break punch keeps its own
+ * kind as an option (so only its time is corrected); no other path offers a
+ * break kind — the database refuses a new one (hr_punches_0_no_new_break).
+ */
+export function managerKindOptions(
+  editingKind: HrPunch["kind"] | null,
+): Array<{ value: ManagerPunchKind; label: string }> {
+  if (editingKind === "break_in" || editingKind === "break_out") {
+    return [...KIND_OPTIONS, { value: editingKind, label: `${KIND_LABELS[editingKind]} (keep)` }];
+  }
+  return KIND_OPTIONS;
 }
 
 function errMessage(err: unknown, fallback: string): string {
@@ -53,6 +76,53 @@ function isoToLocalInput(iso: string): string {
 
 /* --------------------------- staff: missed punch -------------------------- */
 
+/**
+ * Time exception system (2026-12-18): the employee report is one missed
+ * punch — the day, Clock in OR Clock out (D59: there are no break punches,
+ * so none is offered), the time, and a required reason. It lands in the
+ * manager's exception queue as a critical exception and as an action item
+ * (notification) until they approve it (the punch is added, attributed to
+ * them) or deny it (with a note this employee sees here).
+ */
+export type MissedPunchKind = "in" | "out";
+
+export const MISSED_PUNCH_KIND_OPTIONS: ReadonlyArray<{ value: MissedPunchKind; label: string }> = [
+  { value: "in", label: "Clock in" },
+  { value: "out", label: "Clock out" },
+];
+
+/** The report a filled-in form files (null claimed time for the other kind). */
+export function missedPunchReportFromForm(input: {
+  date: string;
+  kind: MissedPunchKind;
+  time: string;
+  reason: string;
+  nowIso: string;
+}): { workDate: string; claimedInAt: string | null; claimedOutAt: string | null; reason: string; errors: string[] } {
+  const errors: string[] = [];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) errors.push("Choose the day of the missed punch.");
+  if (!/^\d{2}:\d{2}$/.test(input.time)) errors.push("Enter the time you clocked in or out.");
+  if (!input.reason.trim()) errors.push("Tell your manager what happened — a reason is required.");
+  const iso = errors.length === 0 ? localInputToIso(`${input.date}T${input.time}`) : null;
+  if (errors.length === 0 && !iso) errors.push("Enter a real date and time.");
+  if (iso && Date.parse(iso) > Date.parse(input.nowIso)) {
+    errors.push("That time is still ahead. Report the time you actually worked.");
+  }
+  return {
+    workDate: input.date,
+    claimedInAt: input.kind === "in" ? iso : null,
+    claimedOutAt: input.kind === "out" ? iso : null,
+    reason: input.reason.trim(),
+    errors,
+  };
+}
+
+const DECISION_WORDS: Record<HrMissedPunchReport["status"], string> = {
+  pending: "Waiting for your manager",
+  approved: "Approved — on your timecard",
+  denied: "Denied",
+};
+
 export function MissedPunchReportForm({
   session,
   store,
@@ -63,11 +133,13 @@ export function MissedPunchReportForm({
   onChanged?: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [inAt, setInAt] = useState("");
-  const [outAt, setOutAt] = useState("");
+  const [date, setDate] = useState("");
+  const [kind, setKind] = useState<MissedPunchKind>("out");
+  const [time, setTime] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [sent, setSent] = useState(false);
   const [reports, setReports] = useState<HrMissedPunchReport[]>([]);
 
   const load = () => {
@@ -79,33 +151,27 @@ export function MissedPunchReportForm({
   useEffect(load, [store, session.userId]);
 
   const submit = async () => {
-    const claimedInAt = localInputToIso(inAt);
-    const claimedOutAt = localInputToIso(outAt);
-    if (!claimedInAt && !claimedOutAt) {
-      setError("Pick the time you clocked in, clocked out, or both.");
-      return;
-    }
-    if (!reason.trim()) {
-      setError("Add a reason.");
+    const draft = missedPunchReportFromForm({ date, kind, time, reason, nowIso: new Date().toISOString() });
+    if (draft.errors.length > 0) {
+      setError(draft.errors.join(" "));
       return;
     }
     setBusy(true);
     setError("");
     try {
-      // The work date is the day the first claimed punch falls on.
-      const workDate = (inAt || outAt).slice(0, 10);
       await store.reportMissedPunch({
         staffId: session.userId,
         siteId: session.siteId ?? null,
-        workDate,
-        claimedInAt,
-        claimedOutAt,
-        reason: reason.trim(),
+        workDate: draft.workDate,
+        claimedInAt: draft.claimedInAt,
+        claimedOutAt: draft.claimedOutAt,
+        reason: draft.reason,
       });
       setOpen(false);
-      setInAt("");
-      setOutAt("");
+      setDate("");
+      setTime("");
       setReason("");
+      setSent(true);
       load();
       onChanged?.();
     } catch (err) {
@@ -118,26 +184,49 @@ export function MissedPunchReportForm({
   return (
     <div className="hub-inline-form" style={{ marginTop: 20 }} aria-label="Missed punch">
       <h3>Missed a punch?</h3>
-      <p className="hub-sub">Tell your manager the time you worked. They approve it and it goes on your timecard.</p>
+      <p className="hub-sub">
+        Tell your manager the day and time you clocked in or out, and why it was missed. They approve it and it
+        goes on your timecard.
+      </p>
       {error && <div className="hub-error" role="alert">{error}</div>}
+      {sent && !open && (
+        <p className="hub-sub" role="status">
+          <Send size={14} aria-hidden="true" /> Sent. Your manager will see it in their exception queue.
+        </p>
+      )}
       {open ? (
         <>
           <div className="hub-form">
             <label>
-              Clocked in at
-              <input type="datetime-local" value={inAt} onChange={(e) => setInAt(e.target.value)} />
+              Day of the missed punch
+              <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
             </label>
+            <fieldset className="hub-punch-kind">
+              <legend>Which punch did you miss?</legend>
+              {MISSED_PUNCH_KIND_OPTIONS.map((o) => (
+                <label key={o.value} className={kind === o.value ? "hub-chip selected" : "hub-chip"}>
+                  <input
+                    type="radio"
+                    name="missed-punch-kind"
+                    value={o.value}
+                    checked={kind === o.value}
+                    onChange={() => setKind(o.value)}
+                  />{" "}
+                  {o.label}
+                </label>
+              ))}
+            </fieldset>
             <label>
-              Clocked out at
-              <input type="datetime-local" value={outAt} onChange={(e) => setOutAt(e.target.value)} />
+              Time you clocked {kind === "in" ? "in" : "out"}
+              <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
             </label>
             <label className="hub-form-wide">
-              Reason
+              Reason (required)
               <textarea
                 rows={2}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
-                placeholder="The kiosk was down when I arrived"
+                placeholder="The kiosk was down when I left"
               />
             </label>
           </div>
@@ -151,30 +240,34 @@ export function MissedPunchReportForm({
           </div>
         </>
       ) : (
-        <button className="hub-btn" onClick={() => setOpen(true)}>
+        <button className="hub-btn" onClick={() => { setOpen(true); setSent(false); }}>
           <Plus size={16} /> Report a missed punch
         </button>
       )}
       {reports.length > 0 && (
-        <ul className="hub-list" style={{ marginTop: 12 }}>
+        <ul className="hub-list" style={{ marginTop: 12 }} aria-label="My missed-punch reports">
           {reports.map((r) => (
             <li className="hub-list-item" key={r.id}>
               <div className="hub-item-main">
                 <span className="hub-item-title">
                   {[
-                    r.claimedInAt ? `In ${fmtDateTime(r.claimedInAt)}` : null,
-                    r.claimedOutAt ? `Out ${fmtDateTime(r.claimedOutAt)}` : null,
+                    r.claimedInAt ? `Clock in ${fmtDateTime(r.claimedInAt)}` : null,
+                    r.claimedOutAt ? `Clock out ${fmtDateTime(r.claimedOutAt)}` : null,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
                 </span>
-                <span className="hub-item-sub">
-                  {r.reason}
-                  {r.reviewNote ? ` · Manager: ${r.reviewNote}` : ""}
-                </span>
+                <span className="hub-item-sub">Your reason: {r.reason}</span>
+                {r.reviewNote && (
+                  <span className="hub-item-sub">
+                    <strong>{r.status === "denied" ? "Why it was denied: " : "Manager's note: "}</strong>
+                    {r.reviewNote}
+                  </span>
+                )}
               </div>
-              <span className={`hub-status ${r.status === "approved" ? "complete" : r.status === "denied" ? "overdue" : "submitted"}`}>
-                {r.status}
+              <span className={`hub-status ${r.status === "approved" ? "complete" : r.status === "denied" ? "overdue" : "submitted"} hub-exc-badge`}>
+                {r.status === "approved" ? <Check size={16} aria-hidden="true" /> : r.status === "denied" ? <X size={16} aria-hidden="true" /> : <Clock size={16} aria-hidden="true" />}{" "}
+                {DECISION_WORDS[r.status]}
               </span>
             </li>
           ))}
@@ -229,6 +322,8 @@ export function ManagerPunchPanel({
   // editingId: a punch id, "new" for the add form, or null.
   const [editingId, setEditingId] = useState<string | null>(null);
   const [kind, setKind] = useState<ManagerPunchKind>("in");
+  // The stored kind of the punch being edited (null for the add form).
+  const [editingKind, setEditingKind] = useState<HrPunch["kind"] | null>(null);
   const [at, setAt] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -241,6 +336,7 @@ export function ManagerPunchPanel({
 
   const startAdd = () => {
     setEditingId("new");
+    setEditingKind(null);
     setKind("in");
     setAt("");
     setReason("");
@@ -249,6 +345,7 @@ export function ManagerPunchPanel({
 
   const startEdit = (p: HrPunch) => {
     setEditingId(p.id);
+    setEditingKind(p.kind);
     setKind(p.kind === "transfer" ? "in" : p.kind);
     setAt(isoToLocalInput(p.punchedAt));
     // Prefill with the reason stored on the last change to this punch, so
@@ -358,7 +455,7 @@ export function ManagerPunchPanel({
               <AppSelect
                 value={kind}
                 onChange={(next) => setKind(next as ManagerPunchKind)}
-                options={KIND_OPTIONS}
+                options={managerKindOptions(editingId === "new" ? null : editingKind)}
               />
             </label>
             <label>

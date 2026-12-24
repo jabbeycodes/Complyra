@@ -334,9 +334,21 @@ export interface UnattendedAgencyInput {
     startsAt: string;
     endsAt: string;
   }>;
+  /**
+   * T558: homes that run on a schedule (have ever had a shift). There, a day
+   * with no shift owes no note. Omitted: a home with no shift today keeps
+   * the assigned-DSP fallback (the pre-T558 behaviour).
+   */
+  scheduledSiteIds?: string[];
   aloneTime: AloneTimeWindow[];
   medications: Array<{ id: string; name: string; individualId: string; kind: string; strength: string }>;
-  doseTimes: Array<{ medicationId: string; doseTimes: string[] }>;
+  /** T119: firstDose* = the activated order's first scheduled dose (null = no cutoff). */
+  doseTimes: Array<{
+    medicationId: string;
+    doseTimes: string[];
+    firstDoseDate?: string | null;
+    firstDoseTime?: string | null;
+  }>;
   marks: Array<{ medicationId: string; doseDate: string; doseTime: string; status: string }>;
   /**
    * Hosted and the unattended job treat medication.prn and
@@ -351,6 +363,17 @@ export interface UnattendedAgencyInput {
  * Central. The signed-in bell keeps its own clock and calls
  * operatingReminderNotices directly.
  */
+/**
+ * T558: the schedule a home's note detector reads. A home on a schedule gets
+ * its list even when empty (an empty day owes no note); a home never
+ * scheduled gets undefined, so its assigned DSPs still owe the notes.
+ */
+function shiftsForSite(input: UnattendedAgencyInput, siteId: string) {
+  const mine = (input.scheduledShifts ?? []).filter((shift) => shift.siteId === siteId);
+  if (mine.length > 0) return mine;
+  return input.scheduledSiteIds?.includes(siteId) ? mine : undefined;
+}
+
 export function noticesForAgency(input: UnattendedAgencyInput): OperatingNotice[] {
   const clock = dueItemClock(input.now);
   const timeZone = input.timeZone ?? clock.timeZone;
@@ -387,19 +410,24 @@ export function noticesForAgency(input: UnattendedAgencyInput): OperatingNotice[
           noteDate: note.noteDate.slice(0, 10),
           hrShiftId: note.hrShiftId ?? null,
         })),
-      scheduledShifts: (input.scheduledShifts ?? []).filter((shift) => shift.siteId === site.id),
+      scheduledShifts: shiftsForSite(input, site.id),
       aloneTime: input.aloneTime.filter((window) => peopleIds.has(window.individualId)),
     });
     const doses = input.medications
       .filter((med) => med.kind === "scheduled" && peopleIds.has(med.individualId))
-      .map((med) => ({
-        individualId: med.individualId,
-        individualName: people.find((person) => person.id === med.individualId)?.name ?? "",
-        medicationId: med.id,
-        medName: med.name,
-        strength: med.strength,
-        doseTimes: input.doseTimes.find((row) => row.medicationId === med.id)?.doseTimes ?? [],
-      }))
+      .map((med) => {
+        const schedule = input.doseTimes.find((row) => row.medicationId === med.id);
+        return {
+          individualId: med.individualId,
+          individualName: people.find((person) => person.id === med.individualId)?.name ?? "",
+          medicationId: med.id,
+          medName: med.name,
+          strength: med.strength,
+          doseTimes: schedule?.doseTimes ?? [],
+          firstDoseDate: schedule?.firstDoseDate ?? null,
+          firstDoseTime: schedule?.firstDoseTime ?? null,
+        };
+      })
       .filter((dose) => dose.doseTimes.length > 0);
     const medItems = computeMedDueItems({
       doseDate: clock.doseDate,

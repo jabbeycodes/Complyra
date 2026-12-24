@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useState } from 'react';
 import { useData } from '../../data/DataProvider';
 import { canManageConsents, canSeeConsents } from '../../data/consents';
@@ -30,10 +31,12 @@ const emptyCompletion = (): RightsPacketCompletion => ({
  * typed date. Awaiting-signature and due/overdue states surface in the
  * attention view alongside consent gaps.
  */
-export default function RightsPackets({ individualId, attentionOnly = false, siteId }: {
+export default function RightsPackets({ individualId, attentionOnly = false, siteId, onChanged }: {
     individualId?: string;
     attentionOnly?: boolean;
     siteId?: string | null;
+    /** T611: a packet was started, signed or filed (the page summary re-reads). */
+    onChanged?: () => void | Promise<void>;
 }) {
     const { api, session, workspace } = useData();
     // null until the packet list has actually loaded. An empty array is
@@ -75,6 +78,7 @@ export default function RightsPackets({ individualId, attentionOnly = false, sit
             setStartingFor(null);
             setFile(undefined);
             await load();
+            void onChanged?.();
         } catch (e) {
             setError(e instanceof Error ? e.message : 'Could not update the rights packet.');
         } finally {
@@ -128,7 +132,7 @@ export default function RightsPackets({ individualId, attentionOnly = false, sit
         const badge = rightsBadge(status);
         const pdf = () => buildRightsPacketPdf(printable!, person.name, session?.agencyName ?? '', { logoDataUrl: workspace?.branding?.logoUrl ?? null }).output('blob');
         return <article key={person.id} className="cx-request">
-      <h3 className="sr-only">{person.name} — Rights packet: {status.text}</h3>
+      <h3 className="sr-only">{plainText(person.name)} — Rights packet: {status.text}</h3>
       <div className="cx-line">
         {!individualId && <strong>{person.name}</strong>}
         {badge && <StatusBadge status={badge.status} label={badge.label} />}
@@ -173,7 +177,7 @@ export default function RightsPackets({ individualId, attentionOnly = false, sit
         }
     }); }}>
       <h3>{completing.paper ? 'File the signed paper Rights packet' : 'Record the Rights packet signature'}</h3>
-      <RightsPacketForm paper={completing.paper} value={completion} onChange={setCompletion} />
+      <RightsPacketForm paper={completing.paper} copyVersion={completing.packet.copyVersion} value={completion} onChange={setCompletion} />
       {completing.paper && <label>Signed copy (PDF, PNG, JPEG; up to 4 MB)<input required type="file" accept="application/pdf,image/png,image/jpeg" onChange={e => setFile(e.target.files?.[0])} /></label>}
       <div className="cx-form-actions"><button type="button" className="button" onClick={() => setCompleting(null)}>Cancel</button><button className="button primary" disabled={busy || (completing.paper && !file)}>{completing.paper ? 'File signed packet' : 'Complete packet'}</button></div>
     </form>}

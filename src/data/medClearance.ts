@@ -33,9 +33,28 @@
  * (a supervised inventory task recorded by manager/RN/PM roles).
  */
 
+import type { StaffTrainingProfile } from "./types";
+
 /** Plain reason shown wherever medication actions are locked. */
 export const MED_ADMIN_CLEARANCE_MESSAGE =
   "Medication actions unlock when your training is cleared";
+
+/**
+ * The lock reason WITH the path to clearance: the gate's own remaining
+ * reasons (checklist lines, overdue items, signatures). T269 added an hours
+ * shortfall and "earn N more hours" here; D55 (founder decision 2026-12-14)
+ * removed it — training hours are tracked, never enforced, so this message
+ * never names hours. It only explains the verdict, it never changes it.
+ */
+export function medAdminClearanceMessage(
+  profile: Pick<StaffTrainingProfile, "gateReasons"> | null | undefined,
+): string {
+  if (!profile) return `${MED_ADMIN_CLEARANCE_MESSAGE}.`;
+  const parts = [`${MED_ADMIN_CLEARANCE_MESSAGE}.`];
+  const reasons = profile.gateReasons ?? [];
+  if (reasons.length > 0) parts.push(`Still needed: ${reasons.join("; ")}.`);
+  return parts.join(" ");
+}
 
 /** Roles subject to the new-hire training gate before administering meds. */
 export function roleRequiresMedClearance(roleKey: string): boolean {
