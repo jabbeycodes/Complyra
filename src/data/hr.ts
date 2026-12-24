@@ -404,6 +404,8 @@ export interface CertEvidence {
   key: string;
   name: string;
   expiresOn: string;
+  /** The requirement HR approved this certificate for, whatever its name. */
+  requirementId?: string | null;
 } // from staff_certificates (user_id, cert_name, expires_on)
 
 export interface TrainingEvidence {
@@ -1139,7 +1141,8 @@ interface CandidateEvidence {
  * Collects the evidence candidates for one requirement, routed by kind:
  *  - certificate  -> staff certificate records (expiry = expiresOn)
  *  - training     -> training completions AND delegation training completions
- *                    (a delegation course satisfies a training requirement)
+ *                    (a delegation course satisfies a training requirement),
+ *                    and certificates HR approved for that requirement
  *  - document / acknowledgment -> document acknowledgments
  * dueEveryDays backfills a missing next-due date from the completion date
  * (completedOn + dueEveryDays); for document acks the completion is ackedAt.
@@ -1154,7 +1157,7 @@ function candidatesForRequirement(
   const key = requirement.key;
   if (requirement.kind === "certificate") {
     for (const cert of evidence.certs) {
-      if (!evidenceNames(key, cert.key) && !evidenceNames(key, cert.name)) continue;
+      if (cert.requirementId !== requirement.id && !evidenceNames(key, cert.key) && !evidenceNames(key, cert.name)) continue;
       const dueOn = Number.isNaN(parseTime(cert.expiresOn)) ? null : cert.expiresOn;
       out.push({ label: cert.name, dueOn, note: cert.name });
     }
@@ -1168,6 +1171,14 @@ function candidatesForRequirement(
       }
       if (dueOn !== null && Number.isNaN(parseTime(dueOn))) dueOn = null;
       out.push({ label: training.label, dueOn, note: training.label });
+    }
+    // A course certificate counts only when HR approved it for this very
+    // requirement; its name alone never does. In-home checklist lines and
+    // their signatures are separate records and are not touched by it.
+    for (const cert of evidence.certs) {
+      if (cert.requirementId !== requirement.id) continue;
+      const dueOn = Number.isNaN(parseTime(cert.expiresOn)) ? null : cert.expiresOn;
+      out.push({ label: cert.name, dueOn, note: cert.name });
     }
   } else {
     // "document" and "acknowledgment": satisfied by a document acknowledgment.

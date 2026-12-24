@@ -185,6 +185,8 @@ export interface LocalDatabase {
   siteReviews: SiteReview[];
   // LIFEPATH-P4 (certificates): per-staff certificate records for HR tracking.
   certificates: StaffCertificate[];
+  /** Certificates staff sent for HR to review; absent on older saved demos. */
+  certificateSubmissions?: import("./certificateSubmissions").CertificateSubmission[];
   // AUDIT-READINESS: corrective actions are created by managers after go-live.
   correctiveActions: CorrectiveAction[];
   // THERAP-CORE-GAPS-1: event reports, behavior supports, health trackers —
