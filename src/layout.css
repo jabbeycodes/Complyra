@@ -450,7 +450,7 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
   }
   .chart-section-nav {
     /* Measured by ChartSectionNav (T579); the old guess is the fallback. */
-    top: var(--chart-nav-top, calc(env(safe-area-inset-top, 0px) + 66px));
+    top: var(--chart-nav-top, calc(env(safe-area-inset-top, 0px) + 58px));
   }
   .chart-section-nav .chart-section-chip {
     min-height: 44px;

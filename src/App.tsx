@@ -3303,7 +3303,7 @@ function WorkspaceApp() {
                                   </td>
                                   <td>
                                     <button
-                                      className="text-button"
+                                      className="button"
                                       onClick={() => openSheet(item)}
                                     >
                                       Open sheet <ArrowRight size={14} />

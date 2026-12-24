@@ -104,7 +104,7 @@ import MobileOpenPriorities, { openPrioritiesForHome } from "./MobileOpenPriorit
 import type { Requirement } from "../../domain";
 import "./mobile.css";
 import { roleDashboardKind } from "../../data/dashboard";
-import { PLACEMENTS_NOT_IN_ACCESS, canReadPlacements } from "../../data/siteCapacity";
+import { PLACEMENTS_NOT_IN_ACCESS, canReadPlacements, individualsInScope } from "../../data/siteCapacity";
 import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 
 export type ShellView =
@@ -371,6 +371,17 @@ export default function MobileShell({
           )
         : [],
     [workspace.individuals, scopedSite],
+  );
+  // T775: the people in this viewer's other homes, by the rule the desktop
+  // list uses, so a name search on the phone finds them too.
+  const peopleElsewhere = useMemo(
+    () =>
+      scopedSite
+        ? individualsInScope(workspace.individuals, sites, workspace.assignedIndividualIds).filter(
+            (person) => person.siteId !== scopedSite.id,
+          )
+        : [],
+    [workspace.individuals, workspace.assignedIndividualIds, sites, scopedSite],
   );
   // T538: discharged people whose last home is this one (archive readers only;
   // the workspace carries none for anyone else).
@@ -898,7 +909,7 @@ export default function MobileShell({
 
             {/* T581: find a person straight from Home. Opens the
                 Individuals tab with the cursor in its name search. */}
-            {scopedSite && people.length > 1 && canReadPlacements(session) && (
+            {scopedSite && people.length + peopleElsewhere.length > 1 && canReadPlacements(session) && (
               <button
                 type="button"
                 className="msh-search msh-home-find"
@@ -1339,6 +1350,7 @@ export default function MobileShell({
           <>
             <MobilePeopleList
               people={people}
+              elsewhere={peopleElsewhere}
               onPick={(person) => nav.openPersonChart(person.name)}
               emptyText="No Individuals at this home."
               showCount

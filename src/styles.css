@@ -5769,7 +5769,7 @@ th {
   font-weight: 600;
 }
 /* F-541-1: 48px targets on the sheet, its list and the review list. */
-.ack-list :is(.table-title, .text-button),
+.ack-list :is(.table-title, .button),
 .ack-sheet .button,
 .ack-sheet :is(input, select),
 .doc-queue-row .button {

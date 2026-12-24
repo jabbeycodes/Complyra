@@ -322,6 +322,7 @@ import {
 import {
   cleanTransferReason,
   currentHouseStaffIds,
+  houseStaffIdsBySite,
   houseFullMessage,
   transferReasonProblem,
   transferSiteOption,
@@ -2716,6 +2717,12 @@ export interface WorkspaceView {
    */
   assignedIndividualIds?: string[];
   /**
+   * T773: who works at each house now (home house or a current house-level
+   * assignment), keyed by site id. Every count of a house's staff reads this
+   * through staffAtHouse, so the house and its people's charts agree.
+   */
+  houseStaffIds?: Record<string, string[]>;
+  /**
    * T456: discharged people the viewer may read (agency-wide readers and
    * holders of individuals.discharge). Never in `individuals`, house counts,
    * readiness or the scorecard; their charts open read-only.
@@ -4803,6 +4810,12 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
     branding: { logoUrl: null },
     assignmentSiteIds,
     assignedIndividualIds: assignedIndividualIds.filter((id) => personIds.has(id)),
+    houseStaffIds: houseStaffIdsBySite(
+      sites.map((row) => row.id),
+      store.db.memberships.filter((row) => row.agencyId === session.agencyId),
+      store.db.assignments.filter((row) => row.agencyId === session.agencyId),
+      today,
+    ),
   };
 }
 
