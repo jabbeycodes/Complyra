@@ -50,6 +50,7 @@ import {
 import { Empty, PageHeading } from "../../components";
 import HowScoredLink from "../scoresGuide/HowScoredLink";
 import { AppSelect } from "../../components/AppSelect";
+import SectionPicker, { usePhoneLayout } from "../../components/SectionPicker";
 import { PersonFilter } from "../../components/PersonFilter";
 import { frequentPeople } from "../../components/personFilterMatch";
 import { ROLE_TEMPLATES } from "../../data/permissions";
@@ -884,6 +885,12 @@ export function EmployeeHubShell({
   }, [tab, defaultTab]);
   // Sections fade in only after someone taps a tab, never on first paint.
   const [tabTouched, setTabTouched] = useState(false);
+  const pickTab = (next: string) => {
+    setTab(next);
+    setTabTouched(true);
+  };
+  // T754: twenty tabs in one sideways row were always cut by a phone's edge.
+  const phone = usePhoneLayout();
   /** The board's "Open binder" jump: which staff member's binder to open. */
   const [binderFocusId, setBinderFocusId] = useState<string | null>(focusStaffId ?? null);
   /** A candidate record's "Cover sheet" jump: whose sheet to open. */
@@ -1002,7 +1009,16 @@ export function EmployeeHubShell({
         setBinderFocusId(null);
         setTab("binder");
       }} />
-      <Tabs value={tab} onValueChange={(value) => { if (value !== null) { setTab(value); setTabTouched(true); } }}>
+      <Tabs value={tab} onValueChange={(value) => { if (value !== null) pickTab(value); }}>
+      {phone ? (
+        <SectionPicker
+          className="hub-section-nav"
+          label="Employee Hub sections"
+          sections={tabs.map((t) => ({ key: t.id, label: t.label, icon: t.icon, badge: tabBadges[t.id] }))}
+          currentKey={tab}
+          onPick={pickTab}
+        />
+      ) : (
       <TabsList className="hub-tabs-wrap" aria-label="Employee Hub sections">
         {tabs.map((t) => {
           const Icon = t.icon;
@@ -1024,8 +1040,13 @@ export function EmployeeHubShell({
           );
         })}
       </TabsList>
+      )}
 
-      <div className={tabTouched ? "hub-panel is-switching" : "hub-panel"}>
+      <div
+        className={tabTouched ? "hub-panel is-switching" : "hub-panel"}
+        role={phone ? "group" : undefined}
+        aria-label={phone ? tabs.find((t) => t.id === tab)?.label : undefined}
+      >
         <TabsPanel value="schedule"><MyScheduleTab session={session} store={store} sites={sites} staffList={staffList} swapPickerStaffList={swapPickerStaffList} /></TabsPanel>
         <TabsPanel value="staffing">
           <StaffingTab session={session} store={store} staffList={staffList} sites={sites} formStaffList={formStaffList} formSites={formSites} api={api} rowActionScope={rowActionScope} />

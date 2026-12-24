@@ -25,6 +25,7 @@
  * automatically and lands in the delegation review queue (confirmed
  * inline on the item card). No separate draft step is needed.
  */
+import { plainText } from "../../data/plainText";
 import {
   PHYSICIAN_ORDER_CATEGORIES,
   PHYSICIAN_ORDER_CATEGORY_LABELS,
@@ -40,7 +41,7 @@ import {
   ShieldAlert,
   XCircle,
 } from "lucide-react";
-import { Badge, Empty, formatDate, PageHeading } from "../../components";
+import { Badge, Empty, formatDateLong, PageHeading } from "../../components";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import ComplyrerRecordMark from "../../components/ComplyrerRecordMark";
 import {
@@ -51,6 +52,8 @@ import {
 } from "../../data/ispConfiguration";
 import { canConfigureIspData } from "../../data/permissions";
 import IspConfigurationWorkspace from "./IspConfigurationWorkspace";
+import PlanChartStatus, { bulkResultText } from "./PlanChartStatus";
+import { isoDay } from "../../data/planPlacement";
 import { useData } from "../../data/DataProvider";
 import {
   canReviewDocuments,
@@ -100,10 +103,14 @@ export function ConfidenceNote({
 
 function FieldLine<T>({ label, field }: { label: string; field: ExtractedField<T> }) {
   const value = field.value;
-  if (value == null || value === "") return null;
+  // T699: a date the document does not state is said, not left out.
+  if (value == null || value === "") {
+    return <li><strong>{label}:</strong> Not stated in the document</li>;
+  }
+  const said = String(value);
   return (
     <li>
-      <strong>{label}:</strong> {String(value)}
+      <strong>{label}:</strong> {isoDay(said) ? formatDateLong(said) : said}
       <ConfidenceNote confidence={field.confidence} />
     </li>
   );
@@ -177,7 +184,7 @@ const FREQUENCY_FIELD: FieldSpec = {
   ],
 };
 
-const EDIT_FIELDS: Partial<Record<TrackableItemKind, FieldSpec[]>> = {
+const EDIT_FIELDS: Record<TrackableItemKind, FieldSpec[]> = {
   isp_goal: [
     { key: "description", label: "Outcome wording", type: "textarea" },
     { key: "support_strategies", label: "Action steps (one per line)", type: "lines" },
@@ -227,7 +234,48 @@ const EDIT_FIELDS: Partial<Record<TrackableItemKind, FieldSpec[]>> = {
     { key: "organization", label: "Organization", type: "text" },
     { key: "phone", label: "Phone", type: "text" },
   ],
+  // T698: these kinds showed the stored record as raw JSON.
+  diagnosis: [
+    { key: "diagnosis", label: "Diagnosis", type: "text" },
+    { key: "icd_code", label: "ICD code", type: "text" },
+  ],
+  allergy: [
+    { key: "allergen", label: "Allergic to", type: "text" },
+    {
+      key: "allergy_type",
+      label: "Kind",
+      type: "select",
+      options: [
+        { value: "", label: "Not stated" },
+        { value: "medication", label: "Medication" },
+        { value: "food", label: "Food" },
+        { value: "environmental", label: "Environmental" },
+        { value: "other", label: "Other" },
+      ],
+    },
+    { key: "reaction", label: "Reaction", type: "text" },
+    { key: "severity", label: "Severity", type: "text" },
+  ],
+  training_requirement: [{ key: "topic", label: "Training topic", type: "text" }],
+  deadline: [{ key: "description", label: "What is due", type: "textarea" }],
+  review_task: [
+    { key: "role", label: "Who signs", type: "text" },
+    { key: "name", label: "Name", type: "text" },
+    { key: "description", label: "What to do", type: "textarea" },
+  ],
 };
+
+/** The rows for one item: its kind's fields, plus the note a reviewer typed. */
+function specsFor(item: Pick<TrackableItem, "kind" | "fields">): FieldSpec[] {
+  const fields = item.fields ?? {};
+  const specs: FieldSpec[] = EDIT_FIELDS[item.kind];
+  const note: FieldSpec = { key: "text", label: "Note", type: "textarea" };
+  if (item.kind === "review_task") {
+    const stated = specs.filter((spec) => fieldText(fields[spec.key]));
+    return typeof fields.text === "string" || stated.length === 0 ? [...stated, note] : stated;
+  }
+  return typeof fields.text === "string" ? [...specs, note] : specs;
+}
 
 function fieldText(value: unknown): string {
   if (Array.isArray(value)) return value.filter((v) => typeof v === "string").join("\n");
@@ -243,9 +291,24 @@ const ADD_DESTINATION: Partial<Record<TrackableItemKind, string>> = {
   physician_order: "Add places it on the physician orders (and the draft ISP data when staff do it every shift).",
   medication: "Add creates a DRAFT medication order. A nurse or PM completes and activates it.",
   provider: "Add places this provider on the profile care team.",
-  diagnosis: "Add confirms it from the plan. The chart is not changed.",
-  allergy: "Add confirms it from the plan. The chart is not changed.",
+  diagnosis: "Add puts it on the chart's diagnoses.",
+  allergy: "Add puts it on the chart's allergies as active.",
+  training_requirement: "Add keeps it with this review. You still assign the training to staff in Training.",
+  deadline: "Add keeps it with this review. It does not send a reminder.",
+  review_task: "Add keeps it with this review.",
 };
+
+/** The status pill of an added item: "Added" only when something was really placed (T697). */
+function itemStatusLabel(item: TrackableItem): string {
+  switch (item.distribution?.state) {
+    case "confirmed_only": return "Not on the chart yet";
+    case "pending_phase": return "Needs you";
+    case "recorded_only": return "Noted";
+    case "already_on_chart": return "Already on the chart";
+    case "removed_after_placing": return "Removed";
+    default: return TRACKABLE_ITEM_STATUS_LABELS[item.status];
+  }
+}
 
 export function TrackableItemCard({
   item,
@@ -258,10 +321,9 @@ export function TrackableItemCard({
 }) {
   const { api } = useData();
   const docs = useMemo(() => getDocumentsApi(api), [api]);
-  const specs = EDIT_FIELDS[item.kind];
+  const specs = specsFor(item);
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(item.title);
-  const [detail, setDetail] = useState(item.detail);
   const [fields, setFields] = useState<Record<string, unknown>>(item.fields ?? {});
   const [dueDate, setDueDate] = useState(item.dueDate ?? "");
   const [saving, setSaving] = useState(false);
@@ -269,7 +331,6 @@ export function TrackableItemCard({
 
   function resetDraft() {
     setTitle(item.title);
-    setDetail(item.detail);
     setFields(item.fields ?? {});
     setDueDate(item.dueDate ?? "");
   }
@@ -292,17 +353,11 @@ export function TrackableItemCard({
   async function save() {
     const ok = await run(
       () =>
-        specs
-          ? docs.updateTrackableItemFields(item.id, {
-              title: title.trim(),
-              fields: cleanFields(fields, specs),
-              dueDate: dueDate || null,
-            })
-          : docs.updateTrackableItem(item.id, {
-              title: title.trim(),
-              detail: detail.trim(),
-              dueDate: dueDate || null,
-            }),
+        docs.updateTrackableItemFields(item.id, {
+          title: title.trim(),
+          fields: cleanFields(fields, specs),
+          dueDate: dueDate || null,
+        }),
       "Could not save the item.",
     );
     if (ok) setEditing(false);
@@ -312,7 +367,7 @@ export function TrackableItemCard({
     if (
       !(await confirmDialog({
         title: `Remove what "${item.title}" placed?`,
-        body: "The provider, draft order or draft ISP data tasks it created are removed. The item stays on record as added, then removed.",
+        body: "What it put on the chart, its draft order or its draft ISP data tasks are removed. The item stays on record as added, then removed.",
       }))
     ) {
       return;
@@ -326,7 +381,7 @@ export function TrackableItemCard({
     <div className="doc-item">
       <div className="doc-item-head">
         <span className="doc-item-kind">{trackableItemKindLabel(item.kind)}</span>
-        <Badge status={TRACKABLE_ITEM_STATUS_LABELS[item.status]} />
+        <Badge status={itemStatusLabel(item)} />
         <ConfidenceNote confidence={item.confidence} kind={item.kind} />
       </div>
       {editing ? (
@@ -335,21 +390,14 @@ export function TrackableItemCard({
             Title
             <input value={title} onChange={(e) => setTitle(e.target.value)} />
           </label>
-          {specs ? (
-            specs.map((spec) => (
-              <ItemField
-                key={spec.key}
-                spec={spec}
-                value={fields[spec.key]}
-                onChange={(value) => setFields((prev) => ({ ...prev, [spec.key]: value }))}
-              />
-            ))
-          ) : (
-            <label>
-              Detail
-              <textarea value={detail} onChange={(e) => setDetail(e.target.value)} rows={3} />
-            </label>
-          )}
+          {specs.map((spec) => (
+            <ItemField
+              key={spec.key}
+              spec={spec}
+              value={fields[spec.key]}
+              onChange={(value) => setFields((prev) => ({ ...prev, [spec.key]: value }))}
+            />
+          ))}
           <label>
             Due date
             <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
@@ -358,14 +406,10 @@ export function TrackableItemCard({
       ) : (
         <>
           <div style={{ fontWeight: 600, fontSize: 14 }}>{item.title}</div>
-          {specs ? (
-            <ItemFieldSummary specs={specs} fields={item.fields ?? {}} />
-          ) : (
-            item.detail && <p className="doc-hint" style={{ marginTop: 4 }}>{item.detail}</p>
-          )}
+          <ItemFieldSummary specs={specs} fields={item.fields ?? {}} />
           {item.dueDate && (
             <p className="doc-hint" style={{ marginTop: 4 }}>
-              Due {formatDate(item.dueDate)}
+              Due {formatDateLong(item.dueDate)}
             </p>
           )}
         </>
@@ -415,7 +459,7 @@ export function TrackableItemCard({
         )}
         {item.distribution && (
           <span className="doc-hint doc-distribution" data-state={item.distribution.state}>
-            {item.distribution.state === "already_on_chart" || item.distribution.state === "pending_phase" ? (
+            {["already_on_chart", "pending_phase", "confirmed_only", "recorded_only"].includes(item.distribution.state) ? (
               <ShieldAlert size={14} aria-hidden />
             ) : item.distribution.state === "declined" || item.distribution.state === "removed_after_placing" ? (
               <XCircle size={14} aria-hidden />
@@ -424,6 +468,16 @@ export function TrackableItemCard({
             )}{" "}
             {item.distribution.label}
           </span>
+        )}
+        {item.distribution?.state === "confirmed_only" && canReview && (
+          <button
+            className="button primary small"
+            onClick={() => void run(() => docs.placeOnChart(item.id), "Could not put this on the chart.")}
+            disabled={saving}
+            aria-label={`Put ${item.title} on the chart`}
+          >
+            <CheckCircle2 size={14} aria-hidden /> {saving ? "Working…" : "Put on the chart"}
+          </button>
         )}
         {placed && canReview && (
           <button className="button small" onClick={() => void undoPlacement()} disabled={saving}>
@@ -538,11 +592,14 @@ function ItemFieldSummary({ specs, fields }: { specs: FieldSpec[]; fields: Recor
 export default function ExtractionReviewPage({
   initialUploadId,
   onSelectUpload,
+  onOpenChart,
 }: {
   initialUploadId: string | null;
   onSelectUpload: (uploadId: string | null) => void;
+  /** Open the Individual's chart, at one section when given. */
+  onOpenChart?: (individualName: string, sectionId?: string) => void;
 }) {
-  const { api, session, workspace } = useData();
+  const { api, session, workspace, refresh } = useData();
   const docs = useMemo(
     () =>
       getDocumentsApi(api, {
@@ -560,6 +617,9 @@ export default function ExtractionReviewPage({
   const [rejectReason, setRejectReason] = useState("");
   const [acting, setActing] = useState(false);
   const [configVersion, setConfigVersion] = useState(0);
+  // Step 2 saved, published or discarded: only the chart panel re-reads, so an open edit is not reset.
+  const [publishVersion, setPublishVersion] = useState(0);
+  const [result, setResult] = useState("");
   // Add-new item form
   const [adding, setAdding] = useState(false);
   const [newKind, setNewKind] = useState<TrackableItemKind>("review_task");
@@ -600,6 +660,7 @@ export default function ExtractionReviewPage({
     let cancelled = false;
     setLoading(true);
     setError("");
+    setResult("");
     (async () => {
       try {
         await loadQueue();
@@ -646,6 +707,7 @@ export default function ExtractionReviewPage({
     try {
       const ex = await docs.approveExtraction(uploadId);
       setExtraction(ex);
+      if (ex.documentType === "pcsp") await placeDates();
       await loadQueue();
     } catch (err) {
       setError((err as Error).message ?? "Could not approve the extraction.");
@@ -653,6 +715,20 @@ export default function ExtractionReviewPage({
       setActing(false);
     }
   }
+
+  /** The approval stands even when the dates could not be filled; the chart panel offers them again. */
+  async function placeDates() {
+    if (!uploadId) return;
+    try {
+      await docs.placePlanDates(uploadId);
+      await reloadChart();
+    } catch (err) {
+      setError(`The plan dates were not added to the cover page. ${(err as Error).message ?? ""}`.trim());
+    }
+  }
+
+  // T697: the chart reads the workspace, so it must reload after a placement.
+  const reloadChart = () => refresh().catch(() => undefined);
 
   async function reject() {
     if (!uploadId) return;
@@ -675,13 +751,14 @@ export default function ExtractionReviewPage({
     }
   }
 
-  function handleItemChanged(updated: TrackableItem) {
+  function showItem(updated: TrackableItem) {
     setExtraction((ex) =>
       ex ? { ...ex, items: ex.items.map((i) => (i.id === updated.id ? updated : i)) } : ex,
     );
-    // An Add / undo changes the draft ISP data — step 2 reloads.
-    setConfigVersion((v) => v + 1);
   }
+
+  // An Add / undo changes the draft ISP data — step 2 and the chart panel reload.
+  const reloadIspData = () => setConfigVersion((v) => v + 1);
 
   const visibleItems = (extraction?.items ?? []).filter((i) => i.status !== "dismissed");
   const removedCount = (extraction?.items ?? []).filter((i) => i.status === "dismissed").length;
@@ -694,27 +771,35 @@ export default function ExtractionReviewPage({
     .filter((section) => section.items.length > 0);
   const addedCount = visibleItems.filter((i) => i.status === "activated").length;
 
-  async function bulk(items: TrackableItem[], action: "add" | "decline") {
+  /** T697: one failure does not stop the rest, and the result says what happened to every item. */
+  async function bulk(items: TrackableItem[], action: "add" | "decline" | "place") {
     setActing(true);
     setError("");
-    try {
-      for (const item of items) {
+    setResult("");
+    const failed: string[] = [];
+    const saved: TrackableItem[] = [];
+    for (const item of items) {
+      try {
         const updated =
-          action === "add"
-            ? await docs.acceptTrackableItem(item.id)
-            : await docs.declineTrackableItem(item.id);
-        handleItemChanged(updated);
+          action === "add" ? await docs.acceptTrackableItem(item.id)
+          : action === "place" ? await docs.placeOnChart(item.id)
+          : await docs.declineTrackableItem(item.id);
+        showItem(updated);
+        saved.push(updated);
+      } catch (err) {
+        failed.push(`${item.title}: ${(err as Error).message ?? "could not be saved."}`);
       }
-      setConfigVersion((v) => v + 1);
-    } catch (err) {
-      setError((err as Error).message ?? "Could not finish that section.");
-    } finally {
-      setActing(false);
     }
+    // Once, after the last item: every one of them is in the reload.
+    reloadIspData();
+    setResult(bulkResultText(action, saved, failed.length));
+    if (failed.length > 0) setError(failed.join(" "));
+    if (action !== "decline") await reloadChart();
+    setActing(false);
   }
 
   return (
-    <>
+    <div className="extraction-review">
       <PageHeading
         title={uploadId ? "Review extraction" : "Extraction review"}
         description={
@@ -743,6 +828,7 @@ export default function ExtractionReviewPage({
           </div>
         </section>
       )}
+      {result && <p className="plan-chart-result" role="status">{result}</p>}
 
       {!loading && !uploadId && (
         <section className="panel">
@@ -765,7 +851,7 @@ export default function ExtractionReviewPage({
                     {row.fileName}
                   </div>
                   <p className="doc-hint" style={{ marginTop: 4 }}>
-                    {row.individualName} · {documentTypeLabel(row.documentType)} · uploaded {formatDate(row.createdAt)}
+                    {plainText(row.individualName)} · {documentTypeLabel(row.documentType)} · uploaded {formatDateLong(row.createdAt)}
                   </p>
                 </div>
                 {statusBadge(row.status)}
@@ -785,8 +871,8 @@ export default function ExtractionReviewPage({
               <div className="doc-queue-main">
                 <div style={{ fontWeight: 600, fontSize: 15 }}>{extraction.fileName}</div>
                 <p className="doc-hint" style={{ marginTop: 4 }}>
-                  {extraction.individualName} · {documentTypeLabel(extraction.documentType)} · uploaded {formatDate(extraction.createdAt)}
-                  {extraction.reviewedAt && ` · reviewed ${formatDate(extraction.reviewedAt)}${extraction.reviewedBy ? ` by ${extraction.reviewedBy}` : ""}`}
+                  {plainText(extraction.individualName)} · {documentTypeLabel(extraction.documentType)} · uploaded {formatDateLong(extraction.createdAt)}
+                  {extraction.reviewedAt && ` · reviewed ${formatDateLong(extraction.reviewedAt)}${extraction.reviewedBy ? ` by ${extraction.reviewedBy}` : ""}`}
                 </p>
               </div>
               {statusBadge(extraction.status)}
@@ -801,11 +887,29 @@ export default function ExtractionReviewPage({
               <div className="doc-notice" style={{ marginTop: 12 }}>
                 <ShieldAlert size={18} />
                 <span>
-                  <strong>Nothing is placed or visible to staff yet.</strong> Each proposed item is placed only when you tap Add. Staff see ISP data only after it is published and they acknowledge it.
+                  <strong>{addedCount > 0 ? "This review is not finished." : "Nothing is placed or visible to staff yet."}</strong> Each proposed item is placed only when you tap Add. Staff see ISP data only after it is published and they acknowledge it.
                 </span>
               </div>
             )}
           </section>
+
+          {extraction.documentType === "pcsp" && (addedCount > 0 || extraction.status === "approved") && (
+            <PlanChartStatus
+              extraction={extraction}
+              profile={workspace?.planStacks.find((row) => row.individualId === extraction.individualId)?.profile ?? null}
+              version={configVersion + publishVersion}
+              busy={acting}
+              canReview={canReviewDocuments(session)}
+              onPlaceAll={(items) => void bulk(items, "place")}
+              onUseDates={async () => {
+                setActing(true);
+                setError("");
+                await placeDates();
+                setActing(false);
+              }}
+              onOpenChart={onOpenChart && ((section) => onOpenChart(extraction.individualName, section))}
+            />
+          )}
 
           <div className="doc-review-grid" style={{ marginTop: 16 }}>
             {/* Left: extracted structured data */}
@@ -848,7 +952,7 @@ export default function ExtractionReviewPage({
                         <strong>{sig.role}:</strong>{" "}
                         {sig.signed ? (
                           <>
-                            {sig.name ?? "Signed"}{sig.signedAt ? ` · ${formatDate(sig.signedAt)}` : ""}
+                            {sig.name ?? "Signed"}{sig.signedAt ? ` · ${formatDateLong(sig.signedAt)}` : ""}
                             <span className="doc-confidence" style={{ color: "#1a7f37" }}>
                               <CheckCircle2 size={12} aria-hidden /> Signed
                             </span>
@@ -870,7 +974,7 @@ export default function ExtractionReviewPage({
             <section className="panel" aria-label="Proposed trackable items">
               <div className="panel-heading">
                 <h2>Step 1 · Review proposals</h2>
-                <p>Tap Add or Decline on each item. Added items go to their place automatically.</p>
+                <p>Tap Add or Decline on each item. Each item says where Add puts it.</p>
               </div>
               {visibleItems.length === 0 && (
                 <p className="doc-hint">No proposed items.</p>
@@ -905,7 +1009,11 @@ export default function ExtractionReviewPage({
                       key={item.id}
                       item={item}
                       canReview={canReviewDocuments(session)}
-                      onChanged={handleItemChanged}
+                      onChanged={(updated) => {
+                        showItem(updated);
+                        reloadIspData();
+                        void reloadChart();
+                      }}
                     />
                   ))}
                 </div>
@@ -947,7 +1055,7 @@ export default function ExtractionReviewPage({
             <section className="panel" style={{ marginTop: 16 }}>
               <div className="panel-heading">
                 <h2>Review decision</h2>
-                <p>Approve marks this document reviewed. Items are placed one by one with Add — approving places nothing by itself.</p>
+                <p>Approve marks this document reviewed and fills in the cover page’s plan dates if they are blank. Everything else is placed with Add.</p>
               </div>
               {!rejecting ? (
                 <div className="doc-item-actions">
@@ -985,6 +1093,7 @@ export default function ExtractionReviewPage({
             <IspConfigurationWorkspace
               uploadId={extraction.uploadId}
               version={configVersion}
+              onChanged={() => setPublishVersion((v) => v + 1)}
             />
           )}
           <ComplyrerRecordMark documentId={extraction.uploadId} generatedAt={extraction.createdAt} />
@@ -1012,7 +1121,7 @@ export default function ExtractionReviewPage({
           <Empty title="Not found" text="That upload could not be loaded. It may have been removed." />
         </section>
       )}
-    </>
+    </div>
   );
 }
 

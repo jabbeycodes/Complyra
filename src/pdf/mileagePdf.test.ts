@@ -353,7 +353,7 @@ test("mileage PDFs embed the agency logo header when a logo is set", async () =>
   assert.ok((year.output() as string).includes("Yearly Mileage Tracking"));
 });
 
-test("mileage PDFs fall back to the text brand when the logo cannot embed", async () => {
+test("mileage PDFs keep the agency name and the ComplyRer mark when the logo cannot embed", async () => {
   const doc = buildMileageMonthPdf({
     agencyName: "Evergreen Care",
     logoDataUrl: "data:image/png;base64,not-a-real-image",
@@ -365,6 +365,7 @@ test("mileage PDFs fall back to the text brand when the logo cannot embed", asyn
     milesByIndividualId: { p1: 20, p2: 20 },
   });
   const text = doc.output() as string;
-  assert.ok(text.includes("COMPLYRER"), "text brand fallback renders");
+  assert.ok(!text.includes("COMPLYRER"), "the real mark is drawn, not a typed stand-in");
+  assert.match(text, / Do\b/);
   assert.ok(text.includes("Evergreen Care"), "agency name still renders");
 });

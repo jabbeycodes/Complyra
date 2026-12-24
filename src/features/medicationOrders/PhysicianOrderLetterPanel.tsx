@@ -155,7 +155,7 @@ export default function PhysicianOrderLetterPanel({
       letter: request.letter,
       items: request.items,
       requestId: request.id ?? null,
-      generatedAt: new Date().toLocaleString("en-US"),
+      generatedAt: new Date().toISOString(),
     });
   }
 

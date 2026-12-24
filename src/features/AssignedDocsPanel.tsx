@@ -1,3 +1,4 @@
+import { planSignatureLine } from "../data/planSignatures";
 import { useState } from "react";
 import { Check, FileText, LockKeyhole, PenLine, Trash2 } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
@@ -6,7 +7,7 @@ import { confirmDialog } from "../components/ConfirmDialog";
 import { useData } from "../data/DataProvider";
 import { can } from "../data/status";
 import { canSignTrainingAsHm, todayIso } from "../data/chart";
-import { openPrintable } from "../data/openFile";
+import { openPrintable, printableWithin } from "../data/openFile";
 import {
   canEditCover,
   canEditExtraction,
@@ -207,7 +208,7 @@ export default function AssignedDocsPanel({
         </div>
       )}
 
-      <section className="cover-fields">
+      <section className="cover-fields chart-anchor" id="chart-cover-page">
         <h3 className="section-label">Cover page</h3>
         <div className="cover-grid">
           {(
@@ -518,10 +519,8 @@ export default function AssignedDocsPanel({
           }
           onOpenTraining={async (mode) => {
             if (!stack.myTraining) return;
-            const file = await api.getChartFile({
-              type: "training",
-              id: stack.myTraining.checklist.id,
-            });
+            const { id } = stack.myTraining.checklist;
+            const file = await printableWithin(() => api.getChartFile({ type: "training", id }));
             if (!file) throw new Error("That file is not stored yet.");
             await openPrintable(file.name, file.blob, mode);
           }}
@@ -941,7 +940,7 @@ function RequiredList({
               </p>
             )}
             <small>
-              {view.signedCount}/{view.assignedCount} assigned staff signed
+              {planSignatureLine(view)}
               {view.item.sourcePage ? ` · p.${view.item.sourcePage}` : ""}
             </small>
             <div className="obligation-actions">

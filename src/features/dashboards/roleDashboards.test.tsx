@@ -13,6 +13,7 @@ import {
   namedLists,
   peopleRanking,
   timelineDrill,
+  type TimelineBucket,
 } from "./dashboardFilters";
 import { managerGroups, programManagerScope } from "./dashboardScope";
 import type { WorkItem } from "./workItems";
@@ -96,13 +97,56 @@ describe("dashboard filters and named lists", () => {
     assert.ok(!rows.some((r) => r.top.status === "complete"), "complete work never lists a person");
   });
 
-  it("timeline columns drill into a matching list filter, and no trend is drawn without history", () => {
+  it("due rows drill into a matching list filter, and no trend is drawn without history", () => {
     assert.deepEqual(timelineDrill("overdue").statuses, ["overdue", "missing"]);
     assert.equal(timelineDrill("week1").window, "7");
+    for (const bucket of ["week1", "week2", "weeks34"] as const) {
+      const listed = applyFilters(pool, { ...EMPTY_FILTERS, ...timelineDrill(bucket) }, TODAY);
+      assert.deepEqual(listed.map((i) => i.id), ["3"], `${bucket} lists no overdue work`);
+    }
     assert.equal(completionTrend([undefined, null, "2001-01-01"], TODAY), null);
     const trend = completionTrend([TODAY, TODAY], TODAY);
     assert.ok(trend);
     assert.equal(trend.reduce((n, w) => n + w.count, 0), 2);
+  });
+});
+
+describe("when it falls due (T748)", () => {
+  let dom: JSDOM;
+  before(() => {
+    dom = installDom();
+  });
+  after(() => dom.window.close());
+
+  const show = async (counts: Record<TimelineBucket, number>) => {
+    const { DueSummary } = await import("./DashboardCharts");
+    const { cleanup, render } = await import("@testing-library/react");
+    const picked: string[] = [];
+    const buckets = (Object.keys(counts) as TimelineBucket[]).map((bucket) => ({ bucket, count: counts[bucket] }));
+    const { container } = render(<DueSummary buckets={buckets} onPick={(b) => picked.push(b)} />);
+    return { container, picked, cleanup };
+  };
+
+  it("a large overdue count never sets the scale of the work still ahead", async () => {
+    const { container, picked, cleanup } = await show({ overdue: 535, week1: 30, week2: 18, weeks34: 27, later: 31, undated: 0 });
+    const alert = container.querySelector(".dash-due-alert");
+    assert.match(alert?.textContent ?? "", /535\s*overdue or missing now/);
+    const rows = [...container.querySelectorAll(".dash-due-bar")];
+    assert.deepEqual(rows.map((r) => r.textContent), ["This week30", "Next week18", "Weeks 3–427", "Later31", "No date0"]);
+    const widths = rows.map((r) => Math.round(parseFloat(r.querySelector<HTMLElement>(".dash-due-fill")?.style.width ?? "0")));
+    assert.deepEqual(widths, [97, 58, 87, 100, 0], "each bar is its share of the largest one ahead");
+    assert.match(container.textContent ?? "", /106 not overdue\. The bars compare these 106 only\./);
+    await click(alert);
+    await click(rows[1]);
+    assert.deepEqual(picked, ["overdue", "week2"]);
+    cleanup();
+  });
+
+  it("says so when nothing is overdue, and when nothing is ahead", async () => {
+    const { container, cleanup } = await show({ overdue: 0, week1: 0, week2: 0, weeks34: 0, later: 0, undated: 0 });
+    assert.match(container.textContent ?? "", /Nothing is overdue\. *Nothing else is waiting\./);
+    assert.equal(container.querySelectorAll("button").length, 0);
+    cleanup();
   });
 });
 

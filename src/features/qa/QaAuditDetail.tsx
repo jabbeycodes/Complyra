@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { useEffect, useMemo, useState } from "react";
 import {
   Collapsible,
@@ -130,7 +131,7 @@ function ItemCard({
         <div>
           <p className="qa-item-text">{def?.text ?? item.itemId}</p>
           {item.individualName && (
-            <p className="qa-item-person">{item.individualName}</p>
+            <p className="qa-item-person">{plainText(item.individualName)}</p>
           )}
         </div>
         <ResultBadge result={item.result} />

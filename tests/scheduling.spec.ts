@@ -409,7 +409,7 @@ test("overnight coverage agrees across the week and schedule views", async ({ pa
   const mobileCards = page.locator(".msh-sched-card");
   const carriedCard = mobileCards.filter({ hasText: editedContinuation });
   await expect(mobileCards.filter({ hasText: "22:00 to 24:00 · continues next day" })).toHaveCount(1);
-  await carriedCard.getByRole("button", { name: "Take off" }).click();
+  await carriedCard.getByRole("button", { name: "Cancel shift" }).click();
   // T588: taking a published shift off asks first.
   await page.getByRole("dialog", { name: "Cancel this shift?" }).getByRole("button", { name: "Yes, cancel the shift" }).click();
   await expect(mobileCards.filter({ hasText: "22:00 to 24:00 · continues next day" })).toHaveCount(0);

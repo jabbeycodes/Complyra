@@ -132,3 +132,18 @@ test("T689: names outside the PDF font are still readable", () => {
 test("T689: the file name carries the person and the Central day", () => {
   assert.equal(emergencySheetFileName("Sample Person", "2026-12-23T03:00:00.000Z"), "emergency-sheet-sample-person-2026-12-22.pdf");
 });
+
+test("T716: risks and protocols left blank on the chart are each named once, in the not-recorded list", () => {
+  const plain = (value: string) => value.replace(/\) Tj\s+T\*\s+\(/g, " ");
+  const count = (value: string, words: string) => value.split(words).length - 1;
+  const blank = plain(drawn(() => build(sheet({ ...FULL, risks: "  " }))).text);
+  const list = blank.slice(blank.indexOf("Not recorded in the chart:"));
+  for (const words of ["Known risks", "Protocols"]) {
+    assert.equal(count(list, words), 1, `${words} is in the list`);
+    assert.equal(count(blank, words), 1, `${words} has no empty heading of its own`);
+  }
+  const filled = plain(drawn(() => build(sheet({ ...FULL, risks: "Runs toward traffic" }, { protocols: ["Seizure protocol"] }))).text);
+  assert.ok(filled.includes("Runs toward traffic") && filled.includes("Seizure protocol"));
+  assert.equal(count(filled.slice(filled.indexOf("Not recorded in the chart:")), "Known risks"), 0);
+  assert.equal(count(filled, "Protocols"), 1, "only the Protocols on file row");
+});

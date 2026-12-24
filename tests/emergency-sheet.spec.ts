@@ -64,3 +64,35 @@ test("T689: code status and allergy severity are recorded on the chart and reach
   expect(text).toContain("Red folder by the front door");
   expect(text).toContain("Severe");
 });
+
+for (const width of [1440, 390]) {
+  test(`T725: the Report Library warns with the chart's own words at ${width}px`, async ({ page }) => {
+    await openChart(page, 1440);
+    const warning = await page.getByRole("region", { name: "Emergency sheet" }).locator(".emergency-sheet-state").innerText();
+    expect(warning).toContain("Not recorded yet:");
+    await page.evaluate(() => localStorage.setItem("complyrer.viewMode", "auto"));
+    let card;
+    if (width > 800) {
+      await page.getByRole("button", { name: "Report Library" }).click();
+      card = page.locator(".report-card", { has: page.getByRole("heading", { name: "Emergency sheet", exact: true }) });
+      await card.getByLabel("Individual").selectOption({ label: "Ellis Hart" });
+    } else {
+      await page.addInitScript(() => localStorage.setItem("complyrer.viewMode", "mobile"));
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto("/");
+      const more = page.getByRole("navigation", { name: "Mobile" }).getByRole("button", { name: "More", exact: true });
+      const house = page.getByRole("button", { name: /Cedar House/ }).first();
+      await more.waitFor();
+      if (await page.getByText("Select your home").isVisible()) await house.click();
+      await more.click();
+      await page.getByRole("dialog", { name: "More" }).getByRole("button", { name: /^Report Library/ }).click();
+      await page.getByRole("button", { name: /^Emergency sheet/ }).click();
+      card = page.locator(".msh-record-card");
+      await expect(card).toContainText("Ellis Hart");
+    }
+    await expect(card.locator(".emergency-sheet-state")).toHaveText(warning);
+    await card.scrollIntoViewIfNeeded();
+    await card.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/t725-library-${width}.png` });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  });
+}

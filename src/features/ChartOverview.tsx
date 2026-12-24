@@ -16,6 +16,7 @@
  * Contacts are never invented: only stored contacts render, and an empty
  * provider list shows "No providers yet".
  */
+import { plainText } from "../data/plainText";
 import { useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 import { Download, Pencil, Plus, Printer } from "lucide-react";
@@ -40,6 +41,7 @@ import {
   chartSectionClickHandler,
   chartSectionId,
 } from "./sectionLinks";
+import type { IspProgramView } from "../data/shiftNotes";
 import type {
   GuardianContact,
   IndividualProfile,
@@ -85,6 +87,8 @@ export interface ChartOverviewProps {
   intakeSlot?: ReactNode;
   /** The emergency sheet block (T689), under the profile print buttons. */
   emergencySheetSlot?: ReactNode;
+  /** T697: the Individual's ISP data, for the published plan tasks. */
+  ispPrograms?: readonly IspProgramView[];
 }
 
 const MANAGER_ROLE_KEYS = ["house_manager", "program_manager"];
@@ -215,9 +219,10 @@ export default function ChartOverview({
   photoSlot,
   intakeSlot,
   emergencySheetSlot,
+  ispPrograms = [],
 }: ChartOverviewProps) {
   const today = todayIso();
-  const summary = pcspTaskSummary([...stack.required, ...stack.checked]);
+  const summary = pcspTaskSummary([...stack.required, ...stack.checked], ispPrograms);
   const canEditContacts = canEditIndividualContacts(sessionRoleKey);
   const canEditDiagnosis = canEditDiagnoses(sessionRoleKey);
 
@@ -241,7 +246,7 @@ export default function ChartOverview({
     | null
   >(null);
 
-  const legalName = profile.legalName.trim() || person.name;
+  const legalName = plainText(profile.legalName.trim() || person.name);
   const dmhId = profile.dmhId.trim();
 
   const openEditor = (kind: "guardian" | "provider", index: number | null) => {
@@ -393,7 +398,7 @@ export default function ChartOverview({
           {profile.goesBy.trim() && profile.goesBy.trim() !== legalName ? (
             <div>
               <dt>Goes by</dt>
-              <dd>{profile.goesBy.trim()}</dd>
+              <dd>{plainText(profile.goesBy.trim())}</dd>
             </div>
           ) : null}
           {dmhId ? (
@@ -417,7 +422,11 @@ export default function ChartOverview({
       <h3 className="overview-subhead">PCSP / trackables summary</h3>
       {intakeSlot}
       {summary.tasks.length === 0 ? (
-        <p className="overview-muted">No PCSP tasks on this chart yet.</p>
+        <p className="overview-muted">
+          {ispPrograms.some((program) => program.status === "draft" && program.tasks.length > 0)
+            ? "PCSP tasks are in a draft. They show here once the ISP data is published."
+            : "No PCSP tasks on this chart yet."}
+        </p>
       ) : (
         <div className="overview-pcsp">
           <p className="overview-pcsp-counts">

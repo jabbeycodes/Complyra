@@ -17,6 +17,7 @@ import {
   canDeactivateStaff,
   deactivationPoints,
   everyStaff,
+  noDeactivatedText,
   reactivatedMessage,
   staffAccountStatus,
   staffForFilter,
@@ -152,10 +153,15 @@ test("the account view says when the person is at work now", async () => {
   } });
   try {
     const { api, admin, dsp } = await setup();
-    const before = await api.getStaffAccountStatus(dsp.id);
-    assert.deepEqual([before.clockedIn, before.shiftInProgress], [false, false]);
     const hub = createHrStore({ agencyId: admin.agencyId, userId: admin.userId, roleKey: admin.roleKey });
     const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+    // The demo week gives this person day shifts. Left in, this test's result
+    // depended on the hour it ran: they overlap "now" for most of a workday.
+    for (const shift of await hub.listShifts(at(-24 * 14), at(24 * 28))) {
+      if (shift.staffId === dsp.id) await hub.updateShift(shift.id, { status: "cancelled" });
+    }
+    const before = await api.getStaffAccountStatus(dsp.id);
+    assert.deepEqual([before.clockedIn, before.shiftInProgress], [false, false]);
     await hub.addPunchForStaff({ staffId: dsp.id, siteId: dsp.siteId, kind: "in", punchedAt: at(-1), reason: "Tablet was down" });
     await hub.createShift({ staffId: dsp.id, siteId: dsp.siteId!, title: "Now", startsAt: at(-1), endsAt: at(5), status: "published" } as HrShiftInput);
     const during = await api.getStaffAccountStatus(dsp.id);
@@ -242,4 +248,23 @@ test("hosted: deactivate and reactivate call the server functions and return wha
 test("hosted: a refusal shows the database's own words", async () => {
   const api = hosted(() => ({ data: null, error: { message: "This is the agency's only administrator." } }));
   await assert.rejects(() => api.deactivateStaff("u1", "Left", true), /only administrator/);
+});
+
+test("T717: a program manager reads who is deactivated and can change nothing", async () => {
+  const { api, dsp } = await setup();
+  await invite(api, "t717pm", "program_manager");
+  await api.deactivateStaff(dsp.id, "Left", true);
+  await signInAs(api, "t717pm");
+  const pm = (await api.getSession())!;
+  assert.equal(canDeactivateStaff(pm.permissions), false);
+  const workspace = await api.loadWorkspace(pm);
+  assert.deepEqual(workspace.deactivatedStaff!.map((row) => [row.id, staffAccountStatus(row)]), [[dsp.id, "deactivated"]]);
+  await assert.rejects(() => api.reactivateStaff(dsp.id, "Back", true), /permission/);
+  await assert.rejects(() => api.getStaffAccountStatus(dsp.id), /permission/, "nor read the reason");
+});
+
+test("T717: with nobody deactivated, only someone who can deactivate is told how", () => {
+  assert.match(noDeactivatedText(true), /open Manage access/);
+  assert.doesNotMatch(noDeactivatedText(false), /Manage access/);
+  assert.match(noDeactivatedText(false), /administrator or HR/);
 });

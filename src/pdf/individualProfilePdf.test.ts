@@ -4,6 +4,7 @@ import {
   buildIndividualProfilePdf,
   individualProfileFileName,
 } from "./individualProfilePdf";
+import { drawnText } from "../testSupport/pdfInk";
 
 function baseInput() {
   return {
@@ -119,4 +120,18 @@ test("T546: the photo prints in color on a white page, and a bad photo never blo
 
   const broken = buildIndividualProfilePdf({ ...baseInput(), photoDataUrl: "data:image/png;base64,AAAA" });
   assert.ok((broken.output() as string).includes("Ellis James Hart"), "an unreadable photo is skipped");
+});
+
+test("T701: a contacts heading stays on the page with its first contact", () => {
+  const provider = { ...baseInput().providers[0], email: "care@example.com", address: "1200 Medical Plaza Dr", notes: "Annual physical due in October." };
+  for (let count = 3; count <= 9; count += 1) {
+    const doc = buildIndividualProfilePdf({
+      ...baseInput(), providers: [provider],
+      medications: Array.from({ length: count }, (_, i) => ({ name: `Medicine ${i}`, strength: "5 mg", kind: "scheduled" })),
+    });
+    const rows = drawnText(doc);
+    for (const [heading, first] of [["Personal contacts", "Dana Hart"], ["Providers", "Dr. Maya Chen"]]) {
+      assert.equal(rows.find((row) => row.text === heading)!.page, rows.find((row) => row.text === first)!.page, `${heading}, ${count} medicines`);
+    }
+  }
 });

@@ -88,6 +88,15 @@ export function opensPageFromPhone(input: {
 }
 
 /**
+ * F-541-1: "Mobile view" pressed on a PCSP page stays on that page. The phone
+ * shell has no screen of its own for them, so the switch dropped the person on
+ * Home with the page's address still showing.
+ */
+export function staysOpenInMobileView(page: string): boolean {
+  return ["Extraction review", "Acknowledgments", "Documents", "Document upload"].includes(page);
+}
+
+/**
  * T653: the address a phone screen should carry for the schedule. Scheduling
  * has its own address so a reload, a copied link and Desktop view all name
  * the screen being looked at; leaving it gives the landing page's address
@@ -145,3 +154,6 @@ export function restoredShellView(historyState: unknown): string | null {
       : undefined;
   return typeof view === "string" && RESTORABLE_SHELL_VIEWS.has(view) ? view : null;
 }
+
+/** T727: marks the entry of the landing page opened over the shell, whose address it shares. */
+export const PAGE_OVER_SHELL = "pageOverShell";

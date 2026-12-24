@@ -1,4 +1,4 @@
-import { test, expect, type Page, openMobileMar } from "./fixtures";
+import { test, expect, type Page, openMobileMar, homePickerShown } from "./fixtures";
 
 // Med count under Medications: every medication row in the mobile MAR
 // carries its own supply countdown (no separate Med Count tile). A
@@ -25,12 +25,8 @@ async function fillSignIn(page: Page, username: string) {
 }
 
 async function toShellHome(page: Page, homeName: string) {
-  const picker = page.getByText("Select your home");
-  try {
-    await picker.waitFor({ timeout: 20_000 });
+  if (await homePickerShown(page)) {
     await page.getByRole("button", { name: new RegExp(homeName) }).click();
-  } catch {
-    // Single-home user — already in the shell.
   }
   await expect(
     page.getByRole("heading", { name: `Today at ${homeName}` }),

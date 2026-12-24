@@ -457,7 +457,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       // The posting now stands for these hours; the empty row would double it.
       const store = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
       const cleared = await store.updateShift(shift.id, { status: "cancelled" }).then(() => true, () => false);
-      setNotice(cleared ? reached : `${reached} The empty row could not be removed. Use Take off on it.`);
+      setNotice(cleared ? reached : `${reached} The empty row could not be removed. Use Cancel shift on it.`);
       await loadWeek(weekStart).catch(() => setError("Posted. Could not reload this week's coverage."));
     } catch (err) {
       setError((err as Error).message || "Could not post this shift.");
@@ -873,7 +873,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                           <button type="button" className="text-button" disabled={busy} onClick={() => void offerRow(row)}>Offer to staff</button>
                         )}
                         <button type="button" className="text-button" onClick={() => openDraft(day.date, row)}>Change</button>
-                        <button type="button" className="text-button" onClick={() => setRemoving(row)}>Take off</button>
+                        <button type="button" className="text-button" onClick={() => setRemoving(row)}>Cancel shift</button>
                       </span>
                     </div>
                   );

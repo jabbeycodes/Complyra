@@ -16,7 +16,7 @@ test("phone header shows a wide agency logo clear of the buttons", async ({ page
     mimeType: "image/png",
     buffer: Buffer.from(COMPLYRER_LOCKUP_PNG_DATA_URL.split(",")[1], "base64"),
   });
-  await expect(page.getByRole("status")).toContainText("Agency logo saved");
+  await expect(page.getByRole("status").filter({ hasText: "Agency logo saved" })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 800 });
   await page.reload();
   const logo = page.locator(".msh-brand .agency-mark img");

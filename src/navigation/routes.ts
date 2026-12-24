@@ -82,6 +82,12 @@ export type Route = {
    * is decided by the messaging API (participants only), not here.
    */
   threadId?: string;
+  /** F-541-1: one PCSP review (`#/documents/extractions/<id>`). Absent = the review list. */
+  uploadId?: string;
+  /** F-541-1: one PCSP signature sheet (`#/acknowledgments/<id>`). Absent = the list. */
+  packetId?: string;
+  /** T663: the event report on the "Event report" page (`#/event-reports/<id>`). */
+  reportId?: string;
 };
 
 /** The Employee Hub's address segment shape for a tab id. */
@@ -100,6 +106,15 @@ export function routeHash(route: Route): string {
   }
   if (route.page === "Messages" && route.threadId) {
     return `#/${PAGE_SLUGS.Messages}/${encodeURIComponent(route.threadId)}`;
+  }
+  if (route.page === "Extraction review" && route.uploadId) {
+    return `#/${PAGE_SLUGS["Extraction review"]}/${encodeURIComponent(route.uploadId)}`;
+  }
+  if (route.page === "Acknowledgments" && route.packetId) {
+    return `#/${PAGE_SLUGS.Acknowledgments}/${encodeURIComponent(route.packetId)}`;
+  }
+  if (route.page === "Event report" && route.reportId) {
+    return `#/event-reports/${encodeURIComponent(route.reportId)}`;
   }
   const slug = PAGE_SLUGS[route.page];
   return slug ? `#/${slug}` : `#${encodeURIComponent(route.page)}`;
@@ -159,6 +174,25 @@ export function parseRouteHash(hash: string): Route | null {
     if (thread) {
       const id = decode(thread[1]);
       return id ? { page: "Messages", threadId: id } : null;
+    }
+    // F-541-1: one review or one sheet. The database decides who may read it.
+    const review = /^\/documents\/extractions\/([^/]+)$/.exec(path);
+    if (review) {
+      const id = decode(review[1]);
+      return id ? { page: "Extraction review", uploadId: id } : null;
+    }
+    const sheet = /^\/acknowledgments\/([^/]+)$/.exec(path);
+    if (sheet) {
+      const id = decode(sheet[1]);
+      return id ? { page: "Acknowledgments", packetId: id } : null;
+    }
+    // T663: an event report has its own address, so a notification, a
+    // reload or a shared link opens that report. Who may read it is decided
+    // by the event report API, not here.
+    const report = /^\/event-reports\/([^/]+)$/.exec(path);
+    if (report) {
+      const id = decode(report[1]);
+      return id ? { page: "Event report", reportId: id } : null;
     }
     const exact = PAGE_BY_SLUG[path.slice(1)];
     if (exact) return { page: exact, anchor };
@@ -271,6 +305,16 @@ export function breadcrumbTrail(input: {
     return [
       { label: "Sites & programs", page: "Sites & programs" },
       { label: siteName(detailSiteId) ?? "Site" },
+    ];
+  }
+  // T663: an event report belongs to its home, whatever page the reader was
+  // on when the notice came in.
+  if (page === "Event report") {
+    const home = siteName(detailSiteId);
+    return [
+      { label: "Sites & programs", page: "Sites & programs" },
+      ...(home && detailSiteId ? [{ label: home, page: "Site detail", siteId: detailSiteId }] : []),
+      { label: "Event report (GER)" },
     ];
   }
   if (isCategory) {

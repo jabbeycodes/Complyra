@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import { Building2, ChevronRight, FileText, Search, Users, X } from "lucide-react";
 import {
   Command,
-  CommandEmpty,
   CommandGroup,
   CommandGroupLabel,
   CommandInput,
@@ -109,6 +108,10 @@ export default function GlobalSearch({
   /** The page shows in the mobile view (any window width). */
   mobileView?: boolean;
 }) {
+  const hitCount = directoryHits.length + requirementHits.length;
+  // "shown": each group is capped by the caller, so more may match.
+  const countLine =
+    hitCount === 0 ? "No matching records" : `${hitCount} ${hitCount === 1 ? "result" : "results"} shown`;
   const individuals = directoryHits.filter(
     (h): h is IndividualHit => h.kind === "individual",
   );
@@ -171,6 +174,11 @@ export default function GlobalSearch({
       }}
       filter={false}
       query={query}
+      // T665: the kit's own "No results" goes into a region on document.body
+      // that nothing clears, so it stayed on every later page and on the
+      // signed-out page. The count is announced from inside the search
+      // instead (below), and leaves with the panel.
+      announcement={() => null}
       onQueryChange={(next, details) => {
         if (details.reason === "escape-key") {
           details.cancel();
@@ -233,8 +241,19 @@ export default function GlobalSearch({
           <X size={20} aria-hidden="true" />
         </button>
       )}
+      {/* T744: said before the results, not after them. It stays mounted
+          while the panel comes and goes, so the change is announced; the
+          copy at the top of the panel is the one to look at. */}
+      <span className="sr-only" role="status">
+        {open && query.trim() ? countLine : ""}
+      </span>
       {open && query && (
         <div className="search-results">
+          {hasHits && (
+            <p className="search-count" aria-hidden="true">
+              {countLine}
+            </p>
+          )}
           <CommandList>
               {individuals.length > 0 && (
                 <CommandGroup>
@@ -343,9 +362,11 @@ export default function GlobalSearch({
               )}
           </CommandList>
           {!hasHits && (
-            <CommandEmpty>
+            // Not CommandEmpty: its fixed role="status" would say this twice,
+            // once here and once from the status line above.
+            <div data-slot="command-empty">
               No matching records. Try a name or site.
-            </CommandEmpty>
+            </div>
           )}
         </div>
       )}

@@ -74,6 +74,7 @@ import {
 import { addDaysIso, MEAL_SLOT_LABELS, type MealSlot } from "./menuRecords";
 import type { HmWeeklyChecklist } from "./types";
 import { scheduledDoseTimesOn } from "./doseSchedule";
+import { plainText } from "./plainText";
 
 export const ACCOUNTABILITY_TIME_ZONE = "America/Chicago";
 
@@ -177,7 +178,10 @@ export function computeShiftAccountability(input: {
       })
       .sort((a, b) => a.dueAt.localeCompare(b.dueAt) || a.label.localeCompare(b.label));
     const doneCount = inWindow.filter((item) => item.done).length;
-    const missingItems = inWindow.filter((item) => !item.done);
+    // T518: the label names the Individual; every reader prints it as it is.
+    const missingItems = inWindow
+      .filter((item) => !item.done)
+      .map((item) => ({ ...item, label: plainText(item.label) }));
     const ownerId = shift.staffId ?? null;
     let state: ShiftAccountabilityState;
     if (!ownerId) state = "unowned";

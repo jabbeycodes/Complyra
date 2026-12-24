@@ -25,7 +25,9 @@ import {
   type TeamReadinessCounts,
 } from "../personalCompliance/personalCompliance";
 import type { StaffReadiness } from "../../data/staffReadiness";
+import { settleWithin } from "../../data/settleWithin";
 import {
+  READINESS_LIMIT_MS,
   ReadinessDepsContext,
   readStaffReadiness,
   useReadinessRevision,
@@ -144,12 +146,17 @@ export function useTeamComplianceBySiteState(
       try {
         const members = staff.filter((s) => sites.some((site) => site.id === s.siteId));
         const subjects = includeUnhoused ? staff : members;
-        const verdicts = await readStaffReadiness(
-          store,
-          api,
-          session,
-          subjects.map((m) => ({ userId: m.userId, roleKey: m.roleKey })),
-          revision,
+        // T745: the same limit the single-person verdicts have (T580), so a
+        // read that never answers says it failed.
+        const verdicts = await settleWithin(
+          readStaffReadiness(
+            store,
+            api,
+            session,
+            subjects.map((m) => ({ userId: m.userId, roleKey: m.roleKey })),
+            revision,
+          ),
+          READINESS_LIMIT_MS,
         );
         const next = new Map<string, TeamHouseReadiness>();
         for (const site of sites) {

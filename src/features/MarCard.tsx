@@ -31,6 +31,8 @@ import {
 } from "./mobile/mar";
 import { formatClock, hhmmToMinutes } from "../data/dueItems";
 import { doseSlotScheduled } from "../data/doseSchedule";
+import { AllergyLine, MedFacts } from "./MedVerify";
+import type { IndividualProfile } from "../data/planStack";
 import MedicationScriptLink from "./medicationOrders/MedicationScriptLink";
 import {
   medOnHand,
@@ -88,6 +90,7 @@ const EXCEPTION_LABEL: Record<DoseExceptionKind, string> = {
 };
 
 interface DoseRow {
+  view: MedInventoryView;
   medicationId: string;
   medName: string;
   strength: string;
@@ -103,6 +106,7 @@ export default function MarCard({
   onMarksChanged,
   photoUrl,
   color,
+  profile,
 }: {
   individualId: string;
   /** Printed on the month grid's audit header. */
@@ -115,6 +119,8 @@ export default function MarCard({
   /** Shown beside the name so staff can check who they are giving to. */
   photoUrl?: string | null;
   color?: string;
+  /** T746: the chart's allergies, shown beside the name while doses are recorded. */
+  profile?: Pick<IndividualProfile, "allergies" | "allergiesStamp"> | null;
 }) {
   const { api, session } = useData();
   // Wave 7M: the MAR day is the agency (Central) day — the same day the
@@ -251,6 +257,7 @@ export default function MarCard({
         const marked = marks.some((m) => m.medicationId === v.medicationId && m.doseTime === t);
         if (!marked && !doseSlotScheduled(v, dateIso, t)) continue;
         rows.push({
+          view: v,
           medicationId: v.medicationId,
           medName: v.medicationName,
           strength: v.strength,
@@ -482,6 +489,7 @@ export default function MarCard({
             <strong>{individualName}</strong>
             {siteName && <small>{siteName}</small>}
           </span>
+          <AllergyLine profile={profile} />
         </div>
       )}
       <MarViewSwitch value={view} onChange={setView} />
@@ -608,6 +616,7 @@ export default function MarCard({
                     {dose.medName} {dose.strength}
                   </strong>
                   <span className="muted"> · {formatClock(dose.minutes)}</span>
+                  <MedFacts med={dose.view} />
                   {existing ? (
                     <p className="muted mar-status">
                       {STATUS_LABEL[existing.status]} · {existing.markedByName}
@@ -627,10 +636,7 @@ export default function MarCard({
                   {/* D61: the medication's script, one tap from the MAR row. */}
                   <MedicationScriptLink
                     compact
-                    fileId={
-                      (views ?? []).find((view) => view.medicationId === dose.medicationId)
-                        ?.prescriptionFileId
-                    }
+                    fileId={dose.view.prescriptionFileId}
                     medicationName={dose.medName}
                   />
                   {latePrompt?.key === key && (
@@ -769,6 +775,7 @@ export default function MarCard({
                       {view.medicationName} {view.strength}
                     </strong>
                     <span className="muted"> · PRN</span>
+                    <MedFacts med={view} />
                     {dayLogs.length === 0 ? (
                       <p className="muted mar-status">No PRN dose logged this day</p>
                     ) : (

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   SegmentedControl,
   SegmentedControlIndicator,
@@ -9,7 +9,7 @@ import {
   CollapsiblePanel,
   CollapsibleTrigger,
 } from "@ui-sdk/react/collapsible";
-import { ChevronLeft, ChevronRight, FileText, Pill, TriangleAlert } from "lucide-react";
+import { ChevronLeft, ChevronRight, FileText, Pill } from "lucide-react";
 import type { ComplyraApi } from "../../data/localApi";
 import {
   MAR_EXCEPTION_MARKS,
@@ -52,6 +52,8 @@ import {
   type MarPassMed,
 } from "./mar";
 import MarMonthGrid from "../MarMonthGrid";
+import { AllergyLine, MedFacts } from "../MedVerify";
+import { medFactsLine } from "../../data/medVerify";
 import { pairMarksWithExceptions } from "../../data/marMonth";
 import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 import "./marPhone.css";
@@ -149,16 +151,7 @@ export function PersonHeader({
           <FileText size={16} aria-hidden="true" /> Chart
         </button>
       </div>
-      {allergies.length > 0 ? (
-        <p className="msh-allergy-line">
-          <TriangleAlert size={16} aria-hidden="true" />
-          <span>
-            Allergic to {allergies.map((allergy) => allergy.allergen).join(", ")}
-          </span>
-        </p>
-      ) : (
-        <p className="msh-allergy-line is-none">No known allergies</p>
-      )}
+      <AllergyLine profile={profile} />
       <Collapsible open={open} onOpenChange={(next) => setOpen(next)}>
       <CollapsibleTrigger className="msh-facts-toggle">
         {open ? "Hide" : "Show"} contacts and diagnoses
@@ -166,7 +159,7 @@ export function PersonHeader({
       <CollapsiblePanel className="msh-facts">
           <div>
             <h4>Allergies</h4>
-            {allergies.length === 0 && <p>No active allergies on file.</p>}
+            {allergies.length === 0 && <p>No allergies listed.</p>}
             {allergies.map((allergy) => (
               <p key={allergy.allergen}>
                 <strong>{allergy.allergen}</strong>
@@ -202,6 +195,44 @@ export function PersonHeader({
       </CollapsiblePanel>
       </Collapsible>
     </section>
+  );
+}
+
+/**
+ * T746: the check at the top of every dose form. Person, allergies, dose,
+ * route, time and directions come first; everything staff fill in or press
+ * comes after. Opening a form lands here, not wherever the list was scrolled.
+ */
+function VerifyPanel({
+  person,
+  med,
+  time,
+}: {
+  person: WorkspaceIndividual;
+  med: MedInventoryView;
+  time?: string;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    title.current?.focus({ preventScroll: true });
+    panel.current?.scrollIntoView({ block: "start" });
+  }, []);
+  return (
+    <div className="med-verify" ref={panel}>
+      <div className="med-verify-person">
+        <PersonAvatar person={person} size={44} />
+        <span>
+          <strong>{person.name}</strong>
+          <small>{person.site}</small>
+        </span>
+      </div>
+      <AllergyLine profile={person.profile} />
+      <h3 className="msh-form-title" ref={title} tabIndex={-1}>
+        {med.medicationName}
+      </h3>
+      <MedFacts med={med} time={time} />
+    </div>
   );
 }
 
@@ -331,20 +362,13 @@ function AdministerForm({
         if (canSubmit) void submit();
       }}
     >
-      <h3 className="msh-form-title">
-        {med.medicationName} {med.strength}
-      </h3>
-      <p className="msh-form-sub">
-        For {person.name} · {frequencyText(med.doseTimes)}
-      </p>
+      <VerifyPanel
+        person={person}
+        med={med}
+        time={`${formatDoseTime(doseTime)} Central · ${marDayHeading(doseDate, centralTodayIso())}`}
+      />
 
       <dl className="msh-dl">
-        <div>
-          <dt>Scheduled time</dt>
-          <dd>
-            {formatDoseTime(doseTime)} Central · {marDayHeading(doseDate, centralTodayIso())}
-          </dd>
-        </div>
         <div>
           <dt>Administered at</dt>
           <dd>{nowLabel}</dd>
@@ -643,11 +667,13 @@ function RefillCountForm({
  */
 function PrnDoseForm({
   api,
+  person,
   med,
   onDone,
   onCancel,
 }: {
   api: ComplyraApi;
+  person: WorkspaceIndividual;
   med: MedInventoryView;
   onDone: () => void;
   onCancel: () => void;
@@ -682,10 +708,8 @@ function PrnDoseForm({
         if (valid) void submit();
       }}
     >
-      <h3 className="msh-form-title">
-        {med.medicationName} {med.strength}
-      </h3>
-      <p className="msh-form-sub">PRN dose · recorded with your name and the time now (Central)</p>
+      <VerifyPanel person={person} med={med} />
+      <p className="msh-section-note">PRN dose · recorded with your name and the time now (Central)</p>
       <label className="msh-field">
         <span>Why it was given (required)</span>
         <textarea
@@ -693,7 +717,6 @@ function PrnDoseForm({
           onChange={(event) => setReason(event.target.value)}
           rows={3}
           placeholder="What was happening that called for this dose?"
-          autoFocus
         />
       </label>
       <label className="msh-field">
@@ -903,48 +926,57 @@ export default function MobileMar({
     );
   }
 
+  // T746: a dose form carries the person, allergies and day itself. The band,
+  // view switch and week strip step aside so the check and the form's own
+  // buttons share the screen; Back brings them back.
+  const doseFormOpen = Boolean((administer && activePass) || prnMed);
+
   return (
     <div className="msh-mar">
-      <button
-        type="button"
-        className="msh-text-button"
-        onClick={() => {
-          setPersonId(null);
-          setPassTime(null);
-          setAdminister(null);
-          setRefillMed(null);
-        }}
-      >
-        ‹ All Individuals
-      </button>
-      <PersonHeader person={person} onOpenChart={onOpenChart} />
-      <SegmentedControl
-        className="msh-mar-segments"
-        aria-label="Medication views"
-        value={tab}
-        onValueChange={(next) => {
-          if (!next) return;
-          setTab(next as MarTab);
-          setAdminister(null);
-          setRefillMed(null);
-        }}
-      >
-        <SegmentedControlIndicator className="msh-mar-segment-indicator" />
-        {(
-          [
-            ["scheduled", "Scheduled"],
-            ["prn", "PRN"],
-            ["other", "Other"],
-            ["month", "Month"],
-          ] as [MarTab, string][]
-        ).map(([value, label]) => (
-          <SegmentedControlItem key={value} value={value} className="msh-mar-segment">
-            {label}
-          </SegmentedControlItem>
-        ))}
-      </SegmentedControl>
+      {!doseFormOpen && (
+        <>
+          <button
+            type="button"
+            className="msh-text-button"
+            onClick={() => {
+              setPersonId(null);
+              setPassTime(null);
+              setAdminister(null);
+              setRefillMed(null);
+            }}
+          >
+            ‹ All Individuals
+          </button>
+          <PersonHeader person={person} onOpenChart={onOpenChart} />
+          <SegmentedControl
+            className="msh-mar-segments"
+            aria-label="Medication views"
+            value={tab}
+            onValueChange={(next) => {
+              if (!next) return;
+              setTab(next as MarTab);
+              setAdminister(null);
+              setRefillMed(null);
+            }}
+          >
+            <SegmentedControlIndicator className="msh-mar-segment-indicator" />
+            {(
+              [
+                ["scheduled", "Scheduled"],
+                ["prn", "PRN"],
+                ["other", "Other"],
+                ["month", "Month"],
+              ] as [MarTab, string][]
+            ).map(([value, label]) => (
+              <SegmentedControlItem key={value} value={value} className="msh-mar-segment">
+                {label}
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+        </>
+      )}
 
-      {tab !== "month" && (
+      {tab !== "month" && !doseFormOpen && (
         <div className="msh-week">
           <div className="msh-week-strip" role="group" aria-label="Choose a day">
             <button
@@ -1066,7 +1098,10 @@ export default function MobileMar({
                               key={med.inventory.medicationId}
                               className={med.mark ? "msh-tl-med is-recorded" : "msh-tl-med"}
                             >
-                              {med.inventory.medicationName}
+                              <strong>
+                                {med.inventory.medicationName} {med.inventory.strength}
+                              </strong>
+                              <span>{medFactsLine(med.inventory)}</span>
                             </span>
                           ))}
                         </span>
@@ -1125,6 +1160,7 @@ export default function MobileMar({
                       <strong>
                         {med.inventory.medicationName} {med.inventory.strength}
                       </strong>
+                      <span className="msh-med-facts">{medFactsLine(med.inventory)}</span>
                       <small>{frequencyText(med.inventory.doseTimes)}</small>
                       <small className="msh-status-text">
                         {doseStatusText(med.mark)}
@@ -1223,6 +1259,7 @@ export default function MobileMar({
       {prnMed && (
         <PrnDoseForm
           api={api}
+          person={person}
           med={prnMed}
           onCancel={() => setPrnMed(null)}
           onDone={() => {
@@ -1252,6 +1289,7 @@ export default function MobileMar({
                   <strong>
                     {item.medicationName} {item.strength}
                   </strong>
+                  <span className="msh-med-facts">{medFactsLine(item)}</span>
                   <small>As needed (PRN)</small>
                   <small>
                     {item.prnDosesSinceDelivery} dose
@@ -1369,18 +1407,20 @@ export default function MobileMar({
         </div>
       )}
 
-      <button
-        type="button"
-        className="msh-supply-row"
-        onClick={() => onOpenChart(person.name, chartSectionId("medicationBoard"))}
-      >
-        <Pill size={18} aria-hidden="true" />
-        <span>
-          <strong>Med count &amp; supply</strong>
-          <small>Counts, deliveries and reorders in the chart</small>
-        </span>
-        <ChevronRight size={18} aria-hidden="true" />
-      </button>
+      {!doseFormOpen && (
+        <button
+          type="button"
+          className="msh-supply-row"
+          onClick={() => onOpenChart(person.name, chartSectionId("medicationBoard"))}
+        >
+          <Pill size={18} aria-hidden="true" />
+          <span>
+            <strong>Med count &amp; supply</strong>
+            <small>Counts, deliveries and reorders in the chart</small>
+          </span>
+          <ChevronRight size={18} aria-hidden="true" />
+        </button>
+      )}
     </div>
   );
 }

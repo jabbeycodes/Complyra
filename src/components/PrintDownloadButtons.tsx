@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Download, Printer } from "lucide-react";
-import { openPrintable, printableDoneMessage } from "../data/openFile";
+import { openPrintable, printableDoneMessage, printableWithin } from "../data/openFile";
 import "./printDownload.css";
 
 /**
@@ -23,7 +23,7 @@ export default function PrintDownloadButtons({ what, load, className = "button",
     setDone("");
     setError("");
     try {
-      const file = await load();
+      const file = await printableWithin(load);
       setDone(printableDoneMessage(mode, await openPrintable(file.name, file.blob, mode)));
     } catch (failure) {
       setError(failure instanceof Error && failure.message ? failure.message : "That file could not be opened.");

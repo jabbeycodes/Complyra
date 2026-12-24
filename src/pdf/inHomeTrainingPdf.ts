@@ -304,13 +304,13 @@ export function buildInHomeTrainingPdf(input: {
     margin,
     y,
   );
-  stampRecordMark(doc, { documentId: input.documentId, generatedAt: s.hmSignedAt ?? s.staffSignedAt, margin });
+  stampRecordMark(doc, { documentId: input.documentId, margin });
   return doc;
 }
 
 function drawSectionBar(doc: jsPDF, text: string, margin: number, y: number) {
-  doc.setFillColor(232, 224, 212);
-  doc.rect(margin, y - 11, RIGHT - margin, 16, "F");
+  doc.setDrawColor(47, 70, 48);
+  doc.line(margin, y + 5, RIGHT, y + 5);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(10.5);
   doc.setTextColor(36, 30, 24);
