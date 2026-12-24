@@ -619,6 +619,13 @@ import {
   type GerResolutionPatch,
 } from "./ger";
 import {
+  admissionOwnerFromRow,
+  canChooseAdmissionOwner,
+  gerHandoffFromRow,
+  type AdmissionOwnerView,
+  type GerHandoffView,
+} from "./ownership";
+import {
   behaviorPlanFromRow,
   buildBehaviorPlanRow,
   canManageBehaviorPlan,
@@ -13917,6 +13924,35 @@ export class HostedApi implements ComplyraApi {
       updated.id,
     );
     return updated;
+  }
+
+  // T777: the database holds the rules, the record and the notices
+  // (20261224170000); its plain refusals are passed through as written.
+  async getGerHandoff(id: string): Promise<GerHandoffView> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("ger_handoff", { p_ger_id: id });
+    throwIf(error, "Could not load who was told about this report.");
+    return gerHandoffFromRow((data ?? {}) as Record<string, unknown>);
+  }
+
+  async getAdmissionOwner(individualId: string): Promise<AdmissionOwnerView> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("admission_owner", { p_individual_id: individualId });
+    throwIf(error, "Could not load the ISP admission owner.");
+    return admissionOwnerFromRow((data ?? {}) as Record<string, unknown>);
+  }
+
+  async setAdmissionOwner(individualId: string, ownerUserId: string): Promise<AdmissionOwnerView> {
+    const session = await this.requireSession();
+    if (!canChooseAdmissionOwner(session.roleKey)) {
+      throw new Error("Only a program manager or administrator can choose the ISP admission owner.");
+    }
+    const { data, error } = await this.client.rpc("set_admission_owner", {
+      p_individual_id: individualId,
+      p_owner_user_id: ownerUserId,
+    });
+    throwIf(error, "Could not save the ISP admission owner.");
+    return admissionOwnerFromRow((data ?? {}) as Record<string, unknown>);
   }
 
   async deleteGerReport(id: string): Promise<void> {

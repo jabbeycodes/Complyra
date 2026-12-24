@@ -71,7 +71,9 @@ test("all notification types are known contract types", () => {
   // the appointments trigger.
   // 84: T663 names the three document.* notices the document tables already
   // write, which used to show as their raw code.
-  assert.equal(NOTIFICATION_TYPES.length, 84);
+  // 85: T777 adds admission.owner_assigned, written by the database when an
+  // Individual's ISP admission owner is named.
+  assert.equal(NOTIFICATION_TYPES.length, 85);
   for (const t of NOTIFICATION_TYPES) {
     assert.ok(isNotificationType(t), t);
   }
