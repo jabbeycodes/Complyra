@@ -501,6 +501,12 @@ import {
   type ShiftBlockId,
 } from "./dueItems";
 import {
+  canSeeControlledCounts,
+  controlledCountDueItems,
+  type ControlledCountView,
+  type SubmitControlledCountInput,
+} from "./controlledCounts";
+import {
   prnFollowupStillOpen,
   recognitionAwardProblem,
   type LatenessEntry,
@@ -15193,6 +15199,41 @@ export class HostedApi implements ComplyraApi {
     return this.p6inventoryViews(session, individualId, todayIso());
   }
 
+  // ===== Controlled medication count at shift change =====
+  /** The rules and both signatures are enforced by the database functions. */
+  private async controlledCountRpc<T>(name: string, args: Record<string, unknown>): Promise<T> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc(name, args);
+    if (isMissingRpc(error)) throw new Error("The controlled count is not available yet. Ask your administrator.");
+    if ((error as { hint?: string } | null)?.hint === "reauth_required") throw new ReauthRequiredError(error!.message);
+    throwIf(error, "The controlled count is unavailable.");
+    return data as T;
+  }
+
+  getControlledCount(siteId: string) {
+    return this.controlledCountRpc<ControlledCountView>("controlled_med_count_status", { p_site_id: siteId });
+  }
+
+  async submitControlledCount(input: SubmitControlledCountInput): Promise<void> {
+    await this.controlledCountRpc("submit_controlled_med_count", {
+      p_site_id: input.siteId, p_count_date: input.countDate, p_shift_block: input.shiftBlock, p_lines: input.lines,
+    });
+  }
+
+  async signControlledCount(countId: string): Promise<void> {
+    await this.controlledCountRpc("sign_controlled_med_count", { p_count_id: countId });
+  }
+
+  async resolveControlledDiscrepancy(lineId: string, finding: string): Promise<void> {
+    await this.controlledCountRpc("resolve_controlled_med_discrepancy", { p_line_id: lineId, p_finding: finding });
+  }
+
+  async setMedicationControlled(medicationId: string, controlled: boolean, reason?: string): Promise<void> {
+    await this.controlledCountRpc("set_medication_controlled", {
+      p_medication_id: medicationId, p_controlled: controlled, p_reason: reason?.trim() || null,
+    });
+  }
+
   async getMedicationSupplyStatus(
     siteId: string,
   ): Promise<import("./types").MedSupplyStatus> {
@@ -15719,8 +15760,14 @@ export class HostedApi implements ComplyraApi {
       });
     }
 
+    // A failed read is reported, never taken for "nothing is due".
+    const controlledCount = canSeeControlledCounts(session.roleKey)
+      ? await this.getControlledCount(siteId).then((view) => controlledCountDueItems(view), () => null)
+      : [];
+
     return {
-      items: buildSiteDueItems(shiftNoteItems, medItems),
+      items: buildSiteDueItems(shiftNoteItems, medItems, controlledCount ?? []),
+      controlledCountUnavailable: controlledCount === null,
       shiftNoteCount: shiftNoteItems.length,
       medCount: medItems.length,
       // T558: see LocalApi — only a never-scheduled house names its staff.

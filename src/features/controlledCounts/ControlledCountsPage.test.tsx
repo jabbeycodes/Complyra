@@ -1,0 +1,130 @@
+import { after, before, describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+import type { ComplyraApi } from "../../data/localApi";
+import type { ControlledCountView, SubmitControlledCountInput } from "../../data/controlledCounts";
+import { ReauthRequiredError } from "../signatures/signatureUtils";
+
+describe("Controlled counts page", () => {
+  let dom: JSDOM;
+  let React: typeof import("react");
+  let tl: typeof import("@testing-library/react");
+  let DataContext: typeof import("../../data/DataProvider").DataContext;
+  let Page: typeof import("./ControlledCountsPage").default;
+
+  before(async () => {
+    dom = new JSDOM("<!doctype html><html><body></body></html>", { pretendToBeVisual: true, url: "http://localhost" });
+    const win = dom.window as unknown as Record<string, unknown>;
+    const set = (name: string, value: unknown) =>
+      Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+    set("window", dom.window);
+    for (const name of [
+      "document", "navigator", "HTMLElement", "Element", "Node", "ShadowRoot", "DocumentFragment", "HTMLInputElement",
+      "HTMLButtonElement", "HTMLAnchorElement", "HTMLSelectElement", "HTMLTextAreaElement", "HTMLFieldSetElement",
+      "HTMLFormElement", "HTMLLabelElement", "MutationObserver", "CustomEvent", "Event", "MouseEvent", "KeyboardEvent",
+      "FocusEvent", "NodeFilter", "getComputedStyle",
+    ]) set(name, win[name]);
+    set("requestAnimationFrame", dom.window.requestAnimationFrame.bind(dom.window));
+    set("cancelAnimationFrame", dom.window.cancelAnimationFrame.bind(dom.window));
+    dom.window.Element.prototype.getAnimations = () => [];
+    set("IS_REACT_ACT_ENVIRONMENT", true);
+    React = await import("react");
+    tl = await import("@testing-library/react");
+    ({ DataContext } = await import("../../data/DataProvider"));
+    ({ default: Page } = await import("./ControlledCountsPage"));
+  });
+  after(() => dom.window.close());
+
+  const line = {
+    id: "l1", countId: "c1", medicationId: "m1", individualId: "i1", individualName: "Person One",
+    medicationName: "Clonazepam", strength: "0.5 mg", expected: 18, counted: 17, isDiscrepancy: true,
+    explanation: "One short", resolvedAt: null, resolvedByName: null, finding: null, countedAt: "2026-12-16T20:10:00Z",
+    shiftBlock: "evening" as const, countDate: "2026-12-16", outgoingUserId: "u1", outgoingName: "Staff One",
+    oncomingUserId: null, oncomingName: null,
+  };
+  const base: ControlledCountView = {
+    siteId: "s1", siteName: "Home A", count: null, openDiscrepancies: [], missed: [], recent: [],
+    slot: { countDate: "2026-12-16", shiftBlock: "evening", changeAt: new Date().toISOString(), endsAt: new Date().toISOString(), staffed: true },
+    medications: [{ medicationId: "m1", individualId: "i1", individualName: "Person One", name: "Clonazepam", strength: "0.5 mg", kind: "scheduled", discontinued: false, expected: 18 }],
+  };
+  const waiting: ControlledCountView = {
+    ...base, openDiscrepancies: [line],
+    count: { id: "c1", status: "awaiting_second", countDate: "2026-12-16", shiftBlock: "evening", changeAt: base.slot.changeAt, countedAt: line.countedAt, outgoingUserId: "u1", outgoingName: "Staff One", oncomingUserId: null, oncomingName: null, oncomingSignedAt: null, lines: [line] },
+  };
+
+  async function open(roleKey: string, userId: string, view: ControlledCountView, api: Partial<ComplyraApi> = {}) {
+    const value = {
+      api: { getControlledCount: async () => view, ...api },
+      session: { userId, roleKey, agencyId: "a1", permissions: {} },
+      workspace: { sites: [{ id: "s1", name: "Home A" }], individuals: [] },
+    };
+    const screen = tl.render(
+      React.createElement(DataContext.Provider, { value: value as never }, React.createElement(Page)),
+    );
+    await screen.findByRole("heading", { name: /shift change/ });
+    return screen;
+  }
+
+  it("hides the expected figure until a count is entered, and asks why it differs", async () => {
+    const sent: SubmitControlledCountInput[] = [];
+    let checked = false;
+    const screen = await open("dsp", "u1", base, {
+      submitControlledCount: async (input) => {
+        if (!checked) throw new ReauthRequiredError();
+        sent.push(input);
+      },
+      verifySigningPassword: async () => { checked = true; return { reauthAt: "" }; },
+    });
+    assert.doesNotMatch(screen.container.textContent!, /18/);
+    const sign = () => tl.fireEvent.click(screen.getByRole("button", { name: "Sign as the outgoing staff" }));
+    sign();
+    assert.ok(screen.getByText("Enter the number you counted."));
+    tl.fireEvent.change(screen.getByLabelText(/Clonazepam/), { target: { value: "17" } });
+    assert.ok(screen.getByText("18 expected, 17 counted (1 short)"));
+    sign();
+    assert.equal(sent.length, 0);
+    tl.fireEvent.change(screen.getByLabelText(/say what you know/), { target: { value: "One short" } });
+    sign();
+    // The password sheet opens, and the same count goes through after it.
+    tl.fireEvent.change(await screen.findByLabelText("Account password"), { target: { value: "pw" } });
+    tl.fireEvent.click(screen.getByRole("button", { name: "Confirm and sign" }));
+    await tl.waitFor(() => assert.equal(sent.length, 1));
+    assert.deepEqual(sent[0].lines, [{ medicationId: "m1", counted: 17, explanation: "One short" }]);
+    screen.unmount();
+  });
+
+  it("offers the second signature only to someone else", async () => {
+    const first = await open("dsp", "u1", waiting);
+    assert.equal(first.queryByRole("button", { name: /sign as the oncoming staff/ }), null);
+    assert.equal(first.queryByRole("button", { name: "Close discrepancy" }), null);
+    first.unmount();
+    const signed: string[] = [];
+    const second = await open("dsp", "u2", waiting, { signControlledCount: async (id) => { signed.push(id); } });
+    tl.fireEvent.click(second.getByRole("button", { name: /sign as the oncoming staff/ }));
+    await tl.waitFor(() => assert.deepEqual(signed, ["c1"]));
+    second.unmount();
+  });
+
+  it("lets a nurse close a discrepancy with a finding, and an auditor only read", async () => {
+    const closed: string[][] = [];
+    const nurse = await open("nurse", "u3", waiting, { resolveControlledDiscrepancy: async (...args) => { closed.push(args); } });
+    tl.fireEvent.change(nurse.getByLabelText("What did you find?"), { target: { value: "Destroyed" } });
+    tl.fireEvent.click(nurse.getByRole("button", { name: "Close discrepancy" }));
+    await tl.waitFor(() => assert.deepEqual(closed, [["l1", "Destroyed"]]));
+    nurse.unmount();
+    const auditor = await open("auditor", "u4", waiting);
+    assert.equal(auditor.queryAllByRole("button").length, 0);
+    auditor.unmount();
+  });
+
+  it("shows a refused save and keeps what was typed", async () => {
+    const screen = await open("dsp", "u1", base, { submitControlledCount: async () => { throw new Error("Connection lost."); } });
+    const input = screen.getByLabelText(/Clonazepam/) as HTMLInputElement;
+    tl.fireEvent.change(input, { target: { value: "18" } });
+    tl.fireEvent.click(screen.getByRole("button", { name: "Sign as the outgoing staff" }));
+    await screen.findByRole("alert");
+    assert.ok(screen.getByText("Connection lost."));
+    assert.equal((screen.getByLabelText(/Clonazepam/) as HTMLInputElement).value, "18");
+    screen.unmount();
+  });
+});

@@ -45,6 +45,7 @@ export const PAGE_SLUGS: Record<string, string> = {
   "Weekly checklist": "weekly-checklist",
   "Checklist assignments": "checklist-assignments",
   "Supply forecast": "supply-forecast",
+  "Controlled counts": "controlled-counts",
   "Medication orders": "medication-orders",
   Mileage: "mileage",
   "Employee Hub": "hub",

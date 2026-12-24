@@ -181,8 +181,10 @@ import StaffCertificatesModal from "./features/certificates/StaffCertificatesMod
 import HmWeeklyChecklistPage from "./features/hmChecklist/HmWeeklyChecklistPage";
 import ChecklistAssigner from "./features/hmChecklist/ChecklistAssigner";
 // LIFEPATH-P6-IMPORT (med inventory)
+import { ClipboardList as ControlledCountNavIcon } from "lucide-react";
 import { Pill as MedInventoryNavIcon } from "lucide-react";
 import { ClipboardPlus as MedOrdersNavIcon } from "lucide-react";
+import ControlledCountsPage from "./features/controlledCounts/ControlledCountsPage";
 import MedInventoryPage from "./features/medInventory/MedInventoryPage";
 import MedicationOrdersPage from "./features/medicationOrders/MedicationOrdersPage";
 // LIFEPATH-P7-IMPORT (mileage tracking)
@@ -1678,6 +1680,7 @@ function WorkspaceApp() {
         ["Checklist assignments", ClipboardList],
         // LIFEPATH-P6-NAV (med supply forecast)
         ["Supply forecast", MedInventoryNavIcon],
+        ["Controlled counts", ControlledCountNavIcon],
         // Medication orders worklist + expiring review report
         ["Medication orders", MedOrdersNavIcon],
         // LIFEPATH-P7-NAV (mileage tracking)
@@ -3382,6 +3385,9 @@ function WorkspaceApp() {
               {page === "Checklist assignments" && <ChecklistAssigner />}
               {/* LIFEPATH-P6-PAGE (med supply forecast) */}
               {page === "Supply forecast" && <MedInventoryPage />}
+              {page === "Controlled counts" && (
+                <ControlledCountsPage initialSiteId={workspace?.sites.find((row) => row.name === site)?.id} />
+              )}
               {page === "Medication orders" && (
                 <MedicationOrdersPage onOpenPerson={openPersonChart} />
               )}

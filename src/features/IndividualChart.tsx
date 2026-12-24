@@ -141,6 +141,7 @@ import { buildShiftNotesPdf, shiftNotesFileName } from "../pdf/shiftNotesPdf";
 import DelegationFormDetail from "./delegations/DelegationFormDetail";
 // LIFEPATH-P6: med inventory countdown panel (minimal hook — inventory only)
 import MedInventoryCard from "./medInventory/MedInventoryCard";
+import ControlledMedicationControl from "./controlledCounts/ControlledMedicationControl";
 import { DeliveryForm } from "./medInventory/DeliveryForm";
 // Issue #80: ISP / PCSP task config + shift-note entry.
 import IspConfigSection from "./isp/IspConfigSection";
@@ -1269,6 +1270,11 @@ export default function IndividualChart({
                     }
                   />
                 )}
+                <ControlledMedicationControl
+                  controlled={med.controlled}
+                  roleKey={session.roleKey}
+                  onChange={(controlled, reason) => run(() => api.setMedicationControlled(med.id, controlled, reason))}
+                />
                 {med.kind === "prn" && canLogPrnDose(session.roleKey) && medLocked && (
                   <p className="muted">{medLock.message ?? `${MED_ADMIN_CLEARANCE_MESSAGE}.`}</p>
                 )}

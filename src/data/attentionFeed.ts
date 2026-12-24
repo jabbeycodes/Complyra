@@ -14,6 +14,7 @@
 
 import { collectRisks, type RiskContext, type RiskItem } from "./riskRegistry";
 import { buildTimeline, type TimelineFacts, type TimelineItem } from "./deadlineTimeline";
+import type { SiteDueItem } from "./dueItems";
 import { shiftNoteDeepLink } from "../features/notifications/notify";
 
 /**
@@ -81,6 +82,8 @@ export interface AttentionInput {
    * elsewhere are NOT a substitute for these named items.
    */
   missingShiftNotes?: MissingShiftNoteFact[];
+  /** Overdue controlled count rows from the same due-items list, with their home. */
+  controlledCounts?: { item: SiteDueItem; siteName: string }[];
 }
 
 /** How many times a site has missed checklists — repeated misses escalate. */
@@ -153,6 +156,22 @@ export function buildAttentionFeed(input: AttentionInput): AttentionItem[] {
       siteName: fact.siteName,
       deepLink: shiftNoteDeepLink(fact.individualId),
       sourceId,
+    });
+  }
+
+  // 1c. Controlled counts: an open discrepancy is critical, a late or missed
+  // count a warning.
+  for (const { item, siteName } of input.controlledCounts ?? []) {
+    items.push({
+      id: `attention:${item.id}`,
+      kind: "overdue",
+      severity: item.id.startsWith("cc:off:") ? "critical" : "warning",
+      title: item.title,
+      detail: `${item.line2}. ${item.line3}`,
+      personName: item.individualName || undefined,
+      siteName,
+      deepLink: "/controlled-counts",
+      sourceId: item.id,
     });
   }
 

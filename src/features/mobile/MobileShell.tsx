@@ -944,6 +944,7 @@ export default function MobileShell({
                 onOpenTasks={() => setView("tasks")}
                 onOpenMedications={() => setView("health")}
                 onOpenQueueItem={openQueueItem}
+                onOpenControlledCount={() => nav.openPage("Controlled counts")}
                 yourShift={ownShiftStrip}
                 medWindowAfterMinutes={operatingRules.medWindowAfterMinutes}
                 complianceBand={
@@ -1106,6 +1107,11 @@ export default function MobileShell({
             onOpenSupplyForecast={
               pageVisible(session, "Supply forecast")
                 ? () => nav.openPage("Supply forecast")
+                : undefined
+            }
+            onOpenControlledCounts={
+              pageVisible(session, "Controlled counts")
+                ? () => nav.openPage("Controlled counts")
                 : undefined
             }
             onOpenSpending={(person) => {

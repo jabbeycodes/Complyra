@@ -35,6 +35,7 @@ export type NotificationType =
   | "certificate.expiring"
   | "certificate.expired"
   | "med.low_stock"
+  | "med.count_discrepancy"
   | "med.refusal_review"
   | "med.prn_followup"
   | "med.prn_frequency"
@@ -116,6 +117,7 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "certificate.expiring",
   "certificate.expired",
   "med.low_stock",
+  "med.count_discrepancy",
   "med.refusal_review",
   "med.prn_followup",
   "med.prn_frequency",
@@ -275,6 +277,7 @@ export function notificationPage(link: string): string | null {
   if (/^\/certificates(?:\/|$)/.test(path)) return "Certificates";
   if (/^\/consents(?:\/|$)/.test(path)) return "Consents";
   if (/^\/meds(?:\/|$)/.test(path)) return "Supply forecast";
+  if (/^\/controlled-counts(?:\/|$)/.test(path)) return "Controlled counts";
   if (/^\/medication-orders(?:\/|$)/.test(path)) return "Medication orders";
   if (/^\/(?:checklists|weekly-checklist)(?:\/|$)/.test(path)) return "Weekly checklist";
   if (/^\/hub(?:\/|$)/.test(path)) return "Employee Hub";
@@ -424,6 +427,7 @@ export const NOTIFICATION_META: Record<
   "training.reopened": { status: "pending", label: "New training items assigned" },
   "certificate.expiring": { status: "expiring", label: "Certificate expiring" },
   "certificate.expired": { status: "expired", label: "Certificate expired" },
+  "med.count_discrepancy": { status: "missing", label: "Count is off" },
   "med.low_stock": { status: "expiring", label: "Medication low stock" },
   "med.refusal_review": { status: "late", label: "Nurse review — refusals" },
   "med.prn_followup": { status: "pending", label: "PRN follow-up" },
