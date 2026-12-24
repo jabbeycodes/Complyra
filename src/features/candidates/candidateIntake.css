@@ -640,7 +640,7 @@
   background: var(--color-sheet-soft);
   border: 1px solid var(--color-line);
   color: var(--color-text-quiet);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1.5;
   white-space: nowrap;
