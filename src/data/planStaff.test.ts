@@ -153,7 +153,7 @@ test("T773: a house's own staff list is the list its people's charts use", async
   add("home", "dsp", { home: true });
   add("house", "nurse", { house: true });
   add("other", "dsp", { other: true });
-  const workspace = await api.getWorkspace();
+  const workspace = await api.loadWorkspace((await api.getSession())!);
   const atHouse = staffAtHouse(workspace.staff, person.siteId, workspace.houseStaffIds).map((row) => row.id).sort();
   assert.deepEqual(atHouse, ["home", "house"]);
   assert.deepEqual(atHouse, workspace.planStacks.find((row) => row.individualId === person.id)!.currentHouseStaffIds);
