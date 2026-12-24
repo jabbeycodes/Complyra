@@ -741,13 +741,21 @@ main .checkbox-row input[type="checkbox"],
 }
 /* Staff readiness: the reason someone is NOT READY is read whole in the
    mobile view ("Staff training…" was cut off beside the badge). */
-.app-shell.mobile-context table[data-stack] .readiness-reasons-inline,
-.data-table .readiness-verdict-block.is-compact .readiness-reasons-inline,
-td .readiness-verdict-block.is-compact .readiness-reasons-inline {
+.app-shell.mobile-context table[data-stack] .readiness-reasons-inline {
   max-width: none;
+  font-size: 14px;
   overflow: visible;
   text-overflow: clip;
   white-space: normal;
+}
+/* A desktop table column is too narrow for the reason on one line; it wraps.
+   Stacked phone rows keep the single line (tests/narrow-layout.spec.ts). */
+@media (min-width: 721px) {
+  td .readiness-verdict-block.is-compact .readiness-reasons-inline {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+  }
 }
 
 /* ---- 9. The mobile view keeps to its column (T737, T738) ---- */
