@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useState } from "react";
 import {
   CalendarCheck,
   Clock,
@@ -6,29 +6,37 @@ import {
   FileText,
   FolderCheck,
   FolderOpen,
+  Gauge,
   Monitor,
   ShieldCheck,
   Star,
   Wallet,
   type LucideIcon,
 } from "lucide-react";
+import { startAtTop } from "../../navigation/scrollPlace";
 import type { SessionUser } from "../../data/types";
 import { createHrStore } from "../../data/hrStore";
 import { hasHubTeamPermission } from "../../data/permissions";
 import {
+  NO_ITEMS_ASSIGNED_TEXT,
   formatDueDate,
+  personalComplianceSegments,
   readinessStatusLabel,
 } from "../personalCompliance/personalCompliance";
 import { usePersonalCompliance } from "../personalCompliance/usePersonalCompliance";
+import ReadinessDonut from "../personalCompliance/ReadinessDonut";
 import MobileTimeClock from "./MobileTimeClock";
 import MobileTimeOff from "./MobileTimeOff";
 import MobileBinder from "./MobileBinder";
 import { PointsPanel } from "../employeeHub/PointsPanel";
+import HowScoredLink from "../scoresGuide/HowScoredLink";
+import { ScoresGuideView } from "../scoresGuide/ScoresGuidePage";
+import { GUIDE_ANCHORS, type GuideSectionId } from "../scoresGuide/scoresGuide";
 import MobilePerformance from "./MobilePerformance";
 import MobileDocuments from "./MobileDocuments";
 import type { ComplyraApi } from "../../data/localApi";
 
-export type HubSection = "home" | "compliance" | "timeclock" | "timeoff" | "binder" | "points" | "performance" | "documents";
+export type HubSection = "home" | "compliance" | "timeclock" | "timeoff" | "binder" | "points" | "performance" | "documents" | "scores";
 
 /**
  * Mobile Employee Hub — the employee's self-service hub on the phone:
@@ -81,7 +89,25 @@ export default function MobileHub({
   );
   const phoneClockCheck = useCallback(() => api.phoneClockAllowed(), [api]);
   const [section, setSection] = useState<HubSection>(startSection ?? "home");
+  // Each hub section is its own screen, so it starts at its top.
+  useLayoutEffect(startAtTop, [section]);
   const isAuditor = session.roleKey === "auditor";
+  /** Scores guide: which section to land on, and where Back returns. */
+  const [guide, setGuide] = useState<{ anchor: string | null; from: HubSection }>({ anchor: null, from: "home" });
+  const openGuide = (from: HubSection) => (target: GuideSectionId | undefined) => {
+    setGuide({ anchor: target ? GUIDE_ANCHORS[target] : null, from });
+    setSection("scores");
+  };
+
+  if (section === "scores") {
+    return (
+      <ScoresGuideView
+        initialAnchor={guide.anchor}
+        onBack={() => setSection(guide.from)}
+        backLabel={guide.from === "home" ? "My Hub" : "Back"}
+      />
+    );
+  }
 
   if (section === "timeclock") {
     return (
@@ -118,7 +144,7 @@ export default function MobileHub({
         <button type="button" className="msh-text-button" onClick={() => setSection("home")}>
           ‹ My Hub
         </button>
-        <PointsPanel api={api} session={session} />
+        <PointsPanel api={api} session={session} onHowScored={openGuide("points")} />
       </div>
     );
   }
@@ -146,6 +172,7 @@ export default function MobileHub({
         session={session}
         onBack={() => setSection("home")}
         onOpenFullHub={onOpenFullHub}
+        onHowScored={openGuide("compliance")}
       />
     );
   }
@@ -201,6 +228,12 @@ export default function MobileHub({
       icon: FolderOpen,
       label: "Documents",
       hint: "Handbooks and policies — acknowledge what is assigned",
+    },
+    {
+      id: "scores",
+      icon: Gauge,
+      label: "Scores & what they mean",
+      hint: "What each score counts and what 100% takes",
     },
   ];
 
@@ -261,7 +294,7 @@ export default function MobileHub({
               key={row.id}
               type="button"
               className="msh-row"
-              onClick={() => setSection(row.id)}
+              onClick={() => (row.id === "scores" ? openGuide("home")(undefined) : setSection(row.id))}
             >
               <span className="msh-tile-icon" aria-hidden="true">
                 <Icon size={22} />
@@ -328,10 +361,12 @@ function ComplianceDetail({
   session,
   onBack,
   onOpenFullHub,
+  onHowScored,
 }: {
   session: SessionUser;
   onBack: () => void;
   onOpenFullHub: () => void;
+  onHowScored: (section: GuideSectionId | undefined) => void;
 }) {
   const state = usePersonalCompliance(session);
   const { loading, error, items, summary } = state;
@@ -341,6 +376,7 @@ function ComplianceDetail({
         ‹ My Hub
       </button>
       <h3 className="msh-pass-title">My compliance</h3>
+      <HowScoredLink section="readiness" onOpen={onHowScored} />
       {error && (
         <p className="msh-alert" role="alert">
           {error}
@@ -348,10 +384,22 @@ function ComplianceDetail({
       )}
       {loading ? (
         <p className="msh-empty">Loading your compliance…</p>
-      ) : items.length === 0 ? (
-        <p className="msh-empty">
-          No requirements assigned to your role right now.
-        </p>
+      ) : error ? null : (
+        // T185: the My Hub panel draws the same donut as the hub tab, from
+        // the same population as the list under it (empty ring when empty).
+        <ReadinessDonut
+          segments={personalComplianceSegments(summary)}
+          total={summary.total}
+          label="Ready to work requirements"
+          center={
+            summary.total
+              ? { value: `${summary.percentCurrent}%`, label: "current" }
+              : { value: "0", label: "items" }
+          }
+        />
+      )}
+      {loading || error ? null : items.length === 0 ? (
+        <p className="msh-empty">{NO_ITEMS_ASSIGNED_TEXT}</p>
       ) : (
         <>
           <p className="msh-status-text">
@@ -367,6 +415,7 @@ function ComplianceDetail({
                 <span className="msh-row-main">
                   <strong>{item.requirement.label}</strong>
                   <small className="msh-status-text">
+                    {item.source === "binder" ? "New Hire Binder · " : ""}
                     {readinessStatusLabel(item.status)}
                     {item.dueOn ? ` · due ${formatDueDate(item.dueOn)}` : ""}
                   </small>

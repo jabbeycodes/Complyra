@@ -14,12 +14,24 @@
  *     the Smart Action Center and Audit Me,
  *   - the frozen snapshot written when the House Manager approves a sheet.
  *
+ * Chart checklists: the in-home checklist an Individual's chart shows in
+ * "Assigned staff" lives in training_checklists (one per staff member per
+ * Individual). The profile READS those same rows (chartChecklists) so a
+ * checklist signed on the chart shows on the staff member's profile and
+ * opens that home's sheet — one source of truth, no copy that can drift.
+ * They are display evidence only: the in-ratio clearance gate below stays
+ * on the engine records, exactly as private.med_admin_cleared evaluates it.
+ *
  * Pure: no I/O, no clock except an injectable `today`.
  */
+import { centralTodayIso } from "../../data/menuRecords";
+import type { TrainingChecklist } from "../../data/chart";
 import type {
+  ChartTrainingChecklistView,
   StaffTrainingProfile,
   TrainingCountersignature,
-  TrainingHourRules,
+  TrainingCourseCompletion,
+  TrainingHoursWaiver,
   TrainingRequirementView,
   TrainingSectionNumber,
   TrainingSession,
@@ -28,9 +40,10 @@ import type {
   TrainingSheetSnapshot,
   TrainingSignoff,
 } from "../../data/types";
-import { DEFAULT_TRAINING_HOUR_RULES, evaluateInRatioGate, sumHours } from "./gate";
-import { IN_HOME_SECTIONS, hourRuleText } from "./inHomeTemplate";
+import { evaluateInRatioGate, sumHours } from "./gate";
+import { IN_HOME_SECTIONS } from "./inHomeTemplate";
 import { TRAINING_TOPIC_BY_ID } from "./topics";
+import { completionHours } from "./courseCatalog";
 
 /* ------------------------------------------------------------------ */
 /* Shared profile computation                                          */
@@ -46,7 +59,74 @@ export interface ProfileInputs {
   sessions?: TrainingSession[];
   returns?: TrainingSheetReturn[];
   records?: TrainingSheetRecord[];
-  hourRules?: TrainingHourRules;
+  /** The staff member's chart checklists (see chartChecklistViews). */
+  chartChecklists?: ChartTrainingChecklistView[];
+  /** D41: every hours waiver recorded for this staff member (history only since D55). */
+  hoursWaivers?: TrainingHoursWaiver[];
+  /** T269: catalog course completions (voided ones are kept, not counted). */
+  courseCompletions?: TrainingCourseCompletion[];
+}
+
+/**
+ * Map chart checklist rows (training_checklists) to the profile's view. The
+ * Individual lookup supplies the name and home; a row whose Individual the
+ * reader cannot see keeps a null site (it still counts on the profile).
+ */
+export function chartChecklistViews(
+  checklists: readonly TrainingChecklist[],
+  individuals: ReadonlyMap<string, { fullName: string; siteId: string | null }>,
+): ChartTrainingChecklistView[] {
+  return checklists.map((row) => {
+    const person = individuals.get(row.individualId);
+    return {
+      id: row.id,
+      individualId: row.individualId,
+      individualName: person?.fullName ?? "Individual",
+      siteId: person?.siteId ?? null,
+      lines: (row.items ?? []).map((line) => ({
+        id: line.id,
+        title: line.title,
+        initialedAt: line.initialedAt ?? null,
+      })),
+      staffSignedAt: row.staffSignedAt ?? null,
+      staffSignatureName: row.staffSignatureName ?? null,
+      hmSignedAt: row.hmSignedAt ?? null,
+      hmSignatureName: row.hmSignatureName ?? null,
+    };
+  });
+}
+
+/** Checked-off items across chart checklists. */
+export function chartChecklistProgress(checklists: readonly ChartTrainingChecklistView[] | undefined): {
+  total: number;
+  done: number;
+} {
+  let total = 0;
+  let done = 0;
+  for (const row of checklists ?? []) {
+    total += row.lines.length;
+    done += row.lines.filter((line) => line.initialedAt).length;
+  }
+  return { total, done };
+}
+
+/** Every site a profile touches: engine lines first, then chart checklist homes. */
+function profileSiteIds(
+  requirements: readonly TrainingRequirementView[],
+  chartChecklists: readonly ChartTrainingChecklistView[] | undefined,
+): string[] {
+  return [
+    ...new Set([
+      ...(requirements.map((row) => row.siteId).filter(Boolean) as string[]),
+      ...((chartChecklists ?? []).map((row) => row.siteId).filter(Boolean) as string[]),
+    ]),
+  ];
+}
+
+/** Agency (Central) calendar day of an ISO timestamp. */
+function centralDayOf(iso: string): string {
+  const parsed = new Date(iso);
+  return Number.isNaN(parsed.getTime()) ? iso.slice(0, 10) : centralTodayIso(parsed);
 }
 
 /** Sessions that still count (voided ones stay for audit only). */
@@ -68,10 +148,23 @@ export function sessionHours(sessions: readonly TrainingSession[] | undefined): 
 }
 
 export function buildTrainingProfile(input: ProfileInputs): StaffTrainingProfile {
-  const rules = input.hourRules ?? DEFAULT_TRAINING_HOUR_RULES;
   const { requirements, countersignatures } = input;
+  const chartChecklists = input.chartChecklists ?? [];
+  const hoursWaivers = input.hoursWaivers ?? [];
+  const courseCompletions = input.courseCompletions ?? [];
+  const courseHours = completionHours(courseCompletions);
+  // The gate's countersignature rule is per ENGINE site (unchanged); the
+  // site list shown on the profile also names chart checklist homes.
   const siteIds = [...new Set(requirements.map((row) => row.siteId).filter(Boolean))] as string[];
-  const siteNames = siteIds.map((id) => input.siteNameById.get(id) ?? "Unknown site");
+  const siteNames = profileSiteIds(requirements, chartChecklists).map(
+    (id) => input.siteNameById.get(id) ?? "Unknown site",
+  );
+  const individualNames = [...input.individualNames];
+  for (const row of chartChecklists) {
+    if (!individualNames.some((person) => person.id === row.individualId)) {
+      individualNames.push({ id: row.individualId, fullName: row.individualName });
+    }
+  }
   const signoffs = requirements
     .map((row) => row.signoff)
     .filter((row): row is TrainingSignoff => Boolean(row));
@@ -94,30 +187,36 @@ export function buildTrainingProfile(input: ProfileInputs): StaffTrainingProfile
     if (!counter?.staffSignedAt) staffCountersigned = false;
     if (!counter?.hmSignedAt) hmCountersigned = false;
   }
-  const gate = evaluateInRatioGate(
-    {
-      signoffs: signoffs.map((row) => ({
-        hoursTotal: row.hoursTotal,
-        hoursWithHm: row.hoursWithHm,
-        na: row.na,
-      })),
-      requiredTotal: required,
-      completeCount: complete,
-      pendingCount: pending,
-      overdueCount: overdue,
-      staffCountersigned,
-      hmCountersigned,
-      sessionHours: sessionHours(input.sessions),
-    },
-    rules,
-  );
+  // D55: hours are summed for display; they never enter the verdict.
+  const gate = evaluateInRatioGate({
+    signoffs: signoffs.map((row) => ({
+      hoursTotal: row.hoursTotal,
+      hoursWithHm: row.hoursWithHm,
+      na: row.na,
+    })),
+    requiredTotal: required,
+    completeCount: complete,
+    pendingCount: pending,
+    overdueCount: overdue,
+    staffCountersigned,
+    hmCountersigned,
+    sessionHours: sessionHours(input.sessions),
+    courseHours,
+  });
   const reasons = [...gate.reasons];
-  if (requirements.length === 0) reasons.unshift("No training assigned yet");
+  if (requirements.length === 0) {
+    // The gate reason stays exactly as before (rosters and tests key on it);
+    // chart checklists only add an explanatory note after it.
+    reasons.unshift("No training assigned yet");
+    if (chartChecklists.length > 0) {
+      reasons.splice(1, 0, "Chart checklists alone do not clear in-ratio work");
+    }
+  }
   return {
     userId: input.userId,
     fullName: input.fullName,
     siteNames,
-    individualNames: input.individualNames,
+    individualNames,
     requirements,
     countersignatures,
     hoursTotal: gate.hoursTotal,
@@ -129,7 +228,10 @@ export function buildTrainingProfile(input: ProfileInputs): StaffTrainingProfile
     sessions: input.sessions ?? [],
     returns: input.returns ?? [],
     records: input.records ?? [],
-    hourRules: rules,
+    chartChecklists,
+    hoursWaivers,
+    courseCompletions,
+    courseHours,
   };
 }
 
@@ -186,9 +288,11 @@ export interface InHomeSheetSummary {
   missingIndividualAcks: number;
   /** N/A entries the staff member proposed that the House Manager has not approved yet. */
   naAwaitingReview: number;
+  /** This site's line + session hours (what the sheet's frozen record shows). */
   hoursTotal: number;
   hoursWithHm: number;
-  hourRules: TrainingHourRules;
+  /** T269: the staff member's catalog course hours (recorded; D55: never a readiness input). */
+  courseHours: { hoursTotal: number; hoursWithHm: number };
   sessions: TrainingSession[];
   firstTrainingDate: string | null;
   lastTrainingDate: string | null;
@@ -203,6 +307,24 @@ export interface InHomeSheetSummary {
   /** Site-specific work readiness: may this person work in-ratio HERE. */
   ready: boolean;
   readinessReasons: string[];
+  /**
+   * Chart in-home checklists at this site (training_checklists, read — not
+   * copied). Shown on the sheet; they never change status gates above.
+   */
+  chartChecklists: ChartTrainingChecklistView[];
+  /** Items across those chart checklists, and how many are checked off. */
+  chartItems: { total: number; done: number };
+}
+
+/** Everything the sheet shows as items: engine lines plus chart checklist items. */
+export function sheetItemProgress(sheet: InHomeSheetSummary): {
+  done: number;
+  total: number;
+  percent: number;
+} {
+  const total = sheet.totalLines + sheet.chartItems.total;
+  const done = sheet.resolvedLines + sheet.chartItems.done;
+  return { done, total, percent: total === 0 ? 0 : Math.round((done / total) * 100) };
 }
 
 function isResolved(line: TrainingRequirementView): boolean {
@@ -226,9 +348,10 @@ export function summarizeSheet(
   siteName: string,
   today: string,
 ): InHomeSheetSummary {
-  const rules = profile.hourRules ?? DEFAULT_TRAINING_HOUR_RULES;
   const lines = profile.requirements.filter((row) => row.siteId === siteId);
   const sessions = (profile.sessions ?? []).filter((row) => row.siteId === siteId);
+  const chartChecklists = (profile.chartChecklists ?? []).filter((row) => row.siteId === siteId);
+  const chartItems = chartChecklistProgress(chartChecklists);
   const counter = profile.countersignatures.find((row) => row.siteId === siteId) ?? null;
   const returns = (profile.returns ?? []).filter((row) => row.siteId === siteId);
   const openReturn =
@@ -271,6 +394,9 @@ export function summarizeSheet(
   const dates = [
     ...activeSessions(sessions).map((row) => row.sessionDate),
     ...lines.map((row) => row.signoff?.signedOn).filter((d): d is string => Boolean(d)),
+    ...chartChecklists.flatMap((row) =>
+      row.lines.map((line) => line.initialedAt).filter((d): d is string => Boolean(d)).map(centralDayOf),
+    ),
   ].sort();
   const dueDates = lines
     .filter((row) => !isResolved(row) && row.dueOn)
@@ -283,7 +409,9 @@ export function summarizeSheet(
   else if (staffSignedAt) status = "submitted";
   else if (openReturn) status = "returned";
   else if (lines.length > 0 && resolvedLines === lines.length) status = "ready_to_sign";
-  else if (resolvedLines > 0 || activeSessions(sessions).length > 0) status = "in_progress";
+  else if (resolvedLines > 0 || activeSessions(sessions).length > 0 || chartItems.done > 0) {
+    status = "in_progress";
+  }
   else status = "not_started";
 
   const reasons: string[] = [];
@@ -295,12 +423,10 @@ export function summarizeSheet(
       `${missingIndividualAcks} individualized acknowledgment${missingIndividualAcks === 1 ? "" : "s"} missing`,
     );
   }
-  if (hoursTotal < rules.minHours) {
-    reasons.push(`Training hours: ${hoursTotal.toFixed(1)} of ${rules.minHours} required`);
-  }
-  if (hoursWithHm < rules.minHmHours) {
-    reasons.push(`Hours with the House Manager: ${hoursWithHm.toFixed(1)} of ${rules.minHmHours} required`);
-  }
+  // D55: hours (site, session and catalog course) are recorded and shown;
+  // they are never a readiness reason. T269: course hours are the staff
+  // member's, not one site's, so every sheet carries them for display.
+  const courseHours = profile.courseHours ?? { hoursTotal: 0, hoursWithHm: 0 };
   if (!staffSignedAt) reasons.push("Employee signature missing");
   if (!hmSignedAt) reasons.push("House Manager signature missing");
   return {
@@ -320,7 +446,7 @@ export function summarizeSheet(
     naAwaitingReview,
     hoursTotal,
     hoursWithHm,
-    hourRules: rules,
+    courseHours,
     sessions,
     firstTrainingDate: dates[0] ?? null,
     lastTrainingDate: dates[dates.length - 1] ?? null,
@@ -334,6 +460,8 @@ export function summarizeSheet(
     overdue,
     ready: reasons.length === 0,
     readinessReasons: reasons,
+    chartChecklists,
+    chartItems,
   };
 }
 
@@ -347,12 +475,15 @@ export function summarizeSheets(
   for (const row of profile.requirements) if (row.siteId && isChecklistLine(row)) siteIds.add(row.siteId);
   for (const row of profile.countersignatures) siteIds.add(row.siteId);
   for (const row of profile.sessions ?? []) siteIds.add(row.siteId);
+  // A checklist signed on an Individual's chart opens that home's sheet too.
+  for (const row of profile.chartChecklists ?? []) if (row.siteId) siteIds.add(row.siteId);
   return [...siteIds].map((siteId) => summarizeSheet(profile, siteId, siteNameOf(siteId), today));
 }
 
 /** The site name a profile already knows (falls back to the id). */
 export function profileSiteNameOf(profile: StaffTrainingProfile): (siteId: string) => string {
-  const ids = [...new Set(profile.requirements.map((row) => row.siteId).filter(Boolean))] as string[];
+  // Same order buildTrainingProfile named the sites in.
+  const ids = profileSiteIds(profile.requirements, profile.chartChecklists);
   const names = new Map(ids.map((id, i) => [id, profile.siteNames[i] ?? "Program site"]));
   return (siteId) => names.get(siteId) ?? "Program site";
 }
@@ -364,7 +495,6 @@ export function profileSiteNameOf(profile: StaffTrainingProfile): (siteId: strin
 export type PipelineBucket =
   | "awaiting_training"
   | "in_progress"
-  | "hours_short"
   | "missing_individual"
   | "awaiting_hm"
   | "returned"
@@ -373,14 +503,13 @@ export type PipelineBucket =
 export const PIPELINE_LABEL: Record<PipelineBucket, string> = {
   awaiting_training: "Awaiting in-home training",
   in_progress: "Training in progress",
-  hours_short: "Outstanding training hours",
   missing_individual: "Missing individualized acknowledgments",
   awaiting_hm: "Awaiting House Manager approval",
   returned: "Returned for correction",
   approved: "Completed & signed",
 };
 
-/** Buckets a sheet belongs in (a sheet can be in several, e.g. in progress AND hours short). */
+/** Buckets a sheet belongs in (a sheet can be in several, e.g. in progress AND missing acknowledgments). */
 export function pipelineBuckets(sheet: InHomeSheetSummary): PipelineBucket[] {
   const out: PipelineBucket[] = [];
   if (sheet.status === "approved") out.push("approved");
@@ -388,7 +517,6 @@ export function pipelineBuckets(sheet: InHomeSheetSummary): PipelineBucket[] {
   if (sheet.status === "in_progress" || sheet.status === "ready_to_sign") out.push("in_progress");
   if (sheet.status === "returned") out.push("returned");
   if (sheet.status === "submitted") out.push("awaiting_hm");
-  if (sheet.status !== "approved" && sheet.hoursTotal < sheet.hourRules.minHours) out.push("hours_short");
   if (sheet.missingIndividualAcks > 0) out.push("missing_individual");
   return out;
 }
@@ -423,7 +551,8 @@ export function buildSheetSnapshot(input: {
     individuals,
     templateVersion: input.templateVersion,
     acknowledgmentText: input.acknowledgmentText,
-    hourRuleText: hourRuleText(sheet.hourRules),
+    // D55: no hours rule is stated on new records (frozen older records keep theirs).
+    hourRuleText: "",
     firstTrainingDate: sheet.firstTrainingDate,
     lastTrainingDate: sheet.lastTrainingDate,
     hoursTotal: round1(sheet.hoursTotal),
@@ -458,6 +587,7 @@ export function buildSheetSnapshot(input: {
     staffSignedAt: counter?.staffSignedAt ?? null,
     hmSignatureName: counter?.hmSignatureName ?? null,
     hmSignedAt: counter?.hmSignedAt ?? null,
+    ...(sheet.chartChecklists.length > 0 ? { chartChecklists: sheet.chartChecklists } : {}),
   };
 }
 

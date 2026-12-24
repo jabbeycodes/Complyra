@@ -9,6 +9,7 @@
  * profile's existing tables and SignatureFields; this panel is the sheet-level
  * frame around them.
  */
+import { plainText } from "../../data/plainText";
 import { useEffect, useState } from "react";
 import "./inHomeSheet.css";
 import { Modal, formatDate } from "../../components";
@@ -26,6 +27,7 @@ import type {
 import {
   activeSessions,
   buildSheetSnapshot,
+  sheetItemProgress,
   SESSION_MAX_HOURS,
   validateSessionInput,
   type InHomeSheetSummary,
@@ -33,9 +35,9 @@ import {
 import {
   DEFAULT_ACKNOWLEDGMENT_TEXT,
   formatHours,
-  hourRuleText,
   individualResources,
 } from "./inHomeTemplate";
+import ChartChecklistList from "./ChartChecklistList";
 
 const SESSION_TYPES: { value: TrainingSessionType; label: string }[] = [
   { value: "orientation", label: "Orientation" },
@@ -107,6 +109,8 @@ export default function InHomeSheetPanel({
     counter?.acknowledgmentText ?? template?.acknowledgmentText ?? DEFAULT_ACKNOWLEDGMENT_TEXT;
   const sessions = [...sheet.sessions].sort((a, b) => b.sessionDate.localeCompare(a.sessionDate));
   const locked = Boolean(sheet.hmSignedAt);
+  // Items = the sheet's engine lines plus the chart checklist items here.
+  const items = sheetItemProgress(sheet);
 
   function printSheet() {
     const record = sheet.latestRecord;
@@ -139,10 +143,7 @@ export default function InHomeSheetPanel({
       <div className="inhome-sheet-head">
         <div>
           <h3>In-home training · {sheet.siteName}</h3>
-          <p className="muted">
-            {hourRuleText(sheet.hourRules)}
-            {sheet.dueOn && !locked ? ` Due ${formatDate(sheet.dueOn)}.` : ""}
-          </p>
+          {sheet.dueOn && !locked && <p className="muted">Due {formatDate(sheet.dueOn)}.</p>}
         </div>
         <div className="inhome-sheet-actions">
           {sheetBadge(sheet)}
@@ -158,28 +159,24 @@ export default function InHomeSheetPanel({
         aria-label="Checklist progress"
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={sheet.percent}
+        aria-valuenow={items.percent}
       >
-        <span style={{ width: `${sheet.percent}%` }} />
+        <span style={{ width: `${items.percent}%` }} />
       </div>
       <dl className="stat-row">
         <div>
           <dt>Items</dt>
           <dd>
-            {sheet.resolvedLines} / {sheet.totalLines}
+            {items.done} / {items.total}
           </dd>
         </div>
         <div>
           <dt>Training hours</dt>
-          <dd>
-            {formatHours(sheet.hoursTotal)} / {formatHours(sheet.hourRules.minHours)}
-          </dd>
+          <dd>{formatHours(sheet.hoursTotal)} recorded</dd>
         </div>
         <div>
           <dt>With House Manager</dt>
-          <dd>
-            {formatHours(sheet.hoursWithHm)} / {formatHours(sheet.hourRules.minHmHours)}
-          </dd>
+          <dd>{formatHours(sheet.hoursWithHm)} recorded</dd>
         </div>
         <div>
           <dt>Trained</dt>
@@ -231,7 +228,7 @@ export default function InHomeSheetPanel({
             {sheet.individuals.map((person) => (
               <li key={person.id}>
                 <span>
-                  <strong>{person.fullName}</strong>{" "}
+                  <strong>{plainText(person.fullName)}</strong>{" "}
                   <span className="muted">
                     {person.resolved} / {person.total} acknowledged
                   </span>
@@ -251,6 +248,8 @@ export default function InHomeSheetPanel({
           </ul>
         </div>
       )}
+
+      <ChartChecklistList checklists={sheet.chartChecklists} />
 
       <div className="inhome-sessions">
         <div className="inhome-sheet-head">

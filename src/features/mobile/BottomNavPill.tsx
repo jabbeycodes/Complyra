@@ -20,6 +20,7 @@
  * round (chrome.css, section 4).
  */
 import {
+  ChartColumn,
   ChevronUp,
   Home,
   LayoutGrid,
@@ -32,6 +33,7 @@ import type { BottomNavId, BottomNavItem } from "./bottomNav";
 
 const NAV_ICONS: Record<BottomNavId, LucideIcon> = {
   home: Home,
+  dashboard: ChartColumn,
   tasks: ListTodo,
   people: Users,
   more: LayoutGrid,
@@ -76,7 +78,14 @@ export default function BottomNavPill({
     );
   }
   return (
-    <nav className="msh-bottomnav" aria-label="Mobile">
+    <>
+    {/* T747: paper behind the pill, so the page ends above it. */}
+    <div className="msh-bottomnav-dock" aria-hidden="true" />
+    <nav
+      className="msh-bottomnav"
+      aria-label="Mobile"
+      data-count={items.length}
+    >
       <span
         className="msh-nav-bead"
         aria-hidden="true"
@@ -111,5 +120,6 @@ export default function BottomNavPill({
         );
       })}
     </nav>
+    </>
   );
 }

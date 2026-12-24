@@ -97,11 +97,23 @@ confirmation is a record, not an agreement.
   the Vertex AI call — a full PCSP fits, but nothing extra is transmitted.
 - The prompt instructs the model to return `null` for anything the
   document does not state (no hallucinated PHI).
-- On malformed model output the function retries once, then records a
-  deterministic fallback extraction whose every item carries
-  `needs_human_check: true` — the pipeline never crashes on bad JSON.
-- On Vertex AI errors the function returns the HTTP status only — never
-  response bodies, which could carry PHI or credential hints.
+- On a failed model call the function retries once when retrying can help
+  (network, 429, 5xx, empty or malformed output; not 401/403/404/400), then
+  records a deterministic fallback extraction whose every item carries
+  `needs_human_check: true` — the pipeline never crashes.
+- The fallback record names what failed (`supabase/functions/extract-pcsp/failure.ts`):
+  the "Manual review required — extraction failed" item reads e.g.
+  "Error: model · HTTP 404 NOT_FOUND (model gemini-2.5-flash at us)", and
+  `document_extractions.extracted_data._failure` / `confidence.error_class`
+  carry the same fields. Classes: `credential` (token mint rejected or 401),
+  `permission` (403), `model` (404: model not served at that location),
+  `endpoint` (unreachable), `request` (400), `quota` (429), `upstream` (5xx),
+  `empty` (no answer; reason = finishReason), `parse` (not JSON / wrong shape).
+  Each failed attempt also logs one `extract_pcsp_model_failure` JSON line.
+- On Vertex AI errors the function keeps the HTTP status plus Google's
+  canonical status code (e.g. `NOT_FOUND`) or the OAuth error code (e.g.
+  `invalid_grant`) only — never messages or response bodies, which could
+  carry PHI or credential hints.
 - The agency_id-scoped RLS policies mean ordinary staff only ever see
   approved/activated items at their own sites; raw extraction JSON is
   reviewers-only.

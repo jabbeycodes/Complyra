@@ -114,8 +114,8 @@ test("mobile shell: home picker, role tiles, and the MAR pass flow", async ({
   const recordList = page.locator(".app-select-popup");
   await expect(recordList.getByRole("option")).toHaveCount(7);
   await expect(recordList.locator(".app-select-group-label")).toHaveText([
-    "Dose marks",
-    "Exceptions",
+    "Given or not due",
+    "Not given — reason needed",
   ]);
   await page.keyboard.press("Escape");
   await expect(recordList).toBeHidden();
@@ -167,13 +167,37 @@ test("mobile MAR: a Refused record needs a reason and lands on the Other tab", a
   });
   await save.click();
 
-  // The dose itself stays unmarked; the exception is listed on the Other tab
-  // with its reason.
+  // T545: Refused is a MAR dose outcome. The save marks the 8:00 AM slot
+  // (confirmation line) and the pass row reads Refused, no longer "Not yet
+  // given".
+  await expect(
+    page.getByRole("status").filter({
+      hasText: /^Refused recorded · Levetiracetam .+ · 8:00 AM pass$/,
+    }),
+  ).toBeVisible({ timeout: 10_000 });
+  await expect(
+    page
+      .locator(".msh-med-main", { hasText: "Levetiracetam" })
+      .getByText(/Refused by Sarah Mitchell/),
+  ).toBeVisible();
+
+  // The Other tab lists the refusal ONCE: the mark row is headed by the
+  // medication and dose time, with the Refused status line and the pills +
+  // reason from the exception saved alongside it. The unpaired-exception
+  // wording ("Levetiracetam · Refused") must not appear as a second entry.
   await page.getByRole("radio", { name: "Other", exact: true }).click();
-  await expect(page.getByText(/Levetiracetam · Refused/)).toBeVisible({
-    timeout: 10_000,
+  const refusalRows = page.locator(".msh-row.static", {
+    hasText: "Levetiracetam",
   });
-  await expect(page.getByText(/Refused the morning dose/)).toBeVisible();
+  await expect(refusalRows).toHaveCount(1, { timeout: 10_000 });
+  const refusal = refusalRows.first();
+  await expect(refusal.locator("strong")).toHaveText("Levetiracetam · 8:00 AM");
+  await expect(refusal).toContainText(/Refused by Sarah Mitchell · \d{1,2}:\d{2} [AP]M/);
+  await expect(refusal).toContainText(
+    "1 pill · Refused the morning dose and spat out the tablet.",
+  );
+  await expect(page.getByText(/Levetiracetam · Refused/)).toHaveCount(0);
+  await expect(page.getByText(/Refused the morning dose/)).toHaveCount(1);
 });
 
 test("mobile ISP data: plan select, entries, and creating an entry", async ({
@@ -365,19 +389,19 @@ test("mobile ISP data: the entries list is the shift-notes record", async ({
     localStorage.setItem("complyra-v2-meta", JSON.stringify(meta));
   });
   await page.reload();
+  // T171 shell leg: a reload comes back to the shell screen it left (ISP
+  // Data), unless the home picker has to ask for a home first.
   const picker = page.getByText("Select your home");
-  try {
-    await picker.waitFor({ timeout: 15_000 });
+  const backOnIspData = page.locator(".msh-subheader strong", { hasText: "ISP Data" });
+  await picker.or(backOnIspData).first().waitFor({ timeout: 30_000 });
+  if (await picker.isVisible()) {
     await pickCedarHouse(page);
-  } catch {
-    await expect(
-      page.getByRole("heading", { name: "Today at Cedar House" }),
-    ).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("button", { name: /ISP Data/ }).first().click();
   }
+  await expect(backOnIspData).toHaveText("ISP Data");
 
   // The per-person entries list is capped: 4 seeded + 31 backlog = 35
   // records, exactly 30 rows shown.
-  await page.getByRole("button", { name: /ISP Data/ }).first().click();
   await page.getByRole("button", { name: /Ellis Hart/ }).click();
   await page
     .getByRole("button", { name: /2026 ISP — Daily living supports/ })
@@ -530,15 +554,87 @@ async function returnHomeRefreshed(page: Page) {
   }
 }
 
-test("mobile home: a Refused exception does NOT move the donut, and home refreshes on return", async ({
+/**
+ * The donut center percent must be the legend's own sum (parse the texts,
+ * don't trust the ring).
+ */
+async function expectCenterIsLegendSum(page: Page, centerPercent: string) {
+  const rowTexts = await page
+    .locator(".msh-donut-card .msh-legend-row")
+    .allTextContents();
+  let completed = 0;
+  let total = 0;
+  for (const text of rowTexts) {
+    const match = text.match(/(\d+) of (\d+)/);
+    if (match) {
+      completed += Number(match[1]);
+      total += Number(match[2]);
+    }
+  }
+  expect(centerPercent).toBe(`${Math.round((completed / total) * 100)}%`);
+}
+
+test("mobile home: a Wasted outcome records the dose (T614) and moves the donut by one on return", async ({
   page,
 }) => {
   await signInToShell(page);
   await pickCedarHouse(page);
   const before = await readHomeTracking(page);
 
-  // Record a Refused exception on Ellis Hart's 8:00 AM dose — an exception
-  // with no dose mark. The dose itself stays "Not yet given".
+  // T614: Wasted is a MAR administration outcome. It writes the slot's dose
+  // mark (plus the exception carrying reason and pills), so the dose is
+  // recorded the same way Refused / Held are and is no longer "Not yet given".
+  await openMobileMar(page);
+  await page.getByRole("button", { name: /Ellis Hart/ }).click();
+  await page.getByRole("button", { name: /8:00 AM/ }).click();
+  await page.getByRole("button", { name: /Levetiracetam/ }).click();
+  const recordType = page.getByLabel("Record type");
+  await recordType.click();
+  await page
+    .locator(".app-select-popup")
+    .getByRole("option", { name: "Wasted" })
+    .click();
+  await expect(recordType).toContainText("Wasted");
+  await page
+    .getByLabel(/Reason \(required\)/)
+    .fill("Dropped the tablet on the floor before giving it.");
+  await page.getByLabel(/I confirm the administered time/).check();
+  await page.getByRole("button", { name: "Save record" }).click();
+  await expect(
+    page.getByRole("status").filter({
+      hasText: /^Wasted recorded · Levetiracetam .+ · 8:00 AM pass$/,
+    }),
+  ).toBeVisible({ timeout: 10_000 });
+  await expect(
+    page
+      .locator(".msh-med-main", { hasText: "Levetiracetam" })
+      .getByText("Not yet given"),
+  ).toHaveCount(0);
+
+  // Back home (no reload): Medications gains exactly one recorded dose.
+  await returnHomeRefreshed(page);
+  const medRow = page
+    .locator(".msh-donut-card .msh-legend-row", { hasText: "Medications" });
+  await expect(medRow).toContainText(
+    `${before.medCompleted + 1} of ${before.medTotal}`,
+    { timeout: 30_000 },
+  );
+  const after = await readHomeTracking(page);
+  expect(after.medCompleted).toBe(before.medCompleted + 1);
+  expect(after.medTotal).toBe(before.medTotal);
+  await expectCenterIsLegendSum(page, after.centerPercent);
+});
+
+test("mobile home: a Refused mark records the dose and moves the donut by one on return", async ({
+  page,
+}) => {
+  await signInToShell(page);
+  await pickCedarHouse(page);
+  const before = await readHomeTracking(page);
+
+  // T545: Refused on Ellis Hart's 8:00 AM dose writes the slot's dose mark
+  // (plus the exception carrying reason and pills), so the dose is recorded
+  // the same way Missed / LOA / On hold are.
   await openMobileMar(page);
   await page.getByRole("button", { name: /Ellis Hart/ }).click();
   await page.getByRole("button", { name: /8:00 AM/ }).click();
@@ -555,19 +651,30 @@ test("mobile home: a Refused exception does NOT move the donut, and home refresh
     .fill("Refused the morning dose and spat out the tablet.");
   await page.getByLabel(/I confirm the administered time/).check();
   await page.getByRole("button", { name: "Save record" }).click();
-  await page.getByRole("radio", { name: "Other", exact: true }).click();
-  await expect(page.getByText(/Levetiracetam · Refused/)).toBeVisible({
-    timeout: 10_000,
-  });
+  await expect(
+    page
+      .locator(".msh-med-main", { hasText: "Levetiracetam" })
+      .getByText(/Refused by Sarah Mitchell/),
+  ).toBeVisible({ timeout: 10_000 });
 
-  // Back home (no reload): the refetch runs, and because exceptions never
-  // complete a dose, the Medications fraction, the center percent, and
-  // the greeting's doses-left line are all exactly as before.
+  // Back home (no reload): the refetch picks the mark up — Medications
+  // gains exactly one recorded dose, the center percent is the legend's
+  // new sum, and the greeting's doses-left drops by one.
   await returnHomeRefreshed(page);
+  const medRow = page
+    .locator(".msh-donut-card .msh-legend-row", { hasText: "Medications" });
+  await expect(medRow).toContainText(
+    `${before.medCompleted + 1} of ${before.medTotal}`,
+    { timeout: 30_000 },
+  );
   const after = await readHomeTracking(page);
-  expect(after.medFraction).toBe(before.medFraction);
-  expect(after.centerPercent).toBe(before.centerPercent);
-  expect(after.medsLeftText).toBe(before.medsLeftText);
+  expect(after.medCompleted).toBe(before.medCompleted + 1);
+  expect(after.medTotal).toBe(before.medTotal);
+  await expectCenterIsLegendSum(page, after.centerPercent);
+  expect(after.centerPercent).not.toBe(before.centerPercent);
+  const leftBefore = Number(before.medsLeftText.match(/\d+/)?.[0]);
+  const leftAfter = Number(after.medsLeftText.match(/\d+/)?.[0]);
+  expect(leftAfter).toBe(leftBefore - 1);
 });
 
 test("mobile home: a Given mark moves the donut on return, without a reload", async ({

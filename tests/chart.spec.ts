@@ -34,7 +34,7 @@ test("Ellis opens as a full chart with widgets, download, and med count", async 
   const chart = await openEllis(page);
   // Exact match: the chart also has a "Care plan document" heading,
   // which the substring "Care plan" matches as well.
-  await expect(chart.getByRole("heading", { name: "Care plans", exact: true })).toBeVisible();
+  await expect(chart.getByRole("heading", { name: "Nursing care plans", exact: true })).toBeVisible();
   await expect(chart.getByRole("heading", { name: "Delegations" })).toBeVisible();
   await expect(chart.getByRole("heading", { name: "Upcoming clinical renewals" })).toBeVisible();
   await expect(chart.getByRole("heading", { name: "Medication board" })).toBeVisible();
@@ -85,7 +85,11 @@ test("DSP sees meds and their training row, not annuals", async ({ page }) => {
   await expect(chart.getByRole("heading", { name: "In-home training checklist" }).first()).toBeVisible();
   const training = chart.locator(".training-card").first();
   await expect(training).toContainText("Check off every training item before you sign.");
-  await training.getByRole("checkbox").first().check();
+  // The box shows the saved record, so it ticks once the save lands.
+  // check() demands it in the same instant and lost that race on slow runners.
+  const firstItem = training.getByRole("checkbox").first();
+  await firstItem.click();
+  await expect(firstItem).toBeChecked();
   await expect(training).toContainText("1/");
   await expect(training).toContainText("Check off every training item before you sign.");
 });

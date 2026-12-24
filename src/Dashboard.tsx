@@ -1,7 +1,9 @@
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
+import HowScoredLink from "./features/scoresGuide/HowScoredLink";
 import { useData } from "./data/DataProvider";
 import { hasPermission } from "./data/permissions";
-import { requirementPopulation } from "./features/overview/requirementPopulation";
+import { poolLoadState, requirementPopulation } from "./features/overview/requirementPopulation";
+import { housePool } from "./features/overview/houseCompliance";
 import MonthlyCheckAttention from "./features/overview/MonthlyCheckAttention";
 import ConsentsAttentionSummary from "./features/consents/ConsentsAttentionSummary";
 import CareScreeningAttention from "./features/CareScreeningAttention";
@@ -33,12 +35,14 @@ import {
 import { categories, metrics } from "./domain";
 import type { Requirement, Activity } from "./domain";
 import { Badge, Empty } from "./components";
-import StatusMixDonut from "./components/StatusMixDonut";
+import StatusMixDonut, { StatusMixRing } from "./components/StatusMixDonut";
 import type { PersonalWorkItem } from "./data/dashboard";
 import type { SiteReview } from "./data/siteReview";
 import { isSiteReviewInPlace, normalizeSiteFacts } from "./data/siteReview";
 import { todayIso } from "./data/chart";
 import SiteCoverageBoard from "./features/coverage/SiteCoverageBoard";
+import FirstStepsCard from "./features/firstSteps/FirstStepsCard";
+import UnpublishedWeekAlert from "./features/overview/UnpublishedWeekAlert";
 import HouseComplianceDonuts from "./features/overview/HouseComplianceDonuts";
 import {
   CONSENT_SCORE_EXCLUDED,
@@ -49,6 +53,7 @@ import PersonalComplianceOverviewCard, {
   PersonalComplianceStrip,
 } from "./features/personalCompliance/PersonalComplianceCard";
 import GerDashboardSections from "./features/ger/GerDashboardSections";
+import HouseRoster, { rosterInsights } from "./features/dashboards/HouseRoster";
 import "./features/overview/dashboard.css";
 
 interface SiteCard {
@@ -105,10 +110,16 @@ interface Props {
   snapshotLabel?: string | null;
   /** Opens the Employee Hub with the My Compliance tab selected. */
   onOpenMyCompliance?: () => void;
+  /** T561: opens the Employee Hub on Team Schedule (where shifts are published). */
+  onOpenTeamSchedule?: () => void;
   onSite: (s: string) => void;
   onNavigate: (page: string, status?: string) => void;
   onRequirement: (r: Requirement) => void;
   onOpenPerson: (name: string) => void;
+  /** T663: one event report (GER) on its own page. */
+  onOpenEventReport?: (reportId: string) => void;
+  /** Open a house's detail page (the "Your houses" cards). */
+  onOpenHouse?: (siteId: string) => void;
   onCopilot: () => void;
   /**
    * Opens the full Activity log page. Optional: App passes it only when the
@@ -138,10 +149,13 @@ export default function Dashboard({
   snapshotLabel = null,
   showCoverageBoard = true,
   onOpenMyCompliance,
+  onOpenTeamSchedule,
   onSite,
   onNavigate,
   onRequirement,
   onOpenPerson,
+  onOpenEventReport,
+  onOpenHouse,
   onCopilot,
   onActivity,
 }: Props) {
@@ -150,24 +164,30 @@ export default function Dashboard({
   // The scored pool for the current Overview scope: the site-filtered
   // requirements plus, once the consent register has loaded, the scored
   // consent items in the same scope (consentCompliance.ts; founder
-  // decision, 2026-11-02). While the register is unknown the pool stays
-  // requirements-only and the site-card scores below are withheld
-  // instead of shown as final. The headline reads this scoped pool
+  // decision, 2026-11-02). While the register is unknown (loading or
+  // failed) the pool is incomplete: the headline, stats, donut and the
+  // site-card scores below all show a loading state, never a partial
+  // requirements-only figure (T43). The headline reads this scoped pool
   // through requirementPopulation: a scope the viewer cannot read, or a
   // pool with no assessed records, is reported as such — never as a
   // passing score. (The API `scorecard` prop is still accepted for
   // compatibility but no longer drives this scoped Overview.)
-  const consentUnknown = consentScore.kind === "unknown";
-  const { session } = useData();
+  const { session, workspace } = useData();
   const canReadRequirements = Boolean(session && hasPermission(session, "individuals.view"));
   const scopedConsentItems =
     consentScore.kind === "ready"
       ? consentScore.items.filter((r) => site === "All sites" || r.site === site)
       : [];
   const scopedItems = [...items, ...scopedConsentItems];
-  const agency = requirementPopulation(scopedItems, canReadRequirements, consentUnknown);
+  // T43: while consents load (or failed) the agency population carries no
+  // figures, so every stat below shows the loading state, not a partial.
+  const agency = requirementPopulation(scopedItems, canReadRequirements, poolLoadState(consentScore));
+  /** A count from the agency pool, or the pool's load state when not final. */
+  const figure = (n: number) => (agency.final ? n : agency.scoreText);
   const focusedSites = site === "All sites" ? sites : sites.filter(row => row.name === site);
   const risks = items.filter((r) => ["Overdue", "Expired"].includes(r.status));
+  const focusedSiteNames = new Set(focusedSites.map((row) => row.name));
+  const rosterPeople = (workspace?.individuals ?? []).filter((p) => focusedSiteNames.has(p.site));
 
   function openPersonal(item: PersonalWorkItem) {
     if (item.requirementId) {
@@ -227,6 +247,14 @@ export default function Dashboard({
           </span>
         )}
       </div>
+      {/* T645: a new agency's first steps, until each is done. */}
+      <FirstStepsCard
+        onOpen={(page) =>
+          page === "Team schedule"
+            ? (onOpenTeamSchedule ?? (() => onNavigate("Employee Hub")))()
+            : onNavigate(page)
+        }
+      />
       {/* Personal compliance (2026-10-29): manager roles get the slim strip
           pinned above House compliance; every other role gets the full
           card as the Overview's lead element. Each self-gates by role, and
@@ -237,6 +265,11 @@ export default function Dashboard({
       <PersonalComplianceOverviewCard
         onView={onOpenMyCompliance ?? (() => onNavigate("Employee Hub"))}
       />
+      {/* T561: an unpublished current week is said plainly, with its fix. */}
+      <UnpublishedWeekAlert
+        sites={focusedSites}
+        onOpenTeamSchedule={onOpenTeamSchedule ?? (() => onNavigate("Employee Hub"))}
+      />
       <HouseComplianceDonuts
         sites={sites}
         allItems={allItems}
@@ -244,6 +277,28 @@ export default function Dashboard({
         onSite={onSite}
         consentScore={consentScore}
       />
+      {/* Your houses (founder redesign, 2026-12-07): the Overview is the
+          home again — role dashboards moved to their own Dashboard page.
+          Each house opens its detail page; each Individual carries an
+          overdue / due soon / on track chip from the house-score pool. */}
+      {canReadRequirements && onOpenHouse && (
+        <HouseRoster
+          sites={focusedSites}
+          people={rosterPeople}
+          insights={rosterInsights({
+            people: rosterPeople,
+            sites: focusedSites,
+            requirements: [
+              ...allItems,
+              ...(consentScore.kind === "ready" ? consentScore.items : []),
+            ],
+            planStacks: workspace?.planStacks ?? [],
+            loading: consentScore.kind === "unknown",
+          })}
+          onOpenHouse={onOpenHouse}
+          onOpenPerson={onOpenPerson}
+        />
+      )}
       {agency.overdue > 0 && (
       <div className="readiness-banner">
         <div className="readiness-symbol">
@@ -275,10 +330,19 @@ export default function Dashboard({
             {agency.scoreText}
           </div>
           <div className="stat-foot">
-            <span className="positive">
-              <Check size={13} /> {agency.done} complete
-            </span>
-            <span>of {agency.total} active {agency.itemNoun}</span>
+            {agency.assessed ? (
+              <>
+                <span className="positive">
+                  <Check size={13} /> {agency.done} complete
+                </span>
+                <span>
+                  of {agency.total} {agency.itemNoun}
+                  {agency.review ? ` · ${agency.review} awaiting review` : ""}
+                </span>
+              </>
+            ) : (
+              <span>{agency.final ? agency.status : "Shown once consent records are in"}</span>
+            )}
           </div>
         </button>
         <button
@@ -292,8 +356,8 @@ export default function Dashboard({
             </span>
           </div>
           <div className="stat-value">
-            {agency.overdue}
-            <span className="stat-descriptor">items</span>
+            {figure(agency.overdue)}
+            {agency.final && <span className="stat-descriptor">items</span>}
           </div>
           <div className="stat-foot">
             <span className="priority-dot" /> Overdue or expired{" "}
@@ -312,8 +376,8 @@ export default function Dashboard({
             </span>
           </div>
           <div className="stat-value">
-            {agency.dueSoon}
-            <span className="stat-descriptor">requirements</span>
+            {figure(agency.dueSoon)}
+            {agency.final && <span className="stat-descriptor">requirements</span>}
           </div>
           <div className="stat-foot">
             Due soon <ArrowUpRight size={14} />
@@ -330,8 +394,8 @@ export default function Dashboard({
             </span>
           </div>
           <div className="stat-value">
-            {agency.review}
-            <span className="stat-descriptor">requirements</span>
+            {figure(agency.review)}
+            {agency.final && <span className="stat-descriptor">requirements</span>}
           </div>
           <div className="stat-foot">
             <span className="review-dot" /> Pending review{" "}
@@ -389,7 +453,7 @@ export default function Dashboard({
                 ))}
               </div>
             ) : (
-              <Empty title="Nothing pending" />
+              <Empty title="Nothing pending" mark="check" />
             )}
           </section>
           {canReadRequirements && (
@@ -444,7 +508,7 @@ export default function Dashboard({
                   </button>
                 ))
               ) : (
-                <Empty title="No overdue items" />
+                <Empty title="No overdue items" mark="check" />
               )}
             </div>
           </section>
@@ -458,13 +522,15 @@ export default function Dashboard({
               <div className="agency-hero-copy">
                 <h2>Agency compliance</h2>
                 <p>
-                  {agency.assessed ? `${agency.done} of ${agency.total} current · ${agency.overdue} overdue ${agency.itemNoun}` : agency.status}
+                  {agency.assessed ? agency.basis : agency.explanation}
                 </p>
               </div>
               <div className={`agency-hero-score ${agency.assessed ? scoreTone(agency.score, agency.overdue) : "watch"}`}>
-                <strong>
-                  {agency.scoreText}
-                </strong>
+                {agency.assessed ? (
+                  <StatusMixRing items={scopedItems} score={agency.scoreText} size={132} />
+                ) : (
+                  <strong>{agency.scoreText}</strong>
+                )}
                 <span>{agency.scopeName}</span>
               </div>
               <span className="agency-hero-hint">
@@ -472,9 +538,9 @@ export default function Dashboard({
                 <ChevronRight size={16} />
               </span>
             </CollapsibleTrigger>
-            <div className="agency-hero-bar" aria-hidden="true">
-              <span style={{ width: `${agency.assessed ? agency.score : 0}%` }} />
-            </div>
+            <p className="agency-hero-help">
+              <HowScoredLink section="house" />
+            </p>
             <CollapsiblePanel className="site-score-block" id="site-compliance-grid">
                 <div className="panel-heading site-score-heading">
                   <div>
@@ -499,8 +565,9 @@ export default function Dashboard({
                     onValueChange={(next) => onSite(next[0] ?? "All sites")}
                   >
                     {focusedSites.map((s) => {
-                      const siteItems = scopedItems.filter((r) => r.site === s.name);
-                      const sm = requirementPopulation(siteItems);
+                      // T43: the same shared house pool the house donuts and
+                      // the program-site page read — one number per house.
+                      const { items: siteItems, population: sm } = housePool(s.name, allItems, consentScore);
                       const consentTallies = consentTalliesFromItems(siteItems);
                       const people = individuals.filter((p) => p.site === s.name).length;
                       const reviewInPlace = isSiteReviewInPlace(
@@ -516,8 +583,8 @@ export default function Dashboard({
                             `site-score-card ${sm.assessed ? scoreTone(sm.score, sm.overdue) : "watch"}${pressed ? " selected" : ""}`
                           }
                           aria-label={
-                            consentUnknown
-                              ? `${s.name} compliance score not final yet`
+                            !sm.final
+                              ? `${s.name} compliance score: ${sm.status.toLowerCase()}`
                               : `${s.name} ${sm.includesConsents ? "requirements and consents" : "requirement register"} ${sm.scoreText}`
                           }
                         >
@@ -526,22 +593,17 @@ export default function Dashboard({
                               <Building2 size={18} />
                             </span>
                             <Badge
-                              status={
-                                sm.overdue
-                                  ? "Needs attention"
-                                  : consentUnknown
-                                    ? "Score pending"
-                                    : sm.status
-                              }
+                              status={sm.overdue ? "Needs attention" : sm.status}
                             />
                           </div>
                           <strong>{s.name}</strong>
                           <small>{s.program || s.address}</small>
                           <div className="site-score-value">
-                            {consentUnknown ? "—" : sm.scoreText}
-                          </div>
-                          <div className="progress-track">
-                            <span style={{ width: `${consentUnknown || !sm.assessed ? 0 : sm.score}%` }} />
+                            {sm.assessed ? (
+                              <StatusMixRing items={siteItems} score={sm.scoreText} size={112} />
+                            ) : (
+                              sm.scoreText
+                            )}
                           </div>
                           <div className="site-score-meta">
                             <span>
@@ -549,12 +611,16 @@ export default function Dashboard({
                               {" · "}
                               {reviewInPlace ? "Review in place" : "Review open"}
                             </span>
-                            {consentUnknown ? (
+                            {!sm.final ? (
                               <span>
-                                Consent records still loading — score is not
-                                final.
+                                {sm.load === "error"
+                                  ? "Consent records could not load — no score shown."
+                                  : "Score appears once consent records load."}
                               </span>
-                            ) : sm.overdue ? (
+                            ) : sm.assessed ? (
+                              <span>{sm.basis}</span>
+                            ) : null}
+                            {!sm.final ? null : sm.overdue ? (
                               <span className="overdue-text">
                                 {sm.overdue} need attention
                                 {consentTallies.notCurrent > 0
@@ -664,7 +730,7 @@ export default function Dashboard({
                 <i />
                 Remaining
               </span>
-              <span>{agency.total} active {agency.itemNoun}</span>
+              <span>{agency.final ? `${agency.total} ${agency.itemNoun}` : agency.scoreText}</span>
             </div>
           </section>
           )}
@@ -674,7 +740,11 @@ export default function Dashboard({
                 <h2>Status mix</h2>
               </div>
             </div>
-            <StatusMixDonut items={scopedItems} includesConsents={agency.includesConsents} />
+            <StatusMixDonut
+              items={scopedItems}
+              includesConsents={agency.includesConsents}
+              pending={agency.final ? undefined : agency.status}
+            />
           </section>}
           <section className="panel activity-panel dashboard-activity">
             <div className="panel-heading">
@@ -750,7 +820,7 @@ export default function Dashboard({
         <CareScreeningAttention siteId={focusedSite?.id ?? null} onOpenPerson={onOpenPerson} />
         <MonthlyCheckAttention site={site} onOpenSite={(name) => { onSite(name); onNavigate("Sites & programs"); }} onOpenPerson={onOpenPerson} />
         {/* THERAP-CORE-GAPS-1: event reports awaiting review + open follow-up. */}
-        <GerDashboardSections onOpenPerson={onOpenPerson} siteId={focusedSite?.id ?? null} />
+        <GerDashboardSections onOpenPerson={onOpenPerson} onOpenReport={onOpenEventReport} siteId={focusedSite?.id ?? null} />
         {showCoverageBoard && (
           <SiteCoverageBoard siteId={focusedSite?.id ?? null} />
         )}

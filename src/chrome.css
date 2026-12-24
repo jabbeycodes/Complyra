@@ -1,5 +1,9 @@
 /*
- * App chrome polish — DESIGN SAMPLE for founder verdict (Dinggao-inspired).
+ * App chrome polish (Dinggao-inspired). Shipped as a design sample in
+ * PR #408; approved by the founder 2026-12-09 ("YES — roll the polish wider
+ * across the app chrome") and rolled out to the rest of the chrome in
+ * sections 7–10 below, with his one correction: the phone header lockup
+ * was too big, so it now sits at the band's scale (section 7).
  *
  * Takes the feel of Dinggao's liquid-glass pieces (floating dock, segmented
  * capsule, fluid toggle, command bar) and leaves the flash: no WebGL, no
@@ -29,9 +33,12 @@
 /* ---------------------------------------------------------------- *
  * 1. Header band — the desktop topbar becomes a frosted sticky band.
  * ---------------------------------------------------------------- */
+/* Pinned at 0, never at the inset: pinned lower, content showed through the
+ * strip above it, under the iPhone clock (founder report, 2026-12-22). The
+ * inset is padding inside the bar (styles.css), as in .msh-header. */
 .topbar {
   position: sticky;
-  top: env(safe-area-inset-top, 0px);
+  top: 0;
   z-index: 30;
   background: var(--glass-paper);
   -webkit-backdrop-filter: var(--glass-filter);
@@ -124,15 +131,104 @@
     transform: translateY(-1px);
   }
 }
-/* Phone: the focused, expanded field gets the same capsule. */
-@media (max-width: 720px) {
-  .global-search:focus-within {
-    height: var(--tap-min);
-    border-radius: var(--radius-pill);
-    background: var(--color-sheet);
-    border-color: var(--color-accent);
-    box-shadow: 0 0 0 3px var(--color-focus), var(--glass-depth);
+/* Compact form (T583/T584): the mobile view at any window width, and any
+ * phone-wide window. GlobalSearch sets both attributes. Closed it is one
+ * round 48px icon; open it takes a full row of its own under the header's
+ * controls, so the bell, its count and the avatar stay clear and usable. */
+.topbar .global-search[data-compact] {
+  flex: 0 0 auto;
+  justify-content: center;
+  width: var(--tap-min);
+  min-width: var(--tap-min);
+  height: var(--tap-min);
+  padding: 0;
+  gap: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+  cursor: pointer;
+}
+.topbar .global-search[data-compact] kbd {
+  display: none;
+}
+.topbar .global-search[data-compact]:not([data-expanded]) input {
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  opacity: 0;
+}
+.topbar .global-search[data-compact][data-expanded] {
+  order: 9;
+  flex: 1 0 100%;
+  justify-content: flex-start;
+  gap: 10px;
+  height: auto;
+  margin-block: 4px;
+  padding: 0 0 0 16px;
+  background: var(--color-sheet);
+  border: 1px solid var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-focus);
+  cursor: text;
+}
+.topbar .global-search[data-expanded] input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: var(--tap-min);
+  font-size: 16px;
+}
+/* Just under the header (z-index 30): the page's taps land here. The
+ * pointer cursor also makes iOS Safari send it a click. */
+.global-search-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 29;
+  cursor: pointer;
+}
+.global-search-open,
+.global-search-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tap-min);
+  height: var(--tap-min);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-ink);
+  cursor: pointer;
+}
+.global-search-open:focus-visible,
+.global-search-close:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: -3px;
+}
+.topbar:has(.global-search[data-expanded]) {
+  flex-wrap: wrap;
+}
+/* The wide bar centres one 48px row in 73px. Two rows fill it, so the same
+ * 12px is held as padding, or the bell jumps up as the search opens. */
+@media (min-width: 721px) {
+  .topbar:has(.global-search[data-expanded]) {
+    padding-block: calc(12px + env(safe-area-inset-top, 0px)) 8px;
   }
+}
+.topbar:has(.global-search[data-expanded]) .topbar-actions {
+  display: contents;
+}
+.topbar:has(.global-search[data-expanded]) .notif-bell {
+  margin-inline-start: auto;
+}
+.topbar .global-search[data-expanded] .search-results {
+  left: 0;
+  right: 0;
+  width: auto;
+  max-width: none;
+  max-height: min(60dvh, 460px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* Results: a solid sheet (it is a list to read, so no glass behind the
@@ -284,20 +380,6 @@
   outline: 3px solid var(--color-accent);
   outline-offset: -3px;
 }
-/* The collapsed remnant: same glass, a 48px target, a spring when it
- * appears. */
-.msh-bottomnav-remnant {
-  min-height: var(--tap-min);
-  padding: 8px 20px;
-  font-size: 14px;
-  color: var(--color-ink-2);
-  background: var(--glass-sheet);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
-  border: 1px solid var(--glass-hairline);
-  box-shadow: var(--glass-rim-top), var(--glass-depth);
-}
-
 /* The mobile shell header: a frosted band once content scrolls under it. */
 .msh-header {
   background: var(--glass-paper);
@@ -337,6 +419,32 @@
   border-radius: 28px 28px 0 0;
   font-family: var(--font-display);
   font-size: 20px;
+}
+/* Title with a visible Close (the More sheet). It sticks with the title, so
+ * the way out stays on screen however long the list is. */
+.msh-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.msh-sheet-head h3 {
+  margin: 0;
+  font: inherit;
+  font-weight: 700;
+}
+.msh-sheet-close {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--tap-min);
+  padding: 0 16px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet);
+  color: var(--color-ink);
+  font: 700 16px var(--font-body);
+  cursor: pointer;
 }
 
 /* ---------------------------------------------------------------- *
@@ -433,6 +541,236 @@
 [data-slot="toggle-group"].mar-view-switch button:focus-visible {
   outline: 3px solid var(--color-accent);
   outline-offset: 2px;
+}
+
+/* ================================================================ *
+ * Rollout (2026-12-09): the same treatment — glass surface, two-rim
+ * edge light, contact + long shadow, 48px targets, press scale, glide
+ * and spring — carried to the rest of the app chrome. Chrome only;
+ * page content is untouched.
+ * ================================================================ */
+
+/* ---------------------------------------------------------------- *
+ * 7. Phone header band — lockup at the band's scale; bell and avatar
+ *    as 48px glass buttons.
+ *
+ * Founder correction (2026-12-09): the lockup dominated the band and
+ * crowded the bell and avatar. It now reads at the scale of their
+ * glyphs: the agency logo 28px, the Complyrer mark 20px (MobileShell),
+ * inside a 48px row the buttons set. Brand blend rule: the logo sits
+ * straight on the band — no box, fill, border or radius of its own —
+ * so no edge or rectangle shows at any width.
+ * ---------------------------------------------------------------- */
+.msh-header {
+  min-height: calc(var(--tap-min) + 16px + env(safe-area-inset-top, 0px));
+  /* T574: the band stays full-bleed, but its contents sit inside the same
+     760px column as the screen below, so at a wide window the lockup and
+     the bell/avatar line up with the content instead of breaking out to
+     the window's edges. On a phone this is the plain 16px gutter. */
+  padding: calc(8px + env(safe-area-inset-top, 0px))
+    max(16px, calc((100% - 760px) / 2 + 16px)) 8px;
+}
+.msh-brand {
+  gap: 10px;
+}
+.msh-brand-platform svg {
+  display: block;
+}
+.msh-brand .agency-mark.has-logo {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+/* No logo: the initials are a round chip like the avatar beside it. */
+.msh-brand .agency-mark:not(.has-logo) {
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+}
+.msh-brand-agency {
+  font-family: var(--font-display);
+  font-size: 16px;
+}
+.msh-header-actions {
+  gap: 8px;
+}
+.msh-bell,
+.msh-avatar-button {
+  width: var(--tap-min);
+  height: var(--tap-min);
+  transition:
+    box-shadow var(--dur-spring) var(--ease-spring),
+    transform var(--dur-press) var(--ease-out);
+}
+.msh-bell {
+  background: var(--glass-sheet);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  border: 1px solid var(--glass-hairline);
+  box-shadow: var(--glass-rim-top), var(--glass-rim-low), var(--glass-depth);
+}
+.msh-avatar-button {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    var(--glass-depth);
+}
+.msh-bell:active,
+.msh-avatar-button:active {
+  transform: scale(var(--press-scale));
+}
+.msh-bell:focus-visible,
+.msh-avatar-button:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* ---------------------------------------------------------------- *
+ * 8. The way back — "‹ Home" in the top bar of a desktop page opened
+ *    from the phone, and in the shell's sub-header. One glass capsule
+ *    for both, 48px tall.
+ * ---------------------------------------------------------------- */
+.mobile-return-bar,
+.msh-subheader > .msh-text-button:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  min-height: var(--tap-min);
+  padding: 0 16px 0 10px;
+  border: 1px solid var(--glass-hairline);
+  border-radius: var(--radius-pill);
+  background: var(--glass-sheet);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  box-shadow: var(--glass-rim-top), 0 1px 2px rgba(36, 30, 24, 0.06);
+  color: var(--color-moss-deep);
+  font-weight: 700;
+  transition:
+    background-color var(--dur-quick) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+.mobile-return-bar:hover,
+.msh-subheader > .msh-text-button:first-child:hover {
+  background: var(--color-sheet);
+}
+.mobile-return-bar:active,
+.msh-subheader > .msh-text-button:first-child:active {
+  transform: scale(var(--press-scale));
+}
+.msh-subheader strong {
+  font-family: var(--font-display);
+  font-weight: var(--display-weight);
+}
+
+/* ---------------------------------------------------------------- *
+ * 9. Primary navigation — the sidebar (docked on desktop, a drawer up
+ *     to 900px). The selected page wears the dock bead's edge light and
+ *     depth; every item is a 48px rounded target with a soft press; the
+ *     drawer slides on the glide. The panel keeps its solid paper (on
+ *     desktop nothing sits behind it to frost).
+ * ---------------------------------------------------------------- */
+.sidebar {
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.55);
+}
+.sidebar .nav-item {
+  min-height: var(--tap-min);
+  border-radius: 12px;
+  transition:
+    background-color var(--dur-quick) var(--ease-out),
+    color var(--dur-quick) var(--ease-out),
+    box-shadow var(--dur-spring) var(--ease-spring),
+    transform var(--dur-press) var(--ease-out);
+}
+.sidebar .nav-item.active {
+  box-shadow:
+    var(--glass-rim-top),
+    inset 0 0 0 1px rgba(181, 154, 116, 0.35),
+    0 4px 12px -4px rgba(36, 30, 24, 0.18);
+}
+.sidebar .nav-item:active {
+  transform: scale(var(--press-scale));
+}
+.sidebar .nav-item:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: -3px;
+}
+/* The sidebar lockup follows the phone correction: in line with the
+ * 48px rows it heads (mark 28px, wordmark 24px — the login lockup's
+ * size), not a headline over them. It sits straight on the paper. */
+.sidebar .brand {
+  min-height: var(--tap-min);
+}
+.sidebar .brand .complyrer-word {
+  font-size: 24px;
+  letter-spacing: -1.2px;
+}
+.sidebar-close {
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
+  border-radius: var(--radius-pill);
+}
+/* Agency picker: the same blend rule as the phone header — the agency
+ * logo sits straight on the card, with no inner box or edge. */
+.agency-picker {
+  border-radius: 14px;
+  border-color: var(--glass-hairline);
+  box-shadow: var(--glass-rim-top), 0 1px 2px rgba(36, 30, 24, 0.06);
+  transition:
+    box-shadow var(--dur-spring) var(--ease-spring),
+    transform var(--dur-press) var(--ease-out);
+}
+.agency-picker:active {
+  transform: scale(0.98);
+}
+.agency-picker .agency-mark.has-logo {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+@media (max-width: 900px) {
+  .sidebar {
+    transition: transform var(--dur-glide) var(--ease-glide);
+  }
+  .sidebar.mobile-open {
+    box-shadow: var(--glass-depth-lift);
+  }
+}
+
+/* ---------------------------------------------------------------- *
+ * 10. Five-item dock — roles with a Dashboard page get a fifth tab
+ *     (founder order, 2026-12-09). The bead geometry already divides by
+ *     --nav-count; the labels tighten a little so "Dashboard" fits one
+ *     line at 390px, and every item stays a 48px+ target.
+ * ---------------------------------------------------------------- */
+.msh-bottomnav[data-count="5"] {
+  padding-inline: 8px;
+}
+.msh-bottomnav[data-count="5"] .msh-nav-bead {
+  --slot: calc((100% - 16px - 2px * (var(--nav-count) - 1)) / var(--nav-count));
+  left: calc(8px + var(--nav-index) * (var(--slot) + 2px));
+  right: calc(8px + (var(--nav-count) - 1 - var(--nav-index)) * (var(--slot) + 2px));
+}
+.msh-bottomnav[data-count="5"] .msh-nav-item {
+  min-width: 0;
+  padding-inline: 0;
+}
+.msh-bottomnav[data-count="5"] .msh-nav-label {
+  font-size: 11px;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+/* Forced colors drop backgrounds and shadows, so the selection shapes
+ * would vanish; borders and outlines survive, so they carry it. */
+@media (forced-colors: active) {
+  .msh-nav-bead {
+    border: 2px solid Highlight;
+  }
+  .sidebar .nav-item.active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 
 /* Shared arrival for popovers in the chrome (search results). */

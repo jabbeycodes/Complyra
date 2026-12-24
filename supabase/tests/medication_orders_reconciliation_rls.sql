@@ -10,7 +10,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(45);
+select plan(47);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -70,7 +70,7 @@ select lives_ok($$insert into medication_orders(id,agency_id,individual_id,medic
   'A nurse drafts a medication order');
 select throws_ok($$insert into medication_orders(agency_id,individual_id,medication_name,status,created_by)
   values ('a2710000-0000-0000-0000-000000000001','e2710000-0000-0000-0000-000000000001','Metformin','active','d2710000-0000-0000-0000-000000000001')$$,
-  '42501', null, 'An order cannot be inserted already active');
+  '23514', null, 'An order cannot be inserted already active (T613: the script gate refuses it before the draft-only insert policy)');
 select throws_ok($$insert into medication_orders(agency_id,individual_id,medication_name,created_by)
   values ('a2710000-0000-0000-0000-000000000001','e2710000-0000-0000-0000-000000000001','Metformin','d2710000-0000-0000-0000-000000000002')$$,
   '42501', null, 'An order cannot be authored as someone else');
@@ -120,6 +120,13 @@ select throws_ok($$update medication_orders set status='active', medication_id='
 select lives_ok($$insert into med_inventory(agency_id,individual_id,medication_id,dose_times)
   values ('a2710000-0000-0000-0000-000000000001','e2710000-0000-0000-0000-000000000001','f2710000-0000-0000-0000-000000000001',ARRAY['08:00','20:00'])$$,
   'The nurse projects the dose schedule to the MAR');
+-- D61: no script, no activation. The nurse uploads the prescription to the
+-- chart and attaches it to the order before activating.
+select lives_ok($$insert into chart_files(id,agency_id,individual_id,kind,name,mime,storage_path)
+  values ('f2710000-0000-0000-0000-000000000021','a2710000-0000-0000-0000-000000000001','e2710000-0000-0000-0000-000000000001','prescription','metformin-script.pdf','application/pdf','a2710000-0000-0000-0000-000000000001/e2710000-0000-0000-0000-000000000001/chart/f2710000-0000-0000-0000-000000000021/metformin-script.pdf')$$,
+  'The nurse files the prescription (script) on the chart');
+select lives_ok($$update medication_orders set prescription_file_id='f2710000-0000-0000-0000-000000000021' where id='f2710000-0000-0000-0000-000000000002'$$,
+  'The nurse attaches the script to the draft order');
 select lives_ok($$update medication_orders set status='active', medication_id='f2710000-0000-0000-0000-000000000001', activated_by='d2710000-0000-0000-0000-000000000001', activated_by_name='Nurse One', activated_at=now() where id='f2710000-0000-0000-0000-000000000002'$$,
   'The nurse activates the order as themselves, linking the MAR medication');
 select throws_ok($$update medication_orders set dose='250 mg' where id='f2710000-0000-0000-0000-000000000002'$$,

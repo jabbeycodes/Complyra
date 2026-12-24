@@ -13,6 +13,7 @@ import type {
   MessageThreadDetail,
   MessageThreadView,
 } from "../../data/messaging";
+import { canSendText } from "../messaging/composer";
 
 /** Desktop MessagesPage time label: "Oct 29, 9:15 AM". */
 export function messageTimeLabel(iso: string): string {
@@ -58,6 +59,8 @@ export function addableContacts(
   contacts: MessageContact[],
   detail: MessageThreadDetail,
 ): MessageContact[] {
+  // D67: a house group's members follow house assignments; nobody is added by hand.
+  if (detail.kind === "site_group") return [];
   return contacts.filter(
     (contact) =>
       !detail.participants.some((row) => row.userId === contact.userId),
@@ -83,10 +86,13 @@ export function pickedNames(
 
 /** Desktop compose rule: at least one recipient and a non-blank first message. */
 export function canStartConversation(picked: string[], body: string): boolean {
-  return picked.length > 0 && body.trim().length > 0;
+  return picked.length > 0 && canSendText(body);
 }
 
-/** A reply can be sent when it has any non-blank text. */
+/**
+ * A reply can be sent when it has non-blank text within the limit (T596:
+ * over the limit Send waits instead of the box silently cutting the text).
+ */
 export function canSendReply(body: string): boolean {
-  return body.trim().length > 0;
+  return canSendText(body);
 }

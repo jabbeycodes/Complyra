@@ -401,3 +401,8 @@ verify_jwt = false
 
 [functions.password-recovery]
 verify_jwt = false
+
+# Phase 8 family access: the single-use activation token is the sole
+# authority (the person has no account yet when they open the link).
+[functions.viewer-access]
+verify_jwt = false

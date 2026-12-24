@@ -18,7 +18,7 @@ import { SupabaseHrStore } from "./hrStore";
 
 const migration = readFileSync(
   new URL(
-    "../../supabase/migrations/20261207120000_binder_emergency_contact_audit.sql",
+    "../../supabase/migrations/20261224050000_binder_emergency_contact_audit.sql",
     import.meta.url,
   ),
   "utf8",

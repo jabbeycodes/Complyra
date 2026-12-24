@@ -3,6 +3,7 @@ import { Building2 } from "lucide-react";
 import { useData } from "../data/DataProvider";
 import { buildAgencyCode, suggestAgencySlug } from "../data/agencyCode";
 import { US_STATES } from "../data/usStates";
+import { suggestUsername } from "../auth/agencySetupForm";
 import PasswordField from "../components/PasswordField";
 import OneTimeSecret from "../components/OneTimeSecret";
 
@@ -63,6 +64,7 @@ export function AgencySetupForm({ onSaved }: { onSaved: (message: string) => voi
   const [slug, setSlug] = useState("");
   const [adminFullName, setAdminFullName] = useState("");
   const [adminUsername, setAdminUsername] = useState("");
+  const [usernameTouched, setUsernameTouched] = useState(false);
   const [adminTempPassword, setAdminTempPassword] = useState("");
   const [created, setCreated] = useState<{
     agencyCode: string;
@@ -164,14 +166,7 @@ export function AgencySetupForm({ onSaved }: { onSaved: (message: string) => voi
                 value={adminFullName}
                 onChange={(e) => {
                   setAdminFullName(e.target.value);
-                  if (!adminUsername) {
-                    setAdminUsername(
-                      e.target.value
-                        .toLowerCase()
-                        .replace(/[^a-z0-9]+/g, ".")
-                        .replace(/^\.+|\.+$/g, ""),
-                    );
-                  }
+                  if (!usernameTouched) setAdminUsername(suggestUsername(e.target.value));
                 }}
                 required
               />
@@ -180,7 +175,10 @@ export function AgencySetupForm({ onSaved }: { onSaved: (message: string) => voi
               Username
               <input
                 value={adminUsername}
-                onChange={(e) => setAdminUsername(e.target.value.toLowerCase())}
+                onChange={(e) => {
+                  setUsernameTouched(true);
+                  setAdminUsername(e.target.value.toLowerCase());
+                }}
                 required
               />
             </label>

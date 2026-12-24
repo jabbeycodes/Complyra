@@ -173,3 +173,38 @@
   outline: 3px solid var(--color-focus);
   outline-offset: 2px;
 }
+
+/* T493: the worded save confirmation on the Health page after a quick log.
+   Words carry the status; the check icon is extra. */
+.msh-saved {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--color-status-good);
+  background: var(--color-status-good-bg);
+  color: var(--color-ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+.msh-saved svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--color-status-good);
+}
+.msh-saved:empty {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* Supply forecast door (mobile remainders): right under the MAR door on
+   the Health home, framed as its own card. */
+.msh-meds-door + .msh-row.msh-door-row {
+  margin: 0 0 8px;
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card-lg);
+}

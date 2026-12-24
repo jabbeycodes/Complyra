@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useData } from '../../data/DataProvider';
 import { canSeeConsents, scopeConsentRegister, type ConsentRegister } from '../../data/consents';
 import type { ConsentPacket } from '../../data/consentPackets';
@@ -20,20 +20,29 @@ export function useConsentCoverage() {
     const [requests, setRequests] = useState<ConsentPacket[] | null>(null);
     const [error, setError] = useState('');
 
+    // T611: the list re-reads after every change made in the side panel, so
+    // reloads can overlap; only the newest one may write (an older, slower
+    // answer would put "None open" back after a link was issued).
+    const latest = useRef(0);
     const load = useCallback(async () => {
         if (!canSeeConsents(role)) return;
+        const mine = ++latest.current;
         try {
             const reg = await api.getConsents();
+            const [r, c] = seesPackets
+                ? await Promise.all([api.listRightsPackets(), api.listConsentPackets()])
+                : [null, null];
+            if (mine !== latest.current) return;
             setRegister(role === 'dsp'
                 ? scopeConsentRegister(reg, new Set((workspace?.individuals ?? []).map(p => p.id)))
                 : reg);
             if (seesPackets) {
-                const [r, c] = await Promise.all([api.listRightsPackets(), api.listConsentPackets()]);
                 setRights(r);
                 setRequests(c);
             }
             setError('');
         } catch (e) {
+            if (mine !== latest.current) return;
             setError(e instanceof Error ? e.message : 'Could not load consents.');
         }
     }, [api, role, seesPackets, workspace?.individuals]);

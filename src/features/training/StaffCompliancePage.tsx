@@ -7,6 +7,7 @@
  *   countersignatures, and the prominent NOT CLEARED banner when the gate fails.
  * - Certificate tracking hook: a marked extension point below (Phase 4 fills it).
  */
+import { everyStaff } from "../../data/staffDeactivation";
 import { useEffect, useRef, useState } from "react";
 import { Badge, Empty, Modal, PageHeading, formatDate } from "../../components";
 import StatusBadge from "../../components/StatusBadge";
@@ -14,7 +15,7 @@ import { fromRequirementStatus } from "../../data/complianceStatus";
 import { useData } from "../../data/DataProvider";
 import { centralTodayIso } from "../../data/menuRecords";
 import StaffCertificatesModal from "../certificates/StaffCertificatesModal";
-import { canViewTrainingRoster, hasPermission } from "../../data/permissions";
+import { canViewTrainingRoster, canWaiveTrainingHours, hasPermission } from "../../data/permissions";
 import { SignatureField } from "../signatures/SignatureField";
 import ReauthSheet from "../signatures/ReauthSheet";
 import { saveAndInitialTrainingLine } from "./trainingLineSigning";
@@ -56,8 +57,11 @@ import { formatHours, individualResources } from "./inHomeTemplate";
 import { routeHash } from "../../navigation/routes";
 import AssignTrainingModal from "./AssignTrainingModal";
 import InHomeSheetPanel from "./InHomeSheetPanel";
-import { summarizeSheets } from "./inHomeSheet";
-import { DEFAULT_TRAINING_HOUR_RULES } from "./gate";
+import TrainingHoursWaiverPanel from "./TrainingHoursWaiverPanel";
+import CourseCatalogPanel from "./CourseCatalogPanel";
+import ProfileCourseCompletions from "./ProfileCourseCompletions";
+import { chartChecklistProgress, summarizeSheets } from "./inHomeSheet";
+import ChartChecklistList from "./ChartChecklistList";
 import type {
   AdoptedSignature,
   SignatureEvent,
@@ -122,7 +126,7 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
   // Bumped after every successful save so per-line e-initials stamps reload.
   const [signatureTick, setSignatureTick] = useState(0);
   const staffNames = Object.fromEntries(
-    (workspace?.staff ?? []).map((s) => [s.id, s.name]),
+    everyStaff(workspace).map((s) => [s.id, s.name]),
   );
 
   const canManage = session ? can(session, "hr.view_staff") : false;
@@ -136,7 +140,10 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
   // training still requires hr.view_staff itself (canManage).
   // Who sees the roster panels: staff viewers, training overseers (HM),
   // and the auditor read path (AUDITOR-NAV, wave 7U).
-  const canRoster = canViewRoster || isHm;
+  // D41: training.waive_hours holders (the RN) keep roster access to read
+  // waiver history; the roster's population is still trainingRosterEntries.
+  const canWaive = session ? canWaiveTrainingHours(session) : false;
+  const canRoster = canViewRoster || isHm || canWaive;
 
   async function loadRows() {
     setRowsFailed(false);
@@ -169,7 +176,7 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
     if (!session) return;
     if (
       trainingLandingMode({
-        canViewStaff: canViewTrainingRoster(session),
+        canViewStaff: canViewTrainingRoster(session) || canWaiveTrainingHours(session),
         roleKey: session.roleKey,
       }) === "roster"
     ) {
@@ -237,6 +244,18 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
       </PageHeading>
       {error && <p className="form-error">{error}</p>}
 
+      {/* T269: the course catalog — completions record training hours. A
+          completion reloads the open profile and the roster so the recorded
+          hours update at once (D55: hours never change clearance). */}
+      <CourseCatalogPanel
+        onSaved={onSaved}
+        onChanged={async () => {
+          await refresh();
+          if (selected) await loadProfile(selected);
+          if (canRoster) await loadRows();
+        }}
+      />
+
       {canRoster && roster.kind === "loading" && (
         <section className="panel" aria-label="Staff training status">
           <h2>Staff training status</h2>
@@ -272,6 +291,7 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
           <h2>Not cleared to work alone</h2>
           {roster.allCleared ? (
             <Empty
+              mark="check"
               title="Everyone is cleared"
               text="Every staff member in the roster meets the in-ratio gate."
             />
@@ -552,7 +572,9 @@ function ProfilePanel({
     (siteId) => siteNames[siteId] ?? "Program site",
     centralTodayIso(),
   );
-  const rules = profile.hourRules ?? DEFAULT_TRAINING_HOUR_RULES;
+  const chartChecklists = profile.chartChecklists ?? [];
+  const chartItems = chartChecklistProgress(chartChecklists);
+  const chartSigned = chartChecklists.some((row) => row.staffSignedAt || row.hmSignedAt);
   const [showCertificates, setShowCertificates] = useState(false);
   const sessionAgencyName = session?.agencyName ?? "Agency";
   const sections = [1, 2, 3, 4, 5, 6].map((section) => ({
@@ -694,8 +716,8 @@ function ProfilePanel({
         <div className="readiness-banner">
           <strong>Cleared for in-ratio work</strong>
           <p>
-            {profile.hoursTotal.toFixed(1)} training hours · {profile.hoursWithHm.toFixed(1)} with the
-            house manager · all lines complete · checklist countersigned.
+            All lines complete · checklist countersigned. {profile.hoursTotal.toFixed(1)} training
+            hours recorded ({profile.hoursWithHm.toFixed(1)} with the house manager).
           </p>
         </div>
       )}
@@ -703,15 +725,11 @@ function ProfilePanel({
       <dl className="stat-row">
         <div>
           <dt>Training hours</dt>
-          <dd>
-            {formatHours(profile.hoursTotal)} / {formatHours(rules.minHours)}
-          </dd>
+          <dd>{formatHours(profile.hoursTotal)} recorded</dd>
         </div>
         <div>
           <dt>Hours with HM</dt>
-          <dd>
-            {formatHours(profile.hoursWithHm)} / {formatHours(rules.minHmHours)}
-          </dd>
+          <dd>{formatHours(profile.hoursWithHm)} recorded</dd>
         </div>
         <div>
           <dt>Lines</dt>
@@ -720,12 +738,26 @@ function ProfilePanel({
             {profile.counts.overdue} overdue · {profile.counts.waived} N/A
           </dd>
         </div>
+        {chartChecklists.length > 0 && (
+          <div>
+            <dt>Chart checklist items</dt>
+            <dd>
+              {chartItems.done} / {chartItems.total} checked ·{" "}
+              {chartChecklists.filter((row) => row.staffSignedAt && row.hmSignedAt).length} of{" "}
+              {chartChecklists.length} fully signed
+            </dd>
+          </div>
+        )}
       </dl>
       <p className="muted">
         Sites: {profile.siteNames.join(", ") || "—"}
         {profile.individualNames.length > 0 &&
           ` · Individuals: ${profile.individualNames.map((p) => p.fullName).join(", ")}`}
       </p>
+
+      <ProfileCourseCompletions profile={profile} busy={busy} run={run} />
+
+      <TrainingHoursWaiverPanel profile={profile} />
 
       {sheets.map((sheet) => (
         <InHomeSheetPanel
@@ -970,9 +1002,15 @@ function ProfilePanel({
         documentId={`training-checklist:${profile.userId}`}
         generatedAt={new Date().toISOString()}
       />
+      <ChartChecklistList
+        checklists={chartChecklists}
+        heading="Signed on Individuals' charts"
+      />
       {profile.countersignatures.length === 0 && (
         <>
-          <p className="muted">No signatures yet for this staff member.</p>
+          {!chartSigned && (
+            <p className="muted">No signatures yet for this staff member.</p>
+          )}
           {canInitialOwn && firstSiteId && (
             <TrainingSignField
               profile={profile}

@@ -14,6 +14,7 @@ import {
   PIPELINE_LABEL,
   pipelineBuckets,
   pipelineCounts,
+  sheetItemProgress,
   summarizeSheets,
   type InHomeSheetSummary,
   type PipelineBucket,
@@ -23,7 +24,6 @@ import { formatHours } from "./inHomeTemplate";
 const TILE_ORDER: PipelineBucket[] = [
   "awaiting_training",
   "in_progress",
-  "hours_short",
   "missing_individual",
   "awaiting_hm",
   "returned",
@@ -31,13 +31,14 @@ const TILE_ORDER: PipelineBucket[] = [
 ];
 
 function SheetCard({ sheet }: { sheet: InHomeSheetSummary }) {
+  const items = sheetItemProgress(sheet);
   return (
     <li className="inhome-sheet">
       <div className="inhome-sheet-head">
         <div>
           <h3>{sheet.siteName}</h3>
           <p className="muted">
-            {sheet.resolvedLines} / {sheet.totalLines} items · {formatHours(sheet.hoursTotal)}h (
+            {items.done} / {items.total} items · {formatHours(sheet.hoursTotal)}h (
             {formatHours(sheet.hoursWithHm)}h with HM)
             {sheet.dueOn && !sheet.hmSignedAt ? ` · due ${sheet.dueOn}` : ""}
           </p>
@@ -51,7 +52,7 @@ function SheetCard({ sheet }: { sheet: InHomeSheetSummary }) {
         )}
       </div>
       <div className="inhome-progress" aria-hidden="true">
-        <span style={{ width: `${sheet.percent}%` }} />
+        <span style={{ width: `${items.percent}%` }} />
       </div>
       <p className="muted">
         {sheet.ready ? "Ready to work in-ratio here." : sheet.readinessReasons.slice(0, 3).join(" · ")}
@@ -172,7 +173,7 @@ export default function InHomeTrainingHubTab({
                           <td>{sheet.staffName}</td>
                           <td>{sheet.siteName}</td>
                           <td>{sheet.statusLabel}{sheet.overdue && sheet.status !== "approved" ? " · overdue" : ""}</td>
-                          <td>{sheet.percent}%</td>
+                          <td>{sheetItemProgress(sheet).percent}%</td>
                           <td>
                             {formatHours(sheet.hoursTotal)}h · {formatHours(sheet.hoursWithHm)}h HM
                           </td>

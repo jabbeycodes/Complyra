@@ -26,6 +26,7 @@ import { useData } from "../../data/DataProvider";
 import {
   AI_BAA_REQUIRED_COPY,
   DOCUMENT_TYPES,
+  IDENTITY_DOCUMENTS_ROUTE,
   canUploadDocuments,
   documentTypeLabel,
   getDocumentsApi,
@@ -75,7 +76,7 @@ export default function DocumentUploadCard({
   /** Test seam: the text-extraction loaders (defaults to the browser's). */
   textLoaders?: TextExtractLoaders;
 }) {
-  const { api, session, workspace } = useData();
+  const { api, session, workspace, refresh } = useData();
   const docs = useMemo(
     () =>
       getDocumentsApi(api, {
@@ -191,6 +192,10 @@ export default function DocumentUploadCard({
       });
       setFiledTitle(title);
       setPhase("filed");
+      // The filing lives in the documents store: reload the workspace so the
+      // Documents page and the Activity log show it now, not only after a
+      // full page reload. Best-effort — the filing itself already succeeded.
+      await refresh?.().catch(() => {});
     } catch (err) {
       setPhase("no_text");
       setError((err as Error)?.message || "The document could not be saved. Try again.");
@@ -365,6 +370,7 @@ export default function DocumentUploadCard({
                     </option>
                   ))}
                 </select>
+                <span className="stack-help">{IDENTITY_DOCUMENTS_ROUTE}</span>
               </label>
               <label>
                 File (PDF or DOCX, up to 15 MB)

@@ -45,7 +45,6 @@ import type { HrStore } from "../../data/hrStore";
 import {
   canEditBinderTemplates,
   canViewBinderTemplates,
-  ROLE_TEMPLATE_BY_KEY,
 } from "../../data/permissions";
 import {
   assembleReadinessEvidence,
@@ -65,7 +64,9 @@ import type { HubSite, HubStaffEntry } from "../employeeHub/EmployeeHubPage";
 import { BinderTemplateEditor } from "./BinderTemplateEditor";
 import { useReadinessRevision } from "../readiness/useStaffReadiness";
 import { BinderTemplateViewer } from "./BinderTemplateViewer";
+import PrintDownloadButtons from "../../components/PrintDownloadButtons";
 import BinderDonut from "./BinderDonut";
+import { binderBoardFile, binderRoleLabel } from "./binderPrint";
 import {
   binderDonutSegments,
   binderGapBreakdown,
@@ -97,6 +98,11 @@ interface BoardRow {
 }
 
 type BoardFilter = "all" | "incomplete" | "awaiting";
+const FILTER_LABELS: Record<BoardFilter, string> = {
+  all: "All staff",
+  incomplete: "Incomplete only",
+  awaiting: "Awaiting verification",
+};
 
 export function BinderBoardTab({
   session,
@@ -120,7 +126,7 @@ export function BinderBoardTab({
   initialView?: "board" | "templates";
   onOpenBinder: (staffId: string) => void;
 }) {
-  const { api } = useData();
+  const { api, workspace } = useData();
   const isAuditor = session.roleKey === "auditor";
   const canEditTemplates = canEditBinderTemplates(session.roleKey);
   const canViewTemplates = canViewBinderTemplates(session.roleKey);
@@ -287,9 +293,10 @@ export function BinderBoardTab({
       "Another home"
     );
   };
-  const roleName = (roleKey: string) =>
-    ROLE_TEMPLATE_BY_KEY[roleKey as keyof typeof ROLE_TEMPLATE_BY_KEY]?.name ??
-    roleKey;
+  // One headline for the screen and the printout.
+  const headline =
+    `${population?.length ?? rows?.length ?? 0} staff · ${totals.incomplete} incomplete · ` +
+    `${totals.awaiting} document${totals.awaiting === 1 ? "" : "s"} awaiting verification`;
 
   return (
     <section className="hub-card" aria-label="Binder board">
@@ -337,11 +344,7 @@ export function BinderBoardTab({
           {!rows && !error && <p>Loading binders…</p>}
           {rows && (
             <>
-              <p className="binder-board-summary">
-                {population?.length ?? rows.length} staff · {totals.incomplete} incomplete ·{" "}
-                {totals.awaiting} document{totals.awaiting === 1 ? "" : "s"}{" "}
-                awaiting verification
-              </p>
+              <p className="binder-board-summary">{headline}</p>
               {summary && rows.length > 0 && (
                 <>
                   <div className="binder-dash">
@@ -454,7 +457,7 @@ export function BinderBoardTab({
                     pressed ? "hub-chip selected" : "hub-chip"
                   }
                 >
-                  All staff
+                  {FILTER_LABELS.all}
                 </Toggle>
                 <Toggle
                   value="incomplete"
@@ -462,7 +465,7 @@ export function BinderBoardTab({
                     pressed ? "hub-chip selected" : "hub-chip"
                   }
                 >
-                  Incomplete only
+                  {FILTER_LABELS.incomplete}
                 </Toggle>
                 <Toggle
                   value="awaiting"
@@ -470,9 +473,34 @@ export function BinderBoardTab({
                     pressed ? "hub-chip selected" : "hub-chip"
                   }
                 >
-                  Awaiting verification
+                  {FILTER_LABELS.awaiting}
                 </Toggle>
               </ToggleGroup>
+              <div className="print-download-row">
+                <PrintDownloadButtons
+                  what="Binder Board"
+                  className="hub-btn"
+                  load={() => binderBoardFile(
+                    { agencyName: session.agencyName, logoUrl: workspace?.branding?.logoUrl },
+                    {
+                      summary: [
+                        `Whole agency: ${headline}`,
+                        ...(summary
+                          ? [`${summary.percent}% of required items satisfied (${summary.counts.satisfied} of ${summary.counts.total}).`]
+                          : []),
+                      ],
+                      showing: FILTER_LABELS[filter],
+                      includeChaseList: !isAuditor,
+                      rows: visible.map((row) => ({
+                        staffName: row.entry.fullName,
+                        roleLabel: binderRoleLabel(row.entry.roleKey),
+                        homeLabel: homeLabel(row.entry),
+                        derived: row.derived,
+                      })),
+                    },
+                  )}
+                />
+              </div>
 
               <div className="binder-cards">
                 {visible.map((row) => {
@@ -483,7 +511,7 @@ export function BinderBoardTab({
                       row={row}
                       expanded={expanded}
                       readOnly={isAuditor}
-                      roleLabel={roleName(row.entry.roleKey)}
+                      roleLabel={binderRoleLabel(row.entry.roleKey)}
                       homeLabel={homeLabel(row.entry)}
                       onToggle={() =>
                         setExpandedId(expanded ? null : row.entry.userId)

@@ -21,10 +21,16 @@ import { scheduledStartIso } from "./lateness";
 import { centralTodayIso } from "./menuRecords";
 import { zonedWallTimeMs } from "./dueItems";
 import { claimedCoverageShifts, forgetClaimedShift, rememberClaimedShift } from "./localSchedule";
+import {
+  ShiftOverlapError,
+  findShiftOverlaps,
+  isOverlapRefusal,
+  notesWithOverlapReason,
+  type OverlapCandidate,
+} from "./shiftSafeguards";
 import { staffVisibleTo, type StaffSiteRef } from "./dashboard";
 import { createSupabaseBrowserClient } from "./index";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import bcrypt from "bcryptjs";
 import { canEditBinderTemplates, canViewBinderTemplates } from "./permissions";
 import {
   DOCUMENT_SIGNED_URL_SECONDS,
@@ -61,6 +67,7 @@ import type {
   ComplianceEvidence,
   HrAccrualLedgerEntry,
   HrAccrualPolicy,
+  ClockSignInStatus,
   HrClockCredential,
   HrDocument,
   HrDocumentAck,
@@ -75,18 +82,51 @@ import type {
   HrShift,
   HrShiftSwap,
   HrStaffingPattern,
+  HrStaffSitePayRate,
+  HrStaffEmployeeNumber,
+  HrApprovedPunch,
   HrTimecardApproval,
+  HrTimecardEvent,
   HrTimeOffEvent,
   HrTimeOffRequest,
   HrTimeOffRequestDay,
   KioskVerifyResult,
   LedgerEntryInput,
+  TimecardReview,
   LeaveType,
   OvertimeRulesInput,
   ShiftSwapInput,
   ShiftSwapStatus,
 } from "./hr";
-import { DEFAULT_PUNCH_RULES, dateKeyOf, hrShiftSpanProblem, rollPayPeriodsForward } from "./hr";
+import {
+  DEFAULT_PUNCH_RULES,
+  TIMECARD_ALREADY_APPROVED,
+  TIMECARD_CHANGED_SINCE_APPROVAL,
+  TIMECARD_CHANGED_WHILE_REVIEWING,
+  TIMECARD_RETURN_NEEDS_REASON,
+  dateKeyOf,
+  hrShiftSpanProblem,
+  normalizePayRate,
+  normalizeEmployeeNumber,
+  employeeNumberWriteMessage,
+  employeeNumberTakenMessage,
+  rollPayPeriodsForward,
+} from "./hr";
+import {
+  buildTimeExceptions,
+  deriveTimeExceptions,
+  isTimeExceptionKind,
+  missedPunchDenyNeedsNote,
+  timeExceptionOverrideProblem,
+  MISSED_PUNCH_DENY_NOTE_REQUIRED,
+  TIME_EXCEPTION_ACK_NOTE_REQUIRED,
+  TIME_EXCEPTION_NOT_PENDING,
+  TIME_EXCEPTION_OWN_ACK,
+  TIME_EXCEPTION_REPORT_NOT_ACKABLE,
+  type DerivedTimeException,
+  type TimeException,
+  type TimeExceptionAck,
+} from "./timeExceptions";
 import {
   DEFAULT_BINDER_TEMPLATE,
   binderTemplateForRole,
@@ -95,6 +135,7 @@ import {
   validateBinderDocumentFile,
   validateBinderTemplate,
   validateEmergencyContact,
+  type BackgroundAuthorizationRecord,
   type BinderDocument,
   type BinderTemplate,
   type BinderTemplateLibrary,
@@ -117,6 +158,22 @@ import {
   type StaffCorrectiveActionInput,
 } from "./performanceRecords";
 import { AGENCY_ID as EVERGREEN_DEMO_AGENCY_ID } from "./seed";
+import { approvedPunchSnapshot } from "./timecardApproval";
+import {
+  agencyToday,
+  doubleApprovalMessage,
+  findDoubleApproval,
+  hasPaidLeaveInPeriod,
+  listDoubleApprovals,
+  overlappingPayPeriod,
+  payPeriodOverlapMessage,
+  periodNotStartedMessage,
+  TIMECARD_NOT_SUBMITTED,
+  TIMECARD_NOTHING_TO_APPROVE,
+  TIMECARD_NOTHING_TO_SUBMIT,
+  type HrTimecardDoubleApproval,
+} from "./payrollIntegrity";
+import { summarizePayPeriod } from "./payPeriod";
 import { notifyReadinessChanged } from "./readinessSignal";
 import {
   DOCUMENT_INACTIVE_ERROR,
@@ -148,6 +205,63 @@ export function punchDayRange(d: Date = new Date()): { from: string; to: string 
   return {
     from: new Date(zonedWallTimeMs(today, 0, "America/Chicago")).toISOString(),
     to: new Date(zonedWallTimeMs(today, 24 * 60, "America/Chicago") - 1).toISOString(),
+  };
+}
+
+/**
+ * T544: the window a self-service clock (phone + Hub Time clock) reads to
+ * know whether the person is clocked in — from KIOSK_STATE_WINDOW_DAYS ago
+ * to the end of today (Central). Today's window alone missed an open
+ * clock-in from before Central midnight: the phone said "clocked out" and
+ * offered Clock in, the store refused it ("Already clocked in"), and the
+ * punch was stranded with no Clock out. Same lookback as the kiosk.
+ */
+export function punchStateWindow(d: Date = new Date()): { from: string; to: string } {
+  return {
+    from: new Date(d.getTime() - KIOSK_STATE_WINDOW_DAYS * 86_400_000).toISOString(),
+    to: punchDayRange(d).to,
+  };
+}
+
+/** What a self-service clock shows: the clock state and today's punches. */
+export interface SelfClockView {
+  clockedIn: boolean;
+  /** Start of the open clock-in, possibly on an earlier Central day. */
+  sinceIso: string | null;
+  /** True when the open clock-in started before today (Central). */
+  openFromEarlierDay: boolean;
+  /**
+   * Today's punches (Central day), oldest first — plus the open clock-in
+   * when it started on an earlier day, so a stranded punch is visible.
+   */
+  punches: HrPunch[];
+}
+
+/**
+ * Derive the self-service clock view from punches read over
+ * punchStateWindow(). The state comes from the same walk as the kiosk
+ * (kioskStateFromPunches), never from "is the last row an in".
+ */
+export function selfClockView(punches: HrPunch[], now: Date = new Date()): SelfClockView {
+  const nowMs = now.getTime();
+  const sorted = punches
+    .filter((p) => punchMs(p.punchedAt) <= nowMs)
+    .sort((a, b) => punchMs(a.punchedAt) - punchMs(b.punchedAt));
+  const state = kioskStateFromPunches("", sorted);
+  const today = centralTodayIso(now);
+  const sinceMs = state.sinceIso === null ? null : punchMs(state.sinceIso);
+  const openFromEarlierDay =
+    state.clockedIn && state.sinceIso !== null && centralTodayIso(new Date(state.sinceIso)) !== today;
+  const shown = sorted.filter(
+    (p) =>
+      centralTodayIso(new Date(p.punchedAt)) === today ||
+      (openFromEarlierDay && sinceMs !== null && punchMs(p.punchedAt) >= sinceMs),
+  );
+  return {
+    clockedIn: state.clockedIn,
+    sinceIso: state.clockedIn ? state.sinceIso : null,
+    openFromEarlierDay,
+    punches: shown,
   };
 }
 
@@ -201,10 +315,8 @@ export interface BinderDocumentUploadInput {
  *   revoked_at NULL). Raw tokens are generated client-side (32 random bytes
  *   hex); ONLY the sha256 hex is stored — the raw token is shown once.
  *   One active token per site (partial unique index).
- * - hr_clock_credentials(staff_id PK, agency_id, employee_id_number,
- *   pin_hash bcrypt, failed_attempts, locked_until NULL, pin_updated_at,
- *   updated_by). PINs are hashed with bcryptjs client-side (cost 10);
- *   plaintext never leaves the browser. RLS: hub.manage_pay_settings only.
+ * - hr_clock_credentials (legacy PIN store): RETIRED as a clock credential
+ *   by T262. Only the remote-punch list still reads its employee_id_number.
  * - hr_missed_punch_reports(id, agency_id, staff_id, site_id NULLABLE,
  *   work_date date, claimed_in_at NULLABLE, claimed_out_at NULLABLE, reason,
  *   status, reviewed_by, reviewed_at, review_note, created_at). DB check: at
@@ -222,18 +334,28 @@ export interface BinderDocumentUploadInput {
  *   in/out/break_in/break_out/transfer. There is no photo_data_url column:
  *   photo capture was cut from the kiosk path entirely.
  *
- * RPC verify_kiosk_pin(p_token text, p_employee_id text, p_pin text) RETURNS
- * jsonb {ok, reason?, staff_id?, display_name?, attempts_left?, locked_until?}
- * — deliberately NO site fields (Worker 1's kiosk trust model: the kiosk
- * device authenticates through the RPC only, never table reads; hashes never
- * leave the DB). Lockout: 5 failed attempts lock the credential 15 minutes;
- * success clears. Unknown employee id → {ok:false, reason:'bad_pin',
- * attempts_left:null} (audited, no row to lock).
+ * D59 (migration 20261217233000_d59_no_break_punches): there are no breaks.
+ * break_in / break_out stay in the kind CHECK so historical rows remain
+ * valid and readable, but trigger hr_punches_0_no_new_break refuses a NEW
+ * break punch (or turning a punch into one) from every writer, and
+ * submit_kiosk_punch accepts in / out / transfer only. A historical break
+ * may still have its time corrected with its kind unchanged.
+ *
+ * T262 (migration 20261213200000_kiosk_derived_credential): the kiosk
+ * credential is DERIVED — employee number (T261) + the last 4 of the SSN
+ * (T263's completed cover sheet, or HR's entry on the staff record). RPC
+ * verify_kiosk_credential(p_token, p_employee_number, p_ssn_last4) RETURNS
+ * jsonb {ok, reason?, staff_id?, display_name?, photo_url?, pass?,
+ * pass_expires_at?, attempts_left?, locked_until?} — NO site fields and
+ * never the last 4. reason: bad_token | bad_credential (unknown number and
+ * wrong last 4 alike) | credential_missing | locked. Lockout: 5 failures in
+ * a row lock the number attempted for 15 minutes; success clears; the count
+ * restarts after the window. verify_kiosk_pin no longer exists.
  *
  * resolveKioskToken calls the companion definer RPC
  * public.resolve_kiosk_token(p_token text) (migration
  * 20260916140001_hr_kiosk_token_resolve, granted to anon + authenticated
- * like verify_kiosk_pin). The raw token is hashed INSIDE the function; the
+ * like verify_kiosk_credential). The raw token is hashed INSIDE the function; the
  * response carries only {ok, site_id, site_name, agency_id} — never hashes,
  * never staff data. Only active, non-revoked tokens resolve; anything else
  * returns {ok:false} and the store throws "Invalid kiosk token.". Because the
@@ -242,13 +364,16 @@ export interface BinderDocumentUploadInput {
  *
  * RLS / permission gates (Worker 1; the store does not gate, Worker 4's HR UI
  * does): kiosk token admin writes need hub.manage_schedule (NOT
- * hub.manage_staffing); PIN/credential admin needs hub.manage_pay_settings;
+ * hub.manage_staffing); clock sign-in admin (SSN last 4) needs the HR seat
+ * (clock_sign_in_manage: HR / administrator holding members.invite);
  * missed-punch decisions need hub.review_timecards.
  *
  * Punch submission: kiosk devices are unauthenticated, so punches go through
  * the SECURITY DEFINER RPC public.submit_kiosk_punch (migration
  * 20260916140001_hr_kiosk_token_resolve) — NEVER a direct insert. The RPC
- * hashes the token server-side, requires an active token, stamps
+ * hashes the token server-side, requires an active token AND the clock pass
+ * from verify_kiosk_credential (the staff member comes from the pass; the
+ * punch time must sit inside the sign-in window), stamps
  * verification_method='kiosk_pin' (no client method is accepted), and the
  * stamp_punch_remote trigger derives remote=false. The store's
  * submitKioskPunch(token, input) takes the raw token + punch fields and
@@ -269,8 +394,20 @@ export interface BinderDocumentUploadInput {
  * server-side as 'kiosk_pin' — the input carries NO method and NO photo
  * (photo capture was cut from the kiosk path entirely).
  */
-/** Punch kinds a manager may add or set by hand. */
+/**
+ * Punch kinds the manager add/edit RPCs accept. D59: only "in" / "out" may be
+ * ADDED or set; "break_in" / "break_out" are accepted only when editing the
+ * time of a historical break punch whose kind stays the same.
+ */
 export type ManagerPunchKind = "in" | "out" | "break_in" | "break_out";
+
+/** D59: mirrors hr_punches_0_no_new_break / submit_kiosk_punch, word for word. */
+export const NO_BREAK_PUNCH_MESSAGE = "There are no break punches. Clock in, clock out, or transfer instead.";
+
+/** A break kind — historical only (D59): readable, never newly written. */
+export function isBreakPunchKind(kind: string | null | undefined): kind is "break_in" | "break_out" {
+  return kind === "break_in" || kind === "break_out";
+}
 
 export interface ManagerPunchInput {
   staffId: string;
@@ -283,14 +420,25 @@ export interface ManagerPunchInput {
 
 const MANAGER_PUNCH_KINDS: ReadonlySet<string> = new Set(["in", "out", "break_in", "break_out"]);
 
-/** Same checks as private.assert_manager_punch_input, before the round trip. */
-export function validateManagerPunch(input: {
-  kind: string;
-  punchedAt: string;
-  reason: string;
-}): void {
+/**
+ * Same checks as private.assert_manager_punch_input plus the D59 rule
+ * (hr_punches_0_no_new_break), before the round trip. existingKind is the
+ * punch's current kind when editing: a break kind passes only when it is
+ * unchanged (correcting a historical break's time).
+ */
+export function validateManagerPunch(
+  input: {
+    kind: string;
+    punchedAt: string;
+    reason: string;
+  },
+  existingKind?: string | null,
+): void {
   if (!MANAGER_PUNCH_KINDS.has(input.kind)) {
-    throw new Error("Pick clock in, clock out, break start, or break end.");
+    throw new Error("Pick clock in or clock out.");
+  }
+  if (isBreakPunchKind(input.kind) && input.kind !== existingKind) {
+    throw new Error(NO_BREAK_PUNCH_MESSAGE);
   }
   const at = Date.parse(input.punchedAt);
   if (!input.punchedAt || Number.isNaN(at)) throw new Error("Pick the punch time.");
@@ -300,6 +448,12 @@ export function validateManagerPunch(input: {
 
 export interface KioskPunchInput {
   staffId: string;
+  /**
+   * T262: the clock pass from verifyKioskCredential. The server takes the
+   * staff member from the pass (staffId above is only for the local
+   * guards), and refuses any kiosk punch without a valid one.
+   */
+  pass: string;
   kind: HrPunch["kind"];
   /** ISO timestamp of the punch (may be backdated for offline sync). */
   punchedAt: string;
@@ -348,7 +502,7 @@ export function buildSubmitKioskPunchParams(
 ): Record<string, unknown> {
   return {
     p_token: token,
-    p_staff_id: input.staffId,
+    p_pass: input.pass,
     p_kind: input.kind,
     p_punched_at: input.punchedAt,
     p_service_type:
@@ -387,9 +541,10 @@ export interface KioskShiftSuggestion {
 }
 
 /**
- * Test-only seed for the local impl: a known-good token + PIN credential.
- * Never pass this in production — createHrStore's kioskTestSeed exists so
- * tests get a working local PIN flow without touching the network.
+ * Test-only seed for the local impl: a known-good token plus one staff
+ * member's derived credential (T262: employee number + SSN last 4). Never
+ * pass this in production — createHrStore's kioskTestSeed exists so tests
+ * get a working local kiosk flow without touching the network.
  */
 export interface KioskTestSeed {
   rawToken: string;
@@ -397,16 +552,29 @@ export interface KioskTestSeed {
   siteName: string;
   staffId: string;
   displayName: string;
-  employeeIdNumber: string;
-  pin: string;
+  employeeNumber: number;
+  /** Omit to seed a staff member whose record is missing the last 4. */
+  ssnLast4?: string;
 }
 
 export interface HrStore {
   /* Shifts */
   listShifts(fromIso: string, toIso: string, siteId?: string): Promise<HrShift[]>;
+  /** T645: whether the agency has any shift that is not cancelled. */
+  hasAnyShift(): Promise<boolean>;
   createShift(input: HrShiftInput): Promise<HrShift>;
   updateShift(id: string, patch: Partial<HrShiftInput>): Promise<HrShift>;
   deleteShift(id: string): Promise<void>;
+  /**
+   * D72/T604: the assigned staff member confirms they have seen this
+   * version of their shift ("Got it"). Only the person on the shift may.
+   */
+  acknowledgeShift?(id: string): Promise<HrShift>;
+  /**
+   * T604: names for the houses on the caller's own shifts, including a
+   * house the caller cannot otherwise read (a shift at another home).
+   */
+  shiftSiteNames?(siteIds: string[]): Promise<Map<string, string>>;
   /* Time clock */
   listPunches(staffId: string, fromIso: string, toIso: string): Promise<HrPunch[]>;
   clockIn(note?: string): Promise<HrPunch>;
@@ -443,15 +611,64 @@ export interface HrStore {
   createPayPeriod(startsOn: string, endsOn: string): Promise<HrPayPeriod>;
   lockPayPeriod(id: string): Promise<HrPayPeriod>;
   markPayPeriodExported(id: string): Promise<HrPayPeriod>;
-  reopenPayPeriod(id: string): Promise<HrPayPeriod>;
+  /**
+   * D64 / T443: reopen a locked or exported period. The reason is required
+   * (the database refuses a reopen without one) and is written to the
+   * Activity log with the actor. Needs payroll.reopen_period.
+   */
+  reopenPayPeriod(id: string, reason: string): Promise<HrPayPeriod>;
   getTimecardApproval(periodId: string, staffId: string): Promise<HrTimecardApproval | null>;
+  /** Every visible timecard approval row in one pay period (Payroll tab). */
+  listTimecardApprovals(periodId: string): Promise<HrTimecardApproval[]>;
+  /**
+   * T457: approved timecards whose time is also approved in an overlapping
+   * pay period (approvals recorded before the guard). Read-only: nothing is
+   * rewritten. Optional so older test doubles still type-check.
+   */
+  listTimecardDoubleApprovals?(): Promise<HrTimecardDoubleApproval[]>;
+  /**
+   * T108/T109: one timecard's append-only decision history (submitted /
+   * approved / changes requested, each with actor, time and note), oldest
+   * first. Scoped to exactly one pay period + person.
+   */
+  listTimecardEvents(periodId: string, staffId: string): Promise<HrTimecardEvent[]>;
+  /**
+   * Submit one's own timecard. T136: on an approved timecard that changed
+   * since approval, this RE-SUBMITS the changes for re-approval.
+   */
   submitTimecard(periodId: string): Promise<HrTimecardApproval>;
+  /**
+   * Decide a timecard. Approving records what was reviewed (`review`: the
+   * punch ids shown and the totals computed from them) — required to
+   * approve. T136: on a re-submitted approved timecard, "approved"
+   * re-approves the changes and "changes_requested" returns them (a note
+   * is then required); the approved record is untouched until re-approval.
+   */
   decideTimecard(
     periodId: string,
     staffId: string,
     status: "approved" | "changes_requested",
     note?: string,
+    review?: TimecardReview,
+    /**
+     * Time exception system: approving a timecard while critical exceptions
+     * are still pending needs an explicit override note. The database
+     * refuses the approval without one (private.gate_timecard_exceptions)
+     * and logs the note to Activity with the approver.
+     */
+    opts?: { exceptionOverrideNote?: string | null },
   ): Promise<HrTimecardApproval>;
+  /*
+   * Time exception system (20261218213000). Optional on the interface so the
+   * many partial test doubles keep compiling; both real stores implement
+   * them. listTimeExceptions returns every exception in the Central
+   * work-date window [from, to] that the viewer's scope covers (house
+   * assignment scope — the roster rule), with status and history.
+   * acknowledgeTimeException records a note against one pending exception
+   * (never your own; a reported missed punch is decided, not acknowledged).
+   */
+  listTimeExceptions?(range: { from: string; to: string }): Promise<TimeException[]>;
+  acknowledgeTimeException?(exceptionKey: string, note: string): Promise<TimeExceptionAck>;
   /* HR documents */
   listDocuments(): Promise<HrDocument[]>;
   createDocument(input: HrDocumentInput): Promise<HrDocument>;
@@ -504,6 +721,31 @@ export interface HrStore {
   /* Overtime rules (HR-PHASE2) */
   getOvertimeRules(): Promise<HrOvertimeRules>;
   saveOvertimeRules(input: OvertimeRulesInput): Promise<HrOvertimeRules>;
+  /*
+   * D53: per-site pay rates (hr_staff_site_pay_rates). One rate per staff
+   * member per site; an input for the payroll export only. Writes need
+   * hub.manage_pay_settings (RLS); each set/change/removal is written to
+   * the Activity log by the server (payroll.pay_rate_*). The rate is an
+   * exact decimal string — normalizePayRate validates and canonicalizes.
+   */
+  listSitePayRates(): Promise<HrStaffSitePayRate[]>;
+  setSitePayRate(staffId: string, siteId: string, hourlyRate: string): Promise<HrStaffSitePayRate>;
+  removeSitePayRate(staffId: string, siteId: string): Promise<void>;
+  /*
+   * T261: payroll employee numbers (hr_staff_employee_numbers). The
+   * database assigns one when a membership is created; numbers are 100+,
+   * unique within the agency and never reused. setEmployeeNumber needs
+   * hub.manage_pay_settings (enforced by the set_staff_employee_number
+   * RPC) and the server logs the change to Activity. ensureEmployeeNumbers
+   * is the payroll export's safety net: anyone listed without a number is
+   * given the next one by the server (persisted + logged) and every listed
+   * number is returned. Errors are always human sentences.
+   */
+  listEmployeeNumbers(): Promise<HrStaffEmployeeNumber[]>;
+  setEmployeeNumber(staffId: string, employeeNumber: string | number): Promise<HrStaffEmployeeNumber>;
+  ensureEmployeeNumbers(
+    staffIds: string[],
+  ): Promise<Pick<HrStaffEmployeeNumber, "staffId" | "employeeNumber">[]>;
   /* Shift swaps (HR-PHASE2) */
   listShiftSwaps(scope?: {
     staffId?: string;
@@ -523,10 +765,16 @@ export interface HrStore {
   ): Promise<HrShiftSwap>;
   cancelShiftSwap(id: string): Promise<HrShiftSwap>;
   /* Kiosk time clock (Worker 3) — entity types are Worker 1's hr.ts types */
-  verifyKioskPin(
+  /**
+   * T262: kiosk sign-in with the DERIVED credential — employee number
+   * (T261) + the last 4 of the SSN — checked server-side by the
+   * verify_kiosk_credential RPC. Never compares locally; the answer never
+   * carries the last 4. Success returns a clock pass for submitKioskPunch.
+   */
+  verifyKioskCredential(
     rawToken: string,
-    employeeId: string,
-    pin: string,
+    employeeNumber: string,
+    ssnLast4: string,
   ): Promise<KioskVerifyResult>;
   resolveKioskToken(rawToken: string): Promise<KioskSite>;
   /**
@@ -536,6 +784,13 @@ export interface HrStore {
    * and remote derives false. Throws "Invalid kiosk token." otherwise.
    */
   submitKioskPunch(token: string, input: KioskPunchInput): Promise<HrPunch>;
+  /**
+   * A2: the signed-in person's clock state as the server holds it, via the
+   * pass-gated definer RPC kiosk_punch_state (sessionless-safe — a kiosk
+   * cannot read hr_punches directly). The staff member comes from the clock
+   * pass. Throws when the token or pass is not valid.
+   */
+  kioskPunchState(token: string, pass: string): Promise<KioskPunchState>;
   /**
    * Record a lateness point for a kiosk clock-in that is already stored.
    * The hosted path has no signed-in session, so the database checks the
@@ -575,15 +830,18 @@ export interface HrStore {
   rotateKioskToken(
     id: string,
   ): Promise<{ token: HrKioskToken; rawToken: string }>;
-  /* PIN/credential admin (HR UI, gated on hub.manage_pay_settings) */
-  issueClockCredential(
-    staffId: string,
-    employeeIdNumber: string,
-    pin: string,
-  ): Promise<HrClockCredential>;
-  resetClockPin(staffId: string, newPin: string): Promise<HrClockCredential>;
-  listClockCredentials(): Promise<HrClockCredential[]>;
-  unlockCredential(staffId: string): Promise<HrClockCredential>;
+  /*
+   * T262 clock sign-in admin (HR seat only: HR / administrator with
+   * members.invite, the same seat that sees T263's masked SSN — enforced by
+   * the clock_sign_in_manage RPC). There is no PIN to issue or reset: the
+   * credential is derived. HR sees where each person's last 4 comes from
+   * (or that it is missing), adds or corrects it, and can clear a lockout.
+   * The digits never come back from any of these.
+   */
+  listClockSignIn(): Promise<ClockSignInStatus[]>;
+  setClockSsnLast4(staffId: string, last4: string): Promise<ClockSignInStatus>;
+  clearClockSsnLast4(staffId: string): Promise<ClockSignInStatus>;
+  unlockClockSignIn(staffId: string): Promise<ClockSignInStatus>;
   /* Open sessions, missed punches, punch rules */
   listOpenPunches(siteId: string): Promise<HrPunch[]>;
   listMissedPunchReports(scope?: {
@@ -638,6 +896,12 @@ export interface HrStore {
   listBinders(): Promise<StaffBinder[]>;
   /** Wallet documents filed against a staff member's binder. */
   listBinderDocuments(staffId: string): Promise<BinderDocument[]>;
+  /**
+   * T263: the applicant cover sheet the binder's background-authorization
+   * item resolves to (null when none followed the staff member from their
+   * candidate record). Hosted-only; the local demo has no cover sheets.
+   */
+  getBackgroundAuthorization?(staffId: string): Promise<BackgroundAuthorizationRecord | null>;
   /** Upload (or replace) the wallet file for one document item. A fresh
    *  upload always lands as "on_file" awaiting verification. */
   uploadBinderDocument(input: BinderDocumentUploadInput): Promise<BinderDocument>;
@@ -770,6 +1034,8 @@ function mapShift(r: Record<string, unknown>): HrShift {
     status: (r.status as HrShift["status"]) ?? "scheduled",
     notes: r.notes == null ? null : String(r.notes),
     createdBy: String(r.created_by ?? ""),
+    acknowledgedAt: r.acknowledged_at == null ? null : String(r.acknowledged_at),
+    overlapReason: r.overlap_reason == null ? null : String(r.overlap_reason),
   };
 }
 
@@ -828,6 +1094,9 @@ function mapPeriod(r: Record<string, unknown>): HrPayPeriod {
     status: r.status as HrPayPeriod["status"],
     lockedBy: r.locked_by == null ? null : String(r.locked_by),
     lockedAt: r.locked_at == null ? null : String(r.locked_at),
+    reopenReason: r.reopen_reason == null ? null : String(r.reopen_reason),
+    reopenedBy: r.reopened_by == null ? null : String(r.reopened_by),
+    reopenedAt: r.reopened_at == null ? null : String(r.reopened_at),
   };
 }
 
@@ -841,7 +1110,100 @@ function mapApproval(r: Record<string, unknown>): HrTimecardApproval {
     decidedBy: r.decided_by == null ? null : String(r.decided_by),
     decidedAt: r.decided_at == null ? null : String(r.decided_at),
     note: r.note == null ? null : String(r.note),
+    approvedMinutes: r.approved_minutes == null ? null : Number(r.approved_minutes),
+    approvedOvertimeMinutes:
+      r.approved_overtime_minutes == null ? null : Number(r.approved_overtime_minutes),
+    approvedPunchIds: Array.isArray(r.approved_punch_ids) ? r.approved_punch_ids.map(String) : null,
+    approvedPunches: Array.isArray(r.approved_punches)
+      ? (r.approved_punches as Record<string, unknown>[]).map(
+          (p): HrApprovedPunch => ({
+            id: String(p.id),
+            kind: p.kind as HrApprovedPunch["kind"],
+            punchedAt: String(p.punched_at),
+          }),
+        )
+      : null,
+    amendmentStatus:
+      r.amendment_status === "open" || r.amendment_status === "submitted" ? r.amendment_status : null,
+    amendmentOpenedAt: r.amendment_opened_at == null ? null : String(r.amendment_opened_at),
+    amendmentSubmittedAt: r.amendment_submitted_at == null ? null : String(r.amendment_submitted_at),
+    amendmentNote: r.amendment_note == null ? null : String(r.amendment_note),
+    exceptionOverrideNote:
+      r.exception_override_note == null ? null : String(r.exception_override_note),
   };
+}
+
+function mapTimeExceptionAck(r: Record<string, unknown>): TimeExceptionAck {
+  return {
+    id: String(r.id),
+    agencyId: String(r.agency_id ?? ""),
+    exceptionKey: String(r.exception_key),
+    kind: (isTimeExceptionKind(r.kind) ? r.kind : "missed_out"),
+    staffId: String(r.staff_id),
+    siteId: r.site_id == null ? null : String(r.site_id),
+    workDate: String(r.work_date ?? "").slice(0, 10),
+    note: String(r.note ?? ""),
+    acknowledgedBy: String(r.acknowledged_by ?? ""),
+    acknowledgedByName: r.acknowledged_by_name == null ? null : String(r.acknowledged_by_name),
+    acknowledgedAt: String(r.acknowledged_at ?? ""),
+    resolvedAt: r.resolved_at == null ? null : String(r.resolved_at),
+    resolvedBy: r.resolved_by == null ? null : String(r.resolved_by),
+    resolvedByName: r.resolved_by_name == null ? null : String(r.resolved_by_name),
+    resolutionNote: r.resolution_note == null ? null : String(r.resolution_note),
+  };
+}
+
+function mapDerivedTimeException(r: Record<string, unknown>): DerivedTimeException | null {
+  if (!isTimeExceptionKind(r.kind)) return null;
+  const num = (v: unknown) => (v == null ? null : Number(v));
+  const str = (v: unknown) => (v == null ? null : String(v));
+  return {
+    key: String(r.key),
+    kind: r.kind,
+    severity: r.severity === "critical" ? "critical" : "non_critical",
+    staffId: String(r.staff_id),
+    siteId: str(r.site_id),
+    workDate: String(r.work_date ?? "").slice(0, 10),
+    at: String(r.at),
+    punchId: str(r.punch_id),
+    reportId: str(r.report_id),
+    punchAt: str(r.punch_at),
+    shiftStartsAt: str(r.shift_starts_at),
+    shiftEndsAt: str(r.shift_ends_at),
+    workedMinutes: num(r.worked_minutes),
+    scheduledMinutes: num(r.scheduled_minutes),
+  };
+}
+
+/**
+ * list_time_exceptions payload → queue rows. The RPC returns the pieces
+ * (derived rows, acknowledgments, reports — each already scope-filtered) plus
+ * display names; the statuses come from the one shared rule.
+ */
+function timeExceptionsFromPayload(
+  payload: Record<string, unknown>,
+  range: { from: string; to: string },
+): TimeException[] {
+  const list = (v: unknown) => (Array.isArray(v) ? (v as Record<string, unknown>[]) : []);
+  const names = (payload.names ?? {}) as Record<string, string>;
+  const siteNames = (payload.site_names ?? {}) as Record<string, string>;
+  const derived = list(payload.derived)
+    .map(mapDerivedTimeException)
+    .filter((d): d is DerivedTimeException => d !== null);
+  const acks = list(payload.acks).map(mapTimeExceptionAck);
+  const reports = list(payload.reports).map(mapMissedReport);
+  return buildTimeExceptions({
+    derived,
+    acks,
+    reports,
+    from: range.from,
+    to: range.to,
+    nameOf: (id) => (id ? names[id] ?? null : null),
+  }).map((row) => ({
+    ...row,
+    staffName: names[row.staffId] ?? null,
+    siteName: row.siteId ? siteNames[row.siteId] ?? null : null,
+  }));
 }
 
 function mapDocument(r: Record<string, unknown>): HrDocument {
@@ -1018,6 +1380,33 @@ function mapLedgerEntry(r: Record<string, unknown>): HrAccrualLedgerEntry {
   };
 }
 
+/** hourly_rate is selected as ::text so the amount never becomes a JS float. */
+const SITE_PAY_RATE_COLUMNS = "id, agency_id, staff_id, site_id, hourly_rate::text, updated_by, updated_at";
+
+function mapSitePayRate(r: Record<string, unknown>): HrStaffSitePayRate {
+  return {
+    id: String(r.id),
+    agencyId: String(r.agency_id),
+    staffId: String(r.staff_id),
+    siteId: String(r.site_id),
+    hourlyRate: String(r.hourly_rate),
+    updatedBy: (r.updated_by as string | null) ?? null,
+    updatedAt: String(r.updated_at),
+  };
+}
+
+const EMPLOYEE_NUMBER_COLUMNS = "agency_id, staff_id, employee_number, updated_by, updated_at";
+
+function mapEmployeeNumber(r: Record<string, unknown>): HrStaffEmployeeNumber {
+  return {
+    agencyId: String(r.agency_id),
+    staffId: String(r.staff_id),
+    employeeNumber: Number(r.employee_number),
+    updatedBy: (r.updated_by as string | null) ?? null,
+    updatedAt: String(r.updated_at ?? ""),
+  };
+}
+
 function mapOvertimeRules(
   r: Record<string, unknown>,
   agencyId: string,
@@ -1050,6 +1439,7 @@ function mapShiftSwap(r: Record<string, unknown>): HrShiftSwap {
     decisionNote: r.decision_note == null ? null : String(r.decision_note),
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
+    postedBy: r.posted_by == null ? null : String(r.posted_by),
   };
 }
 
@@ -1090,6 +1480,21 @@ function mapTimeOff(
     cancelReason: r.cancel_reason == null ? null : String(r.cancel_reason),
     createdAt: String(r.created_at ?? r.decided_at ?? new Date(0).toISOString()),
     updatedAt: String(r.updated_at ?? r.created_at ?? new Date(0).toISOString()),
+  };
+}
+
+function mapTimecardEvent(r: Record<string, unknown>): HrTimecardEvent {
+  return {
+    id: String(r.id),
+    approvalId: String(r.approval_id),
+    payPeriodId: String(r.pay_period_id),
+    staffId: String(r.staff_id),
+    actorId: r.actor_id == null ? null : String(r.actor_id),
+    event: r.event as HrTimecardEvent["event"],
+    note: r.note == null ? null : String(r.note),
+    createdAt: String(r.created_at),
+    minutes: r.minutes == null ? null : Number(r.minutes),
+    detail: r.detail == null ? null : String(r.detail),
   };
 }
 
@@ -1182,16 +1587,31 @@ async function binderDownloadErrorMessage(error: unknown): Promise<string> {
 /* Entity mappers target Worker 1's hr.ts types, which mirror the
  * 20260916140000_hr_kiosk_timeclock migration 1:1. */
 
-const MAX_PIN_ATTEMPTS = 5;
-const PIN_LOCKOUT_MINUTES = 15;
-/** Kiosk PINs are numeric, 4–8 digits. */
-const PIN_RE = /^\d{4,8}$/;
+/** T262 lockout, the existing kiosk pattern: 5 in a row lock for 15 minutes. */
+const MAX_CREDENTIAL_ATTEMPTS = 5;
+const CREDENTIAL_LOCKOUT_MINUTES = 15;
+/** How long a clock pass covers punch times after a sign-in. */
+const CLOCK_PASS_MINUTES = 15;
+/** How long a queued (offline) punch may take to reach the server. */
+const CLOCK_PASS_REDEEM_DAYS = 7;
+const CLOCK_PASS_SKEW_MS = 2 * 60_000;
 
-function assertPinFormat(pin: string): void {
-  if (!PIN_RE.test(pin)) {
-    throw new Error("PIN must be 4–8 digits.");
-  }
+/** Same rule as private.normalize_kiosk_employee_number: digits, no leading zeros. */
+export function normalizeKioskEmployeeNumber(value: string): string {
+  return value.replace(/\s/g, "").replace(/^0+/, "");
 }
+
+/** Same rule as clock_sign_in_manage: exactly 4 digits, never 0000. */
+export function normalizeSsnLast4(value: string): string {
+  const digits = value.replace(/[\s-]/g, "");
+  if (!/^\d{4}$/.test(digits) || digits === "0000") {
+    throw new Error("Enter the last 4 digits of the Social Security number.");
+  }
+  return digits;
+}
+
+/** The HR seat for SSN-derived values (mirrors private.can_manage_candidates). */
+export const CLOCK_SIGN_IN_ROLES: readonly string[] = ["hr", "administrator"];
 
 /** sha256 hex digest of a raw kiosk token (what the server stores). */
 async function sha256Hex(input: string): Promise<string> {
@@ -1224,23 +1644,6 @@ function mapKioskToken(r: Record<string, unknown>): HrKioskToken {
     revokedAt: r.revoked_at == null ? null : String(r.revoked_at),
   };
 }
-
-/** Safe credential mapper: callers must select WITHOUT pin_hash. */
-function mapCredential(r: Record<string, unknown>): HrClockCredential {
-  return {
-    staffId: String(r.staff_id),
-    agencyId: String(r.agency_id),
-    employeeIdNumber: String(r.employee_id_number ?? ""),
-    failedAttempts: Number(r.failed_attempts ?? 0),
-    lockedUntil: r.locked_until == null ? null : String(r.locked_until),
-    pinUpdatedAt:
-      r.pin_updated_at == null ? null : String(r.pin_updated_at),
-    updatedBy: r.updated_by == null ? null : String(r.updated_by),
-  };
-}
-
-const CREDENTIAL_SAFE_COLUMNS =
-  "staff_id, agency_id, employee_id_number, failed_attempts, locked_until, pin_updated_at, updated_by";
 
 function mapMissedReport(r: Record<string, unknown>): HrMissedPunchReport {
   return {
@@ -1362,64 +1765,164 @@ function kioskSessionOpen(punches: GuardPunch[]): boolean {
   return open;
 }
 
-/** Latest break_in with no later break_out, or null. */
-function openBreakPunch(punches: GuardPunch[]): GuardPunch | null {
-  const sorted = [...punches].sort((a, b) =>
-    a.punchedAt < b.punchedAt ? -1 : a.punchedAt > b.punchedAt ? 1 : 0,
-  );
-  let open: GuardPunch | null = null;
-  for (const p of sorted) {
-    if (p.kind === "break_in") open = p;
-    else if (p.kind === "break_out") open = null;
-  }
-  return open;
+/**
+ * A2 (kiosk punch sync): the person's clock state as the SERVER holds it.
+ *
+ * The hosted kiosk is sessionless (anon), and hr_punches_select is granted to
+ * `authenticated` only, so every direct read of hr_punches from a kiosk comes
+ * back EMPTY. That is why the kiosk showed "Not clocked in" over a
+ * server-confirmed clock-in and let a second clock-in through. The state now
+ * comes from the pass-gated definer RPC public.kiosk_punch_state (the staff
+ * member comes from the clock pass, like submit_kiosk_punch), and this one
+ * pure function derives the state for both stores and the kiosk's sync.
+ */
+export interface KioskPunchState {
+  staffId: string;
+  clockedIn: boolean;
+  /** Start of the open clock-in (the first "in" of the open run). */
+  sinceIso: string | null;
+  onBreak: boolean;
+  breakSinceIso: string | null;
+  /** The person's punches inside the window, oldest first. */
+  punches: GuardPunch[];
 }
 
 /**
- * Domain punch guards for kiosk submissions. Reuses hr.ts's validateClockIn /
- * validateClockOut (narrowed to in/out punches) so the kiosk surfaces the same
- * user-facing messages as the hub clock.
+ * How far back the kiosk state looks. Covers a queued punch's 7-day
+ * redemption window (submit_kiosk_punch) plus a day, and an overnight shift
+ * that crosses midnight — the old Central-day window refused the 6 AM
+ * clock-out of a 10 PM clock-in.
  */
-function guardKioskPunch(
-  todays: GuardPunch[],
-  kind: HrPunch["kind"],
-  punchedAt: string,
-): void {
-  const session = todays.filter((p) => p.kind === "in" || p.kind === "out");
-  if (kind === "in") {
-    validateClockIn(session as HrPunch[], punchedAt);
-  } else if (kind === "out" || kind === "transfer" || kind === "break_in") {
-    validateClockOut(session as HrPunch[]);
-  } else {
-    if (!openBreakPunch(todays)) {
-      throw new Error("No open break to end.");
+export const KIOSK_STATE_WINDOW_DAYS = 8;
+
+function punchMs(iso: string): number {
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+/**
+ * Derive the clock state from the person's punches, optionally as of a punch
+ * time (a backdated offline punch is checked against what was true then).
+ * Times compare as instants, never as text: the server writes "+00:00",
+ * the browser "Z".
+ */
+export function kioskStateFromPunches(
+  staffId: string,
+  punches: GuardPunch[],
+  asOfIso?: string,
+): KioskPunchState {
+  const cutoff = asOfIso === undefined ? null : punchMs(asOfIso);
+  const sorted = punches
+    .map((p) => ({ kind: p.kind, punchedAt: p.punchedAt }))
+    .sort((a, b) => punchMs(a.punchedAt) - punchMs(b.punchedAt));
+  let clockedIn = false;
+  let sinceIso: string | null = null;
+  let onBreak = false;
+  let breakSinceIso: string | null = null;
+  for (const p of sorted) {
+    if (cutoff !== null && punchMs(p.punchedAt) > cutoff) break;
+    if (p.kind === "in") {
+      if (!clockedIn) sinceIso = p.punchedAt;
+      clockedIn = true;
+    } else if (p.kind === "out") {
+      clockedIn = false;
+      sinceIso = null;
+      onBreak = false;
+      breakSinceIso = null;
+    } else if (p.kind === "break_in") {
+      onBreak = true;
+      breakSinceIso = p.punchedAt;
+    } else if (p.kind === "break_out") {
+      onBreak = false;
+      breakSinceIso = null;
     }
+    // "transfer" keeps the open clock-in as-is.
+  }
+  return { staffId, clockedIn, sinceIso, onBreak, breakSinceIso, punches: sorted };
+}
+
+/** "7:02 AM", or "Sat 10:02 PM" when the start is not today (Central). */
+export function kioskStartLabel(iso: string, now: Date = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const time = d.toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "America/Chicago",
+  });
+  if (centralTodayIso(d) === centralTodayIso(now)) return time;
+  const day = d.toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    timeZone: "America/Chicago",
+  });
+  return `${day}, ${time}`;
+}
+
+/**
+ * Kiosk punch guards against the server-derived state. A clock-in on top of
+ * an open clock-in is refused in plain words naming when that shift started
+ * — never written as a second "in".
+ */
+export function guardKioskPunchState(
+  state: Pick<KioskPunchState, "clockedIn" | "sinceIso" | "onBreak">,
+  kind: HrPunch["kind"],
+): void {
+  // D59: there are no breaks; submit_kiosk_punch refuses them too.
+  if (isBreakPunchKind(kind)) throw new Error(NO_BREAK_PUNCH_MESSAGE);
+  if (kind === "in") {
+    if (state.clockedIn) {
+      const since = state.sinceIso ? ` since ${kioskStartLabel(state.sinceIso)}` : "";
+      throw new Error(`Already clocked in${since} — clock out first.`);
+    }
+  } else if (!state.clockedIn) {
+    // "out" / "transfer": a clock-out also closes a historical open break.
+    throw new Error("No open clock-in to close.");
   }
 }
 
-/** Raw verify_kiosk_pin RPC response (mirrors Worker 1's KioskVerifyResult). */
-interface VerifyKioskPinRow {
+/** Raw verify_kiosk_credential RPC response (T262). */
+interface VerifyKioskCredentialRow {
   ok: boolean;
-  reason?: "bad_token" | "bad_pin" | "locked" | null;
+  reason?: KioskVerifyResult["reason"] | null;
   staff_id?: string | null;
   display_name?: string | null;
+  photo_url?: string | null;
+  pass?: string | null;
+  pass_expires_at?: string | null;
   attempts_left?: number | null;
   locked_until?: string | null;
 }
 
-function mapVerifyResult(row: VerifyKioskPinRow): KioskVerifyResult {
+function mapVerifyResult(row: VerifyKioskCredentialRow): KioskVerifyResult {
   if (row.ok && row.staff_id != null) {
     return {
       ok: true,
       staffId: String(row.staff_id),
       displayName: row.display_name ?? null,
+      photoUrl: row.photo_url ?? null,
+      pass: row.pass ?? null,
+      passExpiresAt: row.pass_expires_at ?? null,
     };
   }
   return {
     ok: false,
-    reason: row.reason ?? "bad_pin",
+    reason: row.reason ?? "bad_credential",
     attemptsLeft: row.attempts_left ?? null,
     lockedUntil: row.locked_until ?? null,
+  };
+}
+
+function mapClockSignIn(r: Record<string, unknown>): ClockSignInStatus {
+  const source = r.last4Source ?? r.last4_source;
+  const n = r.employeeNumber ?? r.employee_number;
+  return {
+    staffId: String(r.staffId ?? r.staff_id ?? ""),
+    fullName: String(r.fullName ?? r.full_name ?? ""),
+    employeeNumber: n == null || n === "" ? null : Number(n),
+    last4Source: source === "cover_sheet" || source === "hr" ? source : null,
+    lockedUntil: (r.lockedUntil ?? r.locked_until ?? null) as string | null,
   };
 }
 
@@ -1546,7 +2049,9 @@ export class SupabaseHrStore implements HrStore {
       .from("staff_assignments")
       .select("site_id")
       .eq("agency_id", this.agencyId)
-      .eq("user_id", this.userId);
+      .eq("user_id", this.userId)
+      // D68 retest: only house-level rows place someone at a house.
+      .is("individual_id", null);
     const directory: StaffSiteRef[] = rows.map((r) => ({
       id: String(r.user_id),
       siteId: r.site_id == null ? null : String(r.site_id),
@@ -1564,6 +2069,17 @@ export class SupabaseHrStore implements HrStore {
     }
   }
 
+  async hasAnyShift(): Promise<boolean> {
+    const { data, error } = await this.client
+      .from("hr_shifts")
+      .select("id")
+      .eq("agency_id", this.agencyId)
+      .neq("status", "cancelled")
+      .limit(1);
+    throwIf(error, "Could not check shifts");
+    return (data ?? []).length > 0;
+  }
+
   async listShifts(fromIso: string, toIso: string, siteId?: string): Promise<HrShift[]> {
     let q = this.client
       .from("hr_shifts")
@@ -1578,9 +2094,36 @@ export class SupabaseHrStore implements HrStore {
     return (data ?? []).map(mapShift);
   }
 
+  /**
+   * T585 data-layer check: the person's other non-cancelled shifts that
+   * overlap. The database trigger refuses the same overlap without a
+   * reason; this read lets the store say so in plain words first.
+   */
+  private async shiftOverlaps(candidate: OverlapCandidate): Promise<HrShift[]> {
+    if (!candidate.staffId) return [];
+    let q = this.client
+      .from("hr_shifts")
+      .select("*")
+      .eq("agency_id", this.agencyId)
+      .eq("staff_id", candidate.staffId)
+      .neq("status", "cancelled")
+      .lt("starts_at", candidate.endsAt)
+      .gt("ends_at", candidate.startsAt);
+    if (candidate.id) q = q.neq("id", candidate.id);
+    const { data, error } = await q;
+    // A failed read leaves the decision to the database trigger.
+    if (error) return [];
+    return findShiftOverlaps(candidate, (data ?? []).map((r) => mapShift(r as Record<string, unknown>)));
+  }
+
   async createShift(input: HrShiftInput): Promise<HrShift> {
     const spanProblem = hrShiftSpanProblem(input.startsAt, input.endsAt);
     if (spanProblem) throw new Error(spanProblem);
+    const overlapReason = input.overlapReason?.trim() || null;
+    if (input.status !== "cancelled" && !overlapReason) {
+      const clashes = await this.shiftOverlaps({ id: null, staffId: input.staffId, startsAt: input.startsAt, endsAt: input.endsAt });
+      if (clashes.length) throw new ShiftOverlapError(clashes);
+    }
     const { data, error } = await this.client
       .from("hr_shifts")
       .insert({
@@ -1591,11 +2134,13 @@ export class SupabaseHrStore implements HrStore {
         starts_at: input.startsAt,
         ends_at: input.endsAt,
         status: input.status,
-        notes: input.notes,
+        notes: overlapReason ? notesWithOverlapReason(input.notes, overlapReason) : input.notes,
+        overlap_reason: overlapReason,
         created_by: input.createdBy ?? this.userId,
       })
       .select()
       .single();
+    if (error && isOverlapRefusal(error.message)) throw new ShiftOverlapError([]);
     throwIf(error, "Could not create shift");
     return mapShift(data as Record<string, unknown>);
   }
@@ -1613,6 +2158,59 @@ export class SupabaseHrStore implements HrStore {
     if (patch.endsAt !== undefined) row.ends_at = patch.endsAt;
     if (patch.status !== undefined) row.status = patch.status;
     if (patch.notes !== undefined) row.notes = patch.notes;
+    const overlapReason = patch.overlapReason?.trim() || null;
+    const touchesPlacement =
+      patch.staffId !== undefined || patch.startsAt !== undefined || patch.endsAt !== undefined ||
+      patch.siteId !== undefined;
+    const checksOverlap =
+      touchesPlacement || (patch.status !== undefined && patch.status !== "cancelled");
+    if (overlapReason || (checksOverlap && patch.status !== "cancelled")) {
+      const { data: current } = await this.client
+        .from("hr_shifts")
+        .select("*")
+        .eq("id", id)
+        .eq("agency_id", this.agencyId)
+        .maybeSingle();
+      if (current) {
+        const before = mapShift(current as Record<string, unknown>);
+        const candidate = {
+          id,
+          staffId: patch.staffId !== undefined ? patch.staffId : before.staffId,
+          startsAt: patch.startsAt ?? before.startsAt,
+          endsAt: patch.endsAt ?? before.endsAt,
+        };
+        // T585: a reason justifies the overlap it was written for. A new
+        // time, house or person needs a fresh one (the trigger clears a
+        // carried-over reason the same way it clears "Got it").
+        // Instants, not strings: the database and the form spell the same
+        // time differently ("+00:00" vs ".000Z").
+        const relocated =
+          candidate.staffId !== before.staffId ||
+          Date.parse(candidate.startsAt) !== Date.parse(before.startsAt) ||
+          Date.parse(candidate.endsAt) !== Date.parse(before.endsAt) ||
+          (patch.siteId !== undefined && patch.siteId !== before.siteId);
+        if (overlapReason) {
+          // A freshly written reason: the stamp tells the trigger it is new
+          // even when the words match the old one, so it is audited again.
+          row.overlap_reason = overlapReason;
+          row.overlap_reason_at = new Date().toISOString();
+          row.notes = notesWithOverlapReason(
+            patch.notes !== undefined ? patch.notes : before.notes,
+            overlapReason,
+          );
+        } else if (patch.status !== "cancelled") {
+          if (relocated) row.overlap_reason = null;
+          const reasonHolds = !relocated && Boolean(before.overlapReason);
+          if (!reasonHolds) {
+            const clashes = await this.shiftOverlaps(candidate);
+            if (clashes.length) throw new ShiftOverlapError(clashes);
+          }
+        }
+      } else if (overlapReason) {
+        row.overlap_reason = overlapReason;
+        row.overlap_reason_at = new Date().toISOString();
+      }
+    }
     const { data, error } = await this.client
       .from("hr_shifts")
       .update(row)
@@ -1620,8 +2218,26 @@ export class SupabaseHrStore implements HrStore {
       .eq("agency_id", this.agencyId)
       .select()
       .single();
+    if (error && isOverlapRefusal(error.message)) throw new ShiftOverlapError([]);
     throwIf(error, "Could not update shift");
     return mapShift(data as Record<string, unknown>);
+  }
+
+  async acknowledgeShift(id: string): Promise<HrShift> {
+    const { data, error } = await this.client.rpc("acknowledge_shift", { p_shift_id: id });
+    throwIf(error, "Could not confirm the shift");
+    const row = Array.isArray(data) ? data[0] : data;
+    return mapShift(row as Record<string, unknown>);
+  }
+
+  async shiftSiteNames(siteIds: string[]): Promise<Map<string, string>> {
+    const ids = [...new Set(siteIds.filter(Boolean))];
+    if (!ids.length) return new Map();
+    const { data, error } = await this.client.rpc("shift_site_names", { p_site_ids: ids });
+    if (error) return new Map();
+    return new Map(
+      ((data ?? []) as Array<Record<string, unknown>>).map((r) => [String(r.site_id), String(r.site_name)]),
+    );
   }
 
   async deleteShift(id: string): Promise<void> {
@@ -1644,10 +2260,6 @@ export class SupabaseHrStore implements HrStore {
       .order("punched_at", { ascending: true });
     throwIf(error, "Could not load punches");
     return (data ?? []).map(mapPunch);
-  }
-
-  private dayRange(d = new Date()): { from: string; to: string } {
-    return punchDayRange(d);
   }
 
   /**
@@ -1673,7 +2285,9 @@ export class SupabaseHrStore implements HrStore {
 
   async clockIn(note?: string): Promise<HrPunch> {
     await this.requireRemotePunchGrant("in");
-    const { from, to } = this.dayRange();
+    // T544: the open clock-in may predate today (an evening or overnight
+    // shift) — read the same lookback the kiosk does, never just today.
+    const { from, to } = punchStateWindow();
     const todays = await this.listPunches(this.userId, from, to);
     // Domain punch guard throws a user-facing message when already clocked in.
     validateClockIn(todays, nowIso());
@@ -1700,7 +2314,9 @@ export class SupabaseHrStore implements HrStore {
 
   async clockOut(note?: string): Promise<HrPunch> {
     await this.requireRemotePunchGrant("out");
-    const { from, to } = this.dayRange();
+    // T544: the open clock-in may predate today (an evening or overnight
+    // shift) — read the same lookback the kiosk does, never just today.
+    const { from, to } = punchStateWindow();
     const todays = await this.listPunches(this.userId, from, to);
     // Domain punch guard throws a user-facing message when nothing is open.
     validateClockOut(todays);
@@ -1778,7 +2394,19 @@ export class SupabaseHrStore implements HrStore {
     punchId: string,
     change: { kind: ManagerPunchKind; punchedAt: string; reason: string },
   ): Promise<HrPunch> {
-    validateManagerPunch(change);
+    // D59: a break kind is only a time fix on a historical break; read the
+    // punch's current kind so the plain refusal comes before the round trip
+    // (the database refuses it either way).
+    let existingKind: string | null = null;
+    if (isBreakPunchKind(change.kind)) {
+      const { data: current } = await this.client
+        .from("hr_punches")
+        .select("kind")
+        .eq("id", punchId)
+        .maybeSingle();
+      existingKind = (current as { kind?: string } | null)?.kind ?? null;
+    }
+    validateManagerPunch(change, existingKind);
     const { data, error } = await this.client.rpc("edit_punch", {
       p_punch_id: punchId,
       p_kind: change.kind,
@@ -1863,14 +2491,20 @@ export class SupabaseHrStore implements HrStore {
     return mapPeriod(data as Record<string, unknown>);
   }
 
-  private async setPeriodStatus(id: string, status: HrPayPeriod["status"]): Promise<HrPayPeriod> {
+  /**
+   * D64: one status write. The database's pay-period guard
+   * (private.guard_hr_pay_period) checks the specific permission for the
+   * transition, stamps who and when, and logs it — so the client sends only
+   * the new status (and, on a reopen, the reason).
+   */
+  private async setPeriodStatus(
+    id: string,
+    status: HrPayPeriod["status"],
+    reopenReason?: string,
+  ): Promise<HrPayPeriod> {
     const { data, error } = await this.client
       .from("hr_pay_periods")
-      .update({
-        status,
-        locked_by: status === "open" ? null : this.userId,
-        locked_at: status === "open" ? null : nowIso(),
-      })
+      .update(status === "open" ? { status, reopen_reason: reopenReason ?? null } : { status })
       .eq("id", id)
       .eq("agency_id", this.agencyId)
       .select()
@@ -1887,8 +2521,10 @@ export class SupabaseHrStore implements HrStore {
     return this.setPeriodStatus(id, "exported");
   }
 
-  async reopenPayPeriod(id: string): Promise<HrPayPeriod> {
-    return this.setPeriodStatus(id, "open");
+  async reopenPayPeriod(id: string, reason: string): Promise<HrPayPeriod> {
+    const why = reason.trim();
+    if (!why) throw new Error("Say why this pay period is being reopened.");
+    return this.setPeriodStatus(id, "open", why);
   }
 
   async getTimecardApproval(
@@ -1907,8 +2543,64 @@ export class SupabaseHrStore implements HrStore {
     return data ? mapApproval(data as Record<string, unknown>) : null;
   }
 
+  async listTimecardApprovals(periodId: string): Promise<HrTimecardApproval[]> {
+    // RLS limits the rows to the people the caller may review (and their own).
+    const { data, error } = await this.client
+      .from("hr_timecard_approvals")
+      .select("*")
+      .eq("pay_period_id", periodId);
+    throwIf(error, "Could not load timecard approvals");
+    return (data ?? []).map((r) => mapApproval(r as Record<string, unknown>));
+  }
+  async listTimecardDoubleApprovals(): Promise<HrTimecardDoubleApproval[]> {
+    const { data, error } = await this.client.rpc("list_timecard_double_approvals");
+    throwIf(error, "Could not check for time approved in two pay periods");
+    return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+      staffId: String(r.staff_id),
+      approvalId: String(r.approval_id),
+      payPeriodId: String(r.pay_period_id),
+      startsOn: String(r.starts_on),
+      endsOn: String(r.ends_on),
+      periodStatus: r.period_status as HrPayPeriod["status"],
+      otherApprovalId: String(r.other_approval_id),
+      otherPayPeriodId: String(r.other_pay_period_id),
+      otherStartsOn: String(r.other_starts_on),
+      otherEndsOn: String(r.other_ends_on),
+      otherPeriodStatus: r.other_period_status as HrPayPeriod["status"],
+      sharedPunches: Number(r.shared_punches ?? 0),
+    }));
+  }
+
+
+  async listTimecardEvents(periodId: string, staffId: string): Promise<HrTimecardEvent[]> {
+    // hr_timecard_events is written only by the server trigger on
+    // hr_timecard_approvals (no browser insert policy exists).
+    const { data, error } = await this.client
+      .from("hr_timecard_events")
+      .select("*")
+      .eq("agency_id", this.agencyId)
+      .eq("pay_period_id", periodId)
+      .eq("staff_id", staffId)
+      .order("created_at", { ascending: true });
+    throwIf(error, "Could not load the timecard history");
+    return (data ?? []).map((r) => mapTimecardEvent(r as Record<string, unknown>));
+  }
+
   async submitTimecard(periodId: string): Promise<HrTimecardApproval> {
     const existing = await this.getTimecardApproval(periodId, this.userId);
+    if (existing?.status === "approved") {
+      // T136: an approved timecard is only ever re-submitted with its changes
+      // since approval (the database guard admits nothing else).
+      if (existing.amendmentStatus !== "open") throw new Error(TIMECARD_ALREADY_APPROVED);
+      const { data, error } = await this.client
+        .from("hr_timecard_approvals")
+        .update({ amendment_status: "submitted" })
+        .eq("id", existing.id)
+        .select()
+        .single();
+      throwIf(error, "Could not re-submit the timecard");
+      return mapApproval(data as Record<string, unknown>);
+    }
     if (existing) {
       const { data, error } = await this.client
         .from("hr_timecard_approvals")
@@ -1938,27 +2630,61 @@ export class SupabaseHrStore implements HrStore {
     staffId: string,
     status: "approved" | "changes_requested",
     note?: string,
+    review?: TimecardReview,
+    opts?: { exceptionOverrideNote?: string | null },
   ): Promise<HrTimecardApproval> {
     const existing = await this.getTimecardApproval(periodId, staffId);
-    const base = {
-      status,
-      decided_by: this.userId,
-      decided_at: nowIso(),
-      note: note?.trim() ? note.trim() : null,
+    const trimmed = note?.trim() ? note.trim() : null;
+    // Time exception system: the override note rides the approval write; the
+    // database gate decides whether one is needed and logs it.
+    const override =
+      status === "approved" && opts?.exceptionOverrideNote?.trim()
+        ? { exception_override_note: opts.exceptionOverrideNote.trim() }
+        : {};
+    // The approval records what the reviewer saw; the server verifies the
+    // punch set and freezes it (20261209150000).
+    const frozen = (r: TimecardReview | undefined) => {
+      if (!r) throw new Error("Review the timecard's hours before approving it.");
+      return {
+        approved_punch_ids: r.punchIds,
+        approved_minutes: r.minutes,
+        approved_overtime_minutes: r.overtimeMinutes,
+      };
     };
-    if (existing) {
+    if (existing?.status === "approved") {
+      // T111: an approved timecard is settled. T136: unless it changed since
+      // approval and its owner re-submitted the changes. The database guard
+      // enforces both; checking here gives the reviewer the plain reason.
+      if (existing.amendmentStatus === "open") throw new Error(TIMECARD_CHANGED_SINCE_APPROVAL);
+      if (existing.amendmentStatus !== "submitted") throw new Error(TIMECARD_ALREADY_APPROVED);
+      if (status === "changes_requested" && !trimmed) throw new Error(TIMECARD_RETURN_NEEDS_REASON);
+      const patch =
+        status === "approved"
+          ? { amendment_status: null, note: trimmed, ...frozen(review), ...override }
+          : { amendment_status: "open", amendment_note: trimmed };
       const { data, error } = await this.client
         .from("hr_timecard_approvals")
-        .update(base)
+        .update(patch)
         .eq("id", existing.id)
         .select()
         .single();
       throwIf(error, "Could not decide the timecard");
       return mapApproval(data as Record<string, unknown>);
     }
+    // T459: only a submitted timecard is decided (the database's state gate
+    // refuses anything else; this gives the reviewer the same words sooner).
+    if (existing?.status !== "submitted") throw new Error(TIMECARD_NOT_SUBMITTED);
+    const base = {
+      status,
+      decided_by: this.userId,
+      decided_at: nowIso(),
+      note: trimmed,
+      ...(status === "approved" ? { ...frozen(review), ...override } : {}),
+    };
     const { data, error } = await this.client
       .from("hr_timecard_approvals")
-      .insert({ pay_period_id: periodId, staff_id: staffId, ...base })
+      .update(base)
+      .eq("id", existing.id)
       .select()
       .single();
     throwIf(error, "Could not decide the timecard");
@@ -2220,6 +2946,15 @@ export class SupabaseHrStore implements HrStore {
       .eq("agency_id", this.agencyId);
     throwIf(error, "Could not load binders");
     return (data ?? []).map((r) => mapBinder(r as Record<string, unknown>));
+  }
+
+  async getBackgroundAuthorization(staffId: string): Promise<BackgroundAuthorizationRecord | null> {
+    const { data, error } = await this.client.rpc("cover_sheet_for_staff", {
+      p_agency: this.agencyId,
+      p_staff: staffId,
+    });
+    throwIf(error, "Could not load the applicant cover sheet");
+    return (data as BackgroundAuthorizationRecord | null) ?? null;
   }
 
   async listBinderDocuments(staffId: string): Promise<BinderDocument[]> {
@@ -3301,6 +4036,102 @@ export class SupabaseHrStore implements HrStore {
     return mapOvertimeRules(data as Record<string, unknown>, this.agencyId);
   }
 
+  /* ------------------------- D53: per-site pay rates ---------------------- */
+
+  async listSitePayRates(): Promise<HrStaffSitePayRate[]> {
+    const { data, error } = await this.client
+      .from("hr_staff_site_pay_rates")
+      .select(SITE_PAY_RATE_COLUMNS)
+      .eq("agency_id", this.agencyId)
+      .order("staff_id", { ascending: true })
+      .order("site_id", { ascending: true });
+    throwIf(error, "Could not load pay rates");
+    return (data ?? []).map((r) => mapSitePayRate(r as Record<string, unknown>));
+  }
+
+  async setSitePayRate(staffId: string, siteId: string, hourlyRate: string): Promise<HrStaffSitePayRate> {
+    const rate = normalizePayRate(hourlyRate);
+    if (!staffId || !siteId) throw new Error("Choose a staff member and a site.");
+    const { data, error } = await this.client
+      .from("hr_staff_site_pay_rates")
+      .upsert(
+        {
+          agency_id: this.agencyId,
+          staff_id: staffId,
+          site_id: siteId,
+          // Sent as a string: PostgREST casts it to numeric without a float.
+          hourly_rate: rate,
+          updated_by: this.userId,
+        },
+        { onConflict: "agency_id,staff_id,site_id" },
+      )
+      .select(SITE_PAY_RATE_COLUMNS)
+      .single();
+    throwIf(error, "Could not save the pay rate");
+    return mapSitePayRate(data as Record<string, unknown>);
+  }
+
+  async removeSitePayRate(staffId: string, siteId: string): Promise<void> {
+    const { error } = await this.client
+      .from("hr_staff_site_pay_rates")
+      .delete()
+      .eq("agency_id", this.agencyId)
+      .eq("staff_id", staffId)
+      .eq("site_id", siteId);
+    throwIf(error, "Could not remove the pay rate");
+  }
+
+  /* --------------------- T261: payroll employee numbers ------------------- */
+
+  async listEmployeeNumbers(): Promise<HrStaffEmployeeNumber[]> {
+    const { data, error } = await this.client
+      .from("hr_staff_employee_numbers")
+      .select(EMPLOYEE_NUMBER_COLUMNS)
+      .eq("agency_id", this.agencyId)
+      .order("employee_number", { ascending: true });
+    if (error) throw new Error("Could not load employee numbers. Please try again.");
+    return (data ?? []).map((r) => mapEmployeeNumber(r as Record<string, unknown>));
+  }
+
+  async setEmployeeNumber(staffId: string, employeeNumber: string | number): Promise<HrStaffEmployeeNumber> {
+    const value = normalizeEmployeeNumber(employeeNumber);
+    if (!staffId) throw new Error("Choose a staff member.");
+    const { data, error } = await this.client.rpc("set_staff_employee_number", {
+      p_agency_id: this.agencyId,
+      p_staff_id: staffId,
+      p_employee_number: value,
+    });
+    if (error) throw new Error(employeeNumberWriteMessage(error, value));
+    const row = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | null | undefined;
+    // A write that answers with no row did not happen (never assume it did).
+    if (!row || Number(row.employee_number) !== value) {
+      throw new Error("Could not save the employee number. Please try again.");
+    }
+    return mapEmployeeNumber(row);
+  }
+
+  async ensureEmployeeNumbers(
+    staffIds: string[],
+  ): Promise<Pick<HrStaffEmployeeNumber, "staffId" | "employeeNumber">[]> {
+    const ids = [...new Set(staffIds.filter(Boolean))];
+    if (ids.length === 0) return [];
+    const { data, error } = await this.client.rpc("ensure_staff_employee_numbers", {
+      p_agency_id: this.agencyId,
+      p_staff_ids: ids,
+    });
+    if (error) {
+      throw new Error(
+        error.code === "42501"
+          ? "You don't have permission to export payroll."
+          : "Could not assign employee numbers for the export. Please try again.",
+      );
+    }
+    return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+      staffId: String(r.staff_id),
+      employeeNumber: Number(r.employee_number),
+    }));
+  }
+
   /* ------------------------------- Shift swaps --------------------------- */
 
   private async getSwap(id: string): Promise<HrShiftSwap> {
@@ -3361,6 +4192,20 @@ export class SupabaseHrStore implements HrStore {
 
   async createShiftSwap(input: ShiftSwapInput): Promise<HrShiftSwap> {
     this.assertSwapWritable();
+    if (input.onBehalfOfStaffId && input.onBehalfOfStaffId !== this.userId) {
+      // T651: the server checks the manager's scope and every swap rule,
+      // records who posted it and tells both people.
+      const { data, error } = await this.client.rpc("post_shift_swap_for", {
+        p_staff_id: input.onBehalfOfStaffId,
+        p_offered_shift_id: input.offeredShiftId,
+        p_requested_shift_id: input.requestedShiftId ?? null,
+        p_target_staff_id: input.targetStaffId ?? null,
+      });
+      throwIf(error, "Could not post the shift swap");
+      const row = Array.isArray(data) ? data[0] : data;
+      if (!row) throw new Error("Could not post the shift swap.");
+      return mapShiftSwap(row as Record<string, unknown>);
+    }
     const offered = await this.getShiftById(input.offeredShiftId);
     const targetId = input.targetStaffId ?? null;
     if (targetId !== null && targetId === this.userId) {
@@ -3483,19 +4328,22 @@ export class SupabaseHrStore implements HrStore {
       throw new Error("This shift swap has already been decided.");
     }
     if (approve) {
-      // Reassign through the existing shift-update path.
-      if (swap.requestedShiftId) {
-        if (!swap.targetStaffId) {
-          throw new Error("This swap has no one to assign the shift to.");
-        }
-        await this.updateShift(swap.offeredShiftId, { staffId: swap.targetStaffId });
-        await this.updateShift(swap.requestedShiftId, { staffId: swap.requesterId });
-      } else {
-        if (!swap.targetStaffId) {
-          throw new Error("This swap has no one to assign the shift to.");
-        }
-        await this.updateShift(swap.offeredShiftId, { staffId: swap.targetStaffId });
+      if (!swap.targetStaffId) {
+        throw new Error("This swap has no one to assign the shift to.");
       }
+      // T585/D72: one transaction (approve_shift_swap) moves both shifts
+      // and marks the swap approved — all of it lands or none of it does,
+      // under the caller's own row-level security. Each person gets one
+      // "swap approved" notice instead of a cancel + schedule pair.
+      const { data, error } = await this.client.rpc("approve_shift_swap", {
+        p_swap_id: id,
+        p_note: note?.trim() ? note.trim() : null,
+      });
+      if (error && isOverlapRefusal(error.message)) throw new ShiftOverlapError([]);
+      throwIf(error, "Could not approve the shift swap");
+      const row = Array.isArray(data) ? data[0] : data;
+      if (!row) throw new Error("Could not approve the shift swap.");
+      return mapShiftSwap(row as Record<string, unknown>);
     }
     const now = nowIso();
     const { data, error } = await this.client
@@ -3553,20 +4401,21 @@ export class SupabaseHrStore implements HrStore {
    *      staff_id = auth.uid(); a manager cannot file for another staffer.
    */
 
-  async verifyKioskPin(
+  async verifyKioskCredential(
     rawToken: string,
-    employeeId: string,
-    pin: string,
+    employeeNumber: string,
+    ssnLast4: string,
   ): Promise<KioskVerifyResult> {
-    // The raw token is hashed INSIDE the definer RPC; token hashes never
-    // leave the database. The RPC deliberately returns no site fields.
-    const { data, error } = await this.client.rpc("verify_kiosk_pin", {
+    // T262: the comparison happens ONLY inside the definer RPC, against the
+    // live employee number and last 4. The kiosk never receives the last 4;
+    // the token is hashed server-side; no site fields come back.
+    const { data, error } = await this.client.rpc("verify_kiosk_credential", {
       p_token: rawToken,
-      p_employee_id: employeeId.trim(),
-      p_pin: pin,
+      p_employee_number: employeeNumber.trim(),
+      p_ssn_last4: ssnLast4,
     });
-    throwIf(error, "Could not verify kiosk PIN");
-    return mapVerifyResult((data ?? {}) as VerifyKioskPinRow);
+    throwIf(error, "Could not check the kiosk sign-in");
+    return mapVerifyResult((data ?? {}) as VerifyKioskCredentialRow);
   }
 
   async resolveKioskToken(rawToken: string): Promise<KioskSite> {
@@ -3593,11 +4442,33 @@ export class SupabaseHrStore implements HrStore {
     };
   }
 
-  private kioskDayRange(punchedAt: string): { from: string; to: string } {
-    const d = new Date(punchedAt);
-    if (Number.isNaN(d.getTime())) throw new Error("Invalid punch time.");
-    const stamp = todayStamp(d);
-    return { from: `${stamp}T00:00:00`, to: `${stamp}T23:59:59.999` };
+  async kioskPunchState(token: string, pass: string): Promise<KioskPunchState> {
+    // A2: pass-gated definer RPC (migration 20261213230000_kiosk_punch_state).
+    // A sessionless kiosk gets ZERO rows from hr_punches (select is granted to
+    // authenticated only), so this is the only honest source of "is this
+    // person clocked in" on a kiosk device.
+    const { data, error } = await this.client.rpc("kiosk_punch_state", {
+      p_token: token,
+      p_pass: pass,
+    });
+    throwIf(error, "Could not load your clock status");
+    const row = (data ?? {}) as {
+      ok?: boolean;
+      staff_id?: string | null;
+      punches?: { kind?: string; punched_at?: string }[] | null;
+    };
+    if (!row.ok || row.staff_id == null) {
+      throw new Error(
+        "This kiosk sign-in is not valid. Sign in again with your employee number and last 4.",
+      );
+    }
+    const punches: GuardPunch[] = (row.punches ?? [])
+      .filter((p) => p && typeof p.punched_at === "string" && typeof p.kind === "string")
+      .map((p) => ({
+        kind: p.kind as HrPunch["kind"],
+        punchedAt: new Date(String(p.punched_at)).toISOString(),
+      }));
+    return kioskStateFromPunches(String(row.staff_id), punches);
   }
 
   async submitKioskPunch(
@@ -3607,9 +4478,27 @@ export class SupabaseHrStore implements HrStore {
     // The RPC is the ONLY punch-writing path for kiosk devices (anon has no
     // table policies). verification_method is stamped 'kiosk_pin'
     // server-side; no client method is accepted or sent.
-    const { from, to } = this.kioskDayRange(input.punchedAt);
-    const todays = await this.listPunches(input.staffId, from, to);
-    guardKioskPunch(todays, input.kind, input.punchedAt);
+    // A2: guard against the SERVER's record of this person (the old guard
+    // read hr_punches directly, which a sessionless kiosk sees as empty — so
+    // a second clock-in went straight through).
+    // Code ships with the Worker on merge; the migration is applied by hand.
+    // Until kiosk_punch_state exists, punches keep flowing exactly as before
+    // (unguarded) instead of every kiosk punch failing.
+    let state: KioskPunchState | null = null;
+    try {
+      state = await this.kioskPunchState(token, input.pass);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (!/PGRST202|could not find the function|function .*kiosk_punch_state.* does not exist/i.test(message)) {
+        throw err;
+      }
+    }
+    if (state) {
+      guardKioskPunchState(
+        kioskStateFromPunches(state.staffId, state.punches, input.punchedAt),
+        input.kind,
+      );
+    }
     const { data, error } = await this.client.rpc(
       "submit_kiosk_punch",
       buildSubmitKioskPunchParams(token, input),
@@ -3625,10 +4514,9 @@ export class SupabaseHrStore implements HrStore {
       .select("*")
       .eq("id", punchId)
       .maybeSingle();
-    if (fetchError) {
-      throw new Error(`Could not read the submitted punch: ${fetchError.message}`);
-    }
-    if (row) return mapPunch(row as Record<string, unknown>);
+    // A2: the punch is already committed here. A failed read-back must NOT
+    // throw — the kiosk would treat it as unsent, queue it and replay it.
+    if (!fetchError && row) return mapPunch(row as Record<string, unknown>);
     return {
       id: punchId,
       agencyId: this.agencyId,
@@ -3880,79 +4768,39 @@ export class SupabaseHrStore implements HrStore {
     );
   }
 
-  async issueClockCredential(
-    staffId: string,
-    employeeIdNumber: string,
-    pin: string,
-  ): Promise<HrClockCredential> {
-    assertPinFormat(pin);
-    if (!employeeIdNumber.trim()) {
-      throw new Error("An employee ID number is required.");
-    }
-    // bcrypt client-side (cost 10): the plaintext PIN never leaves the
-    // browser; the DB stores only pin_hash.
-    const pinHash = await bcrypt.hash(pin, 10);
-    const { data, error } = await this.client
-      .from("hr_clock_credentials")
-      .insert({
-        agency_id: this.agencyId,
-        staff_id: staffId,
-        employee_id_number: employeeIdNumber.trim(),
-        pin_hash: pinHash,
-        pin_updated_at: nowIso(),
-        updated_by: this.userId,
-      })
-      .select(CREDENTIAL_SAFE_COLUMNS)
-      .single();
-    throwIf(error, "Could not issue clock credential");
-    return mapCredential(data as Record<string, unknown>);
+  /* T262 clock sign-in admin: clock_sign_in_manage decides the seat (HR /
+   * administrator with members.invite) and never returns the digits. */
+  private async clockSignIn(
+    action: "list" | "set" | "clear" | "unlock",
+    staffId?: string,
+    last4?: string,
+  ): Promise<unknown> {
+    const { data, error } = await this.client.rpc("clock_sign_in_manage", {
+      p_agency: this.agencyId,
+      p_action: action,
+      p_staff: staffId ?? null,
+      p_last4: last4 ?? null,
+    });
+    if (error) throw new Error(error.message || "Could not update clock sign-in.");
+    return data;
   }
 
-  async resetClockPin(
-    staffId: string,
-    newPin: string,
-  ): Promise<HrClockCredential> {
-    assertPinFormat(newPin);
-    const pinHash = await bcrypt.hash(newPin, 10);
-    const { data, error } = await this.client
-      .from("hr_clock_credentials")
-      .update({
-        pin_hash: pinHash,
-        pin_updated_at: nowIso(),
-        failed_attempts: 0,
-        locked_until: null,
-        updated_by: this.userId,
-      })
-      .eq("staff_id", staffId)
-      .eq("agency_id", this.agencyId)
-      .select(CREDENTIAL_SAFE_COLUMNS)
-      .single();
-    throwIf(error, "Could not reset the PIN");
-    return mapCredential(data as Record<string, unknown>);
+  async listClockSignIn(): Promise<ClockSignInStatus[]> {
+    const rows = await this.clockSignIn("list");
+    return (Array.isArray(rows) ? rows : []).map((r) => mapClockSignIn(r as Record<string, unknown>));
   }
 
-  async listClockCredentials(): Promise<HrClockCredential[]> {
-    const { data, error } = await this.client
-      .from("hr_clock_credentials")
-      .select(CREDENTIAL_SAFE_COLUMNS)
-      .eq("agency_id", this.agencyId)
-      .order("staff_id", { ascending: true });
-    throwIf(error, "Could not load clock credentials");
-    return (data ?? []).map((r) =>
-      mapCredential(r as Record<string, unknown>),
-    );
+  async setClockSsnLast4(staffId: string, last4: string): Promise<ClockSignInStatus> {
+    const digits = normalizeSsnLast4(last4);
+    return mapClockSignIn((await this.clockSignIn("set", staffId, digits)) as Record<string, unknown>);
   }
 
-  async unlockCredential(staffId: string): Promise<HrClockCredential> {
-    const { data, error } = await this.client
-      .from("hr_clock_credentials")
-      .update({ failed_attempts: 0, locked_until: null })
-      .eq("staff_id", staffId)
-      .eq("agency_id", this.agencyId)
-      .select(CREDENTIAL_SAFE_COLUMNS)
-      .single();
-    throwIf(error, "Could not unlock the credential");
-    return mapCredential(data as Record<string, unknown>);
+  async clearClockSsnLast4(staffId: string): Promise<ClockSignInStatus> {
+    return mapClockSignIn((await this.clockSignIn("clear", staffId)) as Record<string, unknown>);
+  }
+
+  async unlockClockSignIn(staffId: string): Promise<ClockSignInStatus> {
+    return mapClockSignIn((await this.clockSignIn("unlock", staffId)) as Record<string, unknown>);
   }
 
   private async listSitePunchesToday(
@@ -4044,6 +4892,9 @@ export class SupabaseHrStore implements HrStore {
     approve: boolean,
     note?: string,
   ): Promise<HrMissedPunchReport> {
+    // Time exception system: a denial needs a note the employee can read
+    // (the database refuses one without it too).
+    if (missedPunchDenyNeedsNote(approve, note)) throw new Error(MISSED_PUNCH_DENY_NOTE_REQUIRED);
     // One transaction in the database: the punches, their correction records
     // and the decision all save, or none do.
     const { data, error } = await this.client.rpc("decide_missed_punch_report", {
@@ -4053,6 +4904,28 @@ export class SupabaseHrStore implements HrStore {
     });
     throwIf(error, "Could not decide the missed-punch report");
     return mapMissedReport(data as Record<string, unknown>);
+  }
+
+  async listTimeExceptions(range: { from: string; to: string }): Promise<TimeException[]> {
+    // Derived server-side (private.derive_time_exceptions) for exactly the
+    // houses the caller's scope covers; the statuses are joined here by the
+    // one shared rule (buildTimeExceptions).
+    const { data, error } = await this.client.rpc("list_time_exceptions", {
+      p_from: range.from,
+      p_to: range.to,
+    });
+    throwIf(error, "Could not load time exceptions");
+    return timeExceptionsFromPayload((data ?? {}) as Record<string, unknown>, range);
+  }
+
+  async acknowledgeTimeException(exceptionKey: string, note: string): Promise<TimeExceptionAck> {
+    if (!note.trim()) throw new Error(TIME_EXCEPTION_ACK_NOTE_REQUIRED);
+    const { data, error } = await this.client.rpc("acknowledge_time_exception", {
+      p_key: exceptionKey,
+      p_note: note.trim(),
+    });
+    throwIf(error, "Could not acknowledge the exception");
+    return mapTimeExceptionAck(data as Record<string, unknown>);
   }
 
   async getPunchRules(): Promise<HrPunchRules> {
@@ -4120,6 +4993,8 @@ interface LocalBucket {
   corrections: HrPunchCorrection[];
   periods: HrPayPeriod[];
   approvals: HrTimecardApproval[];
+  /** T108/T109: append-only timecard decision history (absent in older buckets). */
+  timecardEvents: HrTimecardEvent[];
   documents: HrDocument[];
   acks: HrDocumentAck[];
   timeOff: HrTimeOffRequest[];
@@ -4141,11 +5016,30 @@ interface LocalBucket {
   policies: HrAccrualPolicy[];
   ledger: HrAccrualLedgerEntry[];
   overtimeRules: HrOvertimeRules | null;
+  /** D53: per-site pay rates (mirrors hr_staff_site_pay_rates). */
+  payRates: HrStaffSitePayRate[];
+  /** T261: payroll employee numbers (mirrors hr_staff_employee_numbers). */
+  employeeNumbers: HrStaffEmployeeNumber[];
+  /** T261: every number ever issued and to whom (numbers are never reused). */
+  employeeNumberLedger: { employeeNumber: number; staffId: string }[];
   swaps: HrShiftSwap[];
   /* Kiosk time clock (Worker 3) */
   kioskTokens: LocalKioskTokenRow[];
+  /** Legacy PIN credentials: only the remote-punch list's ID numbers read them now. */
   credentials: LocalCredentialRow[];
+  /** T262: HR-entered SSN last 4 (local demo/test mirror of private.hr_staff_ssn_last4). */
+  ssnLast4: LocalSsnLast4Row[];
+  /** T262: per-number lockouts (mirror of private.hr_kiosk_credential_lockouts). */
+  credentialLockouts: LocalCredentialLockoutRow[];
+  /** T262: clock passes, digest only (mirror of private.hr_kiosk_clock_passes). */
+  clockPasses: LocalClockPassRow[];
+  /** T262: kiosk sign-in audit (mirror of hr_kiosk_audit). Never holds a last 4. */
+  kioskAudit: LocalKioskAuditRow[];
+  /** Display-name hints for the local kiosk (test seed only; not a DB column). */
+  kioskDisplayNames?: Record<string, string>;
   missedReports: HrMissedPunchReport[];
+  /** Time exception system: stored acknowledgments (mirrors hr_time_exception_acks). */
+  timeExceptionAcks: TimeExceptionAck[];
   punchRules: HrPunchRules | null;
   /** True once the kiosk test seed has been written (tests only). */
   kioskTestSeeded?: boolean;
@@ -4196,12 +5090,43 @@ interface LocalKioskTokenRow extends HrKioskToken {
   siteName?: string;
 }
 
-/** Local credential row: safe fields + the bcrypt PIN hash (never exposed). */
+/** Legacy local credential row (pre-T262 PIN store); only its ID number is read. */
 interface LocalCredentialRow extends HrClockCredential {
-  /** Display hint; not a DB column. */
   displayName?: string;
-  /** bcrypt hash — never exposed through any method. */
-  pinHash: string;
+  pinHash?: string;
+}
+
+interface LocalSsnLast4Row {
+  agencyId: string;
+  staffId: string;
+  last4: string;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+interface LocalCredentialLockoutRow {
+  agencyId: string;
+  employeeNumber: string;
+  failedAttempts: number;
+  lockedUntil: string | null;
+}
+
+interface LocalClockPassRow {
+  passHash: string;
+  tokenId: string;
+  staffId: string;
+  issuedAt: string;
+  expiresAt: string;
+}
+
+export interface LocalKioskAuditRow {
+  agencyId: string;
+  siteId: string | null;
+  tokenId: string | null;
+  employeeNumber: string;
+  event: "credential_ok" | "credential_failed" | "credential_locked" | "credential_missing";
+  detail: string | null;
+  attemptedAt: string;
 }
 
 function emptyBucket(): LocalBucket {
@@ -4211,6 +5136,7 @@ function emptyBucket(): LocalBucket {
     corrections: [],
     periods: [],
     approvals: [],
+    timecardEvents: [],
     documents: [],
     acks: [],
     timeOff: [],
@@ -4220,10 +5146,18 @@ function emptyBucket(): LocalBucket {
     policies: [],
     ledger: [],
     overtimeRules: null,
+    payRates: [],
+    employeeNumbers: [],
+    employeeNumberLedger: [],
     swaps: [],
     kioskTokens: [],
     credentials: [],
+    ssnLast4: [],
+    credentialLockouts: [],
+    clockPasses: [],
+    kioskAudit: [],
     missedReports: [],
+    timeExceptionAcks: [],
     punchRules: null,
     remoteGrants: [],
     evidence: {},
@@ -5056,6 +5990,33 @@ type LocalRoot = Record<string, Record<string, LocalBucket>>;
 
 const PERIOD_LOCKED = "This pay period is locked. Reopen it first.";
 const PERIOD_EXPORTED = "This pay period was already sent to payroll. Reopen it first.";
+/** Mirrors private.punch_lock_reason for an approved timecard (T111: no return path). */
+
+/** "a clock-in at Dec 9, 2026, 12:13 AM" — mirrors private.describe_punch. */
+function describeLocalPunch(kind: HrPunch["kind"], iso: string): string {
+  const label =
+    kind === "in"
+      ? "a clock-in"
+      : kind === "out"
+        ? "a clock-out"
+        : kind === "break_in"
+          ? "a break start"
+          : kind === "break_out"
+            ? "a break end"
+            : "a punch";
+  const d = new Date(iso);
+  const when = Number.isNaN(d.getTime())
+    ? iso
+    : d.toLocaleString("en-US", {
+        timeZone: "America/Chicago",
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      });
+  return `${label} at ${when}`;
+}
 
 class LocalHrStore implements HrStore {
   private memory: LocalBucket | null = null;
@@ -5100,15 +6061,27 @@ class LocalHrStore implements HrStore {
         if (!Array.isArray(bucket.ledger)) bucket.ledger = [];
         if (!Array.isArray(bucket.swaps)) bucket.swaps = [];
         if (bucket.overtimeRules === undefined) bucket.overtimeRules = null;
+        // Buckets written before D53 per-site pay rates have no rates array.
+        if (!Array.isArray(bucket.payRates)) bucket.payRates = [];
+        // Buckets written before T261 have no employee numbers.
+        if (!Array.isArray(bucket.employeeNumbers)) bucket.employeeNumbers = [];
+        if (!Array.isArray(bucket.employeeNumberLedger)) bucket.employeeNumberLedger = [];
         // Buckets written before the kiosk build existed have no kiosk arrays.
         if (!Array.isArray(bucket.kioskTokens)) bucket.kioskTokens = [];
         if (!Array.isArray(bucket.credentials)) bucket.credentials = [];
+        // Buckets written before T262 have no derived-credential arrays.
+        if (!Array.isArray(bucket.ssnLast4)) bucket.ssnLast4 = [];
+        if (!Array.isArray(bucket.credentialLockouts)) bucket.credentialLockouts = [];
+        if (!Array.isArray(bucket.clockPasses)) bucket.clockPasses = [];
+        if (!Array.isArray(bucket.kioskAudit)) bucket.kioskAudit = [];
         if (!Array.isArray(bucket.missedReports)) bucket.missedReports = [];
+        if (!Array.isArray(bucket.timeExceptionAcks)) bucket.timeExceptionAcks = [];
         if (bucket.punchRules === undefined) bucket.punchRules = null;
         // Buckets written before remote-punch grants existed have no grants array.
         if (!Array.isArray(bucket.remoteGrants)) bucket.remoteGrants = [];
         // Buckets written before the time-off lifecycle existed have no events array.
         if (!Array.isArray(bucket.timeOffEvents)) bucket.timeOffEvents = [];
+        if (!Array.isArray(bucket.timecardEvents)) bucket.timecardEvents = [];
         // Buckets written before compliance evidence existed have no evidence map.
         if (!bucket.evidence || typeof bucket.evidence !== "object") bucket.evidence = {};
         // Buckets written before the New Hire Binder existed have no binder data.
@@ -5312,6 +6285,10 @@ class LocalHrStore implements HrStore {
     return [...byId.values()];
   }
 
+  async hasAnyShift(): Promise<boolean> {
+    return this.agencyShifts().some((s) => s.status !== "cancelled");
+  }
+
   async listShifts(fromIso: string, toIso: string, siteId?: string): Promise<HrShift[]> {
     return this.agencyShifts()
       .filter(
@@ -5326,9 +6303,21 @@ class LocalHrStore implements HrStore {
   async createShift(input: HrShiftInput): Promise<HrShift> {
     const spanProblem = hrShiftSpanProblem(input.startsAt, input.endsAt);
     if (spanProblem) throw new Error(spanProblem);
+    // T585: the same overlap rule the hosted trigger enforces.
+    const overlapReason = input.overlapReason?.trim() || null;
+    if (input.status !== "cancelled" && !overlapReason) {
+      const clashes = findShiftOverlaps(
+        { id: null, staffId: input.staffId, startsAt: input.startsAt, endsAt: input.endsAt },
+        this.agencyShifts(),
+      );
+      if (clashes.length) throw new ShiftOverlapError(clashes);
+    }
     return this.mutate((b) => {
       const shift: HrShift = {
         ...input,
+        notes: overlapReason ? notesWithOverlapReason(input.notes, overlapReason) : input.notes,
+        overlapReason,
+        acknowledgedAt: null,
         id: newId(),
         agencyId: this.agencyId,
         createdBy: input.createdBy ?? this.userId,
@@ -5346,10 +6335,44 @@ class LocalHrStore implements HrStore {
       ?? claimed;
     if (!current) throw new Error("Shift not found.");
 
-    const updated = { ...current, ...patch };
+    const updated: HrShift = { ...current, ...patch };
     if (patch.startsAt !== undefined || patch.endsAt !== undefined) {
       const spanProblem = hrShiftSpanProblem(updated.startsAt, updated.endsAt);
       if (spanProblem) throw new Error(spanProblem);
+    }
+    // T585: overlap rule (mirrors the hosted store and trigger). A reason
+    // justifies the overlap it was written for: a new time, house or person
+    // clears a carried-over reason and is checked again.
+    const overlapReason = patch.overlapReason?.trim() || null;
+    const relocated =
+      updated.staffId !== current.staffId ||
+      Date.parse(updated.startsAt) !== Date.parse(current.startsAt) ||
+      Date.parse(updated.endsAt) !== Date.parse(current.endsAt) ||
+      updated.siteId !== current.siteId;
+    if (overlapReason) {
+      updated.overlapReason = overlapReason;
+      updated.notes = notesWithOverlapReason(updated.notes, overlapReason);
+    } else if (relocated) {
+      updated.overlapReason = null;
+    } else {
+      updated.overlapReason = current.overlapReason ?? null;
+    }
+    // Checked when the placement or status changes, as the hosted trigger
+    // does; a notes-only edit never re-judges an older overlap.
+    const checksOverlap =
+      relocated || (patch.status !== undefined && patch.status !== current.status);
+    if (checksOverlap && updated.status !== "cancelled" && !updated.overlapReason) {
+      const clashes = findShiftOverlaps(updated, this.agencyShifts());
+      if (clashes.length) throw new ShiftOverlapError(clashes);
+    }
+    // D72: a new time, house or person needs a fresh "Got it".
+    if (
+      updated.staffId !== current.staffId ||
+      updated.startsAt !== current.startsAt ||
+      updated.endsAt !== current.endsAt ||
+      updated.siteId !== current.siteId
+    ) {
+      updated.acknowledgedAt = null;
     }
     // The agency schedule can show rows created in another local user's
     // bucket. Update the persisted copies and any in-memory pickup fallback.
@@ -5371,16 +6394,27 @@ class LocalHrStore implements HrStore {
     forgetClaimedShift(this.agencyId, id);
   }
 
+  async acknowledgeShift(id: string): Promise<HrShift> {
+    const buckets = this.loadAllBuckets();
+    const current = Object.values(buckets).flatMap((bucket) => bucket.shifts ?? []).find((shift) => shift.id === id);
+    if (!current) throw new Error("Shift not found.");
+    if (current.staffId !== this.userId) throw new Error("Only the person on this shift can confirm it.");
+    if (current.status !== "published") throw new Error("This shift is not on your schedule.");
+    const updated: HrShift = { ...current, acknowledgedAt: current.acknowledgedAt ?? nowIso() };
+    for (const [owner, bucket] of Object.entries(buckets)) {
+      if (!bucket.shifts?.some((shift) => shift.id === id)) continue;
+      bucket.shifts = bucket.shifts.map((shift) => (shift.id === id ? updated : shift));
+      this.saveBucketFor(owner, bucket);
+    }
+    return updated;
+  }
+
   async listPunches(staffId: string, fromIso: string, toIso: string): Promise<HrPunch[]> {
     return this.load()
       .punches.filter(
         (p) => p.staffId === staffId && p.punchedAt >= fromIso && p.punchedAt <= toIso,
       )
       .sort((a, b) => (a.punchedAt < b.punchedAt ? -1 : 1));
-  }
-
-  private dayRange(d = new Date()): { from: string; to: string } {
-    return punchDayRange(d);
   }
 
   /**
@@ -5401,7 +6435,9 @@ class LocalHrStore implements HrStore {
 
   async clockIn(note?: string): Promise<HrPunch> {
     await this.requireRemotePunchGrantLocal("in");
-    const { from, to } = this.dayRange();
+    // T544: the open clock-in may predate today (an evening or overnight
+    // shift) — read the same lookback the kiosk does, never just today.
+    const { from, to } = punchStateWindow();
     const todays = await this.listPunches(this.userId, from, to);
     validateClockIn(todays, nowIso());
     return this.mutate((b) => {
@@ -5427,7 +6463,9 @@ class LocalHrStore implements HrStore {
 
   async clockOut(note?: string): Promise<HrPunch> {
     await this.requireRemotePunchGrantLocal("out");
-    const { from, to } = this.dayRange();
+    // T544: the open clock-in may predate today (an evening or overnight
+    // shift) — read the same lookback the kiosk does, never just today.
+    const { from, to } = punchStateWindow();
     const todays = await this.listPunches(this.userId, from, to);
     validateClockOut(todays);
     return this.mutate((b) => {
@@ -5469,18 +6507,77 @@ class LocalHrStore implements HrStore {
     for (const period of rollPayPeriodsForward(b.periods, dateKeyOf(punch.punchedAt, "America/Chicago"))) {
       b.periods.push({ ...period, id: newId(), agencyId: this.agencyId });
     }
+    this.noteTimecardAmendment(b, null, punch, punch.createdBy ?? this.userId);
   }
 
-  /** Mirrors private.punch_lock_reason: why this time cannot change. */
-  private assertTimeOpen(b: LocalBucket, staffId: string, atIso: string) {
+  /**
+   * Mirrors private.punch_lock_reason: why this time cannot change. T136: an
+   * approved timecard no longer refuses the change — the change becomes an
+   * amendment (noteTimecardAmendment) and the approval keeps its snapshot.
+   */
+  private assertTimeOpen(b: LocalBucket, _staffId: string, atIso: string) {
     const day = dateKeyOf(atIso, "America/Chicago");
     for (const p of b.periods) {
       if (day < p.startsOn || day > p.endsOn) continue;
       if (p.status === "exported") throw new Error(PERIOD_EXPORTED);
       if (p.status === "locked") throw new Error(PERIOD_LOCKED);
-      if (b.approvals.some((a) => a.payPeriodId === p.id && a.staffId === staffId && a.status === "approved")) {
-        throw new Error("This timecard is approved. Return it for changes first.");
-      }
+    }
+  }
+
+  /**
+   * T136 — mirrors private.open_timecard_amendment: a punch recorded,
+   * changed or removed after a timecard's approval never touches the
+   * approved record. It marks the timecard "changed since approval" and
+   * writes what changed to the timecard's history.
+   */
+  private noteTimecardAmendment(
+    b: LocalBucket,
+    before: HrApprovedPunch | null,
+    after: HrPunch | null,
+    actorId: string,
+  ) {
+    const staffId = after?.staffId ?? null;
+    const inPeriod = (period: HrPayPeriod | undefined, iso: string | undefined) => {
+      if (!period || !iso) return false;
+      const day = dateKeyOf(iso, "America/Chicago");
+      return day >= period.startsOn && day <= period.endsOn;
+    };
+    if (before && after && before.kind === after.kind && Date.parse(before.punchedAt) === Date.parse(after.punchedAt)) {
+      return;
+    }
+    const change = !before && after
+      ? `${describeLocalPunch(after.kind, after.punchedAt)} was recorded`
+      : before && after
+        ? `${describeLocalPunch(before.kind, before.punchedAt)} was changed to ${describeLocalPunch(after.kind, after.punchedAt)}`
+        : before
+          ? `${describeLocalPunch(before.kind, before.punchedAt)} was removed`
+          : "";
+    if (!change) return;
+    const at = nowIso();
+    for (const approval of b.approvals) {
+      if (approval.status !== "approved") continue;
+      const period = b.periods.find((p) => p.id === approval.payPeriodId);
+      const touches =
+        (approval.staffId === staffId && inPeriod(period, after?.punchedAt)) ||
+        (before != null &&
+          (approval.approvedPunchIds?.includes(before.id) ||
+            (approval.staffId === staffId && inPeriod(period, before.punchedAt))));
+      if (!touches) continue;
+      approval.amendmentStatus = "open";
+      approval.amendmentOpenedAt = approval.amendmentOpenedAt ?? at;
+      approval.amendmentSubmittedAt = null;
+      b.timecardEvents.push({
+        id: newId(),
+        approvalId: approval.id,
+        payPeriodId: approval.payPeriodId,
+        staffId: approval.staffId,
+        actorId,
+        event: "amended",
+        note: null,
+        createdAt: at,
+        minutes: null,
+        detail: `Changed since approval: ${change}.`,
+      });
     }
   }
 
@@ -5546,13 +6643,15 @@ class LocalHrStore implements HrStore {
     punchId: string,
     change: { kind: ManagerPunchKind; punchedAt: string; reason: string },
   ): Promise<HrPunch> {
-    validateManagerPunch(change);
     return this.mutate((b) => {
       const punch = b.punches.find((p) => p.id === punchId && p.agencyId === this.agencyId);
       if (!punch) throw new Error("Punch not found.");
+      // D59: a break kind passes only unchanged (hr_punches_0_no_new_break).
+      validateManagerPunch(change, punch.kind);
       if (punch.staffId === this.userId) throw new Error("Someone else must change your own time.");
       this.assertTimeOpen(b, punch.staffId, punch.punchedAt);
       this.assertTimeOpen(b, punch.staffId, change.punchedAt);
+      const before: HrApprovedPunch = { id: punch.id, kind: punch.kind, punchedAt: punch.punchedAt };
       b.corrections.push({
         id: newId(),
         punchId,
@@ -5572,6 +6671,7 @@ class LocalHrStore implements HrStore {
       for (const period of rollPayPeriodsForward(b.periods, dateKeyOf(change.punchedAt, "America/Chicago"))) {
         b.periods.push({ ...period, id: newId(), agencyId: this.agencyId });
       }
+      this.noteTimecardAmendment(b, before, punch, this.userId);
       return { ...punch };
     });
   }
@@ -5614,8 +6714,10 @@ class LocalHrStore implements HrStore {
         const nextAt = c.requestedAt ?? punch.punchedAt;
         this.assertTimeOpen(b, punch.staffId, punch.punchedAt);
         this.assertTimeOpen(b, punch.staffId, nextAt);
+        const before: HrApprovedPunch = { id: punch.id, kind: punch.kind, punchedAt: punch.punchedAt };
         punch.kind = c.requestedKind ?? punch.kind;
         punch.punchedAt = nextAt;
+        this.noteTimecardAmendment(b, before, punch, this.userId);
       }
       c.status = approve ? "approved" : "denied";
       c.reviewedBy = this.userId;
@@ -5631,6 +6733,10 @@ class LocalHrStore implements HrStore {
 
   async createPayPeriod(startsOn: string, endsOn: string): Promise<HrPayPeriod> {
     return this.mutate((b) => {
+      if (endsOn < startsOn) throw new Error("The end date can't be before the start date.");
+      // T457: mirrors private.guard_hr_pay_period_overlap.
+      const other = overlappingPayPeriod(b.periods, startsOn, endsOn);
+      if (other) throw new Error(payPeriodOverlapMessage(other));
       const period: HrPayPeriod = {
         id: newId(),
         agencyId: this.agencyId,
@@ -5645,13 +6751,33 @@ class LocalHrStore implements HrStore {
     });
   }
 
-  private setPeriodStatus(id: string, status: HrPayPeriod["status"]): HrPayPeriod {
+  /** Mirrors private.guard_hr_pay_period's transition rules (D64). */
+  private setPeriodStatus(id: string, status: HrPayPeriod["status"], reopenReason?: string): HrPayPeriod {
     return this.mutate((b) => {
       const p = b.periods.find((x) => x.id === id);
       if (!p) throw new Error("Pay period not found.");
+      if (status === "exported" && p.status === "open") {
+        throw new Error("Lock the pay period before exporting it.");
+      }
+      if (status === "locked" && p.status === "exported") {
+        throw new Error("An exported pay period can only be reopened.");
+      }
+      if (status === "open" && p.status !== "open") {
+        const why = (reopenReason ?? "").trim();
+        if (!why) throw new Error("Say why this pay period is being reopened.");
+        p.reopenReason = why;
+        p.reopenedBy = this.userId;
+        p.reopenedAt = nowIso();
+        p.lockedBy = null;
+        p.lockedAt = null;
+      } else if (status !== "open") {
+        p.lockedBy = this.userId;
+        p.lockedAt = nowIso();
+        p.reopenReason = null;
+        p.reopenedBy = null;
+        p.reopenedAt = null;
+      }
       p.status = status;
-      p.lockedBy = status === "open" ? null : this.userId;
-      p.lockedAt = status === "open" ? null : nowIso();
       return p;
     });
   }
@@ -5664,19 +6790,127 @@ class LocalHrStore implements HrStore {
     return this.setPeriodStatus(id, "exported");
   }
 
-  async reopenPayPeriod(id: string): Promise<HrPayPeriod> {
-    return this.setPeriodStatus(id, "open");
+  async reopenPayPeriod(id: string, reason: string): Promise<HrPayPeriod> {
+    return this.setPeriodStatus(id, "open", reason);
   }
 
   async getTimecardApproval(
     periodId: string,
     staffId: string,
   ): Promise<HrTimecardApproval | null> {
-    return (
-      this.load().approvals.find(
-        (a) => a.payPeriodId === periodId && a.staffId === staffId,
-      ) ?? null
+    const found = this.load().approvals.find(
+      (a) => a.payPeriodId === periodId && a.staffId === staffId,
     );
+    // A copy: a caller holding this row must never see a later decision on
+    // the stored object change under it.
+    return found ? { ...found } : null;
+  }
+
+  async listTimecardApprovals(periodId: string): Promise<HrTimecardApproval[]> {
+    return this.load()
+      .approvals.filter((a) => a.payPeriodId === periodId)
+      .map((a) => ({ ...a }));
+  }
+
+  async listTimecardDoubleApprovals(): Promise<HrTimecardDoubleApproval[]> {
+    const b = this.load();
+    return listDoubleApprovals(b.periods, b.approvals);
+  }
+
+  /** T459: punches whose agency day falls in the period (the server's set). */
+  private periodPunchCount(b: LocalBucket, period: HrPayPeriod, staffId: string): number {
+    return b.punches.filter((p) => {
+      if (p.staffId !== staffId) return false;
+      const day = dateKeyOf(p.punchedAt, "America/Chicago");
+      return day >= period.startsOn && day <= period.endsOn;
+    }).length;
+  }
+
+  /** T457: mirrors private.timecard_double_approval. */
+  private assertNotApprovedElsewhere(b: LocalBucket, approval: HrTimecardApproval) {
+    const hit = findDoubleApproval({
+      periods: b.periods,
+      approvals: b.approvals,
+      approvalId: approval.id,
+      periodId: approval.payPeriodId,
+      staffId: approval.staffId,
+      punchIds: approval.approvedPunchIds ?? [],
+    });
+    if (hit) throw new Error(doubleApprovalMessage(hit.period));
+  }
+
+  async listTimecardEvents(periodId: string, staffId: string): Promise<HrTimecardEvent[]> {
+    return this.load()
+      .timecardEvents.filter((e) => e.payPeriodId === periodId && e.staffId === staffId)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map((e) => ({ ...e }));
+  }
+
+  /** T108/T109: append one attributed entry to a timecard's history. */
+  private recordTimecardEvent(
+    b: LocalBucket,
+    approval: HrTimecardApproval,
+    event: HrTimecardEvent["event"],
+    at: string,
+  ) {
+    const note =
+      event === "submitted" || event === "resubmitted"
+        ? null
+        : event === "amendment_returned"
+          ? (approval.amendmentNote ?? null)
+          : approval.note;
+    b.timecardEvents.push({
+      id: newId(),
+      approvalId: approval.id,
+      payPeriodId: approval.payPeriodId,
+      staffId: approval.staffId,
+      actorId: this.userId,
+      event,
+      note,
+      createdAt: at,
+      minutes: event === "approved" || event === "reapproved" ? (approval.approvedMinutes ?? null) : null,
+      detail: null,
+    });
+  }
+
+  /**
+   * T136 — mirrors private.freeze_timecard_approval: the reviewed punch set
+   * must cover every punch of the period, and the snapshot is taken here.
+   */
+  private freezeApproval(b: LocalBucket, approval: HrTimecardApproval, given: TimecardReview | undefined) {
+    const period = b.periods.find((p) => p.id === approval.payPeriodId);
+    const own = b.punches.filter((p) => p.staffId === approval.staffId);
+    const current = own.filter((p) => {
+      if (!period) return false;
+      const day = dateKeyOf(p.punchedAt, "America/Chicago");
+      return day >= period.startsOn && day <= period.endsOn;
+    });
+    // The app always sends what the reviewer saw. A scripted local caller
+    // that sends nothing is reviewed against the punches as they are now —
+    // the same as the server's no-user path (the hosted store and the
+    // database require the review).
+    const review: TimecardReview = given ?? {
+      punchIds: current.map((p) => p.id),
+      ...(() => {
+        const summary = period ? summarizePayPeriod(own, period) : null;
+        return { minutes: summary?.totalMinutes ?? 0, overtimeMinutes: summary?.overtimeMinutes ?? 0 };
+      })(),
+    };
+    const reviewed = new Set(review.punchIds);
+    if (
+      current.some((p) => !reviewed.has(p.id)) ||
+      review.punchIds.some((id) => !own.some((p) => p.id === id))
+    ) {
+      throw new Error(TIMECARD_CHANGED_WHILE_REVIEWING);
+    }
+    if (review.minutes < 0 || review.overtimeMinutes < 0 || review.overtimeMinutes > review.minutes) {
+      throw new Error("The approved hours are not valid.");
+    }
+    const ids = [...reviewed].sort();
+    approval.approvedPunchIds = ids;
+    approval.approvedPunches = approvedPunchSnapshot(own, ids);
+    approval.approvedMinutes = review.minutes;
+    approval.approvedOvertimeMinutes = review.overtimeMinutes;
   }
 
   async submitTimecard(periodId: string): Promise<HrTimecardApproval> {
@@ -5688,25 +6922,44 @@ class LocalHrStore implements HrStore {
         (a) => a.payPeriodId === periodId && a.staffId === this.userId,
       );
       if (approval?.status === "approved") {
-        throw new Error("This timecard is approved. Ask a reviewer to return it first.");
+        // T136: only the changes since approval are re-submitted; the
+        // approved record stays as it is until someone re-approves them.
+        if (approval.amendmentStatus !== "open") throw new Error("This timecard is already approved.");
+        const at = nowIso();
+        approval.amendmentStatus = "submitted";
+        approval.amendmentSubmittedAt = at;
+        this.recordTimecardEvent(b, approval, "resubmitted", at);
+        return { ...approval };
       }
+      // T459: mirrors private.gate_hr_timecard_state.
+      if (period && approval?.status !== "submitted") {
+        if (period.startsOn > agencyToday()) throw new Error(periodNotStartedMessage(period.startsOn));
+        if (
+          this.periodPunchCount(b, period, this.userId) === 0 &&
+          !hasPaidLeaveInPeriod(b.timeOff, this.userId, period)
+        ) {
+          throw new Error(TIMECARD_NOTHING_TO_SUBMIT);
+        }
+      }
+      const at = nowIso();
       if (approval) {
         approval.status = "submitted";
-        approval.submittedAt = nowIso();
-        return approval;
+        approval.submittedAt = at;
+      } else {
+        approval = {
+          id: newId(),
+          payPeriodId: periodId,
+          staffId: this.userId,
+          status: "submitted",
+          submittedAt: at,
+          decidedBy: null,
+          decidedAt: null,
+          note: null,
+        };
+        b.approvals.push(approval);
       }
-      approval = {
-        id: newId(),
-        payPeriodId: periodId,
-        staffId: this.userId,
-        status: "submitted",
-        submittedAt: nowIso(),
-        decidedBy: null,
-        decidedAt: null,
-        note: null,
-      };
-      b.approvals.push(approval);
-      return approval;
+      this.recordTimecardEvent(b, approval, "submitted", at);
+      return { ...approval };
     });
   }
 
@@ -5715,37 +6968,87 @@ class LocalHrStore implements HrStore {
     staffId: string,
     status: "approved" | "changes_requested",
     note?: string,
+    review?: TimecardReview,
+    opts?: { exceptionOverrideNote?: string | null },
   ): Promise<HrTimecardApproval> {
     if (staffId === this.userId) throw new Error("Someone else must decide your own timecard.");
+    // Time exception system: never approve silently over pending critical
+    // exceptions (the database gate's local mirror).
+    let overrideNote: string | null = null;
+    if (status === "approved") {
+      const period = this.load().periods.find((p) => p.id === periodId);
+      if (period) {
+        const rows = (await this.listTimeExceptions({ from: period.startsOn, to: period.endsOn }))
+          .filter((r) => r.staffId === staffId);
+        const pendingCritical = rows.filter((r) => r.status === "pending" && r.severity === "critical").length;
+        const problem = timeExceptionOverrideProblem(pendingCritical, opts?.exceptionOverrideNote);
+        if (problem) throw new Error(problem);
+        if (pendingCritical > 0) overrideNote = opts!.exceptionOverrideNote!.trim();
+      }
+    }
     return this.mutate((b) => {
       let approval = b.approvals.find(
         (a) => a.payPeriodId === periodId && a.staffId === staffId,
       );
       const period = b.periods.find((p) => p.id === periodId);
       if (period?.status === "exported") throw new Error(PERIOD_EXPORTED);
-      if (approval?.status === "approved" && status === "changes_requested") {
-        if (period?.status === "locked") throw new Error(PERIOD_LOCKED);
-        if (!note?.trim()) throw new Error("Say why this approved timecard is being returned.");
-      }
-      if (!approval) {
-        approval = {
-          id: newId(),
-          payPeriodId: periodId,
-          staffId,
-          status,
-          submittedAt: null,
+      const at = nowIso();
+      const trimmed = note?.trim() ? note.trim() : null;
+      // T111: an approved timecard is settled — no second approval (which
+      // would overwrite who approved it, when, and why) and no request for
+      // changes. T136: unless it changed since approval and its owner
+      // re-submitted the changes; then they are re-approved or returned.
+      if (approval?.status === "approved") {
+        if (approval.amendmentStatus === "open") throw new Error(TIMECARD_CHANGED_SINCE_APPROVAL);
+        if (approval.amendmentStatus !== "submitted") throw new Error(TIMECARD_ALREADY_APPROVED);
+        if (status === "changes_requested") {
+          if (!trimmed) throw new Error(TIMECARD_RETURN_NEEDS_REASON);
+          approval.amendmentStatus = "open";
+          approval.amendmentNote = trimmed;
+          approval.amendmentSubmittedAt = null;
+          this.recordTimecardEvent(b, approval, "amendment_returned", at);
+          return { ...approval };
+        }
+        const next = { ...approval };
+        this.freezeApproval(b, next, review);
+        this.assertNotApprovedElsewhere(b, next);
+        Object.assign(approval, next, {
           decidedBy: this.userId,
-          decidedAt: nowIso(),
-          note: note?.trim() ? note.trim() : null,
-        };
-        b.approvals.push(approval);
-        return approval;
+          decidedAt: at,
+          note: trimmed,
+          amendmentStatus: null,
+          amendmentOpenedAt: null,
+          amendmentSubmittedAt: null,
+          amendmentNote: null,
+          exceptionOverrideNote: overrideNote,
+        });
+        this.recordTimecardEvent(b, approval, "reapproved", at);
+        return { ...approval };
       }
-      approval.status = status;
-      approval.decidedBy = this.userId;
-      approval.decidedAt = nowIso();
-      approval.note = note?.trim() ? note.trim() : null;
-      return approval;
+      // T459: mirrors private.gate_hr_timecard_state — no decision in a
+      // period that has not started, and only on a submitted timecard.
+      if (period && period.startsOn > agencyToday()) throw new Error(periodNotStartedMessage(period.startsOn));
+      if (approval?.status !== "submitted") throw new Error(TIMECARD_NOT_SUBMITTED);
+      const next: HrTimecardApproval = { ...approval, status };
+      if (status === "approved") {
+        this.freezeApproval(b, next, review);
+        if (
+          period &&
+          Math.round(next.approvedMinutes ?? 0) <= 0 &&
+          !hasPaidLeaveInPeriod(b.timeOff, staffId, period)
+        ) {
+          throw new Error(TIMECARD_NOTHING_TO_APPROVE);
+        }
+        this.assertNotApprovedElsewhere(b, next);
+      }
+      Object.assign(approval, next, {
+        decidedBy: this.userId,
+        decidedAt: at,
+        note: trimmed,
+        exceptionOverrideNote: status === "approved" ? overrideNote : null,
+      });
+      this.recordTimecardEvent(b, approval, status, at);
+      return { ...approval };
     });
   }
 
@@ -6388,6 +7691,7 @@ class LocalHrStore implements HrStore {
       for (const bucket of Object.values(buckets)) {
         if (!Array.isArray(bucket.timeOff)) bucket.timeOff = [];
         if (!Array.isArray(bucket.timeOffEvents)) bucket.timeOffEvents = [];
+        if (!Array.isArray(bucket.timecardEvents)) bucket.timecardEvents = [];
         bucket.timeOff = bucket.timeOff.map((r) => this.normalizeLocalTimeOff(r));
       }
       if (buckets[this.userId]) {
@@ -6885,6 +8189,125 @@ class LocalHrStore implements HrStore {
     });
   }
 
+  /* ------------------------- D53: per-site pay rates ---------------------- */
+
+  async listSitePayRates(): Promise<HrStaffSitePayRate[]> {
+    return this.load()
+      .payRates.filter((r) => r.agencyId === this.agencyId)
+      .map((r) => ({ ...r }));
+  }
+
+  async setSitePayRate(staffId: string, siteId: string, hourlyRate: string): Promise<HrStaffSitePayRate> {
+    const rate = normalizePayRate(hourlyRate);
+    if (!staffId || !siteId) throw new Error("Choose a staff member and a site.");
+    return this.mutate((b) => {
+      const existing = b.payRates.find(
+        (r) => r.agencyId === this.agencyId && r.staffId === staffId && r.siteId === siteId,
+      );
+      if (existing) {
+        existing.hourlyRate = rate;
+        existing.updatedBy = this.userId;
+        existing.updatedAt = nowIso();
+        return { ...existing };
+      }
+      const row: HrStaffSitePayRate = {
+        id: newId(),
+        agencyId: this.agencyId,
+        staffId,
+        siteId,
+        hourlyRate: rate,
+        updatedBy: this.userId,
+        updatedAt: nowIso(),
+      };
+      b.payRates.push(row);
+      return { ...row };
+    });
+  }
+
+  async removeSitePayRate(staffId: string, siteId: string): Promise<void> {
+    await this.mutate((b) => {
+      b.payRates = b.payRates.filter(
+        (r) => !(r.agencyId === this.agencyId && r.staffId === staffId && r.siteId === siteId),
+      );
+    });
+  }
+
+  /* --------------------- T261: payroll employee numbers ------------------- */
+  // Mirrors the database rules: 100+, unique within the agency, never
+  // reused (a ledger of every number issued), and the next number is always
+  // past the highest ever issued.
+
+  private nextLocalEmployeeNumber(b: LocalBucket): number {
+    let max = 99;
+    for (const r of b.employeeNumbers) if (r.agencyId === this.agencyId) max = Math.max(max, r.employeeNumber);
+    for (const l of b.employeeNumberLedger) max = Math.max(max, l.employeeNumber);
+    return max + 1;
+  }
+
+  async listEmployeeNumbers(): Promise<HrStaffEmployeeNumber[]> {
+    return this.load()
+      .employeeNumbers.filter((r) => r.agencyId === this.agencyId)
+      .sort((a, b) => a.employeeNumber - b.employeeNumber)
+      .map((r) => ({ ...r }));
+  }
+
+  async setEmployeeNumber(staffId: string, employeeNumber: string | number): Promise<HrStaffEmployeeNumber> {
+    const value = normalizeEmployeeNumber(employeeNumber);
+    if (!staffId) throw new Error("Choose a staff member.");
+    return this.mutate((b) => {
+      const holder =
+        b.employeeNumberLedger.find((l) => l.employeeNumber === value)?.staffId ??
+        b.employeeNumbers.find((r) => r.agencyId === this.agencyId && r.employeeNumber === value)?.staffId;
+      if (holder && holder !== staffId) throw new Error(employeeNumberTakenMessage(value));
+      if (!b.employeeNumberLedger.some((l) => l.employeeNumber === value)) {
+        b.employeeNumberLedger.push({ employeeNumber: value, staffId });
+      }
+      const existing = b.employeeNumbers.find(
+        (r) => r.agencyId === this.agencyId && r.staffId === staffId,
+      );
+      if (existing) {
+        existing.employeeNumber = value;
+        existing.updatedBy = this.userId;
+        existing.updatedAt = nowIso();
+        return { ...existing };
+      }
+      const row: HrStaffEmployeeNumber = {
+        agencyId: this.agencyId,
+        staffId,
+        employeeNumber: value,
+        updatedBy: this.userId,
+        updatedAt: nowIso(),
+      };
+      b.employeeNumbers.push(row);
+      return { ...row };
+    });
+  }
+
+  async ensureEmployeeNumbers(
+    staffIds: string[],
+  ): Promise<Pick<HrStaffEmployeeNumber, "staffId" | "employeeNumber">[]> {
+    const ids = [...new Set(staffIds.filter(Boolean))];
+    if (ids.length === 0) return [];
+    return this.mutate((b) => {
+      for (const staffId of ids) {
+        if (b.employeeNumbers.some((r) => r.agencyId === this.agencyId && r.staffId === staffId)) continue;
+        const employeeNumber = this.nextLocalEmployeeNumber(b);
+        b.employeeNumbers.push({
+          agencyId: this.agencyId,
+          staffId,
+          employeeNumber,
+          updatedBy: this.userId,
+          updatedAt: nowIso(),
+        });
+        b.employeeNumberLedger.push({ employeeNumber, staffId });
+      }
+      return b.employeeNumbers
+        .filter((r) => r.agencyId === this.agencyId && ids.includes(r.staffId))
+        .sort((x, y) => x.employeeNumber - y.employeeNumber)
+        .map((r) => ({ staffId: r.staffId, employeeNumber: r.employeeNumber }));
+    });
+  }
+
   /* ------------------------------- Shift swaps --------------------------- */
 
   private getShiftLocal(b: LocalBucket, id: string): HrShift {
@@ -6918,8 +8341,26 @@ class LocalHrStore implements HrStore {
     return this.mutate((b) => {
       const offered = this.getShiftLocal(b, input.offeredShiftId);
       const targetId = input.targetStaffId ?? null;
-      if (targetId !== null && targetId === this.userId) {
-        throw new Error("You can't offer a shift swap to yourself.");
+      // T651: a schedule manager may post for someone they schedule.
+      const requesterId = input.onBehalfOfStaffId || this.userId;
+      const onBehalf = requesterId !== this.userId;
+      if (onBehalf) {
+        const role = this.swapScope?.roleKey ?? "";
+        if (
+          !["administrator", "program_manager", "house_manager", "hr"].includes(role) ||
+          !swapTargetVisible(this.swapScope!, this.userId, requesterId)
+        ) {
+          throw new Error("You can post a swap only for shifts at houses you schedule.");
+        }
+        if (offered.staffId !== requesterId || offered.status !== "published") {
+          throw new Error("Only a published shift on this person's schedule can be swapped.");
+        }
+        if (b.swaps.some((s) => s.offeredShiftId === offered.id && s.status === "pending")) {
+          throw new Error("This shift is already offered for swap.");
+        }
+      }
+      if (targetId !== null && targetId === requesterId) {
+        throw new Error(onBehalf ? "Choose a different person to take the shift." : "You can't offer a shift swap to yourself.");
       }
       // Batch 47: same staffVisibleTo rule as the picker and the hosted
       // store — an out-of-scope target is refused, not just hidden.
@@ -6936,8 +8377,8 @@ class LocalHrStore implements HrStore {
       }
       const problems = validateShiftSwap({
         offeredShift: offered,
-        requesterId: this.userId,
-        requesterShifts: b.shifts.filter((s) => s.staffId === this.userId),
+        requesterId,
+        requesterShifts: b.shifts.filter((s) => s.staffId === requesterId),
         claimerId: targetId ?? "unclaimed",
         claimerShifts: targetId
           ? b.shifts.filter((s) => s.staffId === targetId)
@@ -6950,7 +8391,7 @@ class LocalHrStore implements HrStore {
       const swap: HrShiftSwap = {
         id: newId(),
         agencyId: this.agencyId,
-        requesterId: this.userId,
+        requesterId,
         offeredShiftId: input.offeredShiftId,
         requestedShiftId: input.requestedShiftId ?? null,
         targetStaffId: targetId,
@@ -6960,6 +8401,7 @@ class LocalHrStore implements HrStore {
         decisionNote: null,
         createdAt: now,
         updatedAt: now,
+        postedBy: this.userId,
       };
       b.swaps.push(swap);
       return swap;
@@ -7023,19 +8465,38 @@ class LocalHrStore implements HrStore {
         throw new Error("This shift swap has already been decided.");
       }
       if (approve) {
-        // Reassign through the existing shift-update path (in-place here to
-        // keep the whole decide atomic within one bucket mutation).
-        if (swap.requestedShiftId) {
-          if (!swap.targetStaffId) {
-            throw new Error("This swap has no one to assign the shift to.");
-          }
-          this.getShiftLocal(b, swap.offeredShiftId).staffId = swap.targetStaffId;
-          this.getShiftLocal(b, swap.requestedShiftId).staffId = swap.requesterId;
-        } else {
-          if (!swap.targetStaffId) {
-            throw new Error("This swap has no one to assign the shift to.");
-          }
-          this.getShiftLocal(b, swap.offeredShiftId).staffId = swap.targetStaffId;
+        // In place within one bucket mutation, so the whole decide is
+        // atomic: every check runs before anything changes (mirrors the
+        // hosted approve_shift_swap transaction).
+        if (!swap.targetStaffId) {
+          throw new Error("This swap has no one to assign the shift to.");
+        }
+        const offered = this.getShiftLocal(b, swap.offeredShiftId);
+        const requested = swap.requestedShiftId ? this.getShiftLocal(b, swap.requestedShiftId) : null;
+        if (offered.staffId !== swap.requesterId || offered.status === "cancelled") {
+          throw new Error("This swap is out of date: the offered shift is no longer on the requester's schedule.");
+        }
+        if (requested && (requested.staffId !== swap.targetStaffId || requested.status === "cancelled")) {
+          throw new Error("This swap is out of date: the requested shift is no longer on the other person's schedule.");
+        }
+        // T585: neither person may end up on two shifts at once.
+        const traded = new Set([offered.id, requested?.id].filter(Boolean));
+        const others = this.agencyShifts().filter((shift) => !traded.has(shift.id));
+        const targetClash = findShiftOverlaps({ ...offered, staffId: swap.targetStaffId }, others);
+        if (targetClash.length) throw new ShiftOverlapError(targetClash);
+        if (requested) {
+          const requesterClash = findShiftOverlaps({ ...requested, staffId: swap.requesterId }, others);
+          if (requesterClash.length) throw new ShiftOverlapError(requesterClash);
+        }
+        // A new person on each shift: their own fresh "Got it", and a reason
+        // written for the previous person does not carry over.
+        offered.staffId = swap.targetStaffId;
+        offered.acknowledgedAt = null;
+        offered.overlapReason = null;
+        if (requested) {
+          requested.staffId = swap.requesterId;
+          requested.acknowledgedAt = null;
+          requested.overlapReason = null;
         }
       }
       swap.status = approve ? "approved" : "denied";
@@ -7063,15 +8524,15 @@ class LocalHrStore implements HrStore {
   /* ------------------------- kiosk time clock (Worker 3) ------------------ */
   /*
    * Local (localStorage) mirror of the Supabase impl. Entity shapes match
-   * Worker 1's hr.ts types; verifyKioskPin mirrors the verify_kiosk_pin RPC
-   * semantics (5 strikes → 15-minute lockout, lockout clears on success,
-   * unknown employee id → bad_pin without lockout) and returns its flat
-   * shape (no site fields); token resolution is a hash lookup.
+   * Worker 1's hr.ts types; verifyKioskCredential mirrors the
+   * verify_kiosk_credential RPC (see that method) and returns its flat shape
+   * (no site fields); token resolution is a hash lookup.
    */
 
   /**
-   * Writes the test seed (known token + PIN credential) once. Test-only:
-   * only runs when createHrStore was given a kioskTestSeed.
+   * Writes the test seed (known token + one staff member's employee number
+   * and, unless omitted, SSN last 4) once. Test-only: only runs when
+   * createHrStore was given a kioskTestSeed.
    */
   private async ensureKioskSeed(): Promise<void> {
     const seed = this.kioskTestSeed;
@@ -7093,32 +8554,28 @@ class LocalHrStore implements HrStore {
       siteName: seed.siteName,
       tokenHash,
     });
-    bucket.credentials.push({
-      staffId: seed.staffId,
-      agencyId: this.agencyId,
-      employeeIdNumber: seed.employeeIdNumber,
-      failedAttempts: 0,
-      lockedUntil: null,
-      pinUpdatedAt: now,
-      updatedBy: this.userId,
-      displayName: seed.displayName,
-      pinHash: bcrypt.hashSync(seed.pin, 10),
-    });
+    if (!bucket.employeeNumbers.some((r) => r.agencyId === this.agencyId && r.staffId === seed.staffId)) {
+      bucket.employeeNumbers.push({
+        agencyId: this.agencyId,
+        staffId: seed.staffId,
+        employeeNumber: seed.employeeNumber,
+        updatedBy: this.userId,
+        updatedAt: now,
+      });
+      bucket.employeeNumberLedger.push({ employeeNumber: seed.employeeNumber, staffId: seed.staffId });
+    }
+    if (seed.ssnLast4) {
+      bucket.ssnLast4.push({
+        agencyId: this.agencyId,
+        staffId: seed.staffId,
+        last4: normalizeSsnLast4(seed.ssnLast4),
+        updatedBy: this.userId,
+        updatedAt: now,
+      });
+    }
+    bucket.kioskDisplayNames = { ...(bucket.kioskDisplayNames ?? {}), [seed.staffId]: seed.displayName };
     bucket.kioskTestSeeded = true;
     this.save(bucket);
-  }
-
-  /** Safe credential: drops pinHash and displayName (never exposed). */
-  private credentialSafe(c: LocalCredentialRow): HrClockCredential {
-    return {
-      staffId: c.staffId,
-      agencyId: c.agencyId,
-      employeeIdNumber: c.employeeIdNumber,
-      failedAttempts: c.failedAttempts,
-      lockedUntil: c.lockedUntil,
-      pinUpdatedAt: c.pinUpdatedAt,
-      updatedBy: c.updatedBy,
-    };
   }
 
   /** Safe token: drops tokenHash and the siteName display hint. */
@@ -7145,64 +8602,114 @@ class LocalHrStore implements HrStore {
     );
   }
 
-  async verifyKioskPin(
+  /** The live last 4 for a staff member (local mirror of private.kiosk_ssn_last4). */
+  private localSsnLast4(b: LocalBucket, staffId: string): LocalSsnLast4Row | undefined {
+    return b.ssnLast4.find((r) => r.agencyId === this.agencyId && r.staffId === staffId);
+  }
+
+  private kioskAuditLocal(
+    b: LocalBucket,
+    token: LocalKioskTokenRow,
+    employeeNumber: string,
+    event: LocalKioskAuditRow["event"],
+    detail: string | null,
+  ): void {
+    b.kioskAudit.push({
+      agencyId: this.agencyId,
+      siteId: token.siteId,
+      tokenId: token.id,
+      employeeNumber,
+      event,
+      detail,
+      attemptedAt: nowIso(),
+    });
+  }
+
+  /** Kiosk sign-in audit rows (local mirror; tests read it). */
+  listKioskAuditLocal(): LocalKioskAuditRow[] {
+    return this.load().kioskAudit.map((r) => ({ ...r }));
+  }
+
+  /**
+   * Local mirror of verify_kiosk_credential: same order (token, lockout,
+   * holder, missing last 4, compare), the same one refusal for an unknown
+   * number and a wrong last 4, lockout per number ATTEMPTED (5 in a row, 15
+   * minutes, the count restarts after the window), a clock pass on success,
+   * and audit rows that never carry the digits.
+   */
+  async verifyKioskCredential(
     rawToken: string,
-    employeeId: string,
-    pin: string,
+    employeeNumber: string,
+    ssnLast4: string,
   ): Promise<KioskVerifyResult> {
     await this.ensureKioskSeed();
-    const bucket = this.load();
-    const token = this.findTokenLocal(bucket, await sha256Hex(rawToken));
-    if (!token) {
-      return { ok: false, reason: "bad_token" };
-    }
-    const credential = bucket.credentials.find(
-      (c) => c.employeeIdNumber === employeeId.trim(),
-    );
-    if (!credential) {
-      // Unknown employee id: same shape as a wrong PIN, no lockout (no row
-      // to lock), mirroring the RPC.
-      return { ok: false, reason: "bad_pin", attemptsLeft: null };
-    }
-    if (
-      credential.lockedUntil &&
-      Date.parse(credential.lockedUntil) > Date.now()
-    ) {
+    const tokenHash = await sha256Hex(rawToken);
+    const pass = randomTokenHex();
+    const passHash = await sha256Hex(pass);
+    return this.mutate((b) => {
+      const token = this.findTokenLocal(b, tokenHash);
+      if (!token) return { ok: false, reason: "bad_token" } as KioskVerifyResult;
+      const key = normalizeKioskEmployeeNumber(employeeNumber);
+      if (!/^\d{1,12}$/.test(key)) {
+        this.kioskAuditLocal(b, token, employeeNumber.slice(0, 20), "credential_failed", "not an employee number");
+        return { ok: false, reason: "bad_credential", attemptsLeft: null } as KioskVerifyResult;
+      }
+      let lock = b.credentialLockouts.find((l) => l.agencyId === this.agencyId && l.employeeNumber === key);
+      const now = Date.now();
+      if (lock?.lockedUntil && Date.parse(lock.lockedUntil) > now) {
+        this.kioskAuditLocal(b, token, key, "credential_failed", "refused: number is locked");
+        return { ok: false, reason: "locked", lockedUntil: lock.lockedUntil } as KioskVerifyResult;
+      }
+      if (lock?.lockedUntil) {
+        lock.failedAttempts = 0;
+        lock.lockedUntil = null;
+      }
+      const holder = b.employeeNumbers.find(
+        (r) => r.agencyId === this.agencyId && String(r.employeeNumber) === key,
+      );
+      const expected = holder ? this.localSsnLast4(b, holder.staffId)?.last4 : undefined;
+      if (holder && !expected) {
+        this.kioskAuditLocal(b, token, key, "credential_missing", "no SSN last 4 on the staff record");
+        return { ok: false, reason: "credential_missing" } as KioskVerifyResult;
+      }
+      if (holder && /^\d{4}$/.test(ssnLast4) && ssnLast4 === expected) {
+        b.credentialLockouts = b.credentialLockouts.filter(
+          (l) => !(l.agencyId === this.agencyId && l.employeeNumber === key),
+        );
+        token.lastUsedAt = nowIso();
+        this.kioskAuditLocal(b, token, key, "credential_ok", null);
+        const issuedAt = new Date(now).toISOString();
+        const expiresAt = new Date(now + CLOCK_PASS_MINUTES * 60_000).toISOString();
+        b.clockPasses.push({ passHash, tokenId: token.id, staffId: holder.staffId, issuedAt, expiresAt });
+        return {
+          ok: true,
+          staffId: holder.staffId,
+          displayName: b.kioskDisplayNames?.[holder.staffId] ?? null,
+          photoUrl: null,
+          pass,
+          passExpiresAt: expiresAt,
+        } as KioskVerifyResult;
+      }
+      if (!lock) {
+        lock = { agencyId: this.agencyId, employeeNumber: key, failedAttempts: 0, lockedUntil: null };
+        b.credentialLockouts.push(lock);
+      }
+      lock.failedAttempts += 1;
+      const detail = holder ? "last 4 did not match" : "no active staff member holds this number";
+      if (lock.failedAttempts >= MAX_CREDENTIAL_ATTEMPTS) {
+        lock.lockedUntil = new Date(now + CREDENTIAL_LOCKOUT_MINUTES * 60_000).toISOString();
+        this.kioskAuditLocal(b, token, key, "credential_locked",
+          `${detail}; locked for ${CREDENTIAL_LOCKOUT_MINUTES} minutes after ${lock.failedAttempts} failed attempts`);
+        return { ok: false, reason: "locked", lockedUntil: lock.lockedUntil } as KioskVerifyResult;
+      }
+      this.kioskAuditLocal(b, token, key, "credential_failed",
+        `${detail}; ${lock.failedAttempts} of ${MAX_CREDENTIAL_ATTEMPTS} attempts used`);
       return {
         ok: false,
-        reason: "locked",
-        attemptsLeft: 0,
-        lockedUntil: credential.lockedUntil,
-      };
-    }
-    const ok = await bcrypt.compare(pin, credential.pinHash);
-    if (ok) {
-      credential.failedAttempts = 0;
-      credential.lockedUntil = null;
-      token.lastUsedAt = nowIso();
-      this.save(bucket);
-      return {
-        ok: true,
-        staffId: credential.staffId,
-        displayName: credential.displayName ?? null,
-      };
-    }
-    credential.failedAttempts += 1;
-    const attemptsLeft = Math.max(
-      0,
-      MAX_PIN_ATTEMPTS - credential.failedAttempts,
-    );
-    let lockedUntil: string | null = null;
-    let reason: "bad_pin" | "locked" = "bad_pin";
-    if (credential.failedAttempts >= MAX_PIN_ATTEMPTS) {
-      lockedUntil = new Date(
-        Date.now() + PIN_LOCKOUT_MINUTES * 60_000,
-      ).toISOString();
-      credential.lockedUntil = lockedUntil;
-      reason = "locked";
-    }
-    this.save(bucket);
-    return { ok: false, reason, attemptsLeft, lockedUntil };
+        reason: "bad_credential",
+        attemptsLeft: MAX_CREDENTIAL_ATTEMPTS - lock.failedAttempts,
+      } as KioskVerifyResult;
+    });
   }
 
   async resolveKioskToken(rawToken: string): Promise<KioskSite> {
@@ -7217,6 +8724,38 @@ class LocalHrStore implements HrStore {
       siteName: token.siteName ?? "",
       agencyId: token.agencyId,
     };
+  }
+
+  /** The person's punches in the kiosk state window (local mirror). */
+  private kioskPunchStateLocal(b: LocalBucket, staffId: string): KioskPunchState {
+    const from = Date.now() - KIOSK_STATE_WINDOW_DAYS * 86_400_000;
+    const punches = b.punches
+      .filter(
+        (p) =>
+          p.agencyId === this.agencyId &&
+          p.staffId === staffId &&
+          Date.parse(p.punchedAt) >= from,
+      )
+      .map((p) => ({ kind: p.kind, punchedAt: p.punchedAt }));
+    return kioskStateFromPunches(staffId, punches);
+  }
+
+  /**
+   * Local mirror of kiosk_punch_state: the token must be active and the pass
+   * must belong to it (and be under 7 days old); the staff member comes from
+   * the pass; the answer is that person's recent punches and derived state.
+   */
+  async kioskPunchState(token: string, rawPass: string): Promise<KioskPunchState> {
+    await this.ensureKioskSeed();
+    const bucket = this.load();
+    const tokenRow = this.findTokenLocal(bucket, await sha256Hex(token));
+    if (!tokenRow) throw new Error("Invalid kiosk token.");
+    const passHash = await sha256Hex(rawPass ?? "");
+    const pass = bucket.clockPasses.find((p) => p.passHash === passHash && p.tokenId === tokenRow.id);
+    if (!pass || Date.now() > Date.parse(pass.issuedAt) + CLOCK_PASS_REDEEM_DAYS * 86_400_000) {
+      throw new Error("This kiosk sign-in is not valid. Sign in again with your employee number and last 4.");
+    }
+    return this.kioskPunchStateLocal(bucket, pass.staffId);
   }
 
   /**
@@ -7238,18 +8777,31 @@ class LocalHrStore implements HrStore {
     if (!tokenRow) {
       throw new Error("Invalid kiosk token.");
     }
-    const stamp = todayStamp(d);
-    const todays = await this.listPunches(
-      input.staffId,
-      `${stamp}T00:00:00`,
-      `${stamp}T23:59:59.999`,
+    // T262: the clock pass, as submit_kiosk_punch checks it — the staff
+    // member comes from the pass, and the punch time must sit inside it.
+    const passHash = await sha256Hex(input.pass ?? "");
+    const pass = bucket.clockPasses.find((p) => p.passHash === passHash && p.tokenId === tokenRow.id);
+    const issued = pass ? Date.parse(pass.issuedAt) : NaN;
+    if (!pass || Date.now() > issued + CLOCK_PASS_REDEEM_DAYS * 86_400_000) {
+      throw new Error("This kiosk sign-in is not valid. Sign in again with your employee number and last 4.");
+    }
+    if (d.getTime() > Date.now() + CLOCK_PASS_SKEW_MS) {
+      throw new Error("A punch cannot be in the future.");
+    }
+    if (d.getTime() < issued - CLOCK_PASS_SKEW_MS || d.getTime() > Date.parse(pass.expiresAt) + CLOCK_PASS_SKEW_MS) {
+      throw new Error("This punch time is outside its kiosk sign-in. Sign in again with your employee number and last 4.");
+    }
+    const staffId = pass.staffId;
+    const state = this.kioskPunchStateLocal(bucket, staffId);
+    guardKioskPunchState(
+      kioskStateFromPunches(staffId, state.punches, input.punchedAt),
+      input.kind,
     );
-    guardKioskPunch(todays, input.kind, input.punchedAt);
     const punch: HrPunch = {
       id: newId(),
       agencyId: this.agencyId,
       siteId: tokenRow.siteId,
-      staffId: input.staffId,
+      staffId,
       kind: input.kind,
       punchedAt: input.punchedAt,
       source: "kiosk",
@@ -7469,67 +9021,82 @@ class LocalHrStore implements HrStore {
     return this.generateKioskToken(siteId, label);
   }
 
-  async issueClockCredential(
-    staffId: string,
-    employeeIdNumber: string,
-    pin: string,
-  ): Promise<HrClockCredential> {
-    assertPinFormat(pin);
-    if (!employeeIdNumber.trim()) {
-      throw new Error("An employee ID number is required.");
+  /* T262 clock sign-in admin (local mirror of clock_sign_in_manage). */
+  private assertClockSignInSeat(): void {
+    if (!this.actorRoleKey || !CLOCK_SIGN_IN_ROLES.includes(this.actorRoleKey)) {
+      throw new Error("Only HR can see or change the last 4 used for clock sign-in.");
     }
-    const now = nowIso();
-    const row: LocalCredentialRow = {
+  }
+
+  private clockSignInRow(b: LocalBucket, staffId: string): ClockSignInStatus {
+    const number = b.employeeNumbers.find((r) => r.agencyId === this.agencyId && r.staffId === staffId);
+    const lock = number
+      ? b.credentialLockouts.find(
+          (l) =>
+            l.agencyId === this.agencyId &&
+            l.employeeNumber === String(number.employeeNumber) &&
+            l.lockedUntil != null &&
+            Date.parse(l.lockedUntil) > Date.now(),
+        )
+      : undefined;
+    return {
       staffId,
-      agencyId: this.agencyId,
-      employeeIdNumber: employeeIdNumber.trim(),
-      failedAttempts: 0,
-      lockedUntil: null,
-      pinUpdatedAt: now,
-      updatedBy: this.userId,
-      pinHash: await bcrypt.hash(pin, 10),
+      fullName: b.kioskDisplayNames?.[staffId] ?? "",
+      employeeNumber: number ? number.employeeNumber : null,
+      last4Source: this.localSsnLast4(b, staffId) ? "hr" : null,
+      lockedUntil: lock?.lockedUntil ?? null,
     };
+  }
+
+  async listClockSignIn(): Promise<ClockSignInStatus[]> {
+    this.assertClockSignInSeat();
+    await this.ensureKioskSeed();
+    const b = this.load();
+    const ids = new Set<string>([
+      ...b.employeeNumbers.filter((r) => r.agencyId === this.agencyId).map((r) => r.staffId),
+      ...b.ssnLast4.filter((r) => r.agencyId === this.agencyId).map((r) => r.staffId),
+    ]);
+    return [...ids].map((id) => this.clockSignInRow(b, id));
+  }
+
+  async setClockSsnLast4(staffId: string, last4: string): Promise<ClockSignInStatus> {
+    this.assertClockSignInSeat();
+    await this.ensureKioskSeed();
+    const digits = normalizeSsnLast4(last4);
+    if (!staffId) throw new Error("Choose a staff member.");
     return this.mutate((b) => {
-      if (b.credentials.some((c) => c.staffId === staffId)) {
-        throw new Error("This staffer already has a clock credential.");
+      const existing = this.localSsnLast4(b, staffId);
+      if (existing) {
+        existing.last4 = digits;
+        existing.updatedBy = this.userId;
+        existing.updatedAt = nowIso();
+      } else {
+        b.ssnLast4.push({ agencyId: this.agencyId, staffId, last4: digits, updatedBy: this.userId, updatedAt: nowIso() });
       }
-      b.credentials.push(row);
-      return this.credentialSafe(row);
+      return this.clockSignInRow(b, staffId);
     });
   }
 
-  async resetClockPin(
-    staffId: string,
-    newPin: string,
-  ): Promise<HrClockCredential> {
-    assertPinFormat(newPin);
-    const pinHash = await bcrypt.hash(newPin, 10);
+  async clearClockSsnLast4(staffId: string): Promise<ClockSignInStatus> {
+    this.assertClockSignInSeat();
+    await this.ensureKioskSeed();
     return this.mutate((b) => {
-      const c = b.credentials.find((x) => x.staffId === staffId);
-      if (!c) throw new Error("Credential not found.");
-      c.pinHash = pinHash;
-      c.pinUpdatedAt = nowIso();
-      c.failedAttempts = 0;
-      c.lockedUntil = null;
-      c.updatedBy = this.userId;
-      return this.credentialSafe(c);
+      b.ssnLast4 = b.ssnLast4.filter((r) => !(r.agencyId === this.agencyId && r.staffId === staffId));
+      return this.clockSignInRow(b, staffId);
     });
   }
 
-  async listClockCredentials(): Promise<HrClockCredential[]> {
-    const bucket = this.load();
-    return bucket.credentials
-      .filter((c) => c.agencyId === this.agencyId)
-      .map((c) => this.credentialSafe(c));
-  }
-
-  async unlockCredential(staffId: string): Promise<HrClockCredential> {
+  async unlockClockSignIn(staffId: string): Promise<ClockSignInStatus> {
+    this.assertClockSignInSeat();
+    await this.ensureKioskSeed();
     return this.mutate((b) => {
-      const c = b.credentials.find((x) => x.staffId === staffId);
-      if (!c) throw new Error("Credential not found.");
-      c.failedAttempts = 0;
-      c.lockedUntil = null;
-      return this.credentialSafe(c);
+      const number = b.employeeNumbers.find((r) => r.agencyId === this.agencyId && r.staffId === staffId);
+      if (number) {
+        b.credentialLockouts = b.credentialLockouts.filter(
+          (l) => !(l.agencyId === this.agencyId && l.employeeNumber === String(number.employeeNumber)),
+        );
+      }
+      return this.clockSignInRow(b, staffId);
     });
   }
 
@@ -7610,6 +9177,7 @@ class LocalHrStore implements HrStore {
     approve: boolean,
     note?: string,
   ): Promise<HrMissedPunchReport> {
+    if (missedPunchDenyNeedsNote(approve, note)) throw new Error(MISSED_PUNCH_DENY_NOTE_REQUIRED);
     const reviewNote = note?.trim() ? note.trim() : null;
     return this.mutate((b) => {
       const report = b.missedReports.find(
@@ -7670,6 +9238,105 @@ class LocalHrStore implements HrStore {
       report.reviewedAt = decidedAt;
       report.reviewNote = reviewNote;
       return report;
+    });
+  }
+
+  /**
+   * Local mirror of the time-exception scope (private.time_exception_in_scope):
+   * agency-wide seats see every house; everyone else sees their home house
+   * and their house-level assignments. A row with no house follows the
+   * employee's home house.
+   */
+  private timeExceptionScope(): ((siteId: string | null, staffId: string) => boolean) {
+    const role = this.swapScope?.roleKey ?? this.actorRoleKey ?? "";
+    if (["administrator", "compliance_admin", "degreed_professional_manager", "program_manager", "hr"].includes(role)) {
+      return () => true;
+    }
+    if (!this.swapScope) return () => true;
+    const sites = new Set<string>([
+      ...(this.swapScope.siteId ? [this.swapScope.siteId] : []),
+      ...(this.swapScope.assignmentSiteIds ?? []),
+    ]);
+    const home = new Map(this.swapScope.staffDirectory.map((s) => [s.id, s.siteId ?? null]));
+    return (siteId, staffId) => {
+      const site = siteId ?? home.get(staffId) ?? null;
+      return site !== null && sites.has(site);
+    };
+  }
+
+  private deriveLocalTimeExceptions(range: { from: string; to: string }): DerivedTimeException[] {
+    const b = this.load();
+    return deriveTimeExceptions({
+      punches: b.punches.filter((p) => p.agencyId === this.agencyId || !p.agencyId),
+      shifts: this.agencyShifts(),
+      reports: b.missedReports.filter((r) => r.agencyId === this.agencyId),
+      graceMinutes: b.punchRules?.graceMinutes ?? null,
+      nowIso: nowIso(),
+      from: range.from,
+      to: range.to,
+    });
+  }
+
+  async listTimeExceptions(range: { from: string; to: string }): Promise<TimeException[]> {
+    const inScope = this.timeExceptionScope();
+    const derived = this.deriveLocalTimeExceptions(range).filter((d) => inScope(d.siteId, d.staffId));
+    const keys = new Set(derived.map((d) => d.key));
+    const b = this.load();
+    // An acknowledged exception the data no longer produces was fixed:
+    // stamp its resolution once (the hosted punch trigger's local mirror).
+    const unresolved = b.timeExceptionAcks.filter(
+      (a) => a.resolvedAt === null && !keys.has(a.exceptionKey) && a.workDate >= range.from && a.workDate <= range.to,
+    );
+    if (unresolved.length > 0) {
+      this.mutate((bucket) => {
+        for (const a of bucket.timeExceptionAcks) {
+          if (unresolved.some((u) => u.id === a.id)) {
+            a.resolvedAt = nowIso();
+            a.resolvedBy = null;
+            a.resolutionNote = "The punch was fixed.";
+          }
+        }
+        return null;
+      });
+    }
+    const acks = this.load().timeExceptionAcks.filter((a) => inScope(a.siteId, a.staffId));
+    const reports = b.missedReports.filter((r) => r.agencyId === this.agencyId && inScope(r.siteId, r.staffId));
+    return buildTimeExceptions({ derived, acks, reports, from: range.from, to: range.to });
+  }
+
+  async acknowledgeTimeException(exceptionKey: string, note: string): Promise<TimeExceptionAck> {
+    const trimmed = note.trim();
+    if (!trimmed) throw new Error(TIME_EXCEPTION_ACK_NOTE_REQUIRED);
+    if (exceptionKey.startsWith("report:")) throw new Error(TIME_EXCEPTION_REPORT_NOT_ACKABLE);
+    // Search a generous window: the key names the punch, not the day.
+    const today = nowIso().slice(0, 10);
+    const from = addDaysToStamp(today, -400);
+    const inScope = this.timeExceptionScope();
+    const match = this.deriveLocalTimeExceptions({ from, to: addDaysToStamp(today, 1) })
+      .find((d) => d.key === exceptionKey);
+    if (!match || !inScope(match.siteId, match.staffId)) throw new Error(TIME_EXCEPTION_NOT_PENDING);
+    if (match.staffId === this.userId) throw new Error(TIME_EXCEPTION_OWN_ACK);
+    return this.mutate((b) => {
+      if (b.timeExceptionAcks.some((a) => a.exceptionKey === exceptionKey)) {
+        throw new Error(TIME_EXCEPTION_NOT_PENDING);
+      }
+      const ack: TimeExceptionAck = {
+        id: newId(),
+        agencyId: this.agencyId,
+        exceptionKey,
+        kind: match.kind,
+        staffId: match.staffId,
+        siteId: match.siteId,
+        workDate: match.workDate,
+        note: trimmed,
+        acknowledgedBy: this.userId,
+        acknowledgedAt: nowIso(),
+        resolvedAt: null,
+        resolvedBy: null,
+        resolutionNote: null,
+      };
+      b.timeExceptionAcks.push(ack);
+      return ack;
     });
   }
 
@@ -7760,12 +9427,18 @@ export function withReadinessSignal<T extends object>(store: T): T {
  * Build the HR store for this session. Hosted when Supabase env is present,
  * localStorage-backed otherwise.
  */
+function addDaysToStamp(stamp: string, days: number): string {
+  const d = new Date(`${stamp}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
 export function createHrStore(opts: {
   agencyId: string;
   userId: string;
   /** Acting user's role — the stores refuse auditor writes (wave 6 item 3). */
   roleKey?: string;
-  /** Test-only: seeds a known kiosk token + PIN credential in the local impl. */
+  /** Test-only: seeds a known kiosk token + one derived credential (employee number + SSN last 4) in the local impl. */
   kioskTestSeed?: KioskTestSeed;
   /** Batch 47: swap-target visibility context for createShiftSwap. */
   swapScope?: HrSwapScope;

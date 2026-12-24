@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { BadgeCheck, CalendarDays, Download, Plus, TrendingDown, TrendingUp } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { Empty, PageHeading, formatDate } from "../../components";
+import HowScoredLink from "../scoresGuide/HowScoredLink";
 import { useData } from "../../data/DataProvider";
 import { centralTodayIso } from "../../data/menuRecords";
 import {
@@ -250,6 +251,9 @@ export default function QaAuditsPage() {
         title="QA Review"
         description="Quarterly quality reviews of every program site. Items Complyrer can prove from its own records are pre-filled and locked; the auditor scores the rest."
       />
+      <p className="how-scored-row">
+        <HowScoredLink section="qa-audit" />
+      </p>
       {error && <p className="form-error">{error}</p>}
       {sideError && tab !== "audits" && (
         <p className="form-error">{sideError}</p>
@@ -331,12 +335,36 @@ export default function QaAuditsPage() {
           </div>
 
           {loading ? (
-            <Empty title="Loading QA reviews…" text="Fetching QA reviews." />
+            <Empty loading title="Loading QA reviews…" text="Fetching QA reviews." />
           ) : audits.length === 0 ? (
-            <Empty
-              title="No QA reviews yet"
-              text="Start the first quarterly QA review for a program site above."
-            />
+            // T629: filtered to one site, an empty list is about THAT site
+            // only. It names the site, says other homes may have reviews and
+            // offers "Show all sites"; "yet" / "Start the first review" are
+            // reserved for the whole scope having none.
+            siteFilter ? (
+              <Empty
+                title={`No QA reviews for ${siteName(siteFilter)}`}
+                text={
+                  canStartReview
+                    ? "This list shows one site. Other homes may have reviews. Show all sites to see them, or start a review for this site above."
+                    : "This list shows one site. Other homes may have reviews. Show all sites to see them."
+                }
+                actions={
+                  <button type="button" className="button" onClick={() => setSiteFilter("")}>
+                    Show all sites
+                  </button>
+                }
+              />
+            ) : (
+              <Empty
+                title="No QA reviews yet"
+                text={
+                  canStartReview
+                    ? "No home in your scope has a QA review on record. Start the first quarterly review for a program site above."
+                    : "No home in your scope has a QA review on record."
+                }
+              />
+            )
           ) : (
             <div className="qa-list">
               {audits.map((a) => (
@@ -483,7 +511,7 @@ export default function QaAuditsPage() {
             trend, then fewer critical failures.
           </p>
           {loading ? (
-            <Empty title="Loading ranking…" text="Computing site scores." />
+            <Empty loading title="Loading ranking…" text="Computing site scores." />
           ) : (
             <div className="qa-list">
               {ranking.map((r) => (
@@ -596,7 +624,7 @@ export default function QaAuditsPage() {
             </p>
           )}
           {loading ? (
-            <Empty title="Loading corrective actions…" text="Fetching corrective actions." />
+            <Empty loading title="Loading corrective actions…" text="Fetching corrective actions." />
           ) : actions.length === 0 ? (
             <Empty
               title="No corrective actions yet"

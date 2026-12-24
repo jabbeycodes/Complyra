@@ -315,3 +315,11 @@
     min-width: 5rem;
   }
 }
+
+/* Empty-states journey: the zero-trip note sits on its own line above the
+   Print / PDF buttons it explains. */
+.mileage-sheet-actions .quiet-note {
+  flex: 1 0 100%;
+  margin: 0;
+  text-align: end;
+}

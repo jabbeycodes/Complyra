@@ -1,5 +1,6 @@
 import type { AgencyIdentity } from "../data/agencyIdentity";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { plainDates } from "./printText";
 import { contentWidth, drawSectionHeader, drawSignatureRow } from "./layout";
 
 export function buildCarePlanPdf(input: {
@@ -27,7 +28,7 @@ export function buildCarePlanPdf(input: {
     doc.setFont("helvetica", "bold");
     doc.text(`${label}:`, margin, y);
     doc.setFont("helvetica", "normal");
-    doc.text(value, margin + 140, y, { maxWidth: contentWidth(margin) - 140 });
+    doc.text(plainDates(value), margin + 140, y, { maxWidth: contentWidth(margin) - 140 });
     y += 18;
   }
   y += 16;

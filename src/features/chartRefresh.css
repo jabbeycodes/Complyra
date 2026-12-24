@@ -8,7 +8,9 @@
   min-width: 0;
   max-width: 100%;
   position: sticky;
-  top: 8px;
+  /* --chart-nav-top: the sticky header's measured height + 8px, set by
+     ChartSectionNav (T579/T583); 8px when the header scrolls away. */
+  top: var(--chart-nav-top, 8px);
   z-index: 20;
   display: flex;
   align-items: center;
@@ -50,9 +52,59 @@
   background: var(--color-moss-deep);
   color: var(--band-ink);
 }
+/* T578: step buttons beside a one-row bar that holds more sections than fit.
+   The row snaps chip by chip, so a step lands on a whole label. */
+.chart-section-step {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet-soft);
+  color: var(--color-ink);
+  cursor: pointer;
+}
+.chart-section-step:disabled {
+  /* At an end the button stays (so the row keeps its width) but reads as
+     spent: faint, and not a target. */
+  opacity: 0.35;
+  cursor: default;
+}
+.chart-section-step:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 1px;
+}
+.chart-section-nav ul {
+  scroll-snap-type: x proximity;
+}
+.chart-section-nav li {
+  scroll-snap-align: start;
+}
+/* A chip cut by the edge fades out beside its step button. */
+.chart-section-nav[data-more-after] ul {
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+.chart-section-nav[data-more-before] ul {
+  mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent);
+}
+.chart-section-nav[data-more-before][data-more-after] ul {
+  mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+}
+.chart-section-nav:has(.chart-section-step) {
+  gap: 4px;
+}
 .chart-section-chip:focus-visible {
   outline: 3px solid var(--color-focus);
   outline-offset: 1px;
+}
+
+/* ---- T579: the phone form — SectionPicker in the sticky bar ---- */
+.chart-section-nav.is-compact {
+  padding: 4px;
+  gap: 0;
 }
 
 /* The shells crop sideways overflow with overflow-x: hidden, which also
@@ -76,8 +128,8 @@ body:has(.individual-chart),
 .individual-chart #chart-meds,
 .individual-chart #chart-shift-notes,
 .individual-chart #chart-appointments {
-  /* Room for the bar, even when it wraps to two rows. */
-  scroll-margin-top: 112px;
+  /* Room for the header and the bar, even when the bar wraps to two rows. */
+  scroll-margin-top: calc(var(--chart-nav-top, 8px) + 104px);
 }
 .individual-chart h2[tabindex="-1"]:focus {
   outline: none;
