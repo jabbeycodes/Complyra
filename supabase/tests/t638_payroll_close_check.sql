@@ -5,7 +5,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(52);
+select plan(53);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id,name,agency_code,state_code,status) values
@@ -159,6 +159,8 @@ select set_config('request.jwt.claims','{"role":"authenticated","sub":"d6380000-
 set local role authenticated;
 select is((select count(*)::int from hr_pay_periods where id='e6380000-0000-0000-0000-000000000001'), 1, 'A DSP can read the pay period');
 select is((select count(*)::int from hr_pay_period_close_overrides), 0, 'but not why it was locked early, or who the items name');
+select is((select count(*)::int from audit_events where action='payroll.period_close_override'), 0,
+  'nor the copy of it in the Activity log');
 reset role;
 select ok((select count(*) = 1 from audit_events where action='payroll.period_close_override'
     and target_id='e6380000-0000-0000-0000-000000000001' and metadata->>'stage'='lock'

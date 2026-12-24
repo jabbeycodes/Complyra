@@ -26,6 +26,7 @@ import {
 } from "./payrollCloseCheck";
 import { summarizePayPeriod } from "./payPeriod";
 import { approvedSiteSplit, weightedRatePreview } from "./payrollSites";
+import { timecardReviewPunches } from "./timecardApproval";
 import { installSharedHrBucket } from "../testSupport/sharedHrBucket";
 
 const migration = readFileSync(
@@ -321,6 +322,34 @@ describe("T640 — a work week split across two pay periods", () => {
     assert.deepEqual(approvedSiteSplit(card, live, range, base.options), [
       { siteId: "homeB", regularMinutes: 600, overtimeMinutes: 300, totalMinutes: 900 },
     ]);
+  });
+
+  test("an overnight shift that began the evening before the period still counts toward the week", () => {
+    // Tue Nov 10, 8 PM to Wed Nov 11, 6 AM (Central): paid in the period before.
+    // Its clock-out falls on this period's first day, so the approval must
+    // cover that punch (private.timecard_period_punch_ids), but not its clock-in.
+    const night = [
+      punch("nIn", "s", "homeA", "in", "2026-11-11T02:00:00.000Z"),
+      punch("nOut", "s", "homeA", "out", "2026-11-11T12:00:00.000Z"),
+    ];
+    const before = [...shift("e1", "homeA", "2026-11-08", 10), ...shift("e2", "homeA", "2026-11-09", 10), ...night];
+    const live = [...before, ...later];
+    const range = { startsOn: "2026-11-11", endsOn: "2026-11-24" };
+    const review = timecardReviewPunches(live, range, base.options);
+    assert.deepEqual(review.map((p) => p.id), ["nOut", "l1i", "l1o", "l2i", "l2o"]);
+    const frozen = summarizePayPeriod(live, range, base.options);
+    const card = approval("s1", "s", "approved", {
+      approvedMinutes: frozen.totalMinutes,
+      approvedOvertimeMinutes: frozen.overtimeMinutes,
+      approvedPunches: review.map(({ id, kind, punchedAt }) => ({ id, kind: kind as "in" | "out", punchedAt })),
+    });
+    assert.deepEqual(approvedSiteSplit(card, live, range, base.options), [
+      { siteId: "homeB", regularMinutes: 600, overtimeMinutes: 300, totalMinutes: 900 },
+    ]);
+    const weeks = weightedRatePreview({ ...base, approved: review, live, period: range });
+    assert.equal(weeks.length, 1);
+    assert.equal(weeks[0].overtimeMinutes, 5 * 60);
+    assert.ok(Math.abs(weeks[0].regularRate - 780 / 45) < 1e-9);
   });
 
   test("a week that runs past the period's end counts its later days, and each overtime hour shows once", () => {

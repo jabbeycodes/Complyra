@@ -93,9 +93,21 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setLoading(false);
   }
 
-  // A deliberate sign-out also ends the session; only a session that ended
-  // on its own leaves the "your session ended" note for the sign-in screen.
+  // A deliberate sign-out (or deleting your own account) also ends the
+  // session; only a session that ended on its own leaves the "your session
+  // ended" note for the sign-in screen.
   const signingOut = useRef(false);
+  async function endOnPurpose(end: () => Promise<void>) {
+    signingOut.current = true;
+    clearSessionEnded();
+    try {
+      await end();
+    } finally {
+      setTimeout(() => {
+        signingOut.current = false;
+      }, 1000);
+    }
+  }
   useEffect(
     () =>
       api.watchSessionLoss?.(() => {
@@ -216,22 +228,16 @@ export function DataProvider({ children }: { children: ReactNode }) {
           }
           await refresh(ready).catch(() => {});
         },
-        signOut: async () => {
-          signingOut.current = true;
-          clearSessionEnded();
-          clearSession();
-          try {
+        signOut: () =>
+          endOnPurpose(async () => {
+            clearSession();
             await api.signOut();
-          } finally {
-            setTimeout(() => {
-              signingOut.current = false;
-            }, 1000);
-          }
-        },
-        deleteAccount: async () => {
-          await api.deleteMyAccount();
-          clearSession();
-        },
+          }),
+        deleteAccount: () =>
+          endOnPurpose(async () => {
+            await api.deleteMyAccount();
+            clearSession();
+          }),
         refresh: () => refresh(),
       }}
     >

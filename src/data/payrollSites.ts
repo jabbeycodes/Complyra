@@ -147,6 +147,10 @@ export function approvedSnapshotPunches(
  * An approval's frozen punches, plus the live shifts that started outside the
  * period: the rest of a work week split across two pay periods. A shift that
  * started inside the period but is not in the approval is never added.
+ *
+ * An overnight shift from the evening before the period has its clock-out in
+ * the approval (it falls on a period day) but not its clock-in; only the
+ * missing clock-in is added, so the pair counts once.
  */
 function withRestOfWeeks(
   approved: readonly HrPunch[],
@@ -157,9 +161,11 @@ function withRestOfWeeks(
   const covered = new Set(approved.map((p) => p.id));
   const punches = [...approved];
   for (const pair of pairPunchRecords([...live])) {
-    if (!pair.out || covered.has(pair.in.id) || covered.has(pair.out.id)) continue;
+    if (!pair.out || covered.has(pair.in.id)) continue;
     const day = dateKeyOf(pair.in.punchedAt, options.timeZone ?? "America/Chicago");
-    if (day < period.startsOn || day > period.endsOn) punches.push(pair.in, pair.out);
+    if (day >= period.startsOn && day <= period.endsOn) continue;
+    punches.push(pair.in);
+    if (!covered.has(pair.out.id)) punches.push(pair.out);
   }
   return punches;
 }
