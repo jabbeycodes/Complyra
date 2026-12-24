@@ -139,7 +139,9 @@ test("T773: the house page and its Training tab count someone assigned there fro
     return { id: cedar.id as string, helper: db.profiles.find((row: { id: string }) => row.id === helper.userId).fullName as string };
   });
   await page.reload();
-  await go(page, `#/sites/${house.id}/training`);
+  await expect(page.locator(".topbar, .msh-header").or(page.getByText("Select your home")).first()).toBeVisible({ timeout: 30_000 });
+  await go(page, `#/sites/${house.id}`);
+  await page.getByRole("tab", { name: /Training/ }).click();
   const panel = page.getByLabel("Staff training and readiness");
   const staff = page.locator(".site-hero-stat", { hasText: /Staff$/ }).locator("strong");
   await expect(panel).toBeVisible({ timeout: 30_000 });
