@@ -1,10 +1,8 @@
 /**
- * Mobile home — "Today's tracking" donut card and the Up next list.
- *
- * The donut is a picture of the legend's numbers, never the only record:
- * every segment's fraction and percent are printed beside it, and the
- * center label repeats the overall percent as text. Up next mixes today's
- * remaining med passes (from the MAR data) with the user's personal queue.
+ * Mobile home — what sits under the tracking hero (MobileTrackingHero.tsx):
+ * the compliance band, the person's own shift, and the Up next list, which
+ * mixes today's remaining med passes (from the MAR data) with the user's
+ * personal queue.
  */
 import { useMemo, useState } from "react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
@@ -15,12 +13,9 @@ import { plainText } from "../../data/plainText";
 import { taskHouseSuffix } from "./taskText";
 import { centralNowHhmm, formatDoseTime } from "./mar";
 import {
-  TRACK_COLOR,
   upNextPassTone,
   upNextSubsetText,
-  type TrackingCategoryId,
 } from "./today";
-import MeterRing from "../../components/MeterRing";
 import type { TodayTracking } from "./useTodayTracking";
 
 type UpFilter = "all" | "due" | "done";
@@ -36,54 +31,9 @@ interface UpItem {
   open: () => void;
 }
 
-function DonutChart({ tracking }: { tracking: TodayTracking }) {
-  const { summary } = tracking;
-  return (
-    <div className="msh-donut-wrap">
-      <MeterRing
-        className="msh-donut"
-        size={132}
-        slices={
-          summary.hasData
-            ? summary.arcs.map((arc) => ({
-                key: arc.id,
-                count: arc.length,
-                color: arc.color,
-                blank: arc.color === TRACK_COLOR,
-              }))
-            : []
-        }
-        label={
-          summary.hasData
-            ? `Today's tracking is ${summary.overallPercent} percent complete: ${summary.segments
-                .map((s) => `${s.label} ${s.fractionText}`)
-                .join(", ")}`
-            : "Nothing is scheduled for tracking today"
-        }
-      />
-      <div className="msh-donut-center" aria-hidden="true">
-        {/* T633: with nothing scheduled there is no percent to give. "0%"
-            read as a failed day; an empty day is "Nothing due", not 0. */}
-        {summary.hasData ? (
-          <>
-            <strong>{summary.overallPercent}%</strong>
-            <span>of today&rsquo;s tracking</span>
-          </>
-        ) : (
-          <>
-            <strong className="msh-donut-none">&mdash;</strong>
-            <span>Nothing due today</span>
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
 export default function MobileToday({
   tracking,
   queueItems,
-  onOpenCategory,
   onOpenTasks,
   onOpenMedications,
   onOpenQueueItem,
@@ -104,7 +54,6 @@ export default function MobileToday({
   medWindowAfterMinutes?: number;
   tracking: TodayTracking;
   queueItems: PersonalWorkItem[];
-  onOpenCategory: (id: TrackingCategoryId) => void;
   onOpenTasks: () => void;
   /**
    * A med-pass row in Up next. Medications live under Health, so this
@@ -113,23 +62,23 @@ export default function MobileToday({
   onOpenMedications: () => void;
   onOpenQueueItem: (item: PersonalWorkItem) => void;
   /**
-   * The personal compliance card, rendered directly below the tracking
-   * card — a separate clock (credentials and acknowledgments) from the
+   * The personal compliance card, rendered below the shift strip —
+   * a separate clock (credentials and acknowledgments) from the
    * day's operations, never merged into the tracking donut.
    */
   complianceCard?: React.ReactNode;
   /**
    * The compliance visualization band (personal donut + status bar,
-   * plus the house donuts for house-scope roles), rendered at the very
-   * top of Home — directly after the shell's greeting, above the shift
-   * strip (founder directive, 2026-10-31: the donuts belong on every
-   * homepage, mobile included).
+   * plus the house donuts for house-scope roles), rendered above the
+   * shift strip (founder directive, 2026-10-31: the donuts belong on
+   * every homepage, mobile included). Today's tracking leads the page
+   * (founder ruling, 2026-12-23); this follows it.
    */
   complianceBand?: React.ReactNode;
   /**
    * The "Your shift" strip (the signed-in person's own shift today and
    * its accountability counts, from the Phase 2 engine), rendered above
-   * the tracking card when the person has a shift today. Additive only —
+   * Up next when the person has a shift today. Additive only —
    * it never feeds the donut or the tracking math.
    */
   yourShift?: React.ReactNode;
@@ -138,7 +87,6 @@ export default function MobileToday({
   // The list only animates once someone has tapped a filter: motion answers
   // that tap, never the first paint.
   const [filterTouched, setFilterTouched] = useState(false);
-  const { summary } = tracking;
 
   const items = useMemo<UpItem[]>(() => {
     const [nowH, nowM] = centralNowHhmm().split(":").map(Number);
@@ -319,49 +267,6 @@ export default function MobileToday({
         )}
         {subsetText && <p className="msh-section-note">{subsetText}</p>}
       </section>
-
-      <section className="msh-donut-card" aria-label="Today's tracking">
-        <h3 className="msh-card-title">Today&rsquo;s tracking</h3>
-        {tracking.loading ? (
-          <p className="msh-section-note">Loading today&rsquo;s tracking…</p>
-        ) : (
-          <div className="msh-donut-flex">
-            <DonutChart tracking={tracking} />
-            <div className="msh-donut-legend">
-              {summary.segments.map((segment) => (
-                <button
-                  key={segment.id}
-                  type="button"
-                  className="msh-legend-row"
-                  onClick={() => onOpenCategory(segment.id)}
-                >
-                  <span
-                    className="msh-legend-dot"
-                    aria-hidden="true"
-                    style={{ background: segment.color }}
-                  />
-                  <span className="msh-legend-main">
-                    <span className="msh-legend-label">{segment.label}</span>
-                    <span className="msh-legend-value">{segment.fractionText}</span>
-                    <span className="msh-legend-bar" aria-hidden="true">
-                      <span
-                        style={{ width: `${segment.percent}%`, background: segment.color }}
-                      />
-                    </span>
-                  </span>
-                </button>
-              ))}
-              {!summary.hasData && (
-                <p className="msh-section-note">
-                  Nothing scheduled today. When meds, plan data, or checklists
-                  are due at this home, they are tracked here.
-                </p>
-              )}
-            </div>
-          </div>
-        )}
-      </section>
-
     </>
   );
 }
