@@ -32,32 +32,57 @@ interface TrainingProfileApi {
   getStaffTrainingProfile(userId: string): Promise<StaffTrainingProfile>;
 }
 
+export interface AssigneeClearance {
+  /** The warning to show beside the picker, once the profile was read. */
+  warning: string | null;
+  /** The profile is still being read: nobody knows yet. */
+  loading: boolean;
+  /** The profile could not be read. It is never treated as cleared. */
+  unread: boolean;
+  /** Read it again. */
+  retry: () => void;
+}
+
 /**
  * Loads the assignee's training profile when (and only when) the
- * assignee is a DSP, and returns the warning to show beside the picker.
+ * assignee is a DSP: the warning to show beside the picker, and whether
+ * the clearance behind it could be read at all.
  */
-export function useAssigneeClearanceWarning(
+export function useAssigneeClearance(
   api: TrainingProfileApi | null | undefined,
   assigneeUserId: string | null | undefined,
   assigneeRoleKey: string | null | undefined,
-): string | null {
-  const [profile, setProfile] = useState<StaffTrainingProfile | null>(null);
+): AssigneeClearance {
+  // Kept with whose it is, so the last person's answer is never shown for the next.
+  const [read, setRead] = useState<{ userId: string; profile: StaffTrainingProfile | null } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const shouldFetch = Boolean(api && assigneeUserId && assigneeRoleKey === "dsp");
   useEffect(() => {
-    setProfile(null);
+    setRead(null);
     if (!shouldFetch || !api || !assigneeUserId) return;
     let cancelled = false;
     api
       .getStaffTrainingProfile(assigneeUserId)
-      .then((next) => {
-        if (!cancelled) setProfile(next);
-      })
-      .catch(() => {
-        if (!cancelled) setProfile(null);
+      .catch(() => null)
+      .then((profile) => {
+        if (!cancelled) setRead({ userId: assigneeUserId, profile });
       });
     return () => {
       cancelled = true;
     };
-  }, [api, assigneeUserId, shouldFetch]);
-  return clearanceWarningFor(profile, assigneeRoleKey);
+  }, [api, assigneeUserId, shouldFetch, attempt]);
+  const current = shouldFetch && read?.userId === assigneeUserId ? read : null;
+  return {
+    warning: clearanceWarningFor(current?.profile, assigneeRoleKey),
+    loading: shouldFetch && !current,
+    unread: Boolean(current && !current.profile),
+    retry: () => setAttempt((n) => n + 1),
+  };
+}
+
+/** Just the warning, for surfaces that only advise. */
+export function useAssigneeClearanceWarning(
+  ...args: Parameters<typeof useAssigneeClearance>
+): string | null {
+  return useAssigneeClearance(...args).warning;
 }
