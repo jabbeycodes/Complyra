@@ -359,6 +359,8 @@ import {
   type PermissionMap,
 } from "./permissions";
 import { activityLogScope, filterActivityRows, isPersonGrantableKey } from "./activityAccess";
+import type { ChartView } from "./chartViews";
+import { nativePlatform } from "../mobile/native";
 import {
   checkAddStaffAssignment,
   staffAssignmentActivityDetail,
@@ -3756,6 +3758,32 @@ export class HostedApi implements ComplyraApi {
     const { data, error } = await this.activityRows(session.agencyId, query, terms, withholdPeople);
     throwIf(error, query.text ? "Could not search the Activity log." : "Could not load the Activity log.");
     return this.readableActivity(data ?? [], scope, session, await this.activityIndividualNames(data ?? []));
+  }
+
+  /** The database sets the viewer, agency and time, and skips repeats within 15 minutes. */
+  async recordChartView(individualId: string): Promise<void> {
+    const { error } = await this.client.rpc("record_chart_view", {
+      p_individual_id: individualId,
+      p_surface: nativePlatform(),
+    });
+    throwIf(error, "Could not record this chart view.");
+  }
+
+  /** Refused by the database for anyone but an administrator or auditor. */
+  async listChartViews(session: SessionUser, text = ""): Promise<ChartView[]> {
+    const { data, error } = await this.client.rpc("list_chart_views", {
+      p_agency_id: session.agencyId,
+      p_terms: activitySearchTerms(text),
+      p_limit: text ? ACTIVITY_SEARCH_LIMIT : ACTIVITY_LATEST_LIMIT,
+    });
+    throwIf(error, "Could not load chart views.");
+    return ((data ?? []) as Record<string, unknown>[]).map((row) => ({
+      id: String(row.id),
+      viewedAt: String(row.viewed_at),
+      viewerName: String(row.viewer_name),
+      individualName: String(row.individual_name),
+      surface: String(row.surface),
+    }));
   }
 
   /**

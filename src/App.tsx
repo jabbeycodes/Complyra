@@ -174,6 +174,7 @@ const ScoresGuidePage = lazy(() => import("./features/scoresGuide/ScoresGuidePag
 import { Award, ShieldAlert } from "lucide-react";
 import { chartAccessNotice, sheetAccessNotice, siteAccessNotice, type AccessNotice } from "./features/access/accessNotice";
 import { ActivityLog } from "./features/ActivityLog";
+import ActivityTabs from "./features/ActivityTabs";
 import CertificateManager from "./features/certificates/CertificateManager";
 const CommandCenter = lazy(() => import("./components/CommandCenter"));
 import StaffCertificatesModal from "./features/certificates/StaffCertificatesModal";
@@ -3330,6 +3331,7 @@ function WorkspaceApp() {
               {page === "Activity log" && (
                 <>
                   <PageHeading title="Activity" />
+                  <ActivityTabs>
                   <ActivityLog
                     activity={data.activity}
                     search={activitySearch}
@@ -3341,6 +3343,7 @@ function WorkspaceApp() {
                     changed, and when. Entries are append-only and cannot be
                     edited from this page.
                   </p>
+                  </ActivityTabs>
                 </>
               )}
               {page === "Platform" && (

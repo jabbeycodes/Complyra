@@ -2672,6 +2672,10 @@ td > svg {
 .timeline-panel {
   padding: 10px 24px;
 }
+.activity-tabs > button {
+  min-height: 48px;
+  font-size: 15px;
+}
 /* Activity log search (#437 remainder / T136). */
 .activity-search {
   display: grid;

@@ -196,10 +196,13 @@ import {
   type PermissionMap,
 } from "./permissions";
 import { activityLogScope, filterActivityRows } from "./activityAccess";
+import { CHART_VIEW_WINDOW_MINUTES, canReadChartViews, type ChartView } from "./chartViews";
+import { nativePlatform } from "../mobile/native";
 import {
   ACTIVITY_LATEST_LIMIT,
   ACTIVITY_SEARCH_LIMIT,
   activityMatchesQuery,
+  activityMatchesTerms,
   activitySearchNamesPerson,
   activitySearchTerms,
   activityWithholdsPerson,
@@ -1022,6 +1025,10 @@ export interface ComplyraApi {
    * always under the caller's Activity-log scope.
    */
   listActivity?(session: SessionUser, query?: ActivityQuery): Promise<Activity[]>;
+  /** Records that the signed-in person opened this chart (at most once per 15 minutes). */
+  recordChartView?(individualId: string): Promise<void>;
+  /** Who opened which chart, newest first; administrators and auditors only. */
+  listChartViews?(session: SessionUser, text?: string): Promise<ChartView[]>;
   createRequirementDraft(input: {
     individualId: string;
     title: string;
@@ -7216,6 +7223,49 @@ export class LocalApi implements ComplyraApi {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, query.limit ?? ACTIVITY_LATEST_LIMIT)
       .map((event) => localActivity(event, readableIndividualName(this.store, session)));
+  }
+
+  /** Mirrors public.record_chart_view. */
+  async recordChartView(individualId: string): Promise<void> {
+    await hydrate();
+    const session = assertSession(this.store);
+    const { individuals, assignments } = this.store.db;
+    const person = individuals.find((row) => row.id === individualId && row.agencyId === session.agencyId);
+    if (!person || !canReadIndividual(session, person, assignments, individuals)) {
+      throw new Error("That person was not found in your access.");
+    }
+    const views = (this.store.db.chartViews ??= []);
+    const since = new Date(Date.now() - CHART_VIEW_WINDOW_MINUTES * 60_000).toISOString();
+    if (views.some((row) => row.viewerId === session.userId && row.individualId === individualId && row.viewedAt > since)) {
+      return;
+    }
+    views.push({
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      viewerId: session.userId,
+      individualId,
+      viewedAt: new Date().toISOString(),
+      surface: nativePlatform(),
+    });
+    await persistMeta(this.store);
+  }
+
+  /** Mirrors public.list_chart_views. */
+  async listChartViews(session: SessionUser, text = ""): Promise<ChartView[]> {
+    await hydrate();
+    if (!canReadChartViews(session)) throw new Error("Only administrators and auditors can see who viewed a chart.");
+    const terms = activitySearchTerms(text);
+    const nameOf = readableIndividualName(this.store, session);
+    return (this.store.db.chartViews ?? [])
+      .filter((row) => row.agencyId === session.agencyId)
+      .flatMap((row) => {
+        const individualName = nameOf(row.individualId);
+        const viewerName = this.store.db.profiles.find((user) => user.id === row.viewerId)?.fullName ?? "A staff member";
+        return individualName ? [{ id: row.id, viewedAt: row.viewedAt, viewerName, individualName, surface: row.surface }] : [];
+      })
+      .filter((row) => activityMatchesTerms({ action: row.viewerName, detail: row.individualName }, terms))
+      .sort((a, b) => b.viewedAt.localeCompare(a.viewedAt))
+      .slice(0, text ? ACTIVITY_SEARCH_LIMIT : ACTIVITY_LATEST_LIMIT);
   }
 
   async loadWorkspace(session: SessionUser) {
